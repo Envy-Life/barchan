@@ -8,7 +8,7 @@ use clap::{Args, Parser, Subcommand};
 use serde_json::json;
 
 use rattle_evm::artifacts::{self, Built, sha256_hex};
-use rattle_evm::codegen::abi::Abi;
+use rattle_evm::codegen;
 use rattle_evm::guard::{self, GeneratedCrate};
 use rattle_evm::mir::analysis::{self, Domain};
 use rattle_evm::mir::export::{self, Export};
@@ -16,6 +16,7 @@ use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
 use rattle_evm::tools::bazel::{self, Bazel, CrateDir};
 use rattle_evm::tools::{anvil, solc};
+use rattle_evm::wrapper::{self, Wrapper};
 use rattle_evm::{RATTLE_REVISION, evmtest};
 
 /// The `rattle_evm_export` target that each crate's BUILD.bazel declares.
@@ -178,6 +179,14 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let pin = compiler_pin(&krate.module)?;
     let _lock = lock_generated(&krate.module)?;
     let snapshot = sources(&krate)?;
+    // An invalid EVM.json fails here, before any proof, and never falls back to the pure ABI.
+    let wrapper = Wrapper::load(&krate.dir).with_context(|| format!("in {}", krate.package))?;
+    // The bytes used must be the bytes snapshotted, so the final source check covers them too.
+    let config = format!("{}/{}", krate.package, wrapper::FILE);
+    let snapshotted = snapshot.iter().find(|(name, _)| *name == config).map(|(_, sha)| sha.clone());
+    if snapshotted != wrapper.as_ref().map(|w| sha256_hex(&w.bytes)) {
+        bail!("{config} changed while it was read; run it again");
+    }
 
     // 1. Prove the crate and export its MIR, in one Bazel build (rattle/defs.bzl ties them together).
     let export_target = format!("//{}:{EXPORT_TARGET}", krate.package);
@@ -207,7 +216,9 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         validate(f)?;
         domains.push(analysis::domain(f)?);
     }
-    Abi::of(&export)?;
+    // The contract's endpoints must resolve against the export before a second proof is spent on it.
+    codegen::contract(&export, wrapper.as_ref().map(|w| &w.wrapper))
+        .with_context(|| format!("in {}", krate.package))?;
 
     // 3. Prove that each EVM guard admits only inputs inside its function's precondition.
     let g = guard::guard_crate(&export, &domains);
@@ -217,8 +228,9 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let guard_theorem = bazel.file(&guard_target, "theorem")?;
 
     // 4. The proofs, the export and the fingerprints must all describe one snapshot of the crate.
-    if sources(&krate)? != snapshot {
-        bail!("the sources of {} changed during the build; run it again", krate.package);
+    let changed = changed_inputs(&snapshot, &sources(&krate)?);
+    if !changed.is_empty() {
+        bail!("the sources of {} changed during the build ({}); run it again", krate.package, changed.join(", "));
     }
     if digest(&theorem)? != theorem_sha {
         bail!("the theorem of {} changed during the build; run it again", export.target);
@@ -250,14 +262,17 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
             "functions": guard_functions,
         },
     });
-    let built = artifacts::build(&artifacts::Options {
-        export: &export,
-        export_bytes: &export_bytes,
-        out_root: &target.out,
-        solc: &tools.solc,
-        proof,
-        inputs: snapshot,
-    })?;
+    let built = artifacts::build_wrapped(
+        &artifacts::Options {
+            export: &export,
+            export_bytes: &export_bytes,
+            out_root: &target.out,
+            solc: &tools.solc,
+            proof,
+            inputs: snapshot,
+        },
+        wrapper.as_ref(),
+    )?;
     report_built(&built);
     Ok(Proved { krate, export, domains, built })
 }
@@ -288,8 +303,8 @@ fn write_package(module: &Path, g: &GeneratedCrate) -> Result<()> {
     Ok(())
 }
 
-/// The crate's own inputs and their SHA-256 digests, sorted by name: BUILD.bazel and the files under src/,
-/// specs/, lemmas/ and proofs/. Hidden and editor backup files are skipped, and symlinked directories are not
+/// The crate's own inputs and their SHA-256 digests, sorted by name: BUILD.bazel, EVM.json if present, and the
+/// files under src/, specs/, lemmas/ and proofs/. Hidden and editor backup files are skipped, and symlinked directories are not
 /// followed.
 fn sources(krate: &CrateDir) -> Result<Vec<(String, String)>> {
     fn walk(d: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
@@ -305,6 +320,11 @@ fn sources(krate: &CrateDir) -> Result<Vec<(String, String)>> {
         Ok(())
     }
     let mut files = vec![krate.dir.join("BUILD.bazel")];
+    let config = krate.dir.join(wrapper::FILE);
+    // A dangling symlink still counts as present, so reading it fails instead of selecting the pure ABI.
+    if config.symlink_metadata().is_ok() {
+        files.push(config);
+    }
     for sub in ["src", "specs", "lemmas", "proofs"] {
         let d = krate.dir.join(sub);
         if d.is_dir() {
@@ -318,6 +338,19 @@ fn sources(krate: &CrateDir) -> Result<Vec<(String, String)>> {
     }
     out.sort();
     Ok(out)
+}
+
+/// The names of inputs added, removed or changed between two `sources` snapshots.
+fn changed_inputs(before: &[(String, String)], after: &[(String, String)]) -> Vec<String> {
+    let mut names: Vec<String> = before
+        .iter()
+        .filter(|e| !after.contains(e))
+        .chain(after.iter().filter(|e| !before.contains(e)))
+        .map(|(name, _)| name.clone())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 fn read_oracle(path: &Path) -> Result<Oracle> {
@@ -407,4 +440,18 @@ fn check_bazel(program: &Path, version: &str) -> Result<()> {
         bail!("{} reports `{}`", program.display(), text.trim());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::changed_inputs;
+
+    #[test]
+    fn changed_inputs_name_added_removed_and_edited_files() {
+        let entry = |name: &str, sha: &str| (name.to_owned(), sha.to_owned());
+        let before = [entry("p/BUILD.bazel", "a"), entry("p/EVM.json", "b"), entry("p/src/lib.rt", "c")];
+        let after = [entry("p/BUILD.bazel", "a"), entry("p/src/lib.rt", "d"), entry("p/src/new.rt", "e")];
+        assert_eq!(changed_inputs(&before, &after), ["p/EVM.json", "p/src/lib.rt", "p/src/new.rt"]);
+        assert!(changed_inputs(&before, &before).is_empty());
+    }
 }

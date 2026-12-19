@@ -12,6 +12,7 @@ pub mod guard;
 pub mod mir;
 pub mod oracle;
 pub mod tools;
+pub mod wrapper;
 
 /// The Rattle revision pinned in `vendor/rattle`.
 pub const RATTLE_REVISION: &str = "3237c1496bb7566637d2bacf51c67d8c984d4e56";

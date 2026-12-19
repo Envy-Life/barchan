@@ -1,0 +1,186 @@
+//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel` (Wave 1, RFC 0002).
+//!
+//! Absence selects the pure ABI. A present file must parse exactly: one JSON object with no duplicate, extra
+//! or missing fields, a known version and kind, and integer fields where integers are expected. A rejected
+//! file never falls back to the pure ABI. Whether the configuration fits the exported functions is checked
+//! by the wrapper's code generator.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
+use serde_json::{Value, json};
+
+/// The configuration's file name, in the crate's directory.
+pub const FILE: &str = "EVM.json";
+pub const VERSION: u64 = 1;
+const STORED_COUNTER: &str = "stored-counter";
+
+/// A parsed `EVM.json` and its exact bytes, which are published and digested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrapperFile {
+    pub wrapper: Wrapper,
+    pub bytes: Vec<u8>,
+}
+
+/// A validated wrapper configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wrapper {
+    StoredCounter(StoredCounter),
+}
+
+/// RFC 0002: a byte in one storage slot, read by `get()` and advanced by `increment()` through `step`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredCounter {
+    /// The name of the sole exported `u8 → u8` function that computes the next value.
+    pub step: String,
+    /// The storage slot. Only slot 0 is supported.
+    pub slot: u64,
+}
+
+impl Wrapper {
+    /// Parses `EVM.json`. Errors name the offending field.
+    pub fn parse(bytes: &[u8]) -> Result<Wrapper> {
+        let text = std::str::from_utf8(bytes).context("not UTF-8")?;
+        let Object(mut fields) = serde_json::from_str(text).context("not a single JSON object")?;
+        let version = take(&mut fields, "version")?;
+        if version.as_u64() != Some(VERSION) {
+            bail!("field `version`: unsupported version {version}; expected {VERSION}");
+        }
+        let kind = take(&mut fields, "kind")?;
+        let wrapper = match kind.as_str() {
+            Some(STORED_COUNTER) => {
+                let step = take(&mut fields, "step")?;
+                let step =
+                    step.as_str().ok_or_else(|| anyhow!("field `step`: expected a function name, found {step}"))?;
+                let slot = take(&mut fields, "slot")?;
+                // serde_json reads `0.0`, `-0` and `1e0` as floats, so only a plain integer passes.
+                let slot = slot
+                    .as_u64()
+                    .ok_or_else(|| anyhow!("field `slot`: expected a nonnegative integer, found {slot}"))?;
+                if slot != 0 {
+                    bail!("field `slot`: unsupported slot {slot}; only slot 0 is supported");
+                }
+                Wrapper::StoredCounter(StoredCounter { step: step.to_owned(), slot })
+            }
+            _ => bail!("field `kind`: unknown wrapper kind {kind}; expected \"{STORED_COUNTER}\""),
+        };
+        if let Some(extra) = fields.keys().next() {
+            bail!("field `{extra}`: not a field of a {kind} wrapper");
+        }
+        Ok(wrapper)
+    }
+
+    /// Reads `<crate_dir>/EVM.json` if it exists. A directory, a dangling symlink or an unreadable file is an
+    /// error, not an absent configuration.
+    pub fn load(crate_dir: &std::path::Path) -> Result<Option<WrapperFile>> {
+        let path = crate_dir.join(FILE);
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => return Ok(None),
+            Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
+        };
+        let wrapper = Wrapper::parse(&bytes).with_context(|| format!("invalid wrapper {}", path.display()))?;
+        Ok(Some(WrapperFile { wrapper, bytes }))
+    }
+
+    /// The configuration as recorded in `build.json`.
+    pub fn json(&self) -> Value {
+        match self {
+            Wrapper::StoredCounter(c) => {
+                json!({ "version": VERSION, "kind": STORED_COUNTER, "step": c.step, "slot": c.slot })
+            }
+        }
+    }
+}
+
+fn take(fields: &mut BTreeMap<String, Value>, name: &str) -> Result<Value> {
+    fields.remove(name).ok_or_else(|| anyhow!("field `{name}`: missing"))
+}
+
+/// A JSON object whose keys are distinct. `serde_json::Value` would silently keep the last of two.
+struct Object(BTreeMap<String, Value>);
+
+impl<'de> Deserialize<'de> for Object {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Object, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Object;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Object, A::Error> {
+                let mut out = BTreeMap::new();
+                while let Some((k, v)) = map.next_entry::<String, Value>()? {
+                    if out.contains_key(&k) {
+                        return Err(serde::de::Error::custom(format!("field `{k}`: duplicate")));
+                    }
+                    out.insert(k, v);
+                }
+                Ok(Object(out))
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rfc_configuration_round_trips() {
+        let text = r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0}"#;
+        let w = Wrapper::parse(text.as_bytes()).unwrap();
+        assert_eq!(w, Wrapper::StoredCounter(StoredCounter { step: "increment".into(), slot: 0 }));
+        assert_eq!(w.json().to_string(), text);
+    }
+
+    #[test]
+    fn only_a_missing_file_selects_the_pure_abi() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Wrapper::load(dir.path()).unwrap(), None);
+        let path = dir.path().join(FILE);
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &path).unwrap();
+        assert!(Wrapper::load(dir.path()).is_err(), "a dangling symlink");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(Wrapper::load(dir.path()).is_err(), "a directory");
+        std::fs::remove_dir(&path).unwrap();
+        let text = r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0}"#;
+        std::fs::write(&path, text).unwrap();
+        let file = Wrapper::load(dir.path()).unwrap().unwrap();
+        assert_eq!((file.wrapper, file.bytes), (Wrapper::parse(text.as_bytes()).unwrap(), text.as_bytes().to_vec()));
+    }
+
+    #[test]
+    fn malformed_configurations_name_the_field() {
+        let base = |slot: &str| format!(r#"{{"version":1,"kind":"stored-counter","step":"increment","slot":{slot}}}"#);
+        let cases = [
+            (base("1"), "`slot`"),
+            (base("\"0\""), "`slot`"),
+            (base("0.5"), "`slot`"),
+            (base("0.0"), "`slot`"),
+            (base("-0"), "`slot`"),
+            (base("1e0"), "`slot`"),
+            (base("-1"), "`slot`"),
+            (base("18446744073709551616"), "`slot`"),
+            (r#"{"version":2,"kind":"stored-counter","step":"increment","slot":0}"#.into(), "`version`"),
+            (r#"{"version":"1","kind":"stored-counter","step":"increment","slot":0}"#.into(), "`version`"),
+            (r#"{"version":1,"kind":"caller","step":"increment","slot":0}"#.into(), "`kind`"),
+            (r#"{"version":1,"kind":"stored-counter","slot":0}"#.into(), "`step`"),
+            (r#"{"version":1,"kind":"stored-counter","step":7,"slot":0}"#.into(), "`step`"),
+            (r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0,"owner":0}"#.into(), "`owner`"),
+            (r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0,"slot":0}"#.into(), "`slot`"),
+            (r#"{"version":1,"kind":"stored-counter","step":"increment","step":"x","slot":0}"#.into(), "`step`"),
+        ];
+        for (text, field) in cases {
+            let err = format!("{:#}", Wrapper::parse(text.as_bytes()).unwrap_err());
+            assert!(err.contains(field), "{text}: {err}");
+        }
+        for text in ["", "[]", "null", "{} {}", "{\"version\":1"] {
+            assert!(Wrapper::parse(text.as_bytes()).is_err(), "{text}");
+        }
+    }
+}

@@ -7,13 +7,18 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::codegen::abi::Abi;
-use crate::codegen::yul;
-use crate::mir::export::Export;
+use crate::codegen::abi::{Abi, AbiFunction};
+use crate::codegen::{self, yul};
+use crate::mir::export::{self, Export};
+use crate::mir::ir::{Function, IntTy};
 use crate::mir::validate::validate;
 use crate::tools::solc;
+use crate::wrapper::{self, WrapperFile};
 
+/// The manifest schema of a pure contract built from a schema 2 export.
 pub const SCHEMA: &str = "rattle-evm.build/2";
+/// The manifest schema of a wrapped contract (Wave 1): ordered endpoints, source items and the wrapper.
+pub const SCHEMA_WRAPPED: &str = "rattle-evm.build/3";
 /// The `proof.status` of a build whose Rattle proofs were checked.
 pub const PROVED: &str = "proved";
 
@@ -33,7 +38,7 @@ pub struct Options<'a> {
 
 pub struct Built {
     pub dir: PathBuf,
-    /// Each function's signature and selector.
+    /// Each public endpoint's signature and selector, in order.
     pub functions: Vec<(String, String)>,
     pub creation_len: usize,
     pub runtime_len: usize,
@@ -43,65 +48,94 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+/// The files besides `build.json` that a build publishes for `crate_name`.
+pub fn output_names(crate_name: &str, wrapped: bool) -> Vec<String> {
+    let mut names: Vec<String> = vec![format!("{crate_name}.yul")];
+    names.extend(["abi.json", "creation.hex", "runtime.hex", "mir.txt"].map(String::from));
+    if wrapped {
+        names.push(wrapper::FILE.into());
+    }
+    names
+}
+
+/// Builds the pure contract under schema 2.
 pub fn build(opts: &Options) -> Result<Built> {
+    build_wrapped(opts, None)
+}
+
+/// Builds the contract that `wrapper` selects, under schema 3, or the pure one under schema 2 without it.
+pub fn build_wrapped(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
     let export = opts.export;
     for f in &export.functions {
         validate(f)?;
     }
-    let abi = Abi::of(export)?;
-    let source = yul::generate(export, &abi);
+    let (abi, source) = codegen::contract(export, wrapper.map(|w| &w.wrapper))?;
     let yul_name = format!("{}.yul", export.crate_name);
     let compiled = solc::compile(opts.solc, &yul_name, &yul::object_name(&export.crate_name), &source)?;
 
-    let mut files: Vec<(String, Vec<u8>)> = vec![
-        (yul_name, source.into_bytes()),
-        ("abi.json".into(), pretty(&abi.json())),
-        ("creation.hex".into(), format!("0x{}\n", hex::encode(&compiled.creation)).into_bytes()),
-        ("runtime.hex".into(), format!("0x{}\n", hex::encode(&compiled.runtime)).into_bytes()),
+    let hex_file = |code: &[u8]| format!("0x{}\n", hex::encode(code)).into_bytes();
+    let contents = [
+        source.into_bytes(),
+        pretty(&abi.json()),
+        hex_file(&compiled.creation),
+        hex_file(&compiled.runtime),
         // The decoded functions travel with the bytecode so `test` can derive expectations from them.
-        ("mir.txt".into(), opts.export_bytes.to_vec()),
-    ];
+        opts.export_bytes.to_vec(),
+    ]
+    .into_iter()
+    .chain(wrapper.map(|w| w.bytes.clone()));
+    let mut files: Vec<(String, Vec<u8>)> =
+        output_names(&export.crate_name, wrapper.is_some()).into_iter().zip(contents).collect();
 
     let mut inputs = serde_json::Map::new();
     inputs.insert("mir_export".into(), json!({ "sha256": sha256_hex(opts.export_bytes) }));
+    if let Some(w) = wrapper {
+        inputs.insert(wrapper::FILE.into(), json!({ "sha256": sha256_hex(&w.bytes) }));
+    }
     for (name, sha256) in &opts.inputs {
         inputs.insert(name.clone(), json!({ "sha256": sha256 }));
     }
     let outputs: serde_json::Map<String, Value> =
         files.iter().map(|(n, b)| (n.clone(), json!({ "sha256": sha256_hex(b) }))).collect();
-    let functions: Vec<Value> = export
-        .functions
-        .iter()
-        .zip(&abi.functions)
-        .map(|(f, a)| {
-            json!({
-                "item": f.qualified_name(),
-                "item_id": f.item_id.to_string(),
-                "signature": a.signature(),
-                "selector": a.selector_hex(),
-            })
-        })
-        .collect();
-    let manifest = json!({
-        "schema": SCHEMA,
-        "contract": {
-            "crate": export.crate_name,
-            "target": export.target,
-            "object": yul::object_name(&export.crate_name),
-        },
-        "functions": functions,
-        "rattle": {
+    // One map in a fixed order (`serde_json` preserves insertion order), so schema 2 output is unchanged.
+    let mut manifest = serde_json::Map::new();
+    let mut put = |key: &str, value: Value| manifest.insert(key.to_owned(), value);
+    put("schema", json!(if wrapper.is_some() { SCHEMA_WRAPPED } else { SCHEMA }));
+    put(
+        "contract",
+        json!({ "crate": export.crate_name, "target": export.target, "object": yul::object_name(&export.crate_name) }),
+    );
+    match wrapper {
+        None => {
+            let function = |a: &AbiFunction| {
+                let mut v = source_item(a.backing(export).expect("a pure endpoint has its function"));
+                v["signature"] = a.signature().into();
+                v["selector"] = a.selector_hex().into();
+                v
+            };
+            put("functions", abi.functions.iter().map(function).collect());
+        }
+        Some(w) => {
+            put("mir", json!({ "schema": export::SCHEMA, "items": source_items(export) }));
+            put("endpoints", endpoints(export, &abi));
+            put("wrapper", w.wrapper.json());
+        }
+    }
+    put(
+        "rattle",
+        json!({
             "revision": crate::RATTLE_REVISION,
             "compiler_source_hash": export.compiler,
             "max_type_depth": export.max_type_depth,
             "adapter_version": export.adapter_version,
-        },
-        "proof": opts.proof,
-        "inputs": inputs,
-        "tools": { "rattle_evm": env!("CARGO_PKG_VERSION"), "solc": solc::VERSION },
-        "evm": { "target": solc::EVM_VERSION, "optimizer": false },
-        "outputs": outputs,
-    });
+        }),
+    );
+    put("proof", opts.proof.clone());
+    put("inputs", inputs.into());
+    put("tools", json!({ "rattle_evm": env!("CARGO_PKG_VERSION"), "solc": solc::VERSION }));
+    put("evm", json!({ "target": solc::EVM_VERSION, "optimizer": false }));
+    put("outputs", outputs.into());
+    let manifest = Value::Object(manifest);
     files.push(("build.json".into(), pretty(&manifest)));
 
     let dir = opts.out_root.join(&export.crate_name);
@@ -114,7 +148,36 @@ pub fn build(opts: &Options) -> Result<Built> {
     })
 }
 
-fn pretty(v: &Value) -> Vec<u8> {
+fn source_item(f: &Function) -> Value {
+    json!({ "item": f.qualified_name(), "item_id": f.item_id.to_string() })
+}
+
+/// The exported MIR items, in export order, as schema 3 records them under `mir.items`.
+pub fn source_items(export: &Export) -> Value {
+    export.functions.iter().map(source_item).collect()
+}
+
+/// The ordered public endpoints as `build.json` records them. Each names its backing source item, if any.
+pub fn endpoints(export: &Export, abi: &Abi) -> Value {
+    let types = |ts: &[IntTy]| ts.iter().map(IntTy::abi_name).collect::<Vec<_>>();
+    abi.functions
+        .iter()
+        .map(|a| {
+            json!({
+                "name": a.name,
+                "signature": a.signature(),
+                "selector": a.selector_hex(),
+                "inputs": types(&a.params),
+                "outputs": types(&a.outputs),
+                "mutability": a.mutability.spelling(),
+                "source_item": a.backing(export).map(source_item),
+            })
+        })
+        .collect()
+}
+
+/// `v` as pretty JSON with a final newline, as every published JSON file is written.
+pub fn pretty(v: &Value) -> Vec<u8> {
     let mut s = serde_json::to_string_pretty(v).expect("a JSON value serializes");
     s.push('\n');
     s.into_bytes()
@@ -188,8 +251,8 @@ pub fn read_verified(dir: &Path) -> Result<Value> {
     let manifest: Value =
         serde_json::from_slice(&fs::read(&path).with_context(|| format!("could not read {}", path.display()))?)
             .with_context(|| format!("{} is not JSON", path.display()))?;
-    if manifest["schema"] != SCHEMA {
-        bail!("{} has schema {}, expected {SCHEMA}", path.display(), manifest["schema"]);
+    if manifest["schema"] != SCHEMA && manifest["schema"] != SCHEMA_WRAPPED {
+        bail!("{} has schema {}, expected {SCHEMA} or {SCHEMA_WRAPPED}", path.display(), manifest["schema"]);
     }
     let outputs = manifest["outputs"].as_object().with_context(|| format!("{} lists no outputs", path.display()))?;
     for (name, entry) in outputs {

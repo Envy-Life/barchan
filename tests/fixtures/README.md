@@ -8,3 +8,5 @@ These files are in the adapter's export format, schema `rattle-evm-mir 2`, which
 | `counter.txt`, `add_two.txt`, `wrapping.txt`, `call.txt`, `steps.txt` | **Hand-written** parser and translator inputs. The compiler hash is a placeholder, and the item ids are computed with Rattle's FNV scheme. `steps.txt` has two functions; a real export of `rattle/examples/steps` has the same operations plus MIR's scratch locals. |
 
 Only the real export shows that the adapter and the translator agree. The hand-written files are not `.rtm` output and do not satisfy the RFC's "a real `.rtm` fixture drives code generation" criterion.
+
+`pure/` holds the Yul and ABI that the translator generates from `counter.txt`, `add_two.txt`, `steps.txt` and `real-counter.txt`, captured at `6f3a979` before the RFC 0002 dispatch refactor. `tests/pure_output.rs` keeps the pure output byte-identical for RFC 0005. Rewrite them with `RATTLE_EVM_BLESS=1 cargo test --test pure_output` only for a deliberate change to the pure output.
