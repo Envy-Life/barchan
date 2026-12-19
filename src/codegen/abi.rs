@@ -1,4 +1,8 @@
-//! The Solidity ABI surface of a translated crate: one pure function per exported MIR function.
+//! The Solidity ABI surface of a contract: its ordered public endpoints.
+//!
+//! A pure contract has one `pure` endpoint per exported MIR function. A wrapper (RFC 0002, RFC 0003) supplies
+//! its own endpoints, each optionally backed by one MIR function, so an endpoint's signature need not match
+//! the function's.
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
@@ -22,22 +26,51 @@ pub fn word(v: u128) -> [u8; 32] {
     w
 }
 
+/// An endpoint's Solidity state mutability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mutability {
+    Pure,
+    View,
+    Nonpayable,
+}
+
+impl Mutability {
+    pub fn spelling(self) -> &'static str {
+        match self {
+            Mutability::Pure => "pure",
+            Mutability::View => "view",
+            Mutability::Nonpayable => "nonpayable",
+        }
+    }
+}
+
 /// One external function. MIR keeps no parameter names, so the ABI's are empty.
 #[derive(Debug, Clone)]
 pub struct AbiFunction {
     pub name: String,
+    /// The argument types, each decoded from one calldata word.
     pub params: Vec<IntTy>,
-    pub ret: IntTy,
+    /// The return types, each encoded as one word; empty for an endpoint that returns no data.
+    pub outputs: Vec<IntTy>,
+    pub mutability: Mutability,
+    /// The item ID of the MIR function this endpoint calls, if any.
+    pub source: Option<u64>,
 }
 
 impl AbiFunction {
-    /// Assumes a validated function.
+    /// The pure endpoint for a validated function: same name and signature.
     pub fn of(f: &Function) -> AbiFunction {
         let int = |t: &Ty| match t {
             Ty::Int(t) => *t,
             Ty::Other(_) => unreachable!("validated: integer signature"),
         };
-        AbiFunction { name: f.name().to_owned(), params: f.params.iter().map(int).collect(), ret: int(&f.result) }
+        AbiFunction {
+            name: f.name().to_owned(),
+            params: f.params.iter().map(int).collect(),
+            outputs: vec![int(&f.result)],
+            mutability: Mutability::Pure,
+            source: Some(f.item_id),
+        }
     }
 
     pub fn signature(&self) -> String {
@@ -64,32 +97,39 @@ impl AbiFunction {
         json!({
             "type": "function",
             "name": self.name,
-            "stateMutability": "pure",
+            "stateMutability": self.mutability.spelling(),
             "inputs": self.params.iter().map(param).collect::<Vec<_>>(),
-            "outputs": [param(&self.ret)],
+            "outputs": self.outputs.iter().map(param).collect::<Vec<_>>(),
         })
     }
 }
 
-/// A contract's functions, in export order, with distinct names and selectors.
+/// A contract's endpoints, in order, with distinct names and selectors.
 #[derive(Debug, Clone)]
 pub struct Abi {
     pub functions: Vec<AbiFunction>,
 }
 
 impl Abi {
-    /// Assumes validated functions. Fails if two of them would share an ABI name or selector.
+    /// The pure contract: one endpoint per validated function, in export order. Fails if two of them would
+    /// share an ABI name or selector.
     pub fn of(export: &Export) -> Result<Abi> {
         let functions: Vec<AbiFunction> = export.functions.iter().map(AbiFunction::of).collect();
+        Abi::distinct(functions, |i| export.functions[i].qualified_name())
+    }
+
+    /// A wrapper's endpoints. Fails if two of them would share an ABI name or selector.
+    pub fn new(functions: Vec<AbiFunction>) -> Result<Abi> {
+        let names: Vec<String> = functions.iter().map(|f| format!("endpoint {}", f.signature())).collect();
+        Abi::distinct(functions, |i| names[i].clone())
+    }
+
+    /// Checks names and selectors pairwise; `describe(i)` names the `i`th endpoint in a diagnostic.
+    fn distinct(functions: Vec<AbiFunction>, describe: impl Fn(usize) -> String) -> Result<Abi> {
         for (i, a) in functions.iter().enumerate() {
-            for (b, f) in functions[..i].iter().zip(&export.functions) {
+            for (j, b) in functions[..i].iter().enumerate() {
                 if a.name == b.name {
-                    bail!(
-                        "{} and {} would share the ABI name `{}`",
-                        f.qualified_name(),
-                        export.functions[i].qualified_name(),
-                        a.name
-                    );
+                    bail!("{} and {} would share the ABI name `{}`", describe(j), describe(i), a.name);
                 }
                 if a.selector() == b.selector() {
                     bail!("{} and {} have the same selector {}", b.signature(), a.signature(), a.selector_hex());
