@@ -1,0 +1,18 @@
+import Lean
+import RattleVerify
+
+/-!
+Fails unless every final theorem depends only on Lean's standard axioms. `native_decide` and
+`bv_decide` add per-theorem axioms (not only `Lean.ofReduceBool`), and `sorry` adds `sorryAx`, so
+this is an allowlist. Prints one `AXIOMS <theorem> <list>` line per theorem for the report.
+-/
+
+open Lean Elab Command in
+#eval show CommandElabM Unit from do
+  let allowed := [``propext, ``Classical.choice, ``Quot.sound]
+  for n in [``RattleVerify.Proof.counter_correct, ``RattleVerify.Proof.addTwo_correct,
+            ``RattleVerify.Proof.mir_agrees] do
+    let axs ← liftCoreM (collectAxioms n)
+    IO.println s!"AXIOMS {n} {axs.toList}"
+    for a in axs do
+      unless allowed.contains a do throwError "FORBIDDEN axiom {a} in {n}"
