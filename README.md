@@ -6,6 +6,19 @@ Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) 
 
 Rattle's proofs cover the function under Rattle's MIR semantics. The exporter, translator, ABI guards, `solc` and the EVM are outside them and are checked only by the tests below.
 
+## Wave 1 proposals
+
+Four experiments can start in parallel. The [implementation guide](docs/rfcs/wave-1.md) assigns shared files, defines the interfaces and lists integration checks. The new commands in these RFCs describe proposed behavior.
+
+| RFC | Experiment |
+| --- | --- |
+| [0002 · Stored counter](docs/rfcs/0002-stored-counter.md) | Persist a proved step across transactions and check rollback. |
+| [0003 · Immediate caller](docs/rfcs/0003-caller.md) | Restrict a function to one address and test calls through a forwarder. |
+| [0004 · Checked arithmetic](docs/rfcs/0004-arithmetic.md) | Compile a conditional calculation and test every 16-bit input. |
+| [0005 · Runtime proofs](docs/rfcs/0005-runtime-proof.md) | Prove the behavior of two specific RFC 0001 bytecode programs. |
+
+## Repository layout
+
 | Path | Contents |
 |---|---|
 | `src/main.rs` | The CLI: `build`, `test`, `translate`, `test-artifacts` and `doctor`, and the pipeline that runs them |
@@ -22,7 +35,7 @@ Rattle's proofs cover the function under Rattle's MIR semantics. The exporter, t
 ## Read the source
 
 ```sh
-git clone --recurse-submodules https://github.com/absolute-envy/rattle-evm.git
+git clone --recurse-submodules https://github.com/Envy-Life/rattle-evm.git
 cd rattle-evm
 ```
 
