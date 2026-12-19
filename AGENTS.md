@@ -38,7 +38,7 @@ For Rust edits, run `cargo test --locked`, `cargo clippy --locked --all-targets 
 
 ### Proof and execution
 
-With the [toolchain ready](README.md#run-the-experiment) (`target/debug/rattle-evm doctor` checks it), run the examples. `add_two` changes the offset and catches a hard-coded successor. `steps` exports two functions into one contract. `stored_counter` and `stored_add_two` wrap the step in a storage contract and test it with mined transactions. Use a fresh output root to preserve existing artifacts.
+With the [toolchain ready](README.md#run-the-experiment) (`target/debug/rattle-evm doctor` checks it), run the examples. `add_two` changes the offset and catches a hard-coded successor. `steps` exports two functions into one contract. `stored_counter` and `stored_add_two` wrap the step in a storage contract and test it with mined transactions. `caller_a` and `caller_b` restrict the step to one fixed caller; their addresses differ only above the low 128 bits. Use a fresh output root to preserve existing artifacts.
 
 ```sh
 eval "$(scripts/setup-toolchain.sh --env)"
@@ -49,9 +49,11 @@ target/debug/rattle-evm test rattle/examples/add_two --out "$scratch"
 target/debug/rattle-evm test rattle/examples/steps --out "$scratch"
 target/debug/rattle-evm test rattle/examples/stored_counter --out "$scratch"
 target/debug/rattle-evm test rattle/examples/stored_add_two --out "$scratch"
+target/debug/rattle-evm test rattle/examples/caller_a --out "$scratch"
+target/debug/rattle-evm test rattle/examples/caller_b --out "$scratch"
 ```
 
-`cargo test --locked -- --ignored` with `RATTLE_EVM_SOLC` and `RATTLE_EVM_ANVIL` set also runs the storage matrix on the fixtures without Rattle. That run is unchecked.
+`cargo test --locked -- --ignored` with `RATTLE_EVM_SOLC` and `RATTLE_EVM_ANVIL` set also runs the storage and caller matrices on the fixtures without Rattle, including mutant runtimes that each matrix must reject. That run is unchecked.
 
 For rejection and publication changes, run `scripts/failure-cases.sh` after the counter in the same environment. It clears `rattle/scratch/` and `.toolchain/failure-cases/` and temporarily replaces `rattle/COMPILER_HASH`, restoring it on exit. Check for local work there first, run it alone and verify the pin afterwards.
 
