@@ -201,17 +201,33 @@ structure Binding where
   crate : String
   target : String
   compiler : String
-  sourceStatus : Json
-  sourceNote : Json
-  runtimeDigest : String
+  /-- `build.json`'s `proof` object, as claimed. The binder checks its shape, not the proofs. -/
+  sourceProof : Json
 
-def theoremFor : Nat → String
-  | 1 => "RattleVerify.Proof.counter_correct"
-  | _ => "RattleVerify.Proof.addTwo_correct"
+/-- The theorem and proved literal for each admitted constant. Trusted: this table is what ties
+`mir.txt`'s constant to a runtime theorem; it is not itself proved. -/
+def theoremFor : Nat → Option String
+  | 1 => some "RattleVerify.Proof.counter_correct"
+  | 2 => some "RattleVerify.Proof.addTwo_correct"
+  | _ => none
 
-def literalFor : Nat → List UInt8
-  | 1 => Runtimes.counter
-  | _ => Runtimes.addTwo
+def literalFor : Nat → Option (List UInt8)
+  | 1 => some Runtimes.counter
+  | 2 => some Runtimes.addTwo
+  | _ => none
+
+/-- `proof.status` must be one of the two values the compiler writes. A `proved` claim must carry
+the crate and guard proof digests the compiler records. Neither claim is re-checked here. -/
+def checkSourceProof (build : Json) : B Json := do
+  let proof ← field build ["proof"]
+  match ← str build ["proof", "status"] with
+  | "unchecked" => pure proof
+  | "proved" =>
+    for part in ["crate", "guard"] do
+      let h := ((proof.getObjValD part).getObjValD "sha256").getStr?.toOption.getD ""
+      need (h.length == 64 && isLowerHex h) "SOURCE_STATUS" s!"a proved build lacks proof.{part}.sha256"
+    pure proof
+  | other => fail "SOURCE_STATUS" s!"unknown proof.status `{other}`"
 
 def bindArtifacts (i : Inputs) : B Binding := do
   let build ← match Json.parse i.buildJson with
@@ -232,6 +248,7 @@ def bindArtifacts (i : Inputs) : B Binding := do
   let some mirDigest := i.digests.lookup "mir.txt" | fail "DIGEST_MISMATCH" "mir.txt is missing"
   need ((← str build ["inputs", "mir_export", "sha256"]) == mirDigest) "DIGEST_MISMATCH"
     "inputs.mir_export is not mir.txt"
+  let sourceProof ← checkSourceProof build
   -- Target and tools.
   need ((← str build ["evm", "target"]) == "cancun") "MANIFEST_FIELD" "evm.target"
   need ((← field build ["evm", "optimizer"]) == Json.bool false) "MANIFEST_FIELD" "evm.optimizer"
@@ -257,14 +274,13 @@ def bindArtifacts (i : Inputs) : B Binding := do
   let some hex := (i.runtimeHex.dropPrefix? "0x").bind (·.toString.dropSuffix? "\n")
     | fail "RUNTIME_FORMAT" "runtime.hex must be `0x<hex>\\n`"
   let some bytes := decodeHex hex.toString | fail "RUNTIME_FORMAT" "runtime.hex is not lowercase hex"
-  if bytes != literalFor mir.k then
-    if bytes == literalFor (3 - mir.k) then
+  let (some literal, some theorem_) := (literalFor mir.k, theoremFor mir.k)
+    | fail "MIR_CONSTANT" s!"no theorem for adding {mir.k}"
+  if bytes != literal then
+    if some bytes == literalFor (3 - mir.k) then
       fail "MIR_RUNTIME_MISMATCH" s!"mir.txt adds {mir.k} but runtime.hex is the k={3 - mir.k} runtime"
     else fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) is not the proved k={mir.k} runtime"
-  pure { k := mir.k, theorem_ := theoremFor mir.k, crate := mir.crate, target := mir.target,
-         compiler := mir.compiler,
-         sourceStatus := (build.getObjValD "proof").getObjValD "status",
-         sourceNote := (build.getObjValD "proof").getObjValD "note",
-         runtimeDigest := "" }
+  pure { k := mir.k, theorem_, crate := mir.crate, target := mir.target, compiler := mir.compiler,
+         sourceProof }
 
 end RattleVerify.Binder

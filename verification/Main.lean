@@ -35,27 +35,51 @@ def parseCall (value cd : String) : Option (Nat × List UInt8) := do
   let bytes ← Binder.decodeHex ((cd.dropPrefix? "0x").map (·.toString) |>.getD cd)
   pure (v, bytes)
 
-/-- `sha256sum` lines: `<64 hex>  <name>`. -/
-def parseDigests (text : String) : List (String × String) :=
-  (text.splitOn "\n").filterMap fun line =>
-    match line.splitOn "  " with
-    | [h, name] => some ((name.trimAsciiStart.dropWhile (· == (Char.ofNat 42))).toString, h)
-    | _ => none
+/-- Text-mode `sha256sum` lines, `<64 lowercase hex>  <name>`. Any other nonempty line (including
+`sha256sum`'s escaped form for unusual names) rejects the whole list. -/
+def parseDigests (text : String) : Option (List (String × String)) :=
+  ((text.splitOn "\n").filter (· ≠ "")).mapM fun line =>
+    let h := String.ofList (line.toList.take 64)
+    let rest := String.ofList (line.toList.drop 64)
+    match rest.dropPrefix? "  " with
+    | some name =>
+      if h.length == 64 && Binder.isLowerHex h && !name.isEmpty then some (name.toString, h) else none
+    | none => none
+
+def mismatch (code detail : String) : IO UInt32 := do
+  IO.eprintln s!"MISMATCH {code}: {detail}"
+  pure 2
+
+/-- A required artifact file as UTF-8 text, or the mismatch that its absence or encoding is. -/
+def readArtifact (dir : System.FilePath) (name code : String) : IO (Except (String × String) String) := do
+  match ← (IO.FS.readBinFile (dir / name)).toBaseIO with
+  | .error _ => pure (.error ("DIGEST_MISMATCH", s!"{name} is missing or unreadable"))
+  | .ok bytes => match String.fromUTF8? bytes with
+    | some text => pure (.ok text)
+    | none => pure (.error (code, s!"{name} is not UTF-8"))
 
 def bindCmd (dir : System.FilePath) (digestFile : System.FilePath) : IO UInt32 := do
-  let read (name : String) : IO String := IO.FS.readFile (dir / name)
+  let some digests := parseDigests (← IO.FS.readFile digestFile)
+    | mismatch "DIGEST_MISMATCH" "the directory holds a file whose name cannot be digested plainly"
+  let mut texts : Array String := #[]
+  for (name, code) in [("build.json", "MANIFEST_FIELD"), ("abi.json", "ABI_MISMATCH"),
+                       ("mir.txt", "MIR_HEADER"), ("runtime.hex", "RUNTIME_FORMAT")] do
+    match ← readArtifact dir name code with
+    | .ok text => texts := texts.push text
+    | .error (code, detail) => return ← mismatch code detail
   let inputs : Binder.Inputs := {
-    buildJson := ← read "build.json", abiJson := ← read "abi.json", mirTxt := ← read "mir.txt",
-    runtimeHex := ← read "runtime.hex", digests := parseDigests (← IO.FS.readFile digestFile) }
+    buildJson := texts[0]!, abiJson := texts[1]!, mirTxt := texts[2]!, runtimeHex := texts[3]!, digests }
   match Binder.bindArtifacts inputs with
-  | .error m =>
-    IO.eprintln s!"MISMATCH {m.code}: {m.detail}"
-    pure 2
+  | .error m => mismatch m.code m.detail
   | .ok b =>
     IO.println (Json.compress (Json.mkObj [
       ("k", toJson b.k), ("theorem", toJson b.theorem_), ("crate", toJson b.crate),
       ("target", toJson b.target), ("compiler", toJson b.compiler),
-      ("source_proof", Json.mkObj [("status", b.sourceStatus), ("note", b.sourceNote)])]))
+      ("source_proof", Json.mkObj [
+        ("status", b.sourceProof.getObjValD "status"),
+        ("verified_here", false),
+        ("basis", "claimed by build.json; this checker does not re-run the Rattle source or guard proofs"),
+        ("manifest", b.sourceProof)])]))
     pure 0
 
 /-- The comparison matrix: all 256 canonical arguments with zero value, then malformed calls. -/

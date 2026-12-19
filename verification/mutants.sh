@@ -20,7 +20,7 @@ if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-(cd "$here" && lake build >/dev/null)
+(cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
 verify=$here/.lake/build/bin/rattle-verify
 failures=0
 
@@ -37,12 +37,13 @@ reseal() {
   mv "$tmp" "$d/build.json"
 }
 
-# Replace the runtime byte at `offset` (hex) with `byte` (two hex digits).
+# Replace the runtime byte at `offset` (hex), which must currently be `old`, with `new`.
 patch_byte() {
-  local d=$1 offset=$2 byte=$3 hex
+  local d=$1 offset=$2 old=$3 new=$4 hex
   hex=$(sed 's/^0x//' "$d/runtime.hex" | tr -d '\n')
   local i=$((16#$offset * 2))
-  printf '0x%s%s%s\n' "${hex:0:i}" "$byte" "${hex:i+2}" >"$d/runtime.hex"
+  [[ ${hex:i:2} == "$old" ]] || { echo "patch_byte: byte 0x$offset is ${hex:i:2}, not $old" >&2; exit 1; }
+  printf '0x%s%s%s\n' "${hex:0:i}" "$new" "${hex:i+2}" >"$d/runtime.hex"
 }
 
 # The runtime with this mutation must not satisfy the proof layout for k.
@@ -56,7 +57,7 @@ kernel_rejects() {
 
 # The first case where the model disagrees with the reference for k, as `value calldata model spec`.
 counterexample() {
-  "$verify" table "$(tr -d '\n' <"$1/runtime.hex")" "$2" | awk -F'\t' '$3 != $4 { print; exit }'
+  "$verify" table "$(tr -d '\n' <"$1/runtime.hex")" "$2" | awk -F'\t' '$3 != $4 && !seen { print; seen = 1 }'
 }
 
 # expect <name> <expected-code> <dir> [k-for-kernel-and-model]
@@ -84,20 +85,27 @@ expect() {
 
 fresh() { rm -rf "$work/$1"; cp -r "$2" "$work/$1"; echo "$work/$1"; }
 
+# The kernel template must accept the unmodified runtimes, so a rejection below is about the bytes.
+for pair in "1:$counter" "2:$add_two"; do
+  if kernel_rejects "${pair#*:}" "${pair%%:*}"; then
+    echo "FAIL kernel template rejects the unmodified k=${pair%%:*} runtime" >&2; exit 1
+  fi
+done
+
 # --- Runtime bytes (offsets from the layout in RattleVerify/Proof/Layout.lean). -----------------
-d=$(fresh guard "$counter"); patch_byte "$d" 42 fd; reseal "$d"
+d=$(fresh guard "$counter"); patch_byte "$d" 42 fe fd; reseal "$d"
 expect guard-limit RUNTIME_NOT_PROVED "$d" 1
-d=$(fresh guard-up "$counter"); patch_byte "$d" 42 ff; reseal "$d"
+d=$(fresh guard-up "$counter"); patch_byte "$d" 42 fe ff; reseal "$d"
 expect guard-limit-up RUNTIME_NOT_PROVED "$d" 1
-d=$(fresh addend "$counter"); patch_byte "$d" 49 03; reseal "$d"
+d=$(fresh addend "$counter"); patch_byte "$d" 49 01 03; reseal "$d"
 expect addend RUNTIME_NOT_PROVED "$d" 1
-d=$(fresh selector "$counter"); patch_byte "$d" 0d 31; reseal "$d"
+d=$(fresh selector "$counter"); patch_byte "$d" 0d 30 31; reseal "$d"
 expect selector RUNTIME_NOT_PROVED "$d" 1
-d=$(fresh jump "$counter"); patch_byte "$d" 2b 4d; reseal "$d"
+d=$(fresh jump "$counter"); patch_byte "$d" 2b 40 4d; reseal "$d"
 expect jump-target RUNTIME_NOT_PROVED "$d" 1
-d=$(fresh jump-bad "$counter"); patch_byte "$d" 2b 41; reseal "$d"
+d=$(fresh jump-bad "$counter"); patch_byte "$d" 2b 40 41; reseal "$d"
 expect jump-target-invalid RUNTIME_NOT_PROVED "$d" 1
-d=$(fresh add-two-guard "$add_two"); patch_byte "$d" 42 fe; reseal "$d"
+d=$(fresh add-two-guard "$add_two"); patch_byte "$d" 42 fd fe; reseal "$d"
 expect add_two-guard-limit RUNTIME_NOT_PROVED "$d" 2
 
 # --- Swapped runtimes: the other proved literal under this MIR. ---------------------------------
@@ -122,13 +130,35 @@ expect swap-mir-and-runtime MANIFEST_IDENTITY "$d"
 d=$(fresh abi "$counter")
 jq '.functions[0].selector = "0xd6b46331"' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"
 expect manifest-selector ABI_MISMATCH "$d"
-d=$(fresh stale "$counter"); patch_byte "$d" 42 fd
+d=$(fresh stale "$counter"); patch_byte "$d" 42 fe fd
 expect stale-digest DIGEST_MISMATCH "$d"
 d=$(fresh extra "$counter"); echo extra >"$d/notes.txt"
 expect extra-file DIGEST_MISMATCH "$d"
 d=$(fresh schema "$counter")
 jq '.schema = "rattle-evm.build/3"' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"
 expect unknown-schema SCHEMA_UNKNOWN "$d"
+
+# --- Files and source proof status. ---------------------------------------------------------------
+d=$(fresh missing "$counter"); rm "$d/abi.json"
+expect missing-file DIGEST_MISMATCH "$d"
+d=$(fresh nonutf8 "$counter"); printf '\xff' >>"$d/mir.txt"; reseal "$d"
+expect non-utf8-mir MIR_HEADER "$d"
+d=$(fresh two-space "$counter"); echo extra >"$d/a  b"
+expect two-space-file DIGEST_MISMATCH "$d"
+d=$(fresh status "$counter")
+jq '.proof.status = "trust-me"' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"
+expect unknown-status SOURCE_STATUS "$d"
+d=$(fresh spoof "$counter")
+jq '.proof = {status: "proved"}' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"
+expect proved-without-digests SOURCE_STATUS "$d"
+
+# A report path that reaches the artifact directory through a symlink must be refused.
+d=$(fresh link "$counter"); ln -s "$d" "$work/link"
+if "$here/check.sh" "$d" --out "$work/link/report" >/dev/null 2>&1 || [[ -e $d/report ]]; then
+  echo "FAIL report-through-symlink: check.sh wrote inside the artifact directory"; failures=$((failures + 1))
+else
+  echo "ok   report-through-symlink: refused, nothing written"
+fi
 
 # --- Positive controls: the unmodified directories still prove. ---------------------------------
 for pair in "counter:$counter" "add_two:$add_two"; do

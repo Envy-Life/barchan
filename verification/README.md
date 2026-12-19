@@ -12,7 +12,7 @@ curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh
 sh /tmp/elan-init.sh -y --no-modify-path --default-toolchain leanprover/lean4:v4.33.1
 ```
 
-`check.sh` and `mutants.sh` need `sha256sum`, `jq`, `xxd` and `git`. `anvil-compare.sh` also needs Anvil 1.5.1 and `curl` (`eval "$(scripts/setup-toolchain.sh --env)"`). None of the scripts run Bazel.
+`check.sh` and `mutants.sh` need GNU coreutils and findutils (`sha256sum`, `realpath -m`, `find -printf`), `jq`, `xxd` and `git`. `anvil-compare.sh` also needs Anvil 1.5.1 and `curl` (`eval "$(scripts/setup-toolchain.sh --env)"`). None of the scripts run Bazel.
 
 ## Commands
 
@@ -87,21 +87,22 @@ Mismatch codes, in the order they are checked:
 
 | Area | Codes |
 | --- | --- |
-| Manifest and digests | `SCHEMA_UNKNOWN`, `MANIFEST_FIELD`, `DIGEST_MISMATCH`, `MANIFEST_IDENTITY`, `ABI_MISMATCH` |
+| Manifest and digests | `DIGEST_MISMATCH` (also a missing, unreadable or oddly named file), `SCHEMA_UNKNOWN`, `MANIFEST_FIELD`, `SOURCE_STATUS`, `MANIFEST_IDENTITY`, `ABI_MISMATCH` |
 | MIR | `MIR_HEADER`, `MIR_FUNCTION_COUNT`, `MIR_SIGNATURE`, `MIR_LOCALS`, `MIR_OP`, `MIR_MODE`, `MIR_TYPE`, `MIR_SHAPE`, `MIR_CONSTANT` |
 | Runtime | `RUNTIME_FORMAT`, `RUNTIME_NOT_PROVED`, `MIR_RUNTIME_MISMATCH` |
 | Proof and report | `KERNEL_CHECK`, `AXIOM_FORBIDDEN`, `REPORT_EXISTS` |
 
-The report copies the build's `proof.status` and `note` verbatim into `source_proof`. Replaying an unchecked translation stays `unchecked`. The bytecode theorem, the Rattle source and guard proofs, and the Anvil results are separate claims.
+The report copies the build's `proof` object into `source_proof.manifest`, with `verified_here: false`. `proof.status` must be `unchecked` or `proved`, and a `proved` claim must carry the crate and guard proof digests the compiler records; anything else is `SOURCE_STATUS`. This checker does not run Rattle, so it cannot tell a genuine `proved` manifest from a hand-edited one with well-formed digests: the status is the manifest's claim, never this checker's finding. Replaying an unchecked translation stays `unchecked`. The bytecode theorem, the Rattle source and guard proofs, and the Anvil results are separate claims.
 
 ## Trust boundary
 
 **Trusted, and not proved:**
 
 - **`Binder.parseMir`.** It maps `mir.txt` text to a `Mir.Op` term; from that term on, everything is kernel-checked. The binder's other comparisons run as compiled Lean.
+- **`Binder.literalFor` and `theoremFor`.** This table ties the MIR constant k to the runtime theorem for k. `mir_agrees` and the runtime theorems share `checkedAdd`, but no single Lean theorem connects a parsed MIR term to the runtime.
 - **`sha256sum`.** It produces the integrity digests. A wrong digest can cause a false failure but cannot bind the wrong bytes, because binding compares the whole runtime.
-- **`RattleVerify.Evm` as a description of Cancun.** For these opcodes the model is checked against Anvil 1.5.1 on 267 cases per runtime (`anvil-compare.sh`). That is evidence, not proof.
-- **The Lean kernel and toolchain.** `check.sh` runs `lake build`, the axiom allowlist in `Audit.lean`, `leanchecker` and a scan of the sources for `sorry`, `native_decide`, `bv_decide`, `axiom`, `implemented_by` and `extern`. Note that `native_decide` and `bv_decide` add per-theorem axioms, which is why the audit is an allowlist rather than a blocklist.
+- **`RattleVerify.Evm` as a description of Cancun.** For these opcodes the model is checked against Anvil 1.5.1 on 267 cases per runtime (`anvil-compare.sh`); the recorded results are in [`evidence/`](evidence/). That is evidence, not proof.
+- **The Lean kernel and toolchain.** `check.sh` runs `lake build`, the axiom allowlist in `Audit.lean`, `leanchecker RattleVerify` (which replays every declaration of every project module in the kernel) and a scan of the sources for `sorry`, `native_decide`, `bv_decide`, `axiom`, `implemented_by`, `extern`, `unsafe`, `debug.` options such as `skipKernelTC`, `run_cmd`/`run_elab`/`run_meta`, `addDecl` and `#eval`. A declaration added with the kernel check skipped would pass `lake build` and the axiom audit, so `leanchecker` must cover the whole project, not only the final file. Note that `native_decide` and `bv_decide` add per-theorem axioms, which is why the audit is an allowlist rather than a blocklist.
 
 **Out of scope:**
 
@@ -115,7 +116,7 @@ Any new runtime needs its own evidence.
 
 ## Negative controls
 
-`mutants.sh` copies a translated directory, changes one thing, and recomputes the digests so that integrity checks pass. Each control must fail with the code listed below. For runtime byte mutants, the script also checks that the kernel rejects `Layout mutant k` and that the model shows a counterexample against the reference.
+`mutants.sh` copies a translated directory, changes one thing, and recomputes the digests so that integrity checks pass. Each control must fail with the code listed below. For runtime byte mutants, the script also checks that the kernel rejects `Layout mutant k` and that the model shows a counterexample against the reference. It first requires the same Lean template to accept both unmodified runtimes, and it asserts each patched byte's old value, so a control cannot pass because the template or the byte layout broke.
 
 | Control | Expected | Model counterexample |
 | --- | --- | --- |
@@ -130,4 +131,7 @@ Any new runtime needs its own evidence.
 | MIR constant `1 → 3`, `strict → wrapping`, second add | `MIR_CONSTANT`, `MIR_MODE`, `MIR_SHAPE` | — |
 | Swapped MIR and runtime | `MANIFEST_IDENTITY` | — |
 | Manifest selector, unknown schema | `ABI_MISMATCH`, `SCHEMA_UNKNOWN` | — |
-| Stale digest, extra file | `DIGEST_MISMATCH` | — |
+| Stale digest, extra file, missing file, file name with two spaces | `DIGEST_MISMATCH` | — |
+| Non-UTF-8 `mir.txt` | `MIR_HEADER` | — |
+| Unknown `proof.status`, `proved` without proof digests | `SOURCE_STATUS` | — |
+| Report path into the artifact directory through a symlink | refused, exit 1, nothing written | — |

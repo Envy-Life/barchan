@@ -1,0 +1,13 @@
+{
+  "schema": "rattle-evm.anvil-compare/1",
+  "result": "agree",
+  "k": 2,
+  "crate": "add_two",
+  "runtime_bytes_sha256": "907a23dc3c64d527a4e01e5505c66c4bf8edee25ebe93f13348179f7a1458eae",
+  "cases": 267,
+  "anvil": "anvil Version: 1.5.1-v1.5.1",
+  "hardfork": "cancun",
+  "method": "anvil_setCode of runtime.hex at a fixed address, then eth_call per case on loopback",
+  "invocation": "verification/anvil-compare.sh <artifact-dir> --out <new-dir>",
+  "columns": "value, calldata, model (RattleVerify.Evm.run), spec (Spec.spec k), anvil"
+}
