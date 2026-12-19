@@ -1,5 +1,6 @@
 #!/bin/bash
-# RFC 0001 acceptance: each broken input must exit nonzero with a diagnostic and publish no artifacts.
+# RFC 0001 and RFC 0002 acceptance: each broken input must exit nonzero with a diagnostic and publish no
+# artifacts.
 #
 # Run after `eval "$(scripts/setup-toolchain.sh --env)"`, with no other rattle-evm run in progress. It builds
 # throwaway crates under rattle/scratch/ and works in .toolchain/failure-cases/, deleting both, and replaces
@@ -18,7 +19,7 @@ pin=rattle/COMPILER_HASH
 cleanup() {
   [ -f "$work/pin" ] && cp "$work/pin" "$pin"
   rm -rf "$work" "$scratch"
-  rm -rf "$root"/rattle/gen/{false_post,narrow_pre,wraps,constant,elsewhere}_evm_*
+  rm -rf "$root"/rattle/gen/{false_post,narrow_pre,wraps,constant,elsewhere,stored_narrow,stored_step}_evm_*
 }
 trap cleanup EXIT
 rm -rf "$work" "$scratch"
@@ -100,6 +101,36 @@ expect_failure "crate built without proofs" "mandatory providers" "$bin" build r
 
 crate elsewhere "$increment" "//examples/counter:counter"
 expect_failure "export of another package's crate" 'which is not in scratch/elsewhere' "$bin" build rattle/scratch/elsewhere --out "$out"
+
+# RFC 0002 wrappers. A wrapper's guard is proved like a pure one's, and its EVM.json must fit the export.
+stored() { # NAME STEP SLOT BODY-OF-lib.rt
+  crate "$1" "$4"
+  printf '{"version":1,"kind":"stored-counter","step":"%s","slot":%s}\n' "$2" "$3" > "$scratch/$1/EVM.json"
+}
+narrow='#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 100 }
+    ensures { result ≡ x + 1 }
+{
+    x + 1
+}'
+stored stored_narrow increment 0 "$narrow"
+expect_failure "wrapped precondition stricter than the guard" 'theorem of //gen/stored_narrow_evm_guard' "$bin" build rattle/scratch/stored_narrow --out "$out"
+stored stored_slot increment 1 "$increment"
+expect_failure "unsupported storage slot" 'stored_slot.*field .slot.: unsupported slot 1' "$bin" build rattle/scratch/stored_slot --out "$out"
+stored stored_step decrement 0 "$increment"
+expect_failure "unknown step" 'stored_step.*field .step.: .decrement. is not exported' "$bin" build rattle/scratch/stored_step --out "$out"
+
+# A saved configuration edited after the build fails replay before any node starts.
+good=$work/good
+if "$bin" build rattle/examples/stored_counter --out "$good" > "$work/good.log" 2>&1; then
+  sed -i 's/"slot":0/"slot":1/' "$good/stored_counter/EVM.json"
+  expect_failure "edited saved EVM.json" 'EVM.json does not match its digest' "$bin" test-artifacts "$good/stored_counter" --oracle rattle/examples/stored_counter/ORACLE --anvil /nonexistent/anvil
+else
+  echo "FAIL could not build rattle/examples/stored_counter for the replay case"
+  tail -5 "$work/good.log"
+  failures=$((failures + 1))
+fi
 
 # Corrupt and foreign MIR, read by the exporter itself, which Bazel builds as a tool (exec configuration).
 rtm=$(cd rattle && "$bazel" cquery --output=files --output_groups=mir //examples/counter:evm 2> /dev/null | head -1)
