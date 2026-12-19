@@ -138,7 +138,9 @@ fn function(f: &Function) -> Vec<String> {
                 line(format!("r := {}", value(v)));
                 line("leave".to_owned());
             }
-            Op::Binary { .. } | Op::Unsupported { .. } => unreachable!("validated: strict addition only"),
+            Op::Binary { .. } | Op::Cond { .. } | Op::Unsupported { .. } => {
+                unreachable!("validated: strict addition only")
+            }
         }
     }
     out.push("}".to_owned());
