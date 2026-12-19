@@ -1,0 +1,135 @@
+#!/bin/bash
+# RFC 0001 acceptance: each broken input must exit nonzero with a diagnostic and publish no artifacts.
+#
+# Run after `eval "$(scripts/setup-toolchain.sh --env)"`, with no other rattle-evm run in progress. It builds
+# throwaway crates under rattle/scratch/ and works in .toolchain/failure-cases/, deleting both, and replaces
+# rattle/COMPILER_HASH for one case, restoring it on exit.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root" || exit 1
+bazel=${RATTLE_EVM_BAZEL:-bazel}
+bin=$root/target/debug/rattle-evm
+scratch=$root/rattle/scratch
+work=$root/.toolchain/failure-cases
+out=$work/out # must stay empty: no case may publish artifacts
+pin=rattle/COMPILER_HASH
+
+# shellcheck disable=SC2329 # Called by the EXIT trap.
+cleanup() {
+  [ -f "$work/pin" ] && cp "$work/pin" "$pin"
+  rm -rf "$work" "$scratch"
+  rm -rf "$root"/rattle/gen/{false_post,narrow_pre,wraps,constant,elsewhere}_evm_*
+}
+trap cleanup EXIT
+rm -rf "$work" "$scratch"
+mkdir -p "$out"
+cp "$pin" "$work/pin"
+cargo build --locked --quiet || exit 1
+failures=0
+
+crate() { # NAME BODY-OF-lib.rt [CRATE-ATTRIBUTE]
+  mkdir -p "$scratch/$1/src" "$scratch/$1/proofs"
+  sed "s/counter/$1/" rattle/examples/counter/BUILD.bazel > "$scratch/$1/BUILD.bazel"
+  if [ -n "${3-}" ]; then sed -i "s|crate = \":$1\"|crate = \"$3\"|" "$scratch/$1/BUILD.bazel"; fi
+  cp rattle/examples/counter/proofs/Lib.antt "$scratch/$1/proofs/"
+  printf '%s\n' "$2" > "$scratch/$1/src/lib.rt"
+}
+
+expect_failure() { # NAME PATTERN COMMAND...
+  local name=$1 pattern=$2
+  shift 2
+  local log=$work/$name.log
+  "$@" > "$log" 2>&1
+  local status=$?
+  local published
+  published=$(find "$out" -mindepth 1 -maxdepth 1 -not -name '.*' | wc -l)
+  if [ $status -ne 0 ] && grep -qE "$pattern" "$log" && [ "$published" -eq 0 ]; then
+    echo "PASS $name: $(grep -E "$pattern" "$log" | head -1 | cut -c1-160)"
+  else
+    echo "FAIL $name (exit $status, $published artifact dirs, pattern /$pattern/)"
+    tail -5 "$log"
+    failures=$((failures + 1))
+  fi
+}
+
+increment='#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 255 }
+    ensures { result ≡ x + 1 }
+{
+    x + 1
+}'
+
+crate false_post '#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 255 }
+    ensures { result ≡ x + 2 }
+{
+    x + 1
+}'
+expect_failure "false postcondition" 'theorem of //scratch/false_post:false_post' "$bin" build rattle/scratch/false_post --out "$out"
+
+crate narrow_pre '#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 100 }
+    ensures { result ≡ x + 1 }
+{
+    x + 1
+}'
+expect_failure "precondition stricter than the guard" 'theorem of //gen/narrow_pre_evm_guard' "$bin" build rattle/scratch/narrow_pre --out "$out"
+
+crate wraps '#[total]
+pub fn increment(x: u8) -> u8
+    ensures { result ≡ (x + 1) % 256 }
+{
+    x.wrapping_add(1)
+}'
+expect_failure "unsupported operation" 'wraps::increment: .*unsupported' "$bin" build rattle/scratch/wraps --out "$out"
+
+crate constant '#[total]
+pub fn increment(x: u8) -> u8
+    ensures { result ≡ 5 }
+{
+    5
+}'
+expect_failure "result the guard proof can't state" 'constant::increment: returns a constant' "$bin" build rattle/scratch/constant --out "$out"
+
+crate unproved "$increment"
+sed -i 's/visibility = \["\/\/visibility:public"\],/&\n    proved = False,/' "$scratch/unproved/BUILD.bazel"
+expect_failure "crate built without proofs" "mandatory providers" "$bin" build rattle/scratch/unproved --out "$out"
+
+crate elsewhere "$increment" "//examples/counter:counter"
+expect_failure "export of another package's crate" 'which is not in scratch/elsewhere' "$bin" build rattle/scratch/elsewhere --out "$out"
+
+# Corrupt and foreign MIR, read by the exporter itself, which Bazel builds as a tool (exec configuration).
+rtm=$(cd rattle && "$bazel" cquery --output=files --output_groups=mir //examples/counter:evm 2> /dev/null | head -1)
+rtm=$root/rattle/$rtm
+exporter=$(find -L "$(cd rattle && "$bazel" info output_path 2> /dev/null)" -path '*exec*/bin/export/rattle_evm_export' -type f | head -1)
+if [ ! -f "$rtm" ] || [ ! -x "$exporter" ]; then
+  echo "FAIL could not find the counter's .rtm ($rtm) or the exporter ($exporter); run \`rattle-evm build rattle/examples/counter\` first"
+  exit 1
+fi
+export_args=(--crate counter --target //examples/counter:counter --function increment --output "$work/x")
+head -c 100 "$rtm" > "$work/truncated.rtm"
+expect_failure "truncated MIR" 'damaged' "$exporter" "${export_args[@]}" "$work/truncated.rtm"
+python3 -I -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[-3] ^= 0x40; open(sys.argv[2], "wb").write(b)' "$rtm" "$work/flipped.rtm"
+expect_failure "MIR with a flipped byte" 'damaged' "$exporter" "${export_args[@]}" "$work/flipped.rtm"
+sed 's/^rattle [0-9a-f]\{4\}/rattle ffff/' "$rtm" > "$work/otherc.rtm"
+expect_failure "MIR from another compiler" 'another version of the compiler' "$exporter" "${export_args[@]}" "$work/otherc.rtm"
+expect_failure "missing function" 'has no function counter::nope' "$exporter" --crate counter --target //examples/counter:counter --function nope --output "$work/x" "$rtm"
+
+# A different compiler than the one pinned in rattle/COMPILER_HASH. The trap restores the pin.
+echo 0123456789abcdef > "$pin"
+expect_failure "wrong compiler version" 'pins compiler 0123456789abcdef' "$bin" build rattle/examples/counter --out "$out"
+cp "$work/pin" "$pin"
+
+# solc: the wrong release, and a pinned-looking solc whose JSON reports an error.
+printf '#!/bin/sh\necho "Version: 0.8.29+commit.ab55807c.Linux.g++"\n' > "$work/solc-old"
+# shellcheck disable=SC2016 # The single-quoted text is the fake solc's own script.
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "Version: 0.8.30+commit.73712a01.Linux.g++"; exit; }\ncat >/dev/null\necho '"'"'{"errors":[{"severity":"error","formattedMessage":"injected failure"}]}'"'"'\n' > "$work/solc-bad"
+chmod +x "$work/solc-old" "$work/solc-bad"
+expect_failure "wrong solc version" 'requires solc 0.8.30' "$bin" build rattle/examples/counter --out "$out" --solc "$work/solc-old"
+expect_failure "failed solc invocation" 'injected failure' "$bin" build rattle/examples/counter --out "$out" --solc "$work/solc-bad"
+
+echo "failure cases: $failures failed"
+exit $((failures > 0))

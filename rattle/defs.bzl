@@ -1,0 +1,118 @@
+"""Exports proved functions' MIR for rattle-evm (RFC 0001).
+
+`rattle_evm_export` builds the crate's own `.rtm`, runs the exporter on it, and returns the export beside
+the crate's theorem. The theorem is an input of the export action, and `ProofInfo.checks` (the theorems of
+the crate's dependencies and tests) are among the target's default outputs, as upstream's `rattle_library`
+does it. So one `bazel build` gives an export only if the crate, its dependencies and its tests proved, and
+`--norun_validations` can't skip any of them.
+
+Output groups: `export` (the export text), `theorem` (the crate's proof file) and `mir` (the crate's `.rtm`).
+"""
+
+load("@rattle//bazel:limits.bzl", "LIMIT_ATTRIBUTES", "limit_words")
+load("@rattle//bazel:proofs.bzl", "ProofInfo")
+load("@rattle//bazel:rules.bzl", "CrateInfo")
+
+def _max_type_depth(words):
+    for i in range(len(words) - 1):
+        if words[i] == "--max-type-depth":
+            return words[i + 1]
+    return None
+
+def _require_checked(ctx):
+    if ctx.var.get("checked", "off") != "off":
+        fail("rattle-evm needs every proof checked here; drop --define checked=%s" % ctx.var["checked"])
+
+def _export_impl(ctx):
+    _require_checked(ctx)
+    crate = ctx.attr.crate
+    label = crate.label
+    if label.repo_name != "":
+        fail("rattle-evm exports crates of this module only, not %s" % label)
+    if len(ctx.attr.functions) != len({f: None for f in ctx.attr.functions}):
+        fail("functions lists a name twice: %s" % ctx.attr.functions)
+    own = [f for f in crate[CrateInfo].mir.to_list() if f.owner == label and f.extension == "rtm"]
+    if len(own) != 1:
+        fail("expected one .rtm of %s, found %s" % (label, own))
+    proof = crate[ProofInfo]
+
+    out = ctx.actions.declare_file(ctx.label.name + ".txt")
+    args = ctx.actions.args()
+    args.add("--crate", label.name)
+    args.add("--target", "//%s:%s" % (label.package, label.name))
+    args.add_all(ctx.attr.functions, before_each = "--function")
+    args.add("--output", out)
+    depth = _max_type_depth(limit_words(ctx))
+    if depth:
+        args.add("--max-type-depth", depth)
+    args.add(own[0])
+    ctx.actions.run(
+        executable = ctx.executable._exporter,
+        arguments = [args],
+        # The theorem is an input, so the export waits for this crate's proof even if proves_on_build is False.
+        inputs = [own[0], proof.theorem],
+        outputs = [out],
+        mnemonic = "RattleEvmExport",
+        progress_message = "Exporting %s for the EVM" % label,
+    )
+    return [
+        DefaultInfo(files = depset([out, proof.theorem], transitive = [proof.checks])),
+        OutputGroupInfo(
+            export = depset([out]),
+            mir = depset(own),
+            theorem = depset([proof.theorem]),
+        ),
+    ]
+
+rattle_evm_export = rule(
+    doc = "Functions of a proved crate, in rattle-evm's MIR export format.",
+    implementation = _export_impl,
+    attrs = LIMIT_ATTRIBUTES | {
+        # Requiring ProofInfo refuses `proved = False` crates, which don't provide it.
+        "crate": attr.label(mandatory = True, providers = [CrateInfo, ProofInfo]),
+        "functions": attr.string_list(mandatory = True, allow_empty = False),
+        "_exporter": attr.label(default = "//export:rattle_evm_export", executable = True, cfg = "exec"),
+    },
+)
+
+def _proved_impl(ctx):
+    _require_checked(ctx)
+    proof = ctx.attr.crate[ProofInfo]
+    return [
+        DefaultInfo(files = depset([proof.theorem], transitive = [proof.checks])),
+        OutputGroupInfo(theorem = depset([proof.theorem])),
+    ]
+
+rattle_evm_proved = rule(
+    doc = "The theorem of a proved crate, built only if it and everything below it proved.",
+    implementation = _proved_impl,
+    attrs = {"crate": attr.label(mandatory = True, providers = [ProofInfo])},
+)
+
+def _table_impl(ctx):
+    rattle, program = ctx.executable._rattle, ctx.attr.program
+    mir = program[CrateInfo].mir.to_list()
+    table = ctx.actions.declare_file(ctx.label.name + ".txt")
+    outcome = ctx.actions.declare_file(ctx.label.name + ".outcome")
+    ctx.actions.run_shell(
+        command = """
+"$1" interpret --crate-name "$2" --output "$3" ${@:5} > "$4" || exit
+head -n 1 "$3" | grep -qx 'returned 0' || { echo "the host harness ended with: $(cat "$3")" >&2; exit 1; }
+""",
+        arguments = [rattle.path, program.label.name, outcome.path, table.path] + limit_words(ctx) + [f.path for f in mir],
+        inputs = mir,
+        tools = [rattle],
+        outputs = [table, outcome],
+        mnemonic = "RattleEvmTable",
+        progress_message = "Running %s in Rattle's interpreter" % program.label,
+    )
+    return [DefaultInfo(files = depset([table])), OutputGroupInfo(table = depset([table]))]
+
+rattle_evm_table = rule(
+    doc = "Runs a program's MIR in Rattle's interpreter, and keeps what it prints.",
+    implementation = _table_impl,
+    attrs = LIMIT_ATTRIBUTES | {
+        "program": attr.label(mandatory = True, providers = [CrateInfo]),
+        "_rattle": attr.label(default = "@rattle//bazel:rattle", executable = True, cfg = "exec"),
+    },
+)

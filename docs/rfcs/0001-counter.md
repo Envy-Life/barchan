@@ -1,6 +1,6 @@
 # RFC 0001 · Compile a pure counter step to the EVM
 
-**Status** Proposed · **Milestone** 1 · **Date** 2026-12-19
+**Status** Implemented (prototype) · **Milestone** 1 · **Date** 2026-12-19
 
 ## Decision
 
@@ -10,14 +10,14 @@ The first contract computes the next counter value. The caller supplies the curr
 
 ## What a user should be able to do
 
-These commands describe the proposed interface.
+A Rattle crate is a directory, not a single file, so the commands take the crate's directory.
 
 ```sh
-rattle-evm build examples/counter.rt
-rattle-evm test examples/counter.rt
+rattle-evm build rattle/examples/counter
+rattle-evm test rattle/examples/counter
 ```
 
-`build` checks the example's Rattle proof and produces `out/counter/` with readable `counter.yul`, `abi.json`, `creation.hex`, `runtime.hex` and `build.json`. It makes no network calls to a chain. `test` builds the same target, starts a disposable loopback-only Anvil node, deploys the creation code, checks the installed runtime and runs the cases below. It stops the node on success or failure.
+`build` checks the example's Rattle proof and produces `out/counter/` with readable `counter.yul`, `abi.json`, `creation.hex`, `runtime.hex` and `build.json`, plus `mir.txt`, the exported function that `test` reads. It makes no network calls to a chain. `test` builds the same target, starts a disposable loopback-only Anvil node, deploys the creation code, checks the installed runtime and runs the cases below. It stops the node on success or failure.
 
 ### One function, one rule
 
@@ -106,16 +106,36 @@ object "Counter" {
 
 With the settings above, the hand-written Yul compiled twice to identical output (82 bytes of creation code, 71 bytes of runtime). Anvil installed the expected runtime. All 255 inputs from 0 through 254 returned their successor, including a repeat call for 41. Eight calls reverted with empty data. They covered 255, 256, a high byte set, a wrong selector, empty calldata, a missing byte, a trailing byte and a call carrying one wei.
 
-This checks the example and its ABI. The Rattle proof and generated-code tests below are still open.
+This checked the example and its ABI before the compiler existed. The generated Yul for the real `counter` export has the same checks. It dispatches on the selector and calls one Yul function per exported function, so it compiles to 92 bytes of creation code and 81 of runtime. Every malformed call above still reverts with empty data.
 
 ## Acceptance criteria
 
-- [ ] A clean checkout with the documented toolchain can run both proposed commands. Repeated builds of identical inputs produce identical bytecode.
-- [ ] A real `.rtm` fixture drives code generation. A second proved fixture that adds two, with a matching precondition, returns 43 for 41 and reverts for 254. This catches a hard-coded counter.
-- [ ] On Anvil, all 255 valid inputs agree with both the Rattle function exercised by a host test harness and an independent integer oracle. Check 255 separately as a revert. Never call the Rattle function outside its precondition.
-- [ ] Every malformed call in the table reverts with empty data. Deployment produces the expected runtime.
-- [ ] A false postcondition, corrupt MIR, wrong compiler version, unsupported operation and failed `solc` invocation each produce a nonzero exit and an actionable diagnostic. None publishes new deployable artifacts.
-- [ ] The demo reports the Rattle proof result and the EVM test results separately.
+- [x] A clean checkout with the documented toolchain can run both proposed commands. Repeated builds of identical inputs produce identical bytecode.
+- [x] A real `.rtm` fixture drives code generation. A second proved fixture that adds two, with a matching precondition, returns 43 for 41 and reverts for 254. This catches a hard-coded counter.
+- [x] On Anvil, all 255 valid inputs agree with both the Rattle function exercised by a host test harness and an independent integer oracle. Check 255 separately as a revert. Never call the Rattle function outside its precondition.
+- [x] Every malformed call in the table reverts with empty data. Deployment produces the expected runtime.
+- [x] A false postcondition, corrupt MIR, wrong compiler version, unsupported operation and failed `solc` invocation each produce a nonzero exit and an actionable diagnostic. None publishes new deployable artifacts.
+- [x] The demo reports the Rattle proof result and the EVM test results separately.
+
+The first criterion was checked on one machine (Ubuntu 26.04, 28 cores), not on a fresh checkout elsewhere. `scripts/failure-cases.sh` runs the fifth.
+
+## Implementation decisions
+
+These settle the questions that the proposal left open.
+
+**The adapter.** `rattle/export` is a small Rattle program in a separate Bazel module, `rattle/`, modelled on upstream's `compiler/cli/listing`. It reads the `.rtm` with the pinned compiler's own `disk::read_with_limits`, so Rattle itself rejects damaged files, files of another kind or limits, and files that another compiler build wrote (its `SOURCE_HASH`). A forked `rattle` subcommand was rejected because any edit changes that hash and forces another bootstrap. A Rust decoder was rejected because the format is internal and unversioned.
+
+**The export format.** `src/mir/export.rs` documents a strict line format, now schema `rattle-evm-mir 2`. One export covers a crate: its name, the Bazel label of the proved crate it came from, and one section per function that the crate's `rattle_evm_export` target named `evm` lists. The exporter prints every top-level statement and names each one outside the subset, including every binary operator, so the validator decides what to reject. The reader recomputes Rattle's FNV item id of each function and accepts only identifier names, because names reach file paths, Yul and generated Rattle source. `rattle/COMPILER_HASH` pins the compiler, and a missing pin is an error. A real export of `x + 1` is `assign 1 binary add strict u8 copy 0 const u8 1` and `return copy 1`, plus eight scratch locals of other types that no statement uses. The translator allows unused locals of any type. Nested statement bodies are exported as their variant only; representing control flow will need a new schema.
+
+**Binding the proof.** `rattle/defs.bzl` makes the crate's `ProofInfo.theorem` an input of the export action and puts its `ProofInfo.checks` among the target's default outputs, as upstream's `rattle_library` does, so one `bazel build` gives an export only if the crate, its dependencies and its tests proved, even under `--norun_validations`. For a library, that file is `NAME.typing`, which the typing step writes from the checked `NAME.theorem`. The rule requires `ProofInfo`, which refuses `proved = False`, and fails under `--define checked=take` or `record`. `build` also refuses a crate with `unproved` modules and an export whose label lies outside the crate directory it was given. It hashes the crate's sources before the first Bazel build and again after the guard proof, and checks that the crate's theorem did not change in between, so the proofs, the export and the recorded digests describe one snapshot. The proved MIR and the exported `.rtm` still come from separate build steps, so their correspondence remains trusted. Exporting the MIR that `rattle verdict --mir` checked would close that gap later.
+
+**The precondition and the guard.** MIR carries no contracts, so the translator cannot read the precondition. Instead `build` generates a crate, `gen/NAME_evm_guard`, with one function per exported function, such as `admitted_increment(x: u8) -> u8 requires { x ≤ B } ensures { result ≡ x + K } { NAME::increment(x) }`. `B` is the largest input the Yul guards admit and `K` the constant the function adds; one analysis of the validated MIR derives both, and the tests check it against the interpreter on every input. Rattle must prove each call's precondition, so a precondition stricter than the guard fails the build. The other direction is the original crate's own obligation that `x + K` doesn't overflow. The `ensures` also checks the exported constant against the function's contract. A function whose result is not of the form `x + K` is rejected with a diagnostic.
+
+**The host harness.** `test` generates `gen/NAME_evm_table`, an unproved program that prints `<function> x f(x)` for every admitted input of every exported function, and runs it with `rattle interpret` over the same `.rtm` files. Each input must agree across Rattle's interpreter, the translator's own model of the MIR, the integer oracle in the example's `ORACLE` file, and Anvil.
+
+**Artifacts.** `build.json` (schema `rattle-evm.build/2`) lists the contract and each function. Publication takes a lock, never replaces a proved build with unchecked `translate` output, and deletes the previous artifacts only after the new ones are in place. `test-artifacts` checks every output against its digest in `build.json` before deploying.
+
+**Beyond one function.** The milestone needs one function, but the base supports several in one contract: `rattle/examples/steps` exports two, each with its own selector, guard proof, host run and call matrix. The calldata length, argument decoding and arithmetic guards are per function; call value and unknown selectors are rejected for the whole contract.
 
 ## What the result would establish
 

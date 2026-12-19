@@ -1,0 +1,23 @@
+[package]
+name = "rattle-evm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Experimental translator from one proved Rattle MIR function to EVM bytecode via Yul"
+license = "Apache-2.0"
+publish = false
+
+[workspace]
+exclude = ["vendor"]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+hex = "0.4"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tiny-keccak = { version = "2", features = ["keccak"] }
+ureq = { version = "2", features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3"

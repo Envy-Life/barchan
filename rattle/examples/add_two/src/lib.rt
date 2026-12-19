@@ -1,0 +1,9 @@
+//! RFC 0001: the next counter value, for a caller that supplies the current one.
+
+#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 254 }
+    ensures { result ≡ x + 2 }
+{
+    x + 2
+}
