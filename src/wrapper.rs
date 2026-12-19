@@ -17,6 +17,13 @@ pub const FILE: &str = "EVM.json";
 pub const VERSION: u64 = 1;
 const STORED_COUNTER: &str = "stored-counter";
 
+/// A parsed `EVM.json` and its exact bytes, which are published and digested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WrapperFile {
+    pub wrapper: Wrapper,
+    pub bytes: Vec<u8>,
+}
+
 /// A validated wrapper configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wrapper {
@@ -65,8 +72,9 @@ impl Wrapper {
         Ok(wrapper)
     }
 
-    /// Reads `<crate_dir>/EVM.json` if it exists, returning the configuration and the file's exact bytes.
-    pub fn load(crate_dir: &std::path::Path) -> Result<Option<(Wrapper, Vec<u8>)>> {
+    /// Reads `<crate_dir>/EVM.json` if it exists. A directory, a dangling symlink or an unreadable file is an
+    /// error, not an absent configuration.
+    pub fn load(crate_dir: &std::path::Path) -> Result<Option<WrapperFile>> {
         let path = crate_dir.join(FILE);
         let bytes = match std::fs::read(&path) {
             Ok(b) => b,
@@ -74,7 +82,7 @@ impl Wrapper {
             Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
         };
         let wrapper = Wrapper::parse(&bytes).with_context(|| format!("invalid wrapper {}", path.display()))?;
-        Ok(Some((wrapper, bytes)))
+        Ok(Some(WrapperFile { wrapper, bytes }))
     }
 
     /// The configuration as recorded in `build.json`.
@@ -127,6 +135,23 @@ mod tests {
         let w = Wrapper::parse(text.as_bytes()).unwrap();
         assert_eq!(w, Wrapper::StoredCounter(StoredCounter { step: "increment".into(), slot: 0 }));
         assert_eq!(w.json().to_string(), text);
+    }
+
+    #[test]
+    fn only_a_missing_file_selects_the_pure_abi() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Wrapper::load(dir.path()).unwrap(), None);
+        let path = dir.path().join(FILE);
+        std::os::unix::fs::symlink(dir.path().join("nowhere"), &path).unwrap();
+        assert!(Wrapper::load(dir.path()).is_err(), "a dangling symlink");
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(Wrapper::load(dir.path()).is_err(), "a directory");
+        std::fs::remove_dir(&path).unwrap();
+        let text = r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0}"#;
+        std::fs::write(&path, text).unwrap();
+        let file = Wrapper::load(dir.path()).unwrap().unwrap();
+        assert_eq!((file.wrapper, file.bytes), (Wrapper::parse(text.as_bytes()).unwrap(), text.as_bytes().to_vec()));
     }
 
     #[test]

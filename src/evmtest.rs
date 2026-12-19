@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
-use serde_json::Value;
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
 
 use crate::artifacts;
 use crate::codegen;
@@ -32,6 +32,13 @@ pub struct Report {
 impl Report {
     fn check(&mut self, name: String, ok: bool, detail: impl FnOnce() -> String) {
         if ok { self.passed.push(name) } else { self.failed.push(format!("{name}: {}", detail())) }
+    }
+
+    /// Passes `name` when `ok` holds and no failure was recorded since `start` (a `failed.len()`). The
+    /// individual failures are already listed.
+    fn since(&mut self, start: usize, name: String, ok: bool) {
+        let clean = self.failed.len() == start;
+        self.check(name, clean && ok, || "see the failures above".to_owned());
     }
 }
 
@@ -67,16 +74,11 @@ pub struct Published {
 pub fn published(dir: &Path) -> Result<Published> {
     let manifest = artifacts::read_verified(dir)?;
     let export = published_export(dir)?;
-    let config = dir.join(wrapper::FILE);
-    let wrapper = if manifest["schema"] == artifacts::SCHEMA_WRAPPED {
-        verify_wrapped(dir, &manifest, &export)?
-    } else {
-        if config.exists() || manifest["outputs"].get(wrapper::FILE).is_some() {
-            bail!("{} has {} but schema {}", dir.display(), wrapper::FILE, manifest["schema"]);
-        }
-        None
-    };
-    let (abi, _) = codegen::contract(&export, wrapper.as_ref())?;
+    let wrapper = read_wrapper(dir, &manifest)?;
+    let (abi, source) = codegen::contract(&export, wrapper.as_ref())?;
+    if manifest["schema"] == artifacts::SCHEMA_WRAPPED {
+        check_derived(dir, &manifest, &export, &abi, &source, wrapper.is_some())?;
+    }
     Ok(Published {
         export,
         wrapper,
@@ -86,28 +88,36 @@ pub fn published(dir: &Path) -> Result<Published> {
     })
 }
 
-fn verify_wrapped(dir: &Path, manifest: &Value, export: &Export) -> Result<Option<Wrapper>> {
-    let at = |what: &str| format!("{}: {what}", dir.join("build.json").display());
-    let wrapper = match manifest["wrapper"] {
-        Value::Null => None,
-        _ => {
-            let bytes = fs::read(dir.join(wrapper::FILE)).with_context(|| at("the wrapper has no EVM.json"))?;
-            let w = Wrapper::parse(&bytes).with_context(|| at("the saved EVM.json is invalid"))?;
-            if manifest["wrapper"] != w.json() {
-                bail!("{}", at("`wrapper` does not match the saved EVM.json"));
-            }
-            if manifest["inputs"][wrapper::FILE]["sha256"] != artifacts::sha256_hex(&bytes) {
-                bail!("{}", at("the EVM.json input digest does not match the saved file"));
-            }
-            Some(w)
-        }
-    };
-    let yul_name = format!("{}.yul", export.crate_name);
-    let mut expected: BTreeSet<String> =
-        [yul_name.as_str(), "abi.json", "creation.hex", "runtime.hex", "mir.txt"].map(str::to_owned).into();
-    if wrapper.is_some() {
-        expected.insert(wrapper::FILE.to_owned());
+/// The wrapper `dir` was built with: none under schema 2, which must not hold an `EVM.json`, else the saved
+/// file, which must match the recorded `wrapper` and input digest.
+fn read_wrapper(dir: &Path, manifest: &Value) -> Result<Option<Wrapper>> {
+    let build_json = dir.join("build.json");
+    let config = dir.join(wrapper::FILE);
+    if manifest["schema"] != artifacts::SCHEMA_WRAPPED {
+        let has_config = config.symlink_metadata().is_ok() || manifest["outputs"].get(wrapper::FILE).is_some();
+        ensure!(!has_config, "{} has {} but schema {}", dir.display(), wrapper::FILE, manifest["schema"]);
+        return Ok(None);
     }
+    if manifest["wrapper"].is_null() {
+        return Ok(None);
+    }
+    let at = build_json.display();
+    let bytes = fs::read(&config).with_context(|| format!("{at}: the wrapper has no EVM.json"))?;
+    let w = Wrapper::parse(&bytes).with_context(|| format!("{at}: the saved EVM.json is invalid"))?;
+    ensure!(manifest["wrapper"] == w.json(), "{at}: `wrapper` does not match the saved EVM.json");
+    ensure!(
+        manifest["inputs"][wrapper::FILE]["sha256"] == artifacts::sha256_hex(&bytes),
+        "{at}: the EVM.json input digest does not match the saved file"
+    );
+    Ok(Some(w))
+}
+
+/// Checks a schema 3 directory against what the translator derives from its `mir.txt` and wrapper: exactly
+/// the expected files, the recorded endpoints and MIR items, and the saved Yul and ABI.
+fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: &str, wrapped: bool) -> Result<()> {
+    let build_json = dir.join("build.json");
+    let at = build_json.display();
+    let expected: BTreeSet<String> = artifacts::output_names(&export.crate_name, wrapped).into_iter().collect();
     let listed: BTreeSet<String> =
         manifest["outputs"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
     let mut present = BTreeSet::new();
@@ -117,40 +127,28 @@ fn verify_wrapped(dir: &Path, manifest: &Value, export: &Export) -> Result<Optio
             present.insert(name);
         }
     }
-    if listed != expected || present != expected {
-        bail!(
-            "{}",
-            at(&format!(
-                "expected exactly the outputs {expected:?}; build.json lists {listed:?} and the directory holds {present:?}"
-            ))
-        );
-    }
-    let (abi, source) = codegen::contract(export, wrapper.as_ref())?;
-    if manifest["endpoints"] != artifacts::endpoints(export, &abi) {
-        bail!("{}", at("`endpoints` differ from those the wrapper and MIR define"));
-    }
-    if manifest["mir"]["schema"] != crate::mir::export::SCHEMA {
-        bail!("{}", at("`mir.schema` does not match mir.txt"));
-    }
-    let items: Vec<Value> = manifest["mir"]["items"].as_array().cloned().unwrap_or_default();
-    let ids: Vec<(String, String)> =
-        export.functions.iter().map(|f| (f.qualified_name(), f.item_id.to_string())).collect();
-    let recorded: Vec<(String, String)> = items
-        .iter()
-        .map(|i| {
-            (i["item"].as_str().unwrap_or_default().to_owned(), i["item_id"].as_str().unwrap_or_default().to_owned())
-        })
-        .collect();
-    if recorded != ids {
-        bail!("{}", at("`mir.items` differ from mir.txt"));
-    }
-    if fs::read_to_string(dir.join(&yul_name))? != source {
-        bail!("{}", at(&format!("{yul_name} is not what the translator generates from mir.txt and the wrapper")));
-    }
-    if fs::read(dir.join("abi.json"))? != [serde_json::to_string_pretty(&abi.json())?.as_bytes(), b"\n"].concat() {
-        bail!("{}", at("abi.json differs from the endpoints"));
-    }
-    Ok(wrapper)
+    ensure!(
+        listed == expected && present == expected,
+        "{at}: expected exactly the outputs {expected:?}; build.json lists {listed:?} and the directory holds {present:?}"
+    );
+    ensure!(
+        manifest["endpoints"] == artifacts::endpoints(export, abi),
+        "{at}: `endpoints` differ from those the wrapper and MIR define"
+    );
+    ensure!(
+        manifest["mir"] == json!({ "schema": export::SCHEMA, "items": artifacts::source_items(export) }),
+        "{at}: `mir` does not describe mir.txt"
+    );
+    let yul_name = format!("{}.yul", export.crate_name);
+    ensure!(
+        fs::read_to_string(dir.join(&yul_name))? == yul,
+        "{at}: {yul_name} is not what the translator generates from mir.txt and the wrapper"
+    );
+    ensure!(
+        fs::read(dir.join("abi.json"))? == artifacts::pretty(&abi.json()),
+        "{at}: abi.json differs from the endpoints"
+    );
+    Ok(())
 }
 
 /// `oracle` must list exactly the exported functions, by their source names. `host`, if given, holds what
@@ -177,8 +175,10 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
 
     match &p.wrapper {
         None => {
-            for (i, (f, entry)) in export.functions.iter().zip(&p.abi.functions).enumerate() {
-                let host = host.map(|h| h[i].as_slice());
+            for entry in &p.abi.functions {
+                let i = export.functions.iter().position(|f| Some(f.item_id) == entry.source);
+                let i = i.expect("a pure endpoint has its function");
+                let (f, host) = (&export.functions[i], host.map(|h| h[i].as_slice()));
                 function_matrix(&node, &address, f, entry, oracle, host, &mut report)?;
             }
         }
@@ -205,7 +205,7 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
 
 /// Deploys the creation code and checks the installed runtime before any other transaction. Returns the
 /// address, or `None` after recording a mismatch.
-pub(crate) fn deploy(node: &Node, p: &Published, report: &mut Report) -> Result<Option<String>> {
+fn deploy(node: &Node, p: &Published, report: &mut Report) -> Result<Option<String>> {
     let (address, installed) = node.deploy(&p.creation)?;
     let ok = installed == p.runtime;
     report

@@ -4,8 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rattle_evm::codegen::abi::Abi;
-use rattle_evm::codegen::yul;
+use rattle_evm::codegen;
 use rattle_evm::mir::export;
 use rattle_evm::mir::validate::validate;
 
@@ -29,8 +28,9 @@ fn pure_output_is_unchanged() {
         for f in &e.functions {
             validate(f).unwrap();
         }
-        let abi = Abi::of(&e).unwrap();
-        check(&format!("{name}.yul"), &yul::generate(&e, &abi));
+        // The path `build` and `translate` take for a crate without EVM.json.
+        let (abi, yul) = codegen::contract(&e, None).unwrap();
+        check(&format!("{name}.yul"), &yul);
         check(&format!("{name}.abi.json"), &(serde_json::to_string_pretty(&abi.json()).unwrap() + "\n"));
     }
 }
