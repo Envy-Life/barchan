@@ -1,6 +1,7 @@
 //! Runs a published artifact directory on a disposable Anvil node: the pure call matrix (RFC 0001) for every
-//! exported function, or a wrapper's matrix (`storage`, RFC 0002).
+//! exported function, or a wrapper's matrix (`storage`, RFC 0002; `caller`, RFC 0003).
 
+mod caller;
 mod storage;
 
 use std::collections::BTreeSet;
@@ -185,6 +186,10 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
         Some(Wrapper::StoredCounter(c)) => {
             let host = host.map(|h| h[0].as_slice());
             storage::run(&node, &address, &p, c, oracle, host, &mut report)?;
+        }
+        Some(Wrapper::Caller(c)) => {
+            let host = host.map(|h| h[0].as_slice());
+            caller::run(&node, &address, &p, c, oracle, host, &mut report)?;
         }
     }
 

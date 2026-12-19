@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
+mod caller;
+
 pub const VERSION: &str = "1.5.1";
 
 /// Anvil's default chain id, which tells our node apart from another server on the same port.
@@ -166,7 +168,12 @@ impl Node {
     }
 
     pub fn call(&self, to: &str, data: &[u8], value_wei: u64) -> Result<Outcome> {
-        let tx = json!({ "from": self.from, "to": to, "data": format!("0x{}", hex::encode(data)), "value": format!("0x{value_wei:x}") });
+        self.eth_call(&self.from, to, data, value_wei)
+    }
+
+    /// Simulates a call from `from`. Any RPC error other than a revert is an error, not an outcome.
+    fn eth_call(&self, from: &str, to: &str, data: &[u8], value_wei: u64) -> Result<Outcome> {
+        let tx = json!({ "from": from, "to": to, "data": format!("0x{}", hex::encode(data)), "value": format!("0x{value_wei:x}") });
         Ok(match self.rpc_raw("eth_call", json!([tx, "latest"]))? {
             Ok(v) => Outcome::Returned(parse_bytes(&v).context("eth_call returned no data")?),
             Err(e) => {
