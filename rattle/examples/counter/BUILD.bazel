@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+load("//:defs.bzl", "rattle_evm_export")
+
+# proved and proves_on_build default to True, so building the crate checks its theorem.
+rattle_library(
+    name = "counter",
+    visibility = ["//visibility:public"],
+)
+
+rattle_evm_export(
+    name = "increment.export",
+    crate = ":counter",
+    function = "increment",
+)

@@ -1,0 +1,326 @@
+//! Prints one function of a crate's MIR in rattle-evm's export format (schema 1, see src/export.rs).
+//!
+//!     rattle_evm_export --crate NAME --function NAME [--max-type-depth N] --output PATH FILE.rtm
+//!
+//! It reads the file with the compiler's own reader, which refuses a damaged file, another compiler's file,
+//! the wrong kind of file and other limits. It prints every statement, and names the ones that rattle-evm
+//! can't translate instead of leaving them out. Deciding what to accept is rattle-evm's job.
+
+#![targets("x86_64-linux")]
+
+use base::ItemId;
+use cli::disk;
+use cli::header::Kind;
+use codegen::Unit;
+use limits::CompilationConfig;
+use mir::{BinaryOp, Entry, IntTy, Mode, Operand, Rvalue, Statement, Ty};
+use mir_library::Foreign;
+use std::process::ExitCode;
+
+const ADAPTER: &str = "rattle-evm-export 0.1.0";
+
+/// The compiler's default, as `rattle --help` gives it.
+const DEFAULT_MAX_TYPE_DEPTH: u32 = 128;
+
+const USAGE: &str =
+    "usage: rattle_evm_export --crate NAME --function NAME [--max-type-depth N] --output PATH FILE.rtm";
+
+#[unconfined]
+fn main() -> ExitCode {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    cli::finish(run(words.as_slice()))
+}
+
+#[derive(Drop)]
+struct Options {
+    krate: String,
+    function: String,
+    max_type_depth: u32,
+    output: String,
+    input: String,
+}
+
+fn parse(words: &[String]) -> Result<Options, String> {
+    let (mut krate, mut function, mut output, mut input) = (None, None, None, None);
+    let mut max_type_depth = DEFAULT_MAX_TYPE_DEPTH;
+    let mut i = 0;
+    while i < words.len() {
+        let word = words[i].as_str();
+        if !word.starts_with("--") {
+            if input.is_some() {
+                return Err(format!("error: more than one input\n{USAGE}"));
+            }
+            input = Some(words[i].clone());
+            i += 1;
+            continue;
+        }
+        let Some(value) = words.get(i + 1) else {
+            return Err(format!("error: {word} needs a value\n{USAGE}"));
+        };
+        match word {
+            "--crate" => krate = Some(value.clone()),
+            "--function" => function = Some(value.clone()),
+            "--output" => output = Some(value.clone()),
+            "--max-type-depth" => match value.parse::<u32>() {
+                Ok(n) => max_type_depth = n,
+                Err(_) => return Err(format!("error: --max-type-depth takes a number, not `{value}`")),
+            },
+            _ => return Err(format!("error: unknown option {word}\n{USAGE}")),
+        }
+        i += 2;
+    }
+    match (krate, function, output, input) {
+        (Some(krate), Some(function), Some(output), Some(input)) => Ok(Options { krate, function, max_type_depth, output, input }),
+        _ => Err(String::from(USAGE)),
+    }
+}
+
+#[unconfined]
+fn run(words: &[String]) -> Result<(), String> {
+    let options = parse(words)?;
+    disk::remove_old(options.output.as_str())?;
+
+    let limits = CompilationConfig::new(options.max_type_depth);
+    // A .rtm's versions name no crate (the mir step writes none), so ownership is checked through the
+    // function's id and name below; the Bazel rule also passes only the crate's own .rtm.
+    let (_, (unit, foreign)) =
+        disk::read_with_limits::<(Unit, Foreign)>(options.input.as_str(), Kind::Mir, limits)?;
+    let input = options.input.as_str();
+
+    let qualified = format!("{}::{}", options.krate, options.function);
+    let id = ItemId::root(options.krate.as_str()).child(options.function.as_str());
+    let mut found = None;
+    let mut matches = 0;
+    for function in unit.functions() {
+        if function.id() == id {
+            matches += 1;
+            found = Some(function);
+        }
+    }
+    for declaration in unit.declarations() {
+        if declaration.id() == id {
+            return Err(format!("error: {qualified} is a declaration without a body in {input}"));
+        }
+    }
+    let Some(named) = found else {
+        return Err(format!("error: {input} has no function {qualified}"));
+    };
+    if matches != 1 {
+        return Err(format!("error: {input} has {matches} functions with the id of {qualified}"));
+    }
+    if named.name().as_str() != qualified.as_str() {
+        return Err(format!("error: the item with the id of {qualified} is named {}", named.name().as_str()));
+    }
+    for name in foreign.names() {
+        if name.as_str() == qualified.as_str() {
+            return Err(format!("error: {qualified} is a foreign function"));
+        }
+    }
+
+    let function = named.item().get();
+    if function.body.clone().next().is_none() {
+        return Err(format!("error: {qualified} has no body in {input}"));
+    }
+    let Ok(compiler) = std::str::from_utf8(compiler_source::HASH) else {
+        return Err(String::from("error: the compiler's source hash isn't text"));
+    };
+
+    let mut out = String::new();
+    line(&mut out, String::from("rattle-evm-mir 1"));
+    line(&mut out, format!("adapter {ADAPTER}"));
+    line(&mut out, format!("compiler {compiler}"));
+    line(&mut out, format!("limits max-type-depth {}", options.max_type_depth));
+    line(&mut out, format!("crate {}", options.krate));
+    line(&mut out, format!("function {} {qualified}", id.to_bits()));
+    line(&mut out, format!("generics {} {}", function.generics.parameter_count, function.generics.terms.len()));
+    line(&mut out, String::from(match function.entry {
+        Entry::Start => "entry start",
+        Entry::Resume(..) => "entry resume",
+    }));
+
+    let mut params = Vec::new();
+    for ty in function.parameters.clone() {
+        params.push(ty);
+    }
+    let mut variables = Vec::new();
+    for ty in function.variables.clone() {
+        variables.push(ty);
+    }
+    let mut text = format!("params {}", params.len());
+    for ty in params.iter() {
+        text.push(' ');
+        text.push_str(ty_name(*ty).as_str());
+    }
+    line(&mut out, text);
+    line(&mut out, format!("result {}", ty_name(function.result)));
+    line(&mut out, format!("locals {}", params.len() + variables.len()));
+    let mut index = 0;
+    for ty in params.iter() {
+        line(&mut out, format!("local {index} param {}", ty_name(*ty)));
+        index += 1;
+    }
+    for ty in variables.iter() {
+        line(&mut out, format!("local {index} var {}", ty_name(*ty)));
+        index += 1;
+    }
+
+    // Only the top-level statements: a nested body is reported as its statement's variant.
+    let mut ops = Vec::new();
+    for statement in function.body.clone() {
+        ops.push(statement_text(statement));
+    }
+    line(&mut out, format!("ops {}", ops.len()));
+    let mut j = 0;
+    for op in ops.iter() {
+        line(&mut out, format!("op {j} {op}"));
+        j += 1;
+    }
+    line(&mut out, String::from("end"));
+
+    // Written once, after everything succeeded; remove_old above means a failure leaves no output.
+    disk::write(options.output.as_str(), out.as_bytes())
+}
+
+fn line(out: &mut String, text: String) {
+    out.push_str(text.as_str());
+    out.push('\n');
+}
+
+fn int_name(ty: IntTy) -> &'static str {
+    match ty {
+        IntTy::U8 => "u8",
+        IntTy::U16 => "u16",
+        IntTy::U32 => "u32",
+        IntTy::U64 => "u64",
+        IntTy::U128 => "u128",
+        IntTy::I8 => "i8",
+        IntTy::I16 => "i16",
+        IntTy::I32 => "i32",
+        IntTy::I64 => "i64",
+        IntTy::I128 => "i128",
+    }
+}
+
+fn ty_name(ty: Ty) -> String {
+    match ty {
+        Ty::Int(it) => String::from(int_name(it)),
+        Ty::Unit => String::from("unit"),
+        Ty::Bool => String::from("bool"),
+        Ty::Usize => String::from("usize"),
+        Ty::Isize => String::from("isize"),
+        Ty::RawPointer => String::from("raw-pointer"),
+        Ty::NonNull => String::from("non-null"),
+        Ty::Float(_) => String::from("float"),
+        Ty::MaybeNan(_) => String::from("maybe-nan"),
+        Ty::Term(_) => String::from("term"),
+    }
+}
+
+fn operand_text(operand: Operand) -> String {
+    match operand {
+        Operand::Copy(local) => format!("copy {local}"),
+        Operand::Constant(ty, bits) => format!("const {} {bits}", ty_name(ty)),
+        Operand::WideConstant(ty, bits) => format!("wide-const {} {bits}", ty_name(ty)),
+    }
+}
+
+fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Strict => "strict",
+        Mode::Wrapping => "wrapping",
+        Mode::Saturating => "saturating",
+        Mode::AnyNan => "any-nan",
+    }
+}
+
+/// The operator's name and its mode, or `-` for one without a mode.
+fn binary_name(op: BinaryOp) -> (&'static str, &'static str) {
+    match op {
+        BinaryOp::Add(mode) => ("add", mode_name(mode)),
+        BinaryOp::Sub(mode) => ("sub", mode_name(mode)),
+        BinaryOp::Mul(mode) => ("mul", mode_name(mode)),
+        BinaryOp::Div(mode) => ("div", mode_name(mode)),
+        BinaryOp::Rem(mode) => ("rem", mode_name(mode)),
+        BinaryOp::Min(mode) => ("min", mode_name(mode)),
+        BinaryOp::Max(mode) => ("max", mode_name(mode)),
+        BinaryOp::Minimum(mode) => ("minimum", mode_name(mode)),
+        BinaryOp::Maximum(mode) => ("maximum", mode_name(mode)),
+        BinaryOp::Shl(mode) => ("shl", mode_name(mode)),
+        BinaryOp::Shr(mode) => ("shr", mode_name(mode)),
+        BinaryOp::CopySign => ("copy-sign", "-"),
+        BinaryOp::BitAnd => ("bit-and", "-"),
+        BinaryOp::BitOr => ("bit-or", "-"),
+        BinaryOp::BitXor => ("bit-xor", "-"),
+        BinaryOp::BitNand => ("bit-nand", "-"),
+        BinaryOp::RotateLeft => ("rotate-left", "-"),
+        BinaryOp::RotateRight => ("rotate-right", "-"),
+        BinaryOp::BitDeposit => ("bit-deposit", "-"),
+        BinaryOp::BitExtract => ("bit-extract", "-"),
+        BinaryOp::CarrylessMul => ("carryless-mul", "-"),
+        BinaryOp::Eq => ("eq", "-"),
+        BinaryOp::Ne => ("ne", "-"),
+        BinaryOp::Lt => ("lt", "-"),
+        BinaryOp::Le => ("le", "-"),
+        BinaryOp::Gt => ("gt", "-"),
+        BinaryOp::Ge => ("ge", "-"),
+        BinaryOp::ThreeWay => ("three-way", "-"),
+    }
+}
+
+fn rvalue_text(rvalue: Rvalue<'_>) -> String {
+    match rvalue {
+        Rvalue::Operand(operand) => format!("operand {}", operand_text(operand)),
+        Rvalue::Binary(op, ty, a, b) => {
+            let (name, mode) = binary_name(op);
+            format!("binary {name} {mode} {} {} {}", ty_name(ty), operand_text(a), operand_text(b))
+        }
+        Rvalue::Unary(..) => String::from("unsupported Unary"),
+        Rvalue::MulAdd(..) => String::from("unsupported MulAdd"),
+        Rvalue::Cast(..) => String::from("unsupported Cast"),
+        Rvalue::TruncatingCast(..) => String::from("unsupported TruncatingCast"),
+        Rvalue::SaturatingCast(..) => String::from("unsupported SaturatingCast"),
+        Rvalue::BitCast(..) => String::from("unsupported BitCast"),
+        Rvalue::RoundingCast(..) => String::from("unsupported RoundingCast"),
+        Rvalue::ChooseBits(..) => String::from("unsupported ChooseBits"),
+        Rvalue::Construct(..) => String::from("unsupported Construct"),
+        Rvalue::Extract(..) => String::from("unsupported Extract"),
+        Rvalue::VariantOf(..) => String::from("unsupported VariantOf"),
+        Rvalue::Load(..) => String::from("unsupported Load"),
+        Rvalue::AddressOf(..) => String::from("unsupported AddressOf"),
+        Rvalue::VariantAt(..) => String::from("unsupported VariantAt"),
+        Rvalue::SizeOf(..) => String::from("unsupported SizeOf"),
+        Rvalue::AlignOf(..) => String::from("unsupported AlignOf"),
+        Rvalue::SizeFrom(..) => String::from("unsupported SizeFrom"),
+        Rvalue::AlignFrom(..) => String::from("unsupported AlignFrom"),
+        Rvalue::ConstValue(..) => String::from("unsupported ConstValue"),
+        Rvalue::IsSame(..) => String::from("unsupported IsSame"),
+        Rvalue::FunctionPointer(..) => String::from("unsupported FunctionPointer"),
+        Rvalue::CFunctionPointer(..) => String::from("unsupported CFunctionPointer"),
+        Rvalue::TablePointer(..) => String::from("unsupported TablePointer"),
+        Rvalue::StaticPointer(..) => String::from("unsupported StaticPointer"),
+        Rvalue::ThreadLocalPointer(..) => String::from("unsupported ThreadLocalPointer"),
+        Rvalue::Intrinsic(..) => String::from("unsupported Intrinsic"),
+    }
+}
+
+fn statement_text(statement: Statement<'_>) -> String {
+    match statement {
+        Statement::Assign(local, rvalue) => format!("assign {local} {}", rvalue_text(rvalue)),
+        Statement::Return(operand) => format!("return {}", operand_text(operand)),
+        Statement::Store(..) => String::from("unsupported Store"),
+        Statement::Vector(..) => String::from("unsupported Vector"),
+        Statement::Bulk(..) => String::from("unsupported Bulk"),
+        Statement::Call(..) => String::from("unsupported Call"),
+        Statement::ReadConstant(..) => String::from("unsupported ReadConstant"),
+        Statement::WithStorage(..) => String::from("unsupported WithStorage"),
+        Statement::WithWitness(..) => String::from("unsupported WithWitness"),
+        Statement::Cond(..) => String::from("unsupported Cond"),
+        Statement::Switch(..) => String::from("unsupported Switch"),
+        Statement::Block(..) => String::from("unsupported Block"),
+        Statement::Loop(..) => String::from("unsupported Loop"),
+        Statement::Exit(..) => String::from("unsupported Exit"),
+        Statement::Label(..) => String::from("unsupported Label"),
+        Statement::Abort(..) => String::from("unsupported Abort"),
+        Statement::Unreachable => String::from("unsupported Unreachable"),
+    }
+}

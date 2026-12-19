@@ -1,0 +1,9 @@
+"""rattle-evm's Rattle crates and tools, built against the pinned compiler in vendor/rattle."""
+
+module(name = "rattle_evm")
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../vendor/rattle/rattle",
+)
