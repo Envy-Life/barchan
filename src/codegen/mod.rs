@@ -1,6 +1,7 @@
 //! EVM code generation: the ABI surface and the Yul object.
 
 pub mod abi;
+pub mod caller;
 pub mod storage;
 pub mod yul;
 
@@ -20,6 +21,7 @@ pub fn contract(export: &Export, wrapper: Option<&Wrapper>) -> Result<(Abi, Stri
     };
     let entries = match wrapper {
         Wrapper::StoredCounter(c) => storage::entries(c, export)?,
+        Wrapper::Caller(c) => caller::entries(c, export)?,
     };
     let abi = Abi::new(entries.iter().map(|e| e.abi.clone()).collect())?;
     let source = yul::assemble(export, &entries)?;

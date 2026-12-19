@@ -1,4 +1,4 @@
-//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel` (Wave 1, RFC 0002).
+//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel` (Wave 1, RFCs 0002 and 0003).
 //!
 //! Absence selects the pure ABI. A present file must parse exactly: one JSON object with no duplicate, extra
 //! or missing fields, a known version and kind, and integer fields where integers are expected. A rejected
@@ -12,10 +12,13 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::{Value, json};
 
+use crate::codegen::caller::Address;
+
 /// The configuration's file name, in the crate's directory.
 pub const FILE: &str = "EVM.json";
 pub const VERSION: u64 = 1;
 const STORED_COUNTER: &str = "stored-counter";
+const CALLER: &str = "caller";
 
 /// A parsed `EVM.json` and its exact bytes, which are published and digested.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +31,7 @@ pub struct WrapperFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Wrapper {
     StoredCounter(StoredCounter),
+    Caller(Caller),
 }
 
 /// RFC 0002: a byte in one storage slot, read by `get()` and advanced by `increment()` through `step`.
@@ -37,6 +41,15 @@ pub struct StoredCounter {
     pub step: String,
     /// The storage slot. Only slot 0 is supported.
     pub slot: u64,
+}
+
+/// RFC 0003: a getter for the immediate caller, and `step` restricted to one fixed caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caller {
+    /// The name of the sole exported `u8 → u8` function that the restricted endpoint runs.
+    pub step: String,
+    /// The only caller the restricted endpoint admits. Never zero.
+    pub allowed: Address,
 }
 
 impl Wrapper {
@@ -64,7 +77,21 @@ impl Wrapper {
                 }
                 Wrapper::StoredCounter(StoredCounter { step: step.to_owned(), slot })
             }
-            _ => bail!("field `kind`: unknown wrapper kind {kind}; expected \"{STORED_COUNTER}\""),
+            Some(CALLER) => {
+                let step = take(&mut fields, "step")?;
+                let step =
+                    step.as_str().ok_or_else(|| anyhow!("field `step`: expected a function name, found {step}"))?;
+                let allowed = take(&mut fields, "allowed")?;
+                let text = allowed
+                    .as_str()
+                    .ok_or_else(|| anyhow!("field `allowed`: expected a quoted address, found {allowed}"))?;
+                let allowed = Address::parse(text).context("field `allowed`")?;
+                if allowed == Address::ZERO {
+                    bail!("field `allowed`: the zero address is not a caller");
+                }
+                Wrapper::Caller(Caller { step: step.to_owned(), allowed })
+            }
+            _ => bail!("field `kind`: unknown wrapper kind {kind}; expected \"{STORED_COUNTER}\" or \"{CALLER}\""),
         };
         if let Some(extra) = fields.keys().next() {
             bail!("field `{extra}`: not a field of a {kind} wrapper");
@@ -90,6 +117,9 @@ impl Wrapper {
         match self {
             Wrapper::StoredCounter(c) => {
                 json!({ "version": VERSION, "kind": STORED_COUNTER, "step": c.step, "slot": c.slot })
+            }
+            Wrapper::Caller(c) => {
+                json!({ "version": VERSION, "kind": CALLER, "step": c.step, "allowed": c.allowed.to_string() })
             }
         }
     }
@@ -168,7 +198,7 @@ mod tests {
             (base("18446744073709551616"), "`slot`"),
             (r#"{"version":2,"kind":"stored-counter","step":"increment","slot":0}"#.into(), "`version`"),
             (r#"{"version":"1","kind":"stored-counter","step":"increment","slot":0}"#.into(), "`version`"),
-            (r#"{"version":1,"kind":"caller","step":"increment","slot":0}"#.into(), "`kind`"),
+            (r#"{"version":1,"kind":"owner","step":"increment","slot":0}"#.into(), "`kind`"),
             (r#"{"version":1,"kind":"stored-counter","slot":0}"#.into(), "`step`"),
             (r#"{"version":1,"kind":"stored-counter","step":7,"slot":0}"#.into(), "`step`"),
             (r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0,"owner":0}"#.into(), "`owner`"),

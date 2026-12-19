@@ -26,6 +26,30 @@ pub fn word(v: u128) -> [u8; 32] {
     w
 }
 
+/// The Solidity type of one result word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AbiType {
+    Int(IntTy),
+    /// A 20-byte address in the low bytes of the word, its upper 12 bytes zero (RFC 0003).
+    Address,
+}
+
+impl AbiType {
+    /// The Solidity ABI spelling, e.g. `uint8` or `address`.
+    pub fn abi_name(&self) -> String {
+        match self {
+            AbiType::Int(t) => t.abi_name(),
+            AbiType::Address => "address".to_owned(),
+        }
+    }
+}
+
+impl From<IntTy> for AbiType {
+    fn from(t: IntTy) -> AbiType {
+        AbiType::Int(t)
+    }
+}
+
 /// An endpoint's Solidity state mutability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mutability {
@@ -51,7 +75,7 @@ pub struct AbiFunction {
     /// The argument types, each decoded from one calldata word.
     pub params: Vec<IntTy>,
     /// The return types, each encoded as one word; empty for an endpoint that returns no data.
-    pub outputs: Vec<IntTy>,
+    pub outputs: Vec<AbiType>,
     pub mutability: Mutability,
     /// The item ID of the MIR function this endpoint calls, if any.
     pub source: Option<u64>,
@@ -67,7 +91,7 @@ impl AbiFunction {
         AbiFunction {
             name: f.name().to_owned(),
             params: f.params.iter().map(int).collect(),
-            outputs: vec![int(&f.result)],
+            outputs: vec![int(&f.result).into()],
             mutability: Mutability::Pure,
             source: Some(f.item_id),
         }
@@ -99,13 +123,13 @@ impl AbiFunction {
     }
 
     fn json(&self) -> Value {
-        let param = |t: &IntTy| json!({ "name": "", "type": t.abi_name(), "internalType": t.abi_name() });
+        let param = |name: String| json!({ "name": "", "type": name, "internalType": name });
         json!({
             "type": "function",
             "name": self.name,
             "stateMutability": self.mutability.spelling(),
-            "inputs": self.params.iter().map(param).collect::<Vec<_>>(),
-            "outputs": self.outputs.iter().map(param).collect::<Vec<_>>(),
+            "inputs": self.params.iter().map(|t| param(t.abi_name())).collect::<Vec<_>>(),
+            "outputs": self.outputs.iter().map(|t| param(t.abi_name())).collect::<Vec<_>>(),
         })
     }
 }

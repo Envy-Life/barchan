@@ -121,6 +121,18 @@ expect_failure "unsupported storage slot" 'stored_slot.*field .slot.: unsupporte
 stored stored_step decrement 0 "$increment"
 expect_failure "unknown step" 'stored_step.*field .step.: .decrement. is not exported' "$bin" build rattle/scratch/stored_step --out "$out"
 
+# RFC 0003: a caller policy is checked before any proof. (`caller` is a Bash builtin.)
+caller_policy() { # NAME STEP ALLOWED
+  crate "$1" "$increment"
+  printf '{"version":1,"kind":"caller","step":"%s","allowed":"%s"}\n' "$2" "$3" > "$scratch/$1/EVM.json"
+}
+caller_policy caller_short increment 0x111111111111111111111111111111111111111
+expect_failure "truncated caller address" 'caller_short.*field .allowed.: expected 40 hex digits' "$bin" build rattle/scratch/caller_short --out "$out"
+caller_policy caller_zero increment 0x0000000000000000000000000000000000000000
+expect_failure "zero caller address" 'caller_zero.*field .allowed.: the zero address' "$bin" build rattle/scratch/caller_zero --out "$out"
+caller_policy caller_step decrement 0x1111111111111111111111111111111111111111
+expect_failure "unknown caller step" 'caller_step.*field .step.: .decrement. is not exported' "$bin" build rattle/scratch/caller_step --out "$out"
+
 # A saved configuration edited after the build fails replay before any node starts.
 good=$work/good
 if "$bin" build rattle/examples/stored_counter --out "$good" > "$work/good.log" 2>&1; then
