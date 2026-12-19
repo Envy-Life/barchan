@@ -2,9 +2,22 @@
 
 Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) and run it as an Ethereum contract?
 
-[**RFC 0001 · Compile a pure counter step to the EVM**](docs/rfcs/0001-counter.md) proposes the first experiment. Given a counter value of 41, the contract should return 42. Given 255, it should revert before violating the function's precondition.
+[**RFC 0001 · Compile a pure counter step to the EVM**](docs/rfcs/0001-counter.md) describes the first experiment, now implemented as a prototype. Given a counter value of 41, the contract returns 42. Given 255, it reverts before violating the function's precondition.
 
-The repository currently contains the proposal and a pinned Rattle checkout. The compiler and CLI are planned. Rattle's existing proofs cover its own targets. The experimental EVM path will need independent validation.
+Rattle's proofs cover the function under Rattle's MIR semantics. The exporter, translator, ABI guards, `solc` and the EVM are outside them and are checked only by the tests below.
+
+| Path | Contents |
+|---|---|
+| `src/main.rs` | The CLI: `build`, `test`, `translate`, `test-artifacts` and `doctor`, and the pipeline that runs them |
+| `src/mir/` | The export reader, the typed MIR, the subset check, the interpreter and the domain analysis |
+| `src/codegen/` | The ABI surface and the Yul object |
+| `src/guard.rs` | The generated Rattle crates: the guard proof and the host-run table |
+| `src/artifacts.rs`, `src/evmtest.rs`, `src/oracle.rs` | `solc` output and atomic publication, the Anvil call matrix, and the examples' independent oracle |
+| `src/tools/` | Bazel, `solc` and Anvil |
+| `rattle/` | A Bazel module built against `vendor/rattle`: the MIR exporter (`export/`), the rules (`defs.bzl`) and the example crates (`examples/`) |
+| `scripts/` | Toolchain setup and the failure-case checks |
+| `tests/` | Translator tests and MIR fixtures, which need no Rattle |
+| `vendor/rattle` | Rattle, pinned at `3237c14` |
 
 ## Read the source
 
@@ -13,6 +26,25 @@ git clone --recurse-submodules https://github.com/absolute-envy/rattle-evm.git
 cd rattle-evm
 ```
 
-For an existing clone, run `git submodule update --init --recursive`. Reading the RFC requires no toolchain. The [upstream build guide](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source) covers bootstrapping Rattle on x86-64 Linux.
+For an existing clone, run `git submodule update --init --recursive`. Reading the RFC requires no toolchain.
+
+## Run the experiment
+
+You need x86-64 Linux, rustup (Rust 1.89 or later), `curl`, `git`, `python3`, GNU coreutils 8.31 or later and about 32 GiB of memory. Rattle has no prebuilt releases, so the first step [bootstraps the compiler](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source). That took 84 minutes on 28 cores; upstream budgets four to six hours on 12. The script keeps a copy of the compiler in `~/.cache/rattle-evm/`, so another checkout of the same revision reuses it. Running it again skips a compiler that is already built.
+
+```sh
+scripts/setup-toolchain.sh --rattle      # solc 0.8.30, Bazel 9.3.1, Anvil 1.5.1 (checksummed), then Rattle
+eval "$(scripts/setup-toolchain.sh --env)"
+cargo build --locked
+target/debug/rattle-evm doctor            # checks the checkout, the compiler and the tools
+target/debug/rattle-evm test rattle/examples/counter
+target/debug/rattle-evm test rattle/examples/add_two
+target/debug/rattle-evm test rattle/examples/steps
+scripts/failure-cases.sh
+```
+
+The first `test` also proves Rattle's `core` library and builds the exporter, which takes a few minutes. Each run prints the Rattle proof result, the host run and the EVM results separately. `cargo test --locked` covers the translator without Rattle.
+
+A crate exports functions through a `rattle_evm_export` target named `evm` in its `BUILD.bazel`, and lists its oracle in `ORACLE`, one `<function> add <K>` line per function. See `rattle/examples/steps` for two functions in one contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
 
 Independent research project for local experiments only.

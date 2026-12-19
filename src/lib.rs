@@ -1,0 +1,17 @@
+//! rattle-evm: translate proved Rattle MIR functions to EVM bytecode. See docs/rfcs/0001-counter.md.
+//!
+//! The stages, in pipeline order: `mir` (read, check and model the exported MIR), `guard` (generate the
+//! Rattle crates that prove the EVM guards and run the host table), `codegen` (ABI and Yul), `artifacts`
+//! (compile with solc and publish), `evmtest` (run the call matrix on Anvil). `tools` wraps the external
+//! programs; `main.rs` orchestrates.
+
+pub mod artifacts;
+pub mod codegen;
+pub mod evmtest;
+pub mod guard;
+pub mod mir;
+pub mod oracle;
+pub mod tools;
+
+/// The Rattle revision pinned in `vendor/rattle`.
+pub const RATTLE_REVISION: &str = "3237c1496bb7566637d2bacf51c67d8c984d4e56";
