@@ -213,15 +213,19 @@ impl<'a> Matrix<'a> {
     /// reaches 2 and runs the malformed calls once it reaches 41.
     fn persistence(&self, address: &str, report: &mut Report) -> Result<Counter<'a>> {
         let start = report.failed.len();
+        // Bounded, so a step that never advances (`add 0`) ends in a diagnostic instead of a hang.
         let mut last = 0;
-        while let Some(y) = self.eval(last) {
-            last = y;
+        for _ in 0..=MAX {
+            match self.eval(last) {
+                Some(y) => last = y,
+                None => break,
+            }
         }
         let mut c = self.counter(address.to_owned());
         c.observe(report)?;
         c.mine_get(report)?;
         let (mut steps, mut observed_twice, mut malformed) = (0, false, false);
-        while c.increment(report)? && steps <= MAX {
+        while steps <= MAX && c.increment(report)? {
             steps += 1;
             let v = value(&c.model).unwrap_or(0);
             if !observed_twice && v >= 2 {

@@ -17,8 +17,11 @@ pub fn entries(config: &StoredCounter, export: &Export) -> Result<Vec<Entry>> {
     let at = || format!("{} {FILE}", export.target);
     let [f] = export.functions.as_slice() else {
         let names: Vec<String> = export.functions.iter().map(|f| f.qualified_name()).collect();
-        let found = if names.is_empty() { "none".to_owned() } else { names.join(", ") };
-        bail!("{}: field `step`: a stored counter needs exactly one exported function, found {}", at(), found)
+        bail!(
+            "{}: field `step`: a stored counter needs exactly one exported function, found {}",
+            at(),
+            names.join(", ")
+        )
     };
     if f.name() != config.step {
         let (step, name, item) = (&config.step, f.name(), f.qualified_name());

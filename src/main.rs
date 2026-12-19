@@ -441,3 +441,17 @@ fn check_bazel(program: &Path, version: &str) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::changed_inputs;
+
+    #[test]
+    fn changed_inputs_name_added_removed_and_edited_files() {
+        let entry = |name: &str, sha: &str| (name.to_owned(), sha.to_owned());
+        let before = [entry("p/BUILD.bazel", "a"), entry("p/EVM.json", "b"), entry("p/src/lib.rt", "c")];
+        let after = [entry("p/BUILD.bazel", "a"), entry("p/src/lib.rt", "d"), entry("p/src/new.rt", "e")];
+        assert_eq!(changed_inputs(&before, &after), ["p/EVM.json", "p/src/lib.rt", "p/src/new.rt"]);
+        assert!(changed_inputs(&before, &before).is_empty());
+    }
+}
