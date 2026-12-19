@@ -25,7 +25,7 @@ For Rust edits, run `cargo test --locked`, `cargo clippy --locked --all-targets 
 
 ### Proof and execution
 
-With the [toolchain ready](README.md#run-the-experiment), run both examples. The second changes the offset and catches a hard-coded successor. Use a fresh output root to preserve existing artifacts.
+With the [toolchain ready](README.md#run-the-experiment) (`target/debug/rattle-evm doctor` checks it), run the examples. `add_two` changes the offset and catches a hard-coded successor. `steps` exports two functions into one contract. Use a fresh output root to preserve existing artifacts.
 
 ```sh
 eval "$(scripts/setup-toolchain.sh --env)"
@@ -33,9 +33,10 @@ cargo build --locked
 scratch=$(mktemp -d)
 target/debug/rattle-evm test rattle/examples/counter --out "$scratch"
 target/debug/rattle-evm test rattle/examples/add_two --out "$scratch"
+target/debug/rattle-evm test rattle/examples/steps --out "$scratch"
 ```
 
-For rejection and publication changes, run `scripts/failure-cases.sh` after the counter in the same environment. It clears `rattle/scratch/` and `.toolchain/failure-cases/` and temporarily replaces `rattle/COMPILER_HASH`. Check for local work there first, run it alone and verify the pin afterwards.
+For rejection and publication changes, run `scripts/failure-cases.sh` after the counter in the same environment. It clears `rattle/scratch/` and `.toolchain/failure-cases/` and temporarily replaces `rattle/COMPILER_HASH`, restoring it on exit. Check for local work there first, run it alone and verify the pin afterwards.
 
 ### Replay without Rattle
 
@@ -47,5 +48,5 @@ cargo build --locked
 scratch=$(mktemp -d)
 fixture=$(find tests/fixtures -name real-counter.txt -print)
 target/debug/rattle-evm translate "$fixture" --out "$scratch"
-target/debug/rattle-evm test-artifacts "$scratch/counter" --oracle-add 1
+target/debug/rattle-evm test-artifacts "$scratch/counter" --oracle rattle/examples/counter/ORACLE
 ```

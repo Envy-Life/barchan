@@ -1,8 +1,10 @@
-rattle-evm-mir 1
-adapter rattle-evm-export 0.1.0
+rattle-evm-mir 2
+adapter rattle-evm-export 0.2.0
 compiler 0000000000000000
 limits max-type-depth 64
 crate add_two
+target //examples/add_two:add_two
+functions 1
 function 15061165186467364064 add_two::increment
 generics 0 0
 entry start

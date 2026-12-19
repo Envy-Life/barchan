@@ -1,30 +1,40 @@
 //! Translates an export to a full artifact directory, staged and published only on complete success.
 
-use crate::abi::Abi;
-use crate::{export, solc, validate, yul};
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::fs;
-use std::path::{Path, PathBuf};
+
+use crate::codegen::abi::Abi;
+use crate::codegen::yul;
+use crate::mir::export::Export;
+use crate::mir::validate::validate;
+use crate::tools::solc;
+
+pub const SCHEMA: &str = "rattle-evm.build/2";
+/// The `proof.status` of a build whose Rattle proofs were checked.
+pub const PROVED: &str = "proved";
 
 pub struct Options<'a> {
-    pub mir_export: &'a Path,
+    pub export: &'a Export,
+    /// The exact export text that `export` was parsed from; it is fingerprinted and published as `mir.txt`.
+    pub export_bytes: &'a [u8],
     /// Artifacts go to `<out_root>/<crate>/`.
     pub out_root: &'a Path,
     pub solc: &'a Path,
-    /// The Rattle compiler `SOURCE_HASH` the export must carry, if pinned.
-    pub compiler_hash: Option<&'a str>,
-    /// What the caller established about the Rattle proof. Recorded verbatim in `build.json`.
+    /// What the caller established about the Rattle proof, recorded verbatim in `build.json`. Its `status`
+    /// is `proved` only when the proofs were checked.
     pub proof: Value,
-    /// Extra inputs (sources, specs, proofs) to fingerprint in `build.json`, with display names.
-    pub extra_inputs: Vec<(String, PathBuf)>,
+    /// Further inputs (sources, specs, proofs) by display name, with their SHA-256 digests.
+    pub inputs: Vec<(String, String)>,
 }
 
 pub struct Built {
     pub dir: PathBuf,
-    pub signature: String,
-    pub selector: String,
+    /// Each function's signature and selector.
+    pub functions: Vec<(String, String)>,
     pub creation_len: usize,
     pub runtime_len: usize,
 }
@@ -34,53 +44,58 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 pub fn build(opts: &Options) -> Result<Built> {
-    let export_bytes = fs::read(opts.mir_export).with_context(|| format!("could not read {}", opts.mir_export.display()))?;
-    let export = export::parse(std::str::from_utf8(&export_bytes).context("the MIR export is not UTF-8")?)
-        .with_context(|| format!("could not decode {}", opts.mir_export.display()))?;
-    if let Some(pin) = opts.compiler_hash
-        && export.compiler != pin
-    {
-        bail!("the export was read by compiler {}, but this build pins compiler {pin}", export.compiler);
+    let export = opts.export;
+    for f in &export.functions {
+        validate(f)?;
     }
-    let f = &export.function;
-    validate::validate(f)?;
-    let abi = Abi::of(f);
-    let source = yul::generate(f, &abi);
-    let base = f.crate_name.clone();
-    let yul_name = format!("{base}.yul");
-    let compiled = solc::compile(opts.solc, &yul_name, &yul::object_name(&f.crate_name), &source)?;
+    let abi = Abi::of(export)?;
+    let source = yul::generate(export, &abi);
+    let yul_name = format!("{}.yul", export.crate_name);
+    let compiled = solc::compile(opts.solc, &yul_name, &yul::object_name(&export.crate_name), &source)?;
 
     let mut files: Vec<(String, Vec<u8>)> = vec![
         (yul_name, source.into_bytes()),
         ("abi.json".into(), pretty(&abi.json())),
         ("creation.hex".into(), format!("0x{}\n", hex::encode(&compiled.creation)).into_bytes()),
         ("runtime.hex".into(), format!("0x{}\n", hex::encode(&compiled.runtime)).into_bytes()),
-        // The decoded function travels with the bytecode so `test` can derive expectations from it.
-        ("mir.txt".into(), export_bytes.clone()),
+        // The decoded functions travel with the bytecode so `test` can derive expectations from them.
+        ("mir.txt".into(), opts.export_bytes.to_vec()),
     ];
 
     let mut inputs = serde_json::Map::new();
-    inputs.insert("mir_export".into(), json!({ "sha256": sha256_hex(&export_bytes) }));
-    for (name, path) in &opts.extra_inputs {
-        let bytes = fs::read(path).with_context(|| format!("could not read {}", path.display()))?;
-        inputs.insert(name.clone(), json!({ "sha256": sha256_hex(&bytes) }));
+    inputs.insert("mir_export".into(), json!({ "sha256": sha256_hex(opts.export_bytes) }));
+    for (name, sha256) in &opts.inputs {
+        inputs.insert(name.clone(), json!({ "sha256": sha256 }));
     }
     let outputs: serde_json::Map<String, Value> =
         files.iter().map(|(n, b)| (n.clone(), json!({ "sha256": sha256_hex(b) }))).collect();
+    let functions: Vec<Value> = export
+        .functions
+        .iter()
+        .zip(&abi.functions)
+        .map(|(f, a)| {
+            json!({
+                "item": f.qualified_name(),
+                "item_id": f.item_id.to_string(),
+                "signature": a.signature(),
+                "selector": a.selector_hex(),
+            })
+        })
+        .collect();
     let manifest = json!({
-        "schema": "rattle-evm.build/1",
-        "function": {
-            "item": f.qualified_name(),
-            "signature": abi.signature(),
-            "selector": abi.selector_hex(),
+        "schema": SCHEMA,
+        "contract": {
+            "crate": export.crate_name,
+            "target": export.target,
+            "object": yul::object_name(&export.crate_name),
         },
+        "functions": functions,
         "rattle": {
             "revision": crate::RATTLE_REVISION,
             "compiler_source_hash": export.compiler,
             "max_type_depth": export.max_type_depth,
             "adapter_version": export.adapter_version,
         },
-        "item_id": f.item_id.to_string(),
         "proof": opts.proof,
         "inputs": inputs,
         "tools": { "rattle_evm": env!("CARGO_PKG_VERSION"), "solc": solc::VERSION },
@@ -89,52 +104,103 @@ pub fn build(opts: &Options) -> Result<Built> {
     });
     files.push(("build.json".into(), pretty(&manifest)));
 
-    let dir = opts.out_root.join(&base);
-    publish(&dir, &files)?;
+    let dir = opts.out_root.join(&export.crate_name);
+    publish(&dir, &files, opts.proof["status"] == PROVED)?;
     Ok(Built {
         dir,
-        signature: abi.signature(),
-        selector: abi.selector_hex(),
+        functions: abi.functions.iter().map(|a| (a.signature(), a.selector_hex())).collect(),
         creation_len: compiled.creation.len(),
         runtime_len: compiled.runtime.len(),
     })
 }
 
 fn pretty(v: &Value) -> Vec<u8> {
-    let mut s = serde_json::to_string_pretty(v).unwrap();
+    let mut s = serde_json::to_string_pretty(v).expect("a JSON value serializes");
     s.push('\n');
     s.into_bytes()
 }
 
 /// Writes every file to a sibling staging directory, then swaps it into place.
-fn publish(dir: &Path, files: &[(String, Vec<u8>)]) -> Result<()> {
+///
+/// A lock file beside `dir` serializes publishers. An existing `dir` is replaced only if it is an artifact
+/// directory, and a proved one only by another proved build. The previous artifacts are deleted only after
+/// the new ones are in place, and restored if the swap fails.
+pub fn publish(dir: &Path, files: &[(String, Vec<u8>)], proved: bool) -> Result<()> {
     let parent = dir.parent().context("artifact directory has no parent")?;
     let leaf = dir.file_name().context("artifact directory has no name")?.to_string_lossy().into_owned();
-    fs::create_dir_all(parent)?;
-    let pid = std::process::id();
-    let staging = parent.join(format!(".{leaf}.staging-{pid}"));
-    let old = parent.join(format!(".{leaf}.old-{pid}"));
+    fs::create_dir_all(parent).with_context(|| format!("could not create {}", parent.display()))?;
+    let lock = File::create(parent.join(format!(".{leaf}.lock")))?;
+    lock.lock().with_context(|| format!("could not lock {}", dir.display()))?;
+
+    let staging = parent.join(format!(".{leaf}.staging"));
+    let old = parent.join(format!(".{leaf}.old"));
+    let result = swap(dir, &staging, &old, files, proved);
     let _ = fs::remove_dir_all(&staging);
-    let result = (|| -> Result<()> {
-        fs::create_dir(&staging)?;
-        for (name, bytes) in files {
-            fs::write(staging.join(name), bytes)?;
+    result.with_context(|| format!("could not publish {}", dir.display()))
+}
+
+fn swap(dir: &Path, staging: &Path, old: &Path, files: &[(String, Vec<u8>)], proved: bool) -> Result<()> {
+    if dir.exists() {
+        let manifest = dir.join("build.json");
+        if !manifest.is_file() {
+            bail!("{} exists and is not a rattle-evm artifact directory; refusing to replace it", dir.display());
         }
-        if dir.exists() {
-            if !dir.join("build.json").exists() {
-                bail!("{} exists and is not a rattle-evm artifact directory; refusing to replace it", dir.display());
-            }
-            fs::rename(dir, &old)?;
-        }
-        fs::rename(&staging, dir)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&staging);
-        if old.exists() && !dir.exists() {
-            let _ = fs::rename(&old, dir);
+        let previous: Value = serde_json::from_slice(&fs::read(&manifest)?).unwrap_or(Value::Null);
+        if previous["proof"]["status"] == PROVED && !proved {
+            bail!("{} holds a proved build; refusing to replace it with unchecked output", dir.display());
         }
     }
-    let _ = fs::remove_dir_all(&old);
-    result.with_context(|| format!("could not publish {}", dir.display()))
+    if old.exists() {
+        fs::remove_dir_all(old)?; // Left by a crash after a successful swap.
+    }
+    if staging.exists() {
+        fs::remove_dir_all(staging)?;
+    }
+    fs::create_dir(staging)?;
+    for (name, bytes) in files {
+        let mut file = File::create(staging.join(name))?;
+        std::io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()?;
+    }
+    let had_previous = dir.exists();
+    if had_previous {
+        fs::rename(dir, old)?;
+    }
+    if let Err(e) = fs::rename(staging, dir) {
+        if had_previous {
+            fs::rename(old, dir).with_context(|| format!("the previous artifacts are left in {}", old.display()))?;
+        }
+        return Err(e.into());
+    }
+    if had_previous {
+        fs::remove_dir_all(old)?;
+    }
+    if let Some(parent) = dir.parent() {
+        File::open(parent)?.sync_all()?;
+    }
+    Ok(())
+}
+
+/// Reads `build.json` and checks that every output it lists has the recorded digest, so a test never runs
+/// on a mixed or edited directory.
+pub fn read_verified(dir: &Path) -> Result<Value> {
+    let path = dir.join("build.json");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(&path).with_context(|| format!("could not read {}", path.display()))?)
+            .with_context(|| format!("{} is not JSON", path.display()))?;
+    if manifest["schema"] != SCHEMA {
+        bail!("{} has schema {}, expected {SCHEMA}", path.display(), manifest["schema"]);
+    }
+    let outputs = manifest["outputs"].as_object().with_context(|| format!("{} lists no outputs", path.display()))?;
+    for (name, entry) in outputs {
+        if name.contains('/') || name.starts_with('.') {
+            bail!("{} lists an output `{name}` outside the directory", path.display());
+        }
+        let file = dir.join(name);
+        let bytes = fs::read(&file).with_context(|| format!("could not read {}", file.display()))?;
+        if entry["sha256"] != sha256_hex(&bytes) {
+            bail!("{} does not match its digest in build.json", file.display());
+        }
+    }
+    Ok(manifest)
 }

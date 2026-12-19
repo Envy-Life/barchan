@@ -1,0 +1,31 @@
+rattle-evm-mir 2
+adapter rattle-evm-export 0.2.0
+compiler 0000000000000000
+limits max-type-depth 64
+crate steps
+target //examples/steps:steps
+functions 2
+function 15353942837981818973 steps::step_one
+generics 0 0
+entry start
+params 1 u8
+result u8
+locals 2
+local 0 param u8
+local 1 var u8
+ops 2
+op 0 assign 1 binary add strict u8 copy 0 const u8 1
+op 1 return copy 1
+end
+function 16710299283291320897 steps::step_three
+generics 0 0
+entry start
+params 1 u8
+result u8
+locals 2
+local 0 param u8
+local 1 var u8
+ops 2
+op 0 assign 1 binary add strict u8 copy 0 const u8 3
+op 1 return copy 1
+end

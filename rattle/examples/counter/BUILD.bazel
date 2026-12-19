@@ -7,8 +7,9 @@ rattle_library(
     visibility = ["//visibility:public"],
 )
 
+# rattle-evm reads the target named `evm`.
 rattle_evm_export(
-    name = "increment.export",
+    name = "evm",
     crate = ":counter",
-    function = "increment",
+    functions = ["increment"],
 )
