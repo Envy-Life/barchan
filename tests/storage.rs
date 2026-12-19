@@ -267,3 +267,47 @@ fn stored_fixtures_run_on_anvil() {
         assert!(report.failed.is_empty(), "{fixture}: {:#?}", report.failed);
     }
 }
+
+/// Negative controls for the mined-transaction checks: each mutant runtime differs from the published Yul
+/// only where an `eth_call` cannot see it, and the matrix must report it. The mutant replaces the bytecode
+/// files with their digests updated, which replay accepts because it does not recompile.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn mined_checks_catch_what_simulation_misses() {
+    let solc = PathBuf::from(std::env::var("RATTLE_EVM_SOLC").expect("RATTLE_EVM_SOLC"));
+    let anvil = PathBuf::from(std::env::var("RATTLE_EVM_ANVIL").expect("RATTLE_EVM_ANVIL"));
+    let tmp = tempfile::tempdir().unwrap();
+    // Under a mined transaction's 1,000,000 gas `lt(gas(), 5000000)` is 1; under `eth_call` it is 0.
+    let mutants = [
+        (
+            "get() writes at 100",
+            "mstore(0, s)",
+            "if eq(s, 100) { sstore(1, 1) } mstore(0, s)",
+            "get() ran SSTOREs [slot 1 := 1]",
+        ),
+        ("get() lies when mined", "mstore(0, s)", "mstore(0, add(s, lt(gas(), 5000000)))", "mined get() returned 0x"),
+        (
+            "increment() returns data when mined",
+            "return(0, 0)",
+            "return(0, mul(32, lt(gas(), 5000000)))",
+            "mined increment() returned 0x",
+        ),
+    ];
+    let oracle = Oracle::parse("increment add 1").unwrap();
+    for (i, (what, from, to, needle)) in mutants.iter().enumerate() {
+        let dir = publish(&tmp.path().join(format!("m{i}")), &solc, "real-counter", Some(CONFIG));
+        let yul = std::fs::read_to_string(dir.join("counter.yul")).unwrap();
+        assert_eq!(yul.matches(from).count(), 1, "{what}: `{from}` must occur once");
+        let compiled =
+            rattle_evm::tools::solc::compile(&solc, "counter.yul", "Counter", &yul.replace(from, to)).unwrap();
+        let mut manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("build.json")).unwrap()).unwrap();
+        for (name, code) in [("creation.hex", &compiled.creation), ("runtime.hex", &compiled.runtime)] {
+            let text = format!("0x{}\n", hex::encode(code));
+            std::fs::write(dir.join(name), &text).unwrap();
+            manifest["outputs"][name] = json!({ "sha256": artifacts::sha256_hex(text.as_bytes()) });
+        }
+        std::fs::write(dir.join("build.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+        let report = evmtest::run(&dir, &anvil, &oracle, None).unwrap();
+        assert!(report.failed.iter().any(|f| f.contains(needle)), "{what}: not caught; failures {:#?}", report.failed);
+    }
+}

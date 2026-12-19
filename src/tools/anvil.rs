@@ -174,7 +174,7 @@ impl Node {
                 if !message.contains("execution reverted") {
                     bail!("eth_call failed for a reason other than a revert: {e}");
                 }
-                // Anvil omits `data` for an empty revert; any other shape is not a revert we understand.
+                // Anvil 1.5.1 sends `"data":"0x"` for an empty revert; accept an omitted field as empty too.
                 let data = match &e["data"] {
                     Value::Null => vec![],
                     d => parse_bytes(d).with_context(|| format!("eth_call reverted with unreadable data: {e}"))?,
