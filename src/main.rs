@@ -7,8 +7,8 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde_json::json;
 
-use rattle_evm::artifacts::{self, Built, sha256_hex};
-use rattle_evm::codegen::abi::Abi;
+use rattle_evm::artifacts::{self, Built, WrapperFile, sha256_hex};
+use rattle_evm::codegen;
 use rattle_evm::guard::{self, GeneratedCrate};
 use rattle_evm::mir::analysis::{self, Domain};
 use rattle_evm::mir::export::{self, Export};
@@ -16,6 +16,7 @@ use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
 use rattle_evm::tools::bazel::{self, Bazel, CrateDir};
 use rattle_evm::tools::{anvil, solc};
+use rattle_evm::wrapper::{self, Wrapper};
 use rattle_evm::{RATTLE_REVISION, evmtest};
 
 /// The `rattle_evm_export` target that each crate's BUILD.bazel declares.
@@ -178,6 +179,8 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let pin = compiler_pin(&krate.module)?;
     let _lock = lock_generated(&krate.module)?;
     let snapshot = sources(&krate)?;
+    // An invalid EVM.json fails here, before any proof, and never falls back to the pure ABI.
+    let wrapper = Wrapper::load(&krate.dir).with_context(|| format!("in {}", krate.package))?;
 
     // 1. Prove the crate and export its MIR, in one Bazel build (rattle/defs.bzl ties them together).
     let export_target = format!("//{}:{EXPORT_TARGET}", krate.package);
@@ -207,7 +210,8 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         validate(f)?;
         domains.push(analysis::domain(f)?);
     }
-    Abi::of(&export)?;
+    // The contract's endpoints must resolve against the export before a second proof is spent on it.
+    codegen::contract(&export, wrapper.as_ref().map(|(w, _)| w)).with_context(|| format!("in {}", krate.package))?;
 
     // 3. Prove that each EVM guard admits only inputs inside its function's precondition.
     let g = guard::guard_crate(&export, &domains);
@@ -250,14 +254,18 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
             "functions": guard_functions,
         },
     });
-    let built = artifacts::build(&artifacts::Options {
-        export: &export,
-        export_bytes: &export_bytes,
-        out_root: &target.out,
-        solc: &tools.solc,
-        proof,
-        inputs: snapshot,
-    })?;
+    // The snapshot holds EVM.json's digest, so the bytes read above are the ones the proofs saw.
+    let built = artifacts::build_wrapped(
+        &artifacts::Options {
+            export: &export,
+            export_bytes: &export_bytes,
+            out_root: &target.out,
+            solc: &tools.solc,
+            proof,
+            inputs: snapshot,
+        },
+        wrapper.as_ref().map(|(wrapper, bytes)| WrapperFile { wrapper, bytes }),
+    )?;
     report_built(&built);
     Ok(Proved { krate, export, domains, built })
 }
@@ -288,8 +296,8 @@ fn write_package(module: &Path, g: &GeneratedCrate) -> Result<()> {
     Ok(())
 }
 
-/// The crate's own inputs and their SHA-256 digests, sorted by name: BUILD.bazel and the files under src/,
-/// specs/, lemmas/ and proofs/. Hidden and editor backup files are skipped, and symlinked directories are not
+/// The crate's own inputs and their SHA-256 digests, sorted by name: BUILD.bazel, EVM.json if present, and the
+/// files under src/, specs/, lemmas/ and proofs/. Hidden and editor backup files are skipped, and symlinked directories are not
 /// followed.
 fn sources(krate: &CrateDir) -> Result<Vec<(String, String)>> {
     fn walk(d: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
@@ -305,6 +313,11 @@ fn sources(krate: &CrateDir) -> Result<Vec<(String, String)>> {
         Ok(())
     }
     let mut files = vec![krate.dir.join("BUILD.bazel")];
+    let config = krate.dir.join(wrapper::FILE);
+    // A dangling symlink still counts as present, so reading it fails instead of selecting the pure ABI.
+    if config.symlink_metadata().is_ok() {
+        files.push(config);
+    }
     for sub in ["src", "specs", "lemmas", "proofs"] {
         let d = krate.dir.join(sub);
         if d.is_dir() {

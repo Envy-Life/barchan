@@ -53,11 +53,13 @@ target/debug/rattle-evm doctor            # checks the checkout, the compiler an
 target/debug/rattle-evm test rattle/examples/counter
 target/debug/rattle-evm test rattle/examples/add_two
 target/debug/rattle-evm test rattle/examples/steps
+target/debug/rattle-evm test rattle/examples/stored_counter
+target/debug/rattle-evm test rattle/examples/stored_add_two
 scripts/failure-cases.sh
 ```
 
 The first `test` also proves Rattle's `core` library and builds the exporter, which takes a few minutes. Each run prints the Rattle proof result, the host run and the EVM results separately. `cargo test --locked` covers the translator without Rattle.
 
-A crate exports functions through a `rattle_evm_export` target named `evm` in its `BUILD.bazel`, and lists its oracle in `ORACLE`, one `<function> add <K>` line per function. See `rattle/examples/steps` for two functions in one contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
+A crate exports functions through a `rattle_evm_export` target named `evm` in its `BUILD.bazel`, and lists its oracle in `ORACLE`, one `<function> add <K>` line per function. See `rattle/examples/steps` for two functions in one contract. An optional `EVM.json` beside `BUILD.bazel` selects a contract wrapper instead of the pure ABI; `rattle/examples/stored_counter` keeps a byte in storage ([RFC 0002](docs/rfcs/0002-stored-counter.md)). `translate` builds only the pure contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
 
 Independent research project for local experiments only.

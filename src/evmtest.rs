@@ -1,11 +1,17 @@
-//! Runs the call matrix (RFC 0001) against a published artifact directory, for every exported function.
+//! Runs a published artifact directory on a disposable Anvil node: the pure call matrix (RFC 0001) for every
+//! exported function, or a wrapper's matrix (`storage`, RFC 0002).
 
+mod storage;
+
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use serde_json::Value;
 
 use crate::artifacts;
+use crate::codegen;
 use crate::codegen::abi::{Abi, AbiFunction, word};
 use crate::mir::export::{self, Export};
 use crate::mir::interp::interpret;
@@ -13,6 +19,7 @@ use crate::mir::ir::Function;
 use crate::mir::validate::validate;
 use crate::oracle::Oracle;
 use crate::tools::anvil::{Node, Outcome};
+use crate::wrapper::{self, Wrapper};
 
 /// Parameter types at most this wide are tested on every value.
 const EXHAUSTIVE_BITS: u16 = 16;
@@ -45,44 +52,144 @@ pub fn published_export(dir: &Path) -> Result<Export> {
     Ok(export)
 }
 
-/// `oracle` must list exactly the exported functions. `host`, if given, holds what Rattle's interpreter
-/// returned for each function (in export order) on the inputs `0..host[i].len()`, its guard's domain; inputs
-/// past it were never given to the Rattle function, and must revert on the chain.
-pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>) -> Result<Report> {
-    artifacts::read_verified(dir)?;
+/// A verified artifact directory: its decoded export, wrapper and ABI, and the bytecode to deploy.
+pub struct Published {
+    pub export: Export,
+    pub wrapper: Option<Wrapper>,
+    pub abi: Abi,
+    pub creation: Vec<u8>,
+    pub runtime: Vec<u8>,
+}
+
+/// Reads `dir` and checks that it is one complete build. Beyond the digests, a schema 3 directory must hold
+/// exactly the expected files, and its configuration, endpoints, Yul and ABI must be what the translator
+/// derives from its `mir.txt` and `EVM.json`. Nothing here starts a node.
+pub fn published(dir: &Path) -> Result<Published> {
+    let manifest = artifacts::read_verified(dir)?;
     let export = published_export(dir)?;
-    let abi = Abi::of(&export)?;
+    let config = dir.join(wrapper::FILE);
+    let wrapper = if manifest["schema"] == artifacts::SCHEMA_WRAPPED {
+        verify_wrapped(dir, &manifest, &export)?
+    } else {
+        if config.exists() || manifest["outputs"].get(wrapper::FILE).is_some() {
+            bail!("{} has {} but schema {}", dir.display(), wrapper::FILE, manifest["schema"]);
+        }
+        None
+    };
+    let (abi, _) = codegen::contract(&export, wrapper.as_ref())?;
+    Ok(Published {
+        export,
+        wrapper,
+        abi,
+        creation: read_hex(&dir.join("creation.hex"))?,
+        runtime: read_hex(&dir.join("runtime.hex"))?,
+    })
+}
+
+fn verify_wrapped(dir: &Path, manifest: &Value, export: &Export) -> Result<Option<Wrapper>> {
+    let at = |what: &str| format!("{}: {what}", dir.join("build.json").display());
+    let wrapper = match manifest["wrapper"] {
+        Value::Null => None,
+        _ => {
+            let bytes = fs::read(dir.join(wrapper::FILE)).with_context(|| at("the wrapper has no EVM.json"))?;
+            let w = Wrapper::parse(&bytes).with_context(|| at("the saved EVM.json is invalid"))?;
+            if manifest["wrapper"] != w.json() {
+                bail!("{}", at("`wrapper` does not match the saved EVM.json"));
+            }
+            if manifest["inputs"][wrapper::FILE]["sha256"] != artifacts::sha256_hex(&bytes) {
+                bail!("{}", at("the EVM.json input digest does not match the saved file"));
+            }
+            Some(w)
+        }
+    };
+    let yul_name = format!("{}.yul", export.crate_name);
+    let mut expected: BTreeSet<String> =
+        [yul_name.as_str(), "abi.json", "creation.hex", "runtime.hex", "mir.txt"].map(str::to_owned).into();
+    if wrapper.is_some() {
+        expected.insert(wrapper::FILE.to_owned());
+    }
+    let listed: BTreeSet<String> =
+        manifest["outputs"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
+    let mut present = BTreeSet::new();
+    for e in fs::read_dir(dir).with_context(|| format!("could not read {}", dir.display()))? {
+        let name = e?.file_name().to_string_lossy().into_owned();
+        if name != "build.json" {
+            present.insert(name);
+        }
+    }
+    if listed != expected || present != expected {
+        bail!(
+            "{}",
+            at(&format!(
+                "expected exactly the outputs {expected:?}; build.json lists {listed:?} and the directory holds {present:?}"
+            ))
+        );
+    }
+    let (abi, source) = codegen::contract(export, wrapper.as_ref())?;
+    if manifest["endpoints"] != artifacts::endpoints(export, &abi) {
+        bail!("{}", at("`endpoints` differ from those the wrapper and MIR define"));
+    }
+    if manifest["mir"]["schema"] != crate::mir::export::SCHEMA {
+        bail!("{}", at("`mir.schema` does not match mir.txt"));
+    }
+    let items: Vec<Value> = manifest["mir"]["items"].as_array().cloned().unwrap_or_default();
+    let ids: Vec<(String, String)> =
+        export.functions.iter().map(|f| (f.qualified_name(), f.item_id.to_string())).collect();
+    let recorded: Vec<(String, String)> = items
+        .iter()
+        .map(|i| {
+            (i["item"].as_str().unwrap_or_default().to_owned(), i["item_id"].as_str().unwrap_or_default().to_owned())
+        })
+        .collect();
+    if recorded != ids {
+        bail!("{}", at("`mir.items` differ from mir.txt"));
+    }
+    if fs::read_to_string(dir.join(&yul_name))? != source {
+        bail!("{}", at(&format!("{yul_name} is not what the translator generates from mir.txt and the wrapper")));
+    }
+    if fs::read(dir.join("abi.json"))? != [serde_json::to_string_pretty(&abi.json())?.as_bytes(), b"\n"].concat() {
+        bail!("{}", at("abi.json differs from the endpoints"));
+    }
+    Ok(wrapper)
+}
+
+/// `oracle` must list exactly the exported functions, by their source names. `host`, if given, holds what
+/// Rattle's interpreter returned for each function (in export order) on the inputs `0..host[i].len()`, its
+/// guard's domain; inputs past it were never given to the Rattle function, and must revert on the chain.
+pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>) -> Result<Report> {
+    let p = published(dir)?;
+    let export = &p.export;
     for f in &export.functions {
         if !oracle.lists(f.name()) {
             bail!("the oracle does not list {}", f.qualified_name());
         }
     }
-    if let Some(extra) = oracle.names().find(|n| abi.function(n).is_none()) {
-        bail!("the oracle lists `{extra}`, which the contract does not export");
+    if let Some(extra) = oracle.names().find(|n| !export.functions.iter().any(|f| f.name() == *n)) {
+        bail!("the oracle lists `{extra}`, which the crate does not export");
     }
     if host.is_some_and(|h| h.len() != export.functions.len()) {
         bail!("the host run covers a different number of functions than the export");
     }
-    let creation = read_hex(&dir.join("creation.hex"))?;
-    let runtime = read_hex(&dir.join("runtime.hex"))?;
 
     let node = Node::start(anvil)?;
-    let (address, installed) = node.deploy(&creation)?;
     let mut report = Report { passed: vec![], failed: vec![] };
-    report.check("deployment installs the expected runtime".into(), installed == runtime, || {
-        format!("got 0x{}", hex::encode(&installed))
-    });
-    if installed != runtime {
-        return Ok(report);
-    }
+    let Some(address) = deploy(&node, &p, &mut report)? else { return Ok(report) };
 
-    for (i, (f, entry)) in export.functions.iter().zip(&abi.functions).enumerate() {
-        let host = host.map(|h| h[i].as_slice());
-        function_matrix(&node, &address, f, entry, oracle, host, &mut report)?;
+    match &p.wrapper {
+        None => {
+            for (i, (f, entry)) in export.functions.iter().zip(&p.abi.functions).enumerate() {
+                let host = host.map(|h| h[i].as_slice());
+                function_matrix(&node, &address, f, entry, oracle, host, &mut report)?;
+            }
+        }
+        Some(Wrapper::StoredCounter(c)) => {
+            let host = host.map(|h| h[0].as_slice());
+            storage::run(&node, &address, &p, c, oracle, host, &mut report)?;
+        }
     }
 
     // Calls that match no entry.
-    let selectors: Vec<[u8; 4]> = abi.functions.iter().map(AbiFunction::selector).collect();
+    let selectors: Vec<[u8; 4]> = p.abi.functions.iter().map(AbiFunction::selector).collect();
     let unknown = (0u32..).map(u32::to_be_bytes).find(|s| !selectors.contains(s)).expect("a free selector");
     let unknown_call = [&unknown[..], &[0u8; 32]].concat();
     for (name, data) in
@@ -94,6 +201,16 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
         });
     }
     Ok(report)
+}
+
+/// Deploys the creation code and checks the installed runtime before any other transaction. Returns the
+/// address, or `None` after recording a mismatch.
+pub(crate) fn deploy(node: &Node, p: &Published, report: &mut Report) -> Result<Option<String>> {
+    let (address, installed) = node.deploy(&p.creation)?;
+    let ok = installed == p.runtime;
+    report
+        .check("deployment installs the expected runtime".into(), ok, || format!("got 0x{}", hex::encode(&installed)));
+    Ok(ok.then_some(address))
 }
 
 /// The inputs to sweep: every value of a narrow type, else the boundaries.
