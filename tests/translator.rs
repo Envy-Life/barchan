@@ -1,39 +1,60 @@
-use rattle_evm::abi::Abi;
-use rattle_evm::ir::interpret;
-use rattle_evm::{artifacts, export, validate, yul};
-use serde_json::json;
 use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use rattle_evm::artifacts;
+use rattle_evm::codegen::abi::Abi;
+use rattle_evm::codegen::yul;
+use rattle_evm::guard::{guard_crate, parse_table, table_crate};
+use rattle_evm::mir::analysis::{Domain, domain};
+use rattle_evm::mir::export::{self, Export};
+use rattle_evm::mir::interp::interpret;
+use rattle_evm::mir::ir::item_id;
+use rattle_evm::mir::validate::validate;
+use rattle_evm::oracle::Oracle;
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.txt"))
 }
 
-fn load(name: &str) -> export::Export {
-    export::parse(&std::fs::read_to_string(fixture(name)).unwrap()).unwrap()
+fn text(name: &str) -> String {
+    std::fs::read_to_string(fixture(name)).unwrap()
+}
+
+fn load(name: &str) -> Export {
+    export::parse(&text(name)).unwrap()
+}
+
+fn generate(e: &Export) -> String {
+    for f in &e.functions {
+        validate(f).unwrap();
+    }
+    yul::generate(e, &Abi::of(e).unwrap())
 }
 
 #[test]
 fn selector_matches_the_rfc() {
-    let e = load("counter");
-    let abi = Abi::of(&e.function);
-    assert_eq!(abi.signature(), "increment(uint8)");
-    assert_eq!(abi.selector_hex(), "0xd6b46330");
+    let abi = Abi::of(&load("counter")).unwrap();
+    assert_eq!(abi.functions[0].signature(), "increment(uint8)");
+    assert_eq!(abi.functions[0].selector_hex(), "0xd6b46330");
 }
 
 #[test]
 fn counter_yul_has_the_reference_guards() {
-    let e = load("counter");
-    validate::validate(&e.function).unwrap();
-    let text = yul::generate(&e.function, &Abi::of(&e.function));
+    let text = generate(&load("counter"));
     for needle in [
         "object \"Counter\"",
         "if callvalue() { revert(0, 0) }",
+        "switch shr(224, calldataload(0))",
+        "case 0xd6b46330 {",
         "if iszero(eq(calldatasize(), 36)) { revert(0, 0) }",
-        "if iszero(eq(shr(224, calldataload(0)), 0xd6b46330)) { revert(0, 0) }",
-        "if gt(p_0, 255) { revert(0, 0) }",
+        "if gt(a_0, 255) { revert(0, 0) }",
+        "mstore(0, fn_increment(a_0))",
+        "return(0, 32)",
+        "default { revert(0, 0) }",
+        "function fn_increment(p_0) -> r {",
         "if gt(p_0, 254) { revert(0, 0) }",
         "let t_1 := add(p_0, 1)",
-        "return(0, 32)",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in\n{text}");
     }
@@ -42,44 +63,92 @@ fn counter_yul_has_the_reference_guards() {
 #[test]
 fn the_guard_follows_the_constant() {
     let e = load("add_two");
-    let text = yul::generate(&e.function, &Abi::of(&e.function));
+    let text = generate(&e);
     assert!(text.contains("if gt(p_0, 253) { revert(0, 0) }"), "{text}");
-    assert_eq!(interpret(&e.function, &[41]), Some(43));
-    assert_eq!(interpret(&e.function, &[253]), Some(255));
-    assert_eq!(interpret(&e.function, &[254]), None);
+    let f = &e.functions[0];
+    assert_eq!(interpret(f, &[41]), Some(43));
+    assert_eq!(interpret(f, &[253]), Some(255));
+    assert_eq!(interpret(f, &[254]), None);
+}
+
+#[test]
+fn every_function_gets_an_entry_and_a_guard() {
+    let e = load("steps");
+    let abi = Abi::of(&e).unwrap();
+    let sigs: Vec<String> = abi.functions.iter().map(|f| f.signature()).collect();
+    assert_eq!(sigs, ["step_one(uint8)", "step_three(uint8)"]);
+    let text = generate(&e);
+    for f in &abi.functions {
+        assert!(text.contains(&format!("case {} {{", f.selector_hex())), "{text}");
+    }
+    assert!(text.contains("function fn_step_one(p_0) -> r {") && text.contains("function fn_step_three(p_0) -> r {"));
+    assert!(text.contains("if gt(p_0, 254) { revert(0, 0) }") && text.contains("if gt(p_0, 252) { revert(0, 0) }"));
+}
+
+#[test]
+fn functions_that_would_share_an_abi_name_are_rejected() {
+    let steps = text("steps");
+    let clash = steps.replace("steps::step_one", "steps::a::f").replace("steps::step_three", "steps::b::f");
+    let fix = |t: &str, path: &[&str]| {
+        let wrong = t.lines().find(|l| l.ends_with(&path.join("::"))).unwrap().to_owned();
+        t.replace(&wrong, &format!("function {} {}", item_id(path), path.join("::")))
+    };
+    let clash = fix(&fix(&clash, &["steps", "a", "f"]), &["steps", "b", "f"]);
+    let err = Abi::of(&export::parse(&clash).unwrap()).unwrap_err().to_string();
+    assert!(err.contains("steps::a::f") && err.contains("steps::b::f") && err.contains("`f`"), "{err}");
 }
 
 #[test]
 fn unsupported_inputs_are_rejected_by_name() {
-    let err = validate::validate(&load("wrapping").function).unwrap_err().to_string();
+    let err = validate(&load("wrapping").functions[0]).unwrap_err().to_string();
     assert!(err.contains("counter::increment") && err.contains("wrapping"), "{err}");
-    let err = validate::validate(&load("call").function).unwrap_err().to_string();
+    let err = validate(&load("call").functions[0]).unwrap_err().to_string();
     assert!(err.contains("statement Call"), "{err}");
 }
 
 #[test]
 fn item_ids_follow_rattle() {
     let e = load("counter");
-    assert_eq!(e.function.item_id, rattle_evm::ir::item_id(&["counter", "increment"]));
-    assert_ne!(rattle_evm::ir::item_id(&["counter", "increment"]), rattle_evm::ir::item_id(&["counterincrement"]));
+    assert_eq!(e.functions[0].item_id, item_id(&["counter", "increment"]));
+    assert_ne!(item_id(&["counter", "increment"]), item_id(&["counterincrement"]));
 }
 
 #[test]
 fn corrupt_and_mismatched_exports_are_rejected() {
-    let good = std::fs::read_to_string(fixture("counter")).unwrap();
+    let good = text("counter");
+    let traversal = good
+        .replace("crate counter", "crate ..")
+        .replace("//examples/counter:counter", "//examples/counter:..")
+        .replace(
+            "13497052439866936802 counter::increment",
+            &format!("{} ..::increment", item_id(&["..", "increment"])),
+        );
     let cases = [
         ("empty", String::new()),
         ("no final newline", good.trim_end().to_owned()),
-        ("schema", good.replace("rattle-evm-mir 1", "rattle-evm-mir 2")),
-        ("adapter", good.replace("rattle-evm-export 0.1.0", "rattle-evm-export 9.9.9")),
+        ("schema", good.replace("rattle-evm-mir 2", "rattle-evm-mir 1")),
+        ("adapter", good.replace("rattle-evm-export 0.2.0", "rattle-evm-export 9.9.9")),
         ("compiler hash", good.replace("compiler 0000000000000000", "compiler 00")),
         ("item id", good.replace("function 13497052439866936802", "function 13497052439866936803")),
         ("foreign crate", good.replace("counter::increment", "other::increment")),
+        ("crate name that is a path", traversal),
+        ("target of another crate", good.replace("//examples/counter:counter", "//examples/counter:other")),
+        (
+            "target outside the main repository",
+            good.replace("//examples/counter:counter", "@x//examples/counter:counter"),
+        ),
+        ("target with a parent segment", good.replace("//examples/counter:counter", "//examples/../counter:counter")),
+        ("no functions", good.replace("functions 1", "functions 0")),
+        ("fewer functions than declared", good.replace("functions 1", "functions 2")),
+        ("huge local count", good.replace("locals 3", "locals 18446744073709551615")),
         ("leading zero", good.replace("const u8 1", "const u8 01")),
         ("extra token", good.replace("return copy 2", "return copy 2 x")),
         ("op order", good.replace("op 1 ", "op 7 ")),
         ("op count", good.replace("ops 3", "ops 4")),
         ("unknown op", good.replace("op 1 assign 2 operand copy 1", "op 1 frobnicate")),
+        ("unknown binary operator", good.replace("binary add strict", "binary frob strict")),
+        ("add without a mode", good.replace("binary add strict", "binary add -")),
+        ("comparison with a mode", good.replace("binary add strict", "binary eq strict")),
         ("param kind", good.replace("local 0 param u8", "local 0 var u8")),
         ("param type", good.replace("local 0 param u8", "local 0 param u16")),
         ("double space", good.replace("result u8", "result  u8")),
@@ -89,73 +158,200 @@ fn corrupt_and_mismatched_exports_are_rejected() {
     for (what, text) in cases {
         assert!(export::parse(&text).is_err(), "{what} was accepted");
     }
+    let one = item_id(&["steps", "step_one"]).to_string();
+    let three = item_id(&["steps", "step_three"]).to_string();
+    let twice = text("steps").replace("step_three", "step_one").replace(&three, &one);
+    let err = format!("{:#}", export::parse(&twice).unwrap_err());
+    assert!(err.contains("exported twice"), "{err}");
 }
 
 #[test]
 fn outside_the_subset_is_rejected_after_parsing() {
-    let good = std::fs::read_to_string(fixture("counter")).unwrap();
+    let good = text("counter");
     let cases = [
         ("u16", good.replace("result u8", "result u16"), "returns u16"),
-        ("sub", good.replace("binary add strict", "binary sub -"), "binary operator `sub`"),
+        ("sub", good.replace("binary add strict", "binary sub strict"), "binary operator `sub`"),
+        ("comparison", good.replace("binary add strict", "binary lt -"), "binary operator `lt`"),
         ("saturating", good.replace("add strict", "add saturating"), "saturating"),
         ("generic", good.replace("generics 0 0", "generics 1 0"), "generic"),
         ("coroutine", good.replace("entry start", "entry resume"), "coroutine"),
         ("cast", good.replace("op 1 assign 2 operand copy 1", "op 1 assign 2 unsupported Cast"), "rvalue Cast"),
-        ("use before assign", good.replace("op 1 assign 2 operand copy 1", "op 1 assign 2 operand copy 2"), "read before"),
+        (
+            "use before assign",
+            good.replace("op 1 assign 2 operand copy 1", "op 1 assign 2 operand copy 2"),
+            "read before",
+        ),
         ("big constant", good.replace("const u8 1", "const u8 256"), "does not fit"),
+        ("constant of another type", good.replace("const u8 1", "const u16 1"), "constant's type"),
         ("two locals", good.replace("copy 0 const u8 1", "copy 0 copy 0"), "a local and a constant"),
     ];
     for (what, text, needle) in cases {
         let e = export::parse(&text).unwrap_or_else(|err| panic!("{what}: {err:#}"));
-        let err = validate::validate(&e.function).expect_err(what).to_string();
+        let err = validate(&e.functions[0]).expect_err(what).to_string();
         assert!(err.contains(needle) && err.starts_with("counter::increment"), "{what}: {err}");
     }
+}
+
+/// The analysis that sets each guard's bound agrees with the interpreter on every input.
+#[test]
+fn the_domain_analysis_matches_the_interpreter() {
+    for name in ["counter", "add_two", "steps", "real-counter"] {
+        for f in &load(name).functions {
+            validate(f).unwrap();
+            let d = domain(f).unwrap();
+            for x in 0..=255u128 {
+                let want = (x <= d.max_input).then(|| x + d.offset);
+                assert_eq!(interpret(f, &[x]), want, "{}({x})", f.qualified_name());
+            }
+        }
+    }
+    assert_eq!(domain(&load("add_two").functions[0]).unwrap(), Domain { max_input: 253, offset: 2 });
+}
+
+/// A function returning a constant is valid MIR, but the guard proof can't state its result. This used to
+/// panic on a subtraction overflow; it must be a diagnostic.
+#[test]
+fn a_constant_result_is_a_diagnostic() {
+    let constant = text("counter").replace("op 2 return copy 2", "op 2 return const u8 5");
+    let f = &export::parse(&constant).unwrap().functions[0];
+    validate(f).unwrap();
+    let err = domain(f).unwrap_err().to_string();
+    assert!(err.contains("counter::increment") && err.contains("returns a constant"), "{err}");
+}
+
+#[test]
+fn generated_crates_follow_the_arithmetic() {
+    let e = load("steps");
+    let domains: Vec<Domain> = e.functions.iter().map(|f| domain(f).unwrap()).collect();
+    let g = guard_crate(&e, &domains);
+    assert_eq!(g.name, "steps_evm_guard");
+    let lib = &g.files.iter().find(|(p, _)| *p == "src/lib.rt").unwrap().1;
+    for needle in [
+        "pub fn admitted_step_one(x: u8) -> u8",
+        "requires { x ≤ 254 }",
+        "ensures { result ≡ x + 1 }",
+        "steps::step_one(x)",
+        "pub fn admitted_step_three(x: u8) -> u8",
+        "requires { x ≤ 252 }",
+        "ensures { result ≡ x + 3 }",
+    ] {
+        assert!(lib.contains(needle), "missing `{needle}` in\n{lib}");
+    }
+    let build = &g.files.iter().find(|(p, _)| *p == "BUILD.bazel").unwrap().1;
+    assert!(build.contains("deps = [\"//examples/steps:steps\"]"), "{build}");
+    let t = table_crate(&e, &domains);
+    let main = &t.files.iter().find(|(p, _)| *p == "src/main.rt").unwrap().1;
+    assert!(
+        main.contains("println!(\"step_three {} {}\", x1, steps::step_three(x1));") && main.contains("if x1 == 252")
+    );
+}
+
+#[test]
+fn host_tables_are_read_strictly() {
+    let expected = [("f", 2), ("g", 0)];
+    let good = "f 0 1\nf 1 2\nf 2 3\ng 0 9\n";
+    assert_eq!(parse_table(good, &expected).unwrap(), vec![vec![1, 2, 3], vec![9]]);
+    let cases = [
+        ("skipped input", "f 0 1\nf 2 3\ng 0 9\n"),
+        ("too short", "f 0 1\nf 1 2\nf 2 3\n"),
+        ("trailing line", "f 0 1\nf 1 2\nf 2 3\ng 0 9\ng 1 9\n"),
+        ("bad value", "f 0 1\nf 1 x\nf 2 3\ng 0 9\n"),
+        ("signed value", "f 0 1\nf 1 +2\nf 2 3\ng 0 9\n"),
+        ("wrong function", "f 0 1\nf 1 2\nf 2 3\nh 0 9\n"),
+        ("extra field", "f 0 1\nf 1 2 2\nf 2 3\ng 0 9\n"),
+    ];
+    for (what, text) in cases {
+        assert!(parse_table(text, &expected).is_err(), "{what} was accepted");
+    }
+}
+
+#[test]
+fn oracles_are_read_strictly() {
+    let o = Oracle::parse("increment add 1\nadd_two add 2\n").unwrap();
+    assert_eq!(o.eval("increment", 255, 254), Some(255));
+    assert_eq!(o.eval("increment", 255, 255), None);
+    assert_eq!(o.eval("add_two", 255, 41), Some(43));
+    assert_eq!(o.eval("other", 255, 1), None);
+    for bad in ["", "add 1", "increment add", "increment sub 1", "increment add 01", "f add 1\nf add 2"] {
+        assert!(Oracle::parse(bad).is_err(), "`{bad}` was accepted");
+    }
+}
+
+fn artifact_files(tag: &str, status: &str) -> Vec<(String, Vec<u8>)> {
+    let manifest = json!({ "schema": artifacts::SCHEMA, "proof": { "status": status }, "tag": tag });
+    vec![("build.json".into(), manifest.to_string().into_bytes()), ("runtime.hex".into(), tag.as_bytes().to_vec())]
+}
+
+fn published_tag(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("runtime.hex")).unwrap()
+}
+
+/// Publication replaces artifacts atomically and refuses what it must not overwrite.
+#[test]
+fn publication_replaces_only_artifacts() {
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path().join("counter");
+    artifacts::publish(&dir, &artifact_files("one", "unchecked"), false).unwrap();
+    assert_eq!(published_tag(&dir), "one");
+    artifacts::publish(&dir, &artifact_files("two", "proved"), true).unwrap();
+    assert_eq!(published_tag(&dir), "two");
+
+    let err = artifacts::publish(&dir, &artifact_files("three", "unchecked"), false).unwrap_err();
+    assert!(format!("{err:#}").contains("refusing to replace it with unchecked output"), "{err:#}");
+    assert_eq!(published_tag(&dir), "two");
+
+    let other = out.path().join("notes");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("keep.txt"), "mine").unwrap();
+    let err = artifacts::publish(&other, &artifact_files("x", "proved"), true).unwrap_err();
+    assert!(format!("{err:#}").contains("not a rattle-evm artifact directory"), "{err:#}");
+    assert_eq!(std::fs::read_to_string(other.join("keep.txt")).unwrap(), "mine");
+
+    let mut left: Vec<String> =
+        std::fs::read_dir(out.path()).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    left.sort();
+    assert_eq!(left, [".counter.lock", ".notes.lock", "counter", "notes"], "no staging or old directory is left");
 }
 
 /// A failed build leaves the previous artifacts untouched and no staging directory behind.
 #[test]
 fn failed_builds_publish_nothing() {
     let out = tempfile::tempdir().unwrap();
-    let opts = |mir: &Path, solc: &Path| {
+    let try_build = |name: &str, solc: &Path| {
+        let bytes = text(name).into_bytes();
+        let export = export::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
         artifacts::build(&artifacts::Options {
-            mir_export: mir,
+            export: &export,
+            export_bytes: &bytes,
             out_root: out.path(),
             solc,
-            compiler_hash: None,
             proof: json!({ "status": "unchecked" }),
-            extra_inputs: vec![],
+            inputs: vec![],
         })
         .map(|_| ())
     };
     let missing_solc = Path::new("/nonexistent/solc");
-    assert!(opts(&fixture("counter"), missing_solc).is_err());
-    assert!(opts(&fixture("wrapping"), missing_solc).is_err());
+    assert!(try_build("counter", missing_solc).is_err());
+    assert!(try_build("wrapping", missing_solc).is_err());
     let left: Vec<_> = std::fs::read_dir(out.path()).unwrap().collect();
     assert!(left.is_empty(), "left behind {left:?}");
 }
 
 #[test]
-fn guard_crates_follow_the_arithmetic() {
-    use rattle_evm::guard::{Domain, domain, guard_crate};
-    let e = load("add_two");
-    let d = domain(&e.function).unwrap();
-    assert_eq!(d, Domain { max_input: 253, offset: Some(2) });
-    let g = guard_crate(&e.function, "examples/add_two", d);
-    assert_eq!(g.name, "add_two_evm_guard");
-    let lib = &g.files.iter().find(|(p, _)| *p == "src/lib.rt").unwrap().1;
-    assert!(lib.contains("requires { x ≤ 253 }") && lib.contains("ensures { result ≡ x + 2 }"), "{lib}");
-    assert!(lib.contains("add_two::increment(x)"), "{lib}");
-    let build = &g.files.iter().find(|(p, _)| *p == "BUILD.bazel").unwrap().1;
-    assert!(build.contains("\"//examples/add_two:add_two\""), "{build}");
-}
-
-#[test]
-fn host_tables_are_read_strictly() {
-    use rattle_evm::guard::parse_table;
-    assert_eq!(parse_table("0 1\n1 2\n2 3\n", 2).unwrap(), vec![1, 2, 3]);
-    assert!(parse_table("0 1\n2 3\n", 2).is_err(), "skipped input");
-    assert!(parse_table("0 1\n1 2\n", 2).is_err(), "too short");
-    assert!(parse_table("0 1\n1 x\n2 3\n", 2).is_err(), "bad value");
+fn edited_artifacts_fail_verification() {
+    let out = tempfile::tempdir().unwrap();
+    let dir = out.path().join("counter");
+    let runtime = b"0x00\n".to_vec();
+    let manifest = json!({
+        "schema": artifacts::SCHEMA,
+        "outputs": { "runtime.hex": { "sha256": artifacts::sha256_hex(&runtime) } },
+    });
+    let files = vec![("runtime.hex".to_owned(), runtime), ("build.json".to_owned(), manifest.to_string().into_bytes())];
+    artifacts::publish(&dir, &files, false).unwrap();
+    artifacts::read_verified(&dir).unwrap();
+    std::fs::write(dir.join("runtime.hex"), "0x01\n").unwrap();
+    let err = artifacts::read_verified(&dir).unwrap_err().to_string();
+    assert!(err.contains("runtime.hex"), "{err}");
 }
 
 /// A real export of rattle/examples/counter from the pinned compiler (compiler hash 178810e5606b0129).
@@ -163,13 +359,15 @@ fn host_tables_are_read_strictly() {
 fn a_real_export_translates() {
     let e = load("real-counter");
     assert_eq!(e.compiler, "178810e5606b0129");
-    validate::validate(&e.function).unwrap();
-    assert_eq!(interpret(&e.function, &[41]), Some(42));
-    assert_eq!(interpret(&e.function, &[255]), None);
-    let text = yul::generate(&e.function, &Abi::of(&e.function));
+    assert_eq!(e.target, "//examples/counter:counter");
+    let f = &e.functions[0];
+    validate(f).unwrap();
+    assert_eq!(interpret(f, &[41]), Some(42));
+    assert_eq!(interpret(f, &[255]), None);
+    let text = generate(&e);
     assert!(text.contains("if gt(p_0, 254) { revert(0, 0) }") && text.contains("let t_1 := add(p_0, 1)"), "{text}");
     // A scratch local that an operation uses must still be a u8.
-    let bad = std::fs::read_to_string(fixture("real-counter")).unwrap().replace("op 0 assign 1 binary", "op 0 assign 4 binary");
-    let err = validate::validate(&export::parse(&bad).unwrap().function).unwrap_err().to_string();
+    let bad = self::text("real-counter").replace("op 0 assign 1 binary", "op 0 assign 4 binary");
+    let err = validate(&export::parse(&bad).unwrap().functions[0]).unwrap_err().to_string();
     assert!(err.contains("usize"), "{err}");
 }

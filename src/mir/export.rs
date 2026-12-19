@@ -1,16 +1,19 @@
-//! Reads the adapter's export of one MIR function (schema `rattle-evm-mir 1`).
+//! Reads the adapter's export of a crate's functions (schema `rattle-evm-mir 2`).
 //!
-//! The adapter (`rattle/export`, a Rattle program linking the pinned compiler's own MIR reader) prints a
-//! strict line format. This parser consumes every line exactly, in order, and rejects unknown keywords,
-//! extra tokens and trailing data. It checks structure only; translation policy is in `validate.rs`.
+//! The adapter (`rattle/export/src/main.rt`, a Rattle program linking the pinned compiler's own MIR reader)
+//! prints a strict line format. This parser consumes every line exactly, in order, and rejects unknown
+//! keywords, extra tokens and trailing data. It checks the encoding and the items' identity; translation
+//! policy is in `validate.rs`.
 //!
 //! ```text
-//! rattle-evm-mir 1
-//! adapter rattle-evm-export 0.1.0
+//! rattle-evm-mir 2
+//! adapter rattle-evm-export 0.2.0
 //! compiler <16 hex: the compiler SOURCE_HASH from the .rtm header>
 //! limits max-type-depth <n>
 //! crate <name>
-//! function <item id, decimal u64> <crate>::<path>
+//! target //<package>:<name>             the Bazel label of the proved crate the MIR came from
+//! functions <f>
+//! function <item id, decimal u64> <crate>::<path>        f sections, each up to its `end`
 //! generics <parameter_count> <term_count>
 //! entry start|resume
 //! params <k> <ty>...
@@ -28,22 +31,47 @@
 //!          | return <operand>
 //!          | unsupported <StatementVariant>
 //! ```
+//!
+//! Only top-level statements are exported; a nested body (`Cond`, `Block`, `Loop`, ...) appears as its
+//! statement's variant. Representing nesting will need a new schema.
 
-use crate::ir::{Function, Local, LocalId, Mode, Op, Operand, Ty, item_id};
+use std::str::FromStr;
+
 use anyhow::{Context, Result, anyhow, bail};
 
-pub const MAGIC: &str = "rattle-evm-mir";
-pub const SCHEMA: u32 = 1;
-pub const ADAPTER: &str = "rattle-evm-export";
-pub const ADAPTER_VERSIONS: &[&str] = &["0.1.0"];
+use crate::mir::ir::{BinOp, Function, Local, LocalId, Mode, Op, Operand, Ty, is_identifier, item_id};
 
+pub const MAGIC: &str = "rattle-evm-mir";
+pub const SCHEMA: u32 = 2;
+pub const ADAPTER: &str = "rattle-evm-export";
+pub const ADAPTER_VERSIONS: &[&str] = &["0.2.0"];
+
+/// Upper bounds on the counts an export declares, so a corrupt count fails cleanly instead of allocating.
+const MAX_FUNCTIONS: usize = 1 << 10;
+const MAX_LOCALS: usize = 1 << 16;
+const MAX_OPS: usize = 1 << 16;
+
+/// One crate's exported functions.
 #[derive(Debug, Clone)]
 pub struct Export {
     pub adapter_version: String,
     /// The compiler's `SOURCE_HASH`, which the adapter's reader matched against the `.rtm` header.
     pub compiler: String,
     pub max_type_depth: u64,
-    pub function: Function,
+    /// The crate's name, an identifier.
+    pub crate_name: String,
+    /// The Bazel label of the proved crate, `//<package>:<crate_name>`.
+    pub target: String,
+    /// At least one function, with distinct paths, in the order the export rule lists them.
+    pub functions: Vec<Function>,
+}
+
+impl Export {
+    /// The Bazel package of `target`, e.g. `examples/counter`.
+    pub fn package(&self) -> &str {
+        let (package, _) = self.target[2..].rsplit_once(':').expect("checked when parsed");
+        package
+    }
 }
 
 struct Lines<'a> {
@@ -56,11 +84,12 @@ impl<'a> Lines<'a> {
     fn expect(&mut self, keyword: &str) -> Result<Vec<&'a str>> {
         let (i, line) = self.lines.next().ok_or_else(|| anyhow!("ended before `{keyword}`"))?;
         self.number = i + 1;
-        if line.is_empty() || line.starts_with(' ') || line.ends_with(' ') || line.contains("  ") || line.contains('\r') {
+        if line.is_empty() || line.starts_with(' ') || line.ends_with(' ') || line.contains("  ") || line.contains('\r')
+        {
             bail!("line {}: malformed spacing", self.number);
         }
         let mut words = line.split(' ');
-        let first = words.next().unwrap();
+        let first = words.next().expect("split yields at least one item");
         if first != keyword {
             bail!("line {}: expected `{keyword}`, found `{first}`", self.number);
         }
@@ -76,11 +105,21 @@ impl<'a> Lines<'a> {
     }
 }
 
-fn number<T: std::str::FromStr>(s: &str) -> Result<T> {
+/// A canonical decimal: digits only, no sign and no leading zero.
+pub fn decimal<T: FromStr>(s: &str) -> Result<T> {
     if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0')) {
         bail!("`{s}` is not a canonical decimal");
     }
     s.parse().map_err(|_| anyhow!("`{s}` is out of range"))
+}
+
+/// A count, at most `max`.
+fn count(s: &str, max: usize, what: &str) -> Result<usize> {
+    let n: usize = decimal(s)?;
+    if n > max {
+        bail!("{n} {what} is more than the {max} this translator reads");
+    }
+    Ok(n)
 }
 
 pub fn parse(text: &str) -> Result<Export> {
@@ -93,7 +132,7 @@ pub fn parse(text: &str) -> Result<Export> {
 
 fn parse_lines(l: &mut Lines) -> Result<Export> {
     let schema = l.exactly(MAGIC, 1)?;
-    if number::<u32>(schema[0])? != SCHEMA {
+    if decimal::<u32>(schema[0])? != SCHEMA {
         bail!("unsupported export schema {}; this translator reads schema {SCHEMA}", schema[0]);
     }
     let adapter = l.exactly("adapter", 2)?;
@@ -108,21 +147,73 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
     if limits[0] != "max-type-depth" {
         bail!("unknown limit `{}`", limits[0]);
     }
-    let max_type_depth = number(limits[1])?;
+    let max_type_depth = decimal(limits[1])?;
     let crate_name = l.exactly("crate", 1)?[0].to_owned();
+    if !is_identifier(&crate_name) {
+        bail!("crate name `{crate_name}` is not an identifier");
+    }
+    let target = l.exactly("target", 1)?[0].to_owned();
+    check_target(&target, &crate_name)?;
 
+    let f = count(l.exactly("functions", 1)?[0], MAX_FUNCTIONS, "functions")?;
+    if f == 0 {
+        bail!("the export has no functions");
+    }
+    let mut functions: Vec<Function> = Vec::new();
+    for _ in 0..f {
+        let function = parse_function(l, &crate_name)?;
+        if functions.iter().any(|g| g.path == function.path) {
+            bail!("function {} is exported twice", function.qualified_name());
+        }
+        functions.push(function);
+    }
+    if l.lines.next().is_some() {
+        bail!("data after the last function's `end`");
+    }
+
+    Ok(Export {
+        adapter_version: adapter[1].to_owned(),
+        compiler: compiler.to_owned(),
+        max_type_depth,
+        crate_name,
+        target,
+        functions,
+    })
+}
+
+/// `//<package>:<crate>` in the main repository, where each package segment is a plain directory name.
+fn check_target(target: &str, crate_name: &str) -> Result<()> {
+    let bad = || anyhow!("target `{target}` is not a label `//<package>:{crate_name}`");
+    let (package, name) = target.strip_prefix("//").and_then(|t| t.rsplit_once(':')).ok_or_else(bad)?;
+    let segment_ok = |s: &str| {
+        !s.is_empty() && s != "." && s != ".." && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+    };
+    if name != crate_name || !package.split('/').all(segment_ok) {
+        return Err(bad());
+    }
+    Ok(())
+}
+
+fn parse_function(l: &mut Lines, crate_name: &str) -> Result<Function> {
     let function = l.exactly("function", 2)?;
-    let id: u64 = number(function[0])?;
+    let id: u64 = decimal(function[0])?;
     let path: Vec<String> = function[1].split("::").map(str::to_owned).collect();
-    if path.len() < 2 || path.iter().any(String::is_empty) || path[0] != crate_name {
+    if path.len() < 2 || path[0] != crate_name {
         bail!("function `{}` is not an item of crate `{crate_name}`", function[1]);
+    }
+    if let Some(bad) = path.iter().find(|s| !is_identifier(s)) {
+        bail!("function `{}` has a path segment `{bad}` that is not an identifier", function[1]);
     }
     if item_id(&path) != id {
         bail!("item id {id} does not match `{}` (expected {})", function[1], item_id(&path));
     }
+    let who = function[1];
+    parse_signature_and_body(l, path, id).with_context(|| format!("in function {who}"))
+}
 
+fn parse_signature_and_body(l: &mut Lines, path: Vec<String>, item_id: u64) -> Result<Function> {
     let generics = l.exactly("generics", 2)?;
-    let generics = (number(generics[0])?, number(generics[1])?);
+    let generics = (decimal(generics[0])?, decimal(generics[1])?);
     let entry_start = match l.exactly("entry", 1)?[0] {
         "start" => true,
         "resume" => false,
@@ -130,19 +221,21 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
     };
     let params_line = l.expect("params")?;
     let (k, tys) = params_line.split_first().ok_or_else(|| anyhow!("`params` needs a count"))?;
-    let k: usize = number(k)?;
+    let k = count(k, MAX_LOCALS, "parameters")?;
     if tys.len() != k {
         bail!("`params` declares {k} types but lists {}", tys.len());
     }
     let params: Vec<Ty> = tys.iter().map(|t| Ty::parse(t)).collect();
     let result = Ty::parse(l.exactly("result", 1)?[0]);
 
-    let n: usize = number(l.exactly("locals", 1)?[0])?;
+    let n = count(l.exactly("locals", 1)?[0], MAX_LOCALS, "locals")?;
+    if n < k {
+        bail!("{n} locals cannot hold {k} parameters");
+    }
     let mut locals = Vec::with_capacity(n);
-    #[allow(clippy::needless_range_loop)] // i is also the local's id
-    for i in 0..n {
+    for (i, id) in (0..n).zip(0..) {
         let w = l.exactly("local", 3)?;
-        if number::<usize>(w[0])? != i {
+        if decimal::<usize>(w[0])? != i {
             bail!("locals must be numbered in order; expected {i}, found {}", w[0]);
         }
         let param = match w[1] {
@@ -157,33 +250,21 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
         if param && ty != params[i] {
             bail!("local {i} has type {ty}, but parameter {i} has type {}", params[i]);
         }
-        locals.push(Local { id: i as LocalId, param, ty });
-    }
-    if n < k {
-        bail!("{n} locals cannot hold {k} parameters");
+        locals.push(Local { id, param, ty });
     }
 
-    let m: usize = number(l.exactly("ops", 1)?[0])?;
+    let m = count(l.exactly("ops", 1)?[0], MAX_OPS, "ops")?;
     let mut body = Vec::with_capacity(m);
     for j in 0..m {
         let w = l.expect("op")?;
         let (index, rest) = w.split_first().ok_or_else(|| anyhow!("`op` needs an index"))?;
-        if number::<usize>(index)? != j {
+        if decimal::<usize>(index)? != j {
             bail!("ops must be numbered in order; expected {j}, found {index}");
         }
         body.push(op(rest).with_context(|| format!("in op {j}"))?);
     }
     l.exactly("end", 0)?;
-    if l.lines.next().is_some() {
-        bail!("data after `end`");
-    }
-
-    Ok(Export {
-        adapter_version: adapter[1].to_owned(),
-        compiler: compiler.to_owned(),
-        max_type_depth,
-        function: Function { crate_name, path, item_id: id, generics, entry_start, params, result, locals, body },
-    })
+    Ok(Function { path, item_id, generics, entry_start, params, result, locals, body })
 }
 
 fn op(w: &[&str]) -> Result<Op> {
@@ -192,27 +273,21 @@ fn op(w: &[&str]) -> Result<Op> {
         "return" => Op::Return { value: operand(&mut t)? },
         "unsupported" => Op::Unsupported { what: format!("statement {}", t.next()?) },
         "assign" => {
-            let dst: LocalId = number(t.next()?)?;
+            let dst: LocalId = decimal(t.next()?)?;
             match t.next()? {
                 "operand" => Op::Copy { dst, src: operand(&mut t)? },
                 "unsupported" => Op::Unsupported { what: format!("rvalue {}", t.next()?) },
                 "binary" => {
-                    let binop = t.next()?;
-                    let mode = match t.next()? {
-                        "strict" => Some(Mode::Strict),
-                        "wrapping" => Some(Mode::Wrapping),
-                        "saturating" => Some(Mode::Saturating),
-                        "any-nan" => Some(Mode::AnyNan),
-                        "-" => None,
-                        other => bail!("unknown mode `{other}`"),
+                    let spelling = t.next()?;
+                    let op = BinOp::parse(spelling).ok_or_else(|| anyhow!("unknown binary operator `{spelling}`"))?;
+                    let mode = match (t.next()?, op.has_mode()) {
+                        ("-", false) => None,
+                        (m, true) => Some(Mode::parse(m).ok_or_else(|| anyhow!("unknown mode `{m}`"))?),
+                        (m, false) => bail!("`{op}` takes no mode, found `{m}`"),
                     };
                     let ty = Ty::parse(t.next()?);
                     let (lhs, rhs) = (operand(&mut t)?, operand(&mut t)?);
-                    match (binop, mode) {
-                        ("add", Some(mode)) => Op::Add { dst, ty, mode, lhs, rhs },
-                        ("add", None) => bail!("`add` needs a mode"),
-                        (other, _) => Op::Unsupported { what: format!("binary operator `{other}` on {ty}") },
-                    }
+                    Op::Binary { dst, op, mode, ty, lhs, rhs }
                 }
                 other => bail!("unknown rvalue form `{other}`"),
             }
@@ -235,10 +310,10 @@ impl<'a> Tokens<'a, '_> {
 
 fn operand(t: &mut Tokens) -> Result<Operand> {
     Ok(match t.next()? {
-        "copy" => Operand::Local(number(t.next()?)?),
+        "copy" => Operand::Local(decimal(t.next()?)?),
         "const" | "wide-const" => {
             let ty = Ty::parse(t.next()?);
-            Operand::Const { ty, bits: number(t.next()?)? }
+            Operand::Const { ty, bits: decimal(t.next()?)? }
         }
         other => bail!("unknown operand `{other}`"),
     })

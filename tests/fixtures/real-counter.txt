@@ -1,8 +1,10 @@
-rattle-evm-mir 1
-adapter rattle-evm-export 0.1.0
+rattle-evm-mir 2
+adapter rattle-evm-export 0.2.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate counter
+target //examples/counter:counter
+functions 1
 function 13497052439866936802 counter::increment
 generics 0 0
 entry start

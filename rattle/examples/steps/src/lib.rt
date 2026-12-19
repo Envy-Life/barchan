@@ -1,0 +1,17 @@
+//! Two exported functions in one contract: each gets its own selector, guard and guard proof.
+
+#[total]
+pub fn step_one(x: u8) -> u8
+    requires { x < 255 }
+    ensures { result ≡ x + 1 }
+{
+    x + 1
+}
+
+#[total]
+pub fn step_three(x: u8) -> u8
+    requires { x < 253 }
+    ensures { result ≡ x + 3 }
+{
+    x + 3
+}

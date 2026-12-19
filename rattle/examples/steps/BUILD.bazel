@@ -1,0 +1,15 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+load("//:defs.bzl", "rattle_evm_export")
+
+# proved and proves_on_build default to True, so building the crate checks its theorem.
+rattle_library(
+    name = "steps",
+    visibility = ["//visibility:public"],
+)
+
+# rattle-evm reads the target named `evm`.
+rattle_evm_export(
+    name = "evm",
+    crate = ":steps",
+    functions = ["step_one", "step_three"],
+)

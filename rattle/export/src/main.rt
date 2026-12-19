@@ -1,6 +1,6 @@
-//! Prints one function of a crate's MIR in rattle-evm's export format (schema 1, see src/export.rs).
+//! Prints functions of a crate's MIR in rattle-evm's export format (schema 2, see src/mir/export.rs).
 //!
-//!     rattle_evm_export --crate NAME --function NAME [--max-type-depth N] --output PATH FILE.rtm
+//!     rattle_evm_export --crate NAME --target LABEL --function NAME... [--max-type-depth N] --output PATH FILE.rtm
 //!
 //! It reads the file with the compiler's own reader, which refuses a damaged file, another compiler's file,
 //! the wrong kind of file and other limits. It prints every statement, and names the ones that rattle-evm
@@ -17,13 +17,13 @@ use mir::{BinaryOp, Entry, IntTy, Mode, Operand, Rvalue, Statement, Ty};
 use mir_library::Foreign;
 use std::process::ExitCode;
 
-const ADAPTER: &str = "rattle-evm-export 0.1.0";
+const ADAPTER: &str = "rattle-evm-export 0.2.0";
 
 /// The compiler's default, as `rattle --help` gives it.
 const DEFAULT_MAX_TYPE_DEPTH: u32 = 128;
 
 const USAGE: &str =
-    "usage: rattle_evm_export --crate NAME --function NAME [--max-type-depth N] --output PATH FILE.rtm";
+    "usage: rattle_evm_export --crate NAME --target LABEL --function NAME... [--max-type-depth N] --output PATH FILE.rtm";
 
 #[unconfined]
 fn main() -> ExitCode {
@@ -34,14 +34,16 @@ fn main() -> ExitCode {
 #[derive(Drop)]
 struct Options {
     krate: String,
-    function: String,
+    target: String,
+    functions: Vec<String>,
     max_type_depth: u32,
     output: String,
     input: String,
 }
 
 fn parse(words: &[String]) -> Result<Options, String> {
-    let (mut krate, mut function, mut output, mut input) = (None, None, None, None);
+    let (mut krate, mut target, mut output, mut input) = (None, None, None, None);
+    let mut functions: Vec<String> = Vec::new();
     let mut max_type_depth = DEFAULT_MAX_TYPE_DEPTH;
     let mut i = 0;
     while i < words.len() {
@@ -59,7 +61,15 @@ fn parse(words: &[String]) -> Result<Options, String> {
         };
         match word {
             "--crate" => krate = Some(value.clone()),
-            "--function" => function = Some(value.clone()),
+            "--target" => target = Some(value.clone()),
+            "--function" => {
+                for seen in functions.iter() {
+                    if seen.as_str() == value.as_str() {
+                        return Err(format!("error: --function {value} is given twice"));
+                    }
+                }
+                functions.push(value.clone());
+            }
             "--output" => output = Some(value.clone()),
             "--max-type-depth" => match value.parse::<u32>() {
                 Ok(n) => max_type_depth = n,
@@ -69,8 +79,13 @@ fn parse(words: &[String]) -> Result<Options, String> {
         }
         i += 2;
     }
-    match (krate, function, output, input) {
-        (Some(krate), Some(function), Some(output), Some(input)) => Ok(Options { krate, function, max_type_depth, output, input }),
+    if functions.is_empty() {
+        return Err(format!("error: no --function\n{USAGE}"));
+    }
+    match (krate, target, output, input) {
+        (Some(krate), Some(target), Some(output), Some(input)) => {
+            Ok(Options { krate, target, functions, max_type_depth, output, input })
+        }
         _ => Err(String::from(USAGE)),
     }
 }
@@ -81,14 +96,34 @@ fn run(words: &[String]) -> Result<(), String> {
     disk::remove_old(options.output.as_str())?;
 
     let limits = CompilationConfig::new(options.max_type_depth);
-    // A .rtm's versions name no crate (the mir step writes none), so ownership is checked through the
+    // A .rtm's versions name no crate (the mir step writes none), so ownership is checked through each
     // function's id and name below; the Bazel rule also passes only the crate's own .rtm.
     let (_, (unit, foreign)) =
         disk::read_with_limits::<(Unit, Foreign)>(options.input.as_str(), Kind::Mir, limits)?;
-    let input = options.input.as_str();
+    let Ok(compiler) = std::str::from_utf8(compiler_source::HASH) else {
+        return Err(String::from("error: the compiler's source hash isn't text"));
+    };
 
-    let qualified = format!("{}::{}", options.krate, options.function);
-    let id = ItemId::root(options.krate.as_str()).child(options.function.as_str());
+    let mut out = String::new();
+    line(&mut out, String::from("rattle-evm-mir 2"));
+    line(&mut out, format!("adapter {ADAPTER}"));
+    line(&mut out, format!("compiler {compiler}"));
+    line(&mut out, format!("limits max-type-depth {}", options.max_type_depth));
+    line(&mut out, format!("crate {}", options.krate));
+    line(&mut out, format!("target {}", options.target));
+    line(&mut out, format!("functions {}", options.functions.len()));
+    for name in options.functions.iter() {
+        function_text(&mut out, &unit, &foreign, options.krate.as_str(), name.as_str(), options.input.as_str())?;
+    }
+
+    // Written once, after everything succeeded; remove_old above means a failure leaves no output.
+    disk::write(options.output.as_str(), out.as_bytes())
+}
+
+/// Appends one `function ... end` section for `krate::name`.
+fn function_text(out: &mut String, unit: &Unit, foreign: &Foreign, krate: &str, name: &str, input: &str) -> Result<(), String> {
+    let qualified = format!("{krate}::{name}");
+    let id = ItemId::root(krate).child(name);
     let mut found = None;
     let mut matches = 0;
     for function in unit.functions() {
@@ -111,8 +146,8 @@ fn run(words: &[String]) -> Result<(), String> {
     if named.name().as_str() != qualified.as_str() {
         return Err(format!("error: the item with the id of {qualified} is named {}", named.name().as_str()));
     }
-    for name in foreign.names() {
-        if name.as_str() == qualified.as_str() {
+    for foreign_name in foreign.names() {
+        if foreign_name.as_str() == qualified.as_str() {
             return Err(format!("error: {qualified} is a foreign function"));
         }
     }
@@ -121,19 +156,9 @@ fn run(words: &[String]) -> Result<(), String> {
     if function.body.clone().next().is_none() {
         return Err(format!("error: {qualified} has no body in {input}"));
     }
-    let Ok(compiler) = std::str::from_utf8(compiler_source::HASH) else {
-        return Err(String::from("error: the compiler's source hash isn't text"));
-    };
-
-    let mut out = String::new();
-    line(&mut out, String::from("rattle-evm-mir 1"));
-    line(&mut out, format!("adapter {ADAPTER}"));
-    line(&mut out, format!("compiler {compiler}"));
-    line(&mut out, format!("limits max-type-depth {}", options.max_type_depth));
-    line(&mut out, format!("crate {}", options.krate));
-    line(&mut out, format!("function {} {qualified}", id.to_bits()));
-    line(&mut out, format!("generics {} {}", function.generics.parameter_count, function.generics.terms.len()));
-    line(&mut out, String::from(match function.entry {
+    line(out, format!("function {} {qualified}", id.to_bits()));
+    line(out, format!("generics {} {}", function.generics.parameter_count, function.generics.terms.len()));
+    line(out, String::from(match function.entry {
         Entry::Start => "entry start",
         Entry::Resume(..) => "entry resume",
     }));
@@ -151,16 +176,16 @@ fn run(words: &[String]) -> Result<(), String> {
         text.push(' ');
         text.push_str(ty_name(*ty).as_str());
     }
-    line(&mut out, text);
-    line(&mut out, format!("result {}", ty_name(function.result)));
-    line(&mut out, format!("locals {}", params.len() + variables.len()));
+    line(out, text);
+    line(out, format!("result {}", ty_name(function.result)));
+    line(out, format!("locals {}", params.len() + variables.len()));
     let mut index = 0;
     for ty in params.iter() {
-        line(&mut out, format!("local {index} param {}", ty_name(*ty)));
+        line(out, format!("local {index} param {}", ty_name(*ty)));
         index += 1;
     }
     for ty in variables.iter() {
-        line(&mut out, format!("local {index} var {}", ty_name(*ty)));
+        line(out, format!("local {index} var {}", ty_name(*ty)));
         index += 1;
     }
 
@@ -169,16 +194,14 @@ fn run(words: &[String]) -> Result<(), String> {
     for statement in function.body.clone() {
         ops.push(statement_text(statement));
     }
-    line(&mut out, format!("ops {}", ops.len()));
+    line(out, format!("ops {}", ops.len()));
     let mut j = 0;
     for op in ops.iter() {
-        line(&mut out, format!("op {j} {op}"));
+        line(out, format!("op {j} {op}"));
         j += 1;
     }
-    line(&mut out, String::from("end"));
-
-    // Written once, after everything succeeded; remove_old above means a failure leaves no output.
-    disk::write(options.output.as_str(), out.as_bytes())
+    line(out, String::from("end"));
+    Ok(())
 }
 
 fn line(out: &mut String, text: String) {
