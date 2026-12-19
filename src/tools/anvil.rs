@@ -48,12 +48,15 @@ pub struct Store {
     pub value: [u8; 32],
 }
 
-/// A transaction's storage accesses, from its opcode trace.
+/// What a mined transaction executed, from its opcode trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trace {
-    pub sloads: usize,
+    /// Every SSTORE in execution order, including any that a revert rolled back.
     pub stores: Vec<Store>,
+    /// Whether execution ended in a revert or other failure.
     pub failed: bool,
+    /// The return data, or the revert data of a failed transaction.
+    pub output: Vec<u8>,
 }
 
 /// What an `eth_call` did.
@@ -165,14 +168,18 @@ impl Node {
     pub fn call(&self, to: &str, data: &[u8], value_wei: u64) -> Result<Outcome> {
         let tx = json!({ "from": self.from, "to": to, "data": format!("0x{}", hex::encode(data)), "value": format!("0x{value_wei:x}") });
         Ok(match self.rpc_raw("eth_call", json!([tx, "latest"]))? {
-            Ok(v) => Outcome::Returned(hex::decode(v.as_str().unwrap_or_default().trim_start_matches("0x"))?),
+            Ok(v) => Outcome::Returned(parse_bytes(&v).context("eth_call returned no data")?),
             Err(e) => {
                 let message = e["message"].as_str().unwrap_or_default();
                 if !message.contains("execution reverted") {
                     bail!("eth_call failed for a reason other than a revert: {e}");
                 }
-                let data = e["data"].as_str().unwrap_or("0x").trim_start_matches("0x");
-                Outcome::Reverted(hex::decode(data)?)
+                // Anvil omits `data` for an empty revert; any other shape is not a revert we understand.
+                let data = match &e["data"] {
+                    Value::Null => vec![],
+                    d => parse_bytes(d).with_context(|| format!("eth_call reverted with unreadable data: {e}"))?,
+                };
+                Outcome::Reverted(data)
             }
         })
     }
@@ -224,22 +231,16 @@ impl Node {
             .as_array()
             .filter(|s| !s.is_empty())
             .with_context(|| format!("no opcode trace for {hash}"))?;
-        let mut trace = Trace { sloads: 0, stores: vec![], failed: t["failed"] == true };
-        for step in steps {
-            match step["op"].as_str() {
-                Some("SLOAD") => trace.sloads += 1,
-                Some("SSTORE") => {
-                    let stack = step["stack"].as_array().context("SSTORE without a stack")?;
-                    let word = |i: usize| -> Result<[u8; 32]> {
-                        let v = stack.len().checked_sub(i).and_then(|j| stack.get(j)).context("short SSTORE stack")?;
-                        parse_word(v)
-                    };
-                    trace.stores.push(Store { slot: word(1)?, value: word(2)? });
-                }
-                _ => {}
-            }
+        let failed = t["failed"].as_bool().with_context(|| format!("trace of {hash} has no `failed` flag"))?;
+        let output = parse_bytes(&t["returnValue"]).with_context(|| format!("trace of {hash} has no return value"))?;
+        let mut stores = vec![];
+        for step in steps.iter().filter(|s| s["op"] == "SSTORE") {
+            let stack = step["stack"].as_array().context("SSTORE without a stack")?;
+            // The stack lists the top last: the slot is on top, the value below it.
+            let [.., value, slot] = stack.as_slice() else { bail!("short SSTORE stack in {hash}") };
+            stores.push(Store { slot: parse_word(slot)?, value: parse_word(value)? });
         }
-        Ok(trace)
+        Ok(Trace { stores, failed, output })
     }
 
     /// The raw word in `slot` of `address` at the latest block.
@@ -273,6 +274,12 @@ fn is_hex_word(s: &str) -> bool {
 fn quantity(v: &Value) -> Result<u64> {
     let s = v.as_str().and_then(|s| s.strip_prefix("0x")).with_context(|| format!("not a quantity: {v}"))?;
     u64::from_str_radix(s, 16).with_context(|| format!("not a quantity: {v}"))
+}
+
+/// Hex bytes, with or without a `0x` prefix. Fails on anything but a string.
+fn parse_bytes(v: &Value) -> Result<Vec<u8>> {
+    let s = v.as_str().with_context(|| format!("not hex data: {v}"))?;
+    hex::decode(s.strip_prefix("0x").unwrap_or(s)).with_context(|| format!("not hex data: {v}"))
 }
 
 /// A word in hex, with or without leading zeros.

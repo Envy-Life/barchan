@@ -36,7 +36,8 @@ impl Entry {
 
 /// The pure contract. Assumes every function passed `validate` and that `abi` is `Abi::of(export)`.
 pub fn generate(export: &Export, abi: &Abi) -> String {
-    let entries: Vec<Entry> = export.functions.iter().zip(&abi.functions).map(|(f, a)| Entry::pure(f, a)).collect();
+    let pure = |a: &AbiFunction| Entry::pure(a.backing(export).expect("a pure endpoint has its function"), a);
+    let entries: Vec<Entry> = abi.functions.iter().map(pure).collect();
     assemble(export, &entries).expect("every pure entry is backed by an exported function")
 }
 
@@ -45,9 +46,7 @@ pub fn generate(export: &Export, abi: &Abi) -> String {
 /// not in `export`.
 pub fn assemble(export: &Export, entries: &[Entry]) -> Result<String> {
     for e in entries {
-        if let Some(id) = e.abi.source
-            && !export.functions.iter().any(|f| f.item_id == id)
-        {
+        if let (Some(id), None) = (e.abi.source, e.abi.backing(export)) {
             bail!("endpoint {} calls item {id}, which {} does not export", e.abi.signature(), export.crate_name);
         }
     }

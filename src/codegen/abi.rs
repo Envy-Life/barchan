@@ -73,6 +73,12 @@ impl AbiFunction {
         }
     }
 
+    /// The exported function this endpoint calls, found by item ID rather than by position.
+    pub fn backing<'a>(&self, export: &'a Export) -> Option<&'a Function> {
+        let id = self.source?;
+        export.functions.iter().find(|f| f.item_id == id)
+    }
+
     pub fn signature(&self) -> String {
         let types: Vec<String> = self.params.iter().map(IntTy::abi_name).collect();
         format!("{}({})", self.name, types.join(","))

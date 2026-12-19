@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 use serde_json::json;
 
-use rattle_evm::artifacts::{self, Built, WrapperFile, sha256_hex};
+use rattle_evm::artifacts::{self, Built, sha256_hex};
 use rattle_evm::codegen;
 use rattle_evm::guard::{self, GeneratedCrate};
 use rattle_evm::mir::analysis::{self, Domain};
@@ -181,6 +181,12 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let snapshot = sources(&krate)?;
     // An invalid EVM.json fails here, before any proof, and never falls back to the pure ABI.
     let wrapper = Wrapper::load(&krate.dir).with_context(|| format!("in {}", krate.package))?;
+    // The bytes used must be the bytes snapshotted, so the final source check covers them too.
+    let config = format!("{}/{}", krate.package, wrapper::FILE);
+    let snapshotted = snapshot.iter().find(|(name, _)| *name == config).map(|(_, sha)| sha.clone());
+    if snapshotted != wrapper.as_ref().map(|w| sha256_hex(&w.bytes)) {
+        bail!("{config} changed while it was read; run it again");
+    }
 
     // 1. Prove the crate and export its MIR, in one Bazel build (rattle/defs.bzl ties them together).
     let export_target = format!("//{}:{EXPORT_TARGET}", krate.package);
@@ -211,7 +217,8 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         domains.push(analysis::domain(f)?);
     }
     // The contract's endpoints must resolve against the export before a second proof is spent on it.
-    codegen::contract(&export, wrapper.as_ref().map(|(w, _)| w)).with_context(|| format!("in {}", krate.package))?;
+    codegen::contract(&export, wrapper.as_ref().map(|w| &w.wrapper))
+        .with_context(|| format!("in {}", krate.package))?;
 
     // 3. Prove that each EVM guard admits only inputs inside its function's precondition.
     let g = guard::guard_crate(&export, &domains);
@@ -221,8 +228,9 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let guard_theorem = bazel.file(&guard_target, "theorem")?;
 
     // 4. The proofs, the export and the fingerprints must all describe one snapshot of the crate.
-    if sources(&krate)? != snapshot {
-        bail!("the sources of {} changed during the build; run it again", krate.package);
+    let changed = changed_inputs(&snapshot, &sources(&krate)?);
+    if !changed.is_empty() {
+        bail!("the sources of {} changed during the build ({}); run it again", krate.package, changed.join(", "));
     }
     if digest(&theorem)? != theorem_sha {
         bail!("the theorem of {} changed during the build; run it again", export.target);
@@ -254,7 +262,6 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
             "functions": guard_functions,
         },
     });
-    // The snapshot holds EVM.json's digest, so the bytes read above are the ones the proofs saw.
     let built = artifacts::build_wrapped(
         &artifacts::Options {
             export: &export,
@@ -264,7 +271,7 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
             proof,
             inputs: snapshot,
         },
-        wrapper.as_ref().map(|(wrapper, bytes)| WrapperFile { wrapper, bytes }),
+        wrapper.as_ref(),
     )?;
     report_built(&built);
     Ok(Proved { krate, export, domains, built })
@@ -331,6 +338,19 @@ fn sources(krate: &CrateDir) -> Result<Vec<(String, String)>> {
     }
     out.sort();
     Ok(out)
+}
+
+/// The names of inputs added, removed or changed between two `sources` snapshots.
+fn changed_inputs(before: &[(String, String)], after: &[(String, String)]) -> Vec<String> {
+    let mut names: Vec<String> = before
+        .iter()
+        .filter(|e| !after.contains(e))
+        .chain(after.iter().filter(|e| !before.contains(e)))
+        .map(|(name, _)| name.clone())
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 fn read_oracle(path: &Path) -> Result<Oracle> {

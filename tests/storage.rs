@@ -10,15 +10,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use rattle_evm::artifacts::{self, Options, WrapperFile};
+use rattle_evm::artifacts::{self, Options};
 use rattle_evm::codegen;
 use rattle_evm::evmtest;
 use rattle_evm::mir::export::{self, Export};
 use rattle_evm::oracle::Oracle;
-use rattle_evm::wrapper::Wrapper;
-
-/// A named tampering of a published directory and a fragment of the diagnostic it must cause.
-type Tamper<'a> = (&'a str, Box<dyn Fn(&Path) + 'a>, &'a str);
+use rattle_evm::wrapper::{Wrapper, WrapperFile};
 
 const CONFIG: &str = r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0}"#;
 
@@ -96,13 +93,12 @@ fn the_case_bodies_validate_before_the_single_store() {
 #[test]
 fn configurations_that_do_not_fit_the_export_name_the_crate_and_field() {
     let u16_counter = export::parse(&text("counter").replace(" u8", " u16")).unwrap();
+    let decrement = r#"{"version":1,"kind":"stored-counter","step":"decrement","slot":0}"#;
+    let qualified = r#"{"version":1,"kind":"stored-counter","step":"counter::increment","slot":0}"#;
     let cases = [
-        (
-            load("real-counter"),
-            r#"{"version":1,"kind":"stored-counter","step":"decrement","slot":0}"#,
-            "`decrement` is not exported",
-        ),
-        (load("steps"), CONFIG, "exactly one exported function"),
+        (load("real-counter"), decrement, "`decrement` is not exported; the crate exports `increment`"),
+        (load("real-counter"), qualified, "the crate exports `increment` (counter::increment)"),
+        (load("steps"), CONFIG, "exactly one exported function, found steps::step_one, steps::step_three"),
         (u16_counter, CONFIG, "must take one u8 and return u8"),
     ];
     for (export, config, needle) in cases {
@@ -124,20 +120,20 @@ fn fake_solc(dir: &Path) -> PathBuf {
     path
 }
 
-fn publish(out: &Path, solc: &Path, config: Option<&[u8]>) -> PathBuf {
-    let bytes = text("real-counter").into_bytes();
-    let export = export::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-    let parsed = config.map(|c| Wrapper::parse(c).unwrap());
+/// Builds `fixture` into `<out>/<crate>/`, wrapped by `config` if given, and returns that directory.
+fn publish(out: &Path, solc: &Path, fixture: &str, config: Option<&str>) -> PathBuf {
+    let text = text(fixture);
+    let export = export::parse(&text).unwrap();
     let opts = Options {
         export: &export,
-        export_bytes: &bytes,
+        export_bytes: text.as_bytes(),
         out_root: out,
         solc,
         proof: json!({ "status": "unchecked" }),
         inputs: vec![],
     };
-    let wrapper = parsed.as_ref().zip(config).map(|(wrapper, bytes)| WrapperFile { wrapper, bytes });
-    artifacts::build_wrapped(&opts, wrapper).unwrap().dir
+    let file = config.map(|c| WrapperFile { wrapper: wrapper(c), bytes: c.as_bytes().to_vec() });
+    artifacts::build_wrapped(&opts, file.as_ref()).unwrap().dir
 }
 
 #[test]
@@ -145,7 +141,7 @@ fn wrapped_builds_record_schema_3_and_replay() {
     let tmp = tempfile::tempdir().unwrap();
     let solc = fake_solc(tmp.path());
     let config = format!("{CONFIG}\n");
-    let dir = publish(&tmp.path().join("out"), &solc, Some(config.as_bytes()));
+    let dir = publish(&tmp.path().join("out"), &solc, "real-counter", Some(&config));
 
     let manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("build.json")).unwrap()).unwrap();
     assert_eq!(manifest["schema"], "rattle-evm.build/3");
@@ -166,80 +162,86 @@ fn wrapped_builds_record_schema_3_and_replay() {
     assert_eq!(p.wrapper, Some(wrapper(CONFIG)));
 
     // The same export without EVM.json is the unchanged pure contract under schema 2.
-    let pure = publish(&tmp.path().join("pure"), &solc, None);
+    let pure = publish(&tmp.path().join("pure"), &solc, "real-counter", None);
     let manifest: Value = serde_json::from_slice(&std::fs::read(pure.join("build.json")).unwrap()).unwrap();
     assert_eq!(manifest["schema"], "rattle-evm.build/2");
     assert!(!pure.join("EVM.json").exists());
     assert!(evmtest::published(&pure).unwrap().wrapper.is_none());
+    // A pure directory may not hold an EVM.json, not even a dangling link.
+    std::os::unix::fs::symlink(tmp.path().join("nowhere"), pure.join("EVM.json")).unwrap();
+    let err = format!("{:#}", evmtest::published(&pure).err().expect("a pure directory with EVM.json"));
+    assert!(err.contains("has EVM.json but schema"), "{err}");
+}
+
+/// A change to a published wrapped directory.
+enum Tamper {
+    /// Overwrite a file, leaving its recorded digest stale.
+    Write(&'static str, &'static str),
+    Remove(&'static str),
+    /// Overwrite a file and record its new output digest, so only the deeper checks can catch it.
+    Rewrite(&'static str, &'static str),
+    Manifest(fn(&mut Value)),
+}
+
+impl Tamper {
+    fn apply(&self, dir: &Path) {
+        let edit_manifest = |f: &dyn Fn(&mut Value)| {
+            let path = dir.join("build.json");
+            let mut m: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            f(&mut m);
+            std::fs::write(&path, serde_json::to_string_pretty(&m).unwrap()).unwrap();
+        };
+        match self {
+            Tamper::Write(name, text) => std::fs::write(dir.join(name), text).unwrap(),
+            Tamper::Remove(name) => std::fs::remove_file(dir.join(name)).unwrap(),
+            Tamper::Rewrite(name, text) => {
+                std::fs::write(dir.join(name), text).unwrap();
+                let sha = artifacts::sha256_hex(text.as_bytes());
+                edit_manifest(&|m| m["outputs"][*name] = json!({ "sha256": sha }));
+            }
+            Tamper::Manifest(f) => edit_manifest(f),
+        }
+    }
 }
 
 /// Each tampering is caught before a node starts: the Anvil path does not exist.
 #[test]
 fn edited_wrapped_artifacts_fail_replay_before_deployment() {
-    let tmp = tempfile::tempdir().unwrap();
-    let solc = fake_solc(tmp.path());
-    let oracle = Oracle::parse("increment add 1").unwrap();
-    let edit_manifest = |dir: &Path, f: &dyn Fn(&mut Value)| {
-        let mut m: Value = serde_json::from_slice(&std::fs::read(dir.join("build.json")).unwrap()).unwrap();
-        f(&mut m);
-        std::fs::write(dir.join("build.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
-    };
-    // Rewrites a file and its recorded output digest, so only the deeper checks can catch it.
-    let rewrite = |dir: &Path, name: &str, bytes: &[u8]| {
-        std::fs::write(dir.join(name), bytes).unwrap();
-        let sha = artifacts::sha256_hex(bytes);
-        edit_manifest(dir, &|m| m["outputs"][name] = json!({ "sha256": sha }));
-    };
-    let slot_one = br#"{"version":1,"kind":"stored-counter","step":"increment","slot":1}"#;
-    let other_step = br#"{"version":1,"kind":"stored-counter","step":"other","slot":0}"#;
-    let cases: Vec<Tamper> = vec![
-        (
-            "an edited EVM.json",
-            Box::new(|d: &Path| std::fs::write(d.join("EVM.json"), slot_one).unwrap()),
-            "EVM.json does not match",
-        ),
-        ("a removed EVM.json", Box::new(|d: &Path| std::fs::remove_file(d.join("EVM.json")).unwrap()), "EVM.json"),
-        (
-            "an invalid saved EVM.json",
-            Box::new(|d: &Path| rewrite(d, "EVM.json", slot_one)),
-            "saved EVM.json is invalid",
-        ),
-        (
-            "a different saved step",
-            Box::new(|d: &Path| rewrite(d, "EVM.json", other_step)),
-            "does not match the saved EVM.json",
-        ),
-        (
-            "an extra file",
-            Box::new(|d: &Path| std::fs::write(d.join("notes.txt"), "x").unwrap()),
-            "expected exactly the outputs",
-        ),
+    const SLOT_ONE: &str = r#"{"version":1,"kind":"stored-counter","step":"increment","slot":1}"#;
+    const OTHER_STEP: &str = r#"{"version":1,"kind":"stored-counter","step":"other","slot":0}"#;
+    const SPACED: &str = r#"{"version":1, "kind":"stored-counter","step":"increment","slot":0}"#;
+    let cases = [
+        ("an edited EVM.json", Tamper::Write("EVM.json", SLOT_ONE), "EVM.json does not match"),
+        ("a removed EVM.json", Tamper::Remove("EVM.json"), "EVM.json"),
+        ("an invalid saved EVM.json", Tamper::Rewrite("EVM.json", SLOT_ONE), "saved EVM.json is invalid"),
+        ("a different saved step", Tamper::Rewrite("EVM.json", OTHER_STEP), "does not match the saved EVM.json"),
+        ("respaced EVM.json", Tamper::Rewrite("EVM.json", SPACED), "EVM.json input digest does not match"),
+        ("an extra file", Tamper::Write("notes.txt", "x"), "expected exactly the outputs"),
         (
             "a recorded wrapper that disagrees",
-            Box::new(|d: &Path| edit_manifest(d, &|m| m["wrapper"]["step"] = json!("other"))),
+            Tamper::Manifest(|m| m["wrapper"]["step"] = json!("other")),
             "does not match the saved EVM.json",
         ),
         (
             "a recorded endpoint that disagrees",
-            Box::new(|d: &Path| edit_manifest(d, &|m| m["endpoints"][0]["selector"] = json!("0x00000000"))),
+            Tamper::Manifest(|m| m["endpoints"][0]["selector"] = json!("0x00000000")),
             "`endpoints` differ",
         ),
         (
-            "a dropped wrapper",
-            Box::new(|d: &Path| edit_manifest(d, &|m| m["wrapper"] = Value::Null)),
-            "expected exactly the outputs",
+            "a recorded MIR item that disagrees",
+            Tamper::Manifest(|m| m["mir"]["items"][0]["item_id"] = json!("1")),
+            "`mir` does not describe mir.txt",
         ),
-        (
-            "edited Yul",
-            Box::new(|d: &Path| rewrite(d, "counter.yul", b"object \"Counter\" {}")),
-            "counter.yul is not what",
-        ),
-        ("an edited ABI", Box::new(|d: &Path| rewrite(d, "abi.json", b"[]\n")), "abi.json differs"),
+        ("a dropped wrapper", Tamper::Manifest(|m| m["wrapper"] = Value::Null), "expected exactly the outputs"),
+        ("edited Yul", Tamper::Rewrite("counter.yul", "object \"Counter\" {}"), "counter.yul is not what"),
+        ("an edited ABI", Tamper::Rewrite("abi.json", "[]\n"), "abi.json differs"),
     ];
+    let tmp = tempfile::tempdir().unwrap();
+    let solc = fake_solc(tmp.path());
+    let oracle = Oracle::parse("increment add 1").unwrap();
     for (i, (what, tamper, needle)) in cases.iter().enumerate() {
-        let out = tmp.path().join(format!("case{i}"));
-        let dir = publish(&out, &solc, Some(CONFIG.as_bytes()));
-        tamper(&dir);
+        let dir = publish(&tmp.path().join(format!("case{i}")), &solc, "real-counter", Some(CONFIG));
+        tamper.apply(&dir);
         let err = match evmtest::run(&dir, Path::new("/nonexistent/anvil"), &oracle, None) {
             Ok(_) => panic!("{what}: replay passed"),
             Err(e) => format!("{e:#}"),
@@ -256,21 +258,9 @@ fn stored_fixtures_run_on_anvil() {
     let anvil = PathBuf::from(std::env::var("RATTLE_EVM_ANVIL").expect("RATTLE_EVM_ANVIL"));
     let tmp = tempfile::tempdir().unwrap();
     for (fixture, k) in [("real-counter", 1), ("add_two", 2)] {
-        let bytes = text(fixture).into_bytes();
-        let export = export::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        let w = wrapper(CONFIG);
-        let opts = Options {
-            export: &export,
-            export_bytes: &bytes,
-            out_root: &tmp.path().join(fixture),
-            solc: &solc,
-            proof: json!({ "status": "unchecked" }),
-            inputs: vec![],
-        };
-        let built =
-            artifacts::build_wrapped(&opts, Some(WrapperFile { wrapper: &w, bytes: CONFIG.as_bytes() })).unwrap();
+        let dir = publish(&tmp.path().join(fixture), &solc, fixture, Some(CONFIG));
         let oracle = Oracle::parse(&format!("increment add {k}")).unwrap();
-        let report = evmtest::run(&built.dir, &anvil, &oracle, None).unwrap();
+        let report = evmtest::run(&dir, &anvil, &oracle, None).unwrap();
         for p in &report.passed {
             println!("{fixture}: PASS {p}");
         }
