@@ -110,14 +110,14 @@ fn function_matrix(
     host: Option<&[u128]>,
     report: &mut Report,
 ) -> Result<()> {
-    let [param] = entry.params.as_slice() else {
-        bail!("{}: the call matrix needs exactly one parameter", f.qualified_name())
+    let ([param], [ret]) = (entry.params.as_slice(), entry.outputs.as_slice()) else {
+        bail!("{}: the call matrix needs exactly one parameter and one result", f.qualified_name())
     };
     let name = &entry.name;
     let selector = entry.selector();
     let calldata = |arg: [u8; 32]| [&selector[..], &arg[..]].concat();
     let max = param.max_unsigned();
-    let result_max = entry.ret.max_unsigned();
+    let result_max = ret.max_unsigned();
 
     // Every valid argument: the translator's interpreter, Rattle's interpreter and the independent oracle
     // must agree with each other and with the chain.
