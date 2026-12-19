@@ -1,0 +1,10 @@
+//! RFC 0004: the alternate piecewise quote. Below 4 add 2, otherwise subtract 4 and double.
+
+#[total]
+pub fn quote(x: u16) -> u16
+    requires { x ≤ 32771 }
+    ensures { x < 4 → result ≡ x + 2 }
+    ensures { x ≥ 4 → result ≡ (x - 4) * 2 }
+{
+    if x < 4 { x + 2 } else { (x - 4) * 2 }
+}
