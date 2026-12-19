@@ -1,6 +1,7 @@
 //! Runs a published artifact directory on a disposable Anvil node: the pure call matrix (RFC 0001) for every
-//! exported function, or a wrapper's matrix (`storage`, RFC 0002).
+//! exported function, or a wrapper's matrix (`storage`, RFC 0002; `caller`, RFC 0003).
 
+mod caller;
 mod storage;
 
 use std::collections::BTreeSet;
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::artifacts;
 use crate::codegen;
-use crate::codegen::abi::{Abi, AbiFunction, word};
+use crate::codegen::abi::{Abi, AbiFunction, AbiType, word};
 use crate::mir::export::{self, Export};
 use crate::mir::interp::interpret;
 use crate::mir::ir::Function;
@@ -186,6 +187,10 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
             let host = host.map(|h| h[0].as_slice());
             storage::run(&node, &address, &p, c, oracle, host, &mut report)?;
         }
+        Some(Wrapper::Caller(c)) => {
+            let host = host.map(|h| h[0].as_slice());
+            caller::run(&node, &address, &p, c, oracle, host, &mut report)?;
+        }
     }
 
     // Calls that match no entry.
@@ -227,7 +232,7 @@ fn function_matrix(
     host: Option<&[u128]>,
     report: &mut Report,
 ) -> Result<()> {
-    let ([param], [ret]) = (entry.params.as_slice(), entry.outputs.as_slice()) else {
+    let ([param], [AbiType::Int(ret)]) = (entry.params.as_slice(), entry.outputs.as_slice()) else {
         bail!("{}: the call matrix needs exactly one parameter and one result", f.qualified_name())
     };
     let name = &entry.name;

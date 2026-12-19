@@ -6,7 +6,7 @@
 
 use anyhow::{Result, bail};
 
-use crate::codegen::abi::{AbiFunction, Mutability};
+use crate::codegen::abi::{AbiFunction, AbiType, Mutability};
 use crate::codegen::yul::{Entry, REVERT, function_name};
 use crate::mir::export::Export;
 use crate::mir::ir::{IntTy, Ty};
@@ -36,7 +36,7 @@ pub fn entries(config: &StoredCounter, export: &Export) -> Result<Vec<Entry>> {
     }
     let slot = config.slot;
     let max = IntTy::U8.max_unsigned();
-    let endpoint = |name: &str, outputs: Vec<IntTy>, mutability, source| AbiFunction {
+    let endpoint = |name: &str, outputs: Vec<AbiType>, mutability, source| AbiFunction {
         name: name.to_owned(),
         params: vec![],
         outputs,
@@ -44,7 +44,7 @@ pub fn entries(config: &StoredCounter, export: &Export) -> Result<Vec<Entry>> {
         source,
     };
     let get = Entry {
-        abi: endpoint("get", vec![IntTy::U8], Mutability::View, None),
+        abi: endpoint("get", vec![IntTy::U8.into()], Mutability::View, None),
         body: vec![
             format!("let s := sload({slot})"),
             format!("if gt(s, {max}) {REVERT}"),
