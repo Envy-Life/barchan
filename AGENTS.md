@@ -2,6 +2,19 @@
 
 This is a local compiler experiment. Start with [RFC 0001](docs/rfcs/0001-counter.md) for the accepted subset, call matrix and proof assumptions. Use the [README](README.md) for toolchain setup.
 
+## Wave 1 runs in parallel
+
+Before implementing RFCs 0002–0005, read the [ownership and integration guide](docs/rfcs/wave-1.md) and your assigned RFC. Work in a separate checkout. Other agents are changing adjacent compiler stages. Preserve their changes and keep shared registration edits in a separate commit.
+
+- [0002 · Storage](docs/rfcs/0002-stored-counter.md) owns shared dispatch and integration.
+- [0003 · Callers](docs/rfcs/0003-caller.md) owns caller policy, address encoding and sender tests.
+- [0004 · Arithmetic](docs/rfcs/0004-arithmetic.md) owns MIR, arithmetic emission and source guard proofs.
+- [0005 · Verification](docs/rfcs/0005-runtime-proof.md) owns the standalone runtime proofs.
+
+Each RFC has an independent starting fixture. Do not wait for a sibling PR to begin. Report the base revision, remaining wiring, commands run and unverified claims at handoff.
+
+## Task guides
+
 | Task | Read |
 | --- | --- |
 | Write or review Rust | [Rust standard](docs/standards/rust.md) |
