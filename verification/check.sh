@@ -27,13 +27,13 @@ while (($#)); do
 done
 [[ -n $artifacts ]] || die "usage: verification/check.sh <artifact-dir> [--out <dir>] [--clean]"
 [[ -d $artifacts ]] || die "$artifacts is not a directory"
-artifacts=$(cd "$artifacts" && pwd)
+artifacts=$(cd "$artifacts" && pwd -P)
 
 # Lean comes from the checkout's elan (scripts in README) or from PATH.
 if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
   export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
 fi
-for tool in lake sha256sum jq xxd git; do
+for tool in lake sha256sum jq xxd git realpath; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 
@@ -41,26 +41,32 @@ done
 if [[ -z $out ]]; then
   out=$here/reports/$(basename "$artifacts")-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
 fi
+out=$(realpath -m -- "$out")   # resolves symlinks and `..` without creating anything
+case "$out/" in "$artifacts"/*) die "the report must not be written inside $artifacts" ;; esac
 [[ ! -e $out ]] || mismatch REPORT_EXISTS "$out already exists"
 mkdir -p "$(dirname "$out")"
-out=$(cd "$(dirname "$out")" && pwd)/$(basename "$out")
-case "$out/" in "$artifacts"/*) die "the report must not be written inside $artifacts" ;; esac
 
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+stage=""
+trap 'rm -rf "$work" ${stage:+"$stage"}' EXIT
 
 # --- Proof project: build, audit axioms, replay in the kernel. ----------------------------------
 cd "$here"
 if ((clean)); then rm -rf .lake; fi
 lake build >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; mismatch KERNEL_CHECK "lake build failed"; }
-if grep -rnE '\bsorry\b|native_decide|bv_decide|^\s*axiom\b|implemented_by|@\[extern' \
-    RattleVerify RattleVerify.lean >"$work/forbidden.txt"; then
-  cat "$work/forbidden.txt" >&2
-  mismatch AXIOM_FORBIDDEN "the proof sources use a forbidden construct"
-fi
+# Constructs that add axioms, run unchecked code or skip the kernel. grep exits 1 for no match.
+scan=0
+grep -rnE '\bsorry\b|native_decide|bv_decide|^\s*axiom\b|implemented_by|@\[extern|\bunsafe\b|skipKernelTC|debug\.|run_cmd|run_elab|run_meta|addDecl|#eval' \
+  RattleVerify RattleVerify.lean >"$work/forbidden.txt" || scan=$?
+case $scan in
+  0) cat "$work/forbidden.txt" >&2; mismatch AXIOM_FORBIDDEN "the proof sources use a forbidden construct" ;;
+  1) ;;
+  *) die "could not scan the proof sources" ;;
+esac
 lake env lean Audit.lean >"$work/axioms.txt" 2>&1 || {
   cat "$work/axioms.txt" >&2; mismatch AXIOM_FORBIDDEN "a final theorem depends on a non-standard axiom"; }
-lake env leanchecker RattleVerify.Proof.Correct >"$work/leanchecker.log" 2>&1 || {
+# Replays every declaration of every RattleVerify module in the kernel, not only the final file.
+lake env leanchecker RattleVerify >"$work/leanchecker.log" 2>&1 || {
   cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
 
 # --- Bind the artifacts. Digests are integrity checks; the binder compares the whole runtime. ---
@@ -69,9 +75,7 @@ while IFS= read -r -d '' entry; do
 done < <(find "$artifacts" -mindepth 1 -maxdepth 1 -print0)
 (cd "$artifacts" && find . -mindepth 1 -maxdepth 1 -type f -printf '%f\0' | sort -z | xargs -0 sha256sum --) \
   >"$work/sha256sums"
-status=0
-.lake/build/bin/rattle-verify bind "$artifacts" "$work/sha256sums" >"$work/binding.json" || status=$?
-((status == 0)) || exit "$status"
+.lake/build/bin/rattle-verify bind "$artifacts" "$work/sha256sums" >"$work/binding.json"
 
 theorem=$(jq -r .theorem "$work/binding.json")
 grep -q "^AXIOMS $theorem " "$work/axioms.txt" || die "no axiom audit line for $theorem"
@@ -99,25 +103,29 @@ jq -n \
     theorem: $b[0].theorem,
     mir_link: "RattleVerify.Proof.mir_agrees",
     k: $b[0].k,
-    kernel_check: { lake_build: "ok", leanchecker: "ok", axioms: $axioms },
+    kernel_check: { lake_build: "ok", leanchecker: "ok: every RattleVerify module", axioms: ($axioms | ltrimstr("[") | rtrimstr("]") | split(", ")) },
     toolchain: $toolchain,
     lean: $lean,
     model_revision: $revision,
     artifact: {
       dir: $dir, crate: $b[0].crate, target: $b[0].target, compiler: $b[0].compiler,
-      files: ($sums | split("\n") | map(select(length > 0) | split("  ") | {(.[1]): .[0]}) | add),
+      files: ($sums | split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add),
       runtime_bytes_sha256: $runtime_sha
     },
     source_proof: $b[0].source_proof,
     scope: "These exact runtime bytes on the RattleVerify.Evm Cancun-subset model: for any call value and any calldata shorter than 2^256 bytes, execution from pc 0 with an empty stack and zeroed memory halts within 64 instructions with exactly Spec.spec k. Excludes gas, creation code, deployment, the compiler in general, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation.",
     trusted: [
       "RattleVerify.Binder.parseMir: unproved mapping of mir.txt text to a Mir.Op term",
+      "RattleVerify.Binder.literalFor and theoremFor: the table tying the MIR constant to a runtime theorem",
       "compiled execution of the binder (byte and field comparisons)",
       "sha256sum for integrity digests",
       "the RattleVerify.Evm model as a description of Cancun for these opcodes"
     ]
   }' >"$stage/report.json"
 cp "$work/axioms.txt" "$stage/axioms.txt"
-mv -T "$stage" "$out"
-echo "proved: $theorem (k=$(jq -r .k "$work/binding.json"), source proof $(jq -r .source_proof.status "$work/binding.json"))"
+# Claim the directory atomically, then publish report.json last: it is the success marker.
+mkdir "$out" 2>/dev/null || mismatch REPORT_EXISTS "$out already exists"
+mv "$stage/axioms.txt" "$out/"
+mv "$stage/report.json" "$out/"
+echo "proved: $theorem (k=$(jq -r .k "$work/binding.json"); source proof claimed $(jq -r .source_proof.status "$work/binding.json") by build.json, not re-checked)"
 echo "report: $out/report.json"
