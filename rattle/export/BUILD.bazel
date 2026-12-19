@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# A tool, not a verified crate: like upstream's //compiler/cli/listing, it skips proofs.
+rattle_binary(
+    name = "rattle_evm_export",
+    cc_deps = [],
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rattle//compiler/backend/bodies:mir_library",
+        "@rattle//compiler/backend/codegen",
+        "@rattle//compiler/backend/link/versions:link_versions",
+        "@rattle//compiler/base",
+        "@rattle//compiler/cli",
+        # The SOURCE_HASH that cli::header checks the .rtm against.
+        "@rattle//compiler/cli/source-hash:compiler_source",
+        "@rattle//compiler/limits",
+        "@rattle//compiler/mir",
+        "@rattle//library/std",
+    ],
+)

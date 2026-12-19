@@ -1,0 +1,25 @@
+rattle-evm-mir 1
+adapter rattle-evm-export 0.1.0
+compiler 178810e5606b0129
+limits max-type-depth 128
+crate counter
+function 13497052439866936802 counter::increment
+generics 0 0
+entry start
+params 1 u8
+result u8
+locals 10
+local 0 param u8
+local 1 var u8
+local 2 var non-null
+local 3 var non-null
+local 4 var usize
+local 5 var u32
+local 6 var unit
+local 7 var raw-pointer
+local 8 var non-null
+local 9 var non-null
+ops 2
+op 0 assign 1 binary add strict u8 copy 0 const u8 1
+op 1 return copy 1
+end
