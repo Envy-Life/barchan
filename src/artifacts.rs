@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::codegen::abi::{Abi, AbiFunction};
+use crate::codegen::abi::{Abi, AbiFunction, AbiType};
 use crate::codegen::{self, yul};
 use crate::mir::export::{self, Export};
 use crate::mir::ir::{Function, IntTy};
@@ -159,7 +159,8 @@ pub fn source_items(export: &Export) -> Value {
 
 /// The ordered public endpoints as `build.json` records them. Each names its backing source item, if any.
 pub fn endpoints(export: &Export, abi: &Abi) -> Value {
-    let types = |ts: &[IntTy]| ts.iter().map(IntTy::abi_name).collect::<Vec<_>>();
+    let ints = |ts: &[IntTy]| ts.iter().map(IntTy::abi_name).collect::<Vec<_>>();
+    let words = |ts: &[AbiType]| ts.iter().map(AbiType::abi_name).collect::<Vec<_>>();
     abi.functions
         .iter()
         .map(|a| {
@@ -167,8 +168,8 @@ pub fn endpoints(export: &Export, abi: &Abi) -> Value {
                 "name": a.name,
                 "signature": a.signature(),
                 "selector": a.selector_hex(),
-                "inputs": types(&a.params),
-                "outputs": types(&a.outputs),
+                "inputs": ints(&a.params),
+                "outputs": words(&a.outputs),
                 "mutability": a.mutability.spelling(),
                 "source_item": a.backing(export).map(source_item),
             })
