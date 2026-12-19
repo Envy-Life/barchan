@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::artifacts;
 use crate::codegen;
-use crate::codegen::abi::{Abi, AbiFunction, word};
+use crate::codegen::abi::{Abi, AbiFunction, AbiType, word};
 use crate::mir::export::{self, Export};
 use crate::mir::interp::interpret;
 use crate::mir::ir::Function;
@@ -227,7 +227,7 @@ fn function_matrix(
     host: Option<&[u128]>,
     report: &mut Report,
 ) -> Result<()> {
-    let ([param], [ret]) = (entry.params.as_slice(), entry.outputs.as_slice()) else {
+    let ([param], [AbiType::Int(ret)]) = (entry.params.as_slice(), entry.outputs.as_slice()) else {
         bail!("{}: the call matrix needs exactly one parameter and one result", f.qualified_name())
     };
     let name = &entry.name;
