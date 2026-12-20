@@ -50,6 +50,28 @@ pub fn manifest_schema(export: &Export, wrapped: bool) -> &'static str {
 /// The `proof.status` of a build whose Rattle proofs were checked.
 pub const PROVED: &str = "proved";
 
+/// A file that a checked build read from Bazel: its target, file name and SHA-256.
+pub struct Recorded {
+    /// The Bazel label of the target that output the file.
+    pub target: String,
+    /// The file's base name.
+    pub file: String,
+    /// The file's SHA-256, taken when the build read it and checked again after the last proof.
+    pub sha256: String,
+}
+
+/// `build.json`'s `proof.crate` for a checked build: the crate's theorem, then the verdict's file of MIR, from
+/// which the export was printed (rattle/defs.bzl), and the theorem of the harness crate that the verdict covered.
+pub fn crate_proof(theorem: &Recorded, verified_mir: &Recorded, harness: &Recorded) -> Value {
+    json!({
+        "target": theorem.target,
+        "proof_file": theorem.file,
+        "sha256": theorem.sha256,
+        "verified_mir": { "target": verified_mir.target, "file": verified_mir.file, "sha256": verified_mir.sha256 },
+        "harness": { "target": harness.target, "proof_file": harness.file, "sha256": harness.sha256 },
+    })
+}
+
 pub struct Options<'a> {
     pub export: &'a Export,
     /// The exact export text that `export` was parsed from; it is fingerprinted and published as `mir.txt`.
@@ -60,7 +82,8 @@ pub struct Options<'a> {
     /// What the caller established about the Rattle proof, recorded verbatim in `build.json`. Its `status`
     /// is `proved` only when the proofs were checked.
     pub proof: Value,
-    /// Further inputs (sources, specs, proofs) by display name, with their SHA-256 digests.
+    /// Further inputs by display name, with their SHA-256 digests, recorded after `mir_export` and `EVM.json` in
+    /// this order: for a checked build the crate's `.rtm` as `crate_mir`, then its sources, specs and proofs.
     pub inputs: Vec<(String, String)>,
 }
 

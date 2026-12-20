@@ -4,7 +4,9 @@ This is a standalone Lean 4 project. It proves that the two RFC 0001 addition ru
 
 ## Setup
 
-Lean is pinned in [`lean-toolchain`](lean-toolchain) to `leanprover/lean4:v4.33.1`. The project uses core Lean only and has no Lake dependencies. The scripts use `.toolchain/elan` in the checkout when it exists, and otherwise `lake` from `PATH`.
+Lean is pinned in [`lean-toolchain`](lean-toolchain) to `leanprover/lean4:v4.33.1`. The project uses core Lean only and has no Lake dependencies. The scripts use `.toolchain/elan` in the checkout when it exists, then `.toolchain/lean`, and otherwise `lake` from `PATH`.
+
+`scripts/setup-toolchain.sh --lean` installs that release into `.toolchain/lean` without elan, checking the archive against the digest Lean publishes. Keep it off your `PATH` when you run Bazel: it ships `clang` and `ld.lld`, which Bazel's C++ toolchain detection would pick up. Add `--solc-only` to skip Bazel and Anvil, as [CI](../.github/workflows/ci.yml) does. Alternatively, install elan:
 
 ```sh
 export ELAN_HOME=$PWD/.toolchain/elan
@@ -140,7 +142,7 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
 - gas accounting, creation code and deployment
 - storage and caller wrappers
 - correctness of the compiler for other programs
-- correspondence between checked and exported MIR
+- correspondence between checked and exported MIR. Since RFC 0017 the build prints `mir.txt` from the MIR a Rattle verdict checked and records that file's digest as `proof.crate.verified_mir`, but this checker does not read it
 - agreement between this model and every EVM implementation
 
 Any new runtime needs its own evidence.

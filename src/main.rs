@@ -237,6 +237,39 @@ fn compiler_pin(module: &Path) -> Result<String> {
     Ok(pin.to_owned())
 }
 
+/// A Bazel output of a checked build, hashed when the build read it.
+struct Fingerprint {
+    /// What the file is, for diagnostics.
+    what: &'static str,
+    path: PathBuf,
+    sha256: String,
+}
+
+impl Fingerprint {
+    /// The single file of `target`'s output group `group`, and its digest.
+    fn read(bazel: &Bazel, target: &str, group: &str, what: &'static str) -> Result<Self> {
+        let path = bazel.file(target, group)?;
+        let sha256 = digest(&path)?;
+        Ok(Self { what, path, sha256 })
+    }
+
+    /// Fails if the file no longer has the digest taken when it was read.
+    fn recheck(&self, crate_target: &str) -> Result<()> {
+        if digest(&self.path)? != self.sha256 {
+            bail!(
+                "the {} of {crate_target} ({}) changed during the build; run it again",
+                self.what,
+                self.path.display()
+            );
+        }
+        Ok(())
+    }
+
+    fn recorded(&self, target: String) -> artifacts::Recorded {
+        artifacts::Recorded { target, file: file_name(&self.path), sha256: self.sha256.clone() }
+    }
+}
+
 /// A crate that `build` proved and published, with what `test` needs next.
 struct Proved {
     krate: CrateDir,
@@ -270,8 +303,17 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let export_target = format!("//{}:{EXPORT_TARGET}", krate.package);
     bazel.build(std::slice::from_ref(&export_target))?;
     let export_path = bazel.file(&export_target, "export")?;
-    let theorem = bazel.file(&export_target, "theorem")?;
-    let theorem_sha = digest(&theorem)?;
+    // Each is hashed now and again after the last proof, so build.json records the files this build used.
+    let theorem = Fingerprint::read(&bazel, &export_target, "theorem", "theorem")?;
+    // The exporter printed the crate from the verdict's MIR, after requiring the .rtm to match it.
+    let verified_mir = Fingerprint::read(&bazel, &export_target, "verified", "verified MIR")?;
+    let harness_theorem = Fingerprint::read(&bazel, &export_target, "harness_theorem", "harness theorem")?;
+    let crate_mir = Fingerprint::read(&bazel, &export_target, "mir", ".rtm")?;
+    let harness_path = bazel.file(&export_target, "harness_label")?;
+    let harness_label = fs::read_to_string(&harness_path)
+        .with_context(|| format!("could not read {}", harness_path.display()))?
+        .trim()
+        .to_owned();
     let export_bytes = fs::read(&export_path).with_context(|| format!("could not read {}", export_path.display()))?;
 
     // 2. Read and check the export before spending a second proof on it.
@@ -319,8 +361,8 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     if !changed.is_empty() {
         bail!("the sources of {} changed during the build ({}); run it again", krate.package, changed.join(", "));
     }
-    if digest(&theorem)? != theorem_sha {
-        bail!("the theorem of {} changed during the build; run it again", export.target);
+    for f in [&theorem, &verified_mir, &harness_theorem, &crate_mir] {
+        f.recheck(&export.target)?;
     }
     println!("Rattle proof: PASSED for {} and its dependencies", export.target);
     for (f, m) in export.functions.iter().zip(&models) {
@@ -341,10 +383,17 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     // 5. Translate, fingerprinting the crate's sources and both theorems.
     let guard_functions: Vec<_> =
         export.functions.iter().zip(&models).map(|(f, m)| guard::manifest_entry(f, m)).collect();
+    let crate_proof = artifacts::crate_proof(
+        &theorem.recorded(export_target.clone()),
+        &verified_mir.recorded(export_target.clone()),
+        &harness_theorem.recorded(harness_label),
+    );
+    // The .rtm, a Bazel output like `mir_export`, precedes the sorted sources (see `Options::inputs`).
+    let inputs = std::iter::once(("crate_mir".to_owned(), crate_mir.sha256)).chain(snapshot).collect();
     let proof = json!({
         "status": artifacts::PROVED,
         "checked": "off",
-        "crate": { "target": export_target, "proof_file": file_name(&theorem), "sha256": theorem_sha },
+        "crate": crate_proof,
         "guard": {
             "target": guard_target,
             "proof_file": file_name(&guard_theorem),
@@ -359,7 +408,7 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
             out_root: &target.out,
             solc: &tools.solc,
             proof,
-            inputs: snapshot,
+            inputs,
         },
         wrapper.as_ref(),
     )?;

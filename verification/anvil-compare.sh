@@ -32,6 +32,8 @@ case "$out/" in "$artifacts"/*) die "the results must not be written inside $art
 
 if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
   export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
+elif [[ -x $repo/.toolchain/lean/bin/lake ]]; then
+  export PATH=$repo/.toolchain/lean/bin:$PATH
 fi
 for tool in lake anvil curl jq sha256sum realpath xxd git; do
   command -v "$tool" >/dev/null || die "$tool is not installed"

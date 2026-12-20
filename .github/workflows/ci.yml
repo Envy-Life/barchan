@@ -1,6 +1,7 @@
-# The translator's checks, which need no Rattle compiler. The end-to-end runs (`rattle-evm test` and
-# scripts/failure-cases.sh) need a bootstrapped compiler and 32 GiB, and the runtime proofs in verification/ need
-# Lean, so they run locally; see AGENTS.md.
+# `translator` runs the translator's checks. `runtime-proofs` installs the pinned solc and Lean, translates the two
+# RFC 0001 fixtures and runs the RFC 0005 checks and negative controls in verification/; it needs neither Rattle
+# nor Anvil. The end-to-end runs (`rattle-evm test` and scripts/failure-cases.sh) need a bootstrapped compiler and
+# 32 GiB, and verification/anvil-compare.sh needs Anvil, so they run locally; see AGENTS.md.
 name: ci
 
 on:
@@ -18,3 +19,38 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       - run: shellcheck scripts/*.sh verification/*.sh
+
+  runtime-proofs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Only downloads are cached. setup-toolchain.sh checks each against its pinned digest on every run, and
+      # the proofs are rebuilt from scratch.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .toolchain/bin/solc-*
+            .toolchain/dl/lean-*.tar.zst
+          key: proof-toolchain-${{ hashFiles('scripts/setup-toolchain.sh', 'verification/lean-toolchain') }}
+      - run: scripts/setup-toolchain.sh --solc-only --lean
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo build --locked
+      - name: Translate the fixtures
+        run: |
+          eval "$(scripts/setup-toolchain.sh --env)"
+          target/debug/rattle-evm translate tests/fixtures/real-counter.txt --out "$RUNNER_TEMP/artifacts"
+          target/debug/rattle-evm translate tests/fixtures/add_two.txt --out "$RUNNER_TEMP/artifacts"
+      - name: Bind both runtimes to their theorems
+        run: |
+          .toolchain/lean/bin/lean --version
+          verification/check.sh "$RUNNER_TEMP/artifacts/counter" --clean --out "$RUNNER_TEMP/reports/counter"
+          verification/check.sh "$RUNNER_TEMP/artifacts/add_two" --out "$RUNNER_TEMP/reports/add_two"
+      - name: Negative controls
+        run: verification/mutants.sh "$RUNNER_TEMP/artifacts/counter" "$RUNNER_TEMP/artifacts/add_two"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-proof-reports
+          path: |
+            ${{ runner.temp }}/artifacts
+            ${{ runner.temp }}/reports
