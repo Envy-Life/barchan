@@ -276,6 +276,13 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let verified_mir = bazel.file(&export_target, "verified")?;
     let harness_theorem = bazel.file(&export_target, "harness_theorem")?;
     let crate_mir = bazel.file(&export_target, "mir")?;
+    let harness_path = bazel.file(&export_target, "harness_label")?;
+    let harness_label = fs::read_to_string(&harness_path)
+        .with_context(|| format!("could not read {}", harness_path.display()))?
+        .trim()
+        .to_owned();
+    let (verified_sha, harness_sha, crate_mir_sha) =
+        (digest(&verified_mir)?, digest(&harness_theorem)?, digest(&crate_mir)?);
     let export_bytes = fs::read(&export_path).with_context(|| format!("could not read {}", export_path.display()))?;
 
     // 2. Read and check the export before spending a second proof on it.
@@ -326,6 +333,15 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     if digest(&theorem)? != theorem_sha {
         bail!("the theorem of {} changed during the build; run it again", export.target);
     }
+    for (what, path, sha) in [
+        ("verified MIR", &verified_mir, &verified_sha),
+        ("harness theorem", &harness_theorem, &harness_sha),
+        (".rtm", &crate_mir, &crate_mir_sha),
+    ] {
+        if digest(path)? != *sha {
+            bail!("the {what} of {} changed during the build; run it again", export.target);
+        }
+    }
     println!("Rattle proof: PASSED for {} and its dependencies", export.target);
     for (f, m) in export.functions.iter().zip(&models) {
         match m {
@@ -345,16 +361,15 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     // 5. Translate, fingerprinting the crate's sources and both theorems.
     let guard_functions: Vec<_> =
         export.functions.iter().zip(&models).map(|(f, m)| guard::manifest_entry(f, m)).collect();
-    let recorded = |target: String, path: &Path| -> Result<artifacts::Recorded> {
-        Ok(artifacts::Recorded { target, file: file_name(path), sha256: digest(path)? })
-    };
+    let recorded =
+        |target: String, path: &Path, sha256: String| artifacts::Recorded { target, file: file_name(path), sha256 };
     let crate_proof = artifacts::crate_proof(
-        &artifacts::Recorded { target: export_target.clone(), file: file_name(&theorem), sha256: theorem_sha },
-        &recorded(export_target.clone(), &verified_mir)?,
-        &recorded(format!("{}_evm_checked", export.target), &harness_theorem)?,
+        &recorded(export_target.clone(), &theorem, theorem_sha),
+        &recorded(export_target.clone(), &verified_mir, verified_sha),
+        &recorded(harness_label, &harness_theorem, harness_sha),
     );
     let mut inputs = snapshot;
-    inputs.push(("crate_mir".to_owned(), digest(&crate_mir)?));
+    inputs.push(("crate_mir".to_owned(), crate_mir_sha));
     let proof = json!({
         "status": artifacts::PROVED,
         "checked": "off",

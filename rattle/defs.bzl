@@ -12,7 +12,8 @@ outputs, as upstream's `rattle_library` does it. So one `bazel build` gives an e
 dependencies and its tests proved, and `--norun_validations` can't skip any of them.
 
 Output groups: `export` (the export text), `theorem` (the crate's proof file), `mir` (the crate's `.rtm`),
-`verified` (the verdict's file of MIR) and `harness_theorem` (the harness's proof file).
+`verified` (the verdict's file of MIR), `harness_theorem` (the harness's proof file) and `harness_label` (a file
+holding the harness's label).
 """
 
 load("@rattle//bazel:limits.bzl", "LIMIT_ATTRIBUTES", "limit_words")
@@ -49,6 +50,10 @@ def _export_impl(ctx):
         fail("the harness %s doesn't cover the theorem of %s" % (ctx.attr.harness.label, label))
     verified = _verdict_mir(ctx, ctx.attr.harness.label.name, theorems)
 
+    # The harness's label, for build.json; with the `harness` override it isn't the macro's name.
+    harness_label = ctx.actions.declare_file(ctx.label.name + ".harness")
+    ctx.actions.write(harness_label, "//%s:%s\n" % (ctx.attr.harness.label.package, ctx.attr.harness.label.name))
+
     out = ctx.actions.declare_file(ctx.label.name + ".txt")
     args = ctx.actions.args()
     args.add("--crate", label.name)
@@ -77,6 +82,7 @@ def _export_impl(ctx):
             theorem = depset([proof.theorem]),
             verified = depset([verified]),
             harness_theorem = depset([harness.theorem]),
+            harness_label = depset([harness_label]),
         ),
     ]
 
@@ -129,7 +135,9 @@ _rattle_evm_export = rule(
 def rattle_evm_export(name, crate, functions, harness = None, **kwargs):
     """Functions of a proved crate, in rattle-evm's MIR export format, as a verdict checked them.
 
-    Also declares the harness crate `<crate>_evm_checked` in this package, which the verdict needs.
+    Also declares the harness crate `<crate>_evm_checked` in this package, which the verdict needs. So a package
+    can export a crate only once: a second export of the same crate declares that target again and fails when
+    the package loads. Pass `harness` to one of them to share the first one's harness.
 
     Args:
       name: the target's name; rattle-evm reads the one named `evm`.
