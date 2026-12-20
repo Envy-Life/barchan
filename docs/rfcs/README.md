@@ -31,7 +31,7 @@ Keep these separate in every RFC, report and PR.
 | --- | --- | --- |
 | Rattle source proof | The source function meets its contract under Rattle's MIR semantics | Every example |
 | Guard proof | Every input the generated guards admit satisfies the source precondition | Every example |
-| Host run | Rattle's own execution of the source function on every admitted input | Every example except `ledger` and `ledger_alt`, under `rattle-evm test` |
+| Host run | Rattle's own execution of the source function on every admitted input | Every example except the stateful `ledger`, `ledger_alt`, `token` and `token_alt`, under `rattle-evm test` |
 | EVM matrix | The deployed runtime agrees with the oracle, the interpreter and the host run, and rejects malformed calls | Every example, on loopback Anvil |
 | Runtime theorem | The exact runtime bytes behave as specified for every call | `counter` and `add_two` only |
 
@@ -55,7 +55,7 @@ Still trusted everywhere: correspondence between checked and exported MIR, the t
 | **word profile** | A function whose parameters are all `u128` limbs. It is validated, analysed and guarded per path (RFC 0010). | — |
 | **vectors** | The listed inputs of a contract plan's endpoints in `VECTORS`: fixed rows, limb `boundary` products and `splitmix64` seeds. | "test cases" |
 | **state field** | A named storage root in a stateful plan's `state`: a word, or a mapping keyed by addresses in Solidity's layout (RFC 0006). | "slot" for a mapping |
-| **scenarios** | A stateful plan's transactions in `SCENARIOS`: named accounts, deployments and moves, each checked against the ledger model. | "vectors" |
+| **scenarios** | A stateful plan's transactions in `SCENARIOS`: named accounts, deployments and calls (`move`, or RFC 0007's `transfer`, `approve` and `transfer-from`), each checked against the ledger or token model. | "vectors" |
 | **deployment record** | The `rattle-evm.deployment/1` file `--record` writes: the chain, artifact digests and every transaction with its logs, writes and storage. | "trace" |
 | **checked**, **unchecked** | Whether an artifact set came from `build` with Rattle's proofs, or from `translate` without them. | — |
 
@@ -81,7 +81,7 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Runtime theorems for `steps`, wrapped and `u16` contracts, creation code and deployment | 0005 | Open |
 | Correspondence between checked and exported MIR | 0001, 0005 | Open; 0001 suggests exporting what `rattle verdict --mir` checked |
 | Compiler-wide correctness, gas accounting | 0001, 0005 | Open |
-| Token standards, public deployment | 0001 | Open |
+| Token standards, public deployment | 0001 | 0007, for a fixed-supply ERC-20 on local Anvil. Optional metadata, minting, burning and public deployment are open |
 | Rattle, Anvil or Lean in CI | 0009 | Open |
 
 ## Writing a new RFC
