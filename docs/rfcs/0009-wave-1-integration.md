@@ -4,18 +4,150 @@
 
 ## Decision
 
-Once [RFCs 0002–0005](wave-1.md) have all merged, assign one maintainer to review the combined `main` before starting mappings. Use one focused cleanup PR. Preserve compiler behavior, public interfaces, artifact formats, toolchain pins and proof scope. Track any behavior change separately with a reproducing test.
+All four Wave 1 RFCs have merged: [0002](0002-stored-counter.md) in #3, [0003](0003-caller.md) in #5, [0004](0004-arithmetic.md) in #6 and [0005](0005-runtime-proof.md) in #7. Four agents assembled the combined tree at `5bb22bc` from one [ownership guide](wave-1.md). Does it still have one owner per production rule, accurate documentation and reproducible evidence? Does it behave exactly as each RFC claimed?
 
-## Review and simplify
+One maintainer answers both questions before the next milestone starts. The smallest observable result is a published evidence report for `5bb22bc`. Two cleanup PRs follow, but only for problems the report confirms:
 
-1. **Baseline.** Record the merged SHA and tool versions. Run the checks below before editing. Save outputs outside the checkout. Trace one pure, stored, caller-restricted and conditional function from export through validation, guards, ABI, Yul, publication and replay. List concrete problems by path and impact. Leave working code alone when there is no demonstrated problem.
-2. **Module boundaries.** Apply the [Rust standard](../standards/rust.md). Keep CLI orchestration in `main.rs`, typed operations in `mir/`, emission in `codegen/`, external processes and RPC in `tools/`, and execution checks in `evmtest/`. Check whether `wrapper.rs` and the Anvil client still import `Address` from `codegen/caller.rs`. If so, move the shared value type to a neutral module while preserving its public import path.
-3. **Integration leftovers.** Look for temporary dispatchers, duplicate config readers, inconsistent schema checks and repeated selector or guard calculations. Give each production rule one owner. Keep the independent oracle, host interpreter and Lean specification separate. Remove unused scaffolding only after finding its replacement and checking consumers.
-4. **Repository hygiene.** Keep Rattle sources in `rattle/`, Lean in `verification/` and documented fixtures in `tests/fixtures/`. Check ignore rules for generated outputs, proof reports, caches and `.claude/worktrees/`. Never delete active worktrees. Update the README, agent instructions and CI commands to match the merged tree. Retire temporary ownership instructions.
+1. **Documentation and hygiene.** Markdown, `.gitignore`, CI linting, comments and CLI help text. Generated artifacts do not change.
+2. **Rust structure.** Module moves, single owners for duplicated rules and shared test helpers. Every example produces the same ABI, Yul, creation and runtime bytes, the same manifests and the same pass or revert results as the baseline.
+
+Behavior gaps found during the review become issues with reproducing tests, fixed in their own PRs.
+
+A rewrite toward a future design would mix review findings with new decisions and make byte comparison meaningless. Leaving the tree unreviewed would carry the parallel-work scaffolding into every later RFC. Splitting documentation from Rust lets the first PR land without the heavy checks.
+
+## Scope
+
+| In scope | Out of scope (separate RFC or issue) |
+| --- | --- |
+| Moving shared types and logic to their owning module, keeping public paths | Any change to generated Yul, bytecode, ABI, selectors, revert data or manifests |
+| Giving each duplicated production or test rule one owner | New wrapper kinds, MIR operations, types or schemas |
+| Deleting scaffolding whose replacement and consumers are identified | Merging the independent oracle, host interpreter and Lean model |
+| README, `AGENTS.md`, skills, RFC status lines and results, comments, `--help` text | Changing the Rattle, solc, Anvil, Lean or Bazel pins |
+| `.gitignore` and `shellcheck` coverage in CI | Running Rattle, Anvil or Lean in CI |
+| Recording every existing check before and after | Fixing the behavior gaps listed below |
+
+## Baseline evidence
+
+A partial baseline was recorded on 2026-12-20 at `5bb22bc` on one machine (123 GiB RAM, 28 cores). Outputs are kept outside the checkout.
+
+| Tool | Version |
+| --- | --- |
+| rustc, cargo | 1.98.0 |
+| solc | 0.8.30+commit.73712a01 |
+| Anvil | 1.5.1 |
+| Bazel | 9.3.1 |
+| Rattle | `3237c149…`, compiler hash `178810e5606b0129`, bootstrapped |
+| Lean | **not installed** |
+
+- [x] `rattle-evm doctor` reports every check OK.
+- [x] `cargo fmt --check`, `cargo clippy -D warnings` and `cargo test --locked` pass: 54 tests pass and 4 are ignored.
+- [x] `shellcheck scripts/*.sh` is clean.
+- [x] `cargo test --locked -- --ignored` passes all 4 storage and caller matrix tests on loopback Anvil.
+- [x] Two `translate` runs of `real-counter.txt` into different output roots are byte-identical, including `build.json`. Manifests record no timestamps, absolute paths or tool paths.
+- [ ] Not yet run: `rattle-evm test` on the nine examples, `scripts/failure-cases.sh` and `verification/*.sh`.
+- [ ] Not yet known: whether `proof.crate.sha256`, `proof.guard.sha256` and `item_id` are stable across two Rattle runs on identical inputs.
+
+## Findings
+
+Repeat the inspection at the review's base and confirm each finding before acting on it. Each entry names its path, its impact and the minimal change.
+
+### A · Module boundaries
+
+| # | Path | Problem | Change |
+| --- | --- | --- | --- |
+| A1 | [`codegen/caller.rs:22`](../../src/codegen/caller.rs) | `Address` is defined in the code generator but imported by `wrapper.rs:15`, `tools/anvil/caller.rs:7`, `evmtest/caller.rs:11` and `tests/caller.rs:15`. It creates a `codegen` ↔ `wrapper` cycle and is the only dependency from `tools` up the stack. | Move it to `src/address.rs`. Keep `pub use` in `codegen/caller.rs`. |
+| A2 | [`evmtest.rs:52-170`](../../src/evmtest.rs) | `published`, `read_wrapper` and `check_derived` re-read and re-derive manifests written in `artifacts.rs`. Several `artifacts` items are public only to support them. A schema change must edit both files. | Move manifest reading into `artifacts.rs` and re-export `published` and `Published` from `evmtest`. Make `published_export` private. |
+| A3 | [`main.rs:277-350`](../../src/main.rs) | `sources` and `changed_inputs` decide which inputs are fingerprinted, including `EVM.json`. Their only test is inside the binary. `write_package` and `lock_generated` write a `guard::GeneratedCrate`. | Move the input rule into the library and `write_package` into `guard.rs`. `main.rs` keeps only the calls. |
+| A4 | `main.rs:394,429` | `git rev-parse` and the Bazel version check run in `main.rs`. solc and Anvil already have `check_version` in `tools/`. | Add `bazel::check_version` and a revision helper to `tools/bazel.rs`. |
+
+### B · One owner per rule
+
+| # | Paths | Problem | Change |
+| --- | --- | --- | --- |
+| B1 | `codegen/storage.rs:16-32`, `codegen/caller.rs:65-79`, `mir/validate.rs:52` | Both wrappers repeat one check: a single function named `step` with signature `u8 → u8`. `rfc0001_subset` is documented as the wrappers' rule, but only tests call it, so `tests/arithmetic.rs:69` asserts a predicate the wrappers never use. The two rules agree today only because `u8` admits nothing but `Add`. | Add one `resolve_step` that calls `rfc0001_subset`, as [wave-1.md](wave-1.md#shared-decisions) requires. This changes no output. |
+| B2 | `evmtest.rs:262-271`, `evmtest/caller.rs:172-181`, `evmtest/storage.rs:132` | The comparison between the translator's interpreter, the oracle and the host is copied. Storage skips the interpreter. | Add one `evmtest::expected` helper. Storage gaining the interpreter comparison is the only intended tightening; record it in the PR. |
+| B3 | `evmtest.rs:300-313`, `evmtest/caller.rs:277-289`, `evmtest/storage.rs:158-166` | The per-endpoint malformed calldata is written three times. The selector alone, a short or long call, one wei, a nonzero high byte and one past the maximum appear in all three. Some copies hard-code cases the shared runner already covers. | Generate the cases once from `AbiFunction`. Each matrix supplies only its call-and-observe step, and storage keeps its mined no-write check. |
+| B4 | `tests/{storage,caller,translator,arithmetic}.rs` | `text`, `load`, `wrapper`, `fake_solc`, `publish`, `swap_bytecode`, the manifest reader, the environment tool lookup and `generate`/`yul_of` are each repeated. | Move them to `tests/common/mod.rs`. |
+| B5 | `guard.rs:74,106`, `mir/analysis.rs:101` | `guard_crate` and `table_crate` accept `Into<Shape>`, and `From<Domain>` exists, only so `tests/translator.rs:226,242` can pass a `Domain`. | Take `&[Shape]` and update the test. |
+| B6 | `main.rs:321`, `wrapper.rs:108` | "`EVM.json` is present" is decided twice, and `main.rs:186` reconciles the two answers. | Keep one predicate in `wrapper.rs`. |
+| B7 | `mir/export.rs:192,279`, `artifacts.rs:22,68`, `wrapper.rs:1`, `codegen/yul.rs:5` | Literal schema numbers sit beside the constants. `SCHEMA_WRAPPED` also labels unwrapped schema 3 builds. Comments mention "Wave 1", omit RFC 0003, or say `build` is always schema 2. | Use the constants. Rename to `SCHEMA_3` and keep the old name as an alias. Describe contracts, not waves. |
+
+The inspection found single owners for selector and signature derivation (`abi.rs`), dispatch and canonical decoding (`yul::dispatch`), the function emitter (`body::function`), manifest and export schema choice, `max_input` and the `EVM.json` parser. Confirm these and leave them alone. The operator spellings in [`main.rt`](../../rattle/export/src/main.rt) and `BinOp::spelling` must stay in step by hand, since the two languages cannot share code. Add a comment on each side that points to the other.
+
+### C · Documentation and hygiene
+
+| # | Path | Problem | Change |
+| --- | --- | --- | --- |
+| C1 | [`README.md`](../../README.md) | "Wave 1 proposals" calls merged features proposed. The example list omits `quote` and `quote_alt`, and the verification commands are missing. The layout table omits `wrapper.rs`, `evmtest/`, `codegen/{body,caller,storage}.rs`, `verification/` and `docs/`. Line 65 documents only the `add` `ORACLE` form. | Add a table of implemented milestones, a complete layout and both `ORACLE` forms. |
+| C2 | `src/main.rs:79` | The `--oracle` help text also names only `add`. | Name `piecewise` too. This changes help text only. |
+| C3 | [`AGENTS.md`](../../AGENTS.md) | The "Wave 1 runs in parallel" section remains. The proof list omits `quote` and `quote_alt`, and `verification/` has no guide row. Line 29 refers to one real fixture, but three must be regenerated on a pin upgrade. | Remove the ownership section and add the missing commands. Name all three real fixtures. Keep the `#choose-checks-by-the-claim` heading, which other files link to. |
+| C4 | [`rattle-review`](../../.agents/skills/rattle-review/SKILL.md) | It has only RFC 0001 checks, and line 18 says every local is `u8`. | Fix line 18 and add one check row each for storage, caller, arithmetic and runtime proofs. |
+| C5 | RFCs 0002–0005 | Status lines say `Proposed`, and all 18 acceptance boxes are unchecked. 0002–0004 have no results section. 0004 and 0005 still describe implemented behavior as proposed. | Mark each `Implemented` with its PR. Add a results section that cites `tests/`, `scripts/failure-cases.sh` and `verification/evidence/`, and check a box only with a citation. Leave the original decisions unchanged. |
+| C6 | [`wave-1.md`](wave-1.md) | It still reads as active instructions. | Mark it closed and keep it as a record. Keep `#artifact-and-proof-contract`, which RFCs 0002–0004 link to. |
+| C7 | `scripts/failure-cases.sh:2`, `tests/fixtures/README.md:3`, `verification/README.md:53` | The script header names RFCs 0001–0002 but also tests 0003. The fixture README describes only schema 2 and omits the `arithmetic/` and `caller/` directories. One path in the verification README is relative to the wrong directory. | Correct each one. |
+| C8 | `.gitignore` | `.claude/worktrees/` appears as untracked. `.claude/settings.local.json` is ignored only through a user's global ignore file. | Ignore both. Never delete an active worktree. |
+| C9 | [`ci.yml`](../../.github/workflows/ci.yml) | `shellcheck` skips `verification/*.sh`. The header comment omits the local verification run. | Lint both directories and update the comment. |
+
+All markdown links and anchors resolved at `5bb22bc`. The Rattle revision and compiler hash agree across the gitlink, `src/lib.rs`, the setup script, `rattle/COMPILER_HASH`, the three real fixtures and the documentation.
+
+### D · Behavior gaps (issues, not cleanup)
+
+The review found these by reading the code. None has been reproduced. File each as an issue with a failing test, fix it in its own PR and keep it out of both cleanup PRs.
+
+| # | Path | Gap |
+| --- | --- | --- |
+| D1 | `artifacts.rs:220` | `swap` parses the existing `build.json` with `unwrap_or(Value::Null)`. Unchecked `translate` output can therefore replace a proved directory whose manifest is corrupt. |
+| D2 | `evmtest.rs:80` | Replay runs `check_derived` only for `build/3`. A `build/2` directory with a stale `abi.json`, Yul file or extra files is not caught. |
+| D3 | `evmtest.rs` | Replay never reads `proof`, `inputs`, `tools` or `rattle.compiler_source_hash`, so a hand-edited `"proved"` label passes through unchecked. |
+| D4 | `codegen/body.rs`, `mir/analysis.rs` | `build` never compares the guard bounds emitted in Yul with the proved `max_input`. Only the EVM matrix in `test` would catch a drift. |
+| D5 | `main.rs` (`translate`) | `translate` publishes functions that `analysis::shape` rejects, such as a `u16` `x - 5`. They are labeled unchecked, but no oracle can describe them. |
+
+Also recorded, with no change proposed: wrapped MIR schema 3 is unreachable only because `u8` has no comparison; a straight-line `u16` export still gets `build/2`; and the CI toolchain is `stable` while `Cargo.toml` declares `rust-version = "1.89"`.
+
+## Review procedure
+
+1. **Baseline.** Install the pinned Lean (`leanprover/lean4:v4.33.1`) as described in the [verification README](../../verification/README.md#setup). Run every acceptance check on the baseline. Run each example twice to learn which manifest fields vary between Rattle runs.
+2. **Trace.** Confirm the stage table behind section B by following `counter`, `stored_counter`, `caller_a` and `quote` from export through replay, plus `translate` and `test-artifacts`.
+3. **Edit.** Make one commit per finding so that each can be reverted alone. Land the documentation PR first. In the Rust PR, order commits A1, B4, B1, B5–B7, B2, B3, A2, A3, A4: small moves come first, the shared test helpers precede the matrix consolidation, and the cross-module moves (A2–A4) come last.
+4. **Compare.** After each Rust commit, run translator CI and the ignored matrix tests. Run the full set before and after the PR.
+
+## Proof boundary
+
+This RFC changes no proof obligation. The source and guard proofs still assume Rattle's MIR semantics. Checked and exported MIR still come from separate steps. The translator, ABI wrapper, solc and EVM execution remain outside those proofs.
+
+The RFC 0005 theorems apply to specific runtime bytes. If `counter` and `add_two` produce identical runtimes, the theorems still hold, but rerun `verification/check.sh` anyway. If any runtime byte changes, the cleanup has changed behavior: revert that commit and investigate rather than updating evidence.
+
+B2 and B3 restructure the test matrices, which are the only EVM-level evidence for wrappers. The mutant runtimes in the ignored tests must still be rejected. Each matrix must report at least as many cases as before, and the PR records the case counts.
+
+## Failures
+
+| Situation | Required outcome |
+| --- | --- |
+| A baseline check fails before any edit | Record it as a pre-existing failure with its output. Do not fix it in the cleanup. |
+| An artifact differs after a commit | Revert the commit. If the difference fixes a gap from section D, move it to that issue's PR. Never regenerate `tests/fixtures/` or `verification/evidence/` to make a difference disappear. |
+| A matrix reports fewer cases or accepts a mutant | Revert the consolidation commit. |
+| A tool is missing | Mark the check as skipped with the reason. A skipped check is a gap, not a pass. |
+| A finding cannot be confirmed | Drop it and say why in the report. |
+| No finding in a group survives | Skip that PR. The evidence report still gets published. |
 
 ## Acceptance
 
-- [ ] Run [translator CI](../../.github/workflows/ci.yml) and the [local checks](../../AGENTS.md#choose-checks-by-the-claim) before and after. Include ignored integration tests, all nine examples and the failure suite in an isolated checkout.
-- [ ] Compare ABI, Yul, creation and runtime bytes per example. Replay old and new manifests. Confirm malformed inputs still revert, failed builds preserve prior outputs and unchecked replays stay unchecked.
-- [ ] Check storage rollback, high-bit caller differences and both arithmetic boundaries. Rerun [RFC 0005](0005-runtime-proof.md) on `counter` and `add_two`, including negative controls. Never regenerate expected bytes to mask drift.
-- [ ] Report findings, fixes, before/after results and unresolved gaps in the PR. Mark skipped checks explicitly. If the review finds nothing actionable, publish the evidence and skip the refactor.
+Run every check on the baseline and again on each cleanup PR's head, in a fresh output root each time.
+
+- [ ] [Translator CI](../../.github/workflows/ci.yml): `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` and `shellcheck scripts/*.sh verification/*.sh`.
+- [ ] `cargo test --locked -- --ignored` with `RATTLE_EVM_SOLC` and `RATTLE_EVM_ANVIL` set, including the mutant runtimes each matrix must reject. Record per-matrix case counts.
+- [ ] `rattle-evm test` on all nine examples: `counter`, `add_two`, `steps`, `stored_counter`, `stored_add_two`, `caller_a`, `caller_b`, `quote` and `quote_alt`.
+- [ ] `scripts/failure-cases.sh` alone in a disposable checkout. Confirm afterwards that `rattle/COMPILER_HASH` is restored.
+- [ ] `verification/check.sh`, `anvil-compare.sh` and `mutants.sh` on `counter` and `add_two`, including the negative controls.
+- [ ] Each example's ABI, Yul, creation bytes, runtime bytes and manifest are identical before and after. Explain any field that varies between two baseline runs.
+- [ ] Replay a baseline schema 2 manifest and a baseline schema 3 manifest with the new binary. Malformed calls still revert with empty data. A failed build preserves the prior outputs. `translate` output stays `unchecked`.
+- [ ] Check storage rollback on revert, callers that differ only above the low 128 bits, and the `quote` boundaries `T − 1`, `T` and the last admitted input.
+- [ ] Issues D1–D5 are filed, each with a reproducing test or a note that it could not be reproduced.
+- [ ] Each PR lists its findings with path, impact, fix commit and before/after result, plus every skipped check and remaining gap.
+
+## Assumptions
+
+- The baseline is `5bb22bc`. If `main` moves before the review starts, repeat the inspection at the new head.
+- "Before the next milestone" means no new milestone RFC lands until the evidence report is published.
+- Marking RFCs 0002–0005 `Implemented` and adding results sections does not count as rewriting their decisions.
+- B1 follows the wrapper subset that [wave-1.md](wave-1.md#shared-decisions) already fixes. It changes no output, because `u8` admits only `Add`.
