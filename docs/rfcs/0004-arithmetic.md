@@ -1,6 +1,6 @@
 # RFC 0004 · Compile checked arithmetic across a branch
 
-**Status** Proposed · **Milestone** 4 · **Wave** 1 · **Date** 2026-12-20
+**Status** Implemented (prototype, [#6](https://github.com/Envy-Life/rattle-evm/pull/6)) · **Milestone** 4 · **Wave** 1 · **Date** 2026-12-20
 
 **Parallel work.** Follow the [Wave 1 agreement](wave-1.md). Own the exporter, MIR, guard and oracle paths in that guide plus `src/codegen/body.rs`, `rattle/examples/quote{,_alt}/`, `tests/arithmetic.rs` and `tests/fixtures/arithmetic/`. Leave endpoint dispatch, policies and bytecode proofs with the other agents. Keep the call from the shared Yul generator and any CLI, host or manifest wiring in a separate integration commit. Begin with a real conditional export. No wrapper is required.
 
@@ -60,3 +60,18 @@ Rattle proves the source contract and the generated guard's obligations. The ada
 - [ ] Replacing `<` with `≤`, changing the multiplier or evaluating the unselected arm is detected by the test matrix. A tighter source precondition fails the generated guard proof.
 - [ ] Corrupt counts, missing arms, cross-arm reads, incorrect types, wrapping operations and unsupported nesting fail before publication. Preserve the previous good output on build failure.
 - [ ] Both supported schema pairs replay correctly. Synthetic parser fixtures are marked separately. RFC 0001 pure runtimes remain byte-identical, and storage and caller wrappers remain restricted to the original subset.
+
+## Results
+
+Recorded on 2026-12-20 at `5bb22bc` during the [RFC 0009](0009-wave-1-integration.md) review. `rattle-evm test` ran with a fresh output root, and the ignored Anvil tests ran with the pinned solc 0.8.30 and Anvil 1.5.1. `scripts/failure-cases.sh` was not rerun. The decision and acceptance list above are unchanged. Boxes stay unchecked until the RFC 0009 acceptance run completes.
+
+| Acceptance item | Evidence | Status |
+| --- | --- | --- |
+| 21856 and 32772 successful inputs; the rest revert | `rattle-evm test` on `quote` and `quote_alt`, 13 checks each, with guards `x ≤ 21855` and `x ≤ 32771` proved | Passed |
+| Mutants detected by the matrix | `tests/arithmetic.rs:110` checks the mutants through the interpreter only | Partial: RFC 0009 E3, E4 |
+| A tighter precondition fails the guard proof | No case | Uncovered: RFC 0009 E5 |
+| Malformed exports fail before publication | `tests/arithmetic.rs` | Passed |
+| Previous good output preserved | `tests/translator.rs:316` starts from an empty output root | Partial: RFC 0009 E6 |
+| Both schema pairs replay | `tests/arithmetic.rs:427` checks the schema choice; no Rattle-free replay | Partial: RFC 0009 E3 |
+| RFC 0001 runtimes byte-identical | `tests/pure_output.rs` pins Yul, not bytes | Partial: RFC 0009 E2 |
+| Wrappers keep the original subset | `tests/storage.rs:94` rejects a `u16` step | Passed |

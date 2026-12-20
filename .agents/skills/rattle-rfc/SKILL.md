@@ -7,7 +7,7 @@ description: Turn a rattle-evm milestone or design request into a numbered RFC, 
 
 Read the relevant RFCs in [docs/rfcs](../../../docs/rfcs/) and inspect the current interfaces before proposing changes. Use [RFC 0001](../../../docs/rfcs/0001-counter.md) for structure and tone. Identify which decisions the request already settles. Ask about unresolved choices that materially change the observable contract or proof obligation. Label any remaining assumptions.
 
-For a new proposal, choose the next unused four-digit number and a descriptive slug under `docs/rfcs/`. Start with the title, proposed status, milestone and date. For a revision, preserve the existing number and distinguish the original decision from later implementation results.
+Read the [RFC index](../../../docs/rfcs/README.md) first and use its glossary. For a new proposal, choose the next unused four-digit number and a descriptive slug under `docs/rfcs/`, name the deferred-work row it takes up, and add it to the index in the same change. Start with the title, proposed status, milestone and date. For a revision, preserve the existing number and distinguish the original decision from later implementation results.
 
 ## Describe one experiment
 

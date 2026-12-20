@@ -76,7 +76,7 @@ enum Cmd {
     /// Run the call matrix on an artifact directory, against an independent oracle.
     TestArtifacts {
         dir: PathBuf,
-        /// An ORACLE file: one `<function> add <K>` line per exported function.
+        /// An ORACLE file: one `<function> add <K>` or `<function> piecewise <T> <A> <M>` line per exported function.
         #[arg(long)]
         oracle: PathBuf,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]

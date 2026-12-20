@@ -1,6 +1,6 @@
 # RFC 0002 · Persist a proved counter step
 
-**Status** Proposed · **Milestone** 2 · **Wave** 1 · **Date** 2026-12-20
+**Status** Implemented (prototype, [#3](https://github.com/Envy-Life/rattle-evm/pull/3)) · **Milestone** 2 · **Wave** 1 · **Date** 2026-12-20
 
 **Parallel work.** Read the [Wave 1 agreement](wave-1.md) first. Own `src/codegen/storage.rs`, `src/evmtest/storage.rs`, `rattle/examples/stored_{counter,add_two}/`, `tests/storage.rs` and the shared integration points in that agreement. Publish the entry and dispatch changes as a separate, behavior-preserving commit so 0003 can reuse them. Leave the MIR exporter, arithmetic analysis, caller policy and formal model to their owners. Start from the existing counter today.
 
@@ -57,3 +57,15 @@ Start with [the real counter export](../../tests/fixtures/real-counter.txt) for 
 - [ ] Empty, short, trailing, unknown, legacy-selector and value-bearing calls revert with empty data. Mined failures preserve the full word. No getter writes and no path writes another slot.
 - [ ] An unknown step, unsupported slot, incompatible signature or changed configuration fails with the crate and field in the diagnostic. A broken guard fails before publication. A modified saved configuration fails replay before deployment.
 - [ ] Existing pure examples still pass, including selector dispatch for `steps`. The shared integration commit and final regression evidence are identified in the PR.
+
+## Results
+
+Recorded on 2026-12-20 at `5bb22bc` during the [RFC 0009](0009-wave-1-integration.md) review. `rattle-evm test` ran with a fresh output root, and the ignored Anvil tests ran with the pinned solc 0.8.30 and Anvil 1.5.1. `scripts/failure-cases.sh` was not rerun. The decision and acceptance list above are unchanged. Boxes stay unchecked until the RFC 0009 acceptance run completes.
+
+| Acceptance item | Evidence | Status |
+| --- | --- | --- |
+| 255 mined writes, then two rejected | `rattle-evm test rattle/examples/stored_counter`: "255 mined steps reach 255, then two increments revert and preserve it". `tests/storage.rs:255` replays it without Rattle. | Passed |
+| Second crate and seeded boundaries | `rattle-evm test rattle/examples/stored_add_two`, 14 checks: "127 mined steps reach 254, then two increments revert and preserve it", plus seeded and invalid storage words | Passed |
+| Malformed calls write nothing | The storage matrix in `src/evmtest/storage.rs`, simulated and mined. `tests/storage.rs:275` rejects mutant runtimes. | Passed |
+| Diagnostics for step, slot, signature and configuration | `tests/storage.rs:94` (including a `u16` step); `scripts/failure-cases.sh` (`stored_narrow`, `stored_slot`, `stored_step`) | Unit tests passed; script not rerun |
+| Pure examples unchanged | `counter`, `add_two` and `steps` pass; `tests/pure_output.rs` pins their Yul | Passed |

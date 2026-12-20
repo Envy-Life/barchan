@@ -1,6 +1,6 @@
 # RFC 0005 · Prove the two RFC 0001 addition runtimes
 
-**Status** Proposed · **Milestone** 5 · **Wave** 1 · **Date** 2026-12-20
+**Status** Implemented (prototype, [#7](https://github.com/Envy-Life/rattle-evm/pull/7)) · **Milestone** 5 · **Wave** 1 · **Date** 2026-12-20
 
 **Parallel work.** Read the [Wave 1 agreement](wave-1.md). Own `verification/` exclusively, including the proof project, input capture, runner, fixtures, negative controls and documentation. Use the existing pure compiler at the shared base. Do not wait for 0002–0004, change code generation, edit the compiler's manifest or attach a proof badge to other contracts.
 
@@ -62,3 +62,18 @@ Express the reference behavior independently of the interpreter. Use mathematica
 - [ ] Recheck the two proved Rattle builds and the unchecked replays. Keep bytecode theorem, source theorem and empirical tests distinct.
 
 The conclusion concerns these bytes on the stated machine model. It excludes compiler-wide correctness, checked-to-exported MIR correspondence, gas accounting, creation code, deployment, storage, caller wrappers, conditional arithmetic and correspondence between the model and every EVM implementation. Any new runtime requires its own evidence.
+
+## Results
+
+The proposed commands are implemented as `verification/check.sh`, `verification/anvil-compare.sh` and `verification/mutants.sh`. See the [verification README](../../verification/README.md#commands) for usage and the negative controls. The Anvil comparison is recorded in [`verification/evidence/`](../../verification/evidence/). The decision above is unchanged.
+
+The [RFC 0009](0009-wave-1-integration.md) review could not rerun the Lean checks on 2026-12-20 because Lean was not installed. Boxes stay unchecked until that run completes.
+
+| Acceptance item | Evidence | Status |
+| --- | --- | --- |
+| Both theorems check from clean | `verification/check.sh --clean` | Not rerun |
+| Mutations and swapped runtimes fail | `verification/mutants.sh` | Not rerun |
+| Anvil comparison preserved | `verification/evidence/anvil-{counter,add_two}/` | Recorded; regeneration undocumented (RFC 0009 F3) |
+| Recheck proved builds | The documented commands bind `tests/fixtures/add_two.txt`, which is hand-written | Uncovered: RFC 0009 E1 |
+
+Only `counter` and `add_two` have a runtime theorem. `steps`, the wrapped contracts and `quote` rely on the EVM test matrices.
