@@ -205,6 +205,68 @@ fn schema_5_forms_are_checked() {
     assert!(err.contains("a call is checked against its callee in the whole export"), "{err}");
 }
 
+/// A tuple local built on one arm of a branch and built again after it; the nested branch in `op 2.then` only makes
+/// the export schema 5, which `extract` needs. The EVM code keeps one value per tuple local, so without the check it read the first `construct` and
+/// returned (9, 9) for (9, 5), where the MIR returns (5, 9).
+const REBUILT: &str = "rattle-evm-mir 5
+adapter rattle-evm-export 0.5.0
+compiler 178810e5606b0129
+limits max-type-depth 128
+crate probe
+target //scratch/probe:probe
+functions 1
+function 4285268062499735958 probe::rebuilt
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 2 u128 u128
+result term.1
+locals 7
+local 0 param u128
+local 1 param u128
+local 2 var bool
+local 3 var term.1
+local 4 var u128
+local 5 var term.1
+local 6 var term.1
+ops 5 11
+op 0 assign 2 binary lt - u128 copy 0 copy 1
+op 1 cond copy 2 then 1 else 0
+op 1.then.0 assign 3 construct term.1 0 2 copy 0 copy 1
+op 2 cond copy 2 then 1 else 2
+op 2.then.0 cond copy 2 then 1 else 1
+op 2.then.0.then.0 assign 4 binary add strict u128 copy 1 const u128 0
+op 2.then.0.else.0 assign 4 binary add strict u128 copy 1 const u128 0
+op 2.else.0 assign 3 construct term.1 0 2 copy 1 copy 0
+op 2.else.1 assign 4 extract copy 3 0 0
+op 3 assign 5 construct term.1 0 2 copy 4 copy 0
+op 4 return copy 5
+end
+";
+
+#[test]
+fn a_tuple_local_is_not_rebuilt_after_one_arm() {
+    let e = export::parse(REBUILT).unwrap();
+    let f = function(&e, "rebuilt");
+    assert_eq!(interpret_all(f, &e.functions, &[9, 5]), Some(vec![5, 9]), "the MIR rebuilds the tuple");
+    let err = export_err(REBUILT);
+    assert!(
+        err.contains("op 2.else.0: assigns tuple local 3 again after a branch assigned it on one arm only"),
+        "{err}"
+    );
+    // The same function with a fresh local for the second tuple is accepted.
+    let fresh = edit(
+        &edit(REBUILT, "op 2.else.0 assign 3 construct", "op 2.else.0 assign 6 construct"),
+        "extract copy 3 0 0",
+        "extract copy 6 0 0",
+    );
+    let e = export::parse(&fresh).unwrap();
+    validate_export(&e).unwrap();
+    assert_eq!(interpret_all(function(&e, "rebuilt"), &e.functions, &[9, 5]), Some(vec![5, 9]));
+}
+
 /// `wide_mul` calling `mul_words` would close a cycle through `mul_words`'s own call.
 #[test]
 fn recursion_is_rejected() {
@@ -311,7 +373,10 @@ fn the_alt_crate_fails_the_select_model() {
 /// A named edit of the published Yul and the call whose failure must report it.
 type Mutant = (&'static str, Box<dyn Fn(&str) -> String>, String);
 
-/// Mutant runtimes: each differs from the published Yul in one place, and the matrix must report it.
+/// Mutant runtimes: each differs from the published Yul in one place, and the matrix must report it. Removing one
+/// guard of `ah·bl` alone is an equivalent mutant: the EVM adds exactly in 256 bits, so the guard of the last
+/// addition, `+ (0 - bh)`, still rejects any sum above a limb. The two mutants that remove guards of that arm
+/// therefore remove the last one with another.
 #[test]
 #[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
 fn the_matrix_catches_mutant_runtimes() {
@@ -321,7 +386,7 @@ fn the_matrix_catches_mutant_runtimes() {
     let m = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
     let zero_guard = "                if iszero(p_2) { revert(0, 0) }\n";
     let w = "340282366920938463463374607431768211456";
-    let mutants: [Mutant; 6] = [
+    let mutants: [Mutant; 8] = [
         (
             "both high limbs may be nonzero",
             Box::new(|y| edit(y, "if lt(0, p_3) { revert(0, 0) }", "")),
@@ -333,6 +398,23 @@ fn the_matrix_catches_mutant_runtimes() {
             format!("mul(2, {m})"),
         ),
         ("a zero divisor divides", Box::new(move |y| y.replace(zero_guard, "")), "div(7, 0)".to_owned()),
+        (
+            "the ah·bl product and the last sum are unchecked",
+            Box::new(move |y| {
+                let y = edit(y, &format!("if gt(mul(p_1, p_2), {max}) {{ revert(0, 0) }}"), "");
+                edit(&y, &format!("if gt(t_12, sub({max}, t_11)) {{ revert(0, 0) }}"), "")
+            }),
+            format!("mul({m}, 2)"),
+        ),
+        (
+            "the sums with ah·bl are unchecked",
+            Box::new(move |y| {
+                let y = edit(y, &format!("if gt(t_6, sub({max}, t_13)) {{ revert(0, 0) }}"), "");
+                edit(&y, &format!("if gt(t_12, sub({max}, t_11)) {{ revert(0, 0) }}"), "")
+            }),
+            // (2⁶⁴ − 1) + 2¹²⁸ times 2¹²⁸ − 1, a `halves` row.
+            format!("mul(340282366920938463481821351505477763071, {max})"),
+        ),
         (
             "the low limb product drops its carry",
             Box::new(|y| edit(y, "t_18 := add(t_17, 1)", "t_18 := t_17")),
