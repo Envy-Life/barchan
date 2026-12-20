@@ -36,8 +36,55 @@ pub use words::Words;
 use num_bigint::BigUint;
 
 use crate::address::Address;
+use crate::codegen::abi::keccak256;
 use crate::scenarios::Action;
-use ledger::Effect;
+
+/// One log the contract must emit, without the emitting address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedLog {
+    /// Topic 0, the hash of the event's signature, then each indexed field.
+    pub topics: Vec<[u8; 32]>,
+    /// The fields that are not indexed, one word each.
+    pub data: Vec<u8>,
+}
+
+/// What a successful transaction must observably do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Effect {
+    /// The logs, in emission order.
+    pub logs: Vec<ExpectedLog>,
+    /// The storage positions it writes, sorted. A reverted transaction keeps none.
+    pub writes: Vec<[u8; 32]>,
+    /// The return data; creation returns the runtime, which the runner checks separately.
+    pub output: Vec<u8>,
+}
+
+/// The 4-byte selector of `signature`.
+pub fn selector(signature: &str) -> Vec<u8> {
+    keccak256(signature.as_bytes())[..4].to_vec()
+}
+
+/// The 32-byte big-endian word of `v`, or `None` above `2²⁵⁶ − 1`.
+pub fn word(v: &BigUint) -> Option<[u8; 32]> {
+    let bytes = v.to_bytes_be();
+    if bytes.len() > 32 {
+        return None;
+    }
+    let mut w = [0u8; 32];
+    w[32 - bytes.len()..].copy_from_slice(&bytes);
+    Some(w)
+}
+
+/// Decodes the `(address holder, uint256 supply)` arguments of a nonpayable constructor, or `None` where
+/// creation must fail on them: any value, other than exactly two words, or a holder word with high bits set.
+/// The ledger and the token share this constructor (RFC 0006 D3, RFC 0007).
+pub fn constructor_args(args: &[u8], value: u64) -> Option<(Address, BigUint)> {
+    if value != 0 || args.len() != 64 || args[..12].iter().any(|b| *b != 0) {
+        return None;
+    }
+    let holder = Address(args[12..32].try_into().expect("checked: 64 bytes"));
+    Some((holder, BigUint::from_bytes_be(&args[32..64])))
+}
 
 /// A stateful contract's independent model, which `evmtest::run_scenarios` drives on mined transactions
 /// (RFC 0006, RFC 0007). It states the contract's ABI, events and storage layout itself and never reads a

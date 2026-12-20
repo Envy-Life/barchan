@@ -17,16 +17,18 @@ use num_bigint::BigUint;
 use crate::address::Address;
 use crate::codegen::abi::keccak256;
 use crate::layout;
-use crate::oracle::Stateful;
-use crate::oracle::ledger::{Effect, ExpectedLog, selector, word};
+use crate::oracle::{Effect, ExpectedLog, Stateful, constructor_args, selector, word};
 use crate::scenarios::Action;
 use crate::vectors::SplitMix64;
 
 /// The token's ABI, as RFC 0007 fixes it.
+const TOTAL_SUPPLY: &str = "totalSupply()";
+const BALANCE_OF: &str = "balanceOf(address)";
+const ALLOWANCE: &str = "allowance(address,address)";
 const SIGNATURES: [&str; 6] = [
-    "totalSupply()",
-    "balanceOf(address)",
-    "allowance(address,address)",
+    TOTAL_SUPPLY,
+    BALANCE_OF,
+    ALLOWANCE,
     "transfer(address,uint256)",
     "approve(address,uint256)",
     "transferFrom(address,address,uint256)",
@@ -45,6 +47,14 @@ pub enum Call {
     TransferFrom { from: Address, to: Address, value: BigUint },
 }
 
+impl Call {
+    /// The `uint256` argument.
+    pub fn amount(&self) -> &BigUint {
+        let (Call::Transfer { value, .. } | Call::Approve { value, .. } | Call::TransferFrom { value, .. }) = self;
+        value
+    }
+}
+
 /// An event, with its two indexed addresses and its data word.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -56,8 +66,8 @@ pub enum Event {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
     supply: BigUint,
-    balances: BTreeMap<[u8; 20], BigUint>,
-    allowances: BTreeMap<([u8; 20], [u8; 20]), BigUint>,
+    balances: BTreeMap<Address, BigUint>,
+    allowances: BTreeMap<(Address, Address), BigUint>,
 }
 
 impl Token {
@@ -68,7 +78,7 @@ impl Token {
             return None;
         }
         let mut token = Token { supply: supply.clone(), balances: BTreeMap::new(), allowances: BTreeMap::new() };
-        token.set_balance(holder, supply.clone());
+        store(&mut token.balances, holder, supply.clone());
         Some((token, Event::Transfer { from: Address::ZERO, to: holder, value: supply }))
     }
 
@@ -77,27 +87,28 @@ impl Token {
     }
 
     pub fn balance_of(&self, account: Address) -> BigUint {
-        self.balances.get(&account.0).cloned().unwrap_or_default()
+        self.balances.get(&account).cloned().unwrap_or_default()
     }
 
     pub fn allowance(&self, owner: Address, spender: Address) -> BigUint {
-        self.allowances.get(&(owner.0, spender.0)).cloned().unwrap_or_default()
+        self.allowances.get(&(owner, spender)).cloned().unwrap_or_default()
     }
 
     /// Every nonzero balance, by account.
     pub fn balances(&self) -> impl Iterator<Item = (Address, &BigUint)> {
-        self.balances.iter().map(|(a, v)| (Address(*a), v))
+        self.balances.iter().map(|(a, v)| (*a, v))
     }
 
     /// Every nonzero allowance, by owner and spender.
     pub fn allowances(&self) -> impl Iterator<Item = (Address, Address, &BigUint)> {
-        self.allowances.iter().map(|((o, s), v)| (Address(*o), Address(*s), v))
+        self.allowances.iter().map(|((o, s), v)| (*o, *s, v))
     }
 
     /// Applies `call` from the immediate `caller`. `Some(event)` on success, which also returns `true`;
     /// `None` on failure, with the ledger unchanged.
     pub fn apply(&mut self, caller: Address, call: &Call) -> Option<Event> {
-        if call_value_too_large(call) {
+        // A `uint256` argument above `M` cannot be encoded, so no caller can send it.
+        if *call.amount() > *MAX {
             return None;
         }
         match call {
@@ -106,7 +117,7 @@ impl Token {
                 if caller == Address::ZERO || *spender == Address::ZERO {
                     return None;
                 }
-                self.set_allowance(caller, *spender, value.clone());
+                store(&mut self.allowances, (caller, *spender), value.clone());
                 Some(Event::Approval { owner: caller, spender: *spender, value: value.clone() })
             }
             // Every delegated transfer spends the caller's allowance: the owner's own, a self-transfer and an
@@ -117,7 +128,7 @@ impl Token {
                     return None;
                 }
                 let event = self.move_balance(*from, *to, value)?;
-                self.set_allowance(*from, caller, allowed - value);
+                store(&mut self.allowances, (*from, caller), allowed - value);
                 Some(event)
             }
         }
@@ -137,33 +148,20 @@ impl Token {
             if credited > *MAX {
                 return None;
             }
-            self.set_balance(from, available - value);
-            self.set_balance(to, credited);
+            store(&mut self.balances, from, available - value);
+            store(&mut self.balances, to, credited);
         }
         Some(Event::Transfer { from, to, value: value.clone() })
     }
-
-    fn set_balance(&mut self, account: Address, value: BigUint) {
-        if value == BigUint::ZERO {
-            self.balances.remove(&account.0);
-        } else {
-            self.balances.insert(account.0, value);
-        }
-    }
-
-    fn set_allowance(&mut self, owner: Address, spender: Address, value: BigUint) {
-        if value == BigUint::ZERO {
-            self.allowances.remove(&(owner.0, spender.0));
-        } else {
-            self.allowances.insert((owner.0, spender.0), value);
-        }
-    }
 }
 
-/// A `uint256` argument above `M` cannot be encoded, so no caller can send it.
-fn call_value_too_large(call: &Call) -> bool {
-    let (Call::Transfer { value, .. } | Call::Approve { value, .. } | Call::TransferFrom { value, .. }) = call;
-    *value > *MAX
+/// Sets `key` to `value`, keeping the map free of zero entries so that equal ledgers compare equal.
+fn store<K: Ord>(map: &mut BTreeMap<K, BigUint>, key: K, value: BigUint) {
+    if value == BigUint::ZERO {
+        map.remove(&key);
+    } else {
+        map.insert(key, value);
+    }
 }
 
 /// The token as a deployed contract: the ledger above at the roots its `ORACLE` line states,
@@ -223,14 +221,10 @@ impl Stateful for TokenModel {
         &SIGNATURES
     }
 
-    /// Creation takes `(address holder, uint256 supply)` and fails on any value, other argument lengths, a
-    /// holder word with high bits set or the zero holder.
+    /// Creation fails on the arguments `constructor_args` rejects or on the zero holder.
     fn deploy(&self, args: &[u8], value: u64) -> Option<(Token, Effect)> {
-        if value != 0 || args.len() != 64 || args[..12].iter().any(|b| *b != 0) {
-            return None;
-        }
-        let holder = Address(args[12..32].try_into().expect("20 bytes"));
-        let (token, event) = Token::deploy(holder, BigUint::from_bytes_be(&args[32..64]))?;
+        let (holder, supply) = constructor_args(args, value)?;
+        let (token, event) = Token::deploy(holder, supply)?;
         let mut writes = vec![self.supply_slot(), self.balance_slot(&holder)];
         writes.sort();
         Some((token, Effect { logs: vec![log(&event)], writes, output: vec![] }))
@@ -254,14 +248,14 @@ impl Stateful for TokenModel {
     }
 
     fn getters(&self, t: &Token, accounts: &[(String, Address)]) -> Vec<(String, Vec<u8>, BigUint)> {
-        let mut out = vec![("totalSupply()".to_owned(), selector(SIGNATURES[0]), t.total_supply())];
+        let mut out = vec![(TOTAL_SUPPLY.to_owned(), selector(TOTAL_SUPPLY), t.total_supply())];
         for (n, a) in accounts {
-            let data = [selector(SIGNATURES[1]), a.word().to_vec()].concat();
+            let data = [selector(BALANCE_OF), a.word().to_vec()].concat();
             out.push((format!("balanceOf({n})"), data, t.balance_of(*a)));
         }
         for (n, o) in accounts {
             for (m, s) in accounts {
-                let data = [selector(SIGNATURES[2]), o.word().to_vec(), s.word().to_vec()].concat();
+                let data = [selector(ALLOWANCE), o.word().to_vec(), s.word().to_vec()].concat();
                 out.push((format!("allowance({n}, {m})"), data, t.allowance(*o, *s)));
             }
         }
@@ -315,8 +309,7 @@ pub fn history(seed: u64, holder: Address, supply: &BigUint, accounts: &[Address
             _ if g.next().is_multiple_of(2) => token.allowance(x, caller),
             _ => token.balance_of(x),
         };
-        let r = g.next();
-        let value = match r % 9 {
+        let value = match g.next() % 9 {
             i @ 0..=5 => fixed[i as usize].clone(),
             6 => relevant,
             7 => (relevant + 1u8).min(MAX.clone()),
@@ -327,6 +320,7 @@ pub fn history(seed: u64, holder: Address, supply: &BigUint, accounts: &[Address
             1 => Call::Approve { spender: x, value },
             _ => Call::TransferFrom { from: x, to: y, value },
         };
+        // A call that fails stays in the history: the runtime must revert it too.
         token.apply(caller, &call);
         steps.push(Step { caller, call });
     }
@@ -374,9 +368,8 @@ mod tests {
 
     #[test]
     fn credit_overflow_is_checked_although_a_fixed_supply_cannot_reach_it() {
-        let mut t = Token { supply: MAX.clone(), balances: BTreeMap::new(), allowances: BTreeMap::new() };
-        t.set_balance(A, n(1));
-        t.set_balance(B, MAX.clone());
+        let balances = BTreeMap::from([(A, n(1)), (B, MAX.clone())]);
+        let mut t = Token { supply: MAX.clone(), balances, allowances: BTreeMap::new() };
         assert_eq!(t.apply(A, &Call::Transfer { to: B, value: n(1) }), None);
     }
 }
