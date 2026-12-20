@@ -1,5 +1,5 @@
-# `word_math` with the first two cases of `choose` exchanged (RFC 0017). The items are the proved functions in src/lib.rt; a uint256 is two u128 limbs, low limb first, and
-# a uint64 is one limb.
+# `word_math` with the first two cases of `choose` exchanged (RFC 0017). The items are the proved functions in
+# src/lib.rt; a uint256 is two u128 limbs, low limb first, and a uint64 is one limb.
 item mul_words(uint256, uint256) -> (uint256)
 item div_words(uint256, uint64) -> (uint256)
 item choose(uint64, uint256, uint256, uint64) -> (uint256)

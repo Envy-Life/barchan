@@ -273,7 +273,28 @@ pub enum Op {
     /// `Assign(dst, Rvalue::Extract(src, variant, field))` in a schema 5 export: one field of a tuple (RFC 0017).
     Extract { dst: LocalId, src: Operand, variant: u32, field: u32 },
     /// Anything else the adapter saw, named for the diagnostic.
-    Unsupported { what: String },
+    Unsupported { what: Unsupported },
+}
+
+/// A statement or rvalue the adapter reports as `unsupported <variant>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unsupported {
+    /// `Statement::Call` of a function the export does not list.
+    Call,
+    /// Any other statement, by its MIR variant name.
+    Statement(String),
+    /// An rvalue, by its MIR variant name.
+    Rvalue(String),
+}
+
+impl fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Unsupported::Call => f.write_str("statement Call"),
+            Unsupported::Statement(variant) => write!(f, "statement {variant}"),
+            Unsupported::Rvalue(variant) => write!(f, "rvalue {variant}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -324,6 +345,11 @@ impl Function {
         self.body.iter().any(|op| matches!(op, Op::Cond { .. }))
     }
 
+    /// The function `id` names among `functions`, an export's functions.
+    pub fn by_id(functions: &[Function], id: u64) -> Option<&Function> {
+        functions.iter().find(|f| f.item_id == id)
+    }
+
     /// The item IDs this function calls, at any depth, in body order and with repeats.
     pub fn callees(&self) -> Vec<u64> {
         fn walk(ops: &[Op], out: &mut Vec<u64>) {
@@ -355,23 +381,34 @@ impl Function {
 /// Where an operation sits: `op 1` at the top level, `op 1.then.0` or `op 1.else.2` inside an arm, and
 /// `op 1.then.0.else.2` inside a nested arm (schema 5). Diagnostics use the export's own spelling.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Loc(String);
+pub struct Loc {
+    /// The index of the top-level operation.
+    top: usize,
+    /// Each arm entered below it, outermost first: whether it is the `then` arm, and the index within it.
+    arms: Vec<(bool, usize)>,
+}
 
 impl Loc {
     /// The `j`th top-level operation.
     pub fn top(j: usize) -> Loc {
-        Loc(j.to_string())
+        Loc { top: j, arms: vec![] }
     }
 
     /// The `index`th operation of this branch's `then` or `else` arm.
     pub fn arm(&self, then: bool, index: usize) -> Loc {
-        Loc(format!("{}.{}.{index}", self.0, if then { "then" } else { "else" }))
+        let mut arms = self.arms.clone();
+        arms.push((then, index));
+        Loc { top: self.top, arms }
     }
 }
 
 impl fmt::Display for Loc {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "op {}", self.0)
+        write!(f, "op {}", self.top)?;
+        for (then, index) in &self.arms {
+            write!(f, ".{}.{index}", if *then { "then" } else { "else" })?;
+        }
+        Ok(())
     }
 }
 

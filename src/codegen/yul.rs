@@ -74,7 +74,7 @@ pub fn assemble_contract(
     creation: Option<&Creation>,
     helpers: &[&str],
 ) -> Result<String> {
-    let exported = |id: &&u64| export.functions.iter().any(|f| f.item_id == **id);
+    let exported = |id: &&u64| Function::by_id(&export.functions, **id).is_some();
     for e in entries {
         let missing = e.abi.source.iter().chain(&e.calls).find(|id| !exported(id));
         if let Some(id) = missing {
@@ -154,7 +154,7 @@ fn functions(export: &Export, called: impl Fn(&Function) -> bool, helpers: &[&st
     let mut needed: Vec<u64> = export.functions.iter().filter(|f| called(f)).map(|f| f.item_id).collect();
     let mut k = 0;
     while let Some(id) = needed.get(k).copied() {
-        let f = export.functions.iter().find(|f| f.item_id == id).expect("validated: callees are exported");
+        let f = Function::by_id(&export.functions, id).expect("validated: callees are exported");
         for callee in f.callees() {
             if !needed.contains(&callee) {
                 needed.push(callee);

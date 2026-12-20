@@ -6,6 +6,8 @@
 //! read the same validated MIR; `tests/translator.rs` and `tests/arithmetic.rs` check this analysis against
 //! `interpret` on every input.
 
+use std::collections::HashMap;
+
 use anyhow::{Result, bail};
 
 use crate::mir::ir::{BinOp, Function, IntTy, Loc, LocalId, Op, Operand, Ty};
@@ -292,6 +294,15 @@ pub struct WordPath {
 /// path's tests and guards all hold, which is what the generated Yul checks. Fails as soon as there are more
 /// than `MAX_PATHS`, so a function with many branches is rejected without enumerating them all.
 pub fn paths(f: &Function, functions: &[Function]) -> Result<Vec<WordPath>> {
+    paths_with(f, functions, &mut HashMap::new())
+}
+
+/// The paths of the functions already walked, by item ID.
+type Walked = HashMap<u64, Vec<WordPath>>;
+
+/// `paths`, reusing and extending `callees`. Each callee is walked once however many call sites and caller paths
+/// reach it.
+fn paths_with(f: &Function, functions: &[Function], callees: &mut Walked) -> Result<Vec<WordPath>> {
     let who = f.qualified_name();
     let mut env: Vec<Option<Held>> = vec![None; f.locals.len()];
     for (i, id) in f.param_ids().enumerate() {
@@ -299,7 +310,7 @@ pub fn paths(f: &Function, functions: &[Function]) -> Result<Vec<WordPath>> {
     }
     let start = Walk { env, decided: vec![], path: WordPath { tests: vec![], guards: vec![], results: vec![] } };
     let mut done = vec![];
-    walk(&Cx { who: &who, functions }, vec![(&f.body, 0)], start, &mut done)?;
+    walk(&mut Cx { who: &who, functions, callees }, vec![(&f.body, 0)], start, &mut done)?;
     Ok(done)
 }
 
@@ -373,12 +384,25 @@ impl Walk {
 struct Cx<'a> {
     who: &'a str,
     functions: &'a [Function],
+    callees: &'a mut Walked,
+}
+
+impl Cx<'_> {
+    /// The paths of the callee `g`, walked on its first call.
+    fn callee_paths(&mut self, g: &Function) -> Result<Vec<WordPath>> {
+        if let Some(p) = self.callees.get(&g.item_id) {
+            return Ok(p.clone());
+        }
+        let p = paths_with(g, self.functions, self.callees)?;
+        self.callees.insert(g.item_id, p.clone());
+        Ok(p)
+    }
 }
 
 /// What remains to run on a path: each enclosing block's operations from its next index on, innermost last.
 type Frames<'f> = Vec<(&'f [Op], usize)>;
 
-fn walk<'f>(cx: &Cx, mut frames: Frames<'f>, mut w: Walk, done: &mut Vec<WordPath>) -> Result<()> {
+fn walk<'f>(cx: &mut Cx, mut frames: Frames<'f>, mut w: Walk, done: &mut Vec<WordPath>) -> Result<()> {
     let who = cx.who;
     loop {
         let Some((ops, next)) = frames.last_mut() else { bail!("{who}: a path does not end in a return") };
@@ -409,9 +433,9 @@ fn walk<'f>(cx: &Cx, mut frames: Frames<'f>, mut w: Walk, done: &mut Vec<WordPat
             }
             Op::Cond { .. } => unreachable!("validated: a branch tests a local"),
             Op::Call { dst, callee, args } => {
-                let g = cx.functions.iter().find(|g| g.item_id == *callee).expect("validated: the callee is exported");
+                let g = Function::by_id(cx.functions, *callee).expect("validated: the callee is exported");
                 let args: Vec<Expr> = args.iter().map(|a| w.scalar(a)).collect();
-                for p in paths(g, cx.functions)? {
+                for p in cx.callee_paths(g)? {
                     let mut next = w.clone();
                     next.path.tests.extend(p.tests.iter().map(|(e, taken)| (e.substitute(&args), *taken)));
                     next.path.guards.extend(p.guards.iter().map(|g| g.substitute(&args)));

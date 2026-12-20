@@ -195,9 +195,46 @@ mod words {
             }
         }
 
+        /// Emits a strict operation's guard at `depth` and returns the operation's Yul expression of `a` and `b`.
+        fn binary(&mut self, depth: usize, op: BinOp, ty: &Ty, a: &str, b: &str) -> String {
+            let max = || match ty {
+                Ty::Int(t) => t.max_unsigned(),
+                _ => unreachable!("validated: arithmetic on u128"),
+            };
+            let guard = match op {
+                BinOp::Add => Some(format!("if gt({a}, sub({}, {b})) {REVERT}", max())),
+                BinOp::Sub => Some(format!("if lt({a}, {b}) {REVERT}")),
+                BinOp::Mul => Some(format!("if gt(mul({a}, {b}), {}) {REVERT}", max())),
+                BinOp::Div | BinOp::Rem => Some(format!("if iszero({b}) {REVERT}")),
+                _ => None,
+            };
+            if let Some(guard) = guard {
+                put(self.out, depth, guard);
+            }
+            match op {
+                BinOp::Add => format!("add({a}, {b})"),
+                BinOp::Sub => format!("sub({a}, {b})"),
+                BinOp::Mul => format!("mul({a}, {b})"),
+                BinOp::Div => format!("div({a}, {b})"),
+                BinOp::Rem => format!("mod({a}, {b})"),
+                BinOp::Lt => format!("lt({a}, {b})"),
+                BinOp::Gt => format!("gt({a}, {b})"),
+                BinOp::Eq => format!("eq({a}, {b})"),
+                BinOp::Le => format!("iszero(gt({a}, {b}))"),
+                BinOp::Ge => format!("iszero(lt({a}, {b}))"),
+                BinOp::Ne => format!("iszero(eq({a}, {b}))"),
+                BinOp::BitAnd => format!("and({a}, {b})"),
+                BinOp::BitOr => format!("or({a}, {b})"),
+                BinOp::BitXor => format!("xor({a}, {b})"),
+                _ => unreachable!("validated: word-profile operators"),
+            }
+        }
+
         /// Emits `ops` at `depth`. Locals in `declared` already exist in an enclosing scope (a branch's joins),
-        /// so they are assigned rather than declared.
+        /// so they are assigned rather than declared. A tuple built here is visible only until the block ends, as
+        /// in the MIR: a tuple one arm builds is not the value of the same local on another path.
         fn block(&mut self, ops: &[Op], declared: &[LocalId], depth: usize) {
+            let scope = self.tuples.len();
             let names = Names(self.f);
             let define = |dst: LocalId| {
                 if declared.contains(&dst) {
@@ -210,43 +247,7 @@ mod words {
                 match op {
                     Op::Copy { dst, src } => put(self.out, depth, format!("{} {}", define(*dst), names.value(src))),
                     Op::Binary { dst, op, ty, lhs, rhs, .. } => {
-                        let (a, b) = (names.value(lhs), names.value(rhs));
-                        let max = || match ty {
-                            Ty::Int(t) => t.max_unsigned(),
-                            _ => unreachable!("validated: arithmetic on u128"),
-                        };
-                        let yul = match op {
-                            BinOp::Add => {
-                                put(self.out, depth, format!("if gt({a}, sub({}, {b})) {REVERT}", max()));
-                                format!("add({a}, {b})")
-                            }
-                            BinOp::Sub => {
-                                put(self.out, depth, format!("if lt({a}, {b}) {REVERT}"));
-                                format!("sub({a}, {b})")
-                            }
-                            BinOp::Mul => {
-                                put(self.out, depth, format!("if gt(mul({a}, {b}), {}) {REVERT}", max()));
-                                format!("mul({a}, {b})")
-                            }
-                            BinOp::Div => {
-                                put(self.out, depth, format!("if iszero({b}) {REVERT}"));
-                                format!("div({a}, {b})")
-                            }
-                            BinOp::Rem => {
-                                put(self.out, depth, format!("if iszero({b}) {REVERT}"));
-                                format!("mod({a}, {b})")
-                            }
-                            BinOp::Lt => format!("lt({a}, {b})"),
-                            BinOp::Gt => format!("gt({a}, {b})"),
-                            BinOp::Eq => format!("eq({a}, {b})"),
-                            BinOp::Le => format!("iszero(gt({a}, {b}))"),
-                            BinOp::Ge => format!("iszero(lt({a}, {b}))"),
-                            BinOp::Ne => format!("iszero(eq({a}, {b}))"),
-                            BinOp::BitAnd => format!("and({a}, {b})"),
-                            BinOp::BitOr => format!("or({a}, {b})"),
-                            BinOp::BitXor => format!("xor({a}, {b})"),
-                            _ => unreachable!("validated: word-profile operators"),
-                        };
+                        let yul = self.binary(depth, *op, ty, &names.value(lhs), &names.value(rhs));
                         put(self.out, depth, format!("{} {yul}", define(*dst)));
                     }
                     Op::Construct { dst, fields, .. } => {
@@ -261,7 +262,7 @@ mod words {
                         }
                     }
                     Op::Call { dst, callee, args } => {
-                        let g = self.functions.iter().find(|g| g.item_id == *callee).expect("validated: exported");
+                        let g = Function::by_id(self.functions, *callee).expect("validated: exported");
                         let args: Vec<String> = args.iter().map(|o| names.value(o)).collect();
                         let call = format!("{}({})", function_name(g), args.join(", "));
                         let (vars, tuple) = match self.tuple_vars(*dst) {
@@ -315,6 +316,7 @@ mod words {
                     Op::Unsupported { .. } => unreachable!("validated: no unsupported operations"),
                 }
             }
+            self.tuples.truncate(scope);
         }
     }
 }

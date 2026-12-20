@@ -288,7 +288,7 @@ fn nested_text(ops: &mut Vec<String>, body: Body<'_>, prefix: &str, exported: &[
                 nested_text(ops, on_true, format!("{prefix}{k}.then.").as_str(), exported);
                 nested_text(ops, on_false, format!("{prefix}{k}.else.").as_str(), exported);
             }
-            other => ops.push(format!("op {prefix}{k} {}", statement_text(other, true, exported))),
+            other => ops.push(format!("op {prefix}{k} {}", statement_text(other, true, true, exported))),
         }
         k += 1;
     }
@@ -396,7 +396,7 @@ fn top_level_text(ops: &mut Vec<String>, body: Body<'_>, schema3: bool, schema4:
                     k += 1;
                 }
             }
-            other => ops.push(format!("op {j} {}", statement_text(other, schema4, &[]))),
+            other => ops.push(format!("op {j} {}", statement_text(other, schema4, false, &[]))),
         }
         j += 1;
     }
@@ -406,7 +406,7 @@ fn top_level_text(ops: &mut Vec<String>, body: Body<'_>, schema3: bool, schema4:
 fn arm_text(body: Body<'_>, schema4: bool) -> Vec<String> {
     let mut ops = Vec::new();
     for statement in body {
-        ops.push(statement_text(statement, schema4, &[]));
+        ops.push(statement_text(statement, schema4, false, &[]));
     }
     ops
 }
@@ -599,10 +599,9 @@ fn rvalue_text(rvalue: Rvalue<'_>, schema4: bool, schema5: bool) -> String {
     }
 }
 
-/// One statement's text. In schema 5, which passes the `exported` item ids, a call of one of them prints as
+/// One statement's text. In `schema5`, a call of one of the `exported` item ids prints as
 /// `call <local> <item id> <k> <operand>...`, and `Extract` prints; any other call stays `unsupported Call`.
-fn statement_text(statement: Statement<'_>, schema4: bool, exported: &[u64]) -> String {
-    let schema5 = exported.len() > 0;
+fn statement_text(statement: Statement<'_>, schema4: bool, schema5: bool, exported: &[u64]) -> String {
     match statement {
         Statement::Assign(local, rvalue) => format!("assign {local} {}", rvalue_text(rvalue, schema4, schema5)),
         Statement::Call(local, FunctionRef::Function(id, generics), operands)

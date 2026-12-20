@@ -75,28 +75,34 @@ pub fn validate_export(export: &Export) -> Result<()> {
             validate(f)?;
         }
     }
+    let mut finished = vec![];
     for f in &export.functions {
-        acyclic(f, &export.functions, &mut vec![f.item_id])?;
+        acyclic(f, &export.functions, &mut vec![f.item_id], &mut finished)?;
     }
     Ok(())
 }
 
-/// Fails if a call chain from `f`, which `stack` ends with, reaches a function already on it.
-fn acyclic(f: &Function, functions: &[Function], stack: &mut Vec<u64>) -> Result<()> {
+/// Fails if a call chain from `f`, which `stack` ends with, reaches a function already on it. A function in
+/// `finished` reaches no cycle, so it is searched once however many callers share it.
+fn acyclic(f: &Function, functions: &[Function], stack: &mut Vec<u64>, finished: &mut Vec<u64>) -> Result<()> {
     for id in f.callees() {
-        let callee = functions.iter().find(|g| g.item_id == id).expect("validated: every callee is exported");
+        if finished.contains(&id) {
+            continue;
+        }
+        let callee = Function::by_id(functions, id).expect("validated: every callee is exported");
         if stack.contains(&id) {
             let chain: Vec<String> = stack
                 .iter()
                 .chain([&id])
-                .map(|i| functions.iter().find(|g| g.item_id == *i).map_or(i.to_string(), Function::qualified_name))
+                .map(|i| Function::by_id(functions, *i).map_or(i.to_string(), Function::qualified_name))
                 .collect();
             bail!("{}: calls itself through {}; recursion is unsupported", callee.qualified_name(), chain.join(" -> "));
         }
         stack.push(id);
-        acyclic(callee, functions, stack)?;
+        acyclic(callee, functions, stack, finished)?;
         stack.pop();
     }
+    finished.push(f.item_id);
     Ok(())
 }
 
@@ -209,8 +215,9 @@ impl Checker<'_> {
             match op {
                 Op::Unsupported { what } => bail!("{who}: {at}: {what} is unsupported"),
                 Op::Construct { ty, .. } => bail!("{who}: {at}: constructing a {ty} is unsupported here"),
-                Op::Call { .. } | Op::Extract { .. } => {
-                    bail!("{who}: {at}: calls are supported only between word-profile functions")
+                Op::Call { .. } => bail!("{who}: {at}: calls are supported only between word-profile functions"),
+                Op::Extract { .. } => {
+                    bail!("{who}: {at}: extracting a tuple field is supported only in word-profile functions")
                 }
                 Op::Return { value } if top && i + 1 == ops.len() => {
                     self.read(at, defined, value)?;
@@ -329,11 +336,9 @@ fn body(f: &Function) -> Result<()> {
 
 /// RFC 0010's word profile, with RFC 0017's multiplication, division, nested branches and calls.
 mod words {
-    use std::cell::RefCell;
-
     use anyhow::{Result, bail};
 
-    use crate::mir::ir::{BinOp, Function, IntTy, Loc, LocalId, Mode, Op, Operand, Ty};
+    use crate::mir::ir::{BinOp, Function, IntTy, Loc, LocalId, Mode, Op, Operand, Ty, Unsupported};
 
     use super::is_word_profile;
 
@@ -359,8 +364,7 @@ mod words {
         if f.generics.1 == 0 && matches!(f.result, Ty::Tuple(_)) {
             bail!("{who}: returns a tuple but declares no terms");
         }
-        let spent = RefCell::new(vec![false; f.locals.len()]);
-        let c = Checker { f, who: who.clone(), functions, spent };
+        let c = Checker { f, who: who.clone(), functions };
         let mut defined: Vec<bool> = f.locals.iter().map(|l| l.param).collect();
         c.block(&f.body, &Loc::top, &mut defined, true)?;
         Ok(())
@@ -370,9 +374,6 @@ mod words {
         f: &'f Function,
         who: String,
         functions: Option<&'f [Function]>,
-        /// Tuple locals a branch assigned on one arm only. The EVM code keeps one value per tuple local, so a later
-        /// assignment would disagree with the MIR on the path through that arm; real exports use fresh locals.
-        spent: RefCell<Vec<bool>>,
     }
 
     impl Checker<'_> {
@@ -422,9 +423,6 @@ mod words {
             if std::mem::replace(&mut defined[dst as usize], true) {
                 bail!("{who}: {at}: local {dst} is assigned twice");
             }
-            if self.spent.borrow()[dst as usize] {
-                bail!("{who}: {at}: assigns tuple local {dst} again after a branch assigned it on one arm only");
-            }
             Ok(())
         }
 
@@ -434,7 +432,7 @@ mod words {
                 let at = &loc(i);
                 let last = i + 1 == ops.len();
                 match op {
-                    Op::Unsupported { what } if what == "statement Call" => bail!(
+                    Op::Unsupported { what: Unsupported::Call } => bail!(
                         "{who}: {at}: statement Call is unsupported unless it calls another function the crate \
                          exports; list the callee in the target's `functions`"
                     ),
@@ -515,11 +513,7 @@ mod words {
                         let mut on_false = defined.to_vec();
                         self.block(then_ops, &|index| at.arm(true, index), &mut on_true, false)?;
                         self.block(else_ops, &|index| at.arm(false, index), &mut on_false, false)?;
-                        let mut spent = self.spent.borrow_mut();
-                        for (id, (d, (t, e))) in defined.iter_mut().zip(on_true.iter().zip(&on_false)).enumerate() {
-                            if t != e && matches!(self.f.locals[id].ty, Ty::Tuple(_)) {
-                                spent[id] = true;
-                            }
+                        for (d, (t, e)) in defined.iter_mut().zip(on_true.iter().zip(&on_false)) {
                             *d = *t && *e;
                         }
                     }
@@ -537,7 +531,7 @@ mod words {
             let Some(functions) = self.functions else {
                 bail!("{who}: {at}: calls item {id}; a call is checked against its callee in the whole export")
             };
-            let Some(g) = functions.iter().find(|g| g.item_id == id) else {
+            let Some(g) = Function::by_id(functions, id) else {
                 bail!("{who}: {at}: a call of item {id}, which the export does not include, is unsupported")
             };
             if !is_word_profile(g) {
