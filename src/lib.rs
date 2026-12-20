@@ -15,6 +15,7 @@ pub mod inputs;
 pub mod layout;
 pub mod mir;
 pub mod oracle;
+pub mod scenarios;
 pub mod tools;
 pub mod vectors;
 pub mod word;

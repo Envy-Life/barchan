@@ -2,6 +2,7 @@
 //! exported function, or a wrapper's matrix (`storage`, RFC 0002; `caller`, RFC 0003).
 
 mod caller;
+mod ledger;
 pub mod plan;
 mod storage;
 
@@ -13,6 +14,7 @@ use crate::codegen::abi::{AbiFunction, AbiType, word};
 use crate::mir::interp::interpret;
 use crate::mir::ir::Function;
 use crate::oracle::Oracle;
+use crate::scenarios::Scenarios;
 use crate::tools::anvil::{Node, Outcome};
 use crate::vectors::Vectors;
 use crate::wrapper::Wrapper;
@@ -68,6 +70,25 @@ pub fn run_contract(
     };
     plan::run(&c, host, &mut report)?;
     unknown_calls(&node, &address, &p, &mut report)?;
+    Ok(report)
+}
+
+/// RFC 0006: runs a stateful contract plan's `SCENARIOS` against the oracle's ledger model on mined
+/// transactions. Each `deploy` line creates a fresh contract from the published creation code.
+pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<Report> {
+    let p = published(dir)?;
+    let Some(Wrapper::Contract(plan)) = &p.wrapper else {
+        bail!("{} has no contract plan; SCENARIOS apply only to an EVM.json version 2 contract", dir.display());
+    };
+    if !plan.is_stateful() {
+        bail!("{} declares no state, events or constructor; test it with VECTORS", dir.display());
+    }
+    let model = oracle
+        .ledger()
+        .ok_or_else(|| anyhow::anyhow!("the oracle does not select a stateful model such as `ledger`"))?;
+    let node = Node::start(anvil)?;
+    let mut report = Report { passed: vec![], failed: vec![] };
+    ledger::run(&node, &p, &model, scenarios, &mut report)?;
     Ok(report)
 }
 

@@ -1,0 +1,142 @@
+//! RFC 0006: an example's `SCENARIOS` file, the transactions on which a stateful contract is tested.
+//!
+//! The file lists inputs only; the `ORACLE` model computes every expected receipt, log, getter and slot. Each
+//! line is blank, a `#` comment or one of:
+//!
+//! ```text
+//! account <name> <address>                          names an address for the lines below
+//! deploy <sender> <holder> <supply> [value <wei>]   a fresh deployment with these constructor arguments
+//! deploy-args <sender> <hex>                         a fresh deployment with these exact argument bytes
+//! move <sender> <to> <amount> [value <wei>]         `move(to, amount)` on the latest deployment
+//! ```
+//!
+//! Senders, holders and destinations are account names. Amounts and supplies are canonical decimals below
+//! 2²⁵⁶. A failed deployment leaves the previous one current.
+
+use anyhow::{Context, Result, anyhow, bail};
+use num_bigint::BigUint;
+
+use crate::address::Address;
+use crate::codegen::abi::AbiType;
+use crate::mir::export::decimal;
+use crate::word::parse_value;
+
+/// One transaction to send.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Creation with constructor arguments `args` appended.
+    Deploy { args: Vec<u8> },
+    /// `move(to, amount)`.
+    Move { to: Address, amount: BigUint },
+}
+
+/// One line that sends a transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// The line number, from 1, and its text, to name the step in a report.
+    pub line: usize,
+    pub text: String,
+    pub sender: Address,
+    pub value: u64,
+    pub action: Action,
+}
+
+/// A parsed `SCENARIOS` file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scenarios {
+    /// The named accounts, in declaration order. Getters and slots are checked for each after every step.
+    pub accounts: Vec<(String, Address)>,
+    pub steps: Vec<Step>,
+}
+
+impl Scenarios {
+    /// Parses the file. Errors name the line.
+    pub fn parse(text: &str) -> Result<Scenarios> {
+        let mut out = Scenarios { accounts: vec![], steps: vec![] };
+        for (i, line) in text.lines().enumerate() {
+            let at = || format!("SCENARIOS line {}", i + 1);
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let words: Vec<&str> = line.split(' ').collect();
+            if let ["account", name, address] = words.as_slice() {
+                if out.accounts.iter().any(|(n, _)| n == name) {
+                    bail!("{}: account `{name}` is declared twice", at());
+                }
+                let address = Address::parse(address).with_context(at)?;
+                out.accounts.push(((*name).to_owned(), address));
+                continue;
+            }
+            let step = out.step(i + 1, line, &words).with_context(at)?;
+            out.steps.push(step);
+        }
+        if out.steps.is_empty() {
+            bail!("SCENARIOS lists no transactions");
+        }
+        Ok(out)
+    }
+
+    fn account(&self, name: &str) -> Result<Address> {
+        self.accounts
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, a)| *a)
+            .ok_or_else(|| anyhow!("unknown account `{name}`"))
+    }
+
+    fn step(&self, line: usize, text: &str, words: &[&str]) -> Result<Step> {
+        let word = |s: &str| parse_value(s, AbiType::Uint256);
+        let (head, value) = match words {
+            [head @ .., "value", wei] => (head, decimal::<u64>(wei)?),
+            _ => (words, 0),
+        };
+        let (sender, action) = match head {
+            ["deploy", sender, holder, supply] => {
+                let args = [self.account(holder)?.word(), crate::word::to_word(&word(supply)?)].concat();
+                (sender, Action::Deploy { args })
+            }
+            ["deploy-args", sender, bytes] => {
+                let bytes = hex::decode(bytes.strip_prefix("0x").unwrap_or(bytes)).context("argument bytes")?;
+                (sender, Action::Deploy { args: bytes })
+            }
+            ["move", sender, to, amount] => (sender, Action::Move { to: self.account(to)?, amount: word(amount)? }),
+            _ => bail!("expected `account`, `deploy`, `deploy-args` or `move`, found `{text}`"),
+        };
+        Ok(Step { line, text: text.to_owned(), sender: self.account(sender)?, value, action })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scenario_parses() {
+        let text = "# shared case\naccount a 0x00000000000000000000000000000000000000a1\n\
+                    account b 0x2222222211111111111111111111111111111111\n\
+                    deploy a a 10\nmove a b 4\nmove b b 4 value 1\ndeploy-args a 0x01\n";
+        let s = Scenarios::parse(text).unwrap();
+        assert_eq!(s.accounts.len(), 2);
+        assert_eq!(s.steps.len(), 4);
+        let Action::Deploy { args } = &s.steps[0].action else { panic!() };
+        assert_eq!((args.len(), args[63], args[31]), (64, 10, 0xa1));
+        assert_eq!(s.steps[2].value, 1);
+        assert_eq!(s.steps[3].action, Action::Deploy { args: vec![1] });
+    }
+
+    #[test]
+    fn malformed_lines_name_the_line() {
+        let base = "account a 0x00000000000000000000000000000000000000a1\n";
+        for (text, needle) in [
+            (format!("{base}move a c 1\n"), "line 2"),
+            (format!("{base}move a a 01\n"), "line 2"),
+            (format!("{base}account a 0x00000000000000000000000000000000000000a2\n"), "twice"),
+            (format!("{base}burn a 1\n"), "line 2"),
+            (format!("{base}deploy a a 1 value x\n"), "line 2"),
+            (base.to_owned(), "no transactions"),
+        ] {
+            let err = format!("{:#}", Scenarios::parse(&text).unwrap_err());
+            assert!(err.contains(needle), "{text}: {err}");
+        }
+    }
+}
