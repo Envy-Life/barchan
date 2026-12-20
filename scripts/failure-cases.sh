@@ -199,9 +199,9 @@ words words_narrow '/requires/s/ah ≤ sl/ah < sl/'
 expect_failure "word precondition stricter than the guard" 'theorem of //gen/words_narrow_evm_guard' "$bin" build rattle/scratch/words_narrow --out "$out"
 # RFC 0006: two fields at one root would alias; the plan is rejected before any proof.
 words words_state 's/x/x/' 's/"kind": "contract",/"kind": "contract", "state": [{"name": "a", "root": 0, "keys": [], "type": "uint256"}, {"name": "b", "root": 0, "keys": [], "type": "uint256"}],/'
-expect_failure "state fields share a root" '`b` repeats the name or root 0 of `a`' "$bin" build rattle/scratch/words_state --out "$out"
+expect_failure "state fields share a root" '.b. repeats the name or root 0 of .a.' "$bin" build rattle/scratch/words_state --out "$out"
 words words_item 's/x/x/' 's/"item": "covers"/"item": "uncovered"/'
-expect_failure "plan item not exported" 'item `uncovered` is not exported' "$bin" build rattle/scratch/words_item --out "$out"
+expect_failure "plan item not exported" 'item .uncovered. is not exported' "$bin" build rattle/scratch/words_item --out "$out"
 
 # RFC 0017: declarations, from rattle/examples/ledger. A broken CONTRACT fails before any proof, names the
 # conflict, and leaves the last good build in place.
