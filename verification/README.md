@@ -6,6 +6,8 @@ This is a standalone Lean 4 project. It proves that the two RFC 0001 addition ru
 
 Lean is pinned in [`lean-toolchain`](lean-toolchain) to `leanprover/lean4:v4.33.1`. The project uses core Lean only and has no Lake dependencies. The scripts use `.toolchain/elan` in the checkout when it exists, and otherwise `lake` from `PATH`.
 
+`scripts/setup-toolchain.sh --lean` installs that release into `.toolchain/lean` without elan, checking the archive against the digest Lean publishes, and `--env` then puts it on `PATH`. Add `--solc-only` to skip Bazel and Anvil, as [CI](../.github/workflows/ci.yml) does. Alternatively, install elan:
+
 ```sh
 export ELAN_HOME=$PWD/.toolchain/elan
 curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
