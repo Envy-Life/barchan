@@ -44,6 +44,14 @@ theorem W_sub {a b : Nat} (hba : b ≤ a) (ha : a < 2 ^ 256) :
   rw [BitVec.toNat_sub, toNat_W ha, toNat_W (by omega), toNat_W (by omega)]
   omega
 
+/-- `iszero(sub(a, b))`, solc's equality test against a constant. -/
+theorem W_sub_eq_zero {a b : Nat} (ha : a < 2 ^ 256) (hb : b < 2 ^ 256) :
+    (BitVec.ofNat 256 a - BitVec.ofNat 256 b = 0#256) = (a = b) := by
+  apply propext
+  rw [← BitVec.toNat_inj, BitVec.toNat_sub, toNat_W ha, toNat_W hb]
+  simp only [BitVec.toNat_ofNat, Nat.zero_mod]
+  omega
+
 theorem W_add {a b : Nat} (h : a + b < 2 ^ 256) :
     BitVec.ofNat 256 a + BitVec.ofNat 256 b = BitVec.ofNat 256 (a + b) := by
   apply BitVec.eq_of_toNat_eq
@@ -79,11 +87,18 @@ theorem W_shl {a : Nat} (k : Nat) (h : a * 2 ^ k < 2 ^ 256) :
   have ha : a < 2 ^ 256 := Nat.lt_of_le_of_lt (Nat.le_mul_of_pos_right _ (Nat.two_pow_pos k)) h
   rw [BitVec.toNat_shiftLeft, toNat_W ha, Nat.shiftLeft_eq, Nat.mod_eq_of_lt h, toNat_W h]
 
-/-- Packing two 128-bit limbs: `or(lo, shl(128, hi))`. -/
+/-- Packing two 128-bit limbs, `or(lo, shl(128, hi))`. The constant is `2^128` as `simp` leaves
+it after evaluating the shift. -/
 theorem W_or_limbs {lo hi : Nat} (hlo : lo < 2 ^ 128) (h : hi * 2 ^ 128 < 2 ^ 256) :
-    BitVec.ofNat 256 lo ||| BitVec.ofNat 256 (hi * 2 ^ 128) = BitVec.ofNat 256 (lo + hi * 2 ^ 128) := by
+    BitVec.ofNat 256 lo ||| BitVec.ofNat 256 (hi * 340282366920938463463374607431768211456) =
+      BitVec.ofNat 256 (lo + hi * 2 ^ 128) := by
   apply BitVec.eq_of_toNat_eq
   rw [BitVec.toNat_or, toNat_W (by omega), toNat_W h, toNat_W (by omega), Nat.or_comm, Nat.mul_comm,
     ← Nat.two_pow_add_eq_or_of_lt hlo, Nat.add_comm]
+
+theorem W_or_limbs' {lo hi : Nat} (hlo : lo < 2 ^ 128) (h : hi * 2 ^ 128 < 2 ^ 256) :
+    BitVec.ofNat 256 (hi * 340282366920938463463374607431768211456) ||| BitVec.ofNat 256 lo =
+      BitVec.ofNat 256 (lo + hi * 2 ^ 128) := by
+  rw [BitVec.or_comm]; exact W_or_limbs hlo h
 
 end RattleVerify.Proof.Word

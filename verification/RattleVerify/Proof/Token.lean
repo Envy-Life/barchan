@@ -1,6 +1,7 @@
 import RattleVerify.Proof.Exec
 import RattleVerify.Proof.TokenDecode
 import RattleVerify.Proof.Word
+import RattleVerify.Proof.TokenAbi
 
 /-!
 # The token runtime, block by block
@@ -26,39 +27,71 @@ numbers inside words. -/
 macro "hdisch" : tactic =>
   `(tactic| first | assumption | ((try simp only [List.length_cons, List.length_nil]); omega))
 
-/-- Execute one instruction. -/
-macro "hstep" : tactic =>
-  `(tactic| (apply Halts.cons; · (simp (disch := hdisch) [if_pos, if_neg, step, token_decode, exec,
+/-- Execute one instruction. Extra facts in brackets join the rewrite set: what the caller knows
+about calldata, storage or the call. -/
+syntax "hstep" (" [" term,* "]")? : tactic
+
+macro_rules
+  | `(tactic| hstep $[[$ts,*]]?) => do
+    let extra ← ((ts.map (·.getElems)).getD #[]).mapM fun t => `(Lean.Parser.Tactic.simpLemma| $t:term)
+    `(tactic| (apply Halts.cons; · (simp (disch := hdisch) [if_pos, if_neg, step, token_decode, exec,
       exec.pushed, exec.binary, exec.jumpTo, exec.underflow, ite_inl, List.getElem?_cons_zero,
-      List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, Nat.mod_eq_of_lt, W_lt, W_eq, W_eq_zero, W_sub,
-      W_add, W_lo, W_lo', W_shr, W_shl, W_or_limbs]; try rfl); done))
+      List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, Nat.mod_eq_of_lt, W_lt, W_eq,
+      W_eq_zero, W_sub_eq_zero, W_sub, W_add, W_lo, W_lo', W_shr, W_shl, W_or_limbs, W_or_limbs', TokenAbi.calldataload_W,
+      TokenAbi.setWidth_W, TokenAbi.read_pair, TokenAbi.read_word, -BitVec.ofNat_toNat, $extra,*]; try rfl); done))
+
+/-- Entries of the internal functions with their own lemmas; `hrun` stops when it reaches one. -/
+def stops : List Nat := [0x540, 0x3e1]
+
+open Lean Meta in
+/-- The program counter of a `Halts` goal whose state is a literal. -/
+def goalPc? (g : MVarId) : MetaM (Option Nat) := do
+  let t ← instantiateMVars (← g.getType)
+  unless t.isAppOfArity ``Halts 6 do return none
+  let s := t.getAppArgs[4]!
+  unless s.isAppOfArity ``Evm.State.mk 5 do return none
+  return (s.getAppArgs[0]!).nat?
 
 open Lean Elab Tactic in
-/-- Execute until every path halts or leaves the code this tactic can step: `hstep` where it can,
-otherwise `split` on the branch condition. Goals it cannot advance are returned. A loop rather than
-`repeat`, whose nesting grows with the path length and stops silently at the recursion limit. -/
-elab "hrun" : tactic => do
-  let mut work := (← getGoals)
-  let mut stuck : List MVarId := []
-  while true do
-    match work with
-    | [] => break
-    | g :: rest =>
-      work := rest
-      setGoals [g]
-      let saved ← saveState
-      try
-        withoutRecover <| evalTactic (← `(tactic| hstep))
-        work := (← getGoals) ++ work
-      catch _ =>
-        saved.restore
+/-- Execute until every path halts, reaches an entry in `stops`, or leaves the code this tactic can
+step: `hstep` where it can, otherwise `split` on the branch condition. Goals it cannot advance are
+returned. A loop rather than `repeat`, whose nesting grows with the path length and stops silently
+at the recursion limit. -/
+syntax "hrun" (" [" term,* "]")? : tactic
+
+open Lean Elab Tactic in
+elab_rules : tactic
+  | `(tactic| hrun $[[$ts,*]]?) => do
+    let tac ← match ts with
+      | some ts => `(tactic| hstep [$ts,*])
+      | none => `(tactic| hstep)
+    let start := (← getGoals)
+    let mut work := start
+    let mut stuck : List MVarId := []
+    while true do
+      match work with
+      | [] => break
+      | g :: rest =>
+        work := rest
+        if !start.contains g then
+          if let some pc ← g.withContext (goalPc? g) then
+            if stops.contains pc then
+              stuck := stuck ++ [g]
+              continue
+        setGoals [g]
+        let saved ← saveState
         try
-          withoutRecover <| evalTactic (← `(tactic| split))
+          withoutRecover <| evalTactic tac
           work := (← getGoals) ++ work
         catch _ =>
           saved.restore
-          stuck := stuck ++ [g]
-  setGoals stuck
+          try
+            withoutRecover <| evalTactic (← `(tactic| split))
+            work := (← getGoals) ++ work
+          catch _ =>
+            saved.restore
+            stuck := stuck ++ [g]
+    setGoals stuck
 
 macro "hfin_core" : tactic =>
   `(tactic| first
