@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -310,11 +310,8 @@ fn evm_tests(dir: &Path, oracle: &Oracle, anvil: &Path, host: Option<&[Vec<u128>
 /// Prints one line per check and fails if any failed.
 fn doctor(module: &Path, tools: &Tools) -> Result<()> {
     let bazel = Bazel { module: module.to_path_buf(), program: tools.bazel.clone() };
-    let rattle = bazel.rattle_module();
-    let revision = Command::new("git").arg("-C").arg(&rattle).args(["rev-parse", "HEAD"]).output();
-    let revision =
-        revision.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
-    let bazel_version = fs::read_to_string(module.join(".bazelversion")).unwrap_or_default().trim().to_owned();
+    let revision = bazel.rattle_revision();
+    let bazel_version = bazel.pinned_version();
     let checks: Vec<(String, Result<()>)> = vec![
         (
             format!("vendor/rattle is at {RATTLE_REVISION}"),
@@ -328,7 +325,7 @@ fn doctor(module: &Path, tools: &Tools) -> Result<()> {
         ("rattle/COMPILER_HASH is a pin".to_owned(), compiler_pin(module).map(|_| ())),
         (format!("solc is {}", solc::VERSION), solc::check_version(&tools.solc)),
         (format!("anvil is {}", anvil::VERSION), anvil::check_version(&tools.anvil)),
-        (format!("bazel is {bazel_version}"), check_bazel(&tools.bazel, &bazel_version)),
+        (format!("bazel is {bazel_version}"), bazel::check_version(&tools.bazel, &bazel_version)),
     ];
     let mut failed = 0;
     for (what, result) in checks {
@@ -342,18 +339,6 @@ fn doctor(module: &Path, tools: &Tools) -> Result<()> {
     }
     if failed > 0 {
         bail!("{failed} toolchain checks failed");
-    }
-    Ok(())
-}
-
-fn check_bazel(program: &Path, version: &str) -> Result<()> {
-    let out = Command::new(program)
-        .arg("--version")
-        .output()
-        .with_context(|| format!("could not run {}", program.display()))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() || version.is_empty() || text.trim() != format!("bazel {version}") {
-        bail!("{} reports `{}`", program.display(), text.trim());
     }
     Ok(())
 }
