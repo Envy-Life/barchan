@@ -34,6 +34,7 @@ pub fn entries(config: &Caller, export: &Export) -> Result<Vec<Entry>> {
             source: None,
         },
         body: vec!["mstore(0, caller())".to_owned(), "return(0, 32)".to_owned()],
+        calls: vec![],
     };
     let restricted = Entry {
         abi: AbiFunction {
@@ -48,6 +49,7 @@ pub fn entries(config: &Caller, export: &Export) -> Result<Vec<Entry>> {
             format!("mstore(0, {}(a_0))", function_name(f)),
             "return(0, 32)".to_owned(),
         ],
+        calls: vec![],
     };
     Ok(vec![getter, restricted])
 }

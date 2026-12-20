@@ -15,11 +15,28 @@
 //!                    "returns": ["step.0.0", "step.0.1"] } ] }
 //! ```
 //!
-//! A value is `arg.<i>` (the endpoint's `i`th input), `step.<s>.<k>` (the `k`th result value of call step
-//! `s`), `caller`, or `const.<type>.<decimal>`. A step is a `call`, a `require` of a condition, or a `branch`
-//! on one. A condition is `{"eq": [a, b]}`, `{"ne": [a, b]}` or `{"iszero": a}`. The parser accepts the whole
-//! format; `codegen::plan` lowers calls, arguments, results and constants, and rejects the rest, along with
-//! the `state`, `events` and `constructor` sections, until RFC 0006 implements them.
+//! A value is `arg.<i>` (the endpoint's `i`th input), `step.<s>.<k>` (the `k`th result value of step `s`),
+//! `caller`, or `const.<type>.<decimal>`. A step is a `call`, a `require` of a condition, a `branch` on one,
+//! or (RFC 0006) a `read` of declared state, a `write` to it or an `emit` of a declared event. A condition is
+//! `{"eq": [a, b]}`, `{"ne": [a, b]}` or `{"iszero": a}`.
+//!
+//! Steps are numbered in document order across branch arms: a branch takes the next number, then its `then`
+//! steps, then its `else` steps. A `read` has one result value. A value from step `s` is visible to the later
+//! steps of the same arm and of the arms inside it, never after its arm ends.
+//!
+//! RFC 0006 adds three optional sections:
+//!
+//! ```json
+//! "state": [ { "name": "supply", "root": 0, "keys": [], "type": "uint256" },
+//!            { "name": "balances", "root": 1, "keys": ["address"], "type": "uint256" } ],
+//! "events": [ { "name": "Moved", "fields": [ { "type": "address", "indexed": true },
+//!                                             { "type": "address", "indexed": true },
+//!                                             { "type": "uint256", "indexed": false } ] } ],
+//! "constructor": { "inputs": ["address", "uint256"], "steps": [ … ] }
+//! ```
+//!
+//! A field with keys is a Solidity mapping from addresses, nested outermost first (`layout`). Roots are
+//! distinct. The constructor's steps see its inputs as `arg.<i>` and return nothing.
 
 use std::collections::BTreeMap;
 
@@ -35,8 +52,8 @@ use crate::wrapper::take;
 pub const VERSION: u64 = 2;
 /// The only `kind` of a version 2 file.
 pub const KIND: &str = "contract";
-/// The optional sections that RFC 0006 fills in. A plan that has any of them is rejected until then.
-pub const STATEFUL_SECTIONS: [&str; 3] = ["state", "events", "constructor"];
+/// An event has at most three indexed fields, which become topics 1 to 3.
+pub const MAX_INDEXED: usize = 3;
 
 /// A parsed version 2 configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,8 +62,55 @@ pub struct Plan {
     pub items: Vec<ItemLayout>,
     /// The public endpoints, in order.
     pub endpoints: Vec<Endpoint>,
-    /// RFC 0006's sections, kept verbatim: present only to be rejected with their name.
-    pub stateful: BTreeMap<String, Value>,
+    /// RFC 0006: the declared storage fields, in declaration order.
+    pub state: Vec<Field>,
+    /// RFC 0006: the declared events.
+    pub events: Vec<Event>,
+    /// RFC 0006: what creation runs before it installs the runtime, if anything.
+    pub constructor: Option<Constructor>,
+}
+
+/// RFC 0006: one declared storage field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Field {
+    /// An identifier that `read` and `write` steps name.
+    pub name: String,
+    /// The root slot: the field itself, or the mapping's base.
+    pub root: u64,
+    /// The key types, outermost first. Only `address` keys are supported. Empty for a plain field.
+    pub keys: Vec<AbiType>,
+    /// The stored value's type, one word.
+    pub ty: AbiType,
+}
+
+/// RFC 0006: one declared event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Event {
+    /// An identifier; topic 0 is the hash of `name(types)`.
+    pub name: String,
+    pub fields: Vec<EventField>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventField {
+    pub ty: AbiType,
+    /// An indexed field is a topic; the others are the log data, one word each, in order.
+    pub indexed: bool,
+}
+
+impl Event {
+    /// The ABI signature, e.g. `Moved(address,address,uint256)`.
+    pub fn signature(&self) -> String {
+        let types: Vec<String> = self.fields.iter().map(|f| f.ty.abi_name()).collect();
+        format!("{}({})", self.name, types.join(","))
+    }
+}
+
+/// RFC 0006: the creation-time steps and the arguments appended to the creation code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Constructor {
+    pub inputs: Vec<AbiType>,
+    pub steps: Vec<Step>,
 }
 
 /// How one exported item's limbs and result scalars group into ABI values.
@@ -94,6 +158,12 @@ pub enum Step {
     Require(Condition),
     /// Runs one arm. B's aliased self-move (RFC 0006, D4) branches on an address equality.
     Branch { condition: Condition, then_steps: Vec<Step>, else_steps: Vec<Step> },
+    /// RFC 0006: reads the declared field at the keys, one value per key type.
+    Read { field: String, keys: Vec<PlanValue> },
+    /// RFC 0006: writes `value` to the declared field at the keys.
+    Write { field: String, keys: Vec<PlanValue>, value: PlanValue },
+    /// RFC 0006: emits the declared event with one value per field.
+    Emit { event: String, args: Vec<PlanValue> },
 }
 
 /// A plan condition. Arithmetic comparisons belong in proved MIR; a plan compares words only.
@@ -164,16 +234,34 @@ impl Plan {
             .enumerate()
             .map(|(i, v)| endpoint(v).with_context(|| format!("field `endpoints[{i}]`")))
             .collect::<Result<_>>()?;
-        let mut stateful = BTreeMap::new();
-        for name in STATEFUL_SECTIONS {
-            if let Some(v) = fields.remove(name) {
-                stateful.insert(name.to_owned(), v);
-            }
-        }
+        let state = match fields.remove("state") {
+            Some(v) => state(v)?,
+            None => vec![],
+        };
+        let events = match fields.remove("events") {
+            Some(v) => events(v)?,
+            None => vec![],
+        };
+        let constructor = fields.remove("constructor").map(constructor).transpose().context("field `constructor`")?;
         if let Some(extra) = fields.keys().next() {
             bail!("field `{extra}`: not a field of a {KIND} plan");
         }
-        Ok(Plan { items: layouts, endpoints, stateful })
+        Ok(Plan { items: layouts, endpoints, state, events, constructor })
+    }
+
+    /// The declared field named `name`.
+    pub fn field(&self, name: &str) -> Option<&Field> {
+        self.state.iter().find(|f| f.name == name)
+    }
+
+    /// The declared event named `name`.
+    pub fn event(&self, name: &str) -> Option<&Event> {
+        self.events.iter().find(|e| e.name == name)
+    }
+
+    /// Whether the plan declares state, events or a constructor.
+    pub fn is_stateful(&self) -> bool {
+        !self.state.is_empty() || !self.events.is_empty() || self.constructor.is_some()
     }
 
     /// The layout of the item named `name`.
@@ -204,8 +292,29 @@ impl Plan {
             })
             .collect();
         let mut out = json!({ "version": VERSION, "kind": KIND, "items": items, "endpoints": endpoints });
-        for (name, v) in &self.stateful {
-            out[name] = v.clone();
+        if !self.state.is_empty() {
+            let state: Vec<Value> = self
+                .state
+                .iter()
+                .map(|f| json!({ "name": f.name, "root": f.root, "keys": types(&f.keys), "type": f.ty.abi_name() }))
+                .collect();
+            out["state"] = state.into();
+        }
+        if !self.events.is_empty() {
+            let events: Vec<Value> = self
+                .events
+                .iter()
+                .map(|e| {
+                    let fields: Vec<Value> =
+                        e.fields.iter().map(|f| json!({ "type": f.ty.abi_name(), "indexed": f.indexed })).collect();
+                    json!({ "name": e.name, "fields": fields })
+                })
+                .collect();
+            out["events"] = events.into();
+        }
+        if let Some(c) = &self.constructor {
+            out["constructor"] =
+                json!({ "inputs": types(&c.inputs), "steps": c.steps.iter().map(step_json).collect::<Vec<_>>() });
         }
         out
     }
@@ -222,7 +331,16 @@ fn step_json(s: &Step) -> Value {
             "then": then_steps.iter().map(step_json).collect::<Vec<_>>(),
             "else": else_steps.iter().map(step_json).collect::<Vec<_>>(),
         }),
+        Step::Read { field, keys } => json!({ "read": field, "keys": spellings(keys) }),
+        Step::Write { field, keys, value } => {
+            json!({ "write": field, "keys": spellings(keys), "value": value.spelling() })
+        }
+        Step::Emit { event, args } => json!({ "emit": event, "args": spellings(args) }),
     }
+}
+
+fn spellings(vs: &[PlanValue]) -> Vec<String> {
+    vs.iter().map(PlanValue::spelling).collect()
 }
 
 fn condition_json(c: &Condition) -> Value {
@@ -301,6 +419,91 @@ fn endpoint(v: Value) -> Result<Endpoint> {
     Ok(Endpoint { name, mutability, inputs, steps, returns })
 }
 
+fn identifier(v: &Value, what: &str) -> Result<String> {
+    let name = string(v, what)?;
+    if !is_identifier(&name) {
+        bail!("field `{what}`: `{name}` is not an identifier");
+    }
+    Ok(name)
+}
+
+fn state(v: Value) -> Result<Vec<Field>> {
+    let mut out: Vec<Field> = vec![];
+    for (i, v) in array(v, "state")?.into_iter().enumerate() {
+        let field = field(v).with_context(|| format!("field `state[{i}]`"))?;
+        if let Some(other) = out.iter().find(|f| f.name == field.name || f.root == field.root) {
+            bail!("field `state[{i}]`: `{}` repeats the name or root {} of `{}`", field.name, field.root, other.name);
+        }
+        out.push(field);
+    }
+    Ok(out)
+}
+
+fn field(v: Value) -> Result<Field> {
+    let mut f = object(v, "a state field")?;
+    let name = identifier(&take(&mut f, "name")?, "name")?;
+    let root = take(&mut f, "root")?;
+    let root = root.as_u64().ok_or_else(|| anyhow!("field `root`: expected a nonnegative integer, found {root}"))?;
+    let keys = types(take(&mut f, "keys")?, "keys")?;
+    if let Some(k) = keys.iter().find(|k| **k != AbiType::Address) {
+        bail!("field `keys`: {} keys are unsupported; mapping keys are addresses", k.abi_name());
+    }
+    let ty = string(&take(&mut f, "type")?, "type")?;
+    let ty = AbiType::parse_plan(&ty).ok_or_else(|| anyhow!("field `type`: unknown type `{ty}`"))?;
+    if let Some(extra) = f.keys().next() {
+        bail!("field `{extra}`: not a field of a state field");
+    }
+    Ok(Field { name, root, keys, ty })
+}
+
+fn events(v: Value) -> Result<Vec<Event>> {
+    let mut out: Vec<Event> = vec![];
+    for (i, v) in array(v, "events")?.into_iter().enumerate() {
+        let event = event(v).with_context(|| format!("field `events[{i}]`"))?;
+        if out.iter().any(|e| e.name == event.name) {
+            bail!("field `events[{i}]`: event `{}` is declared twice", event.name);
+        }
+        out.push(event);
+    }
+    Ok(out)
+}
+
+fn event(v: Value) -> Result<Event> {
+    let mut f = object(v, "an event")?;
+    let name = identifier(&take(&mut f, "name")?, "name")?;
+    let mut fields = vec![];
+    for (j, v) in array(take(&mut f, "fields")?, "fields")?.into_iter().enumerate() {
+        let mut g = object(v, "an event field").with_context(|| format!("field `fields[{j}]`"))?;
+        let ty = string(&take(&mut g, "type")?, "type")?;
+        let ty = AbiType::parse_plan(&ty).ok_or_else(|| anyhow!("field `fields[{j}]`: unknown type `{ty}`"))?;
+        let indexed = take(&mut g, "indexed")?;
+        let indexed = indexed
+            .as_bool()
+            .ok_or_else(|| anyhow!("field `fields[{j}].indexed`: expected a boolean, found {indexed}"))?;
+        if let Some(extra) = g.keys().next() {
+            bail!("field `fields[{j}].{extra}`: not a field of an event field");
+        }
+        fields.push(EventField { ty, indexed });
+    }
+    if fields.iter().filter(|f| f.indexed).count() > MAX_INDEXED {
+        bail!("field `fields`: at most {MAX_INDEXED} fields can be indexed");
+    }
+    if let Some(extra) = f.keys().next() {
+        bail!("field `{extra}`: not a field of an event");
+    }
+    Ok(Event { name, fields })
+}
+
+fn constructor(v: Value) -> Result<Constructor> {
+    let mut f = object(v, "the constructor")?;
+    let inputs = types(take(&mut f, "inputs")?, "inputs")?;
+    let steps = steps(take(&mut f, "steps")?)?;
+    if let Some(extra) = f.keys().next() {
+        bail!("field `{extra}`: not a field of the constructor");
+    }
+    Ok(Constructor { inputs, steps })
+}
+
 fn steps(v: Value) -> Result<Vec<Step>> {
     array(v, "steps")?.into_iter().enumerate().map(|(i, s)| step(s).with_context(|| format!("step {i}"))).collect()
 }
@@ -317,8 +520,16 @@ fn step(v: Value) -> Result<Step> {
             then_steps: steps(take(&mut f, "then")?)?,
             else_steps: steps(take(&mut f, "else")?)?,
         }
+    } else if let Some(field) = f.remove("read") {
+        Step::Read { field: string(&field, "read")?, keys: values(take(&mut f, "keys")?, "keys")? }
+    } else if let Some(field) = f.remove("write") {
+        let keys = values(take(&mut f, "keys")?, "keys")?;
+        let value = PlanValue::parse(&string(&take(&mut f, "value")?, "value")?).context("field `value`")?;
+        Step::Write { field: string(&field, "write")?, keys, value }
+    } else if let Some(event) = f.remove("emit") {
+        Step::Emit { event: string(&event, "emit")?, args: values(take(&mut f, "args")?, "args")? }
     } else {
-        bail!("expected a `call`, `require` or `branch` step");
+        bail!("expected a `call`, `require`, `branch`, `read`, `write` or `emit` step");
     };
     if let Some(extra) = f.keys().next() {
         bail!("field `{extra}`: not a field of this step");
