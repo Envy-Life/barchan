@@ -1,6 +1,6 @@
 # RFC 0006 · Mappings, constructors, events and atomic state
 
-**Status** Proposed · **Milestone** Wave 2 B · **Date** 2026-12-20 · **Scoped** against `main` at `5baa917`
+**Status** Proposed · **Milestone** Wave 2 B · **Date** 2026-12-20 · **Scoped** against `main` at `5baa917` · **Built** on `08fe214`
 
 **One PR** for mappings, event emission, deployment and multi-field updates. This absorbs proposed RFCs 0012, 0013 and 0015. See [Wave 2 ownership](wave-2.md). Begin the independent storage and receipt tests now. Integrate against [A's typed plan](0010-contract-core.md) before merge.
 
@@ -122,6 +122,49 @@ Addresses and amounts cannot be enumerated. The scenarios and controls replace t
 
 This samples unrelated keys rather than proving they stay untouched. Only [D](0008-stateful-verification.md) can prove that for exact bytes.
 
+## Implementation
+
+This section records what the B PR built on `main` at `08fe214`, which merged RFC 0010 (#13). It notes where the build departs from the scope above and what still needs a maintainer's confirmation. The scope's text above is unchanged.
+
+### How A's interface was consumed
+
+RFC 0010 merged with `Step::Branch`, `Step::Require`, `PlanValue::Caller` and `PlanValue::Const` already parsed. The lowering rejected each of them, and the `state`, `events` and `constructor` sections, by name as RFC 0006's. B extends those types in [`contract.rs`](../../src/contract.rs) rather than defining parallel ones. It replaces the stubs in [`codegen/plan.rs`](../../src/codegen/plan.rs), and leaves the MIR reader, validator and analysis unchanged. D6 was settled by A, so `EVM.json` version 2 with `"kind": "contract"` is RFC 0010's envelope.
+
+### As built
+
+| Area | Result | Departure from the scope |
+| --- | --- | --- |
+| Plan sections | `state` lists fields with a name, a distinct root, address keys outermost first and a word type. `events` lists fields with `indexed` flags, at most three of them indexed. `constructor` has `inputs` and `steps`. New steps are `read`, `write` and `emit`. | — |
+| Step numbering | Steps are numbered in document order across arms: a branch takes a number, then its `then` steps, then its `else` steps. A value is visible only to later steps of its own arm and of the arms nested inside it. | **New rule.** The scope did not say how `step.s.k` counts inside a branch. **Needs confirmation.** |
+| Lowering | `require` becomes `if iszero(c) { revert(0, 0) }` and `branch` becomes a `switch`, so an arm's bindings end with it. `read` loads a word and rejects a stored `bool` or `address` that is not canonical. `emit` stores data fields from offset 0, then calls `logN` with topic 0 set to the signature hash. An endpoint may call several items. Mappings use `layout::MAP_SLOT_YUL`. | **New check:** a `pure` endpoint may not read state or the caller, and a `view` endpoint may not write or emit. |
+| Creation | With a constructor, creation code rejects value. It then requires `codesize()` to equal the object's size, `dataoffset("Runtime") + datasize("Runtime")`, plus 32 bytes per argument. It decodes each argument as the dispatcher does, runs the steps and returns the runtime. Without a constructor, creation code is unchanged. | The size check assumes the runtime is the object's last part, as solc 0.8.30 lays it out. The deployment tests confirm that, but only for this solc. |
+| ABI and manifest | `abi.json` appends the constructor and events after the functions. An endpoint that calls several distinct items records `source_item: null`, and `Entry::calls` lists those items for code generation. | `build/4` gains no new sections: the saved plan already records state, events and the constructor. |
+| Model and scenarios | Done as D7 decided ([`oracle/ledger.rs`](../../src/oracle/ledger.rs), [`scenarios.rs`](../../src/scenarios.rs), [`evmtest/ledger.rs`](../../src/evmtest/ledger.rs)). The `ORACLE` line is `ledger supply <root> balances <root>`, so the roots come from the oracle, not from the plan. The runner states the ledger's ABI itself. | — |
+| Negative controls | Six mutants of the *generated* Yul, each caught on a named scenario line: another root, a missing credit, a wrong topic, a self-move through the distinct branch, a missing self-move check and a constructor that accepts a zero holder. | **Replaces hand-written Yul ledgers.** Mutating generated code tests the same runner and keeps every mutant one edit away from the real output. |
+| D8 | A test-only plan with an owner-to-spender map and a `poke` that writes, logs and then fails a `require` | The late revert is a failing `require` after a write and a log, not a credit overflow against a seeded balance. Both produce the same observation. |
+| D9 | The `rattle-evm.deployment/1` record from `test --record` and `test-artifacts --scenarios --record` | It records the words at the model's positions after each step, not before-and-after pairs. The previous step's entry holds the earlier words. |
+| D10 | Senders are impersonated, including the zero address | — |
+| Host run | **None for stateful plans.** `test` proves the crate and both guards, then runs the scenarios. | **Gap:** Rattle's interpreter does not run the ledger's items. They are the same source as `balance_math`, whose host run covers them, but they are not the same crate. |
+
+### Evidence
+
+All results are on this branch over `08fe214`, from 2026-12-20, with the pinned toolchain: Rattle `3237c149` (compiler `178810e5606b0129`), solc 0.8.30, Anvil 1.5.1, Bazel 9.3.1 and rustc 1.98.0.
+
+- `rattle-evm test rattle/examples/ledger` and `ledger_alt` prove each crate and both guards (4 and 1 admitted paths). Each then passes 360 EVM checks over 28 scenario transactions, including malformed calls and unknown selectors.
+- `ledger_alt`'s artifacts fail 97 checks under `ledger`'s `ORACLE`. The layout is therefore observed, not assumed.
+- `cargo test --locked` passes 91 tests with 16 ignored. With the pinned solc and Anvil, `-- --include-ignored` passes all 107. They cover the solc layout vectors, the Anvil tools, the ledger scenarios on both layouts, the six mutants, the D8 plans, record determinism, and the earlier storage, caller and contract matrices.
+- `main`'s binary at `08fe214` and this branch build the eleven earlier examples (the nine Wave 1 examples plus `balance_math` and `balance_math_alt`) into 83 byte-identical files.
+- `scripts/failure-cases.sh` passes all 28 cases. The RFC 0010 case that expected "stateful plans are lowered by RFC 0006" now checks that two fields at one root are rejected before any proof. `rattle/COMPILER_HASH` was restored.
+- Two `--record` runs on fresh nodes give byte-identical records. A failing run writes none, and a path inside the artifact directory is refused before any transaction.
+
+### Not covered
+
+- `verification/check.sh` was not run, because Lean is not installed on this machine. The `counter` and `add_two` runtimes are byte-identical to `main`'s, so the RFC 0005 theorems are about unchanged bytes.
+- No Rattle host run for the ledger's items (see above).
+- `translate` still ignores `EVM.json`. A stateful plan without Rattle is published only through the test helpers or `rattle-evm build`.
+- The scenarios sample addresses and amounts. They do not prove that unrelated keys stay untouched; that belongs to [D](0008-stateful-verification.md).
+- D1 to D11 and the three new rules above are still the working decisions, not confirmed ones.
+
 ## Proof boundary
 
 Rattle proves the transition crate under its MIR semantics, and the guard crate proves the admitted inputs meet the precondition. Those proofs say nothing about slot derivation, constructor decoding, write order, rollback, log encoding or the plan itself. The scenario runner compares mined receipts, logs, getters and raw slots on Anvil with an independent model. That comparison is execution evidence, not a proof. The translator, plan lowering, solc and EVM execution remain trusted. Keccak-256 collisions are assumed absent for the keys exercised.
@@ -140,12 +183,12 @@ Rattle proves the transition crate under its MIR semantics, and the guard crate 
 
 ## Acceptance
 
-- [ ] Both deployments pass the sequence and produce the expected schema 4 artifacts. Independent storage probes and receipt decoding agree. Reverted calls leave all touched slots and emitted logs unchanged.
-- [ ] Reject wrong root order, a missing write, wrong topic and retained effects after failure in negative controls. Invalid plans fail before publication with the field and item named.
-- [ ] Deliver a transaction and receipt helper for C and reproducible deployment records for D. Keep the legacy wrappers, replay and proof fixtures working.
-- [ ] Solc-generated layout vectors match the host slot function and the slots the generated runtime writes, including two-key order and addresses that differ above bit 127.
-- [ ] The shared transfer case and the D8 fixtures pass. The self-move leaves the balance unchanged and writes no balance slot.
-- [ ] Creation emits `Moved(0, holder, supply)` and nothing else.
-- [ ] The nine Wave 1 examples produce byte-identical ABI, Yul, creation and runtime bytes and manifests. `verification/check.sh` still passes on `counter` and `add_two`.
-- [ ] `AGENTS.md` and the README list the ledger commands and the stateful matrix.
-- [ ] The PR lists its base and A's parent SHA, owned files, commands, positive and negative results, and the remaining assumptions, including which of D1 to D11 a maintainer confirmed.
+- [x] Both deployments pass the sequence and produce the expected schema 4 artifacts. Independent storage probes and receipt decoding agree. Reverted calls leave all touched slots and emitted logs unchanged. *`rattle-evm test` on `ledger` and `ledger_alt`; `tests/ledger.rs`.*
+- [x] Reject wrong root order, a missing write, wrong topic and retained effects after failure in negative controls. Invalid plans fail before publication with the field and item named. *`the_runner_catches_mutant_runtimes`; the D8 plan; `ledger_plans_that_break_the_declarations_are_rejected`; `scripts/failure-cases.sh`.*
+- [ ] Deliver a transaction and receipt helper for C and reproducible deployment records for D. Keep the legacy wrappers, replay and proof fixtures working. *`Node::transact_from`, `create_from` and `--record` are done, and records repeat byte for byte. Replay and the legacy wrappers pass. Proof fixtures were not rechecked in Lean.*
+- [x] Solc-generated layout vectors match the host slot function and the slots the generated runtime writes, including two-key order and addresses that differ above bit 127. *`tests/stateful.rs`, `tests/fixtures/stateful/layout.txt`, and the D8 test.*
+- [x] The shared transfer case and the D8 fixtures pass. The self-move leaves the balance unchanged and writes no balance slot. *`SCENARIOS` lines 27–32; the runner compares the written positions with the model.*
+- [x] Creation emits `Moved(0, holder, supply)` and nothing else. *The runner checks each deployment's exact logs.*
+- [ ] The nine Wave 1 examples produce byte-identical ABI, Yul, creation and runtime bytes and manifests. `verification/check.sh` still passes on `counter` and `add_two`. *Byte identity holds for all eleven earlier examples. `check.sh` was not run (no Lean).*
+- [x] `AGENTS.md` and the README list the ledger commands and the stateful matrix.
+- [ ] The PR lists its base and A's parent SHA, owned files, commands, positive and negative results, and the remaining assumptions, including which of D1 to D11 a maintainer confirmed. *No PR yet.*
