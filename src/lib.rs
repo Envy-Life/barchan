@@ -12,6 +12,7 @@ pub mod contract;
 pub mod evmtest;
 pub mod guard;
 pub mod inputs;
+pub mod layout;
 pub mod mir;
 pub mod oracle;
 pub mod tools;
