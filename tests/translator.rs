@@ -1,36 +1,19 @@
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 
 use serde_json::json;
 
+use common::{generate, load, text};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
-use rattle_evm::codegen::yul;
 use rattle_evm::guard::{guard_crate, parse_table, table_crate};
-use rattle_evm::mir::analysis::{Domain, domain};
-use rattle_evm::mir::export::{self, Export};
+use rattle_evm::mir::analysis::{Domain, Shape, domain};
+use rattle_evm::mir::export;
 use rattle_evm::mir::interp::interpret;
 use rattle_evm::mir::ir::item_id;
 use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.txt"))
-}
-
-fn text(name: &str) -> String {
-    std::fs::read_to_string(fixture(name)).unwrap()
-}
-
-fn load(name: &str) -> Export {
-    export::parse(&text(name)).unwrap()
-}
-
-fn generate(e: &Export) -> String {
-    for f in &e.functions {
-        validate(f).unwrap();
-    }
-    yul::generate(e, &Abi::of(e).unwrap())
-}
 
 #[test]
 fn selector_matches_the_rfc() {
@@ -222,8 +205,8 @@ fn a_constant_result_is_a_diagnostic() {
 #[test]
 fn generated_crates_follow_the_arithmetic() {
     let e = load("steps");
-    let domains: Vec<Domain> = e.functions.iter().map(|f| domain(f).unwrap()).collect();
-    let g = guard_crate(&e, &domains);
+    let shapes: Vec<Shape> = e.functions.iter().map(|f| Shape::Offset(domain(f).unwrap())).collect();
+    let g = guard_crate(&e, &shapes);
     assert_eq!(g.name, "steps_evm_guard");
     let lib = &g.files.iter().find(|(p, _)| *p == "src/lib.rt").unwrap().1;
     for needle in [
@@ -239,7 +222,7 @@ fn generated_crates_follow_the_arithmetic() {
     }
     let build = &g.files.iter().find(|(p, _)| *p == "BUILD.bazel").unwrap().1;
     assert!(build.contains("deps = [\"//examples/steps:steps\"]"), "{build}");
-    let t = table_crate(&e, &domains);
+    let t = table_crate(&e, &shapes);
     let main = &t.files.iter().find(|(p, _)| *p == "src/main.rt").unwrap().1;
     assert!(
         main.contains("println!(\"step_three {} {}\", x1, steps::step_three(x1));") && main.contains("if x1 == 252")

@@ -1,7 +1,6 @@
-use std::fs::{self, File};
-use std::io::ErrorKind;
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -9,7 +8,8 @@ use serde_json::json;
 
 use rattle_evm::artifacts::{self, Built, sha256_hex};
 use rattle_evm::codegen;
-use rattle_evm::guard::{self, GeneratedCrate};
+use rattle_evm::guard;
+use rattle_evm::inputs::{self, digest};
 use rattle_evm::mir::analysis::{self, Shape};
 use rattle_evm::mir::export::{self, Export};
 use rattle_evm::mir::validate::validate;
@@ -144,10 +144,6 @@ fn parse_export(bytes: &[u8], path: &Path) -> Result<Export> {
     export::parse(text).with_context(|| format!("could not decode {}", path.display()))
 }
 
-fn digest(path: &Path) -> Result<String> {
-    Ok(sha256_hex(&fs::read(path).with_context(|| format!("could not read {}", path.display()))?))
-}
-
 fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
@@ -177,8 +173,8 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let bazel = Bazel { module: krate.module.clone(), program: tools.bazel.clone() };
     bazel.preflight()?;
     let pin = compiler_pin(&krate.module)?;
-    let _lock = lock_generated(&krate.module)?;
-    let snapshot = sources(&krate)?;
+    let _lock = guard::lock_generated(&krate.module)?;
+    let snapshot = inputs::snapshot(&krate)?;
     // An invalid EVM.json fails here, before any proof, and never falls back to the pure ABI.
     let wrapper = Wrapper::load(&krate.dir).with_context(|| format!("in {}", krate.package))?;
     // The bytes used must be the bytes snapshotted, so the final source check covers them too.
@@ -222,13 +218,13 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
 
     // 3. Prove that each EVM guard admits only inputs inside its function's precondition.
     let g = guard::guard_crate(&export, &shapes);
-    write_package(&krate.module, &g)?;
+    g.write(&krate.module)?;
     let guard_target = format!("{}:proved", g.package());
     bazel.build(std::slice::from_ref(&guard_target))?;
     let guard_theorem = bazel.file(&guard_target, "theorem")?;
 
     // 4. The proofs, the export and the fingerprints must all describe one snapshot of the crate.
-    let changed = changed_inputs(&snapshot, &sources(&krate)?);
+    let changed = inputs::changed(&snapshot, &inputs::snapshot(&krate)?);
     if !changed.is_empty() {
         bail!("the sources of {} changed during the build ({}); run it again", krate.package, changed.join(", "));
     }
@@ -273,82 +269,6 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     Ok(Proved { krate, export, shapes, built })
 }
 
-/// Serializes runs that write generated packages under `<module>/gen/`.
-fn lock_generated(module: &Path) -> Result<File> {
-    let dir = module.join("gen");
-    fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
-    let lock = File::create(dir.join(".lock"))?;
-    lock.lock().with_context(|| format!("could not lock {}", dir.display()))?;
-    Ok(lock)
-}
-
-/// Replaces `<module>/gen/<name>/` with the generated package.
-fn write_package(module: &Path, g: &GeneratedCrate) -> Result<()> {
-    let dir = module.join("gen").join(&g.name);
-    match fs::remove_dir_all(&dir) {
-        Err(e) if e.kind() != ErrorKind::NotFound => {
-            return Err(e).with_context(|| format!("could not remove {}", dir.display()));
-        }
-        _ => {}
-    }
-    for (path, text) in &g.files {
-        let p = dir.join(path);
-        fs::create_dir_all(p.parent().expect("a file under the package"))?;
-        fs::write(&p, text).with_context(|| format!("could not write {}", p.display()))?;
-    }
-    Ok(())
-}
-
-/// The crate's own inputs and their SHA-256 digests, sorted by name: BUILD.bazel, EVM.json if present, and the
-/// files under src/, specs/, lemmas/ and proofs/. Hidden and editor backup files are skipped, and symlinked directories are not
-/// followed.
-fn sources(krate: &CrateDir) -> Result<Vec<(String, String)>> {
-    fn walk(d: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-        for e in fs::read_dir(d).with_context(|| format!("could not read {}", d.display()))? {
-            let e = e?;
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with('.') || name.ends_with('~') {
-                continue;
-            }
-            if e.file_type()?.is_dir() { walk(&e.path(), out)? } else { out.push(e.path()) }
-        }
-        Ok(())
-    }
-    let mut files = vec![krate.dir.join("BUILD.bazel")];
-    let config = krate.dir.join(wrapper::FILE);
-    // A dangling symlink still counts as present, so reading it fails instead of selecting the pure ABI.
-    if config.symlink_metadata().is_ok() {
-        files.push(config);
-    }
-    for sub in ["src", "specs", "lemmas", "proofs"] {
-        let d = krate.dir.join(sub);
-        if d.is_dir() {
-            walk(&d, &mut files)?;
-        }
-    }
-    let mut out = vec![];
-    for path in files {
-        let rel = path.strip_prefix(&krate.dir)?.to_string_lossy().into_owned();
-        out.push((format!("{}/{rel}", krate.package), digest(&path)?));
-    }
-    out.sort();
-    Ok(out)
-}
-
-/// The names of inputs added, removed or changed between two `sources` snapshots.
-fn changed_inputs(before: &[(String, String)], after: &[(String, String)]) -> Vec<String> {
-    let mut names: Vec<String> = before
-        .iter()
-        .filter(|e| !after.contains(e))
-        .chain(after.iter().filter(|e| !before.contains(e)))
-        .map(|(name, _)| name.clone())
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
 fn read_oracle(path: &Path) -> Result<Oracle> {
     let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
     Oracle::parse(&text).with_context(|| format!("in {}", path.display()))
@@ -357,9 +277,9 @@ fn read_oracle(path: &Path) -> Result<Oracle> {
 /// Runs each exported function in Rattle's interpreter on every input its guard admits.
 fn host_table(proved: &Proved, tools: &Tools) -> Result<Vec<Vec<u128>>> {
     let bazel = Bazel { module: proved.krate.module.clone(), program: tools.bazel.clone() };
-    let _lock = lock_generated(&proved.krate.module)?;
+    let _lock = guard::lock_generated(&proved.krate.module)?;
     let t = guard::table_crate(&proved.export, &proved.shapes);
-    write_package(&proved.krate.module, &t)?;
+    t.write(&proved.krate.module)?;
     let table_target = format!("{}:table", t.package());
     bazel.build(std::slice::from_ref(&table_target))?;
     let table = bazel.file(&table_target, "table")?;
@@ -390,11 +310,8 @@ fn evm_tests(dir: &Path, oracle: &Oracle, anvil: &Path, host: Option<&[Vec<u128>
 /// Prints one line per check and fails if any failed.
 fn doctor(module: &Path, tools: &Tools) -> Result<()> {
     let bazel = Bazel { module: module.to_path_buf(), program: tools.bazel.clone() };
-    let rattle = bazel.rattle_module();
-    let revision = Command::new("git").arg("-C").arg(&rattle).args(["rev-parse", "HEAD"]).output();
-    let revision =
-        revision.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
-    let bazel_version = fs::read_to_string(module.join(".bazelversion")).unwrap_or_default().trim().to_owned();
+    let revision = bazel.rattle_revision();
+    let bazel_version = bazel.pinned_version();
     let checks: Vec<(String, Result<()>)> = vec![
         (
             format!("vendor/rattle is at {RATTLE_REVISION}"),
@@ -408,7 +325,7 @@ fn doctor(module: &Path, tools: &Tools) -> Result<()> {
         ("rattle/COMPILER_HASH is a pin".to_owned(), compiler_pin(module).map(|_| ())),
         (format!("solc is {}", solc::VERSION), solc::check_version(&tools.solc)),
         (format!("anvil is {}", anvil::VERSION), anvil::check_version(&tools.anvil)),
-        (format!("bazel is {bazel_version}"), check_bazel(&tools.bazel, &bazel_version)),
+        (format!("bazel is {bazel_version}"), bazel::check_version(&tools.bazel, &bazel_version)),
     ];
     let mut failed = 0;
     for (what, result) in checks {
@@ -424,30 +341,4 @@ fn doctor(module: &Path, tools: &Tools) -> Result<()> {
         bail!("{failed} toolchain checks failed");
     }
     Ok(())
-}
-
-fn check_bazel(program: &Path, version: &str) -> Result<()> {
-    let out = Command::new(program)
-        .arg("--version")
-        .output()
-        .with_context(|| format!("could not run {}", program.display()))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() || version.is_empty() || text.trim() != format!("bazel {version}") {
-        bail!("{} reports `{}`", program.display(), text.trim());
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::changed_inputs;
-
-    #[test]
-    fn changed_inputs_name_added_removed_and_edited_files() {
-        let entry = |name: &str, sha: &str| (name.to_owned(), sha.to_owned());
-        let before = [entry("p/BUILD.bazel", "a"), entry("p/EVM.json", "b"), entry("p/src/lib.rt", "c")];
-        let after = [entry("p/BUILD.bazel", "a"), entry("p/src/lib.rt", "d"), entry("p/src/new.rt", "e")];
-        assert_eq!(changed_inputs(&before, &after), ["p/EVM.json", "p/src/lib.rt", "p/src/new.rt"]);
-        assert!(changed_inputs(&before, &before).is_empty());
-    }
 }

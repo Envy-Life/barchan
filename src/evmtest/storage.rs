@@ -3,13 +3,14 @@
 //! An independent integer model, driven by the example's `ORACLE`, predicts every getter result, receipt
 //! status and stored word. Each mined transaction is checked against the model three ways: its receipt, its
 //! opcode trace (which SSTOREs ran, even if reverted) and the raw slot. `eth_call` at the same pre-state
-//! checks return and revert data. Only successful steps are compared with the Rattle host table.
+//! checks return and revert data. Every step from a valid stored value is also compared with the translator's
+//! interpreter and, if given, the Rattle host table (`evmtest::expected`).
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
-use super::{Published, Report, deploy};
+use super::{Malformed, Published, Report, deploy, expected};
 use crate::codegen::abi::{AbiFunction, Mutability, word};
-use crate::mir::ir::IntTy;
+use crate::mir::ir::{Function, IntTy};
 use crate::oracle::Oracle;
 use crate::tools::anvil::{Node, Outcome, Store};
 use crate::wrapper::StoredCounter;
@@ -22,6 +23,8 @@ struct Counter<'a> {
     node: &'a Node,
     address: String,
     config: &'a StoredCounter,
+    /// The function `increment()` runs.
+    step: &'a Function,
     oracle: &'a Oracle,
     host: Option<&'a [u128]>,
     get: Vec<u8>,
@@ -52,9 +55,14 @@ fn show_stores(stores: &[Store]) -> String {
 }
 
 impl Counter<'_> {
-    /// The model's next value from `w`, or `None` where `increment()` must revert.
-    fn next(&self, w: &[u8; 32]) -> Option<u128> {
-        self.oracle.eval(&self.config.step, MAX, value(w)?)
+    /// The model's next value from `w`, or `None` where `increment()` must revert. When the models disagree, the
+    /// failure is recorded and the oracle's value is used.
+    fn next(&self, w: &[u8; 32], report: &mut Report) -> Option<u128> {
+        let x = value(w)?;
+        expected(self.step, self.oracle, MAX, self.host, x).unwrap_or_else(|detail| {
+            self.fail(report, format!("models disagree on {}({x}): {detail}", self.config.step));
+            self.oracle.eval(&self.config.step, MAX, x)
+        })
     }
 
     fn fail(&self, report: &mut Report, what: String) {
@@ -117,7 +125,7 @@ impl Counter<'_> {
 
     /// Simulates, then mines `increment()`. Returns whether it succeeded in the model.
     fn increment(&mut self, report: &mut Report) -> Result<bool> {
-        let next = self.next(&self.model);
+        let next = self.next(&self.model, report);
         let simulated = self.node.call(&self.address, &self.increment, 0)?;
         let want = if next.is_some() { Outcome::Returned(vec![]) } else { Outcome::Reverted(vec![]) };
         if simulated != want {
@@ -128,15 +136,6 @@ impl Counter<'_> {
         let stores =
             next.map(|y| vec![Store { slot: word(self.config.slot.into()), value: word(y) }]).unwrap_or_default();
         self.mine("increment()", &self.increment, 0, next.map(|_| &[][..]), &stores, report)?;
-        if let (Some(y), Some(x), Some(host)) = (next, value(&self.model), self.host) {
-            let rattle = usize::try_from(x).ok().and_then(|i| host.get(i)).copied();
-            if rattle != Some(y) {
-                self.fail(
-                    report,
-                    format!("Rattle's interpreter gives {rattle:?} for {}({x}), the model {y}", self.config.step),
-                );
-            }
-        }
         if let Some(y) = next {
             self.model = word(y);
         }
@@ -145,8 +144,10 @@ impl Counter<'_> {
         Ok(next.is_some())
     }
 
-    /// Calls outside the interface: each reverts with empty data, simulated and mined, and writes nothing.
-    fn malformed(&self, report: &mut Report) -> Result<()> {
+    /// Calls outside the interface: the shared cases (`evmtest::malformed`) for both endpoints, then empty
+    /// calldata, an unknown selector, the legacy `increment(uint8)` and an argument word after `increment()`. Each
+    /// reverts with empty data, simulated and mined, and writes nothing.
+    fn malformed(&self, endpoints: [&AbiFunction; 2], report: &mut Report) -> Result<()> {
         let legacy = AbiFunction {
             name: "increment".into(),
             params: vec![IntTy::U8],
@@ -154,23 +155,20 @@ impl Counter<'_> {
             mutability: Mutability::Nonpayable,
             source: None,
         };
-        let cases: [(&str, Vec<u8>, u64); 9] = [
-            ("empty calldata", vec![], 0),
-            ("a three-byte selector", self.increment[..3].to_vec(), 0),
-            ("an unknown selector", vec![0, 0, 0, 0], 0),
-            ("the legacy increment(uint8)", [&legacy.selector()[..], &word(1)[..]].concat(), 0),
-            ("increment() with a trailing byte", [&self.increment[..], &[0]].concat(), 0),
-            ("get() with a trailing byte", [&self.get[..], &[0]].concat(), 0),
-            ("increment() carrying one wei", self.increment.clone(), 1),
-            ("get() carrying one wei", self.get.clone(), 1),
-            ("increment() with a zero argument word", [&self.increment[..], &[0; 32]].concat(), 0),
-        ];
-        for (what, data, value_wei) in cases {
-            let got = self.node.call(&self.address, &data, value_wei)?;
+        let case = |what: &str, data: Vec<u8>| Malformed { what: what.to_owned(), data, value: 0 };
+        let mut cases: Vec<Malformed> = endpoints.into_iter().flat_map(|e| super::malformed(e, 0)).collect();
+        cases.extend([
+            case("empty calldata", vec![]),
+            case("an unknown selector", vec![0, 0, 0, 0]),
+            case("the legacy increment(uint8)", [&legacy.selector()[..], &word(1)[..]].concat()),
+            case("increment() with a zero argument word", [&self.increment[..], &[0; 32]].concat()),
+        ]);
+        for m in cases {
+            let got = self.node.call(&self.address, &m.data, m.value)?;
             if got != Outcome::Reverted(vec![]) {
-                self.fail(report, format!("{what} gave {got:?}, expected an empty revert"));
+                self.fail(report, format!("{} gave {got:?}, expected an empty revert", m.what));
             }
-            self.mine(what, &data, value_wei, None, &[], report)?;
+            self.mine(&m.what, &m.data, m.value, None, &[], report)?;
             self.observe(report)?;
         }
         Ok(())
@@ -182,21 +180,24 @@ struct Matrix<'a> {
     node: &'a Node,
     published: &'a Published,
     config: &'a StoredCounter,
+    step: &'a Function,
     oracle: &'a Oracle,
     host: Option<&'a [u128]>,
 }
 
 impl<'a> Matrix<'a> {
+    fn endpoint(&self, name: &str) -> &'a AbiFunction {
+        self.published.abi.function(name).expect("a stored counter has get and increment")
+    }
+
     /// A fresh deployment's model: the slot starts at zero.
     fn counter(&self, address: String) -> Counter<'a> {
-        let calldata = |name: &str| {
-            let endpoint = self.published.abi.function(name).expect("a stored counter has get and increment");
-            endpoint.selector().to_vec()
-        };
+        let calldata = |name: &str| self.endpoint(name).selector().to_vec();
         Counter {
             node: self.node,
             address,
             config: self.config,
+            step: self.step,
             oracle: self.oracle,
             host: self.host,
             get: calldata("get"),
@@ -234,7 +235,7 @@ impl<'a> Matrix<'a> {
                 observed_twice = true;
             }
             if !malformed && v >= 41 {
-                c.malformed(report)?;
+                c.malformed([self.endpoint("get"), self.endpoint("increment")], report)?;
                 malformed = true;
             }
         }
@@ -304,7 +305,9 @@ pub(super) fn run(
     host: Option<&[u128]>,
     report: &mut Report,
 ) -> Result<()> {
-    let m = Matrix { node, published, config, oracle, host };
+    let increment = published.abi.function("increment").context("a stored counter has increment()")?;
+    let step = increment.backing(&published.export).context("increment() has no backing function")?;
+    let m = Matrix { node, published, config, step, oracle, host };
     let first = m.persistence(address, report)?;
     m.second_deployment(&first, report)?;
     m.seeded(report)

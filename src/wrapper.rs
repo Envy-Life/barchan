@@ -1,4 +1,5 @@
-//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel` (Wave 1, RFCs 0002 and 0003).
+//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel`: a stored counter (RFC 0002) or
+//! a caller restriction (RFC 0003).
 //!
 //! Absence selects the pure ABI. A present file must parse exactly: one JSON object with no duplicate, extra
 //! or missing fields, a known version and kind, and integer fields where integers are expected. A rejected
@@ -7,12 +8,13 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::{Value, json};
 
-use crate::codegen::caller::Address;
+use crate::address::Address;
 
 /// The configuration's file name, in the crate's directory.
 pub const FILE: &str = "EVM.json";
@@ -99,15 +101,14 @@ impl Wrapper {
         Ok(wrapper)
     }
 
-    /// Reads `<crate_dir>/EVM.json` if it exists. A directory, a dangling symlink or an unreadable file is an
-    /// error, not an absent configuration.
-    pub fn load(crate_dir: &std::path::Path) -> Result<Option<WrapperFile>> {
+    /// Reads `<crate_dir>/EVM.json` if it is `present`. A directory, a dangling symlink or an unreadable file
+    /// is an error, not an absent configuration.
+    pub fn load(crate_dir: &Path) -> Result<Option<WrapperFile>> {
+        if !present(crate_dir)? {
+            return Ok(None);
+        }
         let path = crate_dir.join(FILE);
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => return Ok(None),
-            Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
-        };
+        let bytes = std::fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
         let wrapper = Wrapper::parse(&bytes).with_context(|| format!("invalid wrapper {}", path.display()))?;
         Ok(Some(WrapperFile { wrapper, bytes }))
     }
@@ -122,6 +123,17 @@ impl Wrapper {
                 json!({ "version": VERSION, "kind": CALLER, "step": c.step, "allowed": c.allowed.to_string() })
             }
         }
+    }
+}
+
+/// Whether `dir` holds an `EVM.json` entry of any kind. A dangling symlink or a directory is present, so reading
+/// it fails instead of selecting the pure ABI. An entry that cannot be checked is an error.
+pub fn present(dir: &Path) -> Result<bool> {
+    let path = dir.join(FILE);
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e).with_context(|| format!("could not check {}", path.display())),
     }
 }
 

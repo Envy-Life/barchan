@@ -5,37 +5,26 @@
 //! the pinned solc and Anvil (`RATTLE_EVM_SOLC`, `RATTLE_EVM_ANVIL`) and are ignored by default. They are not
 //! proved runs: use `rattle-evm test rattle/examples/caller_a` for that.
 
-use std::os::unix::fs::PermissionsExt;
+mod common;
+
 use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
+use serde_json::json;
 
-use rattle_evm::artifacts::{self, Options};
+use common::{fake_solc, load, manifest, swap_bytecode, text, tools, wrapper, write_manifest};
+use rattle_evm::address::Address;
+use rattle_evm::artifacts;
 use rattle_evm::codegen;
-use rattle_evm::codegen::caller::Address;
 use rattle_evm::evmtest;
-use rattle_evm::mir::export::{self, Export};
+use rattle_evm::mir::export;
 use rattle_evm::oracle::Oracle;
-use rattle_evm::wrapper::{Caller, Wrapper, WrapperFile};
+use rattle_evm::wrapper::{Caller, Wrapper};
 
 const A: &str = "0x1111111111111111111111111111111111111111";
 const B: &str = "0x2222222211111111111111111111111111111111";
 
 fn config(allowed: &str) -> String {
     format!(r#"{{"version":1,"kind":"caller","step":"increment","allowed":"{allowed}"}}"#)
-}
-
-fn text(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.txt"));
-    std::fs::read_to_string(path).unwrap()
-}
-
-fn load(name: &str) -> Export {
-    export::parse(&text(name)).unwrap()
-}
-
-fn wrapper(config: &str) -> Wrapper {
-    Wrapper::parse(config.as_bytes()).unwrap()
 }
 
 fn yul(allowed: &str) -> String {
@@ -164,36 +153,9 @@ fn policies_that_do_not_fit_the_export_name_the_crate_and_field() {
     }
 }
 
-/// A solc that prints fixed bytecode for the `Counter` object, so publication runs without the toolchain.
-fn fake_solc(dir: &Path) -> PathBuf {
-    let path = dir.join("solc");
-    let evm = r#"{"evm":{"bytecode":{"object":"6000"},"deployedBytecode":{"object":"00"}}}"#;
-    let script = format!(
-        "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo \"Version: 0.8.30+commit.73712a01.Linux.g++\"; exit; }}\ncat >/dev/null\necho '{{\"contracts\":{{\"counter.yul\":{{\"Counter\":{evm}}}}}}}'\n"
-    );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
-}
-
 /// Builds the real counter export into `<out>/counter/`, wrapped by `config`, and returns that directory.
 fn publish(out: &Path, solc: &Path, config: &str) -> PathBuf {
-    let text = text("real-counter");
-    let export = export::parse(&text).unwrap();
-    let opts = Options {
-        export: &export,
-        export_bytes: text.as_bytes(),
-        out_root: out,
-        solc,
-        proof: json!({ "status": "unchecked" }),
-        inputs: vec![],
-    };
-    let file = WrapperFile { wrapper: wrapper(config), bytes: config.as_bytes().to_vec() };
-    artifacts::build_wrapped(&opts, Some(&file)).unwrap().dir
-}
-
-fn manifest(dir: &Path) -> Value {
-    serde_json::from_slice(&std::fs::read(dir.join("build.json")).unwrap()).unwrap()
+    common::publish(out, solc, "real-counter", Some(config))
 }
 
 #[test]
@@ -225,32 +187,13 @@ fn replay_rejects_a_policy_that_does_not_match_the_build() {
     let mut m = manifest(&dir);
     std::fs::write(dir.join("EVM.json"), config(B)).unwrap();
     m["outputs"]["EVM.json"]["sha256"] = json!(artifacts::sha256_hex(config(B).as_bytes()));
-    std::fs::write(dir.join("build.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
+    write_manifest(&dir, &m);
     let oracle = Oracle::parse("increment add 1").unwrap();
     let err = match evmtest::run(&dir, Path::new("/nonexistent/anvil"), &oracle, None) {
         Ok(_) => panic!("replay passed with another policy"),
         Err(e) => format!("{e:#}"),
     };
     assert!(err.contains("`wrapper` does not match the saved EVM.json") && !err.contains("anvil"), "{err}");
-}
-
-fn tools() -> (PathBuf, PathBuf) {
-    let solc = PathBuf::from(std::env::var("RATTLE_EVM_SOLC").expect("RATTLE_EVM_SOLC"));
-    let anvil = PathBuf::from(std::env::var("RATTLE_EVM_ANVIL").expect("RATTLE_EVM_ANVIL"));
-    (solc, anvil)
-}
-
-/// Replaces the published bytecode with that of `yul` and records its digests, which replay accepts
-/// because it does not recompile.
-fn swap_bytecode(dir: &Path, solc: &Path, yul: &str) {
-    let compiled = rattle_evm::tools::solc::compile(solc, "counter.yul", "Counter", yul).unwrap();
-    let mut m = manifest(dir);
-    for (name, code) in [("creation.hex", &compiled.creation), ("runtime.hex", &compiled.runtime)] {
-        let text = format!("0x{}\n", hex::encode(code));
-        std::fs::write(dir.join(name), &text).unwrap();
-        m["outputs"][name] = json!({ "sha256": artifacts::sha256_hex(text.as_bytes()) });
-    }
-    std::fs::write(dir.join("build.json"), serde_json::to_string_pretty(&m).unwrap()).unwrap();
 }
 
 /// Both policies end to end on the pinned solc and Anvil, from the real export. Not a proved run.
