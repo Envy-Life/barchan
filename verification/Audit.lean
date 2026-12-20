@@ -14,7 +14,8 @@ open Lean Elab Command in
             ``RattleVerify.Proof.mir_agrees,
             ``RattleVerify.Proof.storedCounter_correct, ``RattleVerify.Proof.storedAddTwo_correct,
             ``RattleVerify.Proof.callerA_correct, ``RattleVerify.Proof.callerB_correct,
-            ``RattleVerify.Proof.create_installs] do
+            ``RattleVerify.Proof.create_installs,
+            ``RattleVerify.Proof.Ledger.conservation, ``RattleVerify.Proof.Ledger.credit_fits] do
     let axs ← liftCoreM (collectAxioms n)
     IO.println s!"AXIOMS {n} {axs.toList}"
     for a in axs do
