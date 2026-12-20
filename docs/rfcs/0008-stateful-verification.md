@@ -1,6 +1,6 @@
 # RFC 0008 · Prove stateful execution and the token invariants
 
-**Status** Proposed; stages 1–2 implemented; stage 3 specification and trace replay implemented, token theorems in progress; rebased onto `3a8d8e7` · **Milestone** Wave 2 D · **Date** 2026-12-20
+**Status** Proposed; stages 1–2 implemented; stage 3 specification, trace replay and token theorems implemented; rebased onto `3a8d8e7`; in review as draft PR #18 · **Milestone** Wave 2 D · **Date** 2026-12-20
 
 **One PR** that extends [RFC 0005](0005-runtime-proof.md) to storage, caller identity, creation and token behavior. It absorbs proposed RFC 0014 and the final [Wave 2 review](wave-2.md). This row owns `verification/` and the evidence summary. Stages 1 and 2 use Wave 1 artifacts and can begin now. Stage 3 binds only to the frozen artifacts from [C](0007-erc20.md).
 
@@ -233,11 +233,11 @@ Stage 1–2. These results were recorded on 2026-12-20 at `6009cae` with Lean 4.
   - 91 cases per caller runtime, with callers differing only in the top bit, the lowest bit or the four bytes above bit 127, and origins differing from the caller.
   - The RFC 0005 runtimes still agree on 267 cases each.
 - [x] Rebase onto `08fe214`, with RFC 0010 merged. The six RFC 0005 and Wave 1 builds produce the same runtime, creation, ABI and `EVM.json` bytes as the baseline. `check.sh --clean` proves all six, Anvil reproduces every committed result row for row, and all 50 controls behave as expected.
-- [ ] Not yet done: review of these commits in a draft PR.
+- [x] Review these commits in draft [PR #18](https://github.com/Envy-Life/rattle-evm/pull/18). The review found that `check.sh` accepted a token record with no steps and did not compare the token's ABI, endpoints, events or constructor. `replay` now requires a deployment, a call and the storage after each step, and the binder compares the whole interface and plan with the proved token's.
 
 Stage 3–4
 
-- [x] Add a `KECCAK256` parameter, logs, `MLOAD` and the opcodes RFC 0010 plans and RFC 0006 helpers emit, each compared with Anvil (`opcodes.sh`, 116 programs). The six existing theorems still prove with the same axioms.
+- [x] Add a `KECCAK256` parameter, logs, `MLOAD` and the opcodes RFC 0010 plans and RFC 0006 helpers emit, each compared with Anvil (`opcodes.sh`, 118 programs). The six existing theorems still prove with the same axioms.
 - [x] Rebase onto `3a8d8e7`, with RFC 0006 and RFC 0007 merged. The six earlier builds are byte-identical. `token` and `token_alt` rebuild to exactly the build.json, creation, runtime and `EVM.json` digests RFC 0007 handed over.
 - [x] Disassemble C's frozen token bytes and list the reached opcodes. The 1512-byte runtime uses only modeled opcodes. The creation code adds only the `INVALID` separator before the runtime, which is never executed.
 - [x] Replay C's deployment records through the model and `Spec.Token` (`replay.sh`). All 561 steps of each agree with the record on status, output, logs and every recorded storage word. `token_alt` agrees under its own roots and fails 557 steps under `token`'s. A record for other artifacts gives `DEPLOYMENT_MISMATCH`.
@@ -248,7 +248,7 @@ Stage 3–4
   - `token_create` holds for any constructor arguments shorter than 2²⁵⁵ bytes and any storage. `token_lifecycle` joins it to `token_conservation`: after deployment on fresh storage and any admitted calls, the balance slots of `K` sum to the supply.
   - Hypotheses: `R` and `Distinct` over the call's hash, every named account in `K`, calldata shorter than 2²⁵⁶ bytes, and fuel of 2000 per call and 200 for creation. The axioms are `propext`, `Classical.choice` and `Quot.sound`.
   - `check.sh` binds schema 4 token builds with `--deployment`, replays the record, and writes these hypotheses into the report.
-- [x] Run the token negative controls from the fixture table. A wrong deployment record and a `token_alt` substitution are rejected.
+- [x] Run the token negative controls from the fixture table. A wrong deployment record and a `token_alt` substitution are rejected. After review, `token-mutants.sh` runs 20 controls, adding incomplete records and one binding control for each schema 4 code, and all behave as expected.
   - `verification/token-mutants.sh` ran all 9 controls as expected, in 33 minutes.
   - Each of the four runtime mutants (swapped allowance keys, omitted debit, duplicate self-credit, dropped zero-value log) gives `RUNTIME_NOT_PROVED` and disagrees with the token record in the model. With its decode facts regenerated, it fails the kernel in `TokenPaths.lean`: at `approve_ok`, `transfer_move`, `transfer_self` and `transfer_self` respectively. Self-transfers and moves share the log site the zero-log mutant patches, and `transfer_self` is the first lemma in the file to reach it.
   - A changed constructor argument and `token_alt`'s record give `DEPLOYMENT_MISMATCH`, `token_alt` gives `RUNTIME_NOT_PROVED`, a token build without a record is refused, and a reused report directory gives `REPORT_EXISTS`.

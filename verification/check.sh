@@ -10,7 +10,7 @@
 # check stops with DEPLOYMENT_MISMATCH.
 #
 # Exit 0 writes a report. Exit 2 is a named mismatch (`MISMATCH <CODE>: ...` on stderr) and
-# exit 1 an environment error; neither leaves a new report. Never runs Bazel and never writes
+# exit 1 a usage or environment error; neither leaves a new report. Never runs Bazel and never writes
 # inside the artifact directory. `--clean` rebuilds the proof project from scratch.
 set -euo pipefail
 
@@ -44,6 +44,10 @@ fi
 for tool in lake sha256sum jq xxd git realpath; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
+# A token build cannot pass without its record, so refuse it before the proof build.
+if [[ -z $deployment && $(jq -r '.schema? // empty' "$artifacts/build.json" 2>/dev/null) == rattle-evm.build/4 ]]; then
+  die "a token build needs --deployment <record.json>"
+fi
 
 # --- Report location: fresh, and never inside the build. ---------------------------------------
 if [[ -z $out ]]; then

@@ -2,6 +2,7 @@ import Lean.Data.Json
 import RattleVerify.Mir
 import RattleVerify.Runtimes
 import RattleVerify.TokenBytes
+import RattleVerify.TokenManifest
 import RattleVerify.Proof.Create
 
 /-!
@@ -382,9 +383,13 @@ def tokenSelectors : List (String × String) :=
    ("allowance(address,address)", "0xdd62ed3e"), ("transfer(address,uint256)", "0xa9059cbb"),
    ("approve(address,uint256)", "0x095ea7b3"), ("transferFrom(address,address,uint256)", "0x23b872dd")]
 
-/-- Binds a schema 4 set to the token theorems: the configuration names the proved plan, and the
-runtime and creation code equal the proved literals byte for byte. The MIR items are recorded but
-not tied to the runtime; that correspondence is outside RFC 0008. -/
+/-- One of the `TokenManifest` texts, parsed. They are fixed, so a parse error is a bug here. -/
+def manifestJson (text : String) : Json := (Json.parse text).toOption.getD Json.null
+
+/-- Binds a schema 4 set to the token theorems: the interface and the configuration are the proved
+token's, and the runtime and creation code equal the proved literals byte for byte. `mir.txt` and
+`token.yul` are covered only by their digests: the MIR items are not tied to the runtime, which is
+outside RFC 0008. -/
 def bindToken (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
   let some evmText := i.evmJson | fail "DIGEST_MISMATCH" "EVM.json is missing"
   let wrapper ← field build ["wrapper"]
@@ -401,6 +406,11 @@ def bindToken (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
     | .error _ => fail "MANIFEST_FIELD" "endpoints"
   let listed ← eps.mapM fun e => do pure ((← str e ["signature"]), (← str e ["selector"]))
   need (listed == tokenSelectors) "ABI_MISMATCH" "endpoints are not the six proved token methods"
+  need (Json.arr eps.toArray == manifestJson TokenManifest.endpoints) "ABI_MISMATCH"
+    "endpoints differ from the proved token's in inputs, outputs, mutability or source"
+  match Json.parse i.abiJson with
+  | .ok j => need (j == manifestJson TokenManifest.abi) "ABI_MISMATCH" "abi.json is not the proved token ABI"
+  | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
   let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
   need (runtime == Runtimes.token) "RUNTIME_NOT_PROVED"
     s!"runtime.hex ({runtime.length} bytes) is not the proved token runtime"
@@ -410,6 +420,9 @@ def bindToken (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
     "creation.hex is not the proved token creation code"
   need ((← field build ["wrapper", "state"]) == tokenState) "PLAN_MISMATCH"
     "the storage plan is not supply, balances and allowances at roots 0, 1 and 2"
+  need (wrapper == manifestJson TokenManifest.plan) "PLAN_MISMATCH"
+    "the plan's items, endpoints, events or constructor are not the proved token's"
+  need ((← str build ["contract", "crate"]) == "token") "MANIFEST_FIELD" "contract.crate is not token"
   pure { k := 0, kind := "token", theorem_ := "RattleVerify.Proof.TokenStep.token_step",
          creationTheorem := some "RattleVerify.Proof.TokenCreate.token_create",
          crate := ← str build ["contract", "crate"], target := ← str build ["contract", "target"],

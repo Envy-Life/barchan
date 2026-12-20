@@ -9,8 +9,14 @@ import RattleVerify.Spec.Token
 `rattle-verify replay` reads a `rattle-evm.deployment/1` record that `rattle-evm test --record` wrote
 on Anvil and replays every step twice: through the machine model on the artifact's creation code,
 and through the specification `Spec.Token`. For each step it compares the status, the output, the
-ordered logs and every storage word the record lists afterwards. The model runs with
-`Keccak.keccak256`; the specification uses the same hash for slot positions.
+ordered logs, every storage word the record lists afterwards and every slot it says the step
+wrote. The model runs with `Keccak.keccak256`; the specification uses the same hash for slot
+positions.
+
+A record must deploy the token at least once and call it at least once. Every step that deployed
+or called a contract must list its storage afterwards. A call to an address no step deployed is a
+disagreement. The record's transaction hashes, `installed_sha256` and `chain` are Anvil metadata
+and are not compared.
 
 This is executable evidence, not proof. It checks the model's step rules on the token's own paths
 and the specification against the deployed token on the recorded calls.
@@ -69,13 +75,19 @@ def recordedTx (j : Json) : Except String String := do
   let logs ← recordedLogs j
   pure (s!"{status} 0x{hexOf output}" ++ String.join (logs.map showLog))
 
-/-- The storage words the record lists after a step, if any. -/
-def recordedWords (j : Json) : Except String (List (Word × Word)) := do
+/-- The storage words the record lists after a step, or `none` if it lists none. -/
+def recordedWords (j : Json) : Except String (Option (List (Word × Word))) := do
   match j.getObjVal? "storage_after" with
-  | .error _ => pure []
+  | .error _ => pure none
   | .ok sa =>
     let ws ← (← field sa "words").getObj?
-    ws.toList.mapM fun (k, v) => do pure (← wordOf k, ← wordOf (← v.getStr?))
+    some <$> ws.toList.mapM fun (k, v) => do pure (← wordOf k, ← wordOf (← v.getStr?))
+
+/-- The slots the record says a step wrote, each with the last value written to it. -/
+def recordedWrites (j : Json) : Except String (List (Word × Word)) := do
+  let ws ← (← field j "writes").getArr?
+  let all ← ws.toList.mapM fun w => do pure (← wordOf (← str w "slot"), ← wordOf (← str w "value"))
+  pure (all.foldl (fun acc (k, v) => acc.filter (·.1 != k) ++ [(k, v)]) [])
 
 /-- One deployed contract: its storage in the model, its storage and ledger in the specification. -/
 structure Contract where
@@ -97,6 +109,15 @@ def wordErrors (who : String) (σ : Storage) (ws : List (Word × Word)) : List S
   ws.filterMap fun (k, v) =>
     if σ k = v then none else some s!"{who} slot {wordHex k} = {wordHex (σ k)}, recorded {wordHex v}"
 
+/-- The storage disagreements of one step: the listed words and the written slots, in the model
+and in the specification. A step that `listed` storage must have recorded it. -/
+def storageErrors (model spec : Storage) (words : Option (List (Word × Word))) (writes : List (Word × Word))
+    (listed : Bool) : List String :=
+  let missing := if listed && words.isNone then ["the record lists no storage after this step"] else []
+  let ws := words.getD []
+  missing ++ wordErrors "model" model ws ++ wordErrors "spec" spec ws
+    ++ wordErrors "model write" model writes ++ wordErrors "spec write" spec writes
+
 structure Row where
   line : Nat
   text : String
@@ -107,19 +128,24 @@ structure Row where
 
 def Row.ok (r : Row) : Bool := r.model == r.recorded && r.spec == r.recorded && r.storage.isEmpty
 
-/-- Replay every step of `record` from `creation` under layout `r`. -/
-def replay (creation : List UInt8) (r : Roots) (record : Json) : Except String (List Row) := do
+/-- Replay every step of `record` from `creation` under layout `r`. Returns the rows and the
+record-level disagreements: no successful deployment, or no call. -/
+def replay (creation : List UInt8) (r : Roots) (record : Json) : Except String (List Row × List String) := do
   unless (← str record "schema") == "rattle-evm.deployment/1" do throw "not a rattle-evm.deployment/1 record"
   let steps ← (← field record "steps").getArr?
   let mut contracts : List Contract := []
   let mut rows : List Row := []
+  let mut deployed := 0
+  let mut calls := 0
   for st in steps.toList do
     let line ← (← field st "line").getNat?
     let text ← str st "text"
     let caller ← addrOf (← str st "from")
     let value := (← (← field st "value").getNat?)
     let words ← recordedWords st
+    let writes ← recordedWrites st
     let recorded ← recordedTx st
+    let recordedOk := (← (← field st "status").getNat?) == 1
     match ← str st "kind" with
     | "deploy" =>
       let args ← bytesOf (← str st "args")
@@ -138,12 +164,17 @@ def replay (creation : List UInt8) (r : Roots) (record : Json) : Except String (
       let spec := postStorage (fun _ => 0) specTx
       if let .ok .. := modelTx then
         contracts := { address, code := runtime, model, spec, ledger } :: contracts
+      if recordedOk then deployed := deployed + 1
       rows := rows ++ [{ line, text, model := showTx modelTx, recorded, spec := showTx specTx,
-                         storage := wordErrors "model" model words ++ wordErrors "spec" spec words }]
+                         storage := storageErrors model spec words writes recordedOk }]
     | "call" =>
       let to ← addrOf (← str st "to")
       let data ← bytesOf (← str st "data")
-      let some c := contracts.find? (·.address == to) | throw s!"line {line}: no deployed contract at {addrHex to}"
+      calls := calls + 1
+      let some c := contracts.find? (·.address == to)
+        | rows := rows ++ [{ line, text, model := "no contract", recorded, spec := "no contract",
+                             storage := [s!"the model deployed no contract at {addrHex to}"] }]
+          continue
       let call : Call := { value := BitVec.ofNat 256 value, calldata := data, caller, origin := caller,
                            address := to, keccak := keccakWord }
       let modelTx := runTx fuel c.code call c.model
@@ -154,8 +185,10 @@ def replay (creation : List UInt8) (r : Roots) (record : Json) : Except String (
       let c' := { c with model := postStorage c.model modelTx, spec := postStorage c.spec specTx, ledger }
       contracts := contracts.map fun x => if x.address == to then c' else x
       rows := rows ++ [{ line, text, model := showTx modelTx, recorded, spec := showTx specTx,
-                         storage := wordErrors "model" c'.model words ++ wordErrors "spec" c'.spec words }]
+                         storage := storageErrors c'.model c'.spec words writes true }]
     | k => throw s!"line {line}: unknown step kind {k}"
-  pure rows
+  let problems := (if deployed == 0 then ["the record deploys no contract"] else [])
+    ++ (if calls == 0 then ["the record calls no contract"] else [])
+  pure (rows, problems)
 
 end RattleVerify.Replay

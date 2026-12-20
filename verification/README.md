@@ -4,7 +4,7 @@ This is a standalone Lean 4 project. It reads compiler artifacts but changes non
 
 - **[RFC 0005](../docs/rfcs/0005-runtime-proof.md).** The two RFC 0001 addition runtimes, `counter` (k = 1) and `add_two` (k = 2), agree with checked `u8` addition for every call.
 - **[RFC 0008](../docs/rfcs/0008-stateful-verification.md) stages 1–2.** The Wave 1 storage contracts (`stored_counter`, `stored_add_two`) and caller contracts (`caller_a`, `caller_b`) agree with an independent reference for every call and every initial storage. Their shared creation code installs exactly the runtime.
-- **RFC 0008 stage 3.** RFC 0007's `token` runtime and creation bytes perform the token specification for every call, every hash function and every storage that represents a ledger, and conserve the supply over any sequence of calls after deployment. An independent ledger, the storage relation, and the opcodes that contract plans, mappings and events emit support them; each opcode is compared with Anvil.
+- **RFC 0008 stage 3.** RFC 0007's `token` runtime and creation bytes perform the token specification for every call, every hash function and every storage that represents a ledger, and conserve the supply over any sequence of calls after deployment: the balance slots of the accounts the calls name sum to the deployed supply. An independent ledger, the storage relation, and the opcodes that contract plans, mappings and events emit support them; each opcode is compared with Anvil.
 
 ## Setup
 
@@ -56,10 +56,10 @@ verification/token-mutants.sh "$scratch/token" "$scratch/token-deployment.json" 
   "$scratch/token_alt" "$scratch/token_alt-deployment.json"   # rebuilds the token proofs 4 times
 ```
 
-- **Exit codes.** `check.sh` exits 0 with a report, 2 with `MISMATCH <CODE>: <detail>` on stderr, or 1 for a missing tool. A failed run leaves no report. By default the report goes to a fresh directory `verification/reports/<crate>-<utc>-<n>/`; use `--out <dir>` to choose it. It is never written inside the artifact directory.
+- **Exit codes.** `check.sh` exits 0 with a report, 2 with `MISMATCH <CODE>: <detail>` on stderr, or 1 for a missing tool or a usage error, such as a token build without `--deployment`, which is refused before the proof build. A failed run leaves no report. By default the report goes to a fresh directory `verification/reports/<crate>-<utc>-<n>/`; use `--out <dir>` to choose it. It is never written inside the artifact directory.
 - **`--clean`** deletes `.lake` and rebuilds the proofs from scratch.
-- **`--deployment <record>`** is required for a token build and refused otherwise. `check.sh` runs `replay.sh` on the record. A record for other artifacts, or one that disagrees with the model and the specification at any step, gives `MISMATCH DEPLOYMENT_MISMATCH`.
-- **`replay.sh`** binds a `rattle-evm.deployment/1` record to an artifact directory by its build.json, creation and runtime digests, else `MISMATCH DEPLOYMENT_MISMATCH`. It reads the supply, balance and allowance roots from the plan (`PLAN_MISMATCH` if they are not one field each with zero, one and two address keys). Then it replays every step through the model, from the creation code to the runtime it installs, and through `Spec.Token`, and compares the status, output, ordered logs and every storage word the record lists afterwards. A disagreement prints the rows and exits 2 with `MISMATCH REPLAY_DISAGREES`.
+- **`--deployment <record>`** is required for a token build and refused otherwise. `check.sh` runs `replay.sh` on the record. A record for other artifacts, an incomplete or malformed one, or one that disagrees with the model and the specification at any step, gives `MISMATCH DEPLOYMENT_MISMATCH`.
+- **`replay.sh`** binds a `rattle-evm.deployment/1` record to an artifact directory by its build.json, creation and runtime digests, else `MISMATCH DEPLOYMENT_MISMATCH`. It reads the supply, balance and allowance roots from the plan (`PLAN_MISMATCH` if they are not one field each with zero, one and two address keys). Then it replays every step through the model, from the creation code to the runtime it installs, and through `Spec.Token`, and compares the status, output, ordered logs, every storage word the record lists afterwards and the last value of every slot it says the step wrote. The record must deploy at least once and call at least once, and every step that deployed or called a contract must list its storage afterwards. A call to an address the model did not deploy is a disagreement. A disagreement prints the rows and exits 2 with `MISMATCH REPLAY_DISAGREES`, and a record that does not parse exits 2 with `MISMATCH RECORD_MALFORMED`. The transaction hashes, `installed_sha256` and `chain` are Anvil metadata and are not compared.
 - **`opcodes.sh`** runs each program of [`Conformance.lean`](RattleVerify/Conformance.lean) in the model and on Anvil 1.5.1, and requires the same return or revert data and the same ordered receipt logs. It exits 2 with `MISMATCH ANVIL_DISAGREES` otherwise.
 - **`anvil-compare.sh`** requires Anvil 1.5.1, the version `rattle-evm` pins. `summary.json` records the build.json digest, the checkout's Git revision and whether `verification/` differs from it. With `--source`, it also records the export's path after checking its digest against the manifest's `inputs.mir_export`.
 
@@ -223,12 +223,12 @@ The common checks are the same as for schema 2: the exact file set and digests, 
 A `rattle-evm.build/4` directory gets the same file-set, digest, source status, target and tool checks, and must hold `creation.hex` and `EVM.json`. Then:
 
 - **Configuration.** `EVM.json` parses to exactly the manifest's `wrapper`, `inputs."EVM.json"` is its digest, and the wrapper is a version 2 `contract` plan.
-- **Endpoints.** The manifest lists exactly the six proved methods, in order, with their signatures and selectors.
+- **Interface.** The manifest lists exactly the six proved methods, in order, with their signatures and selectors, and its `endpoints` and `abi.json` equal the proved token's, recorded in [`TokenManifest.lean`](RattleVerify/TokenManifest.lean) (`ABI_MISMATCH`).
 - **Bytes.** The whole of `runtime.hex` equals `Runtimes.token` (`RUNTIME_NOT_PROVED` otherwise), and the whole of `creation.hex` equals `Runtimes.tokenCreation` (`CREATION_MISMATCH`).
-- **Plan.** The storage plan is exactly supply, balances and allowances at roots 0, 1 and 2 (`PLAN_MISMATCH`).
+- **Plan.** The storage plan is exactly supply, balances and allowances at roots 0, 1 and 2, and the whole plan, with its items, endpoints, events and constructor, is the proved token's (`PLAN_MISMATCH`). The crate is `token` (`MANIFEST_FIELD`).
 - **Deployment.** `--deployment` names a record whose digests are this directory's and whose every step agrees with the model and `Spec.Token` (`DEPLOYMENT_MISMATCH`).
 
-The MIR items are not tied to the runtime: that correspondence is outside RFC 0008. The report names `token_step` and `token_create`, lists the lifecycle theorems and every hypothesis, and records the replayed deployment.
+The MIR items are not tied to the runtime: that correspondence is outside RFC 0008. `mir.txt` and `token.yul` are covered only by their digests. The report names `token_step` and `token_create`, lists the lifecycle theorems and every hypothesis, and records the replayed deployment.
 
 Mismatch codes, in the order they are checked:
 
@@ -237,7 +237,7 @@ Mismatch codes, in the order they are checked:
 | Manifest and digests | `DIGEST_MISMATCH` (also a missing, unreadable or oddly named file), `SCHEMA_UNKNOWN`, `MANIFEST_FIELD`, `SOURCE_STATUS`, `MANIFEST_IDENTITY`, `ABI_MISMATCH` |
 | MIR | `MIR_HEADER`, `MIR_FUNCTION_COUNT`, `MIR_SIGNATURE`, `MIR_LOCALS`, `MIR_OP`, `MIR_MODE`, `MIR_TYPE`, `MIR_SHAPE`, `MIR_CONSTANT` |
 | Schema 3 configuration | `WRAPPER_MISMATCH` (configuration differs, is unproved, or names the other caller runtime) |
-| Schema 4 | `WRAPPER_MISMATCH`, `ABI_MISMATCH`, then `RUNTIME_NOT_PROVED`, `CREATION_MISMATCH`, `PLAN_MISMATCH`, then `DEPLOYMENT_MISMATCH` after the proof checks |
+| Schema 4 | `WRAPPER_MISMATCH`, `ABI_MISMATCH`, then `RUNTIME_NOT_PROVED`, `CREATION_MISMATCH`, `PLAN_MISMATCH`, `MANIFEST_FIELD` (crate), then `DEPLOYMENT_MISMATCH` after the proof checks |
 | Runtime | `RUNTIME_FORMAT`, `RUNTIME_NOT_PROVED`, `MIR_RUNTIME_MISMATCH` |
 | Creation | `CREATION_MISMATCH` |
 | Proof and report | `KERNEL_CHECK`, `AXIOM_FORBIDDEN`, `REPORT_EXISTS` |
@@ -318,7 +318,7 @@ Given the four Wave 1 directories, `mutants.sh` adds these controls. Runtime byt
 | A third allowed address in both configuration files | `WRAPPER_MISMATCH` | — |
 | An address byte inside `creation.hex` | `CREATION_MISMATCH` | — |
 
-Given the token and `token_alt` directories and their records, `token-mutants.sh` runs the token controls. Each runtime mutant must fail binding, disagree with the token record when replayed through the model, and break the kernel proof. For the last check the script copies the proof project, substitutes the mutant bytes for both literals, regenerates `TokenDecode.lean` from them with `rattle-verify decode-facts <hex>`, and requires `lake build` of the token proofs to fail. It first requires the literal rewrite to reproduce `TokenBytes.lean` unchanged.
+Given the token and `token_alt` directories and their records, `token-mutants.sh` runs the token controls. Each runtime mutant must fail binding, disagree with the token record on a call when replayed through the model, and break the kernel proof. For the last check the script copies the proof project, substitutes the mutant bytes for both literals, regenerates `TokenDecode.lean` from them with `rattle-verify decode-facts <hex>`, and requires `lake build` of the token proofs to fail. It first requires the literal rewrite to reproduce `TokenBytes.lean` unchanged.
 
 | Control | Expected | Model counterexample |
 | --- | --- | --- |
@@ -327,7 +327,22 @@ Given the token and `token_alt` directories and their records, `token-mutants.sh
 | Duplicate self-credit: a self-transfer takes the two-slot path (0x267 `PUSH0 → DUP1`) | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a a 2` |
 | Dropped zero-value log: `transfer` jumps to a block appended at 0x5e8 that skips `LOG3` for amount zero | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a b 0` |
 | One constructor argument changed in the record | `DEPLOYMENT_MISMATCH` | — |
+| One constructor argument shortened by a byte in the record | `DEPLOYMENT_MISMATCH` | — |
+| A record with no steps | `DEPLOYMENT_MISMATCH` | — |
+| A record without the storage after each step | `DEPLOYMENT_MISMATCH` | — |
 | `token_alt`'s record for `token` | `DEPLOYMENT_MISMATCH` | — |
 | `token_alt` | `RUNTIME_NOT_PROVED` | — |
 | A token build without `--deployment` | refused, exit 1 | — |
 | The primary report's directory reused | `REPORT_EXISTS` | — |
+
+The binding controls change one thing in a resealed copy of the token, with every digest recomputed, and run the binder alone. The unchanged copy must bind.
+
+| Control | Expected |
+| --- | --- |
+| `token_alt`'s `creation.hex` | `CREATION_MISMATCH` |
+| `transfer` made `payable` in `abi.json` | `ABI_MISMATCH` |
+| `transfer` made `pure` in the manifest's endpoints | `ABI_MISMATCH` |
+| The allowances root changed to 5 in both configuration files | `PLAN_MISMATCH` |
+| The plan's events removed in both configuration files | `PLAN_MISMATCH` |
+| The wrapper kind changed to `library` in both configuration files | `WRAPPER_MISMATCH` |
+| The crate renamed to `not_token` | `MANIFEST_FIELD` |

@@ -2,6 +2,7 @@ import RattleVerify.Evm
 import RattleVerify.Keccak
 import RattleVerify.Conformance
 import RattleVerify.TokenBytes
+import RattleVerify.TokenManifest
 import RattleVerify.Spec.Token
 import RattleVerify.Replay
 import RattleVerify.Proof.Exec
