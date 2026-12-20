@@ -9,7 +9,7 @@ Choose checks that can disprove the claim. Exercise the affected user path with 
 
 ## Translator
 
-Run from the repository root. [CI](../../../.github/workflows/ci.yml) covers the fast checks. It skips the external toolchain and ignored tests.
+Run from the repository root. [CI](../../../.github/workflows/ci.yml) covers the fast checks and the [runtime theorems](#specialized-checks) on the translated fixtures. It skips Rattle, Anvil and the ignored tests.
 
 ```sh
 cargo fmt --all -- --check
