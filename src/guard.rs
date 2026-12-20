@@ -17,7 +17,7 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::mir::analysis::Shape;
+use crate::mir::analysis::{Model, Shape, admission};
 use crate::mir::export::{Export, decimal};
 use crate::mir::ir::{Function, Ty};
 
@@ -82,9 +82,25 @@ fn ensures(shape: &Shape) -> String {
     }
 }
 
+/// The parameter names of a word-profile guard function.
+fn limb_names(f: &Function) -> Vec<String> {
+    (0..f.params.len()).map(|i| format!("p{i}")).collect()
+}
+
 /// The manifest's record of what the guard proof established for `f`. An additive function keeps the fields
-/// RFC 0001 defined, exactly; a piecewise one records the fields RFC 0004 added.
-pub fn manifest_entry(f: &Function, shape: &Shape) -> Value {
+/// RFC 0001 defined, exactly; a piecewise one records the fields RFC 0004 added; a word-profile function
+/// records its admission predicate over its limbs `p0`, `p1`, ... (RFC 0010).
+pub fn manifest_entry(f: &Function, model: &Model) -> Value {
+    let shape = match model {
+        Model::Shape(s) => s,
+        Model::Paths(paths) => {
+            return json!({
+                "function": f.qualified_name(),
+                "paths": paths.len(),
+                "admission": admission(paths, &limb_names(f)),
+            });
+        }
+    };
     match shape {
         Shape::Offset(d) => json!({
             "function": f.qualified_name(),
@@ -99,13 +115,31 @@ pub fn manifest_entry(f: &Function, shape: &Shape) -> Value {
     }
 }
 
-/// `shapes[i]` belongs to `export.functions[i]`.
-pub fn guard_crate(export: &Export, shapes: &[Shape]) -> GeneratedCrate {
+/// `models[i]` belongs to `export.functions[i]`. A word-profile function's guard function requires the
+/// disjunction of its paths' tests and strict-operation guards, which is exactly what its Yul admits.
+pub fn guard_crate(export: &Export, models: &[Model]) -> GeneratedCrate {
     let name = format!("{}_evm_guard", export.crate_name);
     let mut lib = format!(
         "//! {GENERATED}\n//! Each function is called by the EVM contract only for the inputs it requires. Proving each\n//! call shows that the exported function's precondition admits every such input.\n"
     );
-    for (f, shape) in export.functions.iter().zip(shapes) {
+    for (f, model) in export.functions.iter().zip(models) {
+        let shape = match model {
+            Model::Shape(s) => s,
+            Model::Paths(paths) => {
+                let names = limb_names(f);
+                let params: Vec<String> = names.iter().map(|n| format!("{n}: u128")).collect();
+                lib.push_str(&format!(
+                    "\n#[total]\npub fn admitted_{fn_name}({params}) -> {result}\n    requires {{ {admission} }}\n{{\n    {qualified}({args})\n}}\n",
+                    fn_name = f.name(),
+                    params = params.join(", "),
+                    result = f.result,
+                    admission = admission(paths, &names),
+                    qualified = f.qualified_name(),
+                    args = names.join(", "),
+                ));
+                continue;
+            }
+        };
         let ty = param_ty(f);
         lib.push_str(&format!(
             "\n#[total]\npub fn admitted_{fn_name}(x: {ty}) -> {ty}\n    requires {{ x ≤ {max} }}\n{ensures}{{\n    {qualified}(x)\n}}\n",
@@ -132,7 +166,6 @@ pub fn guard_crate(export: &Export, shapes: &[Shape]) -> GeneratedCrate {
 /// A program that prints `<function> x f(x)` for every input each guard admits, in export order.
 /// It is unproved: a test driver, which calls the proved functions only inside their preconditions.
 pub fn table_crate(export: &Export, shapes: &[Shape]) -> GeneratedCrate {
-    let name = format!("{}_evm_table", export.crate_name);
     let mut main = format!("//! {GENERATED}\n\n#[unconfined]\nfn main() {{\n");
     for (i, (f, s)) in export.functions.iter().zip(shapes).enumerate() {
         main.push_str(&format!(
@@ -144,6 +177,65 @@ pub fn table_crate(export: &Export, shapes: &[Shape]) -> GeneratedCrate {
         ));
     }
     main.push_str("}\n");
+    table_package(export, main)
+}
+
+/// RFC 0010: a program that prints `<function> <row> <scalar>...` for each listed row of limb arguments, which
+/// the caller has chosen inside the function's precondition. A `bool` prints as 0 or 1.
+pub fn word_table_crate(export: &Export, rows: &[(&Function, Vec<Vec<u128>>)]) -> GeneratedCrate {
+    let mut main = format!("//! {GENERATED}\n\n#[unconfined]\nfn main() {{\n");
+    for (f, inputs) in rows {
+        let scalars = match &f.result {
+            Ty::Tuple(fields) => (0..fields.len()).map(|k| format!("r.{k}")).collect(),
+            Ty::Bool => vec!["if r { 1u8 } else { 0u8 }".to_owned()],
+            _ => vec!["r".to_owned()],
+        };
+        let holes = vec!["{}"; scalars.len()].join(" ");
+        for (k, args) in inputs.iter().enumerate() {
+            let args: Vec<String> = args.iter().map(u128::to_string).collect();
+            main.push_str(&format!(
+                "    {{\n        let r = {qualified}({args});\n        println!(\"{name} {k} {holes}\", {scalars});\n    }}\n",
+                qualified = f.qualified_name(),
+                args = args.join(", "),
+                name = f.name(),
+                scalars = scalars.join(", "),
+            ));
+        }
+    }
+    main.push_str("}\n");
+    table_package(export, main)
+}
+
+/// Reads `word_table_crate`'s output for `rows`, in order: each row's result scalars.
+pub fn parse_word_table(text: &str, rows: &[(&Function, Vec<Vec<u128>>)]) -> Result<Vec<Vec<Vec<u128>>>> {
+    let mut lines = text.lines().enumerate();
+    let mut out = vec![];
+    for (f, inputs) in rows {
+        let width = match &f.result {
+            Ty::Tuple(fields) => fields.len(),
+            _ => 1,
+        };
+        let mut values = vec![];
+        for k in 0..inputs.len() {
+            let (i, line) = lines.next().ok_or_else(|| anyhow!("the harness stopped before {} row {k}", f.name()))?;
+            let bad =
+                || anyhow!("harness line {}: expected `{} {k}` and {width} values, found `{line}`", i + 1, f.name());
+            let words: Vec<&str> = line.split(' ').collect();
+            if words.len() != 2 + width || words[0] != f.name() || decimal::<usize>(words[1]).ok() != Some(k) {
+                return Err(bad());
+            }
+            values.push(words[2..].iter().map(|w| decimal(w).map_err(|_| bad())).collect::<Result<Vec<u128>>>()?);
+        }
+        out.push(values);
+    }
+    if let Some((i, line)) = lines.next() {
+        bail!("harness line {}: unexpected `{line}`", i + 1);
+    }
+    Ok(out)
+}
+
+fn table_package(export: &Export, main: String) -> GeneratedCrate {
+    let name = format!("{}_evm_table", export.crate_name);
     let build = format!(
         "# {GENERATED}\n\
          load(\"@rattle//bazel:rules.bzl\", \"rattle_binary\")\n\

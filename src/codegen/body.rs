@@ -10,10 +10,14 @@
 
 use crate::codegen::yul::{REVERT, function_name};
 use crate::mir::ir::{BinOp, Function, LocalId, Op, Operand, Ty};
+use crate::mir::validate::is_word_profile;
 
 /// A Yul function computing `f`, reverting where a strict operation would overflow or underflow. Assumes `f`
 /// passed `validate`.
 pub fn function(f: &Function) -> Vec<String> {
+    if is_word_profile(f) {
+        return words::function(f);
+    }
     let params: Vec<String> = f.param_ids().map(|id| Names(f).local(id)).collect();
     let mut out = vec![
         format!("// {}", f.qualified_name()),
@@ -108,7 +112,9 @@ fn block(f: &Function, ops: &[Op], declared: &[LocalId], depth: usize, out: &mut
                 put(out, depth, format!("r := {}", names.value(value)));
                 put(out, depth, "leave".to_owned());
             }
-            Op::Binary { .. } | Op::Unsupported { .. } => unreachable!("validated: integer arithmetic only"),
+            Op::Binary { .. } | Op::Construct { .. } | Op::Unsupported { .. } => {
+                unreachable!("validated: integer arithmetic only")
+            }
         }
     }
 }
@@ -121,8 +127,117 @@ fn put(out: &mut Vec<String>, depth: usize, s: String) {
 fn assigned(ops: &[Op]) -> Vec<LocalId> {
     ops.iter()
         .filter_map(|op| match op {
-            Op::Copy { dst, .. } | Op::Binary { dst, .. } => Some(*dst),
+            Op::Copy { dst, .. } | Op::Binary { dst, .. } | Op::Construct { dst, .. } => Some(*dst),
             Op::Cond { .. } | Op::Return { .. } | Op::Unsupported { .. } => None,
         })
         .collect()
+}
+
+/// RFC 0010's word profile: `fn_<name>(p_0, ...) -> r_0, ...`, one result per scalar of the result. Every
+/// strict addition and subtraction is guarded against its own type's range before it runs, as the guard proof
+/// assumes; comparisons and `bool` operations need no guard.
+mod words {
+    use super::{Names, assigned, put};
+    use crate::codegen::yul::{REVERT, function_name};
+    use crate::mir::ir::{BinOp, Function, LocalId, Op, Operand, Ty};
+
+    pub fn function(f: &Function) -> Vec<String> {
+        let names = Names(f);
+        let params: Vec<String> = f.param_ids().map(|id| names.local(id)).collect();
+        let results: Vec<String> = (0..scalars(&f.result)).map(|k| format!("r_{k}")).collect();
+        let mut out = vec![
+            format!("// {}", f.qualified_name()),
+            format!("function {}({}) -> {} {{", function_name(f), params.join(", "), results.join(", ")),
+        ];
+        let mut tuples = vec![];
+        block(f, &f.body, &[], 1, &mut tuples, &mut out);
+        out.push("}".to_owned());
+        out
+    }
+
+    fn scalars(ty: &Ty) -> usize {
+        match ty {
+            Ty::Tuple(fields) => fields.len(),
+            _ => 1,
+        }
+    }
+
+    /// `tuples` holds each constructed tuple's field values, which only the following return reads.
+    fn block(
+        f: &Function,
+        ops: &[Op],
+        declared: &[LocalId],
+        depth: usize,
+        tuples: &mut Vec<(LocalId, Vec<String>)>,
+        out: &mut Vec<String>,
+    ) {
+        let names = Names(f);
+        let define = |dst: LocalId| {
+            if declared.contains(&dst) {
+                format!("{} :=", names.local(dst))
+            } else {
+                format!("let {} :=", names.local(dst))
+            }
+        };
+        for op in ops {
+            match op {
+                Op::Copy { dst, src } => put(out, depth, format!("{} {}", define(*dst), names.value(src))),
+                Op::Binary { dst, op, ty, lhs, rhs, .. } => {
+                    let (a, b) = (names.value(lhs), names.value(rhs));
+                    let yul = match op {
+                        BinOp::Add => {
+                            let Ty::Int(t) = ty else { unreachable!("validated: u128 addition") };
+                            put(out, depth, format!("if gt({a}, sub({}, {b})) {REVERT}", t.max_unsigned()));
+                            format!("add({a}, {b})")
+                        }
+                        BinOp::Sub => {
+                            put(out, depth, format!("if lt({a}, {b}) {REVERT}"));
+                            format!("sub({a}, {b})")
+                        }
+                        BinOp::Lt => format!("lt({a}, {b})"),
+                        BinOp::Gt => format!("gt({a}, {b})"),
+                        BinOp::Eq => format!("eq({a}, {b})"),
+                        BinOp::Le => format!("iszero(gt({a}, {b}))"),
+                        BinOp::Ge => format!("iszero(lt({a}, {b}))"),
+                        BinOp::Ne => format!("iszero(eq({a}, {b}))"),
+                        BinOp::BitAnd => format!("and({a}, {b})"),
+                        BinOp::BitOr => format!("or({a}, {b})"),
+                        BinOp::BitXor => format!("xor({a}, {b})"),
+                        _ => unreachable!("validated: word-profile operators"),
+                    };
+                    put(out, depth, format!("{} {yul}", define(*dst)));
+                }
+                Op::Construct { dst, fields, .. } => {
+                    tuples.push((*dst, fields.iter().map(|o| names.value(o)).collect()));
+                }
+                Op::Cond { test, then_ops, else_ops } => {
+                    let joins: Vec<LocalId> =
+                        assigned(then_ops).into_iter().filter(|id| assigned(else_ops).contains(id)).collect();
+                    for id in &joins {
+                        put(out, depth, format!("let {}", names.local(*id)));
+                    }
+                    put(out, depth, format!("switch {}", names.value(test)));
+                    let mut inner = declared.to_vec();
+                    inner.extend(&joins);
+                    put(out, depth, "case 0 {".to_owned());
+                    block(f, else_ops, &inner, depth + 1, tuples, out);
+                    put(out, depth, "}".to_owned());
+                    put(out, depth, "default {".to_owned());
+                    block(f, then_ops, &inner, depth + 1, tuples, out);
+                    put(out, depth, "}".to_owned());
+                }
+                Op::Return { value } => {
+                    let fields = match value {
+                        Operand::Local(id) => tuples.iter().find(|(t, _)| t == id).map(|(_, v)| v.clone()),
+                        Operand::Const { .. } => None,
+                    };
+                    for (k, v) in fields.unwrap_or_else(|| vec![names.value(value)]).iter().enumerate() {
+                        put(out, depth, format!("r_{k} := {v}"));
+                    }
+                    put(out, depth, "leave".to_owned());
+                }
+                Op::Unsupported { .. } => unreachable!("validated: no unsupported operations"),
+            }
+        }
+    }
 }

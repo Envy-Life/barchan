@@ -116,7 +116,7 @@ impl AbiFunction {
     pub fn of(f: &Function) -> AbiFunction {
         let int = |t: &Ty| match t {
             Ty::Int(t) => *t,
-            Ty::Bool | Ty::Other(_) => unreachable!("validated: integer signature"),
+            Ty::Bool | Ty::Tuple(_) | Ty::Other(_) => unreachable!("validated: integer signature"),
         };
         AbiFunction {
             name: f.name().to_owned(),
