@@ -74,8 +74,14 @@ pub fn run_contract(
 }
 
 /// RFC 0006: runs a stateful contract plan's `SCENARIOS` against the oracle's ledger model on mined
-/// transactions. Each `deploy` line creates a fresh contract from the published creation code.
-pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<Report> {
+/// transactions. Each `deploy` line creates a fresh contract from the published creation code. Returns the
+/// report and the deployment record (D9), which the caller keeps only if every check passed.
+pub fn run_scenarios(
+    dir: &Path,
+    anvil: &Path,
+    oracle: &Oracle,
+    scenarios: &Scenarios,
+) -> Result<(Report, serde_json::Value)> {
     let p = published(dir)?;
     let Some(Wrapper::Contract(plan)) = &p.wrapper else {
         bail!("{} has no contract plan; SCENARIOS apply only to an EVM.json version 2 contract", dir.display());
@@ -88,9 +94,23 @@ pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scen
         .ok_or_else(|| anyhow::anyhow!("the oracle does not select a stateful model such as `ledger`"))?;
     let node = Node::start(anvil)?;
     let mut report = Report { passed: vec![], failed: vec![] };
-    ledger::run(&node, &p, &model, scenarios, &mut report)?;
-    Ok(report)
+    let steps = ledger::run(&node, &p, &model, scenarios, &mut report)?;
+    let build_json = std::fs::read(dir.join("build.json"))?;
+    let record = serde_json::json!({
+        "schema": DEPLOYMENT_SCHEMA,
+        "chain": { "id": node.chain_id()?, "hardfork": "cancun", "anvil": crate::tools::anvil::VERSION },
+        "artifacts": {
+            "build_json_sha256": crate::artifacts::sha256_hex(&build_json),
+            "creation_sha256": crate::artifacts::sha256_hex(&p.creation),
+            "runtime_sha256": crate::artifacts::sha256_hex(&p.runtime),
+        },
+        "steps": steps,
+    });
+    Ok((report, record))
 }
+
+/// The schema of the deployment record that `test --record` writes (RFC 0006, D9).
+pub const DEPLOYMENT_SCHEMA: &str = "rattle-evm.deployment/1";
 
 /// `oracle` must list exactly the exported functions, by their source names. `host`, if given, holds what
 /// Rattle's interpreter returned for each function (in export order) on the inputs `0..host[i].len()`, its

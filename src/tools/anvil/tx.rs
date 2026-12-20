@@ -23,6 +23,11 @@ pub struct Created {
 }
 
 impl Node {
+    /// The node's chain id.
+    pub fn chain_id(&self) -> Result<u64> {
+        super::quantity(&self.rpc("eth_chainId", json!([]))?)
+    }
+
     /// The funded account that `deploy`, `call` and `transact` use.
     pub fn default_sender(&self) -> Address {
         Address::parse(&self.from.to_ascii_lowercase()).expect("eth_accounts returns addresses")
