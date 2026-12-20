@@ -18,8 +18,7 @@ use serde_json::{Map, Value, json};
 use super::{Report, malformed, unknown_calls};
 use crate::address::Address;
 use crate::artifacts::{Published, sha256_hex};
-use crate::oracle::Stateful;
-use crate::oracle::ledger::{Effect, word};
+use crate::oracle::{Effect, Stateful, word};
 use crate::scenarios::{Action, Scenarios, Step};
 use crate::tools::anvil::{Log, Mined, Node, Outcome, Trace};
 

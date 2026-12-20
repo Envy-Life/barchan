@@ -41,11 +41,12 @@ pub enum Action {
 }
 
 impl Action {
-    /// The call's ABI signature and argument words, as the RFCs fix them; `None` for a deployment. Stated
-    /// here rather than read from the artifacts, so a wrong ABI cannot agree with itself.
-    pub fn call(&self) -> Option<(&'static str, Vec<[u8; 32]>)> {
+    /// The calldata of a call: the selector of its signature, then its argument words; `None` for a
+    /// deployment. The signatures are the RFCs' own, not read from the artifacts, so a wrong ABI cannot agree
+    /// with itself.
+    pub fn calldata(&self) -> Option<Vec<u8>> {
         let w = |v: &BigUint| to_word(v);
-        Some(match self {
+        let (signature, words) = match self {
             Action::Deploy { .. } => return None,
             Action::Move { to, amount } => ("move(address,uint256)", vec![to.word(), w(amount)]),
             Action::Transfer { to, amount } => ("transfer(address,uint256)", vec![to.word(), w(amount)]),
@@ -53,12 +54,7 @@ impl Action {
             Action::TransferFrom { from, to, amount } => {
                 ("transferFrom(address,address,uint256)", vec![from.word(), to.word(), w(amount)])
             }
-        })
-    }
-
-    /// The calldata of a call: its selector, then its argument words.
-    pub fn calldata(&self) -> Option<Vec<u8>> {
-        let (signature, words) = self.call()?;
+        };
         Some([keccak256(signature.as_bytes())[..4].to_vec(), words.concat()].concat())
     }
 }
