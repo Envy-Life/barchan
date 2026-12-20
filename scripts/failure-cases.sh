@@ -107,10 +107,74 @@ expect_failure "result the guard proof can't state" 'constant::increment: return
 
 crate unproved "$increment"
 sed -i 's/visibility = \["\/\/visibility:public"\],/&\n    proved = False,/' "$scratch/unproved/BUILD.bazel"
-expect_failure "crate built without proofs" "mandatory providers" "$bin" build rattle/scratch/unproved --out "$out"
+# The export rule needs ProofInfo, and the harness that it declares refuses to depend on an unproved crate.
+expect_failure "crate built without proofs" "mandatory providers|can't depend on .*//scratch/unproved:unproved, which isn't proved" "$bin" build rattle/scratch/unproved --out "$out"
 
 crate elsewhere "$increment" "//examples/counter:counter"
 expect_failure "export of another package's crate" 'which is not in scratch/elsewhere' "$bin" build rattle/scratch/elsewhere --out "$out"
+
+# RFC 0017: the export is printed from the MIR that a verdict checked, and the crate's .rtm must match it. A
+# forwarding rule pairs one crate's proof with another's .rtm; the donor is also named `counter`, so its items
+# have the same ids, and it differs only in two copies, which the guard proof can't see.
+mkdir -p "$scratch/subst" "$scratch/subst_donor/src" "$scratch/subst_donor/proofs"
+cat > "$scratch/subst/defs.bzl" << 'EOF_BZL'
+"""A crate with the proof of one crate and a copy of another's .rtm, owned by this target."""
+
+load("@rattle//bazel:foreign.bzl", "ForeignInfo")
+load("@rattle//bazel:proofs.bzl", "ProofInfo")
+load("@rattle//bazel:rules.bzl", "CrateInfo")
+
+def _impl(ctx):
+    crate = ctx.attr.mir_from[CrateInfo]
+    rtm = [f for f in crate.mir.to_list() if f.extension == "rtm" and f.owner == ctx.attr.mir_from.label]
+    copy = ctx.actions.declare_file(ctx.label.name + ".rtm")
+    ctx.actions.symlink(output = copy, target_file = rtm[0])
+    fields = {k: getattr(crate, k) for k in dir(crate) if k not in ["mir", "to_json", "to_proto"]}
+    proof = ctx.attr.proof_from
+    return [CrateInfo(mir = depset([copy]), **fields), proof[ProofInfo], proof[ForeignInfo]]
+
+substituted = rule(implementation = _impl, attrs = {
+    "mir_from": attr.label(providers = [CrateInfo]),
+    "proof_from": attr.label(providers = [ProofInfo, ForeignInfo]),
+})
+EOF_BZL
+printf 'exports_files(["defs.bzl"])\n' > "$scratch/subst/BUILD.bazel"
+cp rattle/examples/counter/BUILD.bazel "$scratch/subst_donor/"
+cp rattle/examples/counter/proofs/Lib.antt "$scratch/subst_donor/proofs/"
+printf '%s\n' '#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 255 }
+    ensures { result ≡ x + 1 }
+{
+    let y = x + 1;
+    let z = y;
+    z
+}' > "$scratch/subst_donor/src/lib.rt"
+substituted() { # NAME MIR-FROM PROOF-FROM
+  mkdir -p "$scratch/$1/src"
+  cp rattle/examples/counter/src/lib.rt "$scratch/$1/src/"
+  printf '%s\n' 'load("//:defs.bzl", "rattle_evm_export")' 'load("//scratch/subst:defs.bzl", "substituted")' '' \
+    "substituted(name = \"counter\", mir_from = \"$2\", proof_from = \"$3\")" '' \
+    'rattle_evm_export(name = "evm", crate = ":counter", functions = ["increment"])' > "$scratch/$1/BUILD.bazel"
+}
+substituted subst_mir //scratch/subst_donor:counter //examples/counter:counter
+expect_failure "MIR substituted after the check" 'counter::increment in .*differs from the MIR that the verdict checked' "$bin" build rattle/scratch/subst_mir --out "$out"
+substituted subst_proof //examples/counter:counter //scratch/subst_donor:counter
+expect_failure "proof substituted under the MIR" 'counter::increment in .*differs from the MIR that the verdict checked' "$bin" build rattle/scratch/subst_proof --out "$out"
+crate other_harness "$increment"
+cat >> "$scratch/other_harness/BUILD.bazel" << 'EOF_BUILD'
+
+rattle_library(
+    name = "counter_harness",
+    root = "//export:harness.rt",
+    srcs = ["//export:harness.rt"],
+    proofs = [],
+    specs = [],
+    deps = ["//examples/counter"],
+)
+EOF_BUILD
+sed -i 's|    functions = \["increment"\],|&\n    harness = ":counter_harness",|' "$scratch/other_harness/BUILD.bazel"
+expect_failure "harness over another crate" "the harness .*//scratch/other_harness:counter_harness doesn't cover the theorem of .*//scratch/other_harness:other_harness" "$bin" build rattle/scratch/other_harness --out "$out"
 
 # RFC 0002 wrappers. A wrapper's guard is proved like a pure one's, and its EVM.json must fit the export.
 stored() { # NAME STEP SLOT BODY-OF-lib.rt
@@ -266,19 +330,24 @@ fi
 # counter's export, so ask Bazel for that configured target's file rather than searching the output tree.
 rtm=$(cd rattle && "$bazel" cquery --output=files --output_groups=mir //examples/counter:evm 2> /dev/null | head -1)
 rtm=$root/rattle/$rtm
+verified=$(cd rattle && "$bazel" cquery --output=files --output_groups=verified //examples/counter:evm 2> /dev/null | head -1)
+verified=$root/rattle/$verified
 exporter=$(cd rattle && "$bazel" cquery --output=files 'filter("^//export:rattle_evm_export$", deps(//examples/counter:evm))' 2> /dev/null)
 exporter=$root/rattle/$exporter
-if [ ! -f "$rtm" ] || [ "$(printf '%s\n' "$exporter" | wc -l)" -ne 1 ] || [ ! -x "$exporter" ]; then
-  fail "could not find the counter's .rtm ($rtm) or the exporter ($exporter); run \`rattle-evm build rattle/examples/counter\` first"
+if [ ! -f "$rtm" ] || [ ! -f "$verified" ] || [ "$(printf '%s\n' "$exporter" | wc -l)" -ne 1 ] || [ ! -x "$exporter" ]; then
+  fail "could not find the counter's .rtm ($rtm), verified MIR ($verified) or the exporter ($exporter); run \`rattle-evm build rattle/examples/counter\` first"
 else
-  export_args=(--crate counter --target //examples/counter:counter --function increment --output "$work/x")
+  export_args=(--crate counter --target //examples/counter:counter --function increment --verified "$verified" --output "$work/x")
   head -c 100 "$rtm" > "$work/truncated.rtm"
   expect_failure "truncated MIR" 'damaged' "$exporter" "${export_args[@]}" "$work/truncated.rtm"
   python3 -I -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[-3] ^= 0x40; open(sys.argv[2], "wb").write(b)' "$rtm" "$work/flipped.rtm"
   expect_failure "MIR with a flipped byte" 'damaged' "$exporter" "${export_args[@]}" "$work/flipped.rtm"
   sed 's/^rattle [0-9a-f]\{4\}/rattle ffff/' "$rtm" > "$work/otherc.rtm"
   expect_failure "MIR from another compiler" 'another version of the compiler' "$exporter" "${export_args[@]}" "$work/otherc.rtm"
-  expect_failure "missing function" 'has no function counter::nope' "$exporter" --crate counter --target //examples/counter:counter --function nope --output "$work/x" "$rtm"
+  expect_failure "missing function" 'has no function counter::nope' "$exporter" --crate counter --target //examples/counter:counter --function nope --verified "$verified" --output "$work/x" "$rtm"
+  expect_failure "export without a verdict" 'no --verified FILE' "$exporter" --crate counter --target //examples/counter:counter --function increment --output "$work/x" "$rtm"
+  head -c "$(($(wc -c < "$verified") / 2))" "$verified" > "$work/truncated.mir"
+  expect_failure "truncated verdict MIR" "isn't a file of MIR that a verdict wrote" "$exporter" --crate counter --target //examples/counter:counter --function increment --verified "$work/truncated.mir" --output "$work/x" "$rtm"
 fi
 
 # A different compiler than the one pinned in rattle/COMPILER_HASH. The trap restores the pin.

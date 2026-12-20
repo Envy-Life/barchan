@@ -6,7 +6,7 @@ From [Wave 3](docs/rfcs/0017-wave-3-contract-authoring.md) onward, one RFC defin
 
 ## Choose checks by the claim
 
-Use [verify](.agents/skills/verify/SKILL.md) for commands and tool prerequisites. Report the observed result and any missing evidence. A successful Anvil run, a Rattle proof and a Lean theorem answer different questions. Keep the oracle independent of the implementation.
+Use [verify](.agents/skills/verify/SKILL.md) for commands and tool prerequisites. Report the observed result and any missing evidence. A successful Anvil run, a Rattle proof and a Lean theorem answer different questions. Keep the oracle independent of the implementation. The export is printed from the MIR that a Rattle verdict checked (`rattle/defs.bzl`); the verdict, the unproved exporter, the translator, solc and the EVM remain trusted.
 
 ## Task guides
 

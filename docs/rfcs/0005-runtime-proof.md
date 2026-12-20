@@ -61,7 +61,7 @@ Express the reference behavior independently of the interpreter. Use mathematica
 - [ ] Compare both models with Anvil and preserve a reproducible invocation and results. Report any difference before claiming agreement.
 - [ ] Recheck the two proved Rattle builds and the unchecked replays. Keep bytecode theorem, source theorem and empirical tests distinct.
 
-The conclusion concerns these bytes on the stated machine model. It excludes compiler-wide correctness, checked-to-exported MIR correspondence, gas accounting, creation code, deployment, storage, caller wrappers, conditional arithmetic and correspondence between the model and every EVM implementation. Any new runtime requires its own evidence.
+The conclusion concerns these bytes on the stated machine model. It excludes compiler-wide correctness, checked-to-exported MIR correspondence (which RFC 0017 later ties to a verdict outside Lean), gas accounting, creation code, deployment, storage, caller wrappers, conditional arithmetic and correspondence between the model and every EVM implementation. Any new runtime requires its own evidence.
 
 ## Results
 
