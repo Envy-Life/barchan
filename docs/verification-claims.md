@@ -27,7 +27,7 @@ CI cannot run Rattle, which needs a bootstrapped compiler and about 32 GiB. Ever
 
 ## Exact runtime bytes, in Lean
 
-The theorems hold for every call under the Lean model of the EVM in `verification/RattleVerify/Evm.lean`; the trusted parts are listed in [the trust boundary](../verification/README.md#trust-boundary). CI builds and audits **every** theorem (`lake build`, the axiom allowlist and `leanchecker`), but it can bind only runtimes it can translate without Rattle.
+The theorems hold for every call under the Lean model of the EVM in `verification/RattleVerify/Evm.lean`; the trusted parts are listed in [the trust boundary](../verification/README.md#trust-boundary). CI builds and audits **every** theorem (`lake build`, the axiom allowlist and `leanchecker`), but it can bind only runtimes it can translate without Rattle. Since the token proofs merged, that job needs more memory than a standard hosted runner has and has failed on `main`; until the owner gives it a larger runner, treat every **CI** in this section as "local, and in CI once the runner fits" ([resources](../verification/README.md#resources)).
 
 | Claim | Artifact | Assumes | Command | CI |
 | --- | --- | --- | --- | --- |

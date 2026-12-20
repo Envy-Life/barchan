@@ -60,5 +60,6 @@ These need repository administration rights. This repository's contributors cann
 - Enable GitHub private vulnerability reporting, then update [SECURITY.md](../SECURITY.md) and [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) with the reporting route.
 - Decide whether and when to make the repository public. That changes the clone instructions and whether fork pull requests run CI.
 - Set the repository's default workflow token permissions to read-only. The workflow already requests only `contents: read`.
-- Protect `main`: require the `translator` and `runtime-proofs` checks.
+- Give `runtime-proofs` a runner with at least 16 GiB of memory, for example a larger GitHub-hosted runner or a self-hosted one, and set `LEAN_NUM_THREADS` to fit it. The [measured peaks](../verification/README.md#resources) exceed the standard runner, and the job has failed on `main` since the token proofs merged in #18. The alternative, leaving the token modules out of CI's build, would drop them from every CI claim and needs its own decision.
+- Protect `main`: require the `translator` and `runtime-proofs` checks once both can pass.
 - Decide on pull request #14, which is still open although RFC 0006 merged through #15.

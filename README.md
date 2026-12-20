@@ -27,7 +27,7 @@ Neither command changes a tracked file: Cargo writes only to its target director
 | --- | --- | --- | --- | --- | --- |
 | Fast check | Translator tests, docs check | x86-64 Linux in CI; other platforms are untested | Seconds | Under 1 GiB | Not needed |
 | Local EVM runs | `cargo test -- --ignored`, `translate` and `test-artifacts` on loopback Anvil | x86-64 Linux | Minutes | Under 1 GiB | Not needed |
-| Runtime proofs | Lean theorems, binding and negative controls ([verification README](verification/README.md#commands)) | x86-64 Linux | About 5 minutes for a clean proof build | About 4 GiB for Lean, plus the proof build | Not needed |
+| Runtime proofs | Lean theorems, binding and negative controls ([verification README](verification/README.md#commands)) | x86-64 Linux | Tens of minutes for a clean proof build; reruns reuse it | About 16 GiB, and about 3 GiB of disk for Lean ([measured](verification/README.md#resources)) | Not needed |
 | Full checked build | Rattle source and guard proofs for every example | x86-64 Linux with GNU coreutils 8.31 or later | 84 minutes to bootstrap Rattle on 28 cores (upstream budgets 4 to 6 hours on 12), then minutes per example | About 32 GiB of memory; about 6 GiB for the compiler and 5 GiB of Bazel output per checkout | `vendor/rattle` |
 
 `scripts/setup-toolchain.sh` installs every pinned tool into the checkout's git-ignored `.toolchain/` and checks each download against its digest. Outside the checkout it writes only a reusable copy of the compiler in `~/.cache/rattle-evm/`, and with `--rattle` it adds rustup's musl target for the bootstrap. Bazel keeps its output under `~/.cache/bazel/`.
