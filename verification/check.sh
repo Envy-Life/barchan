@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 # Bind an artifact directory to a kernel-checked runtime theorem: the RFC 0001 addition runtimes
-# (RFC 0005) or the Wave 1 storage and caller contracts with their creation code (RFC 0008).
+# (RFC 0005), the Wave 1 storage and caller contracts with their creation code, or RFC 0007's token
+# (RFC 0008).
 #
-#   verification/check.sh <artifact-dir> [--out <new-report-dir>] [--clean]
+#   verification/check.sh <artifact-dir> [--deployment <record.json>] [--out <new-report-dir>] [--clean]
+#
+# A token build needs `--deployment`: the record `rattle-evm test --record` wrote for these exact
+# artifacts. Every step of it must agree with the model and the specification (replay.sh), or the
+# check stops with DEPLOYMENT_MISMATCH.
 #
 # Exit 0 writes a report. Exit 2 is a named mismatch (`MISMATCH <CODE>: ...` on stderr) and
 # exit 1 an environment error; neither leaves a new report. Never runs Bazel and never writes
@@ -17,10 +22,12 @@ mismatch() { echo "MISMATCH $1: $2" >&2; exit 2; }
 
 artifacts=""
 out=""
+deployment=""
 clean=0
 while (($#)); do
   case "$1" in
     --out) out=${2:?--out needs a directory}; shift 2 ;;
+    --deployment) deployment=$(realpath -- "${2:?--deployment needs a record}"); shift 2 ;;
     --clean) clean=1; shift ;;
     -*) die "unknown option $1" ;;
     *) [[ -z $artifacts ]] || die "one artifact directory only"; artifacts=$1; shift ;;
@@ -79,6 +86,27 @@ done < <(find "$artifacts" -mindepth 1 -maxdepth 1 -print0)
 .lake/build/bin/rattle-verify bind "$artifacts" "$work/sha256sums" >"$work/binding.json"
 
 theorem=$(jq -r .theorem "$work/binding.json")
+kind=$(jq -r .kind "$work/binding.json")
+
+# --- A token build: its deployment record must agree with the model and the specification. ----
+replay_steps=0
+if [[ $kind == token ]]; then
+  [[ -n $deployment ]] || die "a token build needs --deployment <record.json>"
+  [[ -f $deployment ]] || die "$deployment is not a file"
+  replay_status=0
+  "$here/replay.sh" "$artifacts" --record "$deployment" --out "$work/replay" >"$work/replay.log" 2>"$work/replay.err" ||
+    replay_status=$?
+  case $replay_status in
+    0) ;;
+    2) cat "$work/replay.err" >&2
+       grep -q '^MISMATCH DEPLOYMENT_MISMATCH' "$work/replay.err" && exit 2
+       mismatch DEPLOYMENT_MISMATCH "the record disagrees with the proved model and specification" ;;
+    *) cat "$work/replay.err" >&2; die "replay.sh failed" ;;
+  esac
+  replay_steps=$(jq -r .steps "$work/replay/summary.json")
+elif [[ -n $deployment ]]; then
+  die "--deployment applies only to a token build"
+fi
 creation_theorem=$(jq -r '.creation_theorem // empty' "$work/binding.json")
 axioms_of() {
   grep -q "^AXIOMS $1 " "$work/axioms.txt" || die "no axiom audit line for $1"
@@ -107,6 +135,9 @@ jq -n \
   --arg creation_axioms "$creation_axioms" \
   --arg creation_sha "$creation_sha" \
   --arg dir "$artifacts" \
+  --arg deployment "$deployment" \
+  --arg deployment_sha "$([[ -z $deployment ]] || sha256sum <"$deployment" | cut -d' ' -f1)" \
+  --arg replay_steps "$replay_steps" \
   --rawfile sums "$work/sha256sums" \
   'def list: ltrimstr("[") | rtrimstr("]") | split(", ");
   ($b[0].kind) as $kind |
@@ -127,7 +158,9 @@ jq -n \
       runtime_bytes_sha256: $runtime_sha
     },
     source_proof: $b[0].source_proof,
-    scope: (if $kind == "pure" then
+    scope: (if $kind == "token" then
+      "These exact runtime and creation bytes on the RattleVerify.Evm Cancun-subset model, as single-frame transactions (runTx, create), for any hash function keccak, call value, caller, origin and address. token_create: the creation code with any constructor arguments shorter than 2^255 bytes performs Spec.Token.deploy within 200 instructions: it installs exactly the runtime, writes the supply and the holder balance and emits the issuance Transfer log, or reverts with empty data. token_step: for storage that represents a ledger L on the account list K (R keccak roots K σ L), with every account the call names in K, calldata shorter than 2^256 bytes and Distinct keccak roots K, the runtime halts within 2000 instructions with exactly Spec.Token.tx (return or revert data, committed storage, ordered logs); the post-state represents the next ledger on K, and every slot outside the write list of the call is unchanged. token_conservation and token_lifecycle: over any finite sequence of such calls under one hash, after deployment on fresh storage, the balance slots of K sum to the deployed supply. Excludes gas, multi-frame execution, account state beyond one storage map, Keccak collision resistance (assumed only through Distinct), token_alt, the compiler in general, MIR-to-runtime correspondence for the token, and agreement between the model and every EVM implementation beyond the replayed record."
+    elif $kind == "pure" then
       "These exact runtime bytes on the RattleVerify.Evm Cancun-subset model: for any call value, any calldata shorter than 2^256 bytes, any caller, origin, address and initial storage, execution from pc 0 with an empty stack and zeroed memory halts within 64 instructions with exactly Spec.spec k, the initial storage and no logs. Excludes gas, creation code, deployment, the compiler in general, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
     else
       "These exact runtime and creation bytes on the RattleVerify.Evm Cancun-subset model, as one single-frame transaction (runTx): for any call value, any calldata shorter than 2^256 bytes, any caller, origin, address and initial storage, the runtime halts within 64 instructions with exactly the reference effect (" + (if $kind == "caller" then "Spec.callerStep for the bound address: storage unchanged, no logs, origin ignored" else "Spec.stored k: return or revert data and the committed slot 0, every other slot unchanged, no logs" end) + "), and a revert restores the initial storage; the creation code returns exactly these runtime bytes, writes no storage and emits no logs. Excludes gas (including the EIP-2200 SSTORE stipend check), multi-frame execution, deployment transactions and account state beyond one storage map, the compiler in general, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
@@ -138,12 +171,33 @@ jq -n \
       "compiled execution of the binder (byte and field comparisons)",
       "sha256sum for integrity digests",
       "the RattleVerify.Evm model as a description of Cancun for these opcodes"
-    ] + (if $kind == "pure" then [] else [
+    ] + (if $kind == "token" then [
+      "RattleVerify.Binder.bindToken: unproved comparison of EVM.json, the storage plan and the endpoints with the proved token configuration",
+      "replay.sh and rattle-verify replay: compiled comparison of the deployment record with the model and the specification"
+    ] elif $kind == "pure" then [] else [
       "RattleVerify.Binder.storedFor and callerFor: the tables tying the MIR constant and the configured address to a runtime theorem",
       "RattleVerify.Binder.bindWrapped: unproved comparison of EVM.json, endpoints and abi.json with the proved configuration"
     ] end))
   }
-  + (if $kind == "pure" then {} else {
+  + (if $kind == "token" then {
+      creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha },
+      lifecycle_theorems: ["RattleVerify.Proof.TokenCorrect.token_correct", "RattleVerify.Proof.TokenStep.token_conservation",
+        "RattleVerify.Proof.TokenCreate.create_R", "RattleVerify.Proof.TokenCreate.token_lifecycle"],
+      hypotheses: [
+        "token_step: 2000 ≤ fuel",
+        "token_step: call.calldata.length < 2^256",
+        "token_step: Distinct call.keccak roots K (the balance, allowance and supply slots of K are pairwise distinct)",
+        "token_step: R call.keccak roots K σ L (storage represents the ledger on K)",
+        "token_step: Covered K call (every account the decoded call names is in K)",
+        "token_create: 200 ≤ fuel",
+        "token_create: args.length < 2^255",
+        "token_conservation: every call is Admitted (same hash, short calldata, covered) and Inv K L holds initially",
+        "token_lifecycle: fresh storage, zero call value, deployArgs and Ledger.create succeed, holder ∈ K, K has no duplicates"
+      ],
+      deployment: { record: $deployment, record_sha256: $deployment_sha, replayed_steps: ($replay_steps | tonumber),
+        result: "every step agrees with RattleVerify.Evm and Spec.Token" },
+      configuration: { kind: $kind, roots: { supply: 0, balances: 1, allowances: 2 } }
+    } elif $kind == "pure" then {} else {
       creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha },
       configuration: { kind: $kind, allowed: $b[0].allowed }
     } end)' >"$stage/report.json"
