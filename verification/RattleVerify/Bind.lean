@@ -1,6 +1,7 @@
 import Lean.Data.Json
 import RattleVerify.Mir
 import RattleVerify.Runtimes
+import RattleVerify.TokenBytes
 import RattleVerify.Proof.Create
 
 /-!
@@ -242,6 +243,7 @@ def checkSourceProof (build : Json) : B Json := do
 
 def schema2 : String := "rattle-evm.build/2"
 def schema3 : String := "rattle-evm.build/3"
+def schema4 : String := "rattle-evm.build/4"
 
 /-- `0x<lowercase hex>\n`, decoded. -/
 def hexFile (text code name : String) : B (List UInt8) := do
@@ -339,17 +341,13 @@ def bindWrapped (i : Inputs) (build : Json) (mir : MirFacts) (sourceProof : Json
   pure { k := mir.k, kind, theorem_, creationTheorem := some "RattleVerify.Proof.create_installs", allowed,
          crate := mir.crate, target := mir.target, compiler := mir.compiler, sourceProof }
 
-def bindArtifacts (i : Inputs) : B Binding := do
-  let build ← match Json.parse i.buildJson with
-    | .ok j => pure j
-    | .error e => fail "MANIFEST_FIELD" s!"build.json: {e}"
-  let schema ← str build ["schema"]
-  need (schema == schema2 || schema == schema3) "SCHEMA_UNKNOWN" s!"build.json schema `{schema}`"
-  -- Integrity: the directory holds exactly build.json plus the listed outputs, with their digests.
+/-! ## Shared manifest checks -/
+
+/-- Integrity: the directory holds exactly `build.json` plus the listed outputs, with their
+digests, and `mir.txt` is the recorded export. -/
+def checkOutputs (i : Inputs) (build : Json) (required : List String) : B Unit := do
   let outputs ← field build ["outputs"]
   let names := keys outputs
-  let required := ["runtime.hex", "mir.txt", "abi.json"] ++
-    (if schema == schema3 then ["creation.hex", "EVM.json"] else [])
   for req in required do
     need (names.contains req) "MANIFEST_FIELD" s!"outputs lacks {req}"
   let files := i.digests.map (·.1)
@@ -361,11 +359,73 @@ def bindArtifacts (i : Inputs) : B Binding := do
   let some mirDigest := i.digests.lookup "mir.txt" | fail "DIGEST_MISMATCH" "mir.txt is missing"
   need ((← str build ["inputs", "mir_export", "sha256"]) == mirDigest) "DIGEST_MISMATCH"
     "inputs.mir_export is not mir.txt"
-  let sourceProof ← checkSourceProof build
-  -- Target and tools.
+
+/-- Target and tools. -/
+def checkTarget (build : Json) : B Unit := do
   need ((← str build ["evm", "target"]) == "cancun") "MANIFEST_FIELD" "evm.target"
   need ((← field build ["evm", "optimizer"]) == Json.bool false) "MANIFEST_FIELD" "evm.optimizer"
   need ((← str build ["tools", "solc"]) == "0.8.30+commit.73712a01") "MANIFEST_FIELD" "tools.solc"
+
+/-! ## Schema 4: RFC 0007's token -/
+
+/-- The storage plan `token_step` assumes: supply at root 0, balances keyed by one address at
+root 1, allowances keyed by owner then spender at root 2. -/
+def tokenState : Json :=
+  let field (name : String) (root : Nat) (keys : List String) : Json :=
+    Json.mkObj [("name", name), ("root", root), ("keys", Json.arr (keys.map Json.str).toArray),
+      ("type", "uint256")]
+  Json.arr #[field "supply" 0 [], field "balances" 1 ["address"], field "allowances" 2 ["address", "address"]]
+
+/-- The six methods `token_correct` covers, as `build.json` lists them. -/
+def tokenSelectors : List (String × String) :=
+  [("totalSupply()", "0x18160ddd"), ("balanceOf(address)", "0x70a08231"),
+   ("allowance(address,address)", "0xdd62ed3e"), ("transfer(address,uint256)", "0xa9059cbb"),
+   ("approve(address,uint256)", "0x095ea7b3"), ("transferFrom(address,address,uint256)", "0x23b872dd")]
+
+/-- Binds a schema 4 set to the token theorems: the configuration names the proved plan, and the
+runtime and creation code equal the proved literals byte for byte. The MIR items are recorded but
+not tied to the runtime; that correspondence is outside RFC 0008. -/
+def bindToken (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
+  let some evmText := i.evmJson | fail "DIGEST_MISMATCH" "EVM.json is missing"
+  let wrapper ← field build ["wrapper"]
+  match Json.parse evmText with
+  | .ok j => need (j == wrapper) "WRAPPER_MISMATCH" "EVM.json differs from build.json's wrapper"
+  | .error e => fail "WRAPPER_MISMATCH" s!"EVM.json: {e}"
+  let some evmDigest := i.digests.lookup "EVM.json" | fail "DIGEST_MISMATCH" "EVM.json is missing"
+  need ((← str build ["inputs", "EVM.json", "sha256"]) == evmDigest) "DIGEST_MISMATCH"
+    "inputs.EVM.json is not the published EVM.json"
+  need ((← str build ["wrapper", "kind"]) == "contract" && (← field build ["wrapper", "version"]) == Json.num 2)
+    "WRAPPER_MISMATCH" "only a version 2 contract plan is proved"
+  let eps ← match (← field build ["endpoints"]).getArr? with
+    | .ok a => pure a.toList
+    | .error _ => fail "MANIFEST_FIELD" "endpoints"
+  let listed ← eps.mapM fun e => do pure ((← str e ["signature"]), (← str e ["selector"]))
+  need (listed == tokenSelectors) "ABI_MISMATCH" "endpoints are not the six proved token methods"
+  let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
+  need (runtime == Runtimes.token) "RUNTIME_NOT_PROVED"
+    s!"runtime.hex ({runtime.length} bytes) is not the proved token runtime"
+  let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
+  let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
+  need (creation == Runtimes.tokenCreation) "CREATION_MISMATCH"
+    "creation.hex is not the proved token creation code"
+  need ((← field build ["wrapper", "state"]) == tokenState) "PLAN_MISMATCH"
+    "the storage plan is not supply, balances and allowances at roots 0, 1 and 2"
+  pure { k := 0, kind := "token", theorem_ := "RattleVerify.Proof.TokenStep.token_step",
+         creationTheorem := some "RattleVerify.Proof.TokenCreate.token_create",
+         crate := ← str build ["contract", "crate"], target := ← str build ["contract", "target"],
+         compiler := ← str build ["rattle", "compiler_source_hash"], sourceProof }
+
+def bindArtifacts (i : Inputs) : B Binding := do
+  let build ← match Json.parse i.buildJson with
+    | .ok j => pure j
+    | .error e => fail "MANIFEST_FIELD" s!"build.json: {e}"
+  let schema ← str build ["schema"]
+  need (schema == schema2 || schema == schema3 || schema == schema4) "SCHEMA_UNKNOWN" s!"build.json schema `{schema}`"
+  checkOutputs i build (["runtime.hex", "mir.txt", "abi.json"] ++
+    (if schema == schema3 || schema == schema4 then ["creation.hex", "EVM.json"] else []))
+  let sourceProof ← checkSourceProof build
+  checkTarget build
+  if schema == schema4 then bindToken i build sourceProof else
   -- The MIR term, and the manifest's agreement with it.
   let mir ← parseMir i.mirTxt
   need ((← str build ["contract", "crate"]) == mir.crate &&

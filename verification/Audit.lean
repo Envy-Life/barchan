@@ -20,7 +20,9 @@ open Lean Elab Command in
             ``RattleVerify.Proof.TokenStorage.distinct_of_nodup,
             ``RattleVerify.Proof.Token.spend_ok, ``RattleVerify.Proof.Token.spend_revert,
             ``RattleVerify.Proof.Token.move_ok, ``RattleVerify.Proof.Token.move_revert,
-            ``RattleVerify.Proof.TokenCorrect.token_correct] do
+            ``RattleVerify.Proof.TokenCorrect.token_correct, ``RattleVerify.Proof.TokenStep.token_step,
+            ``RattleVerify.Proof.TokenStep.token_conservation, ``RattleVerify.Proof.TokenCreate.token_create,
+            ``RattleVerify.Proof.TokenCreate.create_R, ``RattleVerify.Proof.TokenCreate.token_lifecycle] do
     let axs ← liftCoreM (collectAxioms n)
     IO.println s!"AXIOMS {n} {axs.toList}"
     for a in axs do
