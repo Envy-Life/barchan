@@ -70,12 +70,15 @@ for tool in curl tar sha256sum git; do
   command -v "$tool" > /dev/null || die "missing $tool"
 done
 
-# fetch URL FILE SHA256: downloads once and checks the digest every time.
+# fetch URL FILE SHA256: downloads once and checks the digest every time. A download takes the final name only
+# after it matches, so an interrupted or tampered download is never reused.
 fetch() {
-  local url=$1 file=$2 sha=$3
+  local url=$1 file=$2 sha=$3 part
   if [ ! -s "$file" ]; then
-    curl -fsSL --retry 3 -o "$file.part" "$url"
-    mv "$file.part" "$file"
+    part=$(mktemp "$file.XXXXXX.part")
+    curl -fsSL --retry 3 -o "$part" "$url" || { rm -f "$part"; die "could not download $url"; }
+    echo "$sha  $part" | sha256sum --check --quiet - || { rm -f "$part"; die "$url does not match its pinned digest"; }
+    mv "$part" "$file"
   fi
   echo "$sha  $file" | sha256sum --check --quiet - || die "$file does not match its pinned digest; delete it and run again"
 }
@@ -146,7 +149,10 @@ if $with_rattle; then
   revision=$(git -C "$root/vendor/rattle" rev-parse HEAD)
   [ "$revision" = "$RATTLE_REVISION" ] || die "vendor/rattle is at $revision, not the pinned $RATTLE_REVISION"
   # The bootstrap writes vendor/rattle/rattle/build/, which a fresh clone or `git clean` loses; keep a copy of
-  # the compiler per revision so that another checkout can reuse it.
+  # the compiler per revision so that another checkout can reuse it. The cache is trusted on first build: it
+  # records the compiler's digest when it stores it and checks that digest when it reuses it, which detects a
+  # damaged copy but not one replaced along with its digest. `rattle-evm build` separately requires the
+  # compiler's source hash to equal rattle/COMPILER_HASH.
   cache=${XDG_CACHE_HOME:-$HOME/.cache}/rattle-evm/rattle-$RATTLE_REVISION
   stamp=$rattle/build/rattle-evm-revision
   if [ -x "$rattle/build/rattle" ] && [ "$(cat "$stamp" 2> /dev/null)" = "$RATTLE_REVISION" ]; then
@@ -155,6 +161,10 @@ if $with_rattle; then
     echo "Adopting $rattle/build/rattle, built before revision stamps; delete build/ to bootstrap again." >&2
     echo "$RATTLE_REVISION" > "$stamp"
   elif [ -x "$cache/rattle" ]; then
+    if [ -f "$cache/rattle.sha256" ]; then
+      (cd "$cache" && sha256sum --check --quiet rattle.sha256) ||
+        die "$cache/rattle does not match its recorded digest; delete $cache and run again"
+    fi
     echo "Reusing the Rattle compiler from $cache" >&2
     mkdir -p "$rattle/build"
     cp "$cache/rattle" "$rattle/build/rattle"
@@ -166,8 +176,14 @@ if $with_rattle; then
   fi
   if [ ! -x "$cache/rattle" ]; then
     mkdir -p "$cache"
-    cp "$rattle/build/rattle" "$cache/rattle.part"
-    mv "$cache/rattle.part" "$cache/rattle"
+    part=$(mktemp "$cache/rattle.XXXXXX")
+    cp "$rattle/build/rattle" "$part"
+    chmod +x "$part"
+    (cd "$cache" && sha256sum < "$part" | sed 's/-$/rattle/' > "rattle.sha256")
+    mv "$part" "$cache/rattle"
+  fi
+  if [ ! -f "$cache/rattle.sha256" ]; then # a cache stored before digests were recorded
+    (cd "$cache" && sha256sum rattle > rattle.sha256)
   fi
 fi
 env_lines

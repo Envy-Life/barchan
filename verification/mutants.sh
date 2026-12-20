@@ -26,11 +26,9 @@ fi
 addr_a=0x1111111111111111111111111111111111111111
 addr_b=0x2222222211111111111111111111111111111111
 
-if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
-  export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
-elif [[ -x $repo/.toolchain/lean/bin/lake ]]; then
-  export PATH=$repo/.toolchain/lean/bin:$PATH
-fi
+# shellcheck source=verification/lean-env.sh
+source "$here/lean-env.sh"
+use_pinned_lean
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }

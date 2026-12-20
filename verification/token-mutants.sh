@@ -29,9 +29,9 @@ usage="usage: token-mutants.sh <token-dir> <token-deployment.json> <token_alt-di
 token=$(cd "$1" && pwd); record=$(realpath -- "$2")
 token_alt=$(cd "$3" && pwd); record_alt=$(realpath -- "$4")
 
-if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
-  export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
-fi
+# shellcheck source=verification/lean-env.sh
+source "$here/lean-env.sh"
+use_pinned_lean
 for tool in lake jq python3 sha256sum; do
   command -v "$tool" >/dev/null || { echo "$tool is not installed" >&2; exit 1; }
 done
