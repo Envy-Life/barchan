@@ -1,0 +1,47 @@
+# How a contract moves through rattle-evm
+
+This guide follows one crate from its declarations to a published, tested and replayed contract. It names the module that owns each decision, so you know where a new rule, test or example belongs. The [glossary](rfcs/README.md#glossary) defines the terms. The module documentation in `src/` gives each rule in full.
+
+## The pipeline
+
+`rattle-evm build rattle/examples/token` runs these stages in order. `test` runs `build`, then stage 6. `translate` skips stages 1–3: it reads a MIR export directly and publishes an `unchecked` build.
+
+| Stage | Owner | Decides |
+| --- | --- | --- |
+| 1 · Configuration | [`wrapper`](../src/wrapper.rs), [`declare`](../src/declare/), [`contract`](../src/contract.rs), [`inputs`](../src/inputs.rs) | Which configuration the crate has: none (a pure contract), an `EVM.json` wrapper or plan, or a `CONTRACT` (never both). `declare` parses `CONTRACT` and resolves its names to a `contract::Plan`. `contract` owns the plan's rules and its JSON form, and re-checks every generated plan. `inputs` snapshots the crate's sources so a build cannot mix two versions of them. |
+| 2 · Proof and export | [`tools::bazel`](../src/tools/bazel.rs), [`rattle/defs.bzl`](../rattle/defs.bzl), [`rattle/export`](../rattle/export/), [`mir`](../src/mir/) | Bazel proves the crate with Rattle and exports the MIR that Rattle's verdict checked. `mir::export` reads the text format (`mir 2` to `mir 5`), `mir::validate` admits the supported subset, and `mir::analysis` models each function's domain and paths. |
+| 3 · Guards | [`guard`](../src/guard.rs) | The generated Rattle crates under `rattle/gen/`: the guard proof (every input the EVM guards admit meets the source precondition) and the host table that Rattle's interpreter runs. |
+| 4 · Code generation | [`codegen`](../src/codegen/), [`layout`](../src/layout.rs) | The ABI (`codegen::abi`), function bodies (`body`), the plan's endpoints, storage, events and constructor (`plan`), the storage and caller wrappers, and one Yul object (`yul`). `layout` places mappings as Solidity does. Code generation runs again when artifacts are read back, so it must be deterministic. |
+| 5 · Publication | [`artifacts`](../src/artifacts.rs), [`tools::solc`](../src/tools/solc.rs) | solc compiles the Yul. `build.json` records every input and output digest and the proof status. Publication is atomic: a staging directory is renamed into `out/<crate>`, and an `unchecked` build never replaces a `proved` one. |
+| 6 · Testing | [`evmtest`](../src/evmtest.rs), [`oracle`](../src/oracle/), [`vectors`](../src/vectors.rs), [`scenarios`](../src/scenarios.rs), [`tools::anvil`](../src/tools/anvil.rs) | `artifacts::published` re-derives the Yul and ABI from `mir.txt` and `EVM.json` and checks every digest. The call matrix then runs on a disposable loopback Anvil node against the independent `oracle`: every `u8` or `u16` input, the `VECTORS` of a word plan, or the `SCENARIOS` transactions of a stateful plan. `--record` writes the deployment record. |
+| 7 · Runtime proofs | [`verification/`](../verification/README.md) | A separate Lean project. It binds an artifact directory to a theorem about its exact bytes, and replays a deployment record through its EVM model. It reads artifacts and never builds them. |
+
+`src/main.rs` orchestrates these stages.
+
+## Trace one field: `balances` in the token
+
+[`rattle/examples/token/CONTRACT`](../rattle/examples/token/CONTRACT) declares `storage balances: address => uint256 @ 1`.
+
+1. **Parse.** `declare::syntax` reads the declaration and its type. A typo such as `adress` fails here, with the line and column.
+2. **Resolve.** `declare::resolve` puts `balances` in the namespace that items, fields and events share. A second `storage balances: address => uint256 @ 3` on line 9 fails the build with ``9:9: duplicate name `balances`: already declared at 7:9 as a storage field``, and so would an `event balances(…)`. It also checks that mapping keys are addresses and that roots are distinct. `let balance = balances[account]` becomes plan step `{"read": "balances", "keys": ["arg.0"]}`, and the statements of each body are numbered in document order. The unit test `bad_declarations_name_the_conflict` in `src/declare/mod.rs` covers every naming error.
+3. **Re-check.** `contract::Plan::parse` reads the generated JSON again, and `wrapper::Wrapper::load` requires it to equal the resolved plan. `build` publishes this JSON as `EVM.json`. [`tests/declare.rs`](../tests/declare.rs) pins the published bytes of every declared example.
+4. **Lower.** `codegen::plan` turns the read into `sload(map_slot(a_0, 1))` and adds the `map_slot` helper. It also checks that `view balanceOf` writes nothing.
+5. **Test.** The `ORACLE` line `token supply 0 balances 1 allowances 2` gives the independent model, `oracle::token`, the same roots. It computes each slot with `layout::nested`. After each `SCENARIOS` step the runner compares every listed storage word, the writes and the logs with the model.
+6. **Prove.** `verification/check.sh` binds the token's exact runtime and creation bytes to `token_correct` and `token_create` only if the whole plan, including `balances` at root 1, is the proved token's. `token_alt` keeps `balances` at root 3, so it is not bound. Only the replay of its deployment record covers it.
+
+A failed build never replaces the last good `out/<crate>`: publication happens only after every stage passes. Use a fresh `--out` when you need to be sure a directory came from this run.
+
+## Where a change belongs
+
+| You are adding | Rule | Test | Example or fixture |
+| --- | --- | --- | --- |
+| `CONTRACT` syntax | `declare::syntax` | a unit test in `src/declare/mod.rs` | — |
+| A naming or scoping rule | `declare::resolve` | `bad_declarations_name_the_conflict` | — |
+| A plan rule (any spelling) | `contract` | `tests/contract.rs` | a changed `EVM.json` in the test |
+| A MIR construct | `mir::export`, `mir::validate` | `tests/translator.rs`, `tests/arithmetic.rs`, `tests/word_math.rs` | a **real** export under `tests/fixtures/`, with provenance in its README |
+| Generated code | `codegen` | the crate's `tests/*.rs`, then the ignored Anvil test | an example crate and its alternate in `rattle/examples/` |
+| An oracle model | `oracle` | the crate's tests | the example's `ORACLE` |
+| A build failure diagnostic | where the input is read | `scripts/failure-cases.sh` | a scratch crate in the script |
+| A runtime theorem | `verification/RattleVerify/` | `verification/mutants.sh` or `token-mutants.sh` | committed evidence in `verification/evidence/` |
+
+Keep the oracle, the translator's interpreter (`mir::interp`) and the Lean specification independent. The oracle shares only type names, decimal parsing and the Keccak wrapper with the implementation. Each of these is pinned by a check that does not use it; see [`src/oracle/mod.rs`](../src/oracle/mod.rs).

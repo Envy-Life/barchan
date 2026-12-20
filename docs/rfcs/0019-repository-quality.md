@@ -10,7 +10,7 @@ Inspect the whole repository, fix the problems that make this difficult, and dem
 
 At the baseline, [RFC 0008](0008-stateful-verification.md) still describes a draft after [#18](https://github.com/Envy-Life/rattle-evm/pull/18) merged. The [index](README.md#what-each-layer-establishes) lists only two proved runtimes. The [verification guide](../../verification/README.md) covers more, while [CI](../../.github/workflows/ci.yml) binds only the two original fixtures. A merge, a theorem and a passing CI job answer different questions.
 
-[Cargo metadata](../../Cargo.toml) describes a single-function translator and declares Apache-2.0, but the root lacks a license file. [Declaration handling](../../src/declare.rs) combines lexing, parsing, resolution and tests. Use actual changes that cross these boundaries to justify a split or explain why the code belongs together.
+[Cargo metadata](../../Cargo.toml) describes a single-function translator and declares Apache-2.0, but the root lacks a license file. [Declaration handling](../../src/declare/) combines lexing, parsing, resolution and tests. Use actual changes that cross these boundaries to justify a split or explain why the code belongs together.
 
 ## Acceptance criteria
 
