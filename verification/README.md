@@ -16,6 +16,19 @@ Every script sources [`lean-env.sh`](lean-env.sh), which takes Lean from `.toolc
 
 `check.sh` and `mutants.sh` need GNU coreutils and findutils (`sha256sum`, `realpath -m`, `find -printf`), `jq`, `xxd` and `git`. `anvil-compare.sh` also needs Anvil 1.5.1 and `curl` (`eval "$(scripts/setup-toolchain.sh --env)"`). None of the scripts run Bazel.
 
+### Resources
+
+Measured on 2026-12-21 on one x86-64 Linux machine (28 cores, 123 GiB RAM, other jobs running) at the Lean pin:
+
+| Step | Wall time | Peak memory |
+| --- | --- | --- |
+| Clean `lake build` (`check.sh --clean`) | 39 minutes | 14.5 GiB; building `Proof/TokenCreate.lean` alone takes 12 GiB |
+| `leanchecker RattleVerify`, default threads | 2 minutes | 41 GiB |
+| The same with `LEAN_NUM_THREADS=1` | 2.5 minutes | 14.6 GiB, set by `Proof/TokenDecode` |
+| Each later `check.sh` on the same build | About 1 second | Small: the replay is reused |
+
+`leanchecker` replays every module in parallel, one Lean worker per core, so set `LEAN_NUM_THREADS` to bound its memory. Lean itself takes about 3 GiB of disk and the build about 260 MiB. The token proofs added by RFC 0008 stage 3 set these peaks; a standard GitHub-hosted runner has 7 to 16 GiB, which is why CI's `runtime-proofs` job has failed since they merged (see [maintenance](../docs/maintenance.md#owner-only-actions)).
+
 ## Commands
 
 Run these from the repository root. Each output directory must not exist yet. [CI](../.github/workflows/ci.yml) runs the first block, plus `opcodes.sh` and the evidence comparison; it cannot run the second, which needs Rattle. [What each check establishes](../docs/verification-claims.md) lists which claims each command supports.
