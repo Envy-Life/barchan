@@ -89,7 +89,7 @@ theorem stored_correct {code : List UInt8} {k : Nat} (L : StoredLayout code k) (
     (call : Call) (σ : Storage) (hvalid : call.Valid) :
     runTx 64 code call σ = storedTx σ (stored k call.value.toNat call.calldata (σ 0).toNat) := by
   show runTx 64 code call σ = storedTx σ (stored k call.value.toNat call.calldata (σ 0#256).toNat)
-  obtain ⟨v, cd, c, o, a⟩ := call
+  obtain ⟨v, cd, c, o, a, H⟩ := call
   simp only [Call.Valid] at hvalid
   simp only [runTx, run, L.dests]
   have hk' : k < 255 := by omega
@@ -188,7 +188,7 @@ theorem caller_sub_eq_zero (c A : Addr) : (c.setWidth 256 - A.setWidth 256 = 0#2
 theorem caller_correct {code : List UInt8} {A : Addr} (L : CallerLayout code A)
     (call : Call) (σ : Storage) (hvalid : call.Valid) :
     runTx 64 code call σ = pureTx σ (callerStep A.toNat call.value.toNat call.calldata call.caller.toNat) := by
-  obtain ⟨v, cd, c, o, a⟩ := call
+  obtain ⟨v, cd, c, o, a, H⟩ := call
   simp only [Call.Valid] at hvalid
   simp only [runTx, run, L.dests]
   by_cases hv : v = 0#256

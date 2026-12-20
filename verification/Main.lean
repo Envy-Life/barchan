@@ -10,7 +10,8 @@ one outcome line: `return <hex>`, `revert <hex>`, `invalid <fault>`, `unsupporte
 `rattle-verify table <runtime-hex> <k>` prints model and reference outcomes for the whole
 comparison matrix as tab-separated `value calldata model spec` lines. `table-stored <hex> <k>` and
 `table-caller <hex> <allowed>` do the same for the RFC 0008 storage and caller runtimes, across
-initial slot values or across callers and origins.
+initial slot values or across callers and origins. `rattle-verify opcodes` runs the stage 3
+conformance programs of `RattleVerify/Conformance.lean` as `name code model` lines.
 -/
 
 open RattleVerify
@@ -32,9 +33,13 @@ def showOutcome : Spec.Outcome → String
   | .ret d => s!"return 0x{hexOf d}"
   | .revert d => s!"revert 0x{hexOf d}"
 
+/-- The hash the executable model runs with. No theorem depends on it. -/
+def keccakWord (bs : List UInt8) : Evm.Word := Evm.ofBytes (Keccak.keccak256 bs)
+
 /-- A call from the zero address, for the pure runtimes that read neither caller nor storage. -/
 def pureCall (v : Nat) (cd : List UInt8) : Evm.Call :=
-  { value := BitVec.ofNat 256 v, calldata := cd, caller := 0, origin := 0, address := 0 }
+  { value := BitVec.ofNat 256 v, calldata := cd, caller := 0, origin := 0, address := 0,
+    keccak := keccakWord }
 
 def parseCall (value cd : String) : Option (Nat × List UInt8) := do
   let v ← value.toNat?
@@ -149,7 +154,7 @@ def storage0 (σ0 : Nat) : Evm.Storage := fun k => if k = 0 then BitVec.ofNat 25
 
 def statefulCall (v : Nat) (cd : List UInt8) (caller origin : Nat) : Evm.Call :=
   { value := BitVec.ofNat 256 v, calldata := cd, caller := BitVec.ofNat 160 caller,
-    origin := BitVec.ofNat 160 origin, address := 0 }
+    origin := BitVec.ofNat 160 origin, address := 0, keccak := keccakWord }
 
 /-- The initial values of slot 0 every stored table runs, around each boundary. -/
 def slotValues : List Nat := [0, 1, 252, 253, 254, 255, 256, 2 ^ 255, 2 ^ 256 - 1]
@@ -194,7 +199,28 @@ def parseHexNat (s : String) : Option Nat := do
   let bytes ← Binder.decodeHex (if h.length % 2 == 1 then "0" ++ h else h)
   pure (Spec.beNat bytes)
 
+/-- A word as `0x` and 64 hex digits; an address as `0x` and 40. -/
+def wordHex (w : Evm.Word) : String := "0x" ++ hexOf (Evm.toBytes w)
+
+/-- A transaction's result in the form `opcodes.sh` builds from `eth_call` and the receipt: the
+return data followed by each log as ` log <address> <topics…> data=0x…`, a revert with its data, or
+`failed` for any other halt. -/
+def showLogged : Evm.Tx → String
+  | .ok d _ logs => s!"return 0x{hexOf d}" ++ String.join (logs.map fun l =>
+      s!" log {addrHex l.address.toNat}" ++ String.join (l.topics.map fun t => s!" {wordHex t}") ++ s!" data=0x{hexOf l.data}")
+  | .revert d => s!"revert 0x{hexOf d}"
+  | .failed _ => "failed"
+
+/-- `rattle-verify opcodes`: one `name code model` line per conformance program. -/
+def opcodesCmd : IO UInt32 := do
+  for (name, code) in Conformance.cases do
+    let call : Evm.Call := { value := 0, calldata := [], caller := 0, origin := 0,
+                             address := Conformance.address, keccak := keccakWord }
+    IO.println s!"{name}\t0x{hexOf code}\t{showLogged (Evm.runTx 2000 code call (fun _ => 0))}"
+  pure 0
+
 def main : List String → IO UInt32
+  | ["opcodes"] => opcodesCmd
   | ["bind", dir, digests] => bindCmd dir digests
   | ["run", code, value, cd] =>
     match Binder.decodeHex ((code.dropPrefix? "0x").map (·.toString) |>.getD code), parseCall value cd with

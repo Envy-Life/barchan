@@ -86,22 +86,9 @@ kind=$(jq -r .kind "$work/binding.json")
 runtime=$(tr -d '\n' <"$artifacts/runtime.hex")
 
 # --- A private node on loopback. The OS picks a free port, so no other node can answer. ----------
-anvil --host 127.0.0.1 --port 0 --hardfork cancun >"$work/anvil.log" 2>&1 &
-anvil_pid=$!
-port=""
-for _ in $(seq 100); do
-  port=$(sed -n 's/^Listening on 127\.0\.0\.1:\([0-9]*\)$/\1/p' "$work/anvil.log" | head -1)
-  [[ -z $port ]] || break
-  kill -0 "$anvil_pid" 2>/dev/null || break
-  sleep 0.1
-done
-[[ -n $port ]] || { cat "$work/anvil.log" >&2; die "could not start anvil on loopback"; }
-url=http://127.0.0.1:$port
-
-rpc() {
-  curl -sf -H 'content-type: application/json' "$url" \
-    -d "$(jq -cn --arg m "$1" --argjson p "$2" '{jsonrpc:"2.0",id:1,method:$m,params:$p}')"
-}
+# shellcheck source=verification/anvil-node.sh
+source "$here/anvil-node.sh"
+start_node "$work/anvil.log"
 
 from=0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266
 if [[ $kind == pure ]]; then
@@ -119,10 +106,7 @@ if [[ $kind == pure ]]; then
     params=$(jq -cn --arg f "$from" --arg t "$address" --arg d "$calldata" --arg v "$(printf '0x%x' "$value")" \
       '[{from:$f,to:$t,data:$d,value:$v},"latest"]')
     response=$(rpc eth_call "$params") || die "eth_call failed for value $value calldata $calldata"
-    anvil_outcome=$(jq -r '
-      if has("result") then "return " + .result
-      elif (.error.message // "" | test("revert")) then "revert " + ((.error.data // "0x") | if type == "string" then . else "0x" end)
-      else "error " + (.error.message // "unknown") end' <<<"$response")
+    anvil_outcome=$(call_outcome <<<"$response")
     printf '%s\t%s\t%s\t%s\t%s\n' "$value" "$calldata" "$model" "$spec" "$anvil_outcome" >>"$work/results.tsv"
   done <"$work/table.tsv"
   method="anvil_setCode of runtime.hex at a fixed address, then eth_call per case on loopback"
@@ -176,10 +160,7 @@ else
     params=$(jq -cn --arg f "$origin" --arg t "$to" --arg d "$calldata" --arg v "$v" --arg g "$gas" \
       '[{from:$f,to:$t,data:$d,value:$v,gas:$g},"latest"]')
     response=$(rpc eth_call "$params") || die "eth_call failed for $calldata"
-    outcome=$(jq -r '
-      if has("result") then "return " + .result
-      elif (.error.message // "" | test("revert")) then "revert " + ((.error.data // "0x") | if type == "string" then . else "0x" end)
-      else "error " + (.error.message // "unknown") end' <<<"$response")
+    outcome=$(call_outcome <<<"$response")
     receipt=$(send "$origin" "$to" "$calldata" "$v") || die "the transaction failed to mine for $calldata"
     after=$(storage_at "$address" 0x0)
     slot4=$(storage_at "$address" 0x4)

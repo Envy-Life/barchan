@@ -76,7 +76,7 @@ theorem drop_four (cd : List UInt8) (h : cd.length = 36) : cd.drop 4 = window cd
 theorem correct {code : List UInt8} {k : Nat} (L : Layout code k) (hk : k = 1 ∨ k = 2)
     (call : Call) (σ : Storage) (hvalid : call.Valid) :
     run 64 code call σ = ⟨toHalt (spec k call.value.toNat call.calldata), σ, []⟩ := by
-  obtain ⟨v, cd, c, o, a⟩ := call
+  obtain ⟨v, cd, c, o, a, H⟩ := call
   simp only [Call.Valid] at hvalid
   simp only [run, L.dests]
   have hk' : k < 255 := by omega
