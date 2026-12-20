@@ -4,6 +4,8 @@
 //! reference token. None of them is compiler output. The tests that need the pinned solc read it from
 //! `RATTLE_EVM_SOLC` and are ignored by default.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -11,8 +13,17 @@ use num_bigint::BigUint;
 use serde_json::Value;
 
 use rattle_evm::address::Address;
+use rattle_evm::codegen;
 use rattle_evm::codegen::abi::keccak256;
+use rattle_evm::evmtest::{self, Report};
+use rattle_evm::oracle::Oracle;
 use rattle_evm::oracle::token::{self, Call, Event, MAX, Step, Token};
+use rattle_evm::scenarios::Scenarios;
+
+use common::{load, publish, swap_bytecode, tools, wrapper};
+
+/// The real export of `rattle/examples/token`, whose items both token plans call.
+const EXPORT: &str = "token/real-token";
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/token").join(name)
@@ -351,5 +362,142 @@ fn the_token_scenarios_are_rendered_from_their_sources() {
         }
         let file = std::fs::read_to_string(&path).unwrap_or_default();
         assert!(file == text, "{example}/SCENARIOS is stale; rerun with RATTLE_EVM_BLESS=1 to record");
+    }
+}
+
+fn example(name: &str, file: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name).join(file);
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// Both plans lower over the real export to exactly the recorded interface, and differ only in their roots.
+#[test]
+fn the_token_plans_lower_to_the_recorded_abi() {
+    let lower = |name: &str| codegen::contract(&load(EXPORT), Some(&wrapper(&example(name, "EVM.json")))).unwrap();
+    let ((abi, yul), (alt_abi, alt_yul)) = (lower("token"), lower("token_alt"));
+    let mut got: Vec<(String, String)> =
+        abi.functions.iter().map(|f| (f.signature(), format!("0x{}", hex::encode(f.selector())))).collect();
+    let json = abi.json();
+    for event in json.as_array().unwrap().iter().filter(|e| e["type"] == "event") {
+        let name = event["name"].as_str().unwrap();
+        let signature = format!("{name}(address,address,uint256)");
+        got.push((signature.clone(), hex_of(&keccak256(signature.as_bytes()))));
+        assert_eq!(event["inputs"][0]["indexed"], true, "{name}");
+        assert_eq!(event["inputs"][1]["indexed"], true, "{name}");
+        assert_eq!(event["inputs"][2]["indexed"], false, "{name}");
+    }
+    let mut want = recorded();
+    got.sort();
+    want.sort();
+    assert_eq!(got, want);
+    assert_eq!(abi.json(), alt_abi.json(), "the same ABI");
+    assert_ne!(yul, alt_yul, "other roots");
+    assert!(yul.contains("sload(map_slot(caller(), map_slot(a_0, 2)))"), "transferFrom reads allowance(from, caller)");
+}
+
+/// The line number of the first step `text` after the comment that starts with `# {section}`.
+fn line_of(section: &str, text: &str) -> String {
+    let file = example("token", "SCENARIOS");
+    let lines: Vec<&str> = file.lines().collect();
+    let start = lines.iter().position(|l| l.starts_with(&format!("# {section}"))).expect("the section");
+    let i = start + lines[start..].iter().position(|l| *l == text).expect("the step in the section");
+    format!("SCENARIOS line {} `{text}`", i + 1)
+}
+
+fn run(dir: &Path, anvil: &Path, name: &str) -> Report {
+    let oracle = Oracle::parse(&example(name, "ORACLE")).unwrap();
+    let scenarios = Scenarios::parse(&example(name, "SCENARIOS")).unwrap();
+    evmtest::run_scenarios(dir, anvil, &oracle, &scenarios).unwrap().0
+}
+
+/// Both plans over the real export pass every scenario. Not a proved run: use `rattle-evm test`.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn the_token_scenarios_run_on_anvil() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    for name in ["token", "token_alt"] {
+        let dir = publish(&tmp.path().join(name), &solc, EXPORT, Some(&example(name, "EVM.json")));
+        let report = run(&dir, &anvil, name);
+        assert!(report.failed.is_empty(), "{name}: {:#?}", report.failed);
+        println!("{name}: {} checks passed", report.passed.len());
+    }
+    let alt = publish(&tmp.path().join("cross"), &solc, EXPORT, Some(&example("token_alt", "EVM.json")));
+    let report = run(&alt, &anvil, "token");
+    assert!(!report.failed.is_empty(), "the token model must reject token_alt's layout");
+}
+
+/// One textual edit of the published Yul: the text and its replacement.
+type Edit = (String, String);
+
+/// RFC 0007's negative controls: each mutant runtime differs from the published Yul in one place, and the
+/// named scenario step must report it.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn the_runner_catches_token_mutants() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let transfer = hex::encode(keccak256(b"Transfer(address,address,uint256)"));
+    let approval = hex::encode(keccak256(b"Approval(address,address,uint256)"));
+    let spend_write = "sstore(map_slot(caller(), map_slot(a_0, 2)), or(s3_0, shl(128, s3_1)))";
+    let mutants: Vec<(&str, Vec<Edit>, String)> = vec![
+        (
+            "allowance keys exchanged",
+            vec![
+                (
+                    "sload(map_slot(caller(), map_slot(a_0, 2)))".into(),
+                    "sload(map_slot(a_0, map_slot(caller(), 2)))".into(),
+                ),
+                (spend_write.into(), "sstore(map_slot(a_0, map_slot(caller(), 2)), or(s3_0, shl(128, s3_1)))".into()),
+            ],
+            line_of("issuance", "transfer-from s a b 7"),
+        ),
+        (
+            "a self-transfer credits after debiting",
+            vec![("switch eq(caller(), a_0)".into(), "switch 0".into())],
+            line_of("shared", "transfer a a 2"),
+        ),
+        (
+            "the delegated amount is truncated to 128 bits",
+            vec![("let a_2 := calldataload(68)".into(), format!("let a_2 := and(calldataload(68), {})", u128::MAX))],
+            line_of(
+                "policy",
+                "transfer-from s a b 115792089237316195423570985008687907853269984665640564039457584007913129639934",
+            ),
+        ),
+        (
+            "a zero transfer logs nothing",
+            vec![(
+                format!("log3(0, 32, 0x{transfer}, caller(), a_0)"),
+                format!("if a_1 {{ log3(0, 32, 0x{transfer}, caller(), a_0) }}"),
+            )],
+            line_of("issuance", "transfer a b 0"),
+        ),
+        (
+            "transferFrom emits Approval",
+            vec![(format!("log3(0, 32, 0x{transfer}, a_0, a_1)"), format!("log3(0, 32, 0x{approval}, a_0, a_1)"))],
+            line_of("issuance", "transfer-from s a b 7"),
+        ),
+        (
+            "an allowance of M is never spent",
+            vec![(spend_write.into(), format!("if iszero(eq(r2, not(0))) {{ {spend_write} }}"))],
+            line_of("policy", "transfer-from s a s 1"),
+        ),
+    ];
+    for (i, (what, edits, needle)) in mutants.iter().enumerate() {
+        let dir = publish(&tmp.path().join(format!("m{i}")), &solc, EXPORT, Some(&example("token", "EVM.json")));
+        let mut yul = std::fs::read_to_string(dir.join("token.yul")).unwrap();
+        for (from, to) in edits {
+            assert_eq!(yul.matches(from.as_str()).count(), 1, "{what}: `{from}` must occur once");
+            yul = yul.replacen(from.as_str(), to, 1);
+        }
+        swap_bytecode(&dir, &solc, &yul);
+        let report = run(&dir, &anvil, "token");
+        assert!(
+            report.failed.iter().any(|f| f.contains(needle.as_str())),
+            "{what}: not caught at {needle}; failures {:#?}",
+            report.failed.iter().take(5).collect::<Vec<_>>()
+        );
+        println!("{what}: caught at {needle}");
     }
 }
