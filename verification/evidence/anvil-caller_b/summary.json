@@ -1,0 +1,14 @@
+{
+  "schema": "rattle-evm.anvil-compare/1",
+  "result": "agree",
+  "k": 1,
+  "kind": "caller",
+  "crate": "caller_b",
+  "runtime_bytes_sha256": "a10372d69f1029d2ac2cabce9c12822355e22824b791c794dbcc1e0b7aad5211",
+  "cases": 91,
+  "anvil": "anvil Version: 1.5.1-v1.5.1",
+  "hardfork": "cancun",
+  "method": "mined deployment of creation.hex; per case anvil_setStorageAt of slot 0, eth_call and a mined transaction from the case's origin, through a forwarder at the caller's address when they differ; slot 0 and slot 4 read with eth_getStorageAt",
+  "invocation": "verification/anvil-compare.sh <artifact-dir> --out <new-dir>",
+  "columns": "slot0 before, caller, origin, value, calldata, model (RattleVerify.Evm.runTx), spec, anvil (eth_call outcome and slot 0 after the mined transaction), receipt check"
+}
