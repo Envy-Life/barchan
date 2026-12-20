@@ -13,15 +13,18 @@ Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) 
 | [0004 · Checked arithmetic](0004-arithmetic.md) | Can a `u16` function branch and run only the checked arithmetic it selects? | Implemented, #6 | 0001 | — | `quote`, `quote_alt`; `tests/arithmetic.rs` |
 | [0005 · Runtime proofs](0005-runtime-proof.md) | Can Lean prove the exact `counter` and `add_two` runtime bytes correct for every call? | Implemented, #7 | 0001's output | — | `verification/` |
 | [0009 · Wave 1 review](0009-wave-1-integration.md) | Does the merged tree keep one owner per rule and reproduce every claim? | Proposed | 0001–0005 | — | Evidence report |
+| [Wave 2 plan](wave-2.md) | Can the compiler support a fixed-supply ERC-20 and prove its state transitions? | In progress | 0001–0005, 0009 | 0017 | RFCs 0006–0008 and 0010 |
+| [0017 · Wave 3](0017-wave-3-contract-authoring.md) | Can we author a token without hand-writing JSON and extend it with mint and burn? | Proposed | Wave 2 | — | Proposed checks for both token layouts and managed supply |
 
-The [Wave 2 plan](wave-2.md) holds RFCs 0006–0008 and 0010. Numbers are never reused.
+The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never reused.
 
 ## How the program fits together
 
 1. **Milestone 1 (RFC 0001)** built the whole pipeline once, for the smallest useful function. A proved Rattle crate is exported as MIR, validated, given a generated guard proof, translated to Yul, compiled by solc and tested on Anvil against an independent oracle.
 2. **Wave 1 (RFCs 0002–0005)** extended that pipeline in four independent directions at once: state (storage), identity (the caller), arithmetic (width and one branch) and assurance (a bytecode proof). Each RFC is a milestone of its own (2 to 5). The [Wave 1 guide](wave-1.md) fixed the contracts between them: the wrapper format, the dispatcher, `build/3` and the artifact and proof contract.
 3. **RFC 0009** reviews the merged tree before anything else starts, so the next milestone begins from one owner per rule and reproducible evidence.
-4. **Next.** The [Wave 2 plan](wave-2.md). Each later RFC should state which row of the [deferred work](#deferred-work) below it picks up and link back here.
+4. **[Wave 2](wave-2.md)** adds contract plans, stateful execution, a fixed-supply ERC-20 and work on bytecode proofs.
+5. **[Wave 3](0017-wave-3-contract-authoring.md)** proposes typed contract declarations and takes up word multiplication, division, nested branches, checked MIR correspondence, Lean in CI, roles, minting and burning from [deferred work](#deferred-work).
 
 ## What each layer establishes
 
@@ -86,4 +89,4 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 
 ## Writing a new RFC
 
-Follow the [rattle-rfc skill](../../.agents/skills/rattle-rfc/SKILL.md) and use the terms above. State which deferred row the RFC takes up, link its dependencies, and add it to the series table in the same PR.
+From Wave 3 onward, write one RFC per wave. Follow the [rattle-rfc skill](../../.agents/skills/rattle-rfc/SKILL.md) and use the terms above. State the outcome, shared constraints and acceptance tests. Leave PR planning to the implementing agents. Add the proposal to the series table and link the deferred work it takes up.
