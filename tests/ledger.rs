@@ -1,6 +1,6 @@
 //! RFC 0006: the ledger plan, from lowering to mined transactions.
 //!
-//! The tools-free tests lower `rattle/examples/ledger/EVM.json` over the real `balance_math` export, which has the
+//! The tools-free tests lower the plan that `rattle/examples/ledger/CONTRACT` declares over the real `balance_math` export, which has the
 //! same two items, and check the Yul and ABI. The `#[ignore]`d tests need the pinned solc and Anvil
 //! (`RATTLE_EVM_SOLC`, `RATTLE_EVM_ANVIL`): they run the example's `SCENARIOS` against the ledger model and
 //! check that the runner rejects mutant runtimes. They are not proved runs: use
@@ -20,7 +20,7 @@ use rattle_evm::scenarios::Scenarios;
 use rattle_evm::tools::anvil::{Node, Outcome};
 use rattle_evm::wrapper::Wrapper;
 
-use common::{load, publish, swap_bytecode, tools, wrapper};
+use common::{declared, load, publish, swap_bytecode, tools, wrapper};
 
 /// The real export of `balance_math`, whose items the ledger calls.
 const MATH: &str = "contract/real-balance_math";
@@ -43,7 +43,7 @@ fn edit(text: &str, from: &str, to: &str) -> String {
 
 #[test]
 fn the_ledger_lowers_to_the_rfc_abi() {
-    let (abi, yul) = codegen::contract(&load(MATH), Some(&wrapper(&example("ledger", "EVM.json")))).unwrap();
+    let (abi, yul) = codegen::contract(&load(MATH), Some(&wrapper(&declared("ledger")))).unwrap();
     let got: Vec<String> = abi.functions.iter().map(|f| f.signature()).collect();
     assert_eq!(got, ["totalSupply()", "balanceOf(address)", "move(address,uint256)"]);
     let json = abi.json();
@@ -70,7 +70,7 @@ fn the_ledger_lowers_to_the_rfc_abi() {
 #[test]
 fn ledger_plans_that_break_the_declarations_are_rejected() {
     let e = load(MATH);
-    let plan = example("ledger", "EVM.json");
+    let plan = declared("ledger");
     let cases = [
         (
             edit(
@@ -114,7 +114,7 @@ fn ledger_plans_that_break_the_declarations_are_rejected() {
 }
 
 fn published(tmp: &Path, name: &str, example_name: &str, solc: &Path) -> PathBuf {
-    publish(&tmp.join(name), solc, MATH, Some(&example(example_name, "EVM.json")))
+    publish(&tmp.join(name), solc, MATH, Some(&declared(example_name)))
 }
 
 fn scenarios(dir: &Path, anvil: &Path, example_name: &str) -> Report {

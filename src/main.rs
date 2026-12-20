@@ -20,7 +20,7 @@ use rattle_evm::scenarios::Scenarios;
 use rattle_evm::tools::bazel::{self, Bazel, CrateDir};
 use rattle_evm::tools::{anvil, solc};
 use rattle_evm::vectors::Vectors;
-use rattle_evm::wrapper::{self, Wrapper, WrapperFile};
+use rattle_evm::wrapper::{Source, Wrapper, WrapperFile};
 use rattle_evm::{RATTLE_REVISION, evmtest};
 
 /// The `rattle_evm_export` target that each crate's BUILD.bazel declares.
@@ -252,13 +252,17 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let pin = compiler_pin(&krate.module)?;
     let _lock = guard::lock_generated(&krate.module)?;
     let snapshot = inputs::snapshot(&krate)?;
-    // An invalid EVM.json fails here, before any proof, and never falls back to the pure ABI.
+    // An invalid EVM.json or CONTRACT fails here, before any proof, and never falls back to the pure ABI.
     let wrapper = Wrapper::load(&krate.dir).with_context(|| format!("in {}", krate.package))?;
-    // The bytes used must be the bytes snapshotted, so the final source check covers them too.
-    let config = format!("{}/{}", krate.package, wrapper::FILE);
-    let snapshotted = snapshot.iter().find(|(name, _)| *name == config).map(|(_, sha)| sha.clone());
-    if snapshotted != wrapper.as_ref().map(|w| sha256_hex(&w.bytes)) {
-        bail!("{config} changed while it was read; run it again");
+    // The bytes used must be the bytes snapshotted, so the final source check covers them too. A file that
+    // appeared or vanished in between is a change as well.
+    for source in Source::ALL {
+        let config = format!("{}/{}", krate.package, source.file_name());
+        let snapshotted = snapshot.iter().find(|(name, _)| *name == config).map(|(_, sha)| sha.clone());
+        let used = wrapper.as_ref().filter(|w| w.source == source).map(|w| sha256_hex(&w.source_bytes));
+        if snapshotted != used {
+            bail!("{config} changed while it was read; run it again");
+        }
     }
 
     // 1. Prove the crate and export its MIR, in one Bazel build (rattle/defs.bzl ties them together).
@@ -290,8 +294,17 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         models.push(analysis::model(f)?);
     }
     // The contract's endpoints must resolve against the export before a second proof is spent on it.
-    codegen::contract(&export, wrapper.as_ref().map(|w| &w.wrapper))
-        .with_context(|| format!("in {}", krate.package))?;
+    codegen::contract(&export, wrapper.as_ref().map(|w| &w.wrapper)).with_context(|| match &wrapper {
+        // The lowering names fields of the generated EVM.json, which the author never wrote.
+        Some(w) if w.source == Source::Declared => {
+            format!(
+                "in {}: the plan declared in {} does not fit the export",
+                krate.package,
+                Source::Declared.file_name()
+            )
+        }
+        _ => format!("in {}", krate.package),
+    })?;
 
     // 3. Prove that each EVM guard admits only inputs inside its function's precondition.
     let g = guard::guard_crate(&export, &models);

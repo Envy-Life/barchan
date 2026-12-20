@@ -1,0 +1,79 @@
+# RFC 0007's fixed-supply ERC-20, declared by name (RFC 0017). `token_alt` differs only in its roots.
+# The items are the proved functions in src/lib.rt; every uint256 is two u128 limbs, low limb first.
+item move_balance(uint256, uint256, uint256) -> (uint256, uint256)
+item spend(uint256, uint256) -> (uint256)
+
+storage supply: uint256 @ 0
+storage balances: address => uint256 @ 1
+storage allowances: address => address => uint256 @ 2
+
+event Transfer(from: address indexed, to: address indexed, value: uint256)
+event Approval(owner: address indexed, spender: address indexed, value: uint256)
+
+constructor(holder: address, amount: uint256) {
+    require holder != 0
+    supply = amount
+    balances[holder] = amount
+    emit Transfer(0, holder, amount)
+}
+
+view totalSupply() -> (uint256) {
+    let total = supply
+    return total
+}
+
+view balanceOf(account: address) -> (uint256) {
+    let balance = balances[account]
+    return balance
+}
+
+view allowance(owner: address, spender: address) -> (uint256) {
+    let allowed = allowances[owner][spender]
+    return allowed
+}
+
+nonpayable transfer(to: address, value: uint256) -> (bool) {
+    require to != 0
+    require caller != 0
+    if caller == to {
+        # A self-transfer moves nothing, but the balance must still cover it.
+        let own = balances[caller]
+        spend(own, value)
+    } else {
+        let from_balance = balances[caller]
+        let to_balance = balances[to]
+        let (from_after, to_after) = move_balance(from_balance, to_balance, value)
+        balances[caller] = from_after
+        balances[to] = to_after
+    }
+    emit Transfer(caller, to, value)
+    return true
+}
+
+nonpayable approve(spender: address, value: uint256) -> (bool) {
+    require spender != 0
+    require caller != 0
+    allowances[caller][spender] = value
+    emit Approval(caller, spender, value)
+    return true
+}
+
+nonpayable transferFrom(from: address, to: address, value: uint256) -> (bool) {
+    require from != 0
+    require to != 0
+    let allowed = allowances[from][caller]
+    let remaining = spend(allowed, value)
+    if from == to {
+        let own = balances[from]
+        spend(own, value)
+    } else {
+        let from_balance = balances[from]
+        let to_balance = balances[to]
+        let (from_after, to_after) = move_balance(from_balance, to_balance, value)
+        balances[from] = from_after
+        balances[to] = to_after
+    }
+    allowances[from][caller] = remaining
+    emit Transfer(from, to, value)
+    return true
+}

@@ -2,7 +2,7 @@
 
 **Status** Proposed · **Date** 2026-12-20 · **Baseline** `d22cfd8` · **Builds on** [Wave 2](wave-2.md)
 
-An author can write proved accounting functions today, but has to wire them into a [JSON plan](../../rattle/examples/token/EVM.json) using numbered steps. Let the author name storage, events, constructor inputs and endpoints, reproduce the existing token, and build a token with controlled minting and burning. Keep the existing `build` and `test` experience.
+An author can write proved accounting functions today, but has to wire them into a [JSON plan](../../tests/fixtures/declare/token.json) using numbered steps. Let the author name storage, events, constructor inputs and endpoints, reproduce the existing token, and build a token with controlled minting and burning. Keep the existing `build` and `test` experience.
 
 ## What must work together
 

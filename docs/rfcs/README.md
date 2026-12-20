@@ -55,6 +55,7 @@ Still trusted everywhere: correspondence between checked and exported MIR, the t
 | **`mir 2`, `mir 3`, `mir 4`** | Versions of the exporter's text format, `rattle-evm-mir`. `mir 3` adds one top-level branch. `mir 4` adds a per-function term table for tuple results, `construct` and sequential top-level branches, and is written only when some function has terms. | "MIR schema", "export schema" |
 | **`build/2`, `build/3`, `build/4`** | Versions of `build.json`, `rattle-evm.build`. `build/2` is a pure contract over `mir 2`; `build/4` is a contract plan (`EVM.json` version 2); `build/3` is everything else. | "build schema", "schema 3 artifacts" |
 | **contract plan**, **item** | RFC 0010's `EVM.json` version 2: each **item** (an exported function) groups its `u128` limbs into `uint256` words, and each endpoint calls items. | "wrapper" for a plan |
+| **declarations** | RFC 0017's `CONTRACT` file: a contract plan written with named items, state fields, events, constructor inputs and endpoints. It lowers to the same plan as `EVM.json` version 2, which `build` publishes. | "DSL" |
 | **word profile** | A function whose parameters are all `u128` limbs. It is validated, analysed and guarded per path (RFC 0010). | — |
 | **vectors** | The listed inputs of a contract plan's endpoints in `VECTORS`: fixed rows, limb `boundary` products and `splitmix64` seeds. | "test cases" |
 | **state field** | A named storage root in a stateful plan's `state`: a word, or a mapping keyed by addresses in Solidity's layout (RFC 0006). | "slot" for a mapping |
