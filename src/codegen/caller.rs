@@ -38,7 +38,7 @@ pub fn entries(config: &Caller, export: &Export) -> Result<Vec<Entry>> {
     let restricted = Entry {
         abi: AbiFunction {
             name: RESTRICTED.to_owned(),
-            params: vec![IntTy::U8],
+            params: vec![IntTy::U8.into()],
             outputs: vec![IntTy::U8.into()],
             mutability: Mutability::View,
             source: Some(f.item_id),

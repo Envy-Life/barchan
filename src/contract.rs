@@ -1,0 +1,423 @@
+//! RFC 0010's contract plan: `EVM.json` version 2 with `"kind": "contract"`.
+//!
+//! A plan separates the proved, pure MIR items from the contract that supplies their inputs and returns their
+//! results. `items` declares, once per item, how its `u128` limb parameters and its result scalars group into
+//! ABI values: a `uint256` is two limbs, low limb first, and a `bool` result is one scalar. `endpoints` lists
+//! the public functions in order, each with its ABI inputs, ordered steps and returned values.
+//!
+//! ```json
+//! { "version": 2, "kind": "contract",
+//!   "items": [ { "item": "move_balance", "params": ["uint256", "uint256", "uint256"],
+//!                "results": ["uint256", "uint256"] } ],
+//!   "endpoints": [ { "name": "moveBalance", "mutability": "pure",
+//!                    "inputs": ["uint256", "uint256", "uint256"],
+//!                    "steps": [ { "call": "move_balance", "args": ["arg.0", "arg.1", "arg.2"] } ],
+//!                    "returns": ["step.0.0", "step.0.1"] } ] }
+//! ```
+//!
+//! A value is `arg.<i>` (the endpoint's `i`th input), `step.<s>.<k>` (the `k`th result value of call step
+//! `s`), `caller`, or `const.<type>.<decimal>`. A step is a `call`, a `require` of a condition, or a `branch`
+//! on one. A condition is `{"eq": [a, b]}`, `{"ne": [a, b]}` or `{"iszero": a}`. The parser accepts the whole
+//! format; `codegen::plan` lowers calls, arguments, results and constants, and rejects the rest, along with
+//! the `state`, `events` and `constructor` sections, until RFC 0006 implements them.
+
+use std::collections::BTreeMap;
+
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
+
+use crate::codegen::abi::{AbiType, Mutability};
+use crate::mir::export::decimal;
+use crate::wrapper::{Object, take};
+
+pub const VERSION: u64 = 2;
+pub const KIND: &str = "contract";
+/// The optional sections that RFC 0006 fills in. A plan that has any of them is rejected until then.
+pub const STATEFUL_SECTIONS: [&str; 3] = ["state", "events", "constructor"];
+
+/// A parsed version 2 configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    /// Each item's word layout, at most once per item.
+    pub items: Vec<ItemLayout>,
+    /// The public endpoints, in order.
+    pub endpoints: Vec<Endpoint>,
+    /// RFC 0006's sections, kept verbatim: present only to be rejected with their name.
+    pub stateful: BTreeMap<String, Value>,
+}
+
+/// How one exported item's limbs and result scalars group into ABI values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemLayout {
+    /// The item's own name, e.g. `move_balance`; the plan resolves it to the exported function and its item ID.
+    pub item: String,
+    pub params: Vec<AbiType>,
+    pub results: Vec<AbiType>,
+}
+
+impl ItemLayout {
+    /// The number of MIR scalars one ABI value of `ty` takes: two limbs for a `uint256`, else one.
+    pub fn scalars(ty: AbiType) -> usize {
+        if ty == AbiType::Uint256 { 2 } else { 1 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Endpoint {
+    pub name: String,
+    pub mutability: Mutability,
+    pub inputs: Vec<AbiType>,
+    pub steps: Vec<Step>,
+    pub returns: Vec<PlanValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Calls an item listed in `items` with one value per ABI parameter.
+    Call { item: String, args: Vec<PlanValue> },
+    /// Reverts with empty data unless the condition holds.
+    Require(Condition),
+    /// Runs one arm. B's aliased self-move (RFC 0006, D4) branches on an address equality.
+    Branch { condition: Condition, then_steps: Vec<Step>, else_steps: Vec<Step> },
+}
+
+/// A plan condition. Arithmetic comparisons belong in proved MIR; a plan compares words only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Condition {
+    Eq(PlanValue, PlanValue),
+    Ne(PlanValue, PlanValue),
+    IsZero(PlanValue),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanValue {
+    /// The endpoint's `i`th input.
+    Arg(usize),
+    /// The `index`th result value of call step `step`.
+    Result { step: usize, index: usize },
+    /// The immediate caller.
+    Caller,
+    /// A typed constant, as its decimal spelling.
+    Const { ty: AbiType, value: String },
+}
+
+impl PlanValue {
+    fn parse(text: &str) -> Result<PlanValue> {
+        let parts: Vec<&str> = text.split('.').collect();
+        Ok(match parts.as_slice() {
+            ["arg", i] => PlanValue::Arg(decimal(i)?),
+            ["step", s, k] => PlanValue::Result { step: decimal(s)?, index: decimal(k)? },
+            ["caller"] => PlanValue::Caller,
+            ["const", ty, value] => {
+                let ty = AbiType::parse_plan(ty).ok_or_else(|| anyhow!("`{text}`: unknown type `{ty}`"))?;
+                decimal::<u128>(value).or_else(|_| check_word(value)).with_context(|| format!("`{text}`"))?;
+                PlanValue::Const { ty, value: (*value).to_owned() }
+            }
+            _ => bail!("`{text}` is not `arg.<i>`, `step.<s>.<k>`, `caller` or `const.<type>.<decimal>`"),
+        })
+    }
+
+    fn spelling(&self) -> String {
+        match self {
+            PlanValue::Arg(i) => format!("arg.{i}"),
+            PlanValue::Result { step, index } => format!("step.{step}.{index}"),
+            PlanValue::Caller => "caller".to_owned(),
+            PlanValue::Const { ty, value } => format!("const.{}.{value}", ty.abi_name()),
+        }
+    }
+}
+
+/// Accepts a canonical decimal below 2²⁵⁶ that is too large for a `u128`.
+fn check_word(value: &str) -> Result<u128> {
+    const MAX: &str = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+    let canonical = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) && !value.starts_with('0');
+    if !canonical || value.len() > MAX.len() || (value.len() == MAX.len() && value > MAX) {
+        bail!("`{value}` is not a canonical decimal below 2^256");
+    }
+    Ok(0)
+}
+
+impl Plan {
+    /// Parses the fields after `version` and `kind`, which `Wrapper::parse` has taken. Errors name the field.
+    pub fn parse_fields(mut fields: BTreeMap<String, Value>) -> Result<Plan> {
+        let items = array(take(&mut fields, "items")?, "items")?;
+        let mut layouts: Vec<ItemLayout> = vec![];
+        for (i, v) in items.into_iter().enumerate() {
+            let layout = item_layout(v).with_context(|| format!("field `items[{i}]`"))?;
+            if layouts.iter().any(|l| l.item == layout.item) {
+                bail!("field `items[{i}]`: item `{}` is listed twice", layout.item);
+            }
+            layouts.push(layout);
+        }
+        let endpoints = array(take(&mut fields, "endpoints")?, "endpoints")?;
+        if endpoints.is_empty() {
+            bail!("field `endpoints`: a contract needs at least one endpoint");
+        }
+        let endpoints = endpoints
+            .into_iter()
+            .enumerate()
+            .map(|(i, v)| endpoint(v).with_context(|| format!("field `endpoints[{i}]`")))
+            .collect::<Result<_>>()?;
+        let mut stateful = BTreeMap::new();
+        for name in STATEFUL_SECTIONS {
+            if let Some(v) = fields.remove(name) {
+                stateful.insert(name.to_owned(), v);
+            }
+        }
+        if let Some(extra) = fields.keys().next() {
+            bail!("field `{extra}`: not a field of a {KIND} plan");
+        }
+        Ok(Plan { items: layouts, endpoints, stateful })
+    }
+
+    pub fn item(&self, name: &str) -> Option<&ItemLayout> {
+        self.items.iter().find(|l| l.item == name)
+    }
+
+    /// The plan as recorded in `build.json`.
+    pub fn json(&self) -> Value {
+        let types = |ts: &[AbiType]| ts.iter().map(AbiType::abi_name).collect::<Vec<_>>();
+        let values = |vs: &[PlanValue]| vs.iter().map(PlanValue::spelling).collect::<Vec<_>>();
+        let items: Vec<Value> = self
+            .items
+            .iter()
+            .map(|l| json!({ "item": l.item, "params": types(&l.params), "results": types(&l.results) }))
+            .collect();
+        let endpoints: Vec<Value> = self
+            .endpoints
+            .iter()
+            .map(|e| {
+                json!({
+                    "name": e.name,
+                    "mutability": e.mutability.spelling(),
+                    "inputs": types(&e.inputs),
+                    "steps": e.steps.iter().map(step_json).collect::<Vec<_>>(),
+                    "returns": values(&e.returns),
+                })
+            })
+            .collect();
+        let mut out = json!({ "version": VERSION, "kind": KIND, "items": items, "endpoints": endpoints });
+        for (name, v) in &self.stateful {
+            out[name] = v.clone();
+        }
+        out
+    }
+}
+
+fn step_json(s: &Step) -> Value {
+    match s {
+        Step::Call { item, args } => {
+            json!({ "call": item, "args": args.iter().map(PlanValue::spelling).collect::<Vec<_>>() })
+        }
+        Step::Require(c) => json!({ "require": condition_json(c) }),
+        Step::Branch { condition, then_steps, else_steps } => json!({
+            "branch": condition_json(condition),
+            "then": then_steps.iter().map(step_json).collect::<Vec<_>>(),
+            "else": else_steps.iter().map(step_json).collect::<Vec<_>>(),
+        }),
+    }
+}
+
+fn condition_json(c: &Condition) -> Value {
+    match c {
+        Condition::Eq(a, b) => json!({ "eq": [a.spelling(), b.spelling()] }),
+        Condition::Ne(a, b) => json!({ "ne": [a.spelling(), b.spelling()] }),
+        Condition::IsZero(a) => json!({ "iszero": a.spelling() }),
+    }
+}
+
+fn object(v: Value, what: &str) -> Result<BTreeMap<String, Value>> {
+    match v {
+        Value::Object(m) => Ok(m.into_iter().collect()),
+        other => bail!("{what}: expected an object, found {other}"),
+    }
+}
+
+fn array(v: Value, what: &str) -> Result<Vec<Value>> {
+    match v {
+        Value::Array(a) => Ok(a),
+        other => bail!("field `{what}`: expected an array, found {other}"),
+    }
+}
+
+fn string(v: &Value, what: &str) -> Result<String> {
+    v.as_str().map(str::to_owned).ok_or_else(|| anyhow!("field `{what}`: expected a string, found {v}"))
+}
+
+fn types(v: Value, what: &str) -> Result<Vec<AbiType>> {
+    array(v, what)?
+        .iter()
+        .map(|t| {
+            let name = string(t, what)?;
+            AbiType::parse_plan(&name)
+                .ok_or_else(|| anyhow!("field `{what}`: unknown type `{name}`; expected uint256, bool or address"))
+        })
+        .collect()
+}
+
+fn values(v: Value, what: &str) -> Result<Vec<PlanValue>> {
+    array(v, what)?
+        .iter()
+        .map(|x| PlanValue::parse(&string(x, what)?).with_context(|| format!("field `{what}`")))
+        .collect()
+}
+
+fn item_layout(v: Value) -> Result<ItemLayout> {
+    let mut f = object(v, "an item layout")?;
+    let item = string(&take(&mut f, "item")?, "item")?;
+    let params = types(take(&mut f, "params")?, "params")?;
+    let results = types(take(&mut f, "results")?, "results")?;
+    if let Some(extra) = f.keys().next() {
+        bail!("field `{extra}`: not a field of an item layout");
+    }
+    Ok(ItemLayout { item, params, results })
+}
+
+fn endpoint(v: Value) -> Result<Endpoint> {
+    let mut f = object(v, "an endpoint")?;
+    let name = string(&take(&mut f, "name")?, "name")?;
+    let mutability = match string(&take(&mut f, "mutability")?, "mutability")?.as_str() {
+        "pure" => Mutability::Pure,
+        "view" => Mutability::View,
+        "nonpayable" => Mutability::Nonpayable,
+        other => bail!("field `mutability`: unknown `{other}`; expected pure, view or nonpayable"),
+    };
+    let inputs = types(take(&mut f, "inputs")?, "inputs")?;
+    let steps = steps(take(&mut f, "steps")?)?;
+    let returns = values(take(&mut f, "returns")?, "returns")?;
+    if let Some(extra) = f.keys().next() {
+        bail!("field `{extra}`: not a field of an endpoint");
+    }
+    Ok(Endpoint { name, mutability, inputs, steps, returns })
+}
+
+fn steps(v: Value) -> Result<Vec<Step>> {
+    array(v, "steps")?.into_iter().enumerate().map(|(i, s)| step(s).with_context(|| format!("step {i}"))).collect()
+}
+
+fn step(v: Value) -> Result<Step> {
+    let mut f = object(v, "a step")?;
+    let step = if let Some(item) = f.remove("call") {
+        Step::Call { item: string(&item, "call")?, args: values(take(&mut f, "args")?, "args")? }
+    } else if let Some(c) = f.remove("require") {
+        Step::Require(condition(c)?)
+    } else if let Some(c) = f.remove("branch") {
+        Step::Branch {
+            condition: condition(c)?,
+            then_steps: steps(take(&mut f, "then")?)?,
+            else_steps: steps(take(&mut f, "else")?)?,
+        }
+    } else {
+        bail!("expected a `call`, `require` or `branch` step");
+    };
+    if let Some(extra) = f.keys().next() {
+        bail!("field `{extra}`: not a field of this step");
+    }
+    Ok(step)
+}
+
+fn condition(v: Value) -> Result<Condition> {
+    let f = object(v, "a condition")?;
+    let [(op, arg)] = <[(String, Value); 1]>::try_from(f.into_iter().collect::<Vec<_>>())
+        .map_err(|_| anyhow!("a condition has exactly one of `eq`, `ne` or `iszero`"))?;
+    let value = |x: &Value| PlanValue::parse(&string(x, &op)?);
+    let pair = || -> Result<(PlanValue, PlanValue)> {
+        match arg.as_array().map(Vec::as_slice) {
+            Some([a, b]) => Ok((value(a)?, value(b)?)),
+            _ => bail!("field `{op}`: expected two values"),
+        }
+    };
+    Ok(match op.as_str() {
+        "eq" => {
+            let (a, b) = pair()?;
+            Condition::Eq(a, b)
+        }
+        "ne" => {
+            let (a, b) = pair()?;
+            Condition::Ne(a, b)
+        }
+        "iszero" => Condition::IsZero(value(&arg)?),
+        other => bail!("unknown condition `{other}`; expected eq, ne or iszero"),
+    })
+}
+
+/// Parses a whole version 2 file; `Wrapper::parse` calls `parse_fields` directly.
+pub fn parse(bytes: &[u8]) -> Result<Plan> {
+    let text = std::str::from_utf8(bytes).context("not UTF-8")?;
+    let Object(mut fields) = serde_json::from_str(text).context("not a single JSON object")?;
+    let version = take(&mut fields, "version")?;
+    if version.as_u64() != Some(VERSION) {
+        bail!("field `version`: expected {VERSION}, found {version}");
+    }
+    let kind = take(&mut fields, "kind")?;
+    if kind.as_str() != Some(KIND) {
+        bail!("field `kind`: expected \"{KIND}\", found {kind}");
+    }
+    Plan::parse_fields(fields)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = r#"{"version":2,"kind":"contract",
+        "items":[{"item":"move_balance","params":["uint256","uint256","uint256"],"results":["uint256","uint256"]}],
+        "endpoints":[{"name":"moveBalance","mutability":"pure","inputs":["uint256","uint256","uint256"],
+            "steps":[{"call":"move_balance","args":["arg.0","arg.1","arg.2"]}],"returns":["step.0.0","step.0.1"]}]}"#;
+
+    #[test]
+    fn the_rfc_plan_round_trips() {
+        let plan = parse(GOOD.as_bytes()).unwrap();
+        assert_eq!(plan.items[0].params, [AbiType::Uint256; 3]);
+        assert_eq!(
+            plan.endpoints[0].returns,
+            [PlanValue::Result { step: 0, index: 0 }, PlanValue::Result { step: 0, index: 1 }]
+        );
+        let again = parse(plan.json().to_string().as_bytes()).unwrap();
+        assert_eq!(again, plan);
+    }
+
+    #[test]
+    fn b_and_c_forms_parse() {
+        let text = GOOD.replace(
+            r#""steps":[{"call""#,
+            r#""steps":[{"require":{"ne":["arg.0","const.address.0"]}},
+                {"branch":{"eq":["caller","arg.1"]},"then":[],"else":[{"require":{"iszero":"arg.2"}}]},{"call""#,
+        );
+        let plan = parse(text.as_bytes()).unwrap();
+        assert_eq!(plan.endpoints[0].steps.len(), 3);
+        assert_eq!(parse(plan.json().to_string().as_bytes()).unwrap(), plan);
+    }
+
+    #[test]
+    fn malformed_plans_name_the_field() {
+        let cases = [
+            (GOOD.replace("\"uint256\",\"uint256\"],\"results\"", "\"uint8\",\"uint256\"],\"results\""), "`params`"),
+            (GOOD.replace("\"pure\"", "\"payable\""), "`mutability`"),
+            (GOOD.replace("arg.2", "arg.x"), "`args`"),
+            (GOOD.replace("step.0.1", "step.0"), "`returns`"),
+            (
+                GOOD.replace("\"items\":[", "\"items\":[{\"item\":\"move_balance\",\"params\":[],\"results\":[]},"),
+                "twice",
+            ),
+            (GOOD.replace("\"kind\":\"contract\",", "\"kind\":\"contract\",\"owner\":1,"), "`owner`"),
+            (GOOD.replace("\"name\":\"moveBalance\",", "\"name\":\"moveBalance\",\"name\":\"x\","), "duplicate"),
+            (GOOD.replace("\"returns\"", "\"emits\":[],\"returns\""), "`emits`"),
+            (r#"{"version":2,"kind":"contract","items":[],"endpoints":[]}"#.into(), "`endpoints`"),
+        ];
+        for (text, needle) in cases {
+            let err = format!("{:#}", parse(text.as_bytes()).unwrap_err());
+            assert!(err.contains(needle), "{needle}: {err}");
+        }
+    }
+
+    #[test]
+    fn constants_are_canonical_words() {
+        let max = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
+        assert!(PlanValue::parse(&format!("const.uint256.{max}")).is_ok());
+        let over = "115792089237316195423570985008687907853269984665640564039457584007913129639936";
+        for bad in [format!("const.uint256.{over}"), "const.uint256.01".into(), "const.uint8.1".into()] {
+            assert!(PlanValue::parse(&bad).is_err(), "{bad}");
+        }
+    }
+}

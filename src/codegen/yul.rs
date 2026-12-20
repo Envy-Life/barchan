@@ -14,7 +14,7 @@ use anyhow::{Result, bail};
 use crate::codegen::abi::{Abi, AbiFunction};
 use crate::codegen::body;
 use crate::mir::export::Export;
-use crate::mir::ir::{Function, IntTy};
+use crate::mir::ir::Function;
 
 pub const REVERT: &str = "{ revert(0, 0) }";
 
@@ -87,19 +87,11 @@ fn dispatch(entry: &AbiFunction) -> Vec<String> {
     for (i, ty) in entry.params.iter().enumerate() {
         let arg = format!("a_{i}");
         out.push(format!("let {arg} := calldataload({})", 4 + 32 * i));
-        out.push(format!("if {} {REVERT}", invalid_encoding(*ty, &arg)));
+        if let Some(invalid) = ty.invalid_encoding(&arg) {
+            out.push(format!("if {invalid} {REVERT}"));
+        }
     }
     out
-}
-
-/// A Yul condition that holds when the word `var` is not a valid ABI encoding of `ty`.
-fn invalid_encoding(ty: IntTy, var: &str) -> String {
-    if ty.signed {
-        // A valid value is the sign extension of its low bytes.
-        format!("iszero(eq(signextend({}, {var}), {var}))", ty.bits / 8 - 1)
-    } else {
-        format!("gt({var}, {})", ty.max_unsigned())
-    }
 }
 
 /// The Yul name of the function computing `f`.

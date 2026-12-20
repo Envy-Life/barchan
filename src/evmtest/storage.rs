@@ -150,7 +150,7 @@ impl Counter<'_> {
     fn malformed(&self, endpoints: [&AbiFunction; 2], report: &mut Report) -> Result<()> {
         let legacy = AbiFunction {
             name: "increment".into(),
-            params: vec![IntTy::U8],
+            params: vec![IntTy::U8.into()],
             outputs: vec![],
             mutability: Mutability::Nonpayable,
             source: None,
