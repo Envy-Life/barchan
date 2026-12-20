@@ -1,6 +1,27 @@
-# MIR export fixtures
+# Test fixtures
 
-These files are in the adapter's export format, schema `rattle-evm-mir 2`, which `src/mir/export.rs` documents. Subdirectories have their own provenance: [`arithmetic/`](arithmetic/README.md) holds the real schema 3 exports of `quote` and `quote_alt` (RFC 0004), [`caller/`](caller/README.md) documents the caller fixtures (RFC 0003), [`contract/`](contract/README.md) holds the real schema 4 exports of `balance_math` and `balance_math_alt` (RFC 0010), and [`word_math/`](word_math/README.md) the real schema 5 exports of `word_math` and `word_math_alt` (RFC 0017).
+Every fixture is one of three kinds. Keep the kind visible in its file name or its directory's README, because each supports a different claim.
+
+- **Real exports** (`real-*.txt`) came from the pinned Rattle through `rattle/export`. Their header records the compiler hash, and their README gives the command that produced them. Only a real export shows that the exporter and the translator agree. Regenerate them when the format, the exporter or the Rattle pin changes.
+- **Synthetic inputs** are hand-written, or derived from a real export by a named textual edit in the test. They exercise the parser and the translator on cases Rattle does not produce, and show nothing about the exporter.
+- **Independent expectations** are not compiler output: a Solidity reference, values recorded with solc or `cast`, or a snapshot of output that was reviewed once and must not change silently. Snapshots are rewritten only by `RATTLE_EVM_BLESS=1 cargo test --test <name>` for a deliberate, explained change.
+
+| Directory | Kind | Used by |
+| --- | --- | --- |
+| this directory | Real `real-counter.txt`; synthetic `counter.txt`, `add_two.txt`, `wrapping.txt`, `call.txt`, `steps.txt` (below) | `tests/translator.rs`, `verification/` |
+| [`arithmetic/`](arithmetic/README.md) | Real `mir 3` exports of `quote` and `quote_alt`, and edits of them (RFC 0004) | `tests/arithmetic.rs` |
+| [`caller/`](caller/README.md) | The forwarder contract's provenance (RFC 0003) | `tests/caller.rs` |
+| [`contract/`](contract/README.md) | Real `mir 4` exports of `balance_math` and `balance_math_alt`, and edits of them (RFC 0010) | `tests/contract.rs` |
+| [`declare/`](declare/README.md) | Snapshots: the hand-written plans the declared crates replaced, and in `published/` the plans the other declared crates publish (RFC 0017) | `tests/declare.rs` |
+| [`managed/`](managed/README.md) | A real export of `managed_token` (RFC 0017) | `tests/managed.rs` |
+| `pure/` | Snapshots of the pure contracts' Yul and ABI (below) | `tests/pure_output.rs` |
+| `stateful/` | Independent: `Layout.sol` and the slots solc gives it (`layout.txt`), and the hand-written probe contract `Probe.yul` (RFC 0006) | `tests/stateful.rs` |
+| [`token/`](token/README.md) | A real export of `token`, and independent expectations: the Solidity reference token, the selectors and topics recorded with `cast`, and sequences (RFC 0007) | `tests/token.rs` |
+| [`word_math/`](word_math/README.md) | Real `mir 5` exports of `word_math` and `word_math_alt`, and edits of them (RFC 0017) | `tests/word_math.rs` |
+
+## The files in this directory
+
+These files are in the adapter's export format, schema `rattle-evm-mir 2`, which `src/mir/export.rs` documents.
 
 | File | Provenance |
 |---|---|

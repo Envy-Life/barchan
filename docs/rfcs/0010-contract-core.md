@@ -1,6 +1,6 @@
 # RFC 0010 · Contract model, typed ABI and checked words
 
-**Status** Proposed · **Milestone** Wave 2 A · **Date** 2026-12-20 · **Scoped** against `main` at `e8787e1`
+**Status** Implemented ([#13](https://github.com/Envy-Life/rattle-evm/pull/13)); three acceptance items below stayed unchecked when it merged · **Milestone** Wave 2 A · **Date** 2026-12-20 · **Scoped** against `main` at `e8787e1`
 
 **One PR** for the programming model, multiple arguments and returns, and full-width arithmetic. This absorbs proposed RFCs 0011 and 0016. Follow the [parallel handoff](wave-2.md). The first commit gives B a compilable interface while this agent finishes the frontend and proofs.
 
@@ -78,7 +78,7 @@ The probes establish five facts:
 | ABI ([`abi.rs`](../../src/codegen/abi.rs), [`yul.rs`](../../src/codegen/yul.rs)) | `params: Vec<IntTy>`, `word(v: u128)`. A pure endpoint returns one word. `AbiType::Address` is used for outputs only. | `uint256`, `address`, `bool` and integer parameters and results. A word splits into `and(w, 2¹²⁸ − 1)` and `shr(128, w)`, and results pack back with `or(lo, shl(128, hi))`. Reject an address with dirty high bytes or a `bool` above 1. Support several result words and a 256-bit host `word`. |
 | Guard and table crates ([`guard.rs`](../../src/guard.rs)) | `param_ty` assumes one integer parameter, `ensures` come from `Shape` and the table crate enumerates every admitted input. | A guard function with every parameter and the derived predicate. The host run covers listed inputs (P6). |
 | Manifest ([`artifacts.rs`](../../src/artifacts.rs)) | `build/2` and `build/3` | `build/4` with typed endpoints, word bindings and empty `state`, `events` and `constructor` sections for B |
-| Oracle and `test` ([`oracle.rs`](../../src/oracle.rs), [`main.rs:110`](../../src/main.rs)) | `add K` and `piecewise T A M` in `u128`. `test` requires an exhaustive host table. | An arbitrary-precision model and input vectors (P5) |
+| Oracle and `test` ([`oracle.rs`](../../src/oracle/), [`main.rs:110`](../../src/main.rs)) | `add K` and `piecewise T A M` in `u128`. `test` requires an exhaustive host table. | An arbitrary-precision model and input vectors (P5) |
 
 ### Interface commit
 

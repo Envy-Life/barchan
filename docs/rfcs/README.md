@@ -12,11 +12,15 @@ Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) 
 | [0003 · Immediate caller](0003-caller.md) | Can a contract admit one fixed caller, including through a forwarder? | Implemented, #5 | 0001, 0002's dispatcher | — | `caller_a`, `caller_b`; `tests/caller.rs` |
 | [0004 · Checked arithmetic](0004-arithmetic.md) | Can a `u16` function branch and run only the checked arithmetic it selects? | Implemented, #6 | 0001 | — | `quote`, `quote_alt`; `tests/arithmetic.rs` |
 | [0005 · Runtime proofs](0005-runtime-proof.md) | Can Lean prove the exact `counter` and `add_two` runtime bytes correct for every call? | Implemented, #7 | 0001's output | — | `verification/` |
-| [0009 · Wave 1 review](0009-wave-1-integration.md) | Does the merged tree keep one owner per rule and reproduce every claim? | Proposed | 0001–0005 | — | Evidence report |
-| [Wave 2 plan](wave-2.md) | Can the compiler support a fixed-supply ERC-20 and prove its state transitions? | In progress | 0001–0005, 0009 | 0017 | RFCs 0006–0008 and 0010 |
+| [0009 · Wave 1 review](0009-wave-1-integration.md) | Does the merged tree keep one owner per rule and reproduce every claim? | Merged, #9–#11; acceptance list not updated | 0001–0005 | 0019 | `tests/`; later re-run by the [Wave 3 evidence report](../../verification/evidence/wave-3/README.md) |
+| [Wave 2 plan](wave-2.md) | Can the compiler support a fixed-supply ERC-20 and prove its state transitions? | Merged, #13, #15, #16, #18 | 0001–0005, 0009 | 0017 | RFCs 0006–0008 and 0010 |
+| [0010 · Contract core](0010-contract-core.md) | Can a contract plan call proved `u128`-limb functions on full `uint256` words? | Implemented, #13 | 0001–0005 | 0006, 0017 | `balance_math`, `balance_math_alt`; `tests/contract.rs` |
+| [0006 · Stateful contracts](0006-stateful-contracts.md) | Can a plan keep balances in Solidity-layout mappings, emit events and run a constructor? | Implemented, #15 | 0010 | 0007 | `ledger`, `ledger_alt`; `tests/ledger.rs`, `tests/stateful.rs` |
+| [0007 · ERC-20](0007-erc20.md) | Can the same plan deploy a fixed-supply ERC-20 that agrees with an independent model and a Solidity reference? | Implemented, #16 | 0006, 0010 | 0008, 0017 | `token`, `token_alt`; `tests/token.rs` |
+| [0008 · Stateful verification](0008-stateful-verification.md) | Can Lean prove the exact storage, caller and token bytecode, including creation? | Stages 1–3 merged, #18; stage 4 recheck by 0019 | 0005, 0007 | — | `verification/`; [evidence](../../verification/evidence/README.md) |
 | [0017 · Wave 3](0017-wave-3-contract-authoring.md) | Can we author a token without hand-writing JSON and extend it with mint and burn? | Implemented, #19–#22 | Wave 2 | 0018 | `CONTRACT` for `ledger` and `token`, `tests/declare.rs`; `word_math`, `tests/word_math.rs`; `managed_token`, `tests/managed.rs`; [evidence report](../../verification/evidence/wave-3/README.md) |
 | [0018 · Wave 4](0018-wave-4-amm.md) | Can a Rattle pool swap two ERC-20s atomically and preserve the reserve product? | Proposed | 0007, 0017 | — | Proposed pool scenarios, accounting proofs and a runtime theorem |
-| [0019 · Repository quality](0019-repository-quality.md) | Can a contributor and a fresh agent reproduce and review the same change? | Proposed | 0008, 0009, 0017 | — | Proposed clean-checkout exercises and before/after evidence |
+| [0019 · Repository quality](0019-repository-quality.md) | Can a contributor and a fresh agent reproduce and review the same change? | In review | 0008, 0009, 0017 | — | [CONTRIBUTING.md](../../CONTRIBUTING.md), [architecture](../architecture.md), [verification claims](../verification-claims.md), `scripts/check-docs.py` |
 
 The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never reused.
 
@@ -32,7 +36,7 @@ The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never r
 
 ## What each layer establishes
 
-Keep these separate in every RFC, report and PR.
+Keep these separate in every RFC, report and PR. [What each check establishes](../verification-claims.md) gives the command for each claim and whether CI runs it.
 
 | Layer | Establishes | Covers today |
 | --- | --- | --- |
@@ -40,7 +44,7 @@ Keep these separate in every RFC, report and PR.
 | Guard proof | Every input the generated guards admit satisfies the source precondition | Every example |
 | Host run | Rattle's own execution of the source function on every admitted input | Every example except the stateful `ledger`, `ledger_alt`, `token`, `token_alt`, `managed_token` and `managed_token_alt`, under `rattle-evm test` |
 | EVM matrix | The deployed runtime agrees with the oracle, the interpreter and the host run, and rejects malformed calls | Every example, on loopback Anvil |
-| Runtime theorem | The exact runtime bytes behave as specified for every call | `counter` and `add_two` only |
+| Runtime theorem | The exact runtime bytes behave as specified for every call, under the Lean model of the EVM | `counter`, `add_two`, `stored_counter`, `stored_add_two`, `caller_a`, `caller_b` and `token`, with creation for the Wave 1 contracts and the token. `token_alt` is covered only by replaying its deployment record. CI builds every theorem but binds only the translated `counter` and `add_two` |
 
 Still trusted everywhere: the translator, solc and the EVM implementation. Since RFC 0017 the export is printed from the MIR that `rattle verdict --mir` checked, and the build fails unless the crate's `.rtm` matches it; the verdict, the exporter and the Bazel wiring from sources to theorem remain trusted.
 
@@ -90,12 +94,12 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Nested branches | 0001, 0004, 0010 (P7) | 0017, in word-profile functions at any depth (`mir 5`). `u8` and `u16` functions keep one top-level branch |
 | Calls, pointers, foreign functions, system calls | 0001 | 0017 adds calls between word-profile functions of one export, acyclic and by item id. Method, generic and indirect calls, pointers, foreign functions and system calls are open |
 | General AnTT preconditions as runtime guards | 0001 | Open |
-| Runtime theorems for `steps`, wrapped and `u16` contracts, creation code and deployment | 0005 | Open |
+| Runtime theorems for `steps`, wrapped and `u16` contracts, creation code and deployment | 0005 | 0008 proves the wrapped storage and caller runtimes, their creation code, and the token's runtime, creation and deployment lifecycle. `steps`, `u16` and every other contract are open |
 | Correspondence between checked and exported MIR | 0001, 0005 | 0017 exports what `rattle verdict --mir` checked and rejects a `.rtm` that differs |
 | Compiler-wide correctness, gas accounting | 0001, 0005 | Open |
 | Token standards, public deployment | 0001 | 0007, for a fixed-supply ERC-20 on local Anvil. 0017 adds owner-controlled minting and holder burning in `managed_token`, tested on sampled histories. Optional metadata and public deployment are open |
 | A proof that the supply equals the sum of balances over every managed-token history | 0017 | Open: the `credit` and `debit` items prove that the supply and one balance move together, and after each step of the sampled histories the runner checks the sum in the model and, over the named accounts and every transfer party, in the runtime's `balanceOf` and `totalSupply` |
-| Rattle, Anvil or Lean in CI | 0009 | 0017 runs the Lean checks and negative controls in CI. Rattle and Anvil are open |
+| Rattle, Anvil or Lean in CI | 0009 | 0017 builds and audits every Lean theorem in CI, binds the two translated RFC 0005 runtimes and runs their negative controls. 0019 adds their Anvil comparison and the opcode programs. Rattle, the Wave 1 and token bindings and the token controls are open |
 
 ## Writing a new RFC
 
