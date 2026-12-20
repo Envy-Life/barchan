@@ -45,6 +45,9 @@ impl Report {
 pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>) -> Result<Report> {
     let p = published(dir)?;
     let export = &p.export;
+    if let Some(Wrapper::Contract(_)) = &p.wrapper {
+        bail!("{} holds a contract plan (RFC 0010), which has no call matrix yet", dir.display());
+    }
     for f in &export.functions {
         if !oracle.lists(f.name()) {
             bail!("the oracle does not list {}", f.qualified_name());
@@ -78,21 +81,26 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
             let host = host.map(|h| h[0].as_slice());
             caller::run(&node, &address, &p, c, oracle, host, &mut report)?;
         }
+        Some(Wrapper::Contract(_)) => unreachable!("rejected above"),
     }
+    unknown_calls(&node, &address, &p, &mut report)?;
+    Ok(report)
+}
 
-    // Calls that match no entry.
+/// Calls that match no entry must revert with empty data.
+fn unknown_calls(node: &Node, address: &str, p: &Published, report: &mut Report) -> Result<()> {
     let selectors: Vec<[u8; 4]> = p.abi.functions.iter().map(AbiFunction::selector).collect();
     let unknown = (0u32..).map(u32::to_be_bytes).find(|s| !selectors.contains(s)).expect("a free selector");
     let unknown_call = [&unknown[..], &[0u8; 32]].concat();
     for (name, data) in
         [("an unknown selector", unknown_call), ("empty calldata", vec![]), ("three bytes of calldata", vec![0xff; 3])]
     {
-        let got = node.call(&address, &data, 0)?;
+        let got = node.call(address, &data, 0)?;
         report.check(format!("{name} reverts with empty data"), got == Outcome::Reverted(vec![]), || {
             format!("got {got:?}")
         });
     }
-    Ok(report)
+    Ok(())
 }
 
 /// Deploys the creation code and checks the installed runtime before any other transaction. Returns the
@@ -138,7 +146,7 @@ fn function_matrix(
     host: Option<&[u128]>,
     report: &mut Report,
 ) -> Result<()> {
-    let ([param], [AbiType::Int(ret)]) = (entry.params.as_slice(), entry.outputs.as_slice()) else {
+    let ([AbiType::Int(param)], [AbiType::Int(ret)]) = (entry.params.as_slice(), entry.outputs.as_slice()) else {
         bail!("{}: the call matrix needs exactly one parameter and one result", f.qualified_name())
     };
     let name = &entry.name;
@@ -206,9 +214,11 @@ pub(super) struct Malformed {
 }
 
 /// The malformed calls that every matrix sends to `entry`, derived from its ABI: a call carrying one wei, one
-/// byte short and one with a trailing byte, and for an entry with parameters, the selector alone, a first
-/// argument word with a nonzero high byte and one just past its type's maximum. Every argument word of the
-/// well-formed call they start from is `arg`. Each matrix sends them with its own call and adds its own cases.
+/// byte short and one with a trailing byte, and for an entry with parameters, the selector alone and first
+/// argument words that its type rejects: for an integer, one with a nonzero high byte and one just past its
+/// maximum; for a `bool`, 2 and a nonzero high byte; for an address, a nonzero byte above its 20 bytes. Every
+/// `uint256` word is valid. Every argument word of the well-formed call they start from is `arg`. Each matrix
+/// sends them with its own call and adds its own cases.
 pub(super) fn malformed(entry: &AbiFunction, arg: u128) -> Vec<Malformed> {
     let selector = entry.selector();
     let with_first = |first: [u8; 32]| {
@@ -220,12 +230,26 @@ pub(super) fn malformed(entry: &AbiFunction, arg: u128) -> Vec<Malformed> {
         |what: &str, data: Vec<u8>, value: u64| Malformed { what: format!("{}: {what}", entry.name), data, value };
     let mut out = vec![];
     if let Some(first) = entry.params.first() {
-        if let Some(past) = first.max_unsigned().checked_add(1) {
-            out.push(case("argument word one past the type's maximum", with_first(word(past)), 0));
-        }
         let mut high = word(1);
         high[0] = 1;
-        out.push(case("argument word with a nonzero high byte", with_first(high), 0));
+        match first {
+            AbiType::Int(t) => {
+                if let Some(past) = t.max_unsigned().checked_add(1) {
+                    out.push(case("argument word one past the type's maximum", with_first(word(past)), 0));
+                }
+                out.push(case("argument word with a nonzero high byte", with_first(high), 0));
+            }
+            AbiType::Bool => {
+                out.push(case("a bool argument of 2", with_first(word(2)), 0));
+                out.push(case("argument word with a nonzero high byte", with_first(high), 0));
+            }
+            AbiType::Address => {
+                let mut dirty = word(1);
+                dirty[11] = 1;
+                out.push(case("an address argument with a dirty high byte", with_first(dirty), 0));
+            }
+            AbiType::Uint256 => {}
+        }
         out.push(case("the selector alone", selector.to_vec(), 0));
     }
     out.push(case("calldata one byte short", good[..good.len() - 1].to_vec(), 0));
@@ -262,14 +286,14 @@ mod tests {
     #[test]
     fn malformed_calls_follow_the_abi() {
         use crate::codegen::abi::Mutability;
-        let endpoint = |params: Vec<IntTy>| AbiFunction {
+        let endpoint = |params: Vec<AbiType>| AbiFunction {
             name: "f".into(),
             params,
             outputs: vec![],
             mutability: Mutability::Nonpayable,
             source: None,
         };
-        let step = endpoint(vec![IntTy::U8]);
+        let step = endpoint(vec![IntTy::U8.into()]);
         let s = step.selector();
         let call = |w: [u8; 32]| [&s[..], &w[..]].concat();
         let mut high = word(1);
