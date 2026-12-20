@@ -1,6 +1,6 @@
 # RFC 0008 · Prove stateful execution and the token invariants
 
-**Status** Proposed; stages 1–2 implemented, stage 3 groundwork (ledger, Keccak parameter, opcodes) implemented; rebased onto `c5ace4d` · **Milestone** Wave 2 D · **Date** 2026-12-20
+**Status** Proposed; stages 1–2 implemented, stage 3 groundwork (ledger, storage relation, Keccak parameter, opcodes) implemented; rebased onto `c5ace4d` · **Milestone** Wave 2 D · **Date** 2026-12-20
 
 **One PR** that extends [RFC 0005](0005-runtime-proof.md) to storage, caller identity, creation and token behavior. It absorbs proposed RFC 0014 and the final [Wave 2 review](wave-2.md). This row owns `verification/` and the evidence summary. Stages 1 and 2 use Wave 1 artifacts and can begin now. Stage 3 binds only to the frozen artifacts from [C](0007-erc20.md).
 
@@ -92,7 +92,7 @@ verification/check.sh "$scratch/token" --deployment "$scratch/token-deployment.j
 - **Creation.** `create` runs creation code on empty calldata. A successful creation returns the installed runtime. `CODECOPY` reads zero past the end of code. Constructor arguments are appended to the code; the stage 3 token needs `CODESIZE` to find them.
 - **Opcode set.** Stage 1 adds `SLOAD`, `SSTORE`, `CALLER`, `ORIGIN`, `PUSH20` and `CODECOPY`. `ORIGIN` exists only so that the negative control is meaningful. Stage 3 adds the opcodes found by disassembling C's frozen bytes. Any other byte stays `unsupported`. Each opcode gets a step rule and an Anvil case.
   - **Added ahead of C.** `LT`, `ISZERO`, `AND`, `OR`, `SHL`, `KECCAK256`, `CODESIZE`, `POP`, `MLOAD`, every `PUSHn`, `DUPn` and `SWAPn`, and `LOG0` to `LOG4`. The arithmetic and stack opcodes come from disassembling RFC 0010's `balance_math` plan, which also uses `PUSH2`, `DUP` up to 8 and `SWAP` up to 6. The rest come from RFC 0006's mapping, event and constructor helpers.
-  - **Checked against Anvil.** `verification/opcodes.sh` runs 116 programs from `Conformance.lean` in the model and on Anvil and compares the return or revert data and the ordered receipt logs. The programs cover each family at its boundaries and an underflow for `DUP16`, `SWAP16` and `LOG4`.
+  - **Checked against Anvil.** `verification/opcodes.sh` runs 118 programs from `Conformance.lean` in the model and on Anvil and compares the return or revert data and the ordered receipt logs. The programs cover each family at its boundaries and an underflow for `DUP16`, `SWAP16` and `LOG4`. Two more hash the `Transfer` and `Approval` signatures, and the run stops with `MISMATCH TOPIC` unless the Lean Keccak gives the topic constants the specification states.
   - **Proofs unaffected.** `DUP1`, `DUP2` and `SWAP1` are now instances of the general `dup n` and `swap n` rules. The six existing theorems still prove from a clean build with the same axioms.
 
 ### 2 · Specifications
@@ -135,6 +135,15 @@ theorem token_step (H) (hD : Distinct H layout K) (hR : R H layout K σ L) (call
     (h : call.Valid) : runTx fuel token call σ = … ∧ (∀ x ∉ written H layout call, σ' x = σ x)
     ∧ R H layout K σ' (Ledger.step L call).next
 theorem token_conservation (calls) … : sumK K (fun a => (σₙ (balSlot H layout a)).toNat) = (σ₀ layout.supply).toNat
+```
+
+Proved ahead of C, in `Proof/TokenStorage.lean`, so that `token_step` only has to show the bytecode commits `commit`:
+
+```lean
+theorem commit_R (hD : Distinct H r K) (hR : R H r K σ L) (hacc : ∀ a ∈ accounts caller m, a ∈ K)
+    (hfit : fits m) (hs : Ledger.step L caller value m = .ok ret evs L') : R H r K (commit H r L caller m σ) L'
+theorem commit_frame … (hx : x ∉ written H r caller m) : commit H r L caller m σ x = σ x
+theorem distinct_of_nodup (h : (slots H r K).Nodup) : Distinct H r K
 ```
 
 A token path will run hundreds of instructions, against at most 54 today. One `simp` over a whole path will not scale. Prove a summary lemma per basic block, compose the lemmas along each path, and keep the tactic independent of fixed offsets so that only the layout instance changes when C's bytes do.
@@ -196,7 +205,8 @@ D cannot finish before C, so the plan limits that wait without splitting the PR.
 - **Prepare stage 3 before C freezes.**
   - The ledger and its conservation proof are done.
   - The Keccak parameter, log and memory semantics and the opcodes above are done and compared with Anvil.
-  - The mapping relation `R` and per-block summary lemmas come next. They need C's layout roots.
+  - The relation `R`, the `Distinct` assumption and the storage a successful step commits are done, generic in the layout roots (`Spec/TokenStorage.lean`). `commit_R` proves that `R` survives every successful ledger step, and `commit_frame` that only the step's slots change.
+  - Per-block summary lemmas for the bytecode come next. They need C's bytes.
   - Binding can be rehearsed against B's candidate `ledger` artifacts in commits that are never pushed. That adds no temporary backend and duplicates no production code.
 - **Ask C to freeze early, before its own merge:** the ABI, the plan, the storage layout and the order of checks against reads. Bytes can be re-bound later.
 - **If C slips,** the PR stays labeled partial, and D asks the owner of [the Wave 2 plan](wave-2.md) to amend it. D does not split the PR on its own.
@@ -230,6 +240,7 @@ Stage 3–4
 - [x] Add a `KECCAK256` parameter, logs, `MLOAD` and the opcodes RFC 0010 plans and RFC 0006 helpers emit, each compared with Anvil (`opcodes.sh`, 116 programs). The six existing theorems still prove with the same axioms.
 - [ ] Disassemble C's frozen token bytes and list the reached opcodes. Add any not yet modeled, each with an Anvil case.
 - [x] Define the independent ledger and prove conservation and `credit_fits` in pure Lean (`Proof/Ledger.lean`, `propext` and `Quot.sound` only). A scratch run shows that it reproduces every row of RFC 0007's sequence and the shared Wave 2 case.
+- [x] Prove the storage half of `token_step` generically in the layout roots: `commit_R`, `commit_frame` and `distinct_of_nodup` (`propext` and `Quot.sound` at most).
 - [ ] Prove `token_create`, `token_step` and `token_conservation`. Cover allowance changes, self-transfers, zero transfers, untouched-key preservation and exact log order. List every hypothesis in the report.
 - [ ] Run the token negative controls from the fixture table. A wrong deployment record and a `token_alt` substitution are rejected.
 - [ ] After C merges, rebuild, rebind and recheck. Compare the original nine examples' ABI, Yul, creation and runtime bytes with the baseline from the same pins. Replay old and new manifests. Run the isolated failure suite and all Lean controls. Explain every discrepancy in the PR.

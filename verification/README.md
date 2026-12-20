@@ -127,8 +127,9 @@ theorem create_installs (r : List UInt8) (hr : r.length < 256) (call : Call) (σ
 | --- | --- |
 | [`Evm.lean`](RattleVerify/Evm.lean) | Executable Cancun step rules for the opcodes these runtimes and their creation code reach: 256-bit wrapping words, stack order, zero-padded big-endian calldata loads, byte-addressed memory, storage, caller, origin, `CODECOPY`, instruction boundaries and jump destination analysis. `invalid`, `unsupported` and `outOfFuel` are distinct from `revert`. `runTx` adds commit and rollback; `create` runs init code. For stage 3 it adds `LT`, `ISZERO`, `AND`, `OR`, `SHL`, `KECCAK256` through `call.keccak`, `CODESIZE`, `POP`, `MLOAD`, every `PUSHn`, `DUPn` and `SWAPn`, and `LOG0` to `LOG4`. |
 | [`Keccak.lean`](RattleVerify/Keccak.lean) | Keccak-256 for execution only. `rattle-verify` passes it as `call.keccak` when it runs the model; no theorem uses it. |
-| [`Conformance.lean`](RattleVerify/Conformance.lean) | The 116 programs `opcodes.sh` runs: each stage 3 opcode at its boundaries, every `PUSHn`, `DUPn`, `SWAPn` and `LOGn`, and an underflow for the last three families. |
+| [`Conformance.lean`](RattleVerify/Conformance.lean) | The 118 programs `opcodes.sh` runs: each stage 3 opcode at its boundaries, every `PUSHn`, `DUPn`, `SWAPn` and `LOGn`, an underflow for the last three families, and the hash of each token event signature. |
 | [`Spec/Ledger.lean`](RattleVerify/Spec/Ledger.lean), [`Proof/Ledger.lean`](RattleVerify/Proof/Ledger.lean) | The token ledger restated from RFC 0007's policy, and `conservation` and `credit_fits` over it. No bytes are involved yet. |
+| [`Spec/TokenStorage.lean`](RattleVerify/Spec/TokenStorage.lean), [`Proof/TokenStorage.lean`](RattleVerify/Proof/TokenStorage.lean) | How storage represents the ledger: Solidity mapping slots over a hash `H` and layout roots, the relation `R`, the assumption `Distinct` on `H`, the storage `commit` a successful step leaves, and event logs. `commit_R` carries `R` across every successful step, `commit_frame` bounds the written slots, and `distinct_of_nodup` reduces `Distinct` to a duplicate-free slot list. |
 | [`Spec.lean`](RattleVerify/Spec.lean), [`Spec/Stateful.lean`](RattleVerify/Spec/Stateful.lean) | The reference behaviour, written with `Nat` arithmetic and a separate ABI decoder and encoder. It does not mention the interpreter. |
 | [`Mir.lean`](RattleVerify/Mir.lean) | The admitted MIR fragment: a strict `u8` add of a constant, then copies, then a return. `call_admitted` proves it means `checkedAdd k`. |
 | [`Runtimes.lean`](RattleVerify/Runtimes.lean) | The two 81-byte addition runtimes, the two 131-byte storage runtimes and the two 140-byte caller runtimes as literals. |
@@ -137,6 +138,7 @@ theorem create_installs (r : List UInt8) (hr : r.length < 256) (call : Call) (σ
 
 At the time of writing:
 - `counter_correct`, `addTwo_correct`, `mir_agrees` and `create_installs` use only `[propext, Quot.sound]`.
+- `Ledger.conservation`, `Ledger.credit_fits`, `TokenStorage.commit_R` and `TokenStorage.distinct_of_nodup` use `[propext, Quot.sound]`, and `TokenStorage.commit_frame` uses `[propext]`.
 - The four Wave 1 runtime theorems use `[propext, Classical.choice, Quot.sound]`.
 - A clean build of the whole project takes about 6 seconds.
 
@@ -200,7 +202,7 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
   - **Storage runtimes:** 90 cases per runtime. Each sets slot 0 to a value from 0 through 2²⁵⁶ − 1 with `anvil_setStorageAt`, then sends a mined transaction.
   - **Caller runtimes:** 91 cases per runtime, including callers that differ from the allowed address only in the top bit, the lowest bit or the four bytes above bit 127. Origins differ from the caller through a forwarder contract.
   - **Creation:** each contract is deployed with its `creation.hex`, and the installed code is compared with `runtime.hex`.
-  - **Stage 3 opcodes:** 116 programs (`opcodes.sh`). The `KECCAK256` rows also check `Keccak.lean`, which the comparison runs with. The theorems never depend on it: they hold for every `call.keccak`.
+  - **Stage 3 opcodes:** 118 programs (`opcodes.sh`). The `KECCAK256` rows also check `Keccak.lean`, which the comparison runs with. The theorems never depend on it: they hold for every `call.keccak`. Before any program runs, `rattle-verify opcodes` exits 2 with `MISMATCH TOPIC` unless `Keccak.keccak256` of each event signature equals the topic constant in `Spec/TokenStorage.lean`.
 - **The Lean kernel and toolchain.** `check.sh` runs `lake build`, the axiom allowlist in `Audit.lean`, `leanchecker RattleVerify` (which replays every declaration of every project module in the kernel) and a scan of the sources for `sorry`, `native_decide`, `bv_decide`, `axiom`, `implemented_by`, `extern`, `unsafe`, `debug.` options such as `skipKernelTC`, `run_cmd`/`run_elab`/`run_meta`, `addDecl` and `#eval`. A declaration added with the kernel check skipped would pass `lake build` and the axiom audit, so `leanchecker` must cover the whole project, not only the final file. Note that `native_decide` and `bv_decide` add per-theorem axioms, which is why the audit is an allowlist rather than a blocklist.
 
 **Out of scope:**

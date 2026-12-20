@@ -213,6 +213,10 @@ def showLogged : Evm.Tx → String
 
 /-- `rattle-verify opcodes`: one `name code model` line per conformance program. -/
 def opcodesCmd : IO UInt32 := do
+  for (name, sig, topic) in Conformance.topics do
+    unless keccakWord sig.toUTF8.toList == topic do
+      IO.eprintln s!"MISMATCH TOPIC: keccak256 of {name}'s signature is not the stated topic"
+      return 2
   for (name, code) in Conformance.cases do
     let call : Evm.Call := { value := 0, calldata := [], caller := 0, origin := 0,
                              address := Conformance.address, keccak := keccakWord }
