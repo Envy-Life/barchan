@@ -1,6 +1,6 @@
 # RFC 0008 · Prove stateful execution and the token invariants
 
-**Status** Proposed; stages 1–2 implemented, stage 3 groundwork (ledger, storage relation, Keccak parameter, opcodes) implemented; rebased onto `08fe214` · **Milestone** Wave 2 D · **Date** 2026-12-20
+**Status** Proposed; stages 1–2 implemented; stage 3 specification and trace replay implemented, token theorems in progress; rebased onto `3a8d8e7` · **Milestone** Wave 2 D · **Date** 2026-12-20
 
 **One PR** that extends [RFC 0005](0005-runtime-proof.md) to storage, caller identity, creation and token behavior. It absorbs proposed RFC 0014 and the final [Wave 2 review](wave-2.md). This row owns `verification/` and the evidence summary. Stages 1 and 2 use Wave 1 artifacts and can begin now. Stage 3 binds only to the frozen artifacts from [C](0007-erc20.md).
 
@@ -206,7 +206,7 @@ D cannot finish before C, so the plan limits that wait without splitting the PR.
   - The ledger and its conservation proof are done.
   - The Keccak parameter, log and memory semantics and the opcodes above are done and compared with Anvil.
   - The relation `R`, the `Distinct` assumption and the storage a successful step commits are done, generic in the layout roots (`Spec/TokenStorage.lean`). `commit_R` proves that `R` survives every successful ledger step, and `commit_frame` that only the step's slots change.
-  - Per-block summary lemmas for the bytecode come next. They need C's bytes.
+  - Per-block summary lemmas for the bytecode are next, now that C's bytes are frozen.
   - Binding can be rehearsed against B's candidate `ledger` artifacts in commits that are never pushed. That adds no temporary backend and duplicates no production code.
 - **Ask C to freeze early, before its own merge:** the ABI, the plan, the storage layout and the order of checks against reads. Bytes can be re-bound later.
 - **If C slips,** the PR stays labeled partial, and D asks the owner of [the Wave 2 plan](wave-2.md) to amend it. D does not split the PR on its own.
@@ -238,7 +238,9 @@ Stage 1–2. These results were recorded on 2026-12-20 at `6009cae` with Lean 4.
 Stage 3–4
 
 - [x] Add a `KECCAK256` parameter, logs, `MLOAD` and the opcodes RFC 0010 plans and RFC 0006 helpers emit, each compared with Anvil (`opcodes.sh`, 116 programs). The six existing theorems still prove with the same axioms.
-- [ ] Disassemble C's frozen token bytes and list the reached opcodes. Add any not yet modeled, each with an Anvil case.
+- [x] Rebase onto `3a8d8e7`, with RFC 0006 and RFC 0007 merged. The six earlier builds are byte-identical. `token` and `token_alt` rebuild to exactly the build.json, creation, runtime and `EVM.json` digests RFC 0007 handed over.
+- [x] Disassemble C's frozen token bytes and list the reached opcodes. The 1512-byte runtime uses only modeled opcodes. The creation code adds only the `INVALID` separator before the runtime, which is never executed.
+- [x] Replay C's deployment records through the model and `Spec.Token` (`replay.sh`). All 561 steps of each agree with the record on status, output, logs and every recorded storage word. `token_alt` agrees under its own roots and fails 557 steps under `token`'s. A record for other artifacts gives `DEPLOYMENT_MISMATCH`.
 - [x] Define the independent ledger and prove conservation and `credit_fits` in pure Lean (`Proof/Ledger.lean`, `propext` and `Quot.sound` only). A scratch run shows that it reproduces every row of RFC 0007's sequence and the shared Wave 2 case.
 - [x] Prove the storage half of `token_step` generically in the layout roots: `commit_R`, `commit_frame` and `distinct_of_nodup` (`propext` and `Quot.sound` at most).
 - [ ] Prove `token_create`, `token_step` and `token_conservation`. Cover allowance changes, self-transfers, zero transfers, untouched-key preservation and exact log order. List every hypothesis in the report.
