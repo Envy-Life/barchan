@@ -315,26 +315,51 @@ fn function_matrix(
     }
 
     // Calls outside the calling convention.
-    let mut high = word(1);
-    high[0] = 1;
-    let good = calldata(word(0));
-    let mut malformed: Vec<(&str, Vec<u8>, u64)> = vec![
-        ("argument word with a nonzero high byte", calldata(high), 0),
-        ("the selector alone", selector.to_vec(), 0),
-        ("calldata one byte short", good[..good.len() - 1].to_vec(), 0),
-        ("calldata with a trailing byte", [&good[..], &[0u8]].concat(), 0),
-        ("a call carrying one wei", good.clone(), 1),
-    ];
-    if let Some(past) = max.checked_add(1) {
-        malformed.insert(0, ("argument word one past the type's maximum", calldata(word(past)), 0));
-    }
-    for (what, data, value) in malformed {
-        let got = node.call(address, &data, value)?;
-        report.check(format!("{name}: {what} reverts with empty data"), got == Outcome::Reverted(vec![]), || {
+    for m in malformed(entry, 0) {
+        let got = node.call(address, &m.data, m.value)?;
+        report.check(format!("{} reverts with empty data", m.what), got == Outcome::Reverted(vec![]), || {
             format!("got {got:?}")
         });
     }
     Ok(())
+}
+
+/// A call to one endpoint outside the calling convention. It must revert with empty data and change nothing.
+pub(super) struct Malformed {
+    /// The endpoint's name and what is wrong with the call.
+    pub what: String,
+    pub data: Vec<u8>,
+    /// The call value in wei.
+    pub value: u64,
+}
+
+/// The malformed calls that every matrix sends to `entry`, derived from its ABI: a call carrying one wei, one
+/// byte short and one with a trailing byte, and for an entry with parameters, the selector alone, a first
+/// argument word with a nonzero high byte and one just past its type's maximum. Every argument word of the
+/// well-formed call they start from is `arg`. Each matrix sends them with its own call and adds its own cases.
+pub(super) fn malformed(entry: &AbiFunction, arg: u128) -> Vec<Malformed> {
+    let selector = entry.selector();
+    let with_first = |first: [u8; 32]| {
+        let rest = entry.params.iter().skip(1).flat_map(|_| word(arg));
+        selector.iter().copied().chain(first).chain(rest).collect::<Vec<u8>>()
+    };
+    let good = if entry.params.is_empty() { selector.to_vec() } else { with_first(word(arg)) };
+    let case =
+        |what: &str, data: Vec<u8>, value: u64| Malformed { what: format!("{}: {what}", entry.name), data, value };
+    let mut out = vec![];
+    if let Some(first) = entry.params.first() {
+        if let Some(past) = first.max_unsigned().checked_add(1) {
+            out.push(case("argument word one past the type's maximum", with_first(word(past)), 0));
+        }
+        let mut high = word(1);
+        high[0] = 1;
+        out.push(case("argument word with a nonzero high byte", with_first(high), 0));
+        out.push(case("the selector alone", selector.to_vec(), 0));
+    }
+    out.push(case("calldata one byte short", good[..good.len() - 1].to_vec(), 0));
+    out.push(case("calldata with a trailing byte", [&good[..], &[0u8]].concat(), 0));
+    out.push(case("a call carrying one wei", good, 1));
+    out
 }
 
 #[cfg(test)]
@@ -359,5 +384,39 @@ mod tests {
         wrong[41] = 7;
         let err = expected(f, &add(1), max, Some(&wrong), 41).unwrap_err();
         assert!(err.contains("Rattle Some(Some(7))"), "{err}");
+    }
+
+    #[test]
+    fn malformed_calls_follow_the_abi() {
+        use crate::codegen::abi::Mutability;
+        let endpoint = |params: Vec<IntTy>| AbiFunction {
+            name: "f".into(),
+            params,
+            outputs: vec![],
+            mutability: Mutability::Nonpayable,
+            source: None,
+        };
+        let step = endpoint(vec![IntTy::U8]);
+        let s = step.selector();
+        let call = |w: [u8; 32]| [&s[..], &w[..]].concat();
+        let mut high = word(1);
+        high[0] = 1;
+        let got: Vec<(String, Vec<u8>, u64)> =
+            malformed(&step, 41).into_iter().map(|m| (m.what, m.data, m.value)).collect();
+        let good = call(word(41));
+        let want = [
+            ("f: argument word one past the type's maximum", call(word(256)), 0),
+            ("f: argument word with a nonzero high byte", call(high), 0),
+            ("f: the selector alone", s.to_vec(), 0),
+            ("f: calldata one byte short", good[..35].to_vec(), 0),
+            ("f: calldata with a trailing byte", [&good[..], &[0]].concat(), 0),
+            ("f: a call carrying one wei", good.clone(), 1),
+        ]
+        .map(|(w, d, v)| (w.to_owned(), d, v));
+        assert_eq!(got, want);
+        let get = endpoint(vec![]);
+        let s = get.selector();
+        let got: Vec<(Vec<u8>, u64)> = malformed(&get, 0).into_iter().map(|m| (m.data, m.value)).collect();
+        assert_eq!(got, [(s[..3].to_vec(), 0), ([&s[..], &[0]].concat(), 0), (s.to_vec(), 1)]);
     }
 }
