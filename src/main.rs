@@ -272,6 +272,10 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let export_path = bazel.file(&export_target, "export")?;
     let theorem = bazel.file(&export_target, "theorem")?;
     let theorem_sha = digest(&theorem)?;
+    // The exporter printed the crate from the verdict's MIR, after requiring the .rtm to match it.
+    let verified_mir = bazel.file(&export_target, "verified")?;
+    let harness_theorem = bazel.file(&export_target, "harness_theorem")?;
+    let crate_mir = bazel.file(&export_target, "mir")?;
     let export_bytes = fs::read(&export_path).with_context(|| format!("could not read {}", export_path.display()))?;
 
     // 2. Read and check the export before spending a second proof on it.
@@ -341,10 +345,20 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     // 5. Translate, fingerprinting the crate's sources and both theorems.
     let guard_functions: Vec<_> =
         export.functions.iter().zip(&models).map(|(f, m)| guard::manifest_entry(f, m)).collect();
+    let recorded = |target: String, path: &Path| -> Result<artifacts::Recorded> {
+        Ok(artifacts::Recorded { target, file: file_name(path), sha256: digest(path)? })
+    };
+    let crate_proof = artifacts::crate_proof(
+        &artifacts::Recorded { target: export_target.clone(), file: file_name(&theorem), sha256: theorem_sha },
+        &recorded(export_target.clone(), &verified_mir)?,
+        &recorded(format!("{}_evm_checked", export.target), &harness_theorem)?,
+    );
+    let mut inputs = snapshot;
+    inputs.push(("crate_mir".to_owned(), digest(&crate_mir)?));
     let proof = json!({
         "status": artifacts::PROVED,
         "checked": "off",
-        "crate": { "target": export_target, "proof_file": file_name(&theorem), "sha256": theorem_sha },
+        "crate": crate_proof,
         "guard": {
             "target": guard_target,
             "proof_file": file_name(&guard_theorem),
@@ -359,7 +373,7 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
             out_root: &target.out,
             solc: &tools.solc,
             proof,
-            inputs: snapshot,
+            inputs,
         },
         wrapper.as_ref(),
     )?;
