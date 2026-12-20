@@ -26,10 +26,11 @@ cleanup() {
     rm -rf "$root/rattle/gen/${name}"_evm_*
   done
 }
-# A run killed before its trap ran leaves the wrong pin behind; refuse to back that up as the original.
-if ! git diff --quiet -- "$pin"; then
-  echo "error: $pin differs from HEAD, perhaps from an interrupted run; restore it with git checkout -- $pin" >&2
-  exit 1
+# A run killed before its trap ran leaves the wrong pin behind, and its backup in $work; restore that rather
+# than back up the wrong pin as the original. Any other edit to the pin, such as a Rattle update, is kept.
+if [ -f "$work/pin" ]; then
+  echo "restoring $pin from an interrupted run" >&2
+  cp "$work/pin" "$pin" || exit 1
 fi
 trap cleanup EXIT
 rm -rf "$work" "$scratch"

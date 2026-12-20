@@ -5,8 +5,10 @@
 #
 # For each NAME, NEW_ROOT/NAME is a directory that anvil-compare.sh, opcodes.sh or replay.sh just wrote, and
 # verification/evidence/NAME is the committed one. `results.tsv` must be identical. In `summary.json`, every
-# field that both files have must be equal, except the provenance fields `revision`, `verification_clean` and
-# `invocation`, which name the run rather than its result. A field only one file has is listed but not compared:
+# field that both files have must be equal, except the provenance fields `revision`, `verification_clean`,
+# `invocation` and `build_json_sha256`, which name the run rather than its result. `build.json` lists every
+# input file's digest, so it changes when a crate's sources move even if the bytes do not; `creation_sha256`
+# and `runtime_sha256` are still compared. A field only one file has is listed but not compared:
 # older evidence predates `source`, `build_json_sha256`, `revision` and `verification_clean`.
 #
 # Exits 0 if every directory agrees, 2 with `MISMATCH EVIDENCE_DIFFERS: <name> <what>` on stderr and the
@@ -19,7 +21,7 @@ usage="usage: verification/compare-evidence.sh NEW_ROOT NAME..."
 command -v jq > /dev/null || { echo "compare-evidence: missing jq" >&2; exit 1; }
 new_root=$1
 shift
-provenance='["revision", "verification_clean", "invocation"]'
+provenance='["revision", "verification_clean", "invocation", "build_json_sha256"]'
 status=0
 for name in "$@"; do
   agree=true
