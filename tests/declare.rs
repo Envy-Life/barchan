@@ -3,6 +3,11 @@
 //!
 //! `tests/fixtures/declare/` keeps the four files as they were before the crates moved to declarations. The
 //! checked builds' artifact digests, before and after, are in that directory's README.
+//!
+//! The crates declared from the start have no hand-written plan, so `tests/fixtures/declare/published/` pins the
+//! plan each one publishes instead. A change to the declarations, the parser or the lowering that alters a step
+//! number or a value changes these bytes. `RATTLE_EVM_BLESS=1` rewrites them; only do that for a deliberate,
+//! reviewed change to a published plan.
 
 mod common;
 
@@ -15,6 +20,9 @@ use common::{declared, load, wrapper};
 
 const EXAMPLES: [&str; 4] = ["ledger", "ledger_alt", "token", "token_alt"];
 
+/// The crates declared in `CONTRACT` from the start.
+const DECLARED: [&str; 4] = ["managed_token", "managed_token_alt", "word_math", "word_math_alt"];
+
 fn legacy(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/declare").join(format!("{name}.json"));
     std::fs::read_to_string(path).unwrap()
@@ -25,6 +33,18 @@ fn declarations_publish_the_hand_written_plans() {
     for name in EXAMPLES {
         assert_eq!(declared(name), legacy(name), "{name}");
         assert_eq!(wrapper(&declared(name)), wrapper(&legacy(name)), "{name}");
+    }
+}
+
+#[test]
+fn declared_plans_are_pinned() {
+    for name in DECLARED {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/declare/published/{name}.json"));
+        if std::env::var_os("RATTLE_EVM_BLESS").is_some() {
+            std::fs::write(&file, declared(name)).unwrap();
+        }
+        let pinned = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        assert!(declared(name) == pinned, "{name}'s published plan changed:\n{}", declared(name));
     }
 }
 
