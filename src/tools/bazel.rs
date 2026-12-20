@@ -26,6 +26,17 @@ impl Bazel {
         self.module.join(RATTLE_MODULE)
     }
 
+    /// The Git commit checked out in the Rattle module, or `None` if Git cannot report one.
+    pub fn rattle_revision(&self) -> Option<String> {
+        let out = Command::new("git").arg("-C").arg(self.rattle_module()).args(["rev-parse", "HEAD"]).output();
+        out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    }
+
+    /// The Bazel version the module pins in `.bazelversion`, or an empty string if it has none.
+    pub fn pinned_version(&self) -> String {
+        std::fs::read_to_string(self.module.join(".bazelversion")).unwrap_or_default().trim().to_owned()
+    }
+
     /// Fails with the command that fixes it when the module can't build: no Rattle checkout, no
     /// bootstrapped compiler, or no machine settings from `scripts/setup-toolchain.sh`.
     pub fn preflight(&self) -> Result<()> {
@@ -112,6 +123,19 @@ impl Bazel {
         }
         Ok(PathBuf::from(String::from_utf8(out.stdout)?.trim()))
     }
+}
+
+/// Fails unless `program --version` reports exactly `bazel <version>`. An empty `version` never matches.
+pub fn check_version(program: &Path, version: &str) -> Result<()> {
+    let out = Command::new(program)
+        .arg("--version")
+        .output()
+        .with_context(|| format!("could not run {}", program.display()))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() || version.is_empty() || text.trim() != format!("bazel {version}") {
+        bail!("{} reports `{}`", program.display(), text.trim());
+    }
+    Ok(())
 }
 
 /// A Rattle crate directory inside a Bazel module.
