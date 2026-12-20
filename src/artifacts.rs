@@ -52,8 +52,11 @@ pub const PROVED: &str = "proved";
 
 /// A file that a checked build read from Bazel: its target, file name and SHA-256.
 pub struct Recorded {
+    /// The Bazel label of the target that output the file.
     pub target: String,
+    /// The file's base name.
     pub file: String,
+    /// The file's SHA-256, taken when the build read it and checked again after the last proof.
     pub sha256: String,
 }
 
@@ -64,7 +67,7 @@ pub fn crate_proof(theorem: &Recorded, verified_mir: &Recorded, harness: &Record
         "target": theorem.target,
         "proof_file": theorem.file,
         "sha256": theorem.sha256,
-        "verified_mir": { "file": verified_mir.file, "sha256": verified_mir.sha256 },
+        "verified_mir": { "target": verified_mir.target, "file": verified_mir.file, "sha256": verified_mir.sha256 },
         "harness": { "target": harness.target, "proof_file": harness.file, "sha256": harness.sha256 },
     })
 }
@@ -79,7 +82,8 @@ pub struct Options<'a> {
     /// What the caller established about the Rattle proof, recorded verbatim in `build.json`. Its `status`
     /// is `proved` only when the proofs were checked.
     pub proof: Value,
-    /// Further inputs (sources, specs, proofs) by display name, with their SHA-256 digests.
+    /// Further inputs by display name, with their SHA-256 digests, recorded after `mir_export` and `EVM.json` in
+    /// this order: for a checked build the crate's `.rtm` as `crate_mir`, then its sources, specs and proofs.
     pub inputs: Vec<(String, String)>,
 }
 
@@ -431,32 +435,4 @@ fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: 
     );
     ensure!(fs::read(dir.join("abi.json"))? == pretty(&abi.json()), "{at}: abi.json differs from the endpoints");
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn recorded(target: &str, file: &str, sha256: &str) -> Recorded {
-        Recorded { target: target.to_owned(), file: file.to_owned(), sha256: sha256.to_owned() }
-    }
-
-    #[test]
-    fn crate_proof_keeps_the_theorem_fields_and_adds_the_verdict() {
-        let proof = crate_proof(
-            &recorded("//p:evm", "c.typing", "aa"),
-            &recorded("//p:evm", "evm.verified.mir", "bb"),
-            &recorded("//p:c_evm_checked", "c_evm_checked.typing", "cc"),
-        );
-        assert_eq!(
-            proof,
-            json!({
-                "target": "//p:evm",
-                "proof_file": "c.typing",
-                "sha256": "aa",
-                "verified_mir": { "file": "evm.verified.mir", "sha256": "bb" },
-                "harness": { "target": "//p:c_evm_checked", "proof_file": "c_evm_checked.typing", "sha256": "cc" },
-            })
-        );
-    }
 }

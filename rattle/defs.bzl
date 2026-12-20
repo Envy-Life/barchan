@@ -98,6 +98,8 @@ def _verdict_mir(ctx, program, theorems):
     args.add("--crate-name", program)
     args.add("--output", verified)
     args.add("--mir")
+    # As upstream's prover steps do (_PROOF_THREADS and _MOST_PROCESSORS in proofs.bzl), the verdict runs at least
+    # 12 threads but reserves only 2 processors: few stay busy, and Bazel can run other steps beside it.
     args.add("--threads", "12")
     args.add("--logic-hashes", logic.hashes)
     for name, root in logic.roots.items():
