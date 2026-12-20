@@ -14,14 +14,14 @@ Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) 
 | [0005 · Runtime proofs](0005-runtime-proof.md) | Can Lean prove the exact `counter` and `add_two` runtime bytes correct for every call? | Implemented, #7 | 0001's output | — | `verification/` |
 | [0009 · Wave 1 review](0009-wave-1-integration.md) | Does the merged tree keep one owner per rule and reproduce every claim? | Proposed | 0001–0005 | — | Evidence report |
 
-Numbers 0006–0008 are unassigned. Numbers are never reused.
+The [Wave 2 plan](wave-2.md) holds RFCs 0006–0008 and 0010. Numbers are never reused.
 
 ## How the program fits together
 
 1. **Milestone 1 (RFC 0001)** built the whole pipeline once, for the smallest useful function. A proved Rattle crate is exported as MIR, validated, given a generated guard proof, translated to Yul, compiled by solc and tested on Anvil against an independent oracle.
 2. **Wave 1 (RFCs 0002–0005)** extended that pipeline in four independent directions at once: state (storage), identity (the caller), arithmetic (width and one branch) and assurance (a bytecode proof). Each RFC is a milestone of its own (2 to 5). The [Wave 1 guide](wave-1.md) fixed the contracts between them: the wrapper format, the dispatcher, `build/3` and the artifact and proof contract.
 3. **RFC 0009** reviews the merged tree before anything else starts, so the next milestone begins from one owner per rule and reproducible evidence.
-4. **Next.** Undecided. Pick from the [deferred work](#deferred-work) below. Each later RFC should state which row it picks up and link back here.
+4. **Next.** The [Wave 2 plan](wave-2.md). Each later RFC should state which row of the [deferred work](#deferred-work) below it picks up and link back here.
 
 ## What each layer establishes
 
