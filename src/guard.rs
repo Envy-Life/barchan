@@ -10,8 +10,11 @@
 //! The table crate is an unproved test driver: it calls each exported function on every admitted input so
 //! that `rattle interpret` can print the results.
 
-use anyhow::{Result, anyhow, bail};
+use std::fs::{self, File};
+use std::io::ErrorKind;
+use std::path::Path;
 
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::mir::analysis::Shape;
@@ -34,6 +37,32 @@ impl GeneratedCrate {
     pub fn package(&self) -> String {
         format!("//gen/{}", self.name)
     }
+
+    /// Replaces `<module>/gen/<name>/` with this package. Hold `lock_generated` while writing and building it.
+    pub fn write(&self, module: &Path) -> Result<()> {
+        let dir = module.join("gen").join(&self.name);
+        match fs::remove_dir_all(&dir) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("could not remove {}", dir.display()));
+            }
+            _ => {}
+        }
+        for (path, text) in &self.files {
+            let p = dir.join(path);
+            fs::create_dir_all(p.parent().expect("a file under the package"))?;
+            fs::write(&p, text).with_context(|| format!("could not write {}", p.display()))?;
+        }
+        Ok(())
+    }
+}
+
+/// Serializes runs that write generated packages under `<module>/gen/`. The lock lasts as long as the file.
+pub fn lock_generated(module: &Path) -> Result<File> {
+    let dir = module.join("gen");
+    fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
+    let lock = File::create(dir.join(".lock"))?;
+    lock.lock().with_context(|| format!("could not lock {}", dir.display()))?;
+    Ok(lock)
 }
 
 fn param_ty(f: &Function) -> String {

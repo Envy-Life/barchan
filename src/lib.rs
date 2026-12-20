@@ -10,6 +10,7 @@ pub mod artifacts;
 pub mod codegen;
 pub mod evmtest;
 pub mod guard;
+pub mod inputs;
 pub mod mir;
 pub mod oracle;
 pub mod tools;
