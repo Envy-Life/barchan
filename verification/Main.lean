@@ -223,8 +223,33 @@ def opcodesCmd : IO UInt32 := do
     IO.println s!"{name}\t0x{hexOf code}\t{showLogged (Evm.runTx 2000 code call (fun _ => 0))}"
   pure 0
 
+/-- `rattle-verify replay <creation-hex-file> <record.json> <supply-root> <balance-root> <allowance-root>`:
+one `line text model recorded spec storage` row per recorded step, then exit 2 if any disagree. -/
+def replayCmd (creationFile recordFile : String) (roots : List Nat) : IO UInt32 := do
+  let some creation := Binder.decodeHex ((← IO.FS.readFile creationFile).trim.dropPrefix? "0x" |>.map (·.toString) |>.getD "")
+    | do IO.eprintln s!"error: {creationFile} is not hex"; pure 1
+  let record ← match Lean.Json.parse (← IO.FS.readFile recordFile) with
+    | .ok j => pure j
+    | .error e => do IO.eprintln s!"error: {recordFile}: {e}"; return 1
+  let [s, b, a] := roots | do IO.eprintln "error: three roots"; pure 1
+  let r : Spec.TokenStorage.Roots := ⟨BitVec.ofNat 256 s, BitVec.ofNat 256 b, BitVec.ofNat 256 a⟩
+  match Replay.replay creation r record with
+  | .error e => do IO.eprintln s!"error: {e}"; pure 1
+  | .ok rows =>
+    let mut bad := 0
+    for row in rows do
+      unless row.ok do bad := bad + 1
+      IO.println s!"{row.line}\t{row.text}\t{row.model}\t{row.recorded}\t{row.spec}\t{if row.storage.isEmpty then "ok" else ", ".intercalate row.storage}"
+    if bad == 0 then pure 0 else do
+      IO.eprintln s!"MISMATCH REPLAY_DISAGREES: {bad} of {rows.length} steps differ"
+      pure 2
+
 def main : List String → IO UInt32
   | ["opcodes"] => opcodesCmd
+  | ["replay", creation, record, s, b, a] =>
+    match s.toNat?, b.toNat?, a.toNat? with
+    | some s, some b, some a => replayCmd creation record [s, b, a]
+    | _, _, _ => do IO.eprintln "usage: replay <creation-hex-file> <record.json> <supply-root> <balance-root> <allowance-root>"; pure 1
   | ["bind", dir, digests] => bindCmd dir digests
   | ["run", code, value, cd] =>
     match Binder.decodeHex ((code.dropPrefix? "0x").map (·.toString) |>.getD code), parseCall value cd with
