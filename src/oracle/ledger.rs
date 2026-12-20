@@ -110,6 +110,10 @@ impl Stateful for LedgerModel {
         &["move(address,uint256)", "totalSupply()", "balanceOf(address)"]
     }
 
+    fn constructor_arity(&self) -> usize {
+        2
+    }
+
     fn deploy(&self, args: &[u8], value: u64) -> Option<(Ledger, Effect)> {
         LedgerModel::deploy(self, args, value)
     }

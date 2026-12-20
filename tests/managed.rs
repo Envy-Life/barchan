@@ -131,7 +131,7 @@ fn scenarios(lines: &[&str]) -> Scenarios {
 fn drive(lines: &[&str]) -> (Vec<Option<Effect>>, Managed) {
     let s = scenarios(lines);
     let m = model();
-    let Action::Deploy { args } = &s.steps[0].action else { panic!("{lines:?} starts with a deployment") };
+    let Action::Deploy { args, .. } = &s.steps[0].action else { panic!("{lines:?} starts with a deployment") };
     let (mut state, effect) = m.deploy(args, s.steps[0].value).expect("the deployment succeeds");
     let mut effects = vec![Some(effect)];
     for step in &s.steps[1..] {
@@ -259,7 +259,7 @@ fn the_constructor_rejects_zero_accounts_value_and_malformed_words() {
     let m = model();
     for line in rejected_deployments() {
         let s = scenarios(&[line.as_str()]);
-        let Action::Deploy { args } = &s.steps[0].action else { panic!() };
+        let Action::Deploy { args, .. } = &s.steps[0].action else { panic!() };
         assert!(m.deploy(args, s.steps[0].value).is_none(), "`{line}` must fail");
     }
 }
@@ -271,7 +271,7 @@ fn rejected_deployments() -> Vec<String> {
         "deploy a zero a 7".to_owned(),
         "deploy a a zero 7".to_owned(),
         "deploy a a a 7 value 1".to_owned(),
-        "deploy a a 7".to_owned(),
+        format!("deploy-args a 0x{a}{seven}"),
         format!("deploy-args a 0x{a}{a}{}", &seven[..62]),
         format!("deploy-args a 0x01{}{a}{seven}", &a[2..]),
     ]
@@ -438,6 +438,11 @@ fn the_managed_scenarios_are_rendered_from_their_sources() {
     let parsed = Scenarios::parse(&text).unwrap();
     assert_eq!(parsed.accounts.len(), ACCOUNTS.len());
     assert!(text.contains(&format!("mint b b {M}\n")), "row 3c mints M");
+    parsed.check_constructor(model().constructor_arity()).unwrap();
+    for (crate_name, arity) in [("token", 2), ("token_alt", 2), ("ledger", 2), ("ledger_alt", 2)] {
+        let s = Scenarios::parse(&example(crate_name, "SCENARIOS")).unwrap();
+        s.check_constructor(arity).unwrap_or_else(|e| panic!("{crate_name}: {e:#}"));
+    }
     for example in ["managed_token", "managed_token_alt"] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(example).join("SCENARIOS");
         if std::env::var_os("RATTLE_EVM_BLESS").is_some() {
@@ -457,7 +462,7 @@ fn every_rendered_history_keeps_the_supply_equal_to_the_balances() {
     let (mut calls, mut deployments) = (0, 0);
     for step in &s.steps {
         match &step.action {
-            Action::Deploy { args } => {
+            Action::Deploy { args, .. } => {
                 if let Some((fresh, _)) = m.deploy(args, step.value) {
                     state = Some(fresh);
                     deployments += 1;
@@ -549,8 +554,23 @@ fn line_of(section: &str, text: &str) -> String {
     format!("SCENARIOS line {} `{text}`", i + 1)
 }
 
-/// One textual edit of the published Yul: the text and its replacement.
+/// One textual edit of the published Yul: the text and its replacement. A text that starts with
+/// `function_name: ` is replaced inside that Yul function only, where it must occur once.
 type Edit = (&'static str, String);
+
+/// Applies `edit` to `yul` once, failing unless its text occurs exactly once in its scope.
+fn apply(yul: &str, (from, to): &Edit, what: &str) -> String {
+    let (start, end, from) = match from.split_once(": ") {
+        Some((function, text)) if function.starts_with("fn_") => {
+            let start = yul.find(&format!("function {function}(")).expect("the function");
+            let end = yul[start + 1..].find("function fn_").map_or(yul.len(), |i| start + 1 + i);
+            (start, end, text)
+        }
+        _ => (0, yul.len(), *from),
+    };
+    assert_eq!(yul[start..end].matches(from).count(), 1, "{what}: `{from}` must occur once");
+    format!("{}{}{}", &yul[..start], yul[start..end].replacen(from, to, 1), &yul[end..])
+}
 
 /// Negative controls: each mutant runtime differs from the published Yul in one place, and the named
 /// scenario step must report it.
@@ -611,13 +631,30 @@ fn the_runner_catches_managed_mutants() {
             )],
             line_of("row 3b", "mint b zero 1"),
         ),
+        // Row 3c's supply 7 + M carries out of the high limb; without its trap the supply wraps to 6.
+        (
+            "credit loses its overflow trap",
+            vec![(
+                "fn_credit: if gt(t_18, sub(340282366920938463463374607431768211455, 1)) { revert(0, 0) }",
+                String::new(),
+            )],
+            line_of("row 3c", &format!("mint b b {M}")),
+        ),
+        // Row 3a's 7 − 8 borrows from a zero high limb; without the traps the supply and balance wrap to M.
+        (
+            "debit loses its borrow traps",
+            vec![
+                ("fn_debit: if lt(t_16, 1) { revert(0, 0) }", String::new()),
+                ("fn_debit: if lt(t_20, 1) { revert(0, 0) }", String::new()),
+            ],
+            line_of("row 3a", "burn a 8"),
+        ),
     ];
     for (i, (what, edits, needle)) in mutants.iter().enumerate() {
         let dir = publish(&tmp.path().join(format!("m{i}")), &solc, EXPORT, Some(&declared("managed_token")));
         let mut yul = std::fs::read_to_string(dir.join("managed_token.yul")).unwrap();
-        for (from, to) in edits {
-            assert_eq!(yul.matches(from).count(), 1, "{what}: `{from}` must occur once");
-            yul = yul.replacen(from, to, 1);
+        for edit in edits {
+            yul = apply(&yul, edit, what);
         }
         swap_bytecode(&dir, &solc, &yul);
         let report = run(&dir, &anvil, "managed_token");
