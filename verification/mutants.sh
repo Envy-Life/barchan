@@ -83,7 +83,7 @@ expect() {
   if ((ok)); then echo "ok   $line"; else echo "FAIL $line"; failures=$((failures + 1)); fi
 }
 
-fresh() { rm -rf "$work/$1"; cp -r "$2" "$work/$1"; echo "$work/$1"; }
+fresh() { rm -rf "${work:?}/${1:?}"; cp -r "$2" "$work/$1"; echo "$work/$1"; }
 
 # The kernel template must accept the unmodified runtimes, so a rejection below is about the bytes.
 for pair in "1:$counter" "2:$add_two"; do
