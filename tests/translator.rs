@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use common::{fake_solc, generate, load, publish, text, wrapper};
+use common::{fake_solc, generate, load, publish, text};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
 use rattle_evm::guard::{guard_crate, parse_table, table_crate};
@@ -373,7 +373,7 @@ fn a_failed_rebuild_keeps_the_previous_artifacts() {
                 proof: json!({ "status": "unchecked" }),
                 inputs: vec![],
             };
-            let file = config.map(|c| rattle_evm::wrapper::WrapperFile { wrapper: wrapper(c), bytes: c.into() });
+            let file = config.map(|c| rattle_evm::wrapper::WrapperFile::from_json(c.into()).unwrap());
             let err = artifacts::build_wrapped(&opts, file.as_ref()).err().expect("the rebuild fails");
             assert!(format!("{err:#}").contains(needle), "{err:#}");
             assert!(tree(&out) == before, "{} changed the artifacts after: {err:#}", solc.display());
