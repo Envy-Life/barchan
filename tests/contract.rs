@@ -271,37 +271,42 @@ fn plans_that_do_not_fit_the_export_are_rejected() {
             edit(&plan, "\"results\": [\n        \"bool\"\n      ]", "\"results\": [\n        \"uint256\"\n      ]"),
             "result 0 (uint256) does not match",
         ),
-        (edit(&plan, "\"kind\": \"contract\",", "\"kind\": \"contract\",\n  \"state\": [],"), "`state`"),
         (
-            edit(
+            with_steps(
                 &plan,
-                "\"args\": [\n            \"arg.0\",\n            \"arg.1\"\n          ]",
-                "\"args\": [\n            \"caller\",\n            \"arg.1\"\n          ]",
+                1,
+                json!([{ "call": "covers", "args": ["arg.0", "arg.1"] }, { "require": { "ne": ["caller", "const.address.0"] } }]),
             ),
-            "`caller` is lowered by RFC 0006",
+            "a pure endpoint reads or changes state or the caller",
+        ),
+        // RFC 0006: steps must fit the declarations and see only bindings of their own arm.
+        (
+            with_steps(
+                &plan,
+                1,
+                json!([{ "call": "covers", "args": ["arg.0", "arg.1"] }, { "read": "nowhere", "keys": [] }]),
+            ),
+            "field `nowhere` is not declared in `state`",
         ),
         (
             with_steps(
                 &plan,
                 1,
-                json!([{ "require": { "iszero": "arg.0" } }, { "call": "covers", "args": ["arg.0", "arg.1"] }]),
+                json!([{ "branch": { "iszero": "arg.0" }, "then": [{ "call": "covers", "args": ["arg.0", "arg.1"] }], "else": [] }]),
             ),
-            "`require` and `branch` are lowered by RFC 0006",
-        ),
-        (
-            with_steps(&plan, 1, json!([{ "branch": { "iszero": "arg.0" }, "then": [], "else": [] }])),
-            "`require` and `branch` are lowered by RFC 0006",
+            "`step.0.0`: no earlier step 0 with a result is visible here",
         ),
         (
             with_steps(
                 &plan,
                 1,
-                json!([
-                    { "call": "covers", "args": ["arg.0", "arg.1"] },
-                    { "call": "covers", "args": ["arg.1", "arg.0"] }
-                ]),
+                json!([{ "call": "covers", "args": ["arg.0", "arg.1"] }, { "emit": "Moved", "args": [] }]),
             ),
-            "step 1: an endpoint calls one item",
+            "event `Moved` is not declared in `events`",
+        ),
+        (
+            with_steps(&plan, 1, json!([{ "call": "covers", "args": ["arg.0", "caller"] }])),
+            "argument 1 is address, but `covers` takes uint256",
         ),
     ];
     for (config, needle) in cases {

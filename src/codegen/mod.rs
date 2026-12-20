@@ -33,7 +33,15 @@ pub fn contract(export: &Export, wrapper: Option<&Wrapper>) -> Result<(Abi, Stri
     let entries = match wrapper {
         Wrapper::StoredCounter(c) => storage::entries(c, export)?,
         Wrapper::Caller(c) => caller::entries(c, export)?,
-        Wrapper::Contract(p) => plan::entries(p, export)?,
+        Wrapper::Contract(p) => {
+            let lowered = plan::lower(p, export)?;
+            let mut abi = Abi::new(lowered.entries.iter().map(|e| e.abi.clone()).collect())?;
+            abi.constructor = p.constructor.as_ref().map(|c| c.inputs.clone());
+            abi.events = p.events.clone();
+            let helpers: &[&str] = if lowered.mappings { &[crate::layout::MAP_SLOT_YUL] } else { &[] };
+            let source = yul::assemble_contract(export, &lowered.entries, lowered.creation.as_ref(), helpers)?;
+            return Ok((abi, source));
+        }
     };
     let abi = Abi::new(entries.iter().map(|e| e.abi.clone()).collect())?;
     let source = yul::assemble(export, &entries)?;

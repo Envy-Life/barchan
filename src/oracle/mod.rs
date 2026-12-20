@@ -10,6 +10,7 @@
 //! <endpoint> transfer                (s, d, a) ↦ (s − a, d + a) over 256-bit words   (RFC 0010, `words`)
 //! <endpoint> transfer_swapped        the same with the results exchanged
 //! <endpoint> covers                  (s, a) ↦ a ≤ s
+//! ledger supply <R> balances <R>     RFC 0006's ledger, with its fields at these roots (`ledger`)
 //! ```
 //!
 //! A word line names a contract plan's ABI endpoint rather than a MIR function, so the binding of words to
@@ -22,8 +23,10 @@ use anyhow::{Result, anyhow, bail};
 
 use crate::mir::export::decimal;
 
+pub mod ledger;
 pub mod words;
 
+pub use ledger::LedgerModel;
 pub use words::Words;
 
 /// One function's expected arithmetic.
@@ -35,6 +38,8 @@ pub enum Expected {
     Piecewise { t: u128, a: u128, m: u128 },
     /// A word endpoint's model (RFC 0010).
     Words(Words),
+    /// RFC 0006's ledger model, under the name `ledger`.
+    Ledger(LedgerModel),
 }
 
 impl Expected {
@@ -44,7 +49,7 @@ impl Expected {
             Expected::Add { k } => x.checked_add(k)?,
             Expected::Piecewise { t, a, .. } if x < t => x.checked_add(a)?,
             Expected::Piecewise { t, m, .. } => (x - t).checked_mul(m)?,
-            Expected::Words(_) => return None,
+            Expected::Words(_) | Expected::Ledger(_) => return None,
         };
         (y <= max).then_some(y)
     }
@@ -62,7 +67,7 @@ impl Oracle {
         for (i, line) in text.lines().enumerate() {
             let bad = || {
                 anyhow!(
-                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers`, found `{line}`",
+                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers` or `ledger supply <R> balances <R>`, found `{line}`",
                     i + 1
                 )
             };
@@ -70,6 +75,14 @@ impl Oracle {
             let words: Vec<&str> = line.split(' ').collect();
             let (name, expected) = match words.as_slice() {
                 [name, "add", k] => (*name, Expected::Add { k: number(k)? }),
+                ["ledger", "supply", s, "balances", b] => {
+                    let root = |r: &str| decimal::<u64>(r).map_err(|_| bad());
+                    let (supply_root, balances_root) = (root(s)?, root(b)?);
+                    if supply_root == balances_root {
+                        bail!("ORACLE line {}: the ledger's roots must differ", i + 1);
+                    }
+                    ("ledger", Expected::Ledger(LedgerModel { supply_root, balances_root }))
+                }
                 [name, keyword] if Words::parse(keyword).is_some() => {
                     (*name, Expected::Words(Words::parse(keyword).expect("matched")))
                 }
@@ -112,6 +125,14 @@ impl Oracle {
     pub fn words(&self, endpoint: &str) -> Option<Words> {
         match self.expected(endpoint)? {
             Expected::Words(w) => Some(w),
+            _ => None,
+        }
+    }
+
+    /// RFC 0006's ledger model, if the oracle selects it.
+    pub fn ledger(&self) -> Option<LedgerModel> {
+        match self.expected("ledger")? {
+            Expected::Ledger(m) => Some(m),
             _ => None,
         }
     }
