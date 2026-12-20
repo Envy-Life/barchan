@@ -42,14 +42,11 @@ jobs:
           target/debug/rattle-evm translate tests/fixtures/add_two.txt --out "$RUNNER_TEMP/artifacts"
       - name: Bind both runtimes to their theorems
         run: |
-          eval "$(scripts/setup-toolchain.sh --env)"
-          lean --version
+          .toolchain/lean/bin/lean --version
           verification/check.sh "$RUNNER_TEMP/artifacts/counter" --clean --out "$RUNNER_TEMP/reports/counter"
           verification/check.sh "$RUNNER_TEMP/artifacts/add_two" --out "$RUNNER_TEMP/reports/add_two"
       - name: Negative controls
-        run: |
-          eval "$(scripts/setup-toolchain.sh --env)"
-          verification/mutants.sh "$RUNNER_TEMP/artifacts/counter" "$RUNNER_TEMP/artifacts/add_two"
+        run: verification/mutants.sh "$RUNNER_TEMP/artifacts/counter" "$RUNNER_TEMP/artifacts/add_two"
       - uses: actions/upload-artifact@v4
         with:
           name: runtime-proof-reports

@@ -58,8 +58,6 @@ lean=$tc/lean
 env_lines() {
   # shellcheck disable=SC2016 # $PATH expands where the output is evaluated.
   printf 'export PATH=%q:"$PATH"\n' "$bin"
-  # shellcheck disable=SC2016
-  if [ -x "$lean/bin/lake" ]; then printf 'export PATH=%q:"$PATH"\n' "$lean/bin"; fi
   printf 'export RATTLE_EVM_SOLC=%q\n' "$bin/solc-$SOLC_VERSION"
   printf 'export RATTLE_EVM_BAZEL=%q\n' "$bin/bazel"
   printf 'export RATTLE_EVM_ANVIL=%q\n' "$bin/anvil"
@@ -88,7 +86,9 @@ chmod +x "$bin/solc-$SOLC_VERSION"
 "$bin/solc-$SOLC_VERSION" --version | grep -q "Version: $SOLC_VERSION+commit" || die "unexpected solc"
 
 # Lean, without elan. The release archive is checked against its pinned digest on every run, like the others,
-# and unpacked into .toolchain/lean when that holds a different version.
+# and unpacked into .toolchain/lean when that holds a different version. The verification scripts find it there.
+# It stays off the PATH that --env prints: the release ships clang and ld.lld, and Bazel's C++ toolchain
+# detection would pick those up.
 if $with_lean; then
   [ "$(cat "$root/verification/lean-toolchain")" = "leanprover/lean4:v$LEAN_VERSION" ] ||
     die "verification/lean-toolchain does not name Lean $LEAN_VERSION"

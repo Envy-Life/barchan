@@ -17,6 +17,8 @@ add_two=$(cd "${2:?usage: mutants.sh <counter-dir> <add_two-dir>}" && pwd)
 
 if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
   export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
+elif [[ -x $repo/.toolchain/lean/bin/lake ]]; then
+  export PATH=$repo/.toolchain/lean/bin:$PATH
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
