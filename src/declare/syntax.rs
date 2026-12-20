@@ -30,10 +30,13 @@ const KEYWORDS: &[&str] = &[
     "caller",
     "true",
     "false",
-    "uint256",
-    "bool",
-    "address",
 ];
+
+/// Whether `word` is a keyword or a type name, either of which a name may not be. The type names are those
+/// `AbiType::parse_plan` reads, so a type added there is reserved here too.
+fn reserved(word: &str) -> bool {
+    KEYWORDS.contains(&word) || AbiType::parse_plan(word).is_some()
+}
 
 /// Matched in order, so a two-character symbol precedes its one-character prefix.
 const SYMBOLS: &[&str] = &["->", "=>", "==", "!=", "(", ")", "[", "]", "{", "}", ",", ":", "@", "="];
@@ -253,7 +256,7 @@ impl Parser {
     fn name(&mut self, what: &str) -> Result<Name> {
         let (tok, pos) = self.next();
         match tok {
-            Tok::Ident(text) if !KEYWORDS.contains(&text.as_str()) => Ok(Name { text, pos }),
+            Tok::Ident(text) if !reserved(&text) => Ok(Name { text, pos }),
             Tok::Ident(text) => bail!("{pos}: `{text}` is a keyword, not {what}"),
             other => bail!("{pos}: expected {what}, found {other}"),
         }
@@ -514,7 +517,7 @@ impl Parser {
             Tok::Ident(w) if w == "caller" => Value::Caller(pos),
             Tok::Ident(w) if w == "true" => Value::Bool(true, pos),
             Tok::Ident(w) if w == "false" => Value::Bool(false, pos),
-            Tok::Ident(w) if !KEYWORDS.contains(&w.as_str()) => Value::Name(Name { text: w, pos }),
+            Tok::Ident(w) if !reserved(&w) => Value::Name(Name { text: w, pos }),
             Tok::Int(d) => Value::Int(d, pos),
             Tok::Hex(h) => Value::Hex(h, pos),
             other => bail!("{pos}: expected a value, found {other}"),

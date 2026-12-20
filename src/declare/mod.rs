@@ -221,6 +221,8 @@ nonpayable burn(amount: uint256) -> (bool) {
                 "7:1: a second constructor; the first is at 6:1",
             ),
             ("item spend", "item let", "1:6: `let` is a keyword, not an item name"),
+            ("storage supply", "storage uint64", "2:9: `uint64` is a keyword, not a field name"),
+            ("burn(amount: uint256)", "burn(address: uint256)", "13:17: `address` is a keyword, not a parameter name"),
             ("@ 0", "@ 00", "2:27: root `00`"),
             ("storage supply: uint256", "storage supply: uint8", "2:17: unknown type `uint8`"),
             (
