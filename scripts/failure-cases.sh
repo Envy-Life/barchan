@@ -143,6 +143,48 @@ expect_failure "zero caller address" 'caller_zero.*field .allowed.: the zero add
 caller_policy caller_step decrement 0x1111111111111111111111111111111111111111
 expect_failure "unknown caller step" 'caller_step.*field .step.: .decrement. is not exported' "$bin" build rattle/scratch/caller_step --out "$out"
 
+# RFC 0004: u16 piecewise crates, from rattle/examples/quote.
+piecewise() { # NAME BODY-OF-lib.rt
+  crates+=("$1")
+  mkdir -p "$scratch/$1/src" "$scratch/$1/proofs"
+  sed -e "s/name = \"quote\"/name = \"$1\"/" -e "s/crate = \":quote\"/crate = \":$1\"/" \
+    rattle/examples/quote/BUILD.bazel > "$scratch/$1/BUILD.bazel"
+  cp rattle/examples/quote/proofs/Lib.antt "$scratch/$1/proofs/"
+  printf '%s\n' "$2" > "$scratch/$1/src/lib.rt"
+}
+piecewise quote_narrow '#[total]
+pub fn quote(x: u16) -> u16
+    requires { x ≤ 21000 }
+    ensures { x < 10 → result ≡ x + 1 }
+    ensures { x ≥ 10 → result ≡ (x - 10) * 3 }
+{
+    if x < 10 { x + 1 } else { (x - 10) * 3 }
+}'
+expect_failure "piecewise precondition stricter than the guard" 'theorem of //gen/quote_narrow_evm_guard' "$bin" build rattle/scratch/quote_narrow --out "$out"
+# The export prints the inner branch as `op 1.then.1 unsupported Cond`; the validator rejects the arm's
+# comparison before it, at op 1.then.0.
+piecewise quote_nested '#[total]
+pub fn quote(x: u16) -> u16
+    requires { x ≤ 21855 }
+    ensures { x ≥ 10 → result ≡ (x - 10) * 3 }
+{
+    if x < 10 { if x < 5 { x + 1 } else { x + 2 } } else { (x - 10) * 3 }
+}'
+expect_failure "nested branch" 'quote_nested::quote: op 1\.then\.0: a comparison is supported only as the branch.s test' "$bin" build rattle/scratch/quote_nested --out "$out"
+# Wrappers keep the RFC 0001 subset: a branching u16 step is refused by the wrapper, and a branching u8
+# step by validation, since u8 has no comparison.
+piecewise stored_quote "$(cat rattle/examples/quote/src/lib.rt)"
+printf '{"version":1,"kind":"stored-counter","step":"quote","slot":0}\n' > "$scratch/stored_quote/EVM.json"
+expect_failure "stored counter around a branching u16 step" 'stored_quote.*field .step.: stored_quote::quote must take one u8 and return u8' "$bin" build rattle/scratch/stored_quote --out "$out"
+stored stored_branch increment 0 '#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 255 }
+    ensures { result ≡ x + 1 }
+{
+    if x < 10 { x + 1 } else { (x - 10) + 11 }
+}'
+expect_failure "stored counter around a branching u8 step" 'stored_branch::increment: op 0: binary operator .lt. on u8 is unsupported' "$bin" build rattle/scratch/stored_branch --out "$out"
+
 # A saved configuration edited after the build fails replay before any node starts.
 good=$work/good
 if "$bin" build rattle/examples/stored_counter --out "$good" > "$work/good.log" 2>&1; then
