@@ -49,7 +49,7 @@ A partial baseline was recorded on 2026-12-20 at `916a0b8` on one machine (123 G
 - [x] Two `translate` runs of `real-counter.txt` into different output roots are byte-identical, including `build.json`. Manifests record no timestamps, absolute paths or tool paths.
 - [x] `rattle-evm test` passes on all nine examples with a fresh output root. Each reports `Rattle proof: PASSED`, and the EVM checks pass: 13 each for `counter`, `add_two`, `stored_counter`, `quote` and `quote_alt`; 14 for `stored_add_two`; 22 for `steps`; 33 each for `caller_a` and `caller_b`.
 - [ ] Not yet run: `scripts/failure-cases.sh` and `verification/*.sh`.
-- [ ] Not yet known: whether `proof.crate.sha256`, `proof.guard.sha256` and `item_id` are stable across two Rattle runs on identical inputs.
+- [x] Two `rattle-evm test` runs of `stored_counter`, `caller_a` and `quote` produced byte-identical artifact directories, including `build.json`. So `proof.crate.sha256`, `proof.guard.sha256` and `item_id` are stable across Rattle runs, and the before/after comparison needs no field exclusions.
 
 ## Findings
 
