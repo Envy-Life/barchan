@@ -4,6 +4,8 @@ import RattleVerify.Conformance
 import RattleVerify.TokenBytes
 import RattleVerify.Spec.Token
 import RattleVerify.Replay
+import RattleVerify.Proof.Exec
+import RattleVerify.Proof.Token
 import RattleVerify.Spec
 import RattleVerify.Mir
 import RattleVerify.Runtimes
