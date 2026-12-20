@@ -1,20 +1,16 @@
 ---
 name: rattle-rfc
-description: Turn a rattle-evm milestone or design request into a numbered RFC, or revise an existing RFC with compiler decisions, proof assumptions, failure behavior and testable acceptance criteria.
+description: Write or revise a rattle-evm wave RFC that agents can implement from its goals, constraints and acceptance tests.
 ---
 
-# Write a milestone RFC
+# Write the brief an agent needs
 
-Read the relevant RFCs in [docs/rfcs](../../../docs/rfcs/) and inspect the current interfaces before proposing changes. Use [RFC 0001](../../../docs/rfcs/0001-counter.md) for structure and tone. Identify which decisions the request already settles. Ask about unresolved choices that materially change the observable contract or proof obligation. Label any remaining assumptions.
+From Wave 3 onward, write one RFC per wave. Read the [index](../../../docs/rfcs/README.md) and check the current interfaces. Use the next unused four-digit number, counting absorbed proposals as used. Keep the number on revisions. Include status, date and relevant dependencies, and link new proposals from the index.
 
-Read the [RFC index](../../../docs/rfcs/README.md) first and use its glossary. For a new proposal, choose the next unused four-digit number and a descriptive slug under `docs/rfcs/`, name the deferred-work row it takes up, and add it to the index in the same change. Start with the title, proposed status, milestone and date. For a revision, preserve the existing number and distinguish the original decision from later implementation results.
+Lead with what a contract author should be able to do and why it matters. Show the smallest observable example. Explain any compatibility, trust or scope constraint that would change a reasonable implementation. Label proposed behavior and flag unresolved choices that change what users see or what a proof establishes.
 
-## Describe one experiment
+Define success in terms an independent reviewer can check. Include a success, a boundary failure with its expected effects, and a variation that defeats a hard-coded implementation. Say which evidence establishes each claim. Link [existing checks](../verify/SKILL.md) and identify any missing test or negative control. Keep proposed criteria unchecked until evidence exists.
 
-- **Decision and scope.** State the question, the smallest observable result and what stays deferred. Explain the chosen approach and why credible alternatives fall short.
-- **User experience.** Show the crate directory, proposed CLI commands and outputs. Give a table of representative inputs, expected results or reverts and the reason for each. Label new commands as proposed.
-- **Compiler design.** Trace the affected stages from source and proof through typed MIR, validation, code generation and execution. Identify changed formats, pins, consumers and compatibility requirements. Link to existing contracts that stay unchanged.
-- **Proof boundary.** State preconditions, postconditions, what enforces the admitted domain and which assumptions still require trust. Explain how to compare results with an independent oracle. Keep the proof, host execution and EVM checks distinct.
-- **Failures and acceptance.** Specify the observable diagnostic and artifact state for each relevant failure. Include a boundary case and a second fixture that changes the expected result. For a larger domain, explain which cases replace exhaustive enumeration and what coverage is lost.
+For parallel work, describe what must agree across implementations and which results depend on others. Leave the design, task breakdown and PR stack to the implementing agents. A dependency on a shared format or artifact belongs here. Branch names, PR counts, merge sequences and agent assignments belong outside the RFC.
 
-Use unchecked boxes for proposed acceptance criteria. Mark results only when supported by a run or other cited evidence. Record the tool versions and limitations that affect reproducibility. Update the [README](../../../README.md) when the documented entry point changes.
+Read the draft as a fresh agent. Could two different implementations pass the same acceptance tests? Would a plausible incorrect one fail? Remove process detail that answers neither question. Keep run logs and progress reports with the implementation.

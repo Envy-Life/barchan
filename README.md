@@ -1,6 +1,6 @@
 # rattle-evm
 
-The [Wave 2 proposals](docs/rfcs/wave-2.md) group the path to a fixed-supply ERC-20 into four implementation PRs. Each proposal identifies what can start independently and what must be integrated before it lands.
+[Wave 2](docs/rfcs/wave-2.md) covers the fixed-supply ERC-20 and its verification. The [Wave 3 proposal](docs/rfcs/0017-wave-3-contract-authoring.md) asks whether an author can build a managed token without hand-writing a JSON plan.
 
 Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) and run it as an Ethereum contract?
 
