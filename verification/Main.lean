@@ -227,24 +227,25 @@ def opcodesCmd : IO UInt32 := do
   pure 0
 
 /-- `rattle-verify replay <creation-hex-file> <record.json> <supply-root> <balance-root> <allowance-root>`:
-one `line text model recorded spec storage` row per recorded step, then exit 2 if any disagree. -/
+one `line text model recorded spec storage` row per recorded step, then exit 2 if any disagree, if the record deploys or calls nothing, or (`RECORD_MALFORMED`) if it does not parse. -/
 def replayCmd (creationFile recordFile : String) (roots : List Nat) : IO UInt32 := do
   let some creation := Binder.decodeHex ((← IO.FS.readFile creationFile).trim.dropPrefix? "0x" |>.map (·.toString) |>.getD "")
     | do IO.eprintln s!"error: {creationFile} is not hex"; pure 1
   let record ← match Lean.Json.parse (← IO.FS.readFile recordFile) with
     | .ok j => pure j
-    | .error e => do IO.eprintln s!"error: {recordFile}: {e}"; return 1
+    | .error e => do IO.eprintln s!"MISMATCH RECORD_MALFORMED: {recordFile}: {e}"; return 2
   let [s, b, a] := roots | do IO.eprintln "error: three roots"; pure 1
   let r : Spec.TokenStorage.Roots := ⟨BitVec.ofNat 256 s, BitVec.ofNat 256 b, BitVec.ofNat 256 a⟩
   match Replay.replay creation r record with
-  | .error e => do IO.eprintln s!"error: {e}"; pure 1
-  | .ok rows =>
+  | .error e => do IO.eprintln s!"MISMATCH RECORD_MALFORMED: {e}"; pure 2
+  | .ok (rows, problems) =>
     let mut bad := 0
     for row in rows do
       unless row.ok do bad := bad + 1
       IO.println s!"{row.line}\t{row.text}\t{row.model}\t{row.recorded}\t{row.spec}\t{if row.storage.isEmpty then "ok" else ", ".intercalate row.storage}"
-    if bad == 0 then pure 0 else do
-      IO.eprintln s!"MISMATCH REPLAY_DISAGREES: {bad} of {rows.length} steps differ"
+    for p in problems do IO.eprintln s!"MISMATCH REPLAY_DISAGREES: {p}"
+    if bad == 0 && problems.isEmpty then pure 0 else do
+      if bad != 0 then IO.eprintln s!"MISMATCH REPLAY_DISAGREES: {bad} of {rows.length} steps differ"
       pure 2
 
 /-- `0x` and four hex digits, the offsets in the decode facts. -/

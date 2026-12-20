@@ -14,7 +14,10 @@
 # replayed through the model, and (c) break the kernel proof when its bytes replace the literal in a
 # copy of the proof project. The copy regenerates the decode facts from the mutant bytes, so the
 # failure is in the path proofs, not in a stale fact. The deployment controls: a record with one
-# changed constructor argument, the token_alt record for the token, and token_alt itself.
+# changed constructor argument, one with a shortened argument, one with no steps, one without the
+# storage after each step, the token_alt record for the token, and token_alt itself. The binding
+# controls change one file or field of a resealed copy of the token: its creation code, the ABI,
+# an endpoint, the plan's roots, its events, the wrapper kind and the crate name.
 # Exit 0 only when every control behaves as expected. The kernel part rebuilds the token proofs
 # four times and takes several minutes each.
 set -euo pipefail
@@ -131,7 +134,21 @@ replay_disagrees() {
   local status=0
   "$verify" replay "$1/creation.hex" "$record" 0 1 2 >"$work/replay.tsv" 2>"$work/replay.err" || status=$?
   ((status == 2)) || return 1
-  awk -F'\t' '$2 !~ /^deploy/ && !($3 == $4 && $4 == $5 && $6 == "ok") { print $1 " " $2; exit }' "$work/replay.tsv"
+  local cx
+  cx=$(awk -F'\t' '$2 !~ /^deploy/ && !($3 == $4 && $4 == $5 && $6 == "ok") { print $1 " " $2; exit }' "$work/replay.tsv")
+  [[ -n $cx ]] && echo "$cx"
+}
+
+# bind_code <dir>: the MISMATCH code the binder exits 2 with, `bound` for exit 0, or `exit N`.
+bind_code() {
+  local status=0 err
+  (cd "$1" && find . -mindepth 1 -maxdepth 1 -type f -printf '%f\0' | sort -z | xargs -0 sha256sum --) >"$work/sums"
+  err=$("$verify" bind "$1" "$work/sums" 2>&1 >/dev/null) || status=$?
+  case $status in
+    0) echo bound ;;
+    2) grep -oE 'MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2 ;;
+    *) echo "exit $status" ;;
+  esac
 }
 
 # check_code <dir> [check.sh args…]: the MISMATCH code check.sh exits 2 with, or `exit N`.
@@ -175,12 +192,69 @@ json.dump(r, sys.stdout)
 EOF
 got=$(check_code "$token" --deployment "$bad")
 report "$([[ $got == DEPLOYMENT_MISMATCH ]] && echo 1 || echo 0)" "constructor-argument: check.sh $got (expected DEPLOYMENT_MISMATCH)"
+# record_control <name> <jq or python3 edit of the record>: check.sh rejects the edited record.
+record_control() {
+  local f=$work/$1.json
+  python3 -c "$2" "$record" >"$f"
+  got=$(check_code "$token" --deployment "$f")
+  report "$([[ $got == DEPLOYMENT_MISMATCH ]] && echo 1 || echo 0)" "$1: check.sh $got (expected DEPLOYMENT_MISMATCH)"
+}
+record_control short-argument '
+import json, sys
+r = json.load(open(sys.argv[1]))
+step = next(s for s in r["steps"] if s["kind"] == "deploy" and s["status"] == 1)
+step["args"] = step["args"][:-2]
+json.dump(r, sys.stdout)'
+record_control no-steps '
+import json, sys
+r = json.load(open(sys.argv[1])); r["steps"] = []; json.dump(r, sys.stdout)'
+record_control no-storage '
+import json, sys
+r = json.load(open(sys.argv[1]))
+for s in r["steps"]: s.pop("storage_after", None)
+json.dump(r, sys.stdout)'
 got=$(check_code "$token" --deployment "$record_alt")
 report "$([[ $got == DEPLOYMENT_MISMATCH ]] && echo 1 || echo 0)" "alt-record: check.sh $got (expected DEPLOYMENT_MISMATCH)"
 got=$(check_code "$token_alt" --deployment "$record_alt")
 report "$([[ $got == RUNTIME_NOT_PROVED ]] && echo 1 || echo 0)" "token_alt: check.sh $got (expected RUNTIME_NOT_PROVED)"
 got=$(check_code "$token")
 report "$([[ $got == "exit 1" ]] && echo 1 || echo 0)" "no-record: check.sh $got (expected exit 1)"
+
+# binding_control <name> <expected code> <python3 edit of the copy's directory>: the binder rejects a
+# resealed copy of the token with one change.
+binding_control() {
+  local d=$work/bind-$1
+  rm -rf "$d"; cp -r "$token" "$d"
+  python3 -c "$3" "$d" "$token_alt"
+  reseal "$d"
+  got=$(bind_code "$d")
+  report "$([[ $got == "$2" ]] && echo 1 || echo 0)" "$1: bind $got (expected $2)"
+}
+edit_json='
+import json, sys
+d = sys.argv[1]
+def edit(name, f):
+    j = json.load(open(f"{d}/{name}")); f(j); json.dump(j, open(f"{d}/{name}", "w"), indent=2)
+def plan(f):
+    edit("EVM.json", f); edit("build.json", lambda b: f(b["wrapper"]))
+'
+got=$(bind_code "$token")
+report "$([[ $got == bound ]] && echo 1 || echo 0)" "token: bind $got (expected bound)"
+binding_control alt-creation CREATION_MISMATCH '
+import shutil, sys; shutil.copy(sys.argv[2] + "/creation.hex", sys.argv[1] + "/creation.hex")'
+binding_control abi-payable ABI_MISMATCH "$edit_json"'
+edit("abi.json", lambda a: [f.update(stateMutability="payable") for f in a if f.get("name") == "transfer"])'
+binding_control endpoint-pure ABI_MISMATCH "$edit_json"'
+edit("build.json", lambda b: [e.update(mutability="pure") for e in b["endpoints"] if e["name"] == "transfer"])'
+binding_control plan-root PLAN_MISMATCH "$edit_json"'
+plan(lambda w: w["state"][2].update(root=5))'
+binding_control plan-events PLAN_MISMATCH "$edit_json"'
+plan(lambda w: w.update(events=[]))'
+binding_control wrapper-kind WRAPPER_MISMATCH "$edit_json"'
+plan(lambda w: w.update(kind="library"))'
+binding_control crate-name MANIFEST_FIELD "$edit_json"'
+edit("build.json", lambda b: b["contract"].update(crate="not_token"))'
+
 # The primary report cannot be reused or overwritten.
 "$here/check.sh" "$token" --deployment "$record" --out "$work/primary" >/dev/null
 status=0
