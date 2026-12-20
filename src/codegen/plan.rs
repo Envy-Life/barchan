@@ -37,7 +37,7 @@ pub fn entries(plan: &Plan, export: &Export) -> Result<Vec<Entry>> {
 
 /// The exported function an item layout names.
 fn function<'e>(export: &'e Export, item: &str) -> Result<&'e Function> {
-    export.functions.iter().find(|f| f.name() == item).ok_or_else(|| {
+    export.function(item).ok_or_else(|| {
         let names: Vec<&str> = export.functions.iter().map(Function::name).collect();
         anyhow::anyhow!("item `{item}` is not exported; the crate exports {}", names.join(", "))
     })
@@ -52,7 +52,7 @@ fn check_layout(layout: &ItemLayout, export: &Export) -> Result<()> {
     if let Some(t) = layout.params.iter().find(|t| **t != AbiType::Uint256) {
         bail!("field `params`: {} is not a word; an item's parameters are uint256 limb pairs", t.abi_name());
     }
-    let limbs: usize = layout.params.iter().map(|t| ItemLayout::scalars(*t)).sum();
+    let limbs: usize = layout.params.iter().map(AbiType::scalars).sum();
     if limbs != f.params.len() {
         bail!("field `params`: {} words are {limbs} limbs, but {who} takes {}", layout.params.len(), f.params.len());
     }
@@ -106,8 +106,7 @@ fn entry(plan: &Plan, e: &Endpoint, export: &Export) -> Result<Entry> {
             limbs.push(format!("and({yul}, {LIMB_MASK})"));
             limbs.push(format!("shr(128, {yul})"));
         }
-        let names: Vec<String> =
-            (0..layout.results.iter().map(|t| ItemLayout::scalars(*t)).sum()).map(|k| format!("s{s}_{k}")).collect();
+        let names: Vec<String> = (0..layout.result_scalars()).map(|k| format!("s{s}_{k}")).collect();
         body.push(format!("let {} := {}({})", names.join(", "), function_name(f), limbs.join(", ")));
         calls.push((layout, names));
     }
@@ -139,16 +138,14 @@ fn value(e: &Endpoint, calls: &[(&ItemLayout, Vec<String>)], v: &PlanValue) -> R
             let ty = *layout.results.get(*index).ok_or_else(|| {
                 anyhow::anyhow!("`step.{step}.{index}`: `{}` has {} results", layout.item, layout.results.len())
             })?;
-            let first: usize = layout.results[..*index].iter().map(|t| ItemLayout::scalars(*t)).sum();
+            let first = layout.result_offset(*index);
             let yul = match ty {
                 AbiType::Uint256 => format!("or({}, shl(128, {}))", names[first], names[first + 1]),
                 _ => names[first].clone(),
             };
             (yul, ty)
         }
-        PlanValue::Const { ty: AbiType::Bool, value } if value != "0" && value != "1" => {
-            bail!("`const.bool.{value}`: a bool is 0 or 1")
-        }
+        // Parsing checked that the constant fits its type, so it is already a canonical ABI word.
         PlanValue::Const { ty, value } => (value.clone(), *ty),
         PlanValue::Caller => bail!("`caller` is lowered by RFC 0006, not yet implemented"),
     })

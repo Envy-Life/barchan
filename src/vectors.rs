@@ -18,7 +18,9 @@ use anyhow::{Result, anyhow, bail};
 use num_bigint::BigUint;
 use sha2::{Digest, Sha256};
 
+use crate::codegen::abi::AbiType;
 use crate::mir::export::decimal;
+use crate::word::{from_limbs, max_word, parse_value};
 
 /// One endpoint's inputs, each a list of argument words.
 pub type Inputs = Vec<Vec<BigUint>>;
@@ -30,19 +32,18 @@ enum Line {
     Boundary,
 }
 
+/// A parsed `VECTORS` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Vectors {
-    lines: Vec<(String, Line)>,
+    /// Each line's number, from 1, its endpoint and what it lists.
+    lines: Vec<(usize, String, Line)>,
 }
 
 /// The most generated inputs one line may ask for.
 const MAX_COUNT: usize = 1 << 16;
 
-fn max_word() -> BigUint {
-    (BigUint::from(1u8) << 256u32) - 1u8
-}
-
 impl Vectors {
+    /// Parses the file. Errors name the line.
     pub fn parse(text: &str) -> Result<Vectors> {
         let mut lines = vec![];
         for (i, line) in text.lines().enumerate() {
@@ -58,14 +59,7 @@ impl Vectors {
                     (name, Line::Generated { seed: decimal(seed).map_err(|e| anyhow!("{}: {e}", at()))?, count })
                 }
                 [name, values @ ..] if !values.is_empty() => {
-                    let parse = |v: &&str| -> Result<BigUint> {
-                        let n: BigUint =
-                            canonical(v).ok_or_else(|| anyhow!("{}: `{v}` is not a canonical decimal", at()))?;
-                        if n > max_word() {
-                            bail!("{}: `{v}` does not fit in 256 bits", at());
-                        }
-                        Ok(n)
-                    };
+                    let parse = |v: &&str| parse_value(v, AbiType::Uint256).map_err(|e| anyhow!("{}: {e}", at()));
                     (name, Line::Fixed(values.iter().map(parse).collect::<Result<_>>()?))
                 }
                 _ => bail!(
@@ -73,22 +67,23 @@ impl Vectors {
                     at()
                 ),
             };
-            lines.push(((*entry.0).to_owned(), entry.1));
+            lines.push((i + 1, (*entry.0).to_owned(), entry.1));
         }
         Ok(Vectors { lines })
     }
 
+    /// The endpoint each line names, in file order.
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.lines.iter().map(|(n, _)| n.as_str())
+        self.lines.iter().map(|(_, n, _)| n.as_str())
     }
 
     /// Every input for `endpoint`, in file order, checking that fixed inputs have `arity` words.
     pub fn expand(&self, endpoint: &str, arity: usize) -> Result<Inputs> {
         let mut out = vec![];
-        for (name, line) in self.lines.iter().filter(|(n, _)| n == endpoint) {
+        for (number, name, line) in self.lines.iter().filter(|(_, n, _)| n == endpoint) {
             match line {
                 Line::Fixed(words) if words.len() != arity => {
-                    bail!("VECTORS: `{name}` takes {arity} words, but a line lists {}", words.len())
+                    bail!("VECTORS line {number}: `{name}` takes {arity} words, but the line lists {}", words.len())
                 }
                 Line::Fixed(words) => out.push(words.clone()),
                 Line::Generated { seed, count } => out.extend(generate(*seed, *count, arity)),
@@ -97,12 +92,6 @@ impl Vectors {
         }
         Ok(out)
     }
-}
-
-/// A canonical decimal: digits only, no leading zero.
-fn canonical(s: &str) -> Option<BigUint> {
-    let ok = !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) && (s.len() == 1 || !s.starts_with('0'));
-    ok.then(|| s.parse().ok()).flatten()
 }
 
 /// SPLITMIX64 (Steele, Lea and Flood, 2014).
@@ -166,7 +155,7 @@ fn boundary(arity: usize) -> Inputs {
                     l
                 })
                 .collect();
-            picks.chunks(2).map(|c| BigUint::from(c[0]) + (BigUint::from(c[1]) << 128u32)).collect()
+            picks.chunks(2).map(|c| from_limbs(c[0], c[1])).collect()
         })
         .collect()
 }
@@ -205,7 +194,8 @@ mod tests {
         let f = v.expand("f", 3).unwrap();
         assert_eq!(f.len(), 1 + 4096 + 5);
         assert_eq!(f[0], [7u8, 3, 2].map(BigUint::from));
-        assert!(v.expand("g", 3).is_err(), "wrong arity");
+        let err = v.expand("g", 3).unwrap_err().to_string();
+        assert!(err.contains("VECTORS line 3: `g` takes 3 words, but the line lists 2"), "{err}");
         let w = BigUint::from(1u8) << 128u32;
         assert!(f.contains(&vec![w.clone(), BigUint::from(0u8), BigUint::from(1u8)]));
         assert!(f.contains(&vec![max_word(), max_word(), max_word()]));

@@ -8,6 +8,7 @@ use serde_json::json;
 
 use rattle_evm::artifacts::{self, Built, sha256_hex};
 use rattle_evm::codegen;
+use rattle_evm::contract::Plan;
 use rattle_evm::evmtest::plan::{self as word_plan, HostRows};
 use rattle_evm::guard;
 use rattle_evm::inputs::{self, digest};
@@ -114,14 +115,23 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Test { target, tools } => {
             let proved = build(&target, &tools)?;
             let oracle = read_oracle(&proved.krate.dir.join("ORACLE"))?;
+            // Words cannot be enumerated, so a contract plan is tested on listed inputs, and only a plan is.
             let vectors_path = proved.krate.dir.join("VECTORS");
-            let vectors = if vectors_path.exists() { Some(read_vectors(&vectors_path)?) } else { None };
             if let Some(Wrapper::Contract(plan)) = proved.wrapper.as_ref().map(|w| &w.wrapper) {
-                let vectors =
-                    vectors.as_ref().ok_or_else(|| anyhow::anyhow!("a contract plan needs a VECTORS file"))?;
-                let host = word_host_table(&proved, plan, &oracle, vectors, &tools)?;
-                report(evmtest::run_contract(&proved.built.dir, &tools.anvil, &oracle, vectors, Some(&host))?)
+                if !vectors_path.exists() {
+                    bail!("{} has a contract plan but no {}", proved.krate.package, vectors_path.display());
+                }
+                let vectors = read_vectors(&vectors_path)?;
+                let host = word_host_table(&proved, plan, &oracle, &vectors, &tools)?;
+                report(evmtest::run_contract(&proved.built.dir, &tools.anvil, &oracle, &vectors, Some(&host))?)
             } else {
+                if vectors_path.exists() {
+                    bail!(
+                        "{} applies only to an EVM.json version 2 contract plan; {} tests every admitted input",
+                        vectors_path.display(),
+                        proved.krate.package
+                    );
+                }
                 let host = host_table(&proved, &tools)?;
                 report(evmtest::run(&proved.built.dir, &tools.anvil, &oracle, Some(&host))?)
             }
@@ -311,17 +321,12 @@ fn read_vectors(path: &Path) -> Result<Vectors> {
 /// RFC 0010: runs each item in Rattle's interpreter on the limbs of every vector input the oracle admits.
 fn word_host_table(
     proved: &Proved,
-    plan: &rattle_evm::contract::Plan,
+    plan: &Plan,
     oracle: &Oracle,
     vectors: &Vectors,
     tools: &Tools,
 ) -> Result<Vec<HostRows>> {
-    let inputs = word_plan::host_inputs(&proved.export, plan, oracle, vectors)?;
-    let mut rows = vec![];
-    for (item, args) in inputs {
-        let f = proved.export.functions.iter().find(|f| f.name() == item).expect("checked by the lowering");
-        rows.push((f, args));
-    }
+    let rows = word_plan::host_inputs(&proved.export, plan, oracle, vectors)?;
     let bazel = Bazel { module: proved.krate.module.clone(), program: tools.bazel.clone() };
     let _lock = guard::lock_generated(&proved.krate.module)?;
     let t = guard::word_table_crate(&proved.export, &rows);

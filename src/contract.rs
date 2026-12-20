@@ -28,9 +28,12 @@ use serde_json::{Value, json};
 
 use crate::codegen::abi::{AbiType, Mutability};
 use crate::mir::export::decimal;
-use crate::wrapper::{Object, take};
+use crate::mir::ir::is_identifier;
+use crate::wrapper::take;
 
+/// The `EVM.json` version of a contract plan.
 pub const VERSION: u64 = 2;
+/// The only `kind` of a version 2 file.
 pub const KIND: &str = "contract";
 /// The optional sections that RFC 0006 fills in. A plan that has any of them is rejected until then.
 pub const STATEFUL_SECTIONS: [&str; 3] = ["state", "events", "constructor"];
@@ -51,23 +54,35 @@ pub struct Plan {
 pub struct ItemLayout {
     /// The item's own name, e.g. `move_balance`; the plan resolves it to the exported function and its item ID.
     pub item: String,
+    /// The item's parameters as words: each `uint256` is two consecutive `u128` limbs, low limb first.
     pub params: Vec<AbiType>,
+    /// The item's result scalars grouped into values: a `uint256` is two limbs, low first, and a `bool` one.
     pub results: Vec<AbiType>,
 }
 
 impl ItemLayout {
-    /// The number of MIR scalars one ABI value of `ty` takes: two limbs for a `uint256`, else one.
-    pub fn scalars(ty: AbiType) -> usize {
-        if ty == AbiType::Uint256 { 2 } else { 1 }
+    /// The index of the first result scalar of result value `index`.
+    pub fn result_offset(&self, index: usize) -> usize {
+        self.results[..index].iter().map(|t| t.scalars()).sum()
+    }
+
+    /// The number of result scalars.
+    pub fn result_scalars(&self) -> usize {
+        self.result_offset(self.results.len())
     }
 }
 
+/// One public function of the contract.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Endpoint {
+    /// The ABI name: an identifier, from which the selector is derived with `inputs`.
     pub name: String,
     pub mutability: Mutability,
+    /// The ABI parameter types, decoded and checked by the dispatcher before any step runs.
     pub inputs: Vec<AbiType>,
+    /// The steps in order. This RFC lowers exactly one `call`.
     pub steps: Vec<Step>,
+    /// The values returned, one ABI word each.
     pub returns: Vec<PlanValue>,
 }
 
@@ -89,6 +104,7 @@ pub enum Condition {
     IsZero(PlanValue),
 }
 
+/// A value a step reads or an endpoint returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanValue {
     /// The endpoint's `i`th input.
@@ -97,7 +113,7 @@ pub enum PlanValue {
     Result { step: usize, index: usize },
     /// The immediate caller.
     Caller,
-    /// A typed constant, as its decimal spelling.
+    /// A typed constant, as its canonical decimal spelling, which fits the type.
     Const { ty: AbiType, value: String },
 }
 
@@ -110,7 +126,7 @@ impl PlanValue {
             ["caller"] => PlanValue::Caller,
             ["const", ty, value] => {
                 let ty = AbiType::parse_plan(ty).ok_or_else(|| anyhow!("`{text}`: unknown type `{ty}`"))?;
-                decimal::<u128>(value).or_else(|_| check_word(value)).with_context(|| format!("`{text}`"))?;
+                crate::word::parse_value(value, ty).with_context(|| format!("`{text}`"))?;
                 PlanValue::Const { ty, value: (*value).to_owned() }
             }
             _ => bail!("`{text}` is not `arg.<i>`, `step.<s>.<k>`, `caller` or `const.<type>.<decimal>`"),
@@ -125,16 +141,6 @@ impl PlanValue {
             PlanValue::Const { ty, value } => format!("const.{}.{value}", ty.abi_name()),
         }
     }
-}
-
-/// Accepts a canonical decimal below 2²⁵⁶ that is too large for a `u128`.
-fn check_word(value: &str) -> Result<u128> {
-    const MAX: &str = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
-    let canonical = !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) && !value.starts_with('0');
-    if !canonical || value.len() > MAX.len() || (value.len() == MAX.len() && value > MAX) {
-        bail!("`{value}` is not a canonical decimal below 2^256");
-    }
-    Ok(0)
 }
 
 impl Plan {
@@ -170,6 +176,7 @@ impl Plan {
         Ok(Plan { items: layouts, endpoints, stateful })
     }
 
+    /// The layout of the item named `name`.
     pub fn item(&self, name: &str) -> Option<&ItemLayout> {
         self.items.iter().find(|l| l.item == name)
     }
@@ -276,6 +283,9 @@ fn item_layout(v: Value) -> Result<ItemLayout> {
 fn endpoint(v: Value) -> Result<Endpoint> {
     let mut f = object(v, "an endpoint")?;
     let name = string(&take(&mut f, "name")?, "name")?;
+    if !is_identifier(&name) {
+        bail!("field `name`: `{name}` is not an identifier");
+    }
     let mutability = match string(&take(&mut f, "mutability")?, "mutability")?.as_str() {
         "pure" => Mutability::Pure,
         "view" => Mutability::View,
@@ -341,24 +351,18 @@ fn condition(v: Value) -> Result<Condition> {
     })
 }
 
-/// Parses a whole version 2 file; `Wrapper::parse` calls `parse_fields` directly.
-pub fn parse(bytes: &[u8]) -> Result<Plan> {
-    let text = std::str::from_utf8(bytes).context("not UTF-8")?;
-    let Object(mut fields) = serde_json::from_str(text).context("not a single JSON object")?;
-    let version = take(&mut fields, "version")?;
-    if version.as_u64() != Some(VERSION) {
-        bail!("field `version`: expected {VERSION}, found {version}");
-    }
-    let kind = take(&mut fields, "kind")?;
-    if kind.as_str() != Some(KIND) {
-        bail!("field `kind`: expected \"{KIND}\", found {kind}");
-    }
-    Plan::parse_fields(fields)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wrapper::Wrapper;
+
+    /// A whole version 2 file, through `Wrapper::parse` as `build` reads it.
+    fn parse(bytes: &[u8]) -> Result<Plan> {
+        match Wrapper::parse(bytes)? {
+            Wrapper::Contract(plan) => Ok(plan),
+            other => bail!("not a plan: {other:?}"),
+        }
+    }
 
     const GOOD: &str = r#"{"version":2,"kind":"contract",
         "items":[{"item":"move_balance","params":["uint256","uint256","uint256"],"results":["uint256","uint256"]}],
@@ -403,6 +407,8 @@ mod tests {
             (GOOD.replace("\"kind\":\"contract\",", "\"kind\":\"contract\",\"owner\":1,"), "`owner`"),
             (GOOD.replace("\"name\":\"moveBalance\",", "\"name\":\"moveBalance\",\"name\":\"x\","), "duplicate"),
             (GOOD.replace("\"returns\"", "\"emits\":[],\"returns\""), "`emits`"),
+            (GOOD.replace("\"name\":\"moveBalance\"", "\"name\":\"\""), "`name`: `` is not an identifier"),
+            (GOOD.replace("\"name\":\"moveBalance\"", "\"name\":\"a(b\""), "`name`: `a(b` is not an identifier"),
             (r#"{"version":2,"kind":"contract","items":[],"endpoints":[]}"#.into(), "`endpoints`"),
         ];
         for (text, needle) in cases {
@@ -416,7 +422,15 @@ mod tests {
         let max = "115792089237316195423570985008687907853269984665640564039457584007913129639935";
         assert!(PlanValue::parse(&format!("const.uint256.{max}")).is_ok());
         let over = "115792089237316195423570985008687907853269984665640564039457584007913129639936";
-        for bad in [format!("const.uint256.{over}"), "const.uint256.01".into(), "const.uint8.1".into()] {
+        let past_address = "1461501637330902918203684832716283019655932542976";
+        assert!(PlanValue::parse("const.address.1461501637330902918203684832716283019655932542975").is_ok());
+        for bad in [
+            format!("const.uint256.{over}"),
+            "const.uint256.01".into(),
+            "const.uint8.1".into(),
+            format!("const.address.{past_address}"),
+            "const.bool.2".into(),
+        ] {
             assert!(PlanValue::parse(&bad).is_err(), "{bad}");
         }
     }

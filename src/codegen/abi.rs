@@ -51,6 +51,12 @@ impl AbiType {
         }
     }
 
+    /// The number of MIR scalars one value of this type takes in a contract plan: two `u128` limbs for a
+    /// `uint256`, else one.
+    pub fn scalars(&self) -> usize {
+        if *self == AbiType::Uint256 { 2 } else { 1 }
+    }
+
     /// The type an `EVM.json` version 2 plan spells `name`. Integers there are full words only.
     pub fn parse_plan(name: &str) -> Option<AbiType> {
         Some(match name {

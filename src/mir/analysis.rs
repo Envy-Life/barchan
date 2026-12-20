@@ -9,6 +9,7 @@
 use anyhow::{Result, bail};
 
 use crate::mir::ir::{BinOp, Function, IntTy, Loc, LocalId, Op, Operand, Ty};
+use crate::mir::validate::is_word_profile;
 
 /// What a validated one-parameter function does: for `x` in `0..=max_input` it returns `x + offset`, and it
 /// overflows for every larger `x`.
@@ -243,8 +244,8 @@ pub enum Model {
     Paths(Vec<WordPath>),
 }
 
-pub fn model(f: &Function) -> anyhow::Result<Model> {
-    if crate::mir::validate::is_word_profile(f) { paths(f).map(Model::Paths) } else { shape(f).map(Model::Shape) }
+pub fn model(f: &Function) -> Result<Model> {
+    if is_word_profile(f) { paths(f).map(Model::Paths) } else { shape(f).map(Model::Shape) }
 }
 
 /// A value of a word-profile function (RFC 0010) in terms of its parameters, over the naturals.
@@ -277,8 +278,9 @@ pub struct WordPath {
 
 /// Every feasible path through a validated word-profile function. Branches on the same test local follow the
 /// same arm, so `k` distinct tests give at most `2^k` paths. The admitted inputs are exactly those on which
-/// some path's tests and guards all hold, which is what the generated Yul checks.
-pub fn paths(f: &Function) -> anyhow::Result<Vec<WordPath>> {
+/// some path's tests and guards all hold, which is what the generated Yul checks. Fails as soon as there are
+/// more than `MAX_PATHS`, so a function with many branches is rejected without enumerating them all.
+pub fn paths(f: &Function) -> Result<Vec<WordPath>> {
     let who = f.qualified_name();
     let mut env: Vec<Option<Held>> = vec![None; f.locals.len()];
     for (i, id) in f.param_ids().enumerate() {
@@ -287,13 +289,11 @@ pub fn paths(f: &Function) -> anyhow::Result<Vec<WordPath>> {
     let start = Walk { env, decided: vec![], path: WordPath { tests: vec![], guards: vec![], results: vec![] } };
     let mut done = vec![];
     walk(&who, &f.body, 0, start, &mut done)?;
-    if done.len() > MAX_PATHS {
-        bail!("{who}: has {} paths, more than the {MAX_PATHS} the guard proof is generated for", done.len());
-    }
     Ok(done)
 }
 
-const MAX_PATHS: usize = 64;
+/// The most paths a guard predicate is generated for: six independent branches.
+pub const MAX_PATHS: usize = 64;
 
 #[derive(Debug, Clone)]
 enum Held {
@@ -347,7 +347,7 @@ impl Walk {
     }
 }
 
-fn walk(who: &str, ops: &[Op], from: usize, mut w: Walk, done: &mut Vec<WordPath>) -> anyhow::Result<()> {
+fn walk(who: &str, ops: &[Op], from: usize, mut w: Walk, done: &mut Vec<WordPath>) -> Result<()> {
     for (i, op) in ops.iter().enumerate().skip(from) {
         match op {
             Op::Cond { test: Operand::Local(id), then_ops, else_ops } => {
@@ -369,6 +369,9 @@ fn walk(who: &str, ops: &[Op], from: usize, mut w: Walk, done: &mut Vec<WordPath
             }
             Op::Cond { .. } => unreachable!("validated: a branch tests a local"),
             Op::Return { value } => {
+                if done.len() == MAX_PATHS {
+                    bail!("{who}: has more than {MAX_PATHS} paths, the most the guard proof is generated for");
+                }
                 w.path.results = match value {
                     Operand::Local(id) => match w.env[*id as usize].clone().expect("validated: assigned") {
                         Held::Scalar(e) => vec![e],
