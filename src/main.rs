@@ -16,6 +16,7 @@ use rattle_evm::mir::analysis::{self, Model};
 use rattle_evm::mir::export::{self, Export};
 use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
+use rattle_evm::scenarios::Scenarios;
 use rattle_evm::tools::bazel::{self, Bazel, CrateDir};
 use rattle_evm::tools::{anvil, solc};
 use rattle_evm::vectors::Vectors;
@@ -80,12 +81,16 @@ enum Cmd {
     TestArtifacts {
         dir: PathBuf,
         /// An ORACLE file: one `<function> add <K>` or `<function> piecewise <T> <A> <M>` line per exported function,
-        /// or for a contract plan one `<endpoint> transfer|transfer_swapped|covers` line per endpoint.
+        /// for a contract plan one `<endpoint> transfer|transfer_swapped|covers` line per endpoint, or for a
+        /// stateful plan `ledger supply <root> balances <root>`.
         #[arg(long)]
         oracle: PathBuf,
         /// A VECTORS file with the inputs of a contract plan's endpoints (RFC 0010).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "scenarios")]
         vectors: Option<PathBuf>,
+        /// A SCENARIOS file with the transactions for a stateful contract plan (RFC 0006).
+        #[arg(long)]
+        scenarios: Option<PathBuf>,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
         anvil: PathBuf,
     },
@@ -115,9 +120,34 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Test { target, tools } => {
             let proved = build(&target, &tools)?;
             let oracle = read_oracle(&proved.krate.dir.join("ORACLE"))?;
-            // Words cannot be enumerated, so a contract plan is tested on listed inputs, and only a plan is.
+            // Words cannot be enumerated, so a contract plan is tested on listed inputs, and only a plan is: a
+            // stateful plan on listed transactions (RFC 0006), a pure one on listed calls (RFC 0010).
             let vectors_path = proved.krate.dir.join("VECTORS");
-            if let Some(Wrapper::Contract(plan)) = proved.wrapper.as_ref().map(|w| &w.wrapper) {
+            let scenarios_path = proved.krate.dir.join("SCENARIOS");
+            let plan = match proved.wrapper.as_ref().map(|w| &w.wrapper) {
+                Some(Wrapper::Contract(plan)) => Some(plan),
+                _ => None,
+            };
+            if plan.is_some_and(|p| p.is_stateful()) {
+                if vectors_path.exists() || !scenarios_path.exists() {
+                    bail!(
+                        "{} has a stateful contract plan: it needs {} and no VECTORS",
+                        proved.krate.package,
+                        scenarios_path.display()
+                    );
+                }
+                // The items' arithmetic is proved; the host run covers it for the pure plans that share them.
+                return report(evmtest::run_scenarios(
+                    &proved.built.dir,
+                    &tools.anvil,
+                    &oracle,
+                    &read_scenarios(&scenarios_path)?,
+                )?);
+            }
+            if scenarios_path.exists() {
+                bail!("{} applies only to a stateful contract plan", scenarios_path.display());
+            }
+            if let Some(plan) = plan {
                 if !vectors_path.exists() {
                     bail!("{} has a contract plan but no {}", proved.krate.package, vectors_path.display());
                 }
@@ -151,8 +181,11 @@ fn run(cli: Cli) -> Result<()> {
             report_built(&built);
             Ok(())
         }
-        Cmd::TestArtifacts { dir, oracle, vectors, anvil } => {
+        Cmd::TestArtifacts { dir, oracle, vectors, scenarios, anvil } => {
             let oracle = read_oracle(&oracle)?;
+            if let Some(s) = scenarios {
+                return report(evmtest::run_scenarios(&dir, &anvil, &oracle, &read_scenarios(&s)?)?);
+            }
             report(match vectors {
                 Some(v) => evmtest::run_contract(&dir, &anvil, &oracle, &read_vectors(&v)?, None)?,
                 None => evmtest::run(&dir, &anvil, &oracle, None)?,
@@ -311,6 +344,11 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
 fn read_oracle(path: &Path) -> Result<Oracle> {
     let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
     Oracle::parse(&text).with_context(|| format!("in {}", path.display()))
+}
+
+fn read_scenarios(path: &Path) -> Result<Scenarios> {
+    let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
+    Scenarios::parse(&text).with_context(|| format!("in {}", path.display()))
 }
 
 fn read_vectors(path: &Path) -> Result<Vectors> {
