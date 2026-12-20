@@ -1,13 +1,13 @@
 # Wave 3 evidence (RFC 0017)
 
-One run of every check on one revision, with the digest of every artifact it published. `scripts/evidence-report.sh` produced it, and running it again regenerates every file here except this README.
+One run of every check on one revision, with the digest of every artifact it published. `scripts/evidence-report.sh` produced every file here except this README. A rerun on the same revision writes the same `summary.tsv` and `digests.tsv`, and a `revision.txt` that differs only in its date. Timings appear only in the logs, which are not published.
 
 | | |
 | --- | --- |
 | Revision checked | `30896b7` (clean tree). The next commit adds only this directory and the RFC status |
 | Rattle | `3237c149`, compiler hash `178810e5606b0129` |
 | Tools | solc 0.8.30 (Cancun, optimizer off), Anvil 1.5.1, Bazel 9.3.1, Lean 4.33.1 |
-| Files | [`summary.tsv`](summary.tsv) one line per check (`$OUT` is the output root), [`digests.tsv`](digests.tsv) the SHA-256 of every published file, [`revision.txt`](revision.txt) |
+| Files | [`summary.tsv`](summary.tsv) one line per check, with the counts that this README cites (`$OUT` is the output root), [`digests.tsv`](digests.tsv) the SHA-256 of every published file, [`revision.txt`](revision.txt) |
 
 ```sh
 eval "$(scripts/setup-toolchain.sh --env)"
@@ -23,7 +23,7 @@ Each layer answers a different question. A pass in one layer says nothing about 
 | Layer | What ran | Result |
 | --- | --- | --- |
 | Rattle source and guard proofs | `rattle-evm test` on all 19 examples | Every crate theorem and every guard theorem passed. `word_math` proved 4 functions, with 4, 8, 1 and 10 admitted paths. `managed_token` proved 4 items. |
-| Exporter bound to checked MIR | Each build exports from the MIR that `rattle verdict --mir` checked. It requires every item of the crate's `.rtm` to equal the verdict's copy byte for byte. | All 19 builds passed. `build.json` records the verified MIR, the harness theorem and the `.rtm` digests. The substitution cases below fail. |
+| Exporter bound to checked MIR | Each build exports from the MIR that `rattle verdict --mir` checked. It requires every item of the crate's `.rtm` to equal the verdict's copy byte for byte. | All 19 builds passed. `build.json` records the verified MIR, the harness theorem and the `.rtm` digests, and the `build-json-binding` check requires them in every build. The substitution cases below fail. |
 | Host run | Rattle's interpreter on admitted inputs | Pure and word plans only: 13 examples. The 6 stateful plans have no host run. |
 | EVM matrix (sampled) | Loopback Anvil against independent models | 0 failures. Counts are per example, below. |
 | Exact-byte theorems | `verification/check.sh` on translated and proved `counter` and `add_two`, and `mutants.sh` | All four bind and check. `mutants.sh` reported 26 `ok` lines: 24 negative controls fail as expected and the 2 unmodified directories prove. These are still the only runtimes with theorems. |
@@ -61,7 +61,22 @@ Each layer answers a different question. A pass in one layer says nothing about 
 
 ## Unchanged artifacts
 
-The original 15 examples were also built from `origin/main` (`8016bd2`) into a fresh root. For each one, `abi.json`, `<crate>.yul`, `creation.hex`, `runtime.hex`, `mir.txt` and, where present, `EVM.json` were compared with this run: **85 of 85 files are byte-identical.** Their `build.json` files differ by design. They list `CONTRACT` for the four declared crates, and they record the verified MIR, the harness and the `.rtm`. The five real export fixtures still match fresh exports.
+The original 15 examples were also built from `origin/main` (`8016bd2`) into a fresh root. For each one, `abi.json`, `<crate>.yul`, `creation.hex`, `runtime.hex`, `mir.txt` and, where present, `EVM.json` were compared with this run: **85 of 85 files are byte-identical.** The script does not run this comparison. It was run by hand, in a separate checkout because Bazel generates packages inside it:
+
+```sh
+git worktree add ../rattle-evm-base 8016bd2 && cd ../rattle-evm-base
+git submodule update --init --recursive && eval "$(scripts/setup-toolchain.sh --env)" && cargo build --locked
+base=$(mktemp -d)
+for e in counter add_two steps stored_counter stored_add_two caller_a caller_b quote quote_alt \
+    balance_math balance_math_alt ledger ledger_alt token token_alt; do
+  target/debug/rattle-evm build "rattle/examples/$e" --out "$base"
+done
+for f in "$base"/*/*; do   # OUT is the report's output root
+  n=${f#"$base"/}; [ "${n##*/}" = build.json ] && continue
+  if cmp -s "$f" "$OUT/artifacts/$n"; then echo "same $n"; else echo "differs $n"; fi
+done | cut -d' ' -f1 | sort | uniq -c
+```
+ Their `build.json` files differ by design. They list `CONTRACT` for the four declared crates, and they record the verified MIR, the harness and the `.rtm`. The five real export fixtures still match fresh exports.
 
 ## Assumptions and gaps
 

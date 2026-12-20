@@ -12,8 +12,10 @@
 //! It reads the file with the compiler's own reader, which refuses a damaged file, another compiler's file,
 //! the wrong kind of file and other limits. It prints the crate as `--verified` has it: that file is what
 //! `rattle verdict --mir` wrote after checking the crate's theorem, and every item of FILE.rtm must be in it,
-//! with the same MIR, or nothing is exported. It prints every statement, and names the ones that rattle-evm
-//! can't translate instead of leaving them out. Deciding what to accept is rattle-evm's job.
+//! with the same MIR, or nothing is exported. Unlike FILE.rtm, `--verified` is decoded without checking its header
+//! or type depth: it is trusted as the output of the `rattle verdict --mir` action that rattle/defs.bzl declares.
+//! It prints every statement, and names the ones that rattle-evm can't translate instead of leaving them out.
+//! Deciding what to accept is rattle-evm's job.
 
 #![targets("x86_64-linux")]
 
