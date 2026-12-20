@@ -36,6 +36,25 @@ verification/mutants.sh "$scratch/counter" "$scratch/add_two"
 - **`--clean`** deletes `.lake` and rebuilds the proofs from scratch.
 - **`anvil-compare.sh`** requires Anvil 1.5.1, the version `rattle-evm` pins. `summary.json` records the build.json digest, the checkout's Git revision and whether `verification/` differs from it. With `--source`, it also records the export's path after checking its digest against the manifest's `inputs.mir_export`.
 
+### Check real, proved builds
+
+The commands above bind the real counter export and the hand-written `add_two.txt`, whose compiler hash is a placeholder. To bind the runtimes the compiler actually produces from a proved crate, build both examples with the [toolchain ready](../README.md#run-the-experiment) and check each output. Use a fresh output root.
+
+```sh
+eval "$(scripts/setup-toolchain.sh --env)"
+cargo build --locked
+proved=$(mktemp -d)
+target/debug/rattle-evm build rattle/examples/counter --out "$proved"
+target/debug/rattle-evm build rattle/examples/add_two --out "$proved"
+for crate in counter add_two; do
+  jq -r .proof.status "$proved/$crate/build.json"     # must print `proved`
+  verification/check.sh "$proved/$crate" --out "$proved/check-$crate"
+  jq .source_proof "$proved/check-$crate/report.json"
+done
+```
+
+Record `proof.status` from each `build.json` and the report's `source_proof` beside the result. `check.sh` does not run Rattle, so a `proved` status is the manifest's claim, not this checker's finding. The binding still requires the whole runtime to equal the proved literal, so it fails if the compiler's `add_two` runtime differs from the one in `Runtimes.lean`.
+
 ### Regenerate and compare the evidence
 
 [`evidence/`](evidence/) holds the committed Anvil comparison for both runtimes. To check it, regenerate into a fresh directory with the commands above and compare:
