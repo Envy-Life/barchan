@@ -1,0 +1,21 @@
+# `word_math` with the first two cases of `choose` exchanged (RFC 0017). The items are the proved functions in src/lib.rt; a uint256 is two u128 limbs, low limb first, and
+# a uint64 is one limb.
+item mul_words(uint256, uint256) -> (uint256)
+item div_words(uint256, uint64) -> (uint256)
+item choose(uint64, uint256, uint256, uint64) -> (uint256)
+
+pure mul(a: uint256, b: uint256) -> (uint256) {
+    let p = mul_words(a, b)
+    return p
+}
+
+pure div(a: uint256, d: uint64) -> (uint256) {
+    let q = div_words(a, d)
+    return q
+}
+
+# Only the selected operation may revert: `k = 0` divides, `k = 1` multiplies, any other `k` returns `a`.
+pure select(k: uint64, a: uint256, b: uint256, d: uint64) -> (uint256) {
+    let r = choose(k, a, b, d)
+    return r
+}
