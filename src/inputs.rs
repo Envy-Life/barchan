@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::artifacts::sha256_hex;
+use crate::declare;
 use crate::tools::bazel::CrateDir;
 use crate::wrapper;
 
@@ -18,8 +19,8 @@ pub fn digest(path: &Path) -> Result<String> {
     Ok(sha256_hex(&fs::read(path).with_context(|| format!("could not read {}", path.display()))?))
 }
 
-/// The crate's own inputs and their SHA-256 digests, sorted by name: BUILD.bazel, EVM.json if
-/// `wrapper::present`, and the files under src/, specs/, lemmas/ and proofs/. Hidden and editor backup files
+/// The crate's own inputs and their SHA-256 digests, sorted by name: BUILD.bazel, EVM.json and CONTRACT if
+/// present, and the files under src/, specs/, lemmas/ and proofs/. Hidden and editor backup files
 /// are skipped, and symlinked directories are not followed. Names are `<package>/<path in the crate>`.
 pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
     fn walk(d: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
@@ -35,8 +36,10 @@ pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
         Ok(())
     }
     let mut files = vec![krate.dir.join("BUILD.bazel")];
-    if wrapper::present(&krate.dir)? {
-        files.push(krate.dir.join(wrapper::FILE));
+    for name in [wrapper::FILE, declare::FILE] {
+        if wrapper::present_named(&krate.dir, name)? {
+            files.push(krate.dir.join(name));
+        }
     }
     for sub in ["src", "specs", "lemmas", "proofs"] {
         let d = krate.dir.join(sub);
