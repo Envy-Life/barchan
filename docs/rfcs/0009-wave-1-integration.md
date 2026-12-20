@@ -4,7 +4,7 @@
 
 ## Decision
 
-All four Wave 1 RFCs have merged: [0002](0002-stored-counter.md) in #3, [0003](0003-caller.md) in #5, [0004](0004-arithmetic.md) in #6 and [0005](0005-runtime-proof.md) in #7. Four agents assembled the combined tree at `916a0b8` from one [ownership guide](wave-1.md). Does it still have one owner per production rule, accurate documentation and reproducible evidence? Does it behave exactly as each RFC claimed?
+All four Wave 1 RFCs have merged: [0002](0002-stored-counter.md) in #3, [0003](0003-caller.md) in #5, [0004](0004-arithmetic.md) in #6 and [0005](0005-runtime-proof.md) in #7. Four agents assembled the combined tree at `916a0b8` from the [Wave 1 guide](wave-1.md). Does it still have one owner per production rule, accurate documentation and reproducible evidence? Does it behave exactly as each RFC claimed?
 
 One maintainer answers both questions before the next milestone starts. The smallest observable result is a published evidence report for `916a0b8`. Two cleanup PRs follow, but only for problems the report confirms:
 
@@ -87,6 +87,8 @@ The inspection found single owners for selector and signature derivation (`abi.r
 | C7 | `scripts/failure-cases.sh:2`, `tests/fixtures/README.md:3`, `verification/README.md:53` | The script header names RFCs 0001–0002 but also tests 0003. The fixture README describes only schema 2 and omits the `arithmetic/` and `caller/` directories. One path in the verification README is relative to the wrong directory. | Correct each one. |
 | C8 | `.gitignore` | `.claude/worktrees/` appears as untracked. `.claude/settings.local.json` is ignored only through a user's global ignore file. | Ignore both. Never delete an active worktree. |
 | C9 | [`ci.yml`](../../.github/workflows/ci.yml) | `shellcheck` skips `verification/*.sh`. The header comment omits the local verification run. | Lint both directories and update the comment. |
+| C10 | `docs/rfcs/` | No file states the program's goal, how the milestones build on each other, what each evidence layer covers or what comes next. Deferred work is scattered over six files. The same concepts have several names: "ABI wrapper", "dispatcher", "policy", "step" and "proved function". The 0006–0008 gap is unexplained. | Add a [series index](README.md) with a glossary, an evidence-layer table and a deferred-work table. Link it from the README, `AGENTS.md` and the RFC skill. |
+| C11 | [RFC 0001](0001-counter.md) | Its subset, export format, guard shape and manifest schema read as current, but RFCs 0002–0004 have extended them. `AGENTS.md` sends readers to it first. | Add a status note and inline pointers to the extending RFCs. Leave the decision unchanged. |
 
 All markdown links and anchors resolved at `916a0b8`. The Rattle revision and compiler hash agree across the gitlink, `src/lib.rs`, the setup script, `rattle/COMPILER_HASH`, the three real fixtures and the documentation.
 
@@ -113,7 +115,7 @@ Also recorded, with no change proposed: wrapped MIR schema 3 is unreachable only
 
 ## Proof boundary
 
-This RFC changes no proof obligation. The source and guard proofs still assume Rattle's MIR semantics. Checked and exported MIR still come from separate steps. The translator, ABI wrapper, solc and EVM execution remain outside those proofs.
+This RFC changes no proof obligation. The source and guard proofs still assume Rattle's MIR semantics. Checked and exported MIR still come from separate steps. The translator, dispatcher, wrappers, solc and EVM execution remain outside those proofs.
 
 The RFC 0005 theorems apply to specific runtime bytes. If `counter` and `add_two` produce identical runtimes, the theorems still hold, but rerun `verification/check.sh` anyway. If any runtime byte changes, the cleanup has changed behavior: revert that commit and investigate rather than updating evidence.
 
