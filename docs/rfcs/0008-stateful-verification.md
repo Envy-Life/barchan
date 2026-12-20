@@ -248,7 +248,10 @@ Stage 3–4
   - `token_create` holds for any constructor arguments shorter than 2²⁵⁵ bytes and any storage. `token_lifecycle` joins it to `token_conservation`: after deployment on fresh storage and any admitted calls, the balance slots of `K` sum to the supply.
   - Hypotheses: `R` and `Distinct` over the call's hash, every named account in `K`, calldata shorter than 2²⁵⁶ bytes, and fuel of 2000 per call and 200 for creation. The axioms are `propext`, `Classical.choice` and `Quot.sound`.
   - `check.sh` binds schema 4 token builds with `--deployment`, replays the record, and writes these hypotheses into the report.
-- [ ] Run the token negative controls from the fixture table. A wrong deployment record and a `token_alt` substitution are rejected.
+- [x] Run the token negative controls from the fixture table. A wrong deployment record and a `token_alt` substitution are rejected.
+  - `verification/token-mutants.sh` ran all 9 controls as expected, in 33 minutes.
+  - Each of the four runtime mutants (swapped allowance keys, omitted debit, duplicate self-credit, dropped zero-value log) gives `RUNTIME_NOT_PROVED` and disagrees with the token record in the model. With its decode facts regenerated, it fails the kernel in `TokenPaths.lean`: at `approve_ok`, `transfer_move`, `transfer_self` and `transfer_self` respectively. Self-transfers and moves share the log site the zero-log mutant patches, and `transfer_self` is the first lemma in the file to reach it.
+  - A changed constructor argument and `token_alt`'s record give `DEPLOYMENT_MISMATCH`, `token_alt` gives `RUNTIME_NOT_PROVED`, a token build without a record is refused, and a reused report directory gives `REPORT_EXISTS`.
 - [ ] After C merges, rebuild, rebind and recheck. Compare the original nine examples' ABI, Yul, creation and runtime bytes with the baseline from the same pins. Replay old and new manifests. Run the isolated failure suite and all Lean controls. Explain every discrepancy in the PR.
 - [ ] Publish the evidence summary. It gives the revision, tool versions, artifact digests, theorem names, assumptions, missing obligations and which claims come from Rattle, Lean or Anvil.
 
