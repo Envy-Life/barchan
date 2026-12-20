@@ -308,6 +308,63 @@ fn a_tuple_built_in_one_arm_stays_in_it() {
     assert!(then_arm.starts_with("    default {\n        t_4 := p_0\n"), "{yul}");
 }
 
+/// `l3` is tested inside the first branch, then assigned a different test and branched on again. The second branch
+/// must be decided afresh: on (1, 5) the first `l3` is true and the second false, so the function returns 7.
+fn reassigned() -> String {
+    let id = item_id(&["probe", "reassigned"]);
+    format!(
+        "rattle-evm-mir 5
+adapter rattle-evm-export 0.5.0
+compiler 178810e5606b0129
+limits max-type-depth 128
+crate probe
+target //scratch/probe:probe
+functions 1
+function {id} probe::reassigned
+generics 0 1
+terms 1
+term 0 type u128
+entry start
+params 2 u128 u128
+result term.0
+locals 6
+local 0 param u128
+local 1 param u128
+local 2 var bool
+local 3 var bool
+local 4 var u128
+local 5 var u128
+ops 5 11
+op 0 assign 2 binary lt - u128 copy 0 copy 1
+op 1 cond copy 2 then 2 else 0
+op 1.then.0 assign 3 binary lt - u128 copy 0 copy 1
+op 1.then.1 cond copy 3 then 1 else 1
+op 1.then.1.then.0 assign 4 operand copy 0
+op 1.then.1.else.0 assign 4 operand copy 1
+op 2 assign 3 binary lt - u128 copy 1 copy 0
+op 3 cond copy 3 then 1 else 1
+op 3.then.0 assign 5 binary sub strict u128 copy 0 copy 1
+op 3.else.0 assign 5 operand const u128 7
+op 4 return copy 5
+end
+"
+    )
+}
+
+#[test]
+fn a_reassigned_test_local_is_decided_again() {
+    let e = export::parse(&reassigned()).unwrap();
+    validate_export(&e).unwrap();
+    let f = function(&e, "reassigned");
+    assert_eq!(interpret_all(f, &e.functions, &[1, 5]), Some(vec![7]));
+    let all = paths(f, &e.functions).unwrap();
+    let arms = |p: &rattle_evm::mir::analysis::WordPath| p.tests.iter().map(|(_, t)| *t).collect::<Vec<_>>();
+    let path = all.iter().find(|p| arms(p) == [true, true, false]).expect("a < b, then b ≥ a");
+    assert!(path.guards.is_empty(), "{:?}", path.guards);
+    let names = ["p0".to_owned(), "p1".to_owned()];
+    assert!(admission(&all, &names).contains("(p0 < p1)"), "(1, 5) is admitted");
+}
+
 /// A chain of `n + 1` functions, each but the last calling the next twice and returning the first result.
 fn chain(n: usize) -> String {
     let id = |i: usize| item_id(&["probe".to_owned(), format!("f{i}")]);

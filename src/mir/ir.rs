@@ -276,6 +276,20 @@ pub enum Op {
     Unsupported { what: Unsupported },
 }
 
+impl Op {
+    /// The local this operation assigns, if any.
+    pub fn dst(&self) -> Option<LocalId> {
+        match self {
+            Op::Copy { dst, .. }
+            | Op::Binary { dst, .. }
+            | Op::Construct { dst, .. }
+            | Op::Call { dst, .. }
+            | Op::Extract { dst, .. } => Some(*dst),
+            Op::Return { .. } | Op::Cond { .. } | Op::Unsupported { .. } => None,
+        }
+    }
+}
+
 /// A statement or rvalue the adapter reports as `unsupported <variant>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsupported {
