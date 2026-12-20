@@ -26,6 +26,17 @@
 //!
 //! Evaluation uses widened `u128` arithmetic and checks the result against the result type's maximum once,
 //! after choosing the branch, so it shares no code or strategy with the guards in the generated Yul.
+//!
+//! **What the oracle shares with the implementation.** Only vocabulary and hashing, each pinned by a check that
+//! does not use it:
+//!
+//! - `AbiType`, `IntTy` and `mir::export::decimal` name types and read decimals; they decide no behavior.
+//! - `codegen::abi::keccak256`, a call of `tiny-keccak`, derives both the selectors and event topics the oracle
+//!   expects and those the dispatcher emits, so a wrong hash would agree with itself. The selectors and topics
+//!   recorded with `cast` for RFC 0007 (`tests/fixtures/token/abi.json`, checked in `tests/token.rs`) and the
+//!   Lean model's own Keccak (`verification/opcodes.sh` checks each event topic) pin it.
+//! - `layout::nested` computes mapping slots. `tests/stateful.rs` checks it against the slots solc's own
+//!   layout uses (`Layout.sol`). The Yul `map_slot` helper is separate code, which the Anvil runs compare with it.
 
 use anyhow::{Result, anyhow, bail};
 
