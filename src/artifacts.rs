@@ -50,6 +50,25 @@ pub fn manifest_schema(export: &Export, wrapped: bool) -> &'static str {
 /// The `proof.status` of a build whose Rattle proofs were checked.
 pub const PROVED: &str = "proved";
 
+/// A file that a checked build read from Bazel: its target, file name and SHA-256.
+pub struct Recorded {
+    pub target: String,
+    pub file: String,
+    pub sha256: String,
+}
+
+/// `build.json`'s `proof.crate` for a checked build: the crate's theorem, then the verdict's file of MIR, from
+/// which the export was printed (rattle/defs.bzl), and the theorem of the harness crate that the verdict covered.
+pub fn crate_proof(theorem: &Recorded, verified_mir: &Recorded, harness: &Recorded) -> Value {
+    json!({
+        "target": theorem.target,
+        "proof_file": theorem.file,
+        "sha256": theorem.sha256,
+        "verified_mir": { "file": verified_mir.file, "sha256": verified_mir.sha256 },
+        "harness": { "target": harness.target, "proof_file": harness.file, "sha256": harness.sha256 },
+    })
+}
+
 pub struct Options<'a> {
     pub export: &'a Export,
     /// The exact export text that `export` was parsed from; it is fingerprinted and published as `mir.txt`.
@@ -412,4 +431,32 @@ fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: 
     );
     ensure!(fs::read(dir.join("abi.json"))? == pretty(&abi.json()), "{at}: abi.json differs from the endpoints");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn recorded(target: &str, file: &str, sha256: &str) -> Recorded {
+        Recorded { target: target.to_owned(), file: file.to_owned(), sha256: sha256.to_owned() }
+    }
+
+    #[test]
+    fn crate_proof_keeps_the_theorem_fields_and_adds_the_verdict() {
+        let proof = crate_proof(
+            &recorded("//p:evm", "c.typing", "aa"),
+            &recorded("//p:evm", "evm.verified.mir", "bb"),
+            &recorded("//p:c_evm_checked", "c_evm_checked.typing", "cc"),
+        );
+        assert_eq!(
+            proof,
+            json!({
+                "target": "//p:evm",
+                "proof_file": "c.typing",
+                "sha256": "aa",
+                "verified_mir": { "file": "evm.verified.mir", "sha256": "bb" },
+                "harness": { "target": "//p:c_evm_checked", "proof_file": "c_evm_checked.typing", "sha256": "cc" },
+            })
+        );
+    }
 }
