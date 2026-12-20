@@ -15,11 +15,16 @@ work=$root/.toolchain/failure-cases
 out=$work/out # must stay empty: no case may publish artifacts
 pin=rattle/COMPILER_HASH
 
+crates=() # every scratch crate, so cleanup removes the guard packages generated for each one
+
 # shellcheck disable=SC2329 # Called by the EXIT trap.
 cleanup() {
   [ -f "$work/pin" ] && cp "$work/pin" "$pin"
   rm -rf "$work" "$scratch"
-  rm -rf "$root"/rattle/gen/{false_post,narrow_pre,wraps,constant,elsewhere,stored_narrow,stored_step}_evm_*
+  local name
+  for name in "${crates[@]}"; do
+    rm -rf "$root/rattle/gen/${name}"_evm_*
+  done
 }
 trap cleanup EXIT
 rm -rf "$work" "$scratch"
@@ -28,7 +33,14 @@ cp "$pin" "$work/pin"
 cargo build --locked --quiet || exit 1
 failures=0
 
+fail() { # MESSAGE [LOG]
+  echo "FAIL $1"
+  if [ -n "${2-}" ]; then tail -5 "$2"; fi
+  failures=$((failures + 1))
+}
+
 crate() { # NAME BODY-OF-lib.rt [CRATE-ATTRIBUTE]
+  crates+=("$1")
   mkdir -p "$scratch/$1/src" "$scratch/$1/proofs"
   sed "s/counter/$1/" rattle/examples/counter/BUILD.bazel > "$scratch/$1/BUILD.bazel"
   if [ -n "${3-}" ]; then sed -i "s|crate = \":$1\"|crate = \"$3\"|" "$scratch/$1/BUILD.bazel"; fi
@@ -47,9 +59,7 @@ expect_failure() { # NAME PATTERN COMMAND...
   if [ $status -ne 0 ] && grep -qE "$pattern" "$log" && [ "$published" -eq 0 ]; then
     echo "PASS $name: $(grep -E "$pattern" "$log" | head -1 | cut -c1-160)"
   else
-    echo "FAIL $name (exit $status, $published artifact dirs, pattern /$pattern/)"
-    tail -5 "$log"
-    failures=$((failures + 1))
+    fail "$name (exit $status, $published artifact dirs, pattern /$pattern/)" "$log"
   fi
 }
 
@@ -139,27 +149,27 @@ if "$bin" build rattle/examples/stored_counter --out "$good" > "$work/good.log" 
   sed -i 's/"slot":0/"slot":1/' "$good/stored_counter/EVM.json"
   expect_failure "edited saved EVM.json" 'EVM.json does not match its digest' "$bin" test-artifacts "$good/stored_counter" --oracle rattle/examples/stored_counter/ORACLE --anvil /nonexistent/anvil
 else
-  echo "FAIL could not build rattle/examples/stored_counter for the replay case"
-  tail -5 "$work/good.log"
-  failures=$((failures + 1))
+  fail "could not build rattle/examples/stored_counter for the replay case" "$work/good.log"
 fi
 
-# Corrupt and foreign MIR, read by the exporter itself, which Bazel builds as a tool (exec configuration).
+# Corrupt and foreign MIR, read by the exporter itself. Bazel builds it as a tool (exec configuration) of the
+# counter's export, so ask Bazel for that configured target's file rather than searching the output tree.
 rtm=$(cd rattle && "$bazel" cquery --output=files --output_groups=mir //examples/counter:evm 2> /dev/null | head -1)
 rtm=$root/rattle/$rtm
-exporter=$(find -L "$(cd rattle && "$bazel" info output_path 2> /dev/null)" -path '*exec*/bin/export/rattle_evm_export' -type f | head -1)
-if [ ! -f "$rtm" ] || [ ! -x "$exporter" ]; then
-  echo "FAIL could not find the counter's .rtm ($rtm) or the exporter ($exporter); run \`rattle-evm build rattle/examples/counter\` first"
-  exit 1
+exporter=$(cd rattle && "$bazel" cquery --output=files 'filter("^//export:rattle_evm_export$", deps(//examples/counter:evm))' 2> /dev/null)
+exporter=$root/rattle/$exporter
+if [ ! -f "$rtm" ] || [ "$(printf '%s\n' "$exporter" | wc -l)" -ne 1 ] || [ ! -x "$exporter" ]; then
+  fail "could not find the counter's .rtm ($rtm) or the exporter ($exporter); run \`rattle-evm build rattle/examples/counter\` first"
+else
+  export_args=(--crate counter --target //examples/counter:counter --function increment --output "$work/x")
+  head -c 100 "$rtm" > "$work/truncated.rtm"
+  expect_failure "truncated MIR" 'damaged' "$exporter" "${export_args[@]}" "$work/truncated.rtm"
+  python3 -I -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[-3] ^= 0x40; open(sys.argv[2], "wb").write(b)' "$rtm" "$work/flipped.rtm"
+  expect_failure "MIR with a flipped byte" 'damaged' "$exporter" "${export_args[@]}" "$work/flipped.rtm"
+  sed 's/^rattle [0-9a-f]\{4\}/rattle ffff/' "$rtm" > "$work/otherc.rtm"
+  expect_failure "MIR from another compiler" 'another version of the compiler' "$exporter" "${export_args[@]}" "$work/otherc.rtm"
+  expect_failure "missing function" 'has no function counter::nope' "$exporter" --crate counter --target //examples/counter:counter --function nope --output "$work/x" "$rtm"
 fi
-export_args=(--crate counter --target //examples/counter:counter --function increment --output "$work/x")
-head -c 100 "$rtm" > "$work/truncated.rtm"
-expect_failure "truncated MIR" 'damaged' "$exporter" "${export_args[@]}" "$work/truncated.rtm"
-python3 -I -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[-3] ^= 0x40; open(sys.argv[2], "wb").write(b)' "$rtm" "$work/flipped.rtm"
-expect_failure "MIR with a flipped byte" 'damaged' "$exporter" "${export_args[@]}" "$work/flipped.rtm"
-sed 's/^rattle [0-9a-f]\{4\}/rattle ffff/' "$rtm" > "$work/otherc.rtm"
-expect_failure "MIR from another compiler" 'another version of the compiler' "$exporter" "${export_args[@]}" "$work/otherc.rtm"
-expect_failure "missing function" 'has no function counter::nope' "$exporter" --crate counter --target //examples/counter:counter --function nope --output "$work/x" "$rtm"
 
 # A different compiler than the one pinned in rattle/COMPILER_HASH. The trap restores the pin.
 echo 0123456789abcdef > "$pin"
