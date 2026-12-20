@@ -45,6 +45,15 @@ pub fn limbs(w: &BigUint) -> [u128; 2] {
     [limb(0), limb(1)]
 }
 
+/// The 32-byte big-endian ABI word holding `w`. Bits above 256 are ignored.
+pub fn to_word(w: &BigUint) -> [u8; 32] {
+    let [lo, hi] = limbs(w);
+    let mut out = [0u8; 32];
+    out[..16].copy_from_slice(&hi.to_be_bytes());
+    out[16..].copy_from_slice(&lo.to_be_bytes());
+    out
+}
+
 /// The word `lo + 2¹²⁸·hi`.
 pub fn from_limbs(lo: u128, hi: u128) -> BigUint {
     BigUint::from(lo) + (BigUint::from(hi) << 128u32)
@@ -62,6 +71,7 @@ mod tests {
         }
         assert_eq!(from_limbs(0, 1), BigUint::from(1u8) << 128u32);
         assert_eq!(from_limbs(u128::MAX, u128::MAX), max_word());
+        assert_eq!(to_word(&from_limbs(7, 1)), [[0u8; 15].as_slice(), &[1], &[0; 15], &[7]].concat().as_slice());
     }
 
     #[test]

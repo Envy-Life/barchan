@@ -8,7 +8,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
+use crate::address::Address;
+use crate::codegen::abi;
+
 mod caller;
+mod tx;
+
+pub use tx::Created;
 
 pub const VERSION: &str = "1.5.1";
 
@@ -41,6 +47,45 @@ pub struct Mined {
     pub hash: String,
     /// Receipt status 1.
     pub success: bool,
+    /// The receipt's logs in emission order. A failed transaction has none.
+    pub logs: Vec<Log>,
+}
+
+/// One log entry of a receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Log {
+    /// The emitting contract.
+    pub address: Address,
+    /// Topic 0, usually the event signature hash, then any indexed fields.
+    pub topics: Vec<[u8; 32]>,
+    /// The data bytes: the non-indexed fields.
+    pub data: Vec<u8>,
+}
+
+impl Mined {
+    /// Reads the hash, status and logs of a receipt.
+    fn of(receipt: &Value) -> Result<Mined> {
+        let hash = receipt["transactionHash"].as_str().with_context(|| format!("receipt has no hash: {receipt}"))?;
+        let success = match receipt["status"].as_str() {
+            Some("0x1") => true,
+            Some("0x0") => false,
+            _ => bail!("receipt for {hash} has no status: {receipt}"),
+        };
+        let logs = receipt["logs"].as_array().with_context(|| format!("receipt for {hash} has no logs array"))?;
+        let logs =
+            logs.iter().map(Log::of).collect::<Result<Vec<Log>>>().with_context(|| format!("receipt for {hash}"))?;
+        Ok(Mined { hash: hash.to_owned(), success, logs })
+    }
+}
+
+impl Log {
+    fn of(v: &Value) -> Result<Log> {
+        let address = v["address"].as_str().with_context(|| format!("log has no address: {v}"))?;
+        let address = rpc_address(address).context("log address")?;
+        let topics = v["topics"].as_array().with_context(|| format!("log has no topics: {v}"))?;
+        let topics = topics.iter().map(parse_word).collect::<Result<Vec<_>>>()?;
+        Ok(Log { address, topics, data: parse_bytes(&v["data"])? })
+    }
 }
 
 /// One SSTORE that a transaction executed, from its opcode trace, whether or not it was later reverted.
@@ -194,11 +239,22 @@ impl Node {
     /// Sends one transaction from the funded account with explicit gas, mines exactly it in a new block and
     /// returns its receipt status. A missing receipt, an RPC error or an out-of-gas failure is an error.
     pub fn transact(&self, to: &str, data: &[u8], value_wei: u64) -> Result<Mined> {
+        let receipt = self.mine(&self.from, Some(to), data, value_wei)?;
+        Mined::of(&receipt)
+    }
+
+    /// Sends one transaction from `from` (to `to`, or a creation when `None`) with explicit gas and mines
+    /// exactly it in a new block. Returns its receipt. Fails unless the receipt is from that block, the block
+    /// holds only it and the transaction left gas unused: an out-of-gas failure is not a revert.
+    fn mine(&self, from: &str, to: Option<&str>, data: &[u8], value_wei: u64) -> Result<Value> {
         let block = self.block_number()?;
-        let tx = json!({
-            "from": self.from, "to": to, "data": format!("0x{}", hex::encode(data)),
+        let mut tx = json!({
+            "from": from, "data": format!("0x{}", hex::encode(data)),
             "value": format!("0x{value_wei:x}"), "gas": format!("0x{TX_GAS:x}"),
         });
+        if let Some(to) = to {
+            tx["to"] = to.into();
+        }
         let hash = self.rpc("eth_sendTransaction", json!([tx]))?;
         let hash = hash.as_str().filter(|h| is_hex_word(h)).with_context(|| format!("bad transaction hash {hash}"))?;
         self.rpc("evm_mine", json!([]))?;
@@ -223,12 +279,7 @@ impl Node {
         if quantity(&receipt["gasUsed"])? >= TX_GAS {
             bail!("{hash} used all {TX_GAS} gas; an out-of-gas failure is not a revert");
         }
-        let success = match receipt["status"].as_str() {
-            Some("0x1") => true,
-            Some("0x0") => false,
-            _ => bail!("receipt for {hash} has no status: {receipt}"),
-        };
-        Ok(Mined { hash: hash.to_owned(), success })
+        Ok(receipt)
     }
 
     /// The opcode trace of a mined transaction. Fails on an empty trace, which would hide every SSTORE.
@@ -252,18 +303,27 @@ impl Node {
 
     /// The raw word in `slot` of `address` at the latest block.
     pub fn storage_at(&self, address: &str, slot: u64) -> Result<[u8; 32]> {
-        parse_word(&self.rpc("eth_getStorageAt", json!([address, format!("0x{slot:x}"), "latest"]))?)
+        self.storage_word(address, &abi::word(slot.into()))
+    }
+
+    /// The raw word at a full 32-byte `slot`, such as a mapping entry, of `address` at the latest block.
+    pub fn storage_word(&self, address: &str, slot: &[u8; 32]) -> Result<[u8; 32]> {
+        parse_word(&self.rpc("eth_getStorageAt", json!([address, hex_word(slot), "latest"]))?)
     }
 
     /// Overwrites `slot` of `address` without a transaction, to seed an isolated test state.
     pub fn set_storage_at(&self, address: &str, slot: u64, word: [u8; 32]) -> Result<()> {
-        let ok = self
-            .rpc("anvil_setStorageAt", json!([address, format!("0x{slot:x}"), format!("0x{}", hex::encode(word))]))?;
+        self.set_storage_word(address, &abi::word(slot.into()), word)
+    }
+
+    /// Overwrites the full 32-byte `slot` of `address` without a transaction.
+    pub fn set_storage_word(&self, address: &str, slot: &[u8; 32], word: [u8; 32]) -> Result<()> {
+        let ok = self.rpc("anvil_setStorageAt", json!([address, hex_word(slot), hex_word(&word)]))?;
         if ok != true {
             bail!("anvil_setStorageAt returned {ok}");
         }
-        if self.storage_at(address, slot)? != word {
-            bail!("slot {slot} of {address} does not hold the seeded word");
+        if self.storage_word(address, slot)? != word {
+            bail!("slot {} of {address} does not hold the seeded word", hex_word(slot));
         }
         Ok(())
     }
@@ -271,6 +331,16 @@ impl Node {
     fn block_number(&self) -> Result<u64> {
         quantity(&self.rpc("eth_blockNumber", json!([]))?)
     }
+}
+
+/// An address as a node reports it, in any letter case.
+fn rpc_address(s: &str) -> Result<Address> {
+    Address::parse(&s.to_ascii_lowercase())
+}
+
+/// A word as a JSON-RPC data string with all 64 digits.
+fn hex_word(w: &[u8; 32]) -> String {
+    format!("0x{}", hex::encode(w))
 }
 
 fn is_hex_word(s: &str) -> bool {

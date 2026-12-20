@@ -1,0 +1,44 @@
+# RFC 0006: the ledger's transactions. The ORACLE model computes every expected result.
+# carol differs from bob only above bit 127.
+account alice 0x00000000000000000000000000000000000000a1
+account bob 0x00000000000000000000000000000000000000b0
+account carol 0x00000001000000000000000000000000000000b0
+account zero 0x0000000000000000000000000000000000000000
+
+# The constructor rejects a zero holder, value, a short argument and a dirty address word.
+deploy alice zero 10
+deploy alice alice 10 value 1
+deploy-args alice 0x00000000000000000000000000000000000000000000000000000000000000a100000000000000000000000000000000000000000000000000000000000000
+deploy-args alice 0x00000000000000000000000100000000000000000000000000000000000000a1000000000000000000000000000000000000000000000000000000000000000a
+
+# The RFC sequence.
+deploy alice alice 10
+move alice bob 4
+move alice bob 7
+move bob bob 4
+move bob bob 5
+move alice bob 0
+move alice zero 1
+move zero alice 0
+move alice bob 1 value 1
+move alice carol 2
+
+# The shared test case: 7 and 3 moving 2 give 5 and 5, moving 8 fails, and a self-move of 2 from 7 keeps 7.
+deploy bob alice 10
+move alice bob 3
+move alice bob 2
+move alice bob 8
+deploy alice carol 7
+move carol carol 2
+
+# Full words.
+deploy alice alice 115792089237316195423570985008687907853269984665640564039457584007913129639935
+move alice bob 340282366920938463463374607431768211456
+move alice bob 115792089237316195423570985008687907853269984665640564039457584007913129639935
+move bob alice 1
+move alice carol 340282366920938463463374607431768211455
+
+# Zero supply.
+deploy alice bob 0
+move bob alice 0
+move bob alice 1

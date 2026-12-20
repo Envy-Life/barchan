@@ -38,6 +38,7 @@ pub fn entries(config: &StoredCounter, export: &Export) -> Result<Vec<Entry>> {
             "mstore(0, s)".to_owned(),
             "return(0, 32)".to_owned(),
         ],
+        calls: vec![],
     };
     let increment = Entry {
         abi: endpoint("increment", vec![], Mutability::Nonpayable, Some(f.item_id)),
@@ -50,6 +51,7 @@ pub fn entries(config: &StoredCounter, export: &Export) -> Result<Vec<Entry>> {
             format!("sstore({slot}, next)"),
             "return(0, 0)".to_owned(),
         ],
+        calls: vec![],
     };
     Ok(vec![get, increment])
 }

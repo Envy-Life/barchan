@@ -31,7 +31,7 @@ Keep these separate in every RFC, report and PR.
 | --- | --- | --- |
 | Rattle source proof | The source function meets its contract under Rattle's MIR semantics | Every example |
 | Guard proof | Every input the generated guards admit satisfies the source precondition | Every example |
-| Host run | Rattle's own execution of the source function on every admitted input | Every example, under `rattle-evm test` |
+| Host run | Rattle's own execution of the source function on every admitted input | Every example except `ledger` and `ledger_alt`, under `rattle-evm test` |
 | EVM matrix | The deployed runtime agrees with the oracle, the interpreter and the host run, and rejects malformed calls | Every example, on loopback Anvil |
 | Runtime theorem | The exact runtime bytes behave as specified for every call | `counter` and `add_two` only |
 
@@ -54,6 +54,9 @@ Still trusted everywhere: correspondence between checked and exported MIR, the t
 | **contract plan**, **item** | RFC 0010's `EVM.json` version 2: each **item** (an exported function) groups its `u128` limbs into `uint256` words, and each endpoint calls items. | "wrapper" for a plan |
 | **word profile** | A function whose parameters are all `u128` limbs. It is validated, analysed and guarded per path (RFC 0010). | — |
 | **vectors** | The listed inputs of a contract plan's endpoints in `VECTORS`: fixed rows, limb `boundary` products and `splitmix64` seeds. | "test cases" |
+| **state field** | A named storage root in a stateful plan's `state`: a word, or a mapping keyed by addresses in Solidity's layout (RFC 0006). | "slot" for a mapping |
+| **scenarios** | A stateful plan's transactions in `SCENARIOS`: named accounts, deployments and moves, each checked against the ledger model. | "vectors" |
+| **deployment record** | The `rattle-evm.deployment/1` file `--record` writes: the chain, artifact digests and every transaction with its logs, writes and storage. | "trace" |
 | **checked**, **unchecked** | Whether an artifact set came from `build` with Rattle's proofs, or from `translate` without them. | — |
 
 ## Deferred work
@@ -69,9 +72,9 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Storage combined with a caller policy | 0002 | Open: a crate has at most one wrapper |
 | Wrappers over `u16` or branching functions | 0004, Wave 1 guide | Open |
 | `translate` for wrapped, plan or `mir 3` input | Wave 1 guide | Open |
-| Constructor arguments, reset, packing, external calls | 0002 | Open |
-| Events | 0001, 0002 | Open |
-| Address-valued Rattle variables, mutable owner, `tx.origin`, signatures, roles, mappings | 0003 | Open |
+| Constructor arguments, reset, packing, external calls | 0002 | 0006 adds constructor arguments. Reset, packing and external calls are open |
+| Events | 0001, 0002 | 0006, for non-anonymous events of word fields |
+| Address-valued Rattle variables, mutable owner, `tx.origin`, signatures, roles, mappings | 0003 | 0006 adds address-keyed mappings and `caller` as a plan value. The rest is open |
 | Mixed widths, signed or wrapping arithmetic, loops, nested branches, division | 0001, 0004 | Open |
 | Calls, pointers, foreign functions, system calls | 0001 | Open |
 | General AnTT preconditions as runtime guards | 0001 | Open |

@@ -16,6 +16,7 @@ use rattle_evm::mir::analysis::{self, Model};
 use rattle_evm::mir::export::{self, Export};
 use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
+use rattle_evm::scenarios::Scenarios;
 use rattle_evm::tools::bazel::{self, Bazel, CrateDir};
 use rattle_evm::tools::{anvil, solc};
 use rattle_evm::vectors::Vectors;
@@ -66,6 +67,10 @@ enum Cmd {
         target: Target,
         #[command(flatten)]
         tools: Tools,
+        /// For a stateful contract plan (RFC 0006): write the deployment record here, outside the artifact
+        /// directory, if every check passes.
+        #[arg(long)]
+        record: Option<PathBuf>,
     },
     /// Translate a MIR export to out/<crate>/. Does NOT check a Rattle proof: build.json says so.
     Translate {
@@ -80,12 +85,19 @@ enum Cmd {
     TestArtifacts {
         dir: PathBuf,
         /// An ORACLE file: one `<function> add <K>` or `<function> piecewise <T> <A> <M>` line per exported function,
-        /// or for a contract plan one `<endpoint> transfer|transfer_swapped|covers` line per endpoint.
+        /// for a contract plan one `<endpoint> transfer|transfer_swapped|covers` line per endpoint, or for a
+        /// stateful plan `ledger supply <root> balances <root>`.
         #[arg(long)]
         oracle: PathBuf,
         /// A VECTORS file with the inputs of a contract plan's endpoints (RFC 0010).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "scenarios")]
         vectors: Option<PathBuf>,
+        /// A SCENARIOS file with the transactions for a stateful contract plan (RFC 0006).
+        #[arg(long)]
+        scenarios: Option<PathBuf>,
+        /// With `--scenarios`: write the deployment record here, outside DIR, if every check passes.
+        #[arg(long, requires = "scenarios")]
+        record: Option<PathBuf>,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
         anvil: PathBuf,
     },
@@ -112,12 +124,39 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Cmd::Build { target, tools } => build(&target, &tools).map(|_| ()),
-        Cmd::Test { target, tools } => {
+        Cmd::Test { target, tools, record } => {
             let proved = build(&target, &tools)?;
             let oracle = read_oracle(&proved.krate.dir.join("ORACLE"))?;
-            // Words cannot be enumerated, so a contract plan is tested on listed inputs, and only a plan is.
+            // Words cannot be enumerated, so a contract plan is tested on listed inputs, and only a plan is: a
+            // stateful plan on listed transactions (RFC 0006), a pure one on listed calls (RFC 0010).
             let vectors_path = proved.krate.dir.join("VECTORS");
-            if let Some(Wrapper::Contract(plan)) = proved.wrapper.as_ref().map(|w| &w.wrapper) {
+            let scenarios_path = proved.krate.dir.join("SCENARIOS");
+            let plan = match proved.wrapper.as_ref().map(|w| &w.wrapper) {
+                Some(Wrapper::Contract(plan)) => Some(plan),
+                _ => None,
+            };
+            if plan.is_some_and(|p| p.is_stateful()) {
+                if vectors_path.exists() || !scenarios_path.exists() {
+                    bail!(
+                        "{} has a stateful contract plan: it needs {} and no VECTORS",
+                        proved.krate.package,
+                        scenarios_path.display()
+                    );
+                }
+                let record = record.map(|r| record_path(&proved.built.dir, &r)).transpose()?;
+                let scenarios = read_scenarios(&scenarios_path)?;
+                // The items' arithmetic is proved; the host run covers it only for the pure plans that share them.
+                println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
+                let (result, steps) = evmtest::run_scenarios(&proved.built.dir, &tools.anvil, &oracle, &scenarios)?;
+                return report_recorded(result, &steps, record.as_deref());
+            }
+            if record.is_some() {
+                bail!("--record applies only to a stateful contract plan, which {} is not", proved.krate.package);
+            }
+            if scenarios_path.exists() {
+                bail!("{} applies only to a stateful contract plan", scenarios_path.display());
+            }
+            if let Some(plan) = plan {
                 if !vectors_path.exists() {
                     bail!("{} has a contract plan but no {}", proved.krate.package, vectors_path.display());
                 }
@@ -151,8 +190,13 @@ fn run(cli: Cli) -> Result<()> {
             report_built(&built);
             Ok(())
         }
-        Cmd::TestArtifacts { dir, oracle, vectors, anvil } => {
+        Cmd::TestArtifacts { dir, oracle, vectors, scenarios, record, anvil } => {
             let oracle = read_oracle(&oracle)?;
+            if let Some(s) = scenarios {
+                let record = record.map(|r| record_path(&dir, &r)).transpose()?;
+                let (result, steps) = evmtest::run_scenarios(&dir, &anvil, &oracle, &read_scenarios(&s)?)?;
+                return report_recorded(result, &steps, record.as_deref());
+            }
             report(match vectors {
                 Some(v) => evmtest::run_contract(&dir, &anvil, &oracle, &read_vectors(&v)?, None)?,
                 None => evmtest::run(&dir, &anvil, &oracle, None)?,
@@ -313,6 +357,11 @@ fn read_oracle(path: &Path) -> Result<Oracle> {
     Oracle::parse(&text).with_context(|| format!("in {}", path.display()))
 }
 
+fn read_scenarios(path: &Path) -> Result<Scenarios> {
+    let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
+    Scenarios::parse(&text).with_context(|| format!("in {}", path.display()))
+}
+
 fn read_vectors(path: &Path) -> Result<Vectors> {
     let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
     Vectors::parse(&text).with_context(|| format!("in {}", path.display()))
@@ -379,6 +428,35 @@ fn report(report: evmtest::Report) -> Result<()> {
     println!("EVM tests: {} passed, {} failed", report.passed.len(), report.failed.len());
     if !report.failed.is_empty() {
         bail!("{} EVM checks failed", report.failed.len());
+    }
+    Ok(())
+}
+
+/// Where a deployment record for the artifacts in `dir` will be written, checked before any transaction. The
+/// record never goes inside `dir`, which holds exactly the published files, including through a symbolic link.
+fn record_path(dir: &Path, path: &Path) -> Result<PathBuf> {
+    let resolved = if path.exists() {
+        path.canonicalize().with_context(|| format!("could not resolve {}", path.display()))?
+    } else {
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let parent = parent.canonicalize().with_context(|| format!("no directory for {}", path.display()))?;
+        let name = path.file_name().with_context(|| format!("{} names no file", path.display()))?;
+        parent.join(name)
+    };
+    let dir = dir.canonicalize().with_context(|| format!("could not resolve {}", dir.display()))?;
+    if resolved.starts_with(&dir) {
+        bail!("{} is inside the artifact directory {}; write the record elsewhere", path.display(), dir.display());
+    }
+    Ok(resolved)
+}
+
+/// Reports a scenario run, then writes its deployment record to `path`, from `record_path`, only if every
+/// check passed.
+fn report_recorded(result: evmtest::Report, record: &serde_json::Value, path: Option<&Path>) -> Result<()> {
+    report(result)?;
+    if let Some(path) = path {
+        fs::write(path, artifacts::pretty(record)).with_context(|| format!("could not write {}", path.display()))?;
+        println!("record:       {}", path.display());
     }
     Ok(())
 }
