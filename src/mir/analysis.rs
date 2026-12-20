@@ -98,12 +98,6 @@ impl Shape {
     }
 }
 
-impl From<Domain> for Shape {
-    fn from(d: Domain) -> Shape {
-        Shape::Offset(d)
-    }
-}
-
 /// A local's value on one path, in terms of the parameter `x`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Sym {

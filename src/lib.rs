@@ -2,13 +2,15 @@
 //!
 //! The stages, in pipeline order: `mir` (read, check and model the exported MIR), `guard` (generate the
 //! Rattle crates that prove the EVM guards and run the host table), `codegen` (ABI and Yul), `artifacts`
-//! (compile with solc and publish), `evmtest` (run the call matrix on Anvil). `tools` wraps the external
-//! programs; `main.rs` orchestrates.
+//! (compile with solc, publish, and read a published directory back), `evmtest` (run the call matrix on
+//! Anvil). `tools` wraps the external programs; `main.rs` orchestrates.
 
+pub mod address;
 pub mod artifacts;
 pub mod codegen;
 pub mod evmtest;
 pub mod guard;
+pub mod inputs;
 pub mod mir;
 pub mod oracle;
 pub mod tools;

@@ -10,8 +10,11 @@
 //! The table crate is an unproved test driver: it calls each exported function on every admitted input so
 //! that `rattle interpret` can print the results.
 
-use anyhow::{Result, anyhow, bail};
+use std::fs::{self, File};
+use std::io::ErrorKind;
+use std::path::Path;
 
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::mir::analysis::Shape;
@@ -34,6 +37,32 @@ impl GeneratedCrate {
     pub fn package(&self) -> String {
         format!("//gen/{}", self.name)
     }
+
+    /// Replaces `<module>/gen/<name>/` with this package. Hold `lock_generated` while writing and building it.
+    pub fn write(&self, module: &Path) -> Result<()> {
+        let dir = module.join("gen").join(&self.name);
+        match fs::remove_dir_all(&dir) {
+            Err(e) if e.kind() != ErrorKind::NotFound => {
+                return Err(e).with_context(|| format!("could not remove {}", dir.display()));
+            }
+            _ => {}
+        }
+        for (path, text) in &self.files {
+            let p = dir.join(path);
+            fs::create_dir_all(p.parent().expect("a file under the package"))?;
+            fs::write(&p, text).with_context(|| format!("could not write {}", p.display()))?;
+        }
+        Ok(())
+    }
+}
+
+/// Serializes runs that write generated packages under `<module>/gen/`. The lock lasts as long as the file.
+pub fn lock_generated(module: &Path) -> Result<File> {
+    let dir = module.join("gen");
+    fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
+    let lock = File::create(dir.join(".lock"))?;
+    lock.lock().with_context(|| format!("could not lock {}", dir.display()))?;
+    Ok(lock)
 }
 
 fn param_ty(f: &Function) -> String {
@@ -53,8 +82,8 @@ fn ensures(shape: &Shape) -> String {
     }
 }
 
-/// The manifest's record of what the guard proof established for `f`. An additive function keeps RFC 0001's
-/// fields exactly.
+/// The manifest's record of what the guard proof established for `f`. An additive function keeps the fields
+/// RFC 0001 defined, exactly; a piecewise one records the fields RFC 0004 added.
 pub fn manifest_entry(f: &Function, shape: &Shape) -> Value {
     match shape {
         Shape::Offset(d) => json!({
@@ -71,19 +100,18 @@ pub fn manifest_entry(f: &Function, shape: &Shape) -> Value {
 }
 
 /// `shapes[i]` belongs to `export.functions[i]`.
-pub fn guard_crate<S: Copy + Into<Shape>>(export: &Export, shapes: &[S]) -> GeneratedCrate {
+pub fn guard_crate(export: &Export, shapes: &[Shape]) -> GeneratedCrate {
     let name = format!("{}_evm_guard", export.crate_name);
     let mut lib = format!(
         "//! {GENERATED}\n//! Each function is called by the EVM contract only for the inputs it requires. Proving each\n//! call shows that the exported function's precondition admits every such input.\n"
     );
-    for (f, s) in export.functions.iter().zip(shapes) {
+    for (f, shape) in export.functions.iter().zip(shapes) {
         let ty = param_ty(f);
-        let shape: Shape = (*s).into();
         lib.push_str(&format!(
             "\n#[total]\npub fn admitted_{fn_name}(x: {ty}) -> {ty}\n    requires {{ x ≤ {max} }}\n{ensures}{{\n    {qualified}(x)\n}}\n",
             fn_name = f.name(),
             max = shape.max_input(),
-            ensures = ensures(&shape),
+            ensures = ensures(shape),
             qualified = f.qualified_name(),
         ));
     }
@@ -103,7 +131,7 @@ pub fn guard_crate<S: Copy + Into<Shape>>(export: &Export, shapes: &[S]) -> Gene
 
 /// A program that prints `<function> x f(x)` for every input each guard admits, in export order.
 /// It is unproved: a test driver, which calls the proved functions only inside their preconditions.
-pub fn table_crate<S: Copy + Into<Shape>>(export: &Export, shapes: &[S]) -> GeneratedCrate {
+pub fn table_crate(export: &Export, shapes: &[Shape]) -> GeneratedCrate {
     let name = format!("{}_evm_table", export.crate_name);
     let mut main = format!("//! {GENERATED}\n\n#[unconfined]\nfn main() {{\n");
     for (i, (f, s)) in export.functions.iter().zip(shapes).enumerate() {
@@ -112,7 +140,7 @@ pub fn table_crate<S: Copy + Into<Shape>>(export: &Export, shapes: &[S]) -> Gene
             ty = param_ty(f),
             fn_name = f.name(),
             qualified = f.qualified_name(),
-            max = Into::<Shape>::into(*s).max_input(),
+            max = s.max_input(),
         ));
     }
     main.push_str("}\n");

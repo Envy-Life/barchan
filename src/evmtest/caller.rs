@@ -6,10 +6,10 @@
 
 use anyhow::{Context, Result, bail};
 
-use super::{Published, Report};
+use super::{Malformed, Published, Report, expected};
+use crate::address::Address;
 use crate::codegen::abi::{AbiFunction, word};
-use crate::codegen::caller::{Address, GETTER, RESTRICTED};
-use crate::mir::interp::interpret;
+use crate::codegen::caller::{GETTER, RESTRICTED};
 use crate::mir::ir::{Function, IntTy};
 use crate::oracle::Oracle;
 use crate::tools::anvil::{Node, Outcome};
@@ -170,16 +170,14 @@ fn sweep(c: &Contract, step: &Function, oracle: &Oracle, host: Option<&[u128]>, 
         let start = report.failed.len();
         let (mut returns, mut reverts) = (0usize, 0usize);
         for x in 0..=max {
-            let model = interpret(step, &[x]);
-            let independent = oracle.eval(step.name(), max, x);
-            let rattle = host.map(|h| usize::try_from(x).ok().and_then(|i| h.get(i)).copied());
-            if model != independent || rattle.is_some_and(|r| r != model) {
-                report.check(format!("models agree on {}({x})", step.name()), false, || {
-                    format!("translator's interpreter {model:?}, oracle {independent:?}, Rattle {rattle:?}")
-                });
-                continue;
-            }
-            let want = match independent {
+            let model = match expected(step, oracle, max, host, x) {
+                Ok(model) => model,
+                Err(detail) => {
+                    report.check(format!("models agree on {}({x})", step.name()), false, || detail);
+                    continue;
+                }
+            };
+            let want = match model {
                 Some(y) if configured => returned(word(y)),
                 _ => Outcome::Reverted(vec![]),
             };
@@ -263,41 +261,34 @@ fn forwarding(c: &Contract, report: &mut Report) -> Result<()> {
 }
 
 /// Calls outside the calling convention, from the configured caller so that only the malformation rejects
-/// them. Every one reverts with empty data.
+/// them: the shared cases (`evmtest::malformed`) for both endpoints, a flipped selector for each, a trailing word
+/// for the getter and an argument carrying B's high bytes. Every one reverts with empty data.
 fn malformed(c: &Contract, step: &Function, report: &mut Report) -> Result<()> {
     let allowed = c.config.allowed;
     c.node.fund(&allowed, 1_000_000_000_000_000_000)?;
     let get = c.getter.selector().to_vec();
-    let good = c.step_call(word(PROBE));
-    let mut high = word(1);
-    high[0] = 1;
     let mut address_like = word(PROBE);
     address_like[12..16].copy_from_slice(&[0x22; 4]);
     let with_arg = |s: [u8; 4], x: [u8; 32]| [&s[..], &x[..]].concat();
-    let calls: Vec<(String, Vec<u8>, u64)> = vec![
-        (format!("{GETTER}() with a trailing word"), [&get[..], &word(0)[..]].concat(), 0),
-        (format!("{GETTER}() with a trailing byte"), [&get[..], &[0u8][..]].concat(), 0),
-        (format!("{GETTER}() missing a byte"), get[..3].to_vec(), 0),
-        (format!("{GETTER}() carrying one wei"), get.clone(), 1),
-        (format!("{GETTER}'s selector with its last byte flipped"), near_selector(c.getter.selector()).to_vec(), 0),
-        (format!("{RESTRICTED}(256)"), c.step_call(word(256)), 0),
-        (format!("{RESTRICTED} with a nonzero high byte"), c.step_call(high), 0),
-        (format!("{RESTRICTED} with B's high bytes in the argument"), c.step_call(address_like), 0),
-        (format!("{RESTRICTED} with the selector alone"), c.restricted.selector().to_vec(), 0),
-        (format!("{RESTRICTED} one byte short"), good[..good.len() - 1].to_vec(), 0),
-        (format!("{RESTRICTED} with a trailing byte"), [&good[..], &[0u8][..]].concat(), 0),
-        (format!("{RESTRICTED}({PROBE}) carrying one wei"), good.clone(), 1),
-        (
+    let case = |what: String, data: Vec<u8>| Malformed { what, data, value: 0 };
+    let mut calls = super::malformed(c.getter, PROBE);
+    calls.extend([
+        case(format!("{GETTER}() with a trailing word"), [&get[..], &word(0)[..]].concat()),
+        case(format!("{GETTER}'s selector with its last byte flipped"), near_selector(c.getter.selector()).to_vec()),
+    ]);
+    calls.extend(super::malformed(c.restricted, PROBE));
+    calls.extend([
+        case(format!("{RESTRICTED} with B's high bytes in the argument"), c.step_call(address_like)),
+        case(
             format!("{RESTRICTED}'s selector with its last byte flipped"),
             with_arg(near_selector(c.restricted.selector()), word(PROBE)),
-            0,
         ),
-    ];
-    for (what, data, value) in calls {
-        let got = c.call(&allowed, &data, value)?;
+    ]);
+    for m in calls {
+        let got = c.call(&allowed, &m.data, m.value)?;
         c.expect(
             report,
-            format!("{what} from the configured caller reverts with empty data"),
+            format!("{} from the configured caller reverts with empty data", m.what),
             got,
             Outcome::Reverted(vec![]),
         );

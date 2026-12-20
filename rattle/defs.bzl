@@ -1,4 +1,4 @@
-"""Exports proved functions' MIR for rattle-evm (RFC 0001).
+"""Exports proved functions' MIR for rattle-evm: schema 2 (RFC 0001) or, with a top-level branch, schema 3 (RFC 0004).
 
 `rattle_evm_export` builds the crate's own `.rtm`, runs the exporter on it, and returns the export beside
 the crate's theorem. The theorem is an input of the export action, and `ProofInfo.checks` (the theorems of

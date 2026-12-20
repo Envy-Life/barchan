@@ -18,7 +18,7 @@ serde = "1"
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tiny-keccak = { version = "2", features = ["keccak"] }
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "2", default-features = false, features = ["json"] }
 
 [dev-dependencies]
 tempfile = "3"

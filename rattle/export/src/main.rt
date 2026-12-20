@@ -13,9 +13,9 @@
 use base::ItemId;
 use cli::disk;
 use cli::header::Kind;
-use codegen::Unit;
+use codegen::{Named, Unit};
 use limits::CompilationConfig;
-use mir::{BinaryOp, Body, Entry, IntTy, Mode, Operand, Rvalue, Statement, Ty};
+use mir::{BinaryOp, Body, Entry, IntTy, Mode, Operand, PackedFunction, Rvalue, Statement, Ty};
 use mir_library::Foreign;
 use std::process::ExitCode;
 
@@ -85,12 +85,19 @@ fn parse(words: &[String]) -> Result<Options, String> {
     if functions.is_empty() {
         return Err(format!("error: no --function\n{USAGE}"));
     }
-    match (krate, target, output, input) {
-        (Some(krate), Some(target), Some(output), Some(input)) => {
-            Ok(Options { krate, target, functions, max_type_depth, output, input })
-        }
-        _ => Err(String::from(USAGE)),
-    }
+    let Some(krate) = krate else {
+        return Err(format!("error: no --crate\n{USAGE}"));
+    };
+    let Some(target) = target else {
+        return Err(format!("error: no --target\n{USAGE}"));
+    };
+    let Some(output) = output else {
+        return Err(format!("error: no --output\n{USAGE}"));
+    };
+    let Some(input) = input else {
+        return Err(format!("error: no input FILE.rtm\n{USAGE}"));
+    };
+    Ok(Options { krate, target, functions, max_type_depth, output, input })
 }
 
 #[unconfined]
@@ -108,17 +115,20 @@ fn run(words: &[String]) -> Result<(), String> {
     };
 
     // The schema is one for the whole export: 3 if any function branches. Every function's `ops` line follows
-    // it, so a first pass only finds out whether some function branches, and its text is discarded.
+    // it, so the functions are looked up, and checked, before any is printed.
+    let mut found = Vec::new();
     let mut branches = false;
     for name in options.functions.iter() {
-        let mut ignored = String::new();
-        if function_text(&mut ignored, &unit, &foreign, options.krate.as_str(), name.as_str(), options.input.as_str(), false)? {
+        let named = lookup(&unit, &foreign, options.krate.as_str(), name.as_str(), options.input.as_str())?;
+        let function = named.item().get();
+        if has_top_level_cond(function.body.clone()) {
             branches = true;
         }
+        found.push(named);
     }
     let mut functions = String::new();
-    for name in options.functions.iter() {
-        function_text(&mut functions, &unit, &foreign, options.krate.as_str(), name.as_str(), options.input.as_str(), branches)?;
+    for named in found.iter() {
+        function_text(&mut functions, *named, branches);
     }
 
     let mut out = String::new();
@@ -140,17 +150,15 @@ fn run(words: &[String]) -> Result<(), String> {
     disk::write(options.output.as_str(), out.as_bytes())
 }
 
-/// Appends one `function ... end` section for `krate::name` in schema 3 if `schema3`, else in schema 2, and
-/// returns whether its body has a top-level branch (which needs schema 3).
-fn function_text(
-    out: &mut String,
-    unit: &Unit,
+/// The function `krate::name` of the unit, which must be its only item with that id, carry that name, have a
+/// body and not be foreign.
+fn lookup<'u>(
+    unit: &'u Unit,
     foreign: &Foreign,
     krate: &str,
     name: &str,
     input: &str,
-    schema3: bool,
-) -> Result<bool, String> {
+) -> Result<&'u Named<PackedFunction>, String> {
     let qualified = format!("{krate}::{name}");
     let id = ItemId::root(krate).child(name);
     let mut found = None;
@@ -180,11 +188,29 @@ fn function_text(
             return Err(format!("error: {qualified} is a foreign function"));
         }
     }
-
-    let function = named.item().get();
-    if function.body.clone().next().is_none() {
+    if named.item().get().body.clone().next().is_none() {
         return Err(format!("error: {qualified} has no body in {input}"));
     }
+    Ok(named)
+}
+
+/// Whether the body has a `Cond` at its top level, which needs schema 3. A nested one doesn't count: it prints
+/// as `unsupported Cond` inside its arm.
+fn has_top_level_cond(body: Body<'_>) -> bool {
+    for statement in body {
+        if let Statement::Cond(..) = statement {
+            return true;
+        }
+    }
+    false
+}
+
+/// Appends one `function ... end` section for a function `lookup` found, in schema 3 if `schema3`, else in
+/// schema 2.
+fn function_text(out: &mut String, named: &Named<PackedFunction>, schema3: bool) {
+    let qualified = named.name().as_str();
+    let id = named.id();
+    let function = named.item().get();
     line(out, format!("function {} {qualified}", id.to_bits()));
     line(out, format!("generics {} {}", function.generics.parameter_count, function.generics.terms.len()));
     line(out, String::from(match function.entry {
@@ -222,12 +248,8 @@ fn function_text(
     // right after it as `op <j>.then.<k>` and `op <j>.else.<k>`. Inside an arm a nested body is reported as its
     // statement's variant, so a nested branch reaches rattle-evm as `unsupported Cond`.
     let mut top = 0;
-    let mut branches = false;
-    for statement in function.body.clone() {
+    for _ in function.body.clone() {
         top += 1;
-        if let Statement::Cond(..) = statement {
-            branches = true;
-        }
     }
     let mut ops = Vec::new();
     let mut j = 0;
@@ -261,7 +283,6 @@ fn function_text(
         line(out, op.clone());
     }
     line(out, String::from("end"));
-    Ok(branches)
 }
 
 /// One arm's statements, without recursing: a nested body is reported as its statement's variant.

@@ -4,14 +4,16 @@
 //! **synthetic**: a named textual edit of a real export, so each failure case differs from a real one in
 //! exactly the way its name says.
 
+mod common;
+
 use std::path::Path;
 
+use common::{generate, load, text};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
-use rattle_evm::codegen::yul;
 use rattle_evm::guard::{guard_crate, manifest_entry, table_crate};
 use rattle_evm::mir::analysis::{Domain, Shape, shape};
-use rattle_evm::mir::export::{self, Export};
+use rattle_evm::mir::export;
 use rattle_evm::mir::interp::interpret;
 use rattle_evm::mir::ir::{Function, Op, Operand, item_id};
 use rattle_evm::mir::validate::{rfc0001_subset, validate};
@@ -20,8 +22,7 @@ use rattle_evm::oracle::Oracle;
 const U16_MAX: u128 = 65535;
 
 fn real(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/arithmetic/real-{name}.txt"));
-    std::fs::read_to_string(path).unwrap()
+    text(&format!("arithmetic/real-{name}"))
 }
 
 fn oracle(example: &str) -> Oracle {
@@ -46,13 +47,6 @@ fn function(text: &str) -> Function {
     let f = e.functions[0].clone();
     validate(&f).unwrap_or_else(|err| panic!("{err:#}"));
     f
-}
-
-fn yul_of(e: &Export) -> String {
-    for f in &e.functions {
-        validate(f).unwrap();
-    }
-    yul::generate(e, &Abi::of(e).unwrap())
 }
 
 #[test]
@@ -147,8 +141,7 @@ fn mutations_are_detected() {
 #[test]
 fn malformed_schema_3_exports_are_rejected_when_read() {
     let base = real("quote");
-    let counter =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/real-counter.txt")).unwrap();
+    let counter = text("real-counter");
     let cases = [
         ("op line count", edited(&base, "ops 3 6", "ops 3 7"), "declares 7 op lines"),
         ("missing else op", edited(&base, "then 1 else 2", "then 1 else 3"), "expected 1.else.2"),
@@ -311,7 +304,7 @@ fn shapes_outside_the_model_are_rejected_by_the_analysis() {
 /// The subtraction and multiplication, and their guards, run only on the high arm; the addition only on the low.
 #[test]
 fn the_yul_branches_and_guards_each_arm() {
-    let text = yul_of(&export::parse(&real("quote")).unwrap());
+    let text = generate(&export::parse(&real("quote")).unwrap());
     let (_, after_switch) = text.split_once("switch t_2").expect("a switch on the test");
     let (high, low) = after_switch.split_once("default {").expect("a default arm");
     for needle in [
@@ -375,8 +368,7 @@ fn a_schema_3_export_carries_straight_line_functions() {
 /// A u8 function stays in RFC 0001's subset: no other width may flow through a copy, constant or return.
 #[test]
 fn a_u8_function_keeps_its_width() {
-    let counter =
-        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/counter.txt")).unwrap();
+    let counter = text("counter");
     assert!(rfc0001_subset(&export::parse(&counter).unwrap().functions[0]));
     let wide = edits(
         &counter,
@@ -426,12 +418,8 @@ fn an_unused_multiplication_still_bounds_the_input() {
 #[test]
 fn the_manifest_schema_follows_the_export() {
     let quote = export::parse(&real("quote")).unwrap();
-    let counter = export::parse(
-        &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/real-counter.txt"))
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(artifacts::manifest_schema(&quote, false), artifacts::SCHEMA_WRAPPED);
+    let counter = load("real-counter");
+    assert_eq!(artifacts::manifest_schema(&quote, false), artifacts::SCHEMA_3);
     assert_eq!(artifacts::manifest_schema(&counter, false), artifacts::SCHEMA);
-    assert_eq!(artifacts::manifest_schema(&counter, true), artifacts::SCHEMA_WRAPPED);
+    assert_eq!(artifacts::manifest_schema(&counter, true), artifacts::SCHEMA_3);
 }

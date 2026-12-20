@@ -2,8 +2,8 @@
 //!
 //! The runtime rejects any call value, dispatches on the selector, and checks each entry's exact calldata
 //! length and argument encoding, binding the arguments as `a_0`, `a_1`, ... Each entry's case body then does
-//! the rest: a pure entry calls its function and returns one word; a wrapper's entry (RFC 0002) may read or
-//! write storage. Each backing MIR function becomes a Yul function (`codegen::body`) with a guard before every
+//! the rest: a pure entry calls its function and returns one word; a wrapper's entry may read or write storage
+//! (RFC 0002) or check the caller (RFC 0003). Each backing MIR function becomes a Yul function (`codegen::body`) with a guard before every
 //! strict operation.
 //! Every revert returns empty data.
 
