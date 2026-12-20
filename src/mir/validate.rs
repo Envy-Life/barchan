@@ -329,6 +329,8 @@ fn body(f: &Function) -> Result<()> {
 
 /// RFC 0010's word profile, with RFC 0017's multiplication, division, nested branches and calls.
 mod words {
+    use std::cell::RefCell;
+
     use anyhow::{Result, bail};
 
     use crate::mir::ir::{BinOp, Function, IntTy, Loc, LocalId, Mode, Op, Operand, Ty};
@@ -357,7 +359,8 @@ mod words {
         if f.generics.1 == 0 && matches!(f.result, Ty::Tuple(_)) {
             bail!("{who}: returns a tuple but declares no terms");
         }
-        let c = Checker { f, who: who.clone(), functions };
+        let spent = RefCell::new(vec![false; f.locals.len()]);
+        let c = Checker { f, who: who.clone(), functions, spent };
         let mut defined: Vec<bool> = f.locals.iter().map(|l| l.param).collect();
         c.block(&f.body, &Loc::top, &mut defined, true)?;
         Ok(())
@@ -367,6 +370,9 @@ mod words {
         f: &'f Function,
         who: String,
         functions: Option<&'f [Function]>,
+        /// Tuple locals a branch assigned on one arm only. The EVM code keeps one value per tuple local, so a later
+        /// assignment would disagree with the MIR on the path through that arm; real exports use fresh locals.
+        spent: RefCell<Vec<bool>>,
     }
 
     impl Checker<'_> {
@@ -415,6 +421,9 @@ mod words {
             }
             if std::mem::replace(&mut defined[dst as usize], true) {
                 bail!("{who}: {at}: local {dst} is assigned twice");
+            }
+            if self.spent.borrow()[dst as usize] {
+                bail!("{who}: {at}: assigns tuple local {dst} again after a branch assigned it on one arm only");
             }
             Ok(())
         }
@@ -506,7 +515,11 @@ mod words {
                         let mut on_false = defined.to_vec();
                         self.block(then_ops, &|index| at.arm(true, index), &mut on_true, false)?;
                         self.block(else_ops, &|index| at.arm(false, index), &mut on_false, false)?;
-                        for (d, (t, e)) in defined.iter_mut().zip(on_true.iter().zip(&on_false)) {
+                        let mut spent = self.spent.borrow_mut();
+                        for (id, (d, (t, e))) in defined.iter_mut().zip(on_true.iter().zip(&on_false)).enumerate() {
+                            if t != e && matches!(self.f.locals[id].ty, Ty::Tuple(_)) {
+                                spent[id] = true;
+                            }
                             *d = *t && *e;
                         }
                     }
