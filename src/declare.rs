@@ -497,8 +497,9 @@ impl Parser {
         if self.is_word("return") {
             self.next();
             let mut values = vec![];
-            // `return` is last, so a bare one is followed by the block's end.
-            if !self.is_sym("}") {
+            // Values follow on the same line; a bare `return` ends at its line, so a statement after it is
+            // reported as not last rather than read as a value.
+            if !self.is_sym("}") && self.pos().line == pos.line {
                 values.push(self.value()?);
                 while self.eat_sym(",") {
                     values.push(self.value()?);
@@ -778,7 +779,7 @@ impl Scope<'_> {
                     bail!(
                         "{at}: returns {}, but the endpoint declares {}",
                         count(values.len(), "value"),
-                        outputs.len()
+                        count(outputs.len(), "output")
                     );
                 }
                 values.iter().zip(outputs).map(|(v, ty)| self.value(v, Some(*ty))).collect::<Result<_>>()?
@@ -1131,7 +1132,11 @@ nonpayable burn(amount: uint256) -> (bool) {
                 "does not fit in address",
             ),
             ("    return true\n", "", "13:12: the endpoint declares 1 output but does not end with `return`"),
-            ("    return true\n", "    return true, true\n", "22:5: returns 2 values, but the endpoint declares 1"),
+            (
+                "    return true\n",
+                "    return true, true\n",
+                "22:5: returns 2 values, but the endpoint declares 1 output",
+            ),
             (
                 "    emit Transfer(caller, 0, amount)\n    return true",
                 "    return true\n    emit Transfer(caller, 0, amount)",
@@ -1179,8 +1184,14 @@ nonpayable burn(amount: uint256) -> (bool) {
                 "        supply(own, amount)\n    }",
                 "19:9: `supply` is a storage field (declared at 2:9), not an item",
             ),
-            ("    return true\n", "    return\n", "22:5: returns 0 values, but the endpoint declares 1"),
+            ("    return true\n", "    return\n", "22:5: returns 0 values, but the endpoint declares 1 output"),
             ("    require holder != 0", "    return 1\n    require holder != 0", "7:5: a constructor returns nothing"),
+            (
+                "    emit Transfer(caller, 0, amount)\n    return true",
+                "    return\n    emit Transfer(caller, 0, amount)\n    return true",
+                "21:5: `return` must be the endpoint's last statement",
+            ),
+            ("    require holder != 0", "    return\n    require holder != 0", "7:5: a constructor returns nothing"),
         ];
         let mut wrong = vec![];
         for (from, to, needle) in cases {
