@@ -38,6 +38,7 @@ pub(super) struct Context<'a> {
 }
 
 pub(super) fn run(c: &Context, host: Option<&[HostRows]>, report: &mut Report) -> Result<()> {
+    only_calls(c.plan)?;
     for name in c.oracle.names() {
         if !c.plan.endpoints.iter().any(|e| e.name == name) {
             bail!("the oracle lists `{name}`, which is not an endpoint of the plan");
@@ -152,6 +153,7 @@ pub fn host_inputs<'e>(
     oracle: &Oracle,
     vectors: &Vectors,
 ) -> Result<Vec<HostInputs<'e>>> {
+    only_calls(plan)?;
     let mut out: Vec<HostInputs<'e>> = vec![];
     for e in &plan.endpoints {
         let model = word_model(oracle, e)?;
@@ -173,11 +175,42 @@ pub fn host_inputs<'e>(
     Ok(out)
 }
 
+/// Refuses a plan that `evaluate` cannot run. The lowering accepts `require`, `if` and `caller` in any plan, but
+/// this runner sends calls from no particular account and evaluates each endpoint as a sequence of item calls,
+/// so such an endpoint needs a stateful plan with `SCENARIOS`.
+fn only_calls(plan: &Plan) -> Result<()> {
+    for e in &plan.endpoints {
+        let name = &e.name;
+        for step in &e.steps {
+            let Step::Call { args, .. } = step else {
+                let what = match step {
+                    Step::Require(_) => "`require`",
+                    Step::Branch { .. } => "`if`",
+                    _ => "state",
+                };
+                bail!(
+                    "endpoint `{name}` uses {what}, which the VECTORS runner cannot evaluate; test it with SCENARIOS"
+                );
+            };
+            if args.contains(&PlanValue::Caller) {
+                bail!(
+                    "endpoint `{name}` reads `caller`, which the VECTORS runner cannot evaluate; test it with SCENARIOS"
+                );
+            }
+        }
+        if e.returns.contains(&PlanValue::Caller) {
+            bail!("endpoint `{name}` reads `caller`, which the VECTORS runner cannot evaluate; test it with SCENARIOS");
+        }
+    }
+    Ok(())
+}
+
 /// The endpoint's returned words by the translator's interpreter, run through the plan: `None` where an
 /// argument is not a valid encoding of its type, which the dispatcher rejects, or where a call leaves its
 /// item's domain. `admitted` sees each call the interpreter admits, with its limb arguments.
 ///
-/// The plan was lowered when the artifacts were read, so its items exist and its steps are calls.
+/// The plan was lowered when the artifacts were read, so its items exist, and `only_calls` admitted it, so its
+/// steps are calls.
 fn evaluate<'e>(
     export: &'e Export,
     plan: &Plan,
@@ -201,11 +234,11 @@ fn evaluate<'e>(
                 }
             }
             PlanValue::Const { value, .. } => value.parse().expect("checked when parsed"),
-            PlanValue::Caller => unreachable!("rejected by the lowering"),
+            PlanValue::Caller => unreachable!("refused by only_calls"),
         }
     };
     for step in &e.steps {
-        let Step::Call { item, args: call_args } = step else { unreachable!("rejected by the lowering") };
+        let Step::Call { item, args: call_args } = step else { unreachable!("refused by only_calls") };
         let layout = plan.item(item).expect("checked by the lowering");
         let f = export.function(item).expect("checked by the lowering");
         // A `uint256` is two limbs, low first; a narrower integer is one.

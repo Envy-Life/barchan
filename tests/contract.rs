@@ -350,6 +350,32 @@ fn host_rows_stay_inside_the_item_domain() {
     );
 }
 
+/// The VECTORS runner evaluates a stateless plan's endpoints as item calls only. A plan that also requires a
+/// condition or reads `caller` still lowers, so the runner refuses it with an error instead of panicking.
+#[test]
+fn the_vector_runner_refuses_steps_it_cannot_evaluate() {
+    let e = export::parse(&text(MATH)).unwrap();
+    let vectors = Vectors::parse(&example("balance_math", "VECTORS")).unwrap();
+    let oracle = Oracle::parse(&example("balance_math", "ORACLE")).unwrap();
+    let call = json!({ "call": "covers", "args": ["arg.0", "arg.1"] });
+    let cases = [
+        (json!([call, { "require": { "iszero": "arg.0" } }]), "`covers` uses `require`"),
+        (json!([call, { "branch": { "iszero": "arg.0" }, "then": [call], "else": [call] }]), "`covers` uses `if`"),
+        (json!([call]), "`covers` reads `caller`"),
+    ];
+    for (steps, want) in cases {
+        let mut v: serde_json::Value = serde_json::from_str(&with_steps(&plan_text(), 1, steps)).unwrap();
+        if want.contains("caller") {
+            v["endpoints"][1]["mutability"] = json!("view");
+            v["endpoints"][1]["returns"] = json!(["step.0.0", "caller"]);
+        }
+        let Wrapper::Contract(plan) = wrapper(&v.to_string()) else { panic!("a plan") };
+        codegen::contract(&e, Some(&Wrapper::Contract(plan.clone()))).expect("the plan lowers");
+        let err = host_inputs(&e, &plan, &oracle, &vectors).unwrap_err().to_string();
+        assert!(err.contains(want), "{err}");
+    }
+}
+
 /// The example plan with endpoint `endpoint`'s steps replaced.
 fn with_steps(plan: &str, endpoint: usize, steps: serde_json::Value) -> String {
     let mut v: serde_json::Value = serde_json::from_str(plan).unwrap();
