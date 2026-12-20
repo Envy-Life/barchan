@@ -10,7 +10,9 @@
 //! <endpoint> transfer                (s, d, a) ↦ (s − a, d + a) over 256-bit words   (RFC 0010, `words`)
 //! <endpoint> transfer_swapped        the same with the results exchanged
 //! <endpoint> covers                  (s, a) ↦ a ≤ s
+//! <endpoint> spend                   (x, a) ↦ x − a, defined when a ≤ x   (RFC 0007)
 //! ledger supply <R> balances <R>     RFC 0006's ledger, with its fields at these roots (`ledger`)
+//! token supply <R> balances <R> allowances <R>   RFC 0007's token, likewise (`token`)
 //! ```
 //!
 //! A word line names a contract plan's ABI endpoint rather than a MIR function, so the binding of words to
@@ -24,10 +26,90 @@ use anyhow::{Result, anyhow, bail};
 use crate::mir::export::decimal;
 
 pub mod ledger;
+pub mod token;
 pub mod words;
 
 pub use ledger::LedgerModel;
+pub use token::TokenModel;
 pub use words::Words;
+
+use num_bigint::BigUint;
+
+use crate::address::Address;
+use crate::codegen::abi::keccak256;
+use crate::scenarios::Action;
+
+/// One log the contract must emit, without the emitting address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedLog {
+    /// Topic 0, the hash of the event's signature, then each indexed field.
+    pub topics: Vec<[u8; 32]>,
+    /// The fields that are not indexed, one word each.
+    pub data: Vec<u8>,
+}
+
+/// What a successful transaction must observably do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Effect {
+    /// The logs, in emission order.
+    pub logs: Vec<ExpectedLog>,
+    /// The storage positions it writes, sorted. A reverted transaction keeps none.
+    pub writes: Vec<[u8; 32]>,
+    /// The return data; creation returns the runtime, which the runner checks separately.
+    pub output: Vec<u8>,
+}
+
+/// The 4-byte selector of `signature`.
+pub fn selector(signature: &str) -> Vec<u8> {
+    keccak256(signature.as_bytes())[..4].to_vec()
+}
+
+/// The 32-byte big-endian word of `v`, or `None` above `2²⁵⁶ − 1`.
+pub fn word(v: &BigUint) -> Option<[u8; 32]> {
+    let bytes = v.to_bytes_be();
+    if bytes.len() > 32 {
+        return None;
+    }
+    let mut w = [0u8; 32];
+    w[32 - bytes.len()..].copy_from_slice(&bytes);
+    Some(w)
+}
+
+/// Decodes the `(address holder, uint256 supply)` arguments of a nonpayable constructor, or `None` where
+/// creation must fail on them: any value, other than exactly two words, or a holder word with high bits set.
+/// The ledger and the token share this constructor (RFC 0006 D3, RFC 0007).
+pub fn constructor_args(args: &[u8], value: u64) -> Option<(Address, BigUint)> {
+    if value != 0 || args.len() != 64 || args[..12].iter().any(|b| *b != 0) {
+        return None;
+    }
+    let holder = Address(args[12..32].try_into().expect("checked: 64 bytes"));
+    Some((holder, BigUint::from_bytes_be(&args[32..64])))
+}
+
+/// A stateful contract's independent model, which `evmtest::run_scenarios` drives on mined transactions
+/// (RFC 0006, RFC 0007). It states the contract's ABI, events and storage layout itself and never reads a
+/// plan, ABI or artifact.
+pub trait Stateful {
+    /// The abstract state after each step.
+    type State: Clone;
+
+    /// The function signatures the contract must expose.
+    fn signatures(&self) -> &'static [&'static str];
+
+    /// A deployment with `args` appended to the creation code and `value` sent, or `None` where creation
+    /// must fail.
+    fn deploy(&self, args: &[u8], value: u64) -> Option<(Self::State, Effect)>;
+
+    /// Applies one call from `sender` with `value`. `Ok(None)` where it must revert, with `state`
+    /// unchanged. An error for an action the model does not describe.
+    fn apply(&self, state: &mut Self::State, sender: &Address, action: &Action, value: u64) -> Result<Option<Effect>>;
+
+    /// Every getter to check after a step: a label, the calldata and the expected word.
+    fn getters(&self, state: &Self::State, accounts: &[(String, Address)]) -> Vec<(String, Vec<u8>, BigUint)>;
+
+    /// Every storage position to check after a step: a label, the position and the expected word.
+    fn positions(&self, state: &Self::State, accounts: &[(String, Address)]) -> Vec<(String, [u8; 32], BigUint)>;
+}
 
 /// One function's expected arithmetic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +122,8 @@ pub enum Expected {
     Words(Words),
     /// RFC 0006's ledger model, under the name `ledger`.
     Ledger(LedgerModel),
+    /// RFC 0007's token model, under the name `token`.
+    Token(TokenModel),
 }
 
 impl Expected {
@@ -49,7 +133,7 @@ impl Expected {
             Expected::Add { k } => x.checked_add(k)?,
             Expected::Piecewise { t, a, .. } if x < t => x.checked_add(a)?,
             Expected::Piecewise { t, m, .. } => (x - t).checked_mul(m)?,
-            Expected::Words(_) | Expected::Ledger(_) => return None,
+            Expected::Words(_) | Expected::Ledger(_) | Expected::Token(_) => return None,
         };
         (y <= max).then_some(y)
     }
@@ -67,7 +151,7 @@ impl Oracle {
         for (i, line) in text.lines().enumerate() {
             let bad = || {
                 anyhow!(
-                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers` or `ledger supply <R> balances <R>`, found `{line}`",
+                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers|spend` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>`, found `{line}`",
                     i + 1
                 )
             };
@@ -82,6 +166,17 @@ impl Oracle {
                         bail!("ORACLE line {}: the ledger's roots must differ", i + 1);
                     }
                     ("ledger", Expected::Ledger(LedgerModel { supply_root, balances_root }))
+                }
+                ["token", "supply", s, "balances", b, "allowances", a] => {
+                    let root = |r: &str| decimal::<u64>(r).map_err(|_| bad());
+                    let (supply_root, balances_root, allowances_root) = (root(s)?, root(b)?, root(a)?);
+                    if supply_root == balances_root
+                        || supply_root == allowances_root
+                        || balances_root == allowances_root
+                    {
+                        bail!("ORACLE line {}: the token's roots must differ", i + 1);
+                    }
+                    ("token", Expected::Token(TokenModel { supply_root, balances_root, allowances_root }))
                 }
                 [name, keyword] if Words::parse(keyword).is_some() => {
                     (*name, Expected::Words(Words::parse(keyword).expect("matched")))
@@ -133,6 +228,14 @@ impl Oracle {
     pub fn ledger(&self) -> Option<LedgerModel> {
         match self.expected("ledger")? {
             Expected::Ledger(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// RFC 0007's token model, if the oracle selects it.
+    pub fn token(&self) -> Option<TokenModel> {
+        match self.expected("token")? {
+            Expected::Token(m) => Some(m),
             _ => None,
         }
     }

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "source": "cast 1.5.1 `cast sig` and `cast keccak`, cross-checked with solc 0.8.30 --hashes on ReferenceToken.sol",
+  "functions": [
+    { "signature": "totalSupply()", "selector": "0x18160ddd", "inputs": [], "outputs": ["uint256"], "mutates": false },
+    { "signature": "balanceOf(address)", "selector": "0x70a08231", "inputs": ["address"], "outputs": ["uint256"], "mutates": false },
+    { "signature": "allowance(address,address)", "selector": "0xdd62ed3e", "inputs": ["address", "address"], "outputs": ["uint256"], "mutates": false },
+    { "signature": "transfer(address,uint256)", "selector": "0xa9059cbb", "inputs": ["address", "uint256"], "outputs": ["bool"], "mutates": true },
+    { "signature": "approve(address,uint256)", "selector": "0x095ea7b3", "inputs": ["address", "uint256"], "outputs": ["bool"], "mutates": true },
+    { "signature": "transferFrom(address,address,uint256)", "selector": "0x23b872dd", "inputs": ["address", "address", "uint256"], "outputs": ["bool"], "mutates": true }
+  ],
+  "events": [
+    { "signature": "Transfer(address,address,uint256)", "topic0": "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef", "indexed": ["address", "address"], "data": ["uint256"] },
+    { "signature": "Approval(address,address,uint256)", "topic0": "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925", "indexed": ["address", "address"], "data": ["uint256"] }
+  ]
+}

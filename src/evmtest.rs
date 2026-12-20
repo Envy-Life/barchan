@@ -3,13 +3,13 @@
 //! vectors (`plan`, RFC 0010) or a stateful plan's scenarios (`ledger`, RFC 0006).
 
 mod caller;
-mod ledger;
 pub mod plan;
+mod stateful;
 mod storage;
 
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use crate::artifacts::sha256_hex;
@@ -25,6 +25,7 @@ use crate::wrapper::Wrapper;
 
 /// Reading a published directory moved to `crate::artifacts`; these paths stay for existing callers.
 pub use crate::artifacts::{Published, published};
+pub use caller::forwarder_creation;
 
 /// Parameter types at most this wide are tested on every value.
 const EXHAUSTIVE_BITS: u16 = 16;
@@ -80,8 +81,8 @@ pub fn run_contract(
     Ok(report)
 }
 
-/// RFC 0006: runs a stateful contract plan's `SCENARIOS` against the oracle's ledger model on mined
-/// transactions. Each `deploy` line creates a fresh contract from the published creation code. Returns the
+/// RFC 0006: runs a stateful contract plan's `SCENARIOS` against the oracle's stateful model (`ledger`, or
+/// RFC 0007's `token`) on mined transactions. Each `deploy` line creates a fresh contract from the published creation code. Returns the
 /// report and the deployment record (D9), which the caller keeps only if every check passed.
 pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<(Report, Value)> {
     let p = published(dir)?;
@@ -91,11 +92,14 @@ pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scen
     if !plan.is_stateful() {
         bail!("{} declares no state, events or constructor; test it with VECTORS", dir.display());
     }
-    let model =
-        oracle.ledger().ok_or_else(|| anyhow!("the oracle does not select a stateful model such as `ledger`"))?;
     let node = Node::start(anvil)?;
     let mut report = Report { passed: vec![], failed: vec![] };
-    let steps = ledger::run(&node, &p, &model, scenarios, &mut report)?;
+    let steps = match (oracle.ledger(), oracle.token()) {
+        (Some(model), None) => stateful::run(&node, &p, &model, scenarios, &mut report)?,
+        (None, Some(model)) => stateful::run(&node, &p, &model, scenarios, &mut report)?,
+        (Some(_), Some(_)) => bail!("the oracle selects both `ledger` and `token`; a contract has one model"),
+        (None, None) => bail!("the oracle does not select a stateful model such as `ledger` or `token`"),
+    };
     let manifest = dir.join("build.json");
     let build_json = std::fs::read(&manifest).with_context(|| format!("could not read {}", manifest.display()))?;
     let record = json!({

@@ -1,0 +1,439 @@
+{
+  "version": 2,
+  "kind": "contract",
+  "items": [
+    {
+      "item": "move_balance",
+      "params": [
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256",
+        "uint256"
+      ]
+    },
+    {
+      "item": "spend",
+      "params": [
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256"
+      ]
+    }
+  ],
+  "state": [
+    {
+      "name": "supply",
+      "root": 7,
+      "keys": [],
+      "type": "uint256"
+    },
+    {
+      "name": "balances",
+      "root": 3,
+      "keys": [
+        "address"
+      ],
+      "type": "uint256"
+    },
+    {
+      "name": "allowances",
+      "root": 5,
+      "keys": [
+        "address",
+        "address"
+      ],
+      "type": "uint256"
+    }
+  ],
+  "events": [
+    {
+      "name": "Transfer",
+      "fields": [
+        {
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "type": "uint256",
+          "indexed": false
+        }
+      ]
+    },
+    {
+      "name": "Approval",
+      "fields": [
+        {
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "type": "uint256",
+          "indexed": false
+        }
+      ]
+    }
+  ],
+  "constructor": {
+    "inputs": [
+      "address",
+      "uint256"
+    ],
+    "steps": [
+      {
+        "require": {
+          "ne": [
+            "arg.0",
+            "const.address.0"
+          ]
+        }
+      },
+      {
+        "write": "supply",
+        "keys": [],
+        "value": "arg.1"
+      },
+      {
+        "write": "balances",
+        "keys": [
+          "arg.0"
+        ],
+        "value": "arg.1"
+      },
+      {
+        "emit": "Transfer",
+        "args": [
+          "const.address.0",
+          "arg.0",
+          "arg.1"
+        ]
+      }
+    ]
+  },
+  "endpoints": [
+    {
+      "name": "totalSupply",
+      "mutability": "view",
+      "inputs": [],
+      "steps": [
+        {
+          "read": "supply",
+          "keys": []
+        }
+      ],
+      "returns": [
+        "step.0.0"
+      ]
+    },
+    {
+      "name": "balanceOf",
+      "mutability": "view",
+      "inputs": [
+        "address"
+      ],
+      "steps": [
+        {
+          "read": "balances",
+          "keys": [
+            "arg.0"
+          ]
+        }
+      ],
+      "returns": [
+        "step.0.0"
+      ]
+    },
+    {
+      "name": "allowance",
+      "mutability": "view",
+      "inputs": [
+        "address",
+        "address"
+      ],
+      "steps": [
+        {
+          "read": "allowances",
+          "keys": [
+            "arg.0",
+            "arg.1"
+          ]
+        }
+      ],
+      "returns": [
+        "step.0.0"
+      ]
+    },
+    {
+      "name": "transfer",
+      "mutability": "nonpayable",
+      "inputs": [
+        "address",
+        "uint256"
+      ],
+      "steps": [
+        {
+          "require": {
+            "ne": [
+              "arg.0",
+              "const.address.0"
+            ]
+          }
+        },
+        {
+          "require": {
+            "ne": [
+              "caller",
+              "const.address.0"
+            ]
+          }
+        },
+        {
+          "branch": {
+            "eq": [
+              "caller",
+              "arg.0"
+            ]
+          },
+          "then": [
+            {
+              "read": "balances",
+              "keys": [
+                "caller"
+              ]
+            },
+            {
+              "call": "spend",
+              "args": [
+                "step.3.0",
+                "arg.1"
+              ]
+            }
+          ],
+          "else": [
+            {
+              "read": "balances",
+              "keys": [
+                "caller"
+              ]
+            },
+            {
+              "read": "balances",
+              "keys": [
+                "arg.0"
+              ]
+            },
+            {
+              "call": "move_balance",
+              "args": [
+                "step.5.0",
+                "step.6.0",
+                "arg.1"
+              ]
+            },
+            {
+              "write": "balances",
+              "keys": [
+                "caller"
+              ],
+              "value": "step.7.0"
+            },
+            {
+              "write": "balances",
+              "keys": [
+                "arg.0"
+              ],
+              "value": "step.7.1"
+            }
+          ]
+        },
+        {
+          "emit": "Transfer",
+          "args": [
+            "caller",
+            "arg.0",
+            "arg.1"
+          ]
+        }
+      ],
+      "returns": [
+        "const.bool.1"
+      ]
+    },
+    {
+      "name": "approve",
+      "mutability": "nonpayable",
+      "inputs": [
+        "address",
+        "uint256"
+      ],
+      "steps": [
+        {
+          "require": {
+            "ne": [
+              "arg.0",
+              "const.address.0"
+            ]
+          }
+        },
+        {
+          "require": {
+            "ne": [
+              "caller",
+              "const.address.0"
+            ]
+          }
+        },
+        {
+          "write": "allowances",
+          "keys": [
+            "caller",
+            "arg.0"
+          ],
+          "value": "arg.1"
+        },
+        {
+          "emit": "Approval",
+          "args": [
+            "caller",
+            "arg.0",
+            "arg.1"
+          ]
+        }
+      ],
+      "returns": [
+        "const.bool.1"
+      ]
+    },
+    {
+      "name": "transferFrom",
+      "mutability": "nonpayable",
+      "inputs": [
+        "address",
+        "address",
+        "uint256"
+      ],
+      "steps": [
+        {
+          "require": {
+            "ne": [
+              "arg.0",
+              "const.address.0"
+            ]
+          }
+        },
+        {
+          "require": {
+            "ne": [
+              "arg.1",
+              "const.address.0"
+            ]
+          }
+        },
+        {
+          "read": "allowances",
+          "keys": [
+            "arg.0",
+            "caller"
+          ]
+        },
+        {
+          "call": "spend",
+          "args": [
+            "step.2.0",
+            "arg.2"
+          ]
+        },
+        {
+          "branch": {
+            "eq": [
+              "arg.0",
+              "arg.1"
+            ]
+          },
+          "then": [
+            {
+              "read": "balances",
+              "keys": [
+                "arg.0"
+              ]
+            },
+            {
+              "call": "spend",
+              "args": [
+                "step.5.0",
+                "arg.2"
+              ]
+            }
+          ],
+          "else": [
+            {
+              "read": "balances",
+              "keys": [
+                "arg.0"
+              ]
+            },
+            {
+              "read": "balances",
+              "keys": [
+                "arg.1"
+              ]
+            },
+            {
+              "call": "move_balance",
+              "args": [
+                "step.7.0",
+                "step.8.0",
+                "arg.2"
+              ]
+            },
+            {
+              "write": "balances",
+              "keys": [
+                "arg.0"
+              ],
+              "value": "step.9.0"
+            },
+            {
+              "write": "balances",
+              "keys": [
+                "arg.1"
+              ],
+              "value": "step.9.1"
+            }
+          ]
+        },
+        {
+          "write": "allowances",
+          "keys": [
+            "arg.0",
+            "caller"
+          ],
+          "value": "step.3.0"
+        },
+        {
+          "emit": "Transfer",
+          "args": [
+            "arg.0",
+            "arg.1",
+            "arg.2"
+          ]
+        }
+      ],
+      "returns": [
+        "const.bool.1"
+      ]
+    }
+  ]
+}

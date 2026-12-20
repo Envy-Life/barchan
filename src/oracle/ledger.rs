@@ -10,9 +10,13 @@ use std::collections::BTreeMap;
 
 use num_bigint::BigUint;
 
+use anyhow::{Result, bail};
+
 use crate::address::Address;
 use crate::codegen::abi::keccak256;
 use crate::layout;
+use crate::oracle::{Effect, ExpectedLog, Stateful, constructor_args, selector, word};
+use crate::scenarios::Action;
 
 /// The event signature the model expects (D1).
 pub const EVENT: &str = "Moved(address,address,uint256)";
@@ -41,26 +45,6 @@ impl Ledger {
     }
 }
 
-/// One log the contract must emit, without the emitting address.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExpectedLog {
-    /// Topic 0, the hash of `EVENT`, then the sender and the destination.
-    pub topics: Vec<[u8; 32]>,
-    /// The amount, one word.
-    pub data: Vec<u8>,
-}
-
-/// What a successful transaction must observably do.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Effect {
-    /// The logs, in emission order.
-    pub logs: Vec<ExpectedLog>,
-    /// The storage positions it writes, sorted. A reverted transaction keeps none.
-    pub writes: Vec<[u8; 32]>,
-    /// The return data; creation returns the runtime, which the runner checks separately.
-    pub output: Vec<u8>,
-}
-
 impl LedgerModel {
     /// The position of the total supply.
     pub fn supply_slot(&self) -> [u8; 32] {
@@ -76,14 +60,10 @@ impl LedgerModel {
     /// fail: any value, arguments other than exactly two words, a holder word with high bits set, or the
     /// zero holder (D3). Zero supply deploys.
     pub fn deploy(&self, args: &[u8], value: u64) -> Option<(Ledger, Effect)> {
-        if value != 0 || args.len() != 64 || args[..12].iter().any(|b| *b != 0) {
-            return None;
-        }
-        let holder = Address(args[12..32].try_into().expect("20 bytes"));
+        let (holder, supply) = constructor_args(args, value)?;
         if holder == Address::ZERO {
             return None;
         }
-        let supply = BigUint::from_bytes_be(&args[32..64]);
         let mut writes = vec![self.supply_slot(), self.balance_slot(&holder)];
         writes.sort();
         let effect = Effect { logs: vec![moved(&Address::ZERO, &holder, &supply)], writes, output: vec![] };
@@ -123,15 +103,38 @@ impl LedgerModel {
     }
 }
 
-/// The 32-byte big-endian word of `v`, or `None` above `2²⁵⁶ − 1`.
-pub fn word(v: &BigUint) -> Option<[u8; 32]> {
-    let bytes = v.to_bytes_be();
-    if bytes.len() > 32 {
-        return None;
+impl Stateful for LedgerModel {
+    type State = Ledger;
+
+    fn signatures(&self) -> &'static [&'static str] {
+        &["move(address,uint256)", "totalSupply()", "balanceOf(address)"]
     }
-    let mut w = [0u8; 32];
-    w[32 - bytes.len()..].copy_from_slice(&bytes);
-    Some(w)
+
+    fn deploy(&self, args: &[u8], value: u64) -> Option<(Ledger, Effect)> {
+        LedgerModel::deploy(self, args, value)
+    }
+
+    fn apply(&self, l: &mut Ledger, sender: &Address, action: &Action, value: u64) -> Result<Option<Effect>> {
+        let Action::Move { to, amount } = action else { bail!("the ledger model has no {action:?}") };
+        Ok(self.transfer(l, sender, to, amount, value))
+    }
+
+    fn getters(&self, l: &Ledger, accounts: &[(String, Address)]) -> Vec<(String, Vec<u8>, BigUint)> {
+        let mut out = vec![("totalSupply()".to_owned(), selector("totalSupply()"), l.supply.clone())];
+        for (n, a) in accounts {
+            let data = [selector("balanceOf(address)"), a.word().to_vec()].concat();
+            out.push((format!("balanceOf({n})"), data, l.balance(a)));
+        }
+        out
+    }
+
+    fn positions(&self, l: &Ledger, accounts: &[(String, Address)]) -> Vec<(String, [u8; 32], BigUint)> {
+        let mut out = vec![("supply slot".to_owned(), self.supply_slot(), l.supply.clone())];
+        for (n, a) in accounts {
+            out.push((format!("balance of {n} slot"), self.balance_slot(a), l.balance(a)));
+        }
+        out
+    }
 }
 
 fn moved(from: &Address, to: &Address, amount: &BigUint) -> ExpectedLog {
