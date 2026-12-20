@@ -1,20 +1,30 @@
 #!/usr/bin/env bash
 # Compare the executable model and the reference behaviour with Anvil on the call matrix (RFC 0005).
 #
-#   verification/anvil-compare.sh <artifact-dir> --out <new-results-dir>
+#   verification/anvil-compare.sh <artifact-dir> --out <new-results-dir> [--source <mir-export>]
 #
 # Binds the directory first (as check.sh does), installs the exact runtime bytes at a fixed
 # address on a private loopback Anvil node with `anvil_setCode`, and issues one `eth_call` per
 # case from `rattle-verify table`. Exit 0 writes `results.tsv` and `summary.json`; any
 # disagreement among model, reference and Anvil prints the rows and exits 2 without results.
+# `--source` names the export the directory was translated from; its digest must match the
+# manifest's `inputs.mir_export`, and the summary records its path. The summary also records
+# the build.json digest and the checkout's Git revision.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/.." && pwd)
 die() { echo "error: $*" >&2; exit 1; }
 
-artifacts=${1:?usage: anvil-compare.sh <artifact-dir> --out <dir>}
-[[ ${2:-} == --out && -n ${3:-} ]] || die "usage: anvil-compare.sh <artifact-dir> --out <dir>"
+usage="usage: anvil-compare.sh <artifact-dir> --out <dir> [--source <mir-export>]"
+artifacts=${1:?$usage}
+[[ ${2:-} == --out && -n ${3:-} ]] || die "$usage"
+source_path=""
+if [[ $# -gt 3 ]]; then
+  [[ $# -eq 5 && $4 == --source && -n $5 ]] || die "$usage"
+  [[ -f $5 ]] || die "no source export at $5"
+  source_path=$(realpath -- "$5")
+fi
 artifacts=$(cd "$artifacts" && pwd -P)
 out=$(realpath -m -- "$3")   # resolved now, before the script changes directory
 case "$out/" in "$artifacts"/*) die "the results must not be written inside $artifacts" ;; esac
@@ -23,9 +33,28 @@ case "$out/" in "$artifacts"/*) die "the results must not be written inside $art
 if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
   export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
 fi
-for tool in lake anvil curl jq sha256sum realpath xxd; do
+for tool in lake anvil curl jq sha256sum realpath xxd git; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
+# The pin that src/tools/anvil.rs requires; the evidence is about this node.
+anvil_version=$(anvil --version | head -1)
+[[ $anvil_version == *1.5.1-v1.5.1* ]] || die "anvil is not 1.5.1: $anvil_version"
+
+build_sha=$(sha256sum <"$artifacts/build.json" | cut -d' ' -f1)
+source_rel=null
+if [[ -n $source_path ]]; then
+  source_sha=$(sha256sum <"$source_path" | cut -d' ' -f1)
+  recorded=$(jq -r '.inputs.mir_export.sha256 // empty' "$artifacts/build.json")
+  [[ $source_sha == "$recorded" ]] \
+    || die "$source_path (sha256 $source_sha) is not the export build.json records (${recorded:-none})"
+  case "$source_path" in
+    "$repo"/*) source_rel=$(jq -n --arg p "${source_path#"$repo"/}" '$p') ;;
+    *) source_rel=$(jq -n --arg p "$source_path" '$p') ;;
+  esac
+fi
+revision=$(git -C "$repo" rev-parse HEAD)
+# Whether the model sources differ from that revision, which would make the revision misleading.
+if [[ -z $(git -C "$repo" status --porcelain -- verification) ]]; then model_clean=true; else model_clean=false; fi
 
 work=$(mktemp -d)
 anvil_pid=""
@@ -97,12 +126,15 @@ mkdir -p "$(dirname "$out")"
 stage=$out.tmp.$$
 mkdir "$stage"
 cp "$work/results.tsv" "$stage/"
-jq -n --slurpfile b "$work/binding.json" --arg anvil "$(anvil --version | head -1)" \
+jq -n --slurpfile b "$work/binding.json" --arg anvil "$anvil_version" \
   --arg cases "$cases" --arg runtime_sha "$(printf '%s' "${runtime#0x}" | xxd -r -p | sha256sum | cut -d' ' -f1)" \
+  --argjson source "$source_rel" --arg build_sha "$build_sha" --arg revision "$revision" \
+  --argjson model_clean "$model_clean" \
   '{schema: "rattle-evm.anvil-compare/1", result: "agree", k: $b[0].k, crate: $b[0].crate,
+    source: $source, build_json_sha256: $build_sha, revision: $revision, verification_clean: $model_clean,
     runtime_bytes_sha256: $runtime_sha, cases: ($cases | tonumber), anvil: $anvil, hardfork: "cancun",
     method: "anvil_setCode of runtime.hex at a fixed address, then eth_call per case on loopback",
-    invocation: "verification/anvil-compare.sh <artifact-dir> --out <new-dir>",
+    invocation: "verification/anvil-compare.sh <artifact-dir> --out <new-dir> [--source <mir-export>]",
     columns: "value, calldata, model (RattleVerify.Evm.run), spec (Spec.spec k), anvil"}' >"$stage/summary.json"
 # Claim the directory atomically, then publish summary.json last: it is the success marker.
 mkdir "$out" 2>/dev/null || { echo "MISMATCH REPORT_EXISTS: $out already exists" >&2; exit 2; }
