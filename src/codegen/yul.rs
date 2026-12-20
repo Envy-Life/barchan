@@ -3,7 +3,8 @@
 //! The runtime rejects any call value, dispatches on the selector, and checks each entry's exact calldata
 //! length and argument encoding, binding the arguments as `a_0`, `a_1`, ... Each entry's case body then does
 //! the rest: a pure entry calls its function and returns one word; a wrapper's entry (RFC 0002) may read or
-//! write storage. Each backing MIR function becomes a Yul function with a guard before every strict addition.
+//! write storage. Each backing MIR function becomes a Yul function (`codegen::body`) with a guard before every
+//! strict operation.
 //! Every revert returns empty data.
 
 use std::fmt::Write;
@@ -11,8 +12,9 @@ use std::fmt::Write;
 use anyhow::{Result, bail};
 
 use crate::codegen::abi::{Abi, AbiFunction};
+use crate::codegen::body;
 use crate::mir::export::Export;
-use crate::mir::ir::{BinOp, Function, IntTy, LocalId, Op, Operand, Ty};
+use crate::mir::ir::{Function, IntTy};
 
 pub const REVERT: &str = "{ revert(0, 0) }";
 
@@ -65,7 +67,7 @@ pub fn assemble(export: &Export, entries: &[Entry]) -> Result<String> {
     let called = |f: &&Function| entries.iter().any(|e| e.abi.source == Some(f.item_id));
     for f in export.functions.iter().filter(called) {
         line(0, "");
-        for s in function(f) {
+        for s in body::function(f) {
             line(0, &s);
         }
     }
@@ -103,46 +105,6 @@ fn invalid_encoding(ty: IntTy, var: &str) -> String {
 /// The Yul name of the function computing `f`.
 pub fn function_name(f: &Function) -> String {
     format!("fn_{}", f.name())
-}
-
-/// A Yul function computing `f`, reverting where a strict operation would overflow.
-fn function(f: &Function) -> Vec<String> {
-    // MIR keeps no names. Parameters are `p_<local>`, other locals `t_<local>`; neither clashes with a builtin.
-    let name = |id: LocalId| -> String {
-        if f.local(id).is_some_and(|l| l.param) { format!("p_{id}") } else { format!("t_{id}") }
-    };
-    let value = |op: &Operand| match op {
-        Operand::Local(id) => name(*id),
-        Operand::Const { bits, .. } => bits.to_string(),
-    };
-    let params: Vec<String> = f.param_ids().map(name).collect();
-    let mut out = vec![
-        format!("// {}", f.qualified_name()),
-        format!("function {}({}) -> r {{", function_name(f), params.join(", ")),
-    ];
-    let mut line = |s: String| out.push(format!("    {s}"));
-    for op in &f.body {
-        match op {
-            Op::Copy { dst, src } => line(format!("let {} := {}", name(*dst), value(src))),
-            Op::Binary { dst, op: BinOp::Add, ty: Ty::Int(ty), lhs, rhs, .. } => {
-                let (var, k) = match (lhs, rhs) {
-                    (Operand::Local(v), Operand::Const { bits, .. })
-                    | (Operand::Const { bits, .. }, Operand::Local(v)) => (*v, *bits),
-                    _ => unreachable!("validated: a local and a constant"),
-                };
-                // Strict addition is undefined on overflow, so the proof only covers `var <= MAX - k`.
-                line(format!("if gt({}, {}) {REVERT}", name(var), ty.max_unsigned() - k));
-                line(format!("let {} := add({}, {})", name(*dst), value(lhs), value(rhs)));
-            }
-            Op::Return { value: v } => {
-                line(format!("r := {}", value(v)));
-                line("leave".to_owned());
-            }
-            Op::Binary { .. } | Op::Unsupported { .. } => unreachable!("validated: strict addition only"),
-        }
-    }
-    out.push("}".to_owned());
-    out
 }
 
 /// The Yul object name for a crate: `counter` becomes `Counter`, `add_two` becomes `AddTwo`.

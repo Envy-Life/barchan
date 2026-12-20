@@ -1,4 +1,4 @@
-//! Reads the adapter's export of a crate's functions (schema `rattle-evm-mir 2`).
+//! Reads the adapter's export of a crate's functions (schemas `rattle-evm-mir 2` and `3`).
 //!
 //! The adapter (`rattle/export/src/main.rt`, a Rattle program linking the pinned compiler's own MIR reader)
 //! prints a strict line format. This parser consumes every line exactly, in order, and rejects unknown
@@ -32,8 +32,22 @@
 //!          | unsupported <StatementVariant>
 //! ```
 //!
-//! Only top-level statements are exported; a nested body (`Cond`, `Block`, `Loop`, ...) appears as its
-//! statement's variant. Representing nesting will need a new schema.
+//! Schema 2 exports only top-level statements; a nested body (`Cond`, `Block`, `Loop`, ...) appears as its
+//! statement's variant.
+//!
+//! Schema 3 (adapter 0.3.0, RFC 0004) is for exports in which some function has a top-level branch; the adapter
+//! keeps writing schema 2 for straight-line exports. It differs only in the ops section:
+//!
+//! ```text
+//! ops <m> <s>                             m top-level ops; s op lines in all, both arms included
+//! op <j> <op...>                          as in schema 2, or
+//! op <j> cond <operand> then <n> else <p> followed at once by its arms, in order:
+//! op <j>.then.<k> <op...>                 n lines, k = 0..n
+//! op <j>.else.<k> <op...>                 p lines, k = 0..p
+//! ```
+//!
+//! An arm's own nested bodies still appear as their statement's variant, so a nested branch arrives as
+//! `unsupported Cond`. A schema 3 export must contain at least one `cond`.
 
 use std::str::FromStr;
 
@@ -42,9 +56,11 @@ use anyhow::{Context, Result, anyhow, bail};
 use crate::mir::ir::{BinOp, Function, Local, LocalId, Mode, Op, Operand, Ty, is_identifier, item_id};
 
 pub const MAGIC: &str = "rattle-evm-mir";
+/// The schema of an export whose functions are all straight-line.
 pub const SCHEMA: u32 = 2;
 pub const ADAPTER: &str = "rattle-evm-export";
-pub const ADAPTER_VERSIONS: &[&str] = &["0.2.0"];
+/// Each schema this translator reads, paired with the one adapter version that writes it.
+pub const SCHEMAS: &[(u32, &str)] = &[(2, "0.2.0"), (3, "0.3.0")];
 
 /// Upper bounds on the counts an export declares, so a corrupt count fails cleanly instead of allocating.
 const MAX_FUNCTIONS: usize = 1 << 10;
@@ -54,6 +70,8 @@ const MAX_OPS: usize = 1 << 16;
 /// One crate's exported functions.
 #[derive(Debug, Clone)]
 pub struct Export {
+    /// The export schema: 2 for straight-line functions, 3 when some function branches.
+    pub schema: u32,
     pub adapter_version: String,
     /// The compiler's `SOURCE_HASH`, which the adapter's reader matched against the `.rtm` header.
     pub compiler: String,
@@ -131,13 +149,14 @@ pub fn parse(text: &str) -> Result<Export> {
 }
 
 fn parse_lines(l: &mut Lines) -> Result<Export> {
-    let schema = l.exactly(MAGIC, 1)?;
-    if decimal::<u32>(schema[0])? != SCHEMA {
-        bail!("unsupported export schema {}; this translator reads schema {SCHEMA}", schema[0]);
-    }
+    let schema: u32 = decimal(l.exactly(MAGIC, 1)?[0])?;
+    let Some((_, version)) = SCHEMAS.iter().find(|(s, _)| *s == schema) else {
+        let known: Vec<String> = SCHEMAS.iter().map(|(s, _)| s.to_string()).collect();
+        bail!("unsupported export schema {schema}; this translator reads schemas {}", known.join(" and "));
+    };
     let adapter = l.exactly("adapter", 2)?;
-    if adapter[0] != ADAPTER || !ADAPTER_VERSIONS.contains(&adapter[1]) {
-        bail!("unsupported adapter `{} {}`; expected {ADAPTER} {ADAPTER_VERSIONS:?}", adapter[0], adapter[1]);
+    if adapter[0] != ADAPTER || adapter[1] != *version {
+        bail!("unsupported adapter `{} {}` for schema {schema}; expected {ADAPTER} {version}", adapter[0], adapter[1]);
     }
     let compiler = l.exactly("compiler", 1)?[0];
     if compiler.len() != 16 || !compiler.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
@@ -161,7 +180,7 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
     }
     let mut functions: Vec<Function> = Vec::new();
     for _ in 0..f {
-        let function = parse_function(l, &crate_name)?;
+        let function = parse_function(l, &crate_name, schema)?;
         if functions.iter().any(|g| g.path == function.path) {
             bail!("function {} is exported twice", function.qualified_name());
         }
@@ -170,8 +189,12 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
     if l.lines.next().is_some() {
         bail!("data after the last function's `end`");
     }
+    if schema == 3 && !functions.iter().any(Function::branches) {
+        bail!("a schema 3 export has no branch; straight-line exports use schema 2");
+    }
 
     Ok(Export {
+        schema,
         adapter_version: adapter[1].to_owned(),
         compiler: compiler.to_owned(),
         max_type_depth,
@@ -194,7 +217,7 @@ fn check_target(target: &str, crate_name: &str) -> Result<()> {
     Ok(())
 }
 
-fn parse_function(l: &mut Lines, crate_name: &str) -> Result<Function> {
+fn parse_function(l: &mut Lines, crate_name: &str, schema: u32) -> Result<Function> {
     let function = l.exactly("function", 2)?;
     let id: u64 = decimal(function[0])?;
     let path: Vec<String> = function[1].split("::").map(str::to_owned).collect();
@@ -208,10 +231,10 @@ fn parse_function(l: &mut Lines, crate_name: &str) -> Result<Function> {
         bail!("item id {id} does not match `{}` (expected {})", function[1], item_id(&path));
     }
     let who = function[1];
-    parse_signature_and_body(l, path, id).with_context(|| format!("in function {who}"))
+    parse_signature_and_body(l, path, id, schema).with_context(|| format!("in function {who}"))
 }
 
-fn parse_signature_and_body(l: &mut Lines, path: Vec<String>, item_id: u64) -> Result<Function> {
+fn parse_signature_and_body(l: &mut Lines, path: Vec<String>, item_id: u64, schema: u32) -> Result<Function> {
     let generics = l.exactly("generics", 2)?;
     let generics = (decimal(generics[0])?, decimal(generics[1])?);
     let entry_start = match l.exactly("entry", 1)?[0] {
@@ -253,18 +276,93 @@ fn parse_signature_and_body(l: &mut Lines, path: Vec<String>, item_id: u64) -> R
         locals.push(Local { id, param, ty });
     }
 
+    let body = if schema == 2 { flat_ops(l)? } else { branching_ops(l)? };
+    l.exactly("end", 0)?;
+    Ok(Function { path, item_id, generics, entry_start, params, result, locals, body })
+}
+
+/// Schema 2: `ops <m>` and m numbered lines.
+fn flat_ops(l: &mut Lines) -> Result<Vec<Op>> {
     let m = count(l.exactly("ops", 1)?[0], MAX_OPS, "ops")?;
     let mut body = Vec::with_capacity(m);
     for j in 0..m {
-        let w = l.expect("op")?;
-        let (index, rest) = w.split_first().ok_or_else(|| anyhow!("`op` needs an index"))?;
-        if decimal::<usize>(index)? != j {
-            bail!("ops must be numbered in order; expected {j}, found {index}");
-        }
-        body.push(op(rest).with_context(|| format!("in op {j}"))?);
+        let rest = op_line(l, &j.to_string())?;
+        body.push(op(&rest).with_context(|| format!("in op {j}"))?);
     }
-    l.exactly("end", 0)?;
-    Ok(Function { path, item_id, generics, entry_start, params, result, locals, body })
+    Ok(body)
+}
+
+/// Schema 3: `ops <m> <s>`, m top-level ops, each `cond` followed by its arms, s lines in all.
+fn branching_ops(l: &mut Lines) -> Result<Vec<Op>> {
+    let w = l.exactly("ops", 2)?;
+    let m = count(w[0], MAX_OPS, "ops")?;
+    let s = count(w[1], MAX_OPS, "op lines")?;
+    let mut lines = 0usize;
+    let mut body = Vec::with_capacity(m);
+    for j in 0..m {
+        let rest = op_line(l, &j.to_string())?;
+        lines += 1;
+        if rest.first() == Some(&"cond") {
+            // Each arm line names its own path, so only the branch's own line gets this context.
+            let (test, n, p) = cond_header(&rest[1..]).with_context(|| format!("in op {j}"))?;
+            let left = s.saturating_sub(lines);
+            if n + p > left {
+                bail!("in op {j}: its arms have {} ops, more than the {left} op lines that `ops` leaves", n + p);
+            }
+            let then_ops = arm(l, j, "then", n)?;
+            let else_ops = arm(l, j, "else", p)?;
+            lines += n + p;
+            body.push(Op::Cond { test, then_ops, else_ops });
+        } else {
+            body.push(op(&rest).with_context(|| format!("in op {j}"))?);
+        }
+        if lines > s {
+            bail!("more op lines than the {s} that `ops` declares");
+        }
+    }
+    if lines != s {
+        bail!("`ops` declares {s} op lines but the body has {lines}");
+    }
+    Ok(body)
+}
+
+/// The test and arm lengths of `cond <operand> then <n> else <p>`.
+fn cond_header(w: &[&str]) -> Result<(Operand, usize, usize)> {
+    let mut t = Tokens(w.iter());
+    let test = operand(&mut t)?;
+    let mut arm_len = |keyword: &str| -> Result<usize> {
+        let found = t.next()?;
+        if found != keyword {
+            bail!("expected `{keyword}`, found `{found}`");
+        }
+        count(t.next()?, MAX_OPS, "arm ops")
+    };
+    let (n, p) = (arm_len("then")?, arm_len("else")?);
+    if let Some(extra) = t.0.next() {
+        bail!("unexpected `{extra}`");
+    }
+    Ok((test, n, p))
+}
+
+/// The `len` lines of branch `j`'s arm `name` (`then` or `else`), numbered `<j>.<name>.<k>`.
+fn arm(l: &mut Lines, j: usize, name: &str, len: usize) -> Result<Vec<Op>> {
+    let mut ops = Vec::with_capacity(len);
+    for k in 0..len {
+        let path = format!("{j}.{name}.{k}");
+        let rest = op_line(l, &path)?;
+        ops.push(op(&rest).with_context(|| format!("in op {path}"))?);
+    }
+    Ok(ops)
+}
+
+/// The fields of the next `op` line, after checking that its index is exactly `path`.
+fn op_line<'a>(l: &mut Lines<'a>, path: &str) -> Result<Vec<&'a str>> {
+    let w = l.expect("op")?;
+    let (index, rest) = w.split_first().ok_or_else(|| anyhow!("`op` needs an index"))?;
+    if *index != path {
+        bail!("ops must be numbered in order; expected {path}, found {index}");
+    }
+    Ok(rest.to_vec())
 }
 
 fn op(w: &[&str]) -> Result<Op> {

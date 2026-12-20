@@ -1,31 +1,75 @@
 //! An example's independent oracle, from its `ORACLE` file.
 //!
 //! It is deliberately separate from the translator's interpreter, so a mistake in one does not hide in both.
-//! Each line is `<function> add <K>`: the function returns `x + K` where that fits in its result type and is
-//! undefined (the contract must revert) elsewhere.
+//! Each line names a function and its expected behavior where the value fits in the result type; elsewhere the
+//! function is undefined and the contract must revert:
+//!
+//! ```text
+//! <function> add <K>                 x + K
+//! <function> piecewise <T> <A> <M>   x + A when x < T, otherwise (x - T) * M   (RFC 0004)
+//! ```
+//!
+//! Evaluation uses widened `u128` arithmetic and checks the result against the result type's maximum once,
+//! after choosing the branch, so it shares no code or strategy with the guards in the generated Yul.
 
 use anyhow::{Result, anyhow, bail};
 
 use crate::mir::export::decimal;
 
+/// One function's expected arithmetic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Expected {
+    /// `x + k`.
+    Add { k: u128 },
+    /// `x + a` below `t`, `(x - t) * m` from `t` on.
+    Piecewise { t: u128, a: u128, m: u128 },
+}
+
+impl Expected {
+    /// The exact value on `x`, or `None` where it exceeds `max` (or a `u128`).
+    fn eval(self, max: u128, x: u128) -> Option<u128> {
+        let y = match self {
+            Expected::Add { k } => x.checked_add(k)?,
+            Expected::Piecewise { t, a, .. } if x < t => x.checked_add(a)?,
+            Expected::Piecewise { t, m, .. } => (x - t).checked_mul(m)?,
+        };
+        (y <= max).then_some(y)
+    }
+}
+
 /// Each named function's expected behavior.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Oracle {
-    entries: Vec<(String, u128)>,
+    entries: Vec<(String, Expected)>,
 }
 
 impl Oracle {
     pub fn parse(text: &str) -> Result<Oracle> {
-        let mut entries: Vec<(String, u128)> = vec![];
+        let mut entries: Vec<(String, Expected)> = vec![];
         for (i, line) in text.lines().enumerate() {
-            let bad = || anyhow!("ORACLE line {}: expected `<function> add <K>`, found `{line}`", i + 1);
+            let bad = || {
+                anyhow!(
+                    "ORACLE line {}: expected `<function> add <K>` or `<function> piecewise <T> <A> <M>`, found `{line}`",
+                    i + 1
+                )
+            };
+            let number = |s: &str| decimal::<u128>(s).map_err(|_| bad());
             let words: Vec<&str> = line.split(' ').collect();
-            let [name, "add", k] = words.as_slice() else { return Err(bad()) };
-            let k = decimal(k).map_err(|_| bad())?;
+            let (name, expected) = match words.as_slice() {
+                [name, "add", k] => (*name, Expected::Add { k: number(k)? }),
+                [name, "piecewise", t, a, m] => {
+                    let (t, a, m) = (number(t)?, number(a)?, number(m)?);
+                    if t == 0 || m == 0 {
+                        bail!("ORACLE line {}: piecewise needs T > 0 and M > 0", i + 1);
+                    }
+                    (*name, Expected::Piecewise { t, a, m })
+                }
+                _ => return Err(bad()),
+            };
             if entries.iter().any(|(n, _)| n == name) {
                 bail!("ORACLE line {}: `{name}` is listed twice", i + 1);
             }
-            entries.push(((*name).to_owned(), k));
+            entries.push((name.to_owned(), expected));
         }
         if entries.is_empty() {
             bail!("ORACLE lists no functions");
@@ -37,14 +81,47 @@ impl Oracle {
         self.entries.iter().map(|(n, _)| n.as_str())
     }
 
+    /// The expected arithmetic of `function`, if listed.
+    pub fn expected(&self, function: &str) -> Option<Expected> {
+        self.entries.iter().find(|(n, _)| n == function).map(|(_, e)| *e)
+    }
+
     /// What `function(x)` returns for a result type whose largest value is `max`, or `None` where it is
     /// undefined. `None` also for a function the oracle doesn't list.
     pub fn eval(&self, function: &str, max: u128, x: u128) -> Option<u128> {
-        let (_, k) = self.entries.iter().find(|(n, _)| n == function)?;
-        x.checked_add(*k).filter(|y| *y <= max)
+        self.expected(function)?.eval(max, x)
     }
 
     pub fn lists(&self, function: &str) -> bool {
-        self.entries.iter().any(|(n, _)| n == function)
+        self.expected(function).is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn piecewise_matches_the_rfc_table() {
+        let o = Oracle::parse("quote piecewise 10 1 3\n").unwrap();
+        let q = |x| o.eval("quote", 65535, x);
+        for (x, want) in [(0, Some(1)), (9, Some(10)), (10, Some(0)), (11, Some(3)), (100, Some(270))] {
+            assert_eq!(q(x), want, "quote({x})");
+        }
+        assert_eq!(q(21855), Some(65535));
+        assert_eq!(q(21856), None);
+        assert_eq!(q(65535), None);
+        let alt = Oracle::parse("quote piecewise 4 2 2\n").unwrap();
+        let q = |x| alt.eval("quote", 65535, x);
+        assert_eq!((q(3), q(4), q(32771), q(32772)), (Some(5), Some(0), Some(65534), None));
+    }
+
+    #[test]
+    fn piecewise_rejects_degenerate_constants() {
+        for bad in
+            ["quote piecewise 0 1 3", "quote piecewise 10 1 0", "quote piecewise 10 1", "quote piecewise 1 2 3 4"]
+        {
+            assert!(Oracle::parse(bad).is_err(), "`{bad}` was accepted");
+        }
     }
 }

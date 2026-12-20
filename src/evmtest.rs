@@ -80,6 +80,21 @@ pub fn published(dir: &Path) -> Result<Published> {
     if manifest["schema"] == artifacts::SCHEMA_WRAPPED {
         check_derived(dir, &manifest, &export, &abi, &source, wrapper.is_some())?;
     }
+    // The labels must describe mir.txt: a relabelled manifest would have skipped the checks above.
+    let at = dir.join("build.json");
+    let schema = artifacts::manifest_schema(&export, wrapper.is_some());
+    ensure!(
+        manifest["schema"] == schema,
+        "{}: schema {} does not match mir.txt (MIR schema {}), which needs {schema}",
+        at.display(),
+        manifest["schema"],
+        export.schema
+    );
+    ensure!(
+        manifest["rattle"]["adapter_version"] == export.adapter_version.as_str(),
+        "{}: `rattle.adapter_version` does not match mir.txt",
+        at.display()
+    );
     Ok(Published {
         export,
         wrapper,
@@ -137,7 +152,7 @@ fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: 
         "{at}: `endpoints` differ from those the wrapper and MIR define"
     );
     ensure!(
-        manifest["mir"] == json!({ "schema": export::SCHEMA, "items": artifacts::source_items(export) }),
+        manifest["mir"] == json!({ "schema": export.schema, "items": artifacts::source_items(export) }),
         "{at}: `mir` does not describe mir.txt"
     );
     let yul_name = format!("{}.yul", export.crate_name);

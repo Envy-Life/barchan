@@ -7,16 +7,21 @@ use std::fmt;
 
 pub type LocalId = u32;
 
-/// A MIR type. Only integers are modelled; any other type keeps its export spelling for diagnostics.
+/// A MIR type. Integers and `bool` (a comparison's result, RFC 0004) are modelled; any other type keeps its
+/// export spelling for diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
     Int(IntTy),
+    Bool,
     Other(String),
 }
 
 impl Ty {
     pub fn parse(name: &str) -> Ty {
-        IntTy::parse(name).map_or_else(|| Ty::Other(name.to_owned()), Ty::Int)
+        match name {
+            "bool" => Ty::Bool,
+            _ => IntTy::parse(name).map_or_else(|| Ty::Other(name.to_owned()), Ty::Int),
+        }
     }
 }
 
@@ -24,6 +29,7 @@ impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Ty::Int(t) => t.fmt(f),
+            Ty::Bool => f.write_str("bool"),
             Ty::Other(s) => f.write_str(s),
         }
     }
@@ -38,6 +44,7 @@ pub struct IntTy {
 
 impl IntTy {
     pub const U8: IntTy = IntTy { signed: false, bits: 8 };
+    pub const U16: IntTy = IntTy { signed: false, bits: 16 };
 
     pub fn parse(name: &str) -> Option<IntTy> {
         let signed = match name.as_bytes().first()? {
@@ -240,6 +247,8 @@ pub enum Op {
     Binary { dst: LocalId, op: BinOp, mode: Option<Mode>, ty: Ty, lhs: Operand, rhs: Operand },
     /// `Statement::Return(value)`.
     Return { value: Operand },
+    /// `Statement::Cond(test, on_true, on_false)` at the top level of a schema 3 export. Only one arm runs.
+    Cond { test: Operand, then_ops: Vec<Op>, else_ops: Vec<Op> },
     /// Anything else the adapter saw, named for the diagnostic.
     Unsupported { what: String },
 }
@@ -285,6 +294,28 @@ impl Function {
 
     pub fn param_ids(&self) -> impl Iterator<Item = LocalId> + '_ {
         self.locals.iter().filter(|l| l.param).map(|l| l.id)
+    }
+
+    /// Whether the body has a branch, which only a schema 3 export can carry.
+    pub fn branches(&self) -> bool {
+        self.body.iter().any(|op| matches!(op, Op::Cond { .. }))
+    }
+}
+
+/// Where an operation sits: `op 1` at the top level, `op 1.then.0` or `op 1.else.2` inside an arm. Diagnostics
+/// use the export's own spelling.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loc {
+    Top(usize),
+    Arm { cond: usize, then: bool, index: usize },
+}
+
+impl fmt::Display for Loc {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Loc::Top(j) => write!(f, "op {j}"),
+            Loc::Arm { cond, then, index } => write!(f, "op {cond}.{}.{index}", if *then { "then" } else { "else" }),
+        }
     }
 }
 

@@ -1,0 +1,33 @@
+rattle-evm-mir 3
+adapter rattle-evm-export 0.3.0
+compiler 178810e5606b0129
+limits max-type-depth 128
+crate quote_alt
+target //examples/quote_alt:quote_alt
+functions 1
+function 17886090238716459885 quote_alt::quote
+generics 0 0
+entry start
+params 1 u16
+result u16
+locals 12
+local 0 param u16
+local 1 var u16
+local 2 var bool
+local 3 var u16
+local 4 var non-null
+local 5 var non-null
+local 6 var usize
+local 7 var u32
+local 8 var unit
+local 9 var raw-pointer
+local 10 var non-null
+local 11 var non-null
+ops 3 6
+op 0 assign 2 binary lt - u16 copy 0 const u16 4
+op 1 cond copy 2 then 1 else 2
+op 1.then.0 assign 1 binary add strict u16 copy 0 const u16 2
+op 1.else.0 assign 3 binary sub strict u16 copy 0 const u16 4
+op 1.else.1 assign 1 binary mul strict u16 copy 3 const u16 2
+op 2 return copy 1
+end
