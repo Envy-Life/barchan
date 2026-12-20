@@ -188,7 +188,7 @@ pub enum PlanValue {
 }
 
 impl PlanValue {
-    fn parse(text: &str) -> Result<PlanValue> {
+    pub(crate) fn parse(text: &str) -> Result<PlanValue> {
         let parts: Vec<&str> = text.split('.').collect();
         Ok(match parts.as_slice() {
             ["arg", i] => PlanValue::Arg(decimal(i)?),
@@ -267,6 +267,18 @@ impl Plan {
     /// The layout of the item named `name`.
     pub fn item(&self, name: &str) -> Option<&ItemLayout> {
         self.items.iter().find(|l| l.item == name)
+    }
+
+    /// The plan as an `EVM.json` file would spell it: the declarations before the endpoints. RFC 0017 publishes
+    /// this for a crate declared in `CONTRACT`.
+    pub fn file_json(&self) -> Value {
+        let mut recorded = match self.json() {
+            Value::Object(m) => m,
+            _ => unreachable!("a plan is a JSON object"),
+        };
+        let endpoints = recorded.shift_remove("endpoints").expect("a plan has endpoints");
+        recorded.insert("endpoints".into(), endpoints);
+        Value::Object(recorded)
     }
 
     /// The plan as recorded in `build.json`.

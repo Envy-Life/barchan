@@ -1,4 +1,5 @@
-//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel`: a stored counter (RFC 0002),
+//! A crate's optional contract wrapper, from `EVM.json` (or RFC 0017's `CONTRACT`, `declare.rs`) beside its
+//! `BUILD.bazel`: a stored counter (RFC 0002),
 //! a caller restriction (RFC 0003), or, in version 2, a contract plan (RFC 0010, `contract.rs`).
 //!
 //! Absence selects the pure ABI. A present file must parse exactly: one JSON object with no duplicate, extra
@@ -16,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::address::Address;
 use crate::contract::{self, Plan};
+use crate::declare;
 
 /// The configuration's file name, in the crate's directory.
 pub const FILE: &str = "EVM.json";
@@ -23,11 +25,16 @@ pub const VERSION: u64 = 1;
 const STORED_COUNTER: &str = "stored-counter";
 const CALLER: &str = "caller";
 
-/// A parsed `EVM.json` and its exact bytes, which are published and digested.
+/// A parsed configuration and the `EVM.json` bytes that are published and digested.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WrapperFile {
     pub wrapper: Wrapper,
+    /// The `EVM.json` file's exact bytes, or the plan generated from `CONTRACT` (RFC 0017).
     pub bytes: Vec<u8>,
+    /// The file read from the crate, `EVM.json` or `CONTRACT`, which the source snapshot fingerprints.
+    pub source: &'static str,
+    /// That file's exact bytes.
+    pub source_bytes: Vec<u8>,
 }
 
 /// A validated wrapper configuration.
@@ -55,6 +62,14 @@ pub struct Caller {
     pub step: String,
     /// The only caller the restricted endpoint admits. Never zero.
     pub allowed: Address,
+}
+
+impl WrapperFile {
+    /// An `EVM.json` file's exact bytes, parsed.
+    pub fn from_json(bytes: Vec<u8>) -> Result<WrapperFile> {
+        let wrapper = Wrapper::parse(&bytes)?;
+        Ok(WrapperFile { wrapper, source: FILE, source_bytes: bytes.clone(), bytes })
+    }
 }
 
 impl Wrapper {
@@ -114,16 +129,34 @@ impl Wrapper {
         Ok(wrapper)
     }
 
-    /// Reads `<crate_dir>/EVM.json` if it is `present`. A directory, a dangling symlink or an unreadable file
-    /// is an error, not an absent configuration.
+    /// Reads `<crate_dir>/EVM.json` or, for RFC 0017's declarations, `<crate_dir>/CONTRACT`, whichever is
+    /// `present`. Both at once are ambiguous. A directory, a dangling symlink or an unreadable file is an error,
+    /// not an absent configuration.
     pub fn load(crate_dir: &Path) -> Result<Option<WrapperFile>> {
-        if !present(crate_dir)? {
+        let json = present(crate_dir)?;
+        let declared = present_named(crate_dir, declare::FILE)?;
+        if json && declared {
+            bail!(
+                "{} has both {FILE} and {}; keep one, since either alone configures the contract",
+                crate_dir.display(),
+                declare::FILE
+            );
+        }
+        if !json && !declared {
             return Ok(None);
         }
-        let path = crate_dir.join(FILE);
-        let bytes = std::fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
-        let wrapper = Wrapper::parse(&bytes).with_context(|| format!("invalid wrapper {}", path.display()))?;
-        Ok(Some(WrapperFile { wrapper, bytes }))
+        let path = crate_dir.join(if declared { declare::FILE } else { FILE });
+        let source_bytes = std::fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
+        if !declared {
+            return WrapperFile::from_json(source_bytes)
+                .map(Some)
+                .with_context(|| format!("invalid wrapper {}", path.display()));
+        }
+        let text = std::str::from_utf8(&source_bytes).with_context(|| format!("{} is not UTF-8", path.display()))?;
+        let plan = declare::parse(text).with_context(|| format!("invalid declarations {}", path.display()))?;
+        let mut bytes = serde_json::to_vec_pretty(&plan.file_json()).expect("a JSON value serializes");
+        bytes.push(b'\n');
+        Ok(Some(WrapperFile { wrapper: Wrapper::Contract(plan), bytes, source: declare::FILE, source_bytes }))
     }
 
     /// The configuration as recorded in `build.json`.
@@ -143,7 +176,12 @@ impl Wrapper {
 /// Whether `dir` holds an `EVM.json` entry of any kind. A dangling symlink or a directory is present, so reading
 /// it fails instead of selecting the pure ABI. An entry that cannot be checked is an error.
 pub fn present(dir: &Path) -> Result<bool> {
-    let path = dir.join(FILE);
+    present_named(dir, FILE)
+}
+
+/// Whether `dir` holds an entry called `name`, by `present`'s rules.
+pub fn present_named(dir: &Path, name: &str) -> Result<bool> {
+    let path = dir.join(name);
     match path.symlink_metadata() {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -257,6 +295,11 @@ mod tests {
         std::fs::write(&path, text).unwrap();
         let file = Wrapper::load(dir.path()).unwrap().unwrap();
         assert_eq!((file.wrapper, file.bytes), (Wrapper::parse(text.as_bytes()).unwrap(), text.as_bytes().to_vec()));
+        assert_eq!((file.source, file.source_bytes), (FILE, text.as_bytes().to_vec()));
+        // RFC 0017: declarations beside an EVM.json are ambiguous.
+        std::fs::write(dir.path().join(declare::FILE), "").unwrap();
+        let err = format!("{:#}", Wrapper::load(dir.path()).unwrap_err());
+        assert!(err.contains("both EVM.json and CONTRACT"), "{err}");
     }
 
     #[test]
