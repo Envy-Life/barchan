@@ -74,35 +74,40 @@ None of these items needs A's types. Each is merged only as part of the single B
 
 1. **Slot derivation.** Add a host function for a mapping position, `keccak256(pad32(key) ‖ slot)`, applied once per key. Write layout vectors with a Solidity reference contract compiled by the pinned solc 0.8.30. Read its slots on Anvil and commit the vectors under `tests/fixtures/stateful/`. Include a one-key and a two-key map, roots 0 and 7, and addresses that differ only above bit 127 or only in the low byte. Show that exchanging owner and spender changes the position. The Solidity contract is a test input, not a backend.
 2. **Anvil tools.** Add a 32-byte slot type to `storage_at` and `set_storage_at`, keeping `u64` callers. Add `transact_from(sender, …)` through `anvil_impersonateAccount` with funding, so senders can be arbitrary addresses. Add `create(sender, creation, args, value)`, which returns status, address, installed code and logs without failing on status 0. Parse receipt logs into address, topics and data. Give deployment explicit gas, as `transact` already has.
-3. **Independent ledger model.** Implement balances and supply over arbitrary-precision integers in a module that never reads a plan, ABI or artifact. Use the scenario format from P6.
+3. **Independent ledger model.** Implement balances and supply over arbitrary-precision integers in a module that never reads a plan, ABI or artifact. Use the scenario format from D7.
 4. **Harness controls.** Hand-write a correct Yul ledger runtime and one mutant per negative control: wrong root order, missing credit, wrong topic, a write kept after revert, and a self-move that credits twice. Store them as test fixtures in the style of the existing mutant runtimes in `tests/storage.rs`. The scenario runner must accept the correct runtime and reject every mutant before any compiler output is tested.
 5. **Yul helpers.** Write emitters for a mapping slot through the scratch words at 0 and 32, `log1` to `log3` with indexed address topics, and constructor argument decoding from `codesize()`. Test each by compiling with solc and executing on Anvil.
 
-### Proposed defaults for open choices
+### Decisions on open choices
 
-The original text leaves these open. Each changes an observable contract, so each is an assumption until a maintainer confirms it. C's token relies on P1 to P4.
+The original text left these open. Each changes an observable contract. Two independent design reviews, one on contract semantics and one on tooling, weighed the alternatives on 2026-12-20. These are the working decisions. A maintainer can still overturn any of them before merge. C's token relies on D1 to D5.
 
-| # | Choice | Proposed default | Rejected alternative |
+| # | Choice | Decision | Strongest rejected alternative |
 | --- | --- | --- | --- |
-| P1 | Event | `Moved(address indexed from, address indexed to, uint256 amount)`. Topic 0 is the signature hash, topics 1 and 2 are the padded addresses, and data is one word. | Unindexed addresses would give C no precedent for ERC-20's `Transfer`. |
-| P2 | Getters | `totalSupply()` and `balanceOf(address)`, both `view` | Ledger-only names would force C to rename getters with the same meaning. |
-| P3 | Zero destination and zero supply | `move` to the zero address reverts, matching [0007's policy](0007-erc20.md#decision). Zero supply deploys. | Accepting a zero destination would make the ledger predicate differ from the token predicate. |
-| P4 | Plan location | `EVM.json` with `"version": 2` and `"kind": "contract"`. The CLI already finds that file beside `BUILD.bazel`. | A second file name would add a discovery rule and a precedence question. |
-| P5 | `move` with sender equal to destination | Read the balance once, check `amount ≤ balance` and write the same value back. Emit one log. This follows the [shared test case](wave-2.md#shared-test-case). | Running the distinct-account transition on aliased keys would credit the slot twice. |
-| P6 | Scenarios | Each example has a `SCENARIOS` file. It lists deployments and calls only, by sender, function and arguments. The ledger model computes every expected value. An `ORACLE` line `ledger` selects that model. | Expected values in the scenario file would duplicate the model and could drift from it. |
-| P7 | Nested-map and late-revert evidence | Two test-only plans under `tests/fixtures/stateful/`: a two-key map with two owners and two spenders, and a write followed by a log and then a failing condition. Both run through `translate` and the ignored matrix tests. | Adding allowances to the ledger ABI would change the demonstration the original text fixed. |
-| P8 | Deployment record | B writes the record and adds `test --record <path>`, which [0007](0007-erc20.md#proposed-usage-and-fixtures) proposes. The record holds the chain rules, deployer, constructor arguments, creation and runtime digests, address, initial state, calls, receipts, slot observations and logs. It stays outside the artifact directory. | If C owned the writer, B's Anvil tools would have two consumers with different formats. |
+| D1 | Event | `Moved(address indexed from, address indexed to, uint256 amount)`. Topic 0 is the declared signature's hash, topics 1 and 2 are the padded addresses, and data is one word. Creation emits `Moved(0, holder, supply)`. | Naming it `Transfer` would let a hard-coded topic pass until C renames it. Skipping the issuance log would leave creation-time logging, which C and D need, untested. |
+| D2 | Getters | `totalSupply()` and `balanceOf(address)`, both `view`, each returning one `uint256` | Ledger-only names would force C to rename getters with the same meaning. |
+| D3 | Zero cases | `move` from or to the zero address reverts, matching [0007](0007-erc20.md#decision). Zero supply deploys. A zero-amount move succeeds and logs. | Rejecting zero supply adds a constructor predicate that C does not need. |
+| D4 | Self-move | The plan branches on `from == to`, comparing addresses. The aliased branch reads one balance, checks `amount ≤ balance` and logs without writing a balance. The distinct branch reads both balances, calls the proved two-balance transition and writes both. Every read precedes every write. | Reusing RFC 0010's `moveBalance` on aliased keys would credit twice, and a self-move of 1 from `M` would fail its `a ≤ M − d` admission. Solidity's debit, re-read and credit order needs read-after-write semantics in the plan. |
+| D5 | Returns | Success returns one word holding 1, a plan constant. Every failure is `revert(0, 0)`. Creation returns only the runtime. | Returning a transition output would suggest `false` is reachable. |
+| D6 | Plan location | `EVM.json` with `"version": 2` and `"kind": "contract"`, parsed into a new `Wrapper` variant built from A's types through the existing duplicate-rejecting reader. Version 1 output stays byte-identical. The unit test that rejects version 2 changes. | A second file name would add a precedence rule, and replay would need to learn it. |
+| D7 | Scenarios | A `SCENARIOS` file beside `EVM.json` lists inputs only, in the line style of `ORACLE`. An `ORACLE` line `ledger` selects a Rust model in `src/oracle/` that computes every expected receipt, log, getter and slot, and never reads a plan, ABI or artifact. | Expected values in the file would need hand-computed hashed slots, and could not scale to C's seeded histories. |
+| D8 | Nested-map and late-revert evidence | Test-only version 2 plans over the committed ledger export, published through the production lowering as `tests/storage.rs` does. One declares an owner-to-spender map and checks that swapping keys moves the entry. The other writes a debit and logs, then a checked credit overflows against a seeded `2²⁵⁶ − 1` balance. | Extending `ledger_alt` would change the demonstration's ABI. |
+| D9 | Deployment record | B owns the record, its writer and `test --record <path>`. The writer refuses a path inside the artifact directory. The record (`rattle-evm.deployment/1`) holds the chain rules, artifact digests, deployment sender, value, arguments, status, address, installed digest, logs and slots, then each call's sender, value, data, status, output, logs and slots before and after. | If C owned the writer, it would copy B's receipt and log types into the shared CLI. |
+| D10 | Senders | `anvil_setBalance`, then `anvil_impersonateAccount` for one transaction, then `anvil_stopImpersonatingAccount`. The receipt must name the sender. | Signing with derived keys adds a secp256k1 dependency and still cannot choose address bits. |
+| D11 | Layout vectors | `tests/fixtures/stateful/Layout.sol` declares one- and two-key maps at roots 0 and 7. An ignored test records where solc's SSTOREs land into `layout.txt`, and an ordinary test checks the host function against that file. | Literal vectors would be computed with the same Keccak and padding assumptions under test. |
+
+**Raise with A.** D4 needs the plan to branch on a condition, not only to revert on one. RFC 0010's `moveBalance` is defined for distinct accounts only.
 
 ### Commit order in the B PR
 
-1. Anvil tools and the 32-byte slot type, with unit tests.
-2. Slot derivation and the solc-generated layout vectors.
+1. Anvil tools and the 32-byte slot type, with unit tests. *(Done: `src/tools/anvil/tx.rs`, `tests/stateful.rs`.)*
+2. Slot derivation and the solc-generated layout vectors. *(Done: `src/layout.rs`, `tests/fixtures/stateful/`.)*
 3. The ledger model, scenario format and runner, validated on hand-written runtimes and mutants.
 4. Yul helpers for mappings, logs and constructor decoding.
 5. *(After A's interface commit.)* The `EVM.json` version 2 parser and plan validation into A's types.
 6. Plan lowering for creation and runtime, and `abi.json` events and constructor.
 7. `build/4` sections, replay and `--record`.
-8. The `ledger` and `ledger_alt` examples, the P7 fixtures and documentation. Shared registration edits go last, per [wave-2.md](wave-2.md#how-to-work-concurrently).
+8. The `ledger` and `ledger_alt` examples, the D8 fixtures and documentation. Shared registration edits go last, per [wave-2.md](wave-2.md#how-to-work-concurrently).
 
 If the RFC 0009 Rust cleanup merges first, rebase onto it. It moves `Address` out of `codegen/caller.rs` and manifest reading into `artifacts.rs`, and both files are edited above.
 
@@ -128,7 +133,7 @@ Rattle proves the transition crate under its MIR semantics, and the guard crate 
 | Plan has an unknown or duplicate field, a duplicate root, an unknown item or a type mismatch | `build` and `translate` fail before publication, naming the field and item. Previous output is unchanged. |
 | A plan with MIR schema 2 or 3, or a version 1 kind with plan fields | Rejected before publication as an unsupported combination |
 | Constructor with a bad argument length, a noncanonical address, a zero holder or nonzero value | Receipt status 0, no code at the address and no logs. The runner reports it as an expected creation failure. |
-| `move` above balance, to zero, with value or with noncanonical arguments | Empty revert. Every touched slot is unchanged, and the receipt has no logs. |
+| `move` above balance, from or to zero, with value or with noncanonical arguments | Empty revert. Every touched slot is unchanged, and the receipt has no logs. |
 | The late-revert fixture | The trace shows the SSTORE executed, yet the slot and logs are unchanged after mining. |
 | A `build/4` directory whose plan, ABI or Yul does not match `mir.txt` and `EVM.json` | Replay fails, and no success report is written. |
 | A mutant runtime is accepted | The harness check fails. Compiler output is not tested until it is fixed. |
@@ -139,7 +144,8 @@ Rattle proves the transition crate under its MIR semantics, and the guard crate 
 - [ ] Reject wrong root order, a missing write, wrong topic and retained effects after failure in negative controls. Invalid plans fail before publication with the field and item named.
 - [ ] Deliver a transaction and receipt helper for C and reproducible deployment records for D. Keep the legacy wrappers, replay and proof fixtures working.
 - [ ] Solc-generated layout vectors match the host slot function and the slots the generated runtime writes, including two-key order and addresses that differ above bit 127.
-- [ ] The shared transfer case and the P7 fixtures pass. The self-move leaves the balance unchanged.
+- [ ] The shared transfer case and the D8 fixtures pass. The self-move leaves the balance unchanged and writes no balance slot.
+- [ ] Creation emits `Moved(0, holder, supply)` and nothing else.
 - [ ] The nine Wave 1 examples produce byte-identical ABI, Yul, creation and runtime bytes and manifests. `verification/check.sh` still passes on `counter` and `add_two`.
 - [ ] `AGENTS.md` and the README list the ledger commands and the stateful matrix.
-- [ ] The PR lists its base and A's parent SHA, owned files, commands, positive and negative results, and the remaining assumptions, including which of P1 to P8 were confirmed.
+- [ ] The PR lists its base and A's parent SHA, owned files, commands, positive and negative results, and the remaining assumptions, including which of D1 to D11 a maintainer confirmed.
