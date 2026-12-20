@@ -8,7 +8,7 @@ use common::{generate, load, text};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
 use rattle_evm::guard::{guard_crate, parse_table, table_crate};
-use rattle_evm::mir::analysis::{Domain, domain};
+use rattle_evm::mir::analysis::{Domain, Shape, domain};
 use rattle_evm::mir::export;
 use rattle_evm::mir::interp::interpret;
 use rattle_evm::mir::ir::item_id;
@@ -205,8 +205,8 @@ fn a_constant_result_is_a_diagnostic() {
 #[test]
 fn generated_crates_follow_the_arithmetic() {
     let e = load("steps");
-    let domains: Vec<Domain> = e.functions.iter().map(|f| domain(f).unwrap()).collect();
-    let g = guard_crate(&e, &domains);
+    let shapes: Vec<Shape> = e.functions.iter().map(|f| Shape::Offset(domain(f).unwrap())).collect();
+    let g = guard_crate(&e, &shapes);
     assert_eq!(g.name, "steps_evm_guard");
     let lib = &g.files.iter().find(|(p, _)| *p == "src/lib.rt").unwrap().1;
     for needle in [
@@ -222,7 +222,7 @@ fn generated_crates_follow_the_arithmetic() {
     }
     let build = &g.files.iter().find(|(p, _)| *p == "BUILD.bazel").unwrap().1;
     assert!(build.contains("deps = [\"//examples/steps:steps\"]"), "{build}");
-    let t = table_crate(&e, &domains);
+    let t = table_crate(&e, &shapes);
     let main = &t.files.iter().find(|(p, _)| *p == "src/main.rt").unwrap().1;
     assert!(
         main.contains("println!(\"step_three {} {}\", x1, steps::step_three(x1));") && main.contains("if x1 == 252")
