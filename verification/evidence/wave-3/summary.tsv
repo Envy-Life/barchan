@@ -1,0 +1,34 @@
+check	status	detail
+doctor	pass	ok   bazel is 9.3.1
+test-counter	pass	EVM tests: 13 passed, 0 failed
+test-add_two	pass	EVM tests: 13 passed, 0 failed
+test-steps	pass	EVM tests: 22 passed, 0 failed
+test-stored_counter	pass	EVM tests: 13 passed, 0 failed
+test-stored_add_two	pass	EVM tests: 14 passed, 0 failed
+test-caller_a	pass	EVM tests: 33 passed, 0 failed
+test-caller_b	pass	EVM tests: 33 passed, 0 failed
+test-quote	pass	EVM tests: 13 passed, 0 failed
+test-quote_alt	pass	EVM tests: 13 passed, 0 failed
+test-balance_math	pass	EVM tests: 16 passed, 0 failed
+test-balance_math_alt	pass	EVM tests: 16 passed, 0 failed
+test-ledger	pass	EVM tests: 360 passed, 0 failed
+test-ledger_alt	pass	EVM tests: 360 passed, 0 failed
+test-token	pass	EVM tests: 36412 passed, 0 failed
+test-token_alt	pass	EVM tests: 36412 passed, 0 failed
+test-word_math	pass	EVM tests: 28 passed, 0 failed
+test-word_math_alt	pass	EVM tests: 28 passed, 0 failed
+test-managed_token	pass	EVM tests: 46884 passed, 0 failed
+test-managed_token_alt	pass	EVM tests: 46884 passed, 0 failed
+cargo-fmt	pass	
+cargo-clippy	pass	    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
+cargo-test	pass	
+cargo-test-ignored	pass	
+shellcheck	pass	
+translate-counter	pass	output:       $OUT/translated/counter
+translate-add_two	pass	output:       $OUT/translated/add_two
+lean-translated-counter	pass	report: $OUT/lean/translated-counter/report.json
+lean-translated-add_two	pass	report: $OUT/lean/translated-add_two/report.json
+lean-proved-counter	pass	report: $OUT/lean/proved-counter/report.json
+lean-proved-add_two	pass	report: $OUT/lean/proved-add_two/report.json
+lean-mutants	pass	all controls behaved as expected
+failure-cases	pass	failure cases: 0 failed
