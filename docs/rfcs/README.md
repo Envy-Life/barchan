@@ -16,6 +16,7 @@ Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) 
 | [Wave 2 plan](wave-2.md) | Can the compiler support a fixed-supply ERC-20 and prove its state transitions? | In progress | 0001–0005, 0009 | 0017 | RFCs 0006–0008 and 0010 |
 | [0017 · Wave 3](0017-wave-3-contract-authoring.md) | Can we author a token without hand-writing JSON and extend it with mint and burn? | Implemented, #19–#22 | Wave 2 | 0018 | `CONTRACT` for `ledger` and `token`, `tests/declare.rs`; `word_math`, `tests/word_math.rs`; `managed_token`, `tests/managed.rs`; [evidence report](../../verification/evidence/wave-3/README.md) |
 | [0018 · Wave 4](0018-wave-4-amm.md) | Can a Rattle pool swap two ERC-20s atomically and preserve the reserve product? | Proposed | 0007, 0017 | — | Proposed pool scenarios, accounting proofs and a runtime theorem |
+| [0019 · Repository quality](0019-repository-quality.md) | Can a contributor and a fresh agent reproduce and review the same change? | Proposed | 0008, 0009, 0017 | — | Proposed clean-checkout exercises and before/after evidence |
 
 The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never reused.
 
@@ -27,6 +28,7 @@ The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never r
 4. **[Wave 2](wave-2.md)** adds contract plans, stateful execution, a fixed-supply ERC-20 and work on bytecode proofs.
 5. **[Wave 3](0017-wave-3-contract-authoring.md)** adds typed contract declarations and takes up word multiplication, division, nested branches, checked MIR correspondence, Lean in CI, roles, minting and burning from [deferred work](#deferred-work).
 6. **[Wave 4](0018-wave-4-amm.md)** proposes typed external calls and full-width division for a constant-product pool. It connects the swap proof to the generated runtime under explicit token assumptions.
+7. **[RFC 0019](0019-repository-quality.md)** reviews shared standards, repository structure and the contribution experience after RFC 0008 and Wave 3. It can run alongside Wave 4.
 
 ## What each layer establishes
 
