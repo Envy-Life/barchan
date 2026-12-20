@@ -192,15 +192,15 @@ fi
 
 # --- RFC 0008: storage, caller and creation (offsets from Proof/StatefulLayout.lean). ------------
 if ((stateful)); then
-  S="StoredLayout 1 table-stored 1"
+  S=(StoredLayout 1 table-stored 1)
   d=$(fresh st-slot "$stored"); patch_byte "$d" 3e 5f 36; reseal "$d"
-  expect stored-write-slot RUNTIME_NOT_PROVED "$d" $S
+  expect stored-write-slot RUNTIME_NOT_PROVED "$d" "${S[@]}"
   d=$(fresh st-nowrite "$stored"); patch_byte "$d" 3f 55 50; reseal "$d"
-  expect stored-omit-write RUNTIME_NOT_PROVED "$d" $S
+  expect stored-omit-write RUNTIME_NOT_PROVED "$d" "${S[@]}"
   d=$(fresh st-guard "$stored"); patch_byte "$d" 74 fe fd; reseal "$d"
-  expect stored-step-guard RUNTIME_NOT_PROVED "$d" $S
+  expect stored-step-guard RUNTIME_NOT_PROVED "$d" "${S[@]}"
   d=$(fresh st-get "$stored"); patch_byte "$d" 5a ff fe; reseal "$d"
-  expect stored-get-guard RUNTIME_NOT_PROVED "$d" $S
+  expect stored-get-guard RUNTIME_NOT_PROVED "$d" "${S[@]}"
   d=$(fresh st-swap "$stored"); cp "$stored2/runtime.hex" "$stored2/creation.hex" "$d/"; reseal "$d"
   expect stored-swap-runtime MIR_RUNTIME_MISMATCH "$d" StoredLayout 1 table-stored 1
   d=$(fresh st-swap2 "$stored2"); cp "$stored/runtime.hex" "$stored/creation.hex" "$d/"; reseal "$d"
@@ -220,15 +220,15 @@ if ((stateful)); then
   d=$(fresh st-missing "$stored"); rm "$d/creation.hex"
   expect stored-missing-creation DIGEST_MISMATCH "$d"
 
-  C="CallerLayout addrA table-caller $addr_a"
+  C=(CallerLayout addrA table-caller "$addr_a")
   d=$(fresh ca-origin "$caller_a"); patch_byte "$d" 46 33 32; reseal "$d"
-  expect caller-origin-for-caller RUNTIME_NOT_PROVED "$d" $C
+  expect caller-origin-for-caller RUNTIME_NOT_PROVED "$d" "${C[@]}"
   d=$(fresh ca-origin2 "$caller_a"); patch_byte "$d" 6c 33 32; reseal "$d"
-  expect callerAddress-origin RUNTIME_NOT_PROVED "$d" $C
+  expect callerAddress-origin RUNTIME_NOT_PROVED "$d" "${C[@]}"
   d=$(fresh ca-high "$caller_a"); patch_byte "$d" 32 11 22; reseal "$d"
-  expect caller-high-address-byte RUNTIME_NOT_PROVED "$d" $C
+  expect caller-high-address-byte RUNTIME_NOT_PROVED "$d" "${C[@]}"
   d=$(fresh ca-low "$caller_a"); patch_byte "$d" 45 11 10; reseal "$d"
-  expect caller-low-address-byte RUNTIME_NOT_PROVED "$d" $C
+  expect caller-low-address-byte RUNTIME_NOT_PROVED "$d" "${C[@]}"
   d=$(fresh ca-swap "$caller_a"); cp "$caller_b/runtime.hex" "$caller_b/creation.hex" "$d/"; reseal "$d"
   expect caller-swap-runtime WRAPPER_MISMATCH "$d" CallerLayout addrA table-caller $addr_a
   d=$(fresh cb-swap "$caller_b"); cp "$caller_a/runtime.hex" "$caller_a/creation.hex" "$d/"; reseal "$d"

@@ -124,17 +124,26 @@ def tableCmd (code : List UInt8) (k : Nat) : IO UInt32 := do
 
 /-! ## Stateful comparison tables (RFC 0008)
 
-Each line is `σ0 caller origin value calldata model spec`, where an outcome is `return 0x…` or
-`revert 0x…` followed by ` slot0=<n>` for the committed slot 0, or `failed <halt>`. -/
+Each line is `σ0 caller origin value calldata model spec`, with `σ0`, the caller and the origin
+as 32-byte and 20-byte hex. An outcome is `return 0x…` or `revert 0x…` followed by
+` slot0=0x<32 bytes>` for slot 0 after the transaction, or `failed <halt>`; a model outcome that
+emitted logs says so. -/
+
+/-- Anvil's first default account, used as an origin distinct from every configured address. -/
+def otherOrigin : Nat := 0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266
+
+def word (n : Nat) : String := "0x" ++ hexOf (Spec.encodeWord n)
+
+def addrHex (n : Nat) : String := "0x" ++ hexOf ((Spec.encodeWord n).drop 12)
 
 def showTx (σ0 : Nat) : Evm.Tx → String
-  | .ok d σ logs => s!"return 0x{hexOf d} slot0={(σ 0).toNat}" ++ (if logs.isEmpty then "" else " logs")
-  | .revert d => s!"revert 0x{hexOf d} slot0={σ0}"
+  | .ok d σ logs => s!"return 0x{hexOf d} slot0={word (σ 0).toNat}" ++ (if logs.isEmpty then "" else " logs")
+  | .revert d => s!"revert 0x{hexOf d} slot0={word σ0}"
   | .failed h => s!"failed {showHalt h}"
 
 def showEffect (σ0 : Nat) : Spec.Effect → String
-  | .ret d slot => s!"return 0x{hexOf d} slot0={slot.getD σ0}"
-  | .revert d => s!"revert 0x{hexOf d} slot0={σ0}"
+  | .ret d slot => s!"return 0x{hexOf d} slot0={word (slot.getD σ0)}"
+  | .revert d => s!"revert 0x{hexOf d} slot0={word σ0}"
 
 def storage0 (σ0 : Nat) : Evm.Storage := fun k => if k = 0 then BitVec.ofNat 256 σ0 else 0
 
@@ -153,15 +162,16 @@ def storedCalls : List (Nat × List UInt8) :=
 def storedTableCmd (code : List UInt8) (k : Nat) : IO UInt32 := do
   for σ0 in slotValues do
     for (v, cd) in storedCalls do
-      let model := showTx σ0 (Evm.runTx 1000 code (statefulCall v cd 0 0) (storage0 σ0))
+      let model := showTx σ0 (Evm.runTx 1000 code (statefulCall v cd otherOrigin otherOrigin) (storage0 σ0))
       let spec := showEffect σ0 (Spec.stored k v cd σ0)
-      IO.println s!"{σ0}\t0\t0\t{v}\t0x{hexOf cd}\t{model}\t{spec}"
+      IO.println s!"{word σ0}\t{addrHex otherOrigin}\t{addrHex otherOrigin}\t{v}\t0x{hexOf cd}\t{model}\t{spec}"
   pure 0
 
-/-- Callers that differ from the allowed address in one high byte, one low byte or entirely. -/
+/-- `(caller, origin)` pairs: the allowed address as caller and as origin only, and callers that
+differ from it in the top bit, the lowest bit or the four bytes above bit 127. -/
 def callerCases (allowed : Nat) : List (Nat × Nat) :=
-  [(allowed, allowed), (allowed, 0), (0, allowed), (allowed ^^^ (1 <<< 159), allowed),
-   (allowed ^^^ 1, allowed), (allowed ^^^ (0x33333333 <<< 128), 0), (2 ^ 160 - 1, 2 ^ 160 - 1)]
+  [(allowed, allowed), (allowed, otherOrigin), (otherOrigin, allowed), (allowed ^^^ (1 <<< 159), allowed),
+   (allowed ^^^ 1, allowed), (allowed ^^^ (0x33333333 <<< 128), otherOrigin), (2 ^ 160 - 1, 2 ^ 160 - 1)]
 
 def callerCalls : List (Nat × List UInt8) :=
   let step (x : Nat) := Spec.restrictedStepSelector ++ Spec.encodeWord x
@@ -176,7 +186,7 @@ def callerTableCmd (code : List UInt8) (allowed : Nat) : IO UInt32 := do
       let spec := showEffect 0 (match Spec.callerStep allowed v cd c with
         | .ret d => .ret d none
         | .revert d => .revert d)
-      IO.println s!"0\t0x{Nat.toDigits 16 c |> String.ofList}\t0x{Nat.toDigits 16 o |> String.ofList}\t{v}\t0x{hexOf cd}\t{model}\t{spec}"
+      IO.println s!"{word 0}\t{addrHex c}\t{addrHex o}\t{v}\t0x{hexOf cd}\t{model}\t{spec}"
   pure 0
 
 def parseHexNat (s : String) : Option Nat := do
