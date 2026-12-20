@@ -75,7 +75,7 @@ def _export_impl(ctx):
         progress_message = "Exporting %s for the EVM" % label,
     )
     return [
-        DefaultInfo(files = depset([out, proof.theorem], transitive = [proof.checks])),
+        DefaultInfo(files = depset([out, proof.theorem, harness_label], transitive = [proof.checks])),
         OutputGroupInfo(
             export = depset([out]),
             mir = depset(own),
