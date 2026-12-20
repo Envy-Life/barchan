@@ -59,7 +59,7 @@ The first seven rows are the **fast checks**. They need no toolchain beyond Rust
 | Rustdoc | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps` | no toolchain | yes |
 | Shell | `shellcheck -x scripts/*.sh verification/*.sh` | no toolchain | yes |
 | Docs and agent entry points | `python3 -I scripts/check-docs.py` | no toolchain | yes |
-| Runtime proofs on translated fixtures | [verification README](verification/README.md#commands) | solc, Lean, Anvil | yes |
+| Runtime proofs on translated fixtures | [verification README](verification/README.md#commands) | solc, Lean, Anvil, about 16 GiB with `LEAN_NUM_THREADS=1` | yes, but the job needs a [larger runner](docs/maintenance.md#owner-only-actions) and fails until it has one |
 | Anvil tests | `cargo test --locked -- --ignored`, after `eval "$(scripts/setup-toolchain.sh --env)"` | solc, Anvil | no |
 | Checked builds, failure cases, all Lean bindings | `scripts/evidence-report.sh "$(mktemp -d)/report" --failure-cases` | everything, including Rattle | no |
 

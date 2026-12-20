@@ -50,7 +50,7 @@ Nothing is stable yet, but these interfaces change only deliberately and visibly
 
 - **Workflows** get read-only repository access (`permissions: contents: read`), check out without persisting credentials, and use no secrets. A fork can run both jobs as they are. Because the repository is private, workflows on pull requests from forks run only if the owner allows them.
 - **Downloads.** Every tool is checked against its pinned SHA-256 before it takes its final name, and again on each run. The CI cache holds only these downloads, so a poisoned cache entry fails the digest check. Lean's unpacked tree is reused while `lean --version` matches.
-- **The Rattle compiler cache** (`~/.cache/rattle-evm/rattle-<revision>`) is trusted on first build. It records the compiler's SHA-256 and checks it on reuse. Builds also compare the compiler's source hash with `rattle/COMPILER_HASH`.
+- **The Rattle compiler cache** (`~/.cache/rattle-evm/rattle-<revision>`) is trusted on first build. It records the compiler's SHA-256 and checks it on each reuse; a cache made before this check records its digest on first reuse instead. Builds also compare the compiler's source hash with `rattle/COMPILER_HASH`.
 - **Steps outside these digests:** `rustup target add` and Rattle's own bootstrap fetch from the network.
 
 ## Owner-only actions
