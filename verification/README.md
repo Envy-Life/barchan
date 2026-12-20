@@ -1,6 +1,9 @@
-# Runtime proofs (RFC 0005)
+# Runtime proofs (RFC 0005, RFC 0008)
 
-This is a standalone Lean 4 project. It proves that the two RFC 0001 addition runtimes, `counter` (k = 1) and `add_two` (k = 2), agree with checked `u8` addition for every call. It reads compiler artifacts but changes none of them, and it never builds them. See [RFC 0005](../docs/rfcs/0005-runtime-proof.md).
+This is a standalone Lean 4 project. It reads compiler artifacts but changes none of them, and it never builds them. It proves two groups of runtimes:
+
+- **[RFC 0005](../docs/rfcs/0005-runtime-proof.md).** The two RFC 0001 addition runtimes, `counter` (k = 1) and `add_two` (k = 2), agree with checked `u8` addition for every call.
+- **[RFC 0008](../docs/rfcs/0008-stateful-verification.md) stages 1–2.** The Wave 1 storage contracts (`stored_counter`, `stored_add_two`) and caller contracts (`caller_a`, `caller_b`) agree with an independent reference for every call and every initial storage. Their shared creation code installs exactly the runtime. The token theorems of stages 3–4 are not yet written.
 
 ## Setup
 
@@ -30,6 +33,18 @@ verification/check.sh "$scratch/add_two"
 verification/anvil-compare.sh "$scratch/counter" --out "$scratch/anvil-counter" --source tests/fixtures/real-counter.txt
 verification/anvil-compare.sh "$scratch/add_two" --out "$scratch/anvil-add_two" --source tests/fixtures/add_two.txt
 verification/mutants.sh "$scratch/counter" "$scratch/add_two"
+```
+
+The RFC 0008 contracts need proved builds, which need Rattle and Bazel (see the [README](../README.md#run-the-experiment)):
+
+```sh
+for e in stored_counter stored_add_two caller_a caller_b; do
+  target/debug/rattle-evm build "rattle/examples/$e" --out "$scratch"
+  verification/check.sh "$scratch/$e"
+  verification/anvil-compare.sh "$scratch/$e" --out "$scratch/anvil-$e"
+done
+verification/mutants.sh "$scratch/counter" "$scratch/add_two" \
+  "$scratch/stored_counter" "$scratch/stored_add_two" "$scratch/caller_a" "$scratch/caller_b"
 ```
 
 - **Exit codes.** `check.sh` exits 0 with a report, 2 with `MISMATCH <CODE>: <detail>` on stderr, or 1 for a missing tool. A failed run leaves no report. By default the report goes to a fresh directory `verification/reports/<crate>-<utc>-<n>/`; use `--out <dir>` to choose it. It is never written inside the artifact directory.
@@ -71,30 +86,55 @@ diff -r verification/evidence/anvil-add_two "$scratch/anvil-add_two"
 [`RattleVerify/Proof/Correct.lean`](RattleVerify/Proof/Correct.lean) proves:
 
 ```lean
-theorem counter_correct (call : Call) (h : call.Valid) :
-    run 64 Runtimes.counter call = toHalt (spec 1 call.value.toNat call.calldata)
-theorem addTwo_correct (call : Call) (h : call.Valid) :
-    run 64 Runtimes.addTwo call = toHalt (spec 2 call.value.toNat call.calldata)
+theorem counter_correct (call : Call) (σ : Storage) (h : call.Valid) :
+    run 64 Runtimes.counter call σ = ⟨toHalt (spec 1 call.value.toNat call.calldata), σ, []⟩
+theorem addTwo_correct (call : Call) (σ : Storage) (h : call.Valid) :
+    run 64 Runtimes.addTwo call σ = ⟨toHalt (spec 2 call.value.toNat call.calldata), σ, []⟩
 theorem mir_agrees (k : Nat) (ops : List Mir.Op) (h : Mir.admittedK ops = some k) (x : Nat) :
     Mir.call ops x = checkedAdd k x
 ```
 
-- **Scope of the runtime theorems.** They hold for every call value and every calldata shorter than 2²⁵⁶ bytes. Execution starts at pc 0 with an empty stack and zeroed memory and halts within 64 instructions; the longest path takes 44.
+[`Proof/Stateful.lean`](RattleVerify/Proof/Stateful.lean) and [`Proof/Create.lean`](RattleVerify/Proof/Create.lean) prove:
+
+```lean
+theorem storedCounter_correct (call : Call) (σ : Storage) (h : call.Valid) :
+    runTx 64 Runtimes.storedCounter call σ = storedTx σ (stored 1 call.value.toNat call.calldata (σ 0).toNat)
+theorem storedAddTwo_correct …   -- the same with Runtimes.storedAddTwo and stored 2
+theorem callerA_correct (call : Call) (σ : Storage) (h : call.Valid) :
+    runTx 64 Runtimes.callerA call σ = pureTx σ (callerStep addrA.toNat call.value.toNat call.calldata call.caller.toNat)
+theorem callerB_correct …        -- the same with Runtimes.callerB and addrB
+theorem create_installs (r : List UInt8) (hr : r.length < 256) (call : Call) (σ : Storage) :
+    create 8 (deployer r) call σ = .ok r σ []
+```
+
+- **Scope of the runtime theorems.** They hold for every call value, every calldata shorter than 2²⁵⁶ bytes, every caller, origin and executing address, and every initial storage. Execution starts at pc 0 with an empty stack and zeroed memory and halts within 64 instructions. The longest RFC 0005 path takes 44 instructions, and the longest Wave 1 path takes 54.
+- **Transactions.** `runTx` runs one frame and commits storage and logs only on `RETURN` or `STOP`. A revert restores the initial storage. An invalid, unsupported or fuel-exhausted frame is a distinct `failed` result, which the theorems rule out.
+- **The references.** `storedTx` and `pureTx` turn the reference effects of [`Spec/Stateful.lean`](RattleVerify/Spec/Stateful.lean) into transactions:
+  - `stored k` writes slot 0 only, and only on success.
+  - `callerStep` takes no origin, so the result cannot depend on it.
+  - Neither emits a log.
+  - The RFC 0005 theorems now also state that storage is unchanged and no log is emitted.
 - **Possible outcomes.** `toHalt` produces only `ret` or `revert` with exact data. So the theorems rule out invalid jumps, stack faults, unsupported opcodes and running out of fuel.
-- **One proof for both runtimes.** A single generic theorem over a per-offset `Layout` (`RattleVerify/Proof/Layout.lean`) covers both. Each runtime instantiates it by evaluating its literal bytes in the kernel, so changing any decoded instruction, push value, selector or jump target breaks the instance.
+- **One proof per pair of runtimes.** A single generic theorem over a per-offset layout covers each pair: `Layout` in `RattleVerify/Proof/Layout.lean` for the addition runtimes, and `StoredLayout` and `CallerLayout` in `RattleVerify/Proof/StatefulLayout.lean` for the Wave 1 runtimes. Each runtime instantiates its theorem by evaluating its literal bytes in the kernel. Changing any decoded instruction, push value, selector, address or jump target breaks the instance.
+- **Creation is generic.** `create_installs` holds for every runtime shorter than 256 bytes, with no literal evaluation. The binder compares the whole of `creation.hex` with `deployer` applied to the bound runtime.
 
 | File | Role |
 | --- | --- |
-| [`Evm.lean`](RattleVerify/Evm.lean) | Executable Cancun step rules for the opcodes these runtimes reach: 256-bit wrapping words, stack order, zero-padded big-endian calldata loads, byte-addressed memory, instruction boundaries and jump destination analysis. `invalid`, `unsupported` and `outOfFuel` are distinct from `revert`. |
-| [`Spec.lean`](RattleVerify/Spec.lean) | The reference behaviour, written with `Nat` arithmetic and a separate ABI decoder and encoder. It does not mention the interpreter. |
+| [`Evm.lean`](RattleVerify/Evm.lean) | Executable Cancun step rules for the opcodes these runtimes and their creation code reach: 256-bit wrapping words, stack order, zero-padded big-endian calldata loads, byte-addressed memory, storage, caller, origin, `CODECOPY`, instruction boundaries and jump destination analysis. `invalid`, `unsupported` and `outOfFuel` are distinct from `revert`. `runTx` adds commit and rollback; `create` runs init code. |
+| [`Spec.lean`](RattleVerify/Spec.lean), [`Spec/Stateful.lean`](RattleVerify/Spec/Stateful.lean) | The reference behaviour, written with `Nat` arithmetic and a separate ABI decoder and encoder. It does not mention the interpreter. |
 | [`Mir.lean`](RattleVerify/Mir.lean) | The admitted MIR fragment: a strict `u8` add of a constant, then copies, then a return. `call_admitted` proves it means `checkedAdd k`. |
-| [`Runtimes.lean`](RattleVerify/Runtimes.lean) | The two 81-byte runtimes as literals. |
+| [`Runtimes.lean`](RattleVerify/Runtimes.lean) | The two 81-byte addition runtimes, the two 131-byte storage runtimes and the two 140-byte caller runtimes as literals. |
 | [`Bind.lean`](RattleVerify/Bind.lean) | Validates an artifact directory and selects a theorem. |
 | [`Audit.lean`](Audit.lean) | Fails unless each final theorem uses only `propext`, `Classical.choice` and `Quot.sound`. |
 
-At the time of writing, all three theorems use only `[propext, Quot.sound]`.
+At the time of writing:
+- `counter_correct`, `addTwo_correct`, `mir_agrees` and `create_installs` use only `[propext, Quot.sound]`.
+- The four Wave 1 runtime theorems use `[propext, Classical.choice, Quot.sound]`.
+- A clean build of the whole project takes about 6 seconds.
 
 ## Binding rules
+
+### Schema 2: the addition runtimes
 
 An artifact directory binds to a theorem only if all of these hold:
 
@@ -114,13 +154,27 @@ An artifact directory binds to a theorem only if all of these hold:
 - **Used locals.** Every local an op uses is declared `u8`, is assigned at most once, and is never the parameter.
 - **Ops.** They must be exactly `assign d binary add strict u8 copy 0 const u8 k`, then any chain of `assign dᵢ operand copy dᵢ₋₁`, then `return copy` of the last local. k must be 1 or 2.
 
+### Schema 3: the Wave 1 storage and caller contracts
+
+The common checks are the same as for schema 2: the exact file set and digests, the source proof status, the target and tools, the parsed MIR fragment, and the crate, target and compiler identity. A schema 3 directory must also hold `creation.hex` and `EVM.json`, and all of these must hold:
+
+- **Configuration.** `EVM.json` parses to exactly the manifest's `wrapper`, and `inputs."EVM.json"` is its digest. `mir.items` is the single item that `mir.txt` holds.
+- **A proved kind.**
+  - A stored counter must be exactly `{"version":1,"kind":"stored-counter","step":<the function>,"slot":0}`, with k equal to 1 or 2.
+  - A caller configuration must be version 1 with k equal to 1. Its `allowed` must be exactly `0x1111111111111111111111111111111111111111` or `0x2222222211111111111111111111111111111111`.
+- **Endpoints and ABI.** The manifest's `endpoints` and `abi.json` are exactly the proved kind's, including names, selectors, mutability and source item.
+- **Runtime bytes.** The whole of `runtime.hex` equals the literal chosen by the MIR constant (stored) or by the configured address (caller).
+- **Creation bytes.** The whole of `creation.hex` equals `deployer` applied to `runtime.hex`.
+
 Mismatch codes, in the order they are checked:
 
 | Area | Codes |
 | --- | --- |
 | Manifest and digests | `DIGEST_MISMATCH` (also a missing, unreadable or oddly named file), `SCHEMA_UNKNOWN`, `MANIFEST_FIELD`, `SOURCE_STATUS`, `MANIFEST_IDENTITY`, `ABI_MISMATCH` |
 | MIR | `MIR_HEADER`, `MIR_FUNCTION_COUNT`, `MIR_SIGNATURE`, `MIR_LOCALS`, `MIR_OP`, `MIR_MODE`, `MIR_TYPE`, `MIR_SHAPE`, `MIR_CONSTANT` |
+| Schema 3 configuration | `WRAPPER_MISMATCH` (configuration differs, is unproved, or names the other caller runtime) |
 | Runtime | `RUNTIME_FORMAT`, `RUNTIME_NOT_PROVED`, `MIR_RUNTIME_MISMATCH` |
+| Creation | `CREATION_MISMATCH` |
 | Proof and report | `KERNEL_CHECK`, `AXIOM_FORBIDDEN`, `REPORT_EXISTS` |
 
 The report copies the build's `proof` object into `source_proof.manifest`, with `verified_here: false`. `proof.status` must be `unchecked` or `proved`, and a `proved` claim must carry the crate and guard proof digests the compiler records; anything else is `SOURCE_STATUS`. This checker does not run Rattle, so it cannot tell a genuine `proved` manifest from a hand-edited one with well-formed digests: the status is the manifest's claim, never this checker's finding. Replaying an unchecked translation stays `unchecked`. The bytecode theorem, the Rattle source and guard proofs, and the Anvil results are separate claims.
@@ -130,15 +184,22 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
 **Trusted, and not proved:**
 
 - **`Binder.parseMir`.** It maps `mir.txt` text to a `Mir.Op` term; from that term on, everything is kernel-checked. The binder's other comparisons run as compiled Lean.
-- **`Binder.literalFor` and `theoremFor`.** This table ties the MIR constant k to the runtime theorem for k. `mir_agrees` and the runtime theorems share `checkedAdd`, but no single Lean theorem connects a parsed MIR term to the runtime.
+- **`Binder.literalFor` and `theoremFor`, `storedFor` and `callerFor`.** These tables tie the MIR constant k, and for callers the configured address, to a runtime literal and its theorem. `mir_agrees` and the runtime theorems share `checkedAdd`, but no single Lean theorem connects a parsed MIR term to the runtime.
+- **`Binder.bindWrapped`.** It compares `EVM.json`, `endpoints` and `abi.json` with the proved configuration. That comparison runs as compiled Lean.
 - **`sha256sum`.** It produces the integrity digests. A wrong digest can cause a false failure but cannot bind the wrong bytes, because binding compares the whole runtime.
-- **`RattleVerify.Evm` as a description of Cancun.** For these opcodes the model is checked against Anvil 1.5.1 on 267 cases per runtime (`anvil-compare.sh`); the recorded results are in [`evidence/`](evidence/). That is evidence, not proof.
+- **`RattleVerify.Evm` as a description of Cancun.** For these opcodes the model is checked against Anvil 1.5.1 (`anvil-compare.sh`). The recorded results are in [`evidence/`](evidence/). That is evidence, not proof.
+  - **Addition runtimes:** 267 cases per runtime.
+  - **Storage runtimes:** 90 cases per runtime. Each sets slot 0 to a value from 0 through 2²⁵⁶ − 1 with `anvil_setStorageAt`, then sends a mined transaction.
+  - **Caller runtimes:** 91 cases per runtime, including callers that differ from the allowed address only in the top bit, the lowest bit or the four bytes above bit 127. Origins differ from the caller through a forwarder contract.
+  - **Creation:** each contract is deployed with its `creation.hex`, and the installed code is compared with `runtime.hex`.
 - **The Lean kernel and toolchain.** `check.sh` runs `lake build`, the axiom allowlist in `Audit.lean`, `leanchecker RattleVerify` (which replays every declaration of every project module in the kernel) and a scan of the sources for `sorry`, `native_decide`, `bv_decide`, `axiom`, `implemented_by`, `extern`, `unsafe`, `debug.` options such as `skipKernelTC`, `run_cmd`/`run_elab`/`run_meta`, `addDecl` and `#eval`. A declaration added with the kernel check skipped would pass `lake build` and the axiom audit, so `leanchecker` must cover the whole project, not only the final file. Note that `native_decide` and `bv_decide` add per-theorem axioms, which is why the audit is an allowlist rather than a blocklist.
 
 **Out of scope:**
 
-- gas accounting, creation code and deployment
-- storage and caller wrappers
+- gas accounting, including the EIP-2200 rule that `SSTORE` fails with 2300 gas or less
+- multi-frame execution (calls, reentrancy) and account state beyond one storage map: balances, nonces and code of other accounts
+- the deployment transaction beyond the init code's own result
+- the token of [RFC 0007](../docs/rfcs/0007-erc20.md), until RFC 0008 stage 3
 - correctness of the compiler for other programs
 - correspondence between checked and exported MIR
 - agreement between this model and every EVM implementation
@@ -147,7 +208,7 @@ Any new runtime needs its own evidence.
 
 ## Negative controls
 
-`mutants.sh` copies a translated directory, changes one thing, and recomputes the digests so that integrity checks pass. Each control must fail with the code listed below. For runtime byte mutants, the script also checks that the kernel rejects `Layout mutant k` and that the model shows a counterexample against the reference. It first requires the same Lean template to accept both unmodified runtimes, and it asserts each patched byte's old value, so a control cannot pass because the template or the byte layout broke.
+`mutants.sh` copies an artifact directory, changes one thing, and recomputes the digests so that integrity checks pass. Each control must fail with the code listed below. For runtime byte mutants, the script also checks that the kernel rejects `Layout mutant k` and that the model shows a counterexample against the reference. It first requires the same Lean template to accept both unmodified runtimes, and it asserts each patched byte's old value, so a control cannot pass because the template or the byte layout broke.
 
 | Control | Expected | Model counterexample |
 | --- | --- | --- |
@@ -166,3 +227,24 @@ Any new runtime needs its own evidence.
 | Non-UTF-8 `mir.txt` | `MIR_HEADER` | — |
 | Unknown `proof.status`, `proved` without proof digests | `SOURCE_STATUS` | — |
 | Report path into the artifact directory through a symlink | refused, exit 1, nothing written | — |
+
+The unknown-schema control uses `rattle-evm.build/9`, now that schema 3 is supported.
+
+Given the four Wave 1 directories, `mutants.sh` adds these controls. Runtime byte mutants use the `StoredLayout` and `CallerLayout` templates and the stateful tables.
+
+| Control | Expected | Model counterexample |
+| --- | --- | --- |
+| `stored_counter` `PUSH0 → CALLDATASIZE` before `SSTORE` (0x3e), so it writes slot 4 | `RUNTIME_NOT_PROVED` | `increment()` at slot 0 = 0 leaves slot 0 at 0; the spec gives 1 |
+| `SSTORE → POP` (0x3f) | `RUNTIME_NOT_PROVED` | `failed unsupported`; the spec returns |
+| Step guard `0xfe → 0xfd` (0x74) | `RUNTIME_NOT_PROVED` | slot 0 = 254 reverts; the spec gives 255 |
+| `get` guard `0xff → 0xfe` (0x5a) | `RUNTIME_NOT_PROVED` | `get()` at 255 reverts; the spec returns 255 |
+| Swapped stored runtimes, both directions | `MIR_RUNTIME_MISMATCH` | slot 0 becomes the other k |
+| Creation's last byte, creation's length byte | `CREATION_MISMATCH` | — |
+| `EVM.json` slot 1 alone; slot 1 in both files | `WRAPPER_MISMATCH` | — |
+| `increment` endpoint made payable | `ABI_MISMATCH` | — |
+| Missing `creation.hex` | `DIGEST_MISMATCH` | — |
+| `caller_a` `CALLER → ORIGIN` in `restrictedStep` (0x46) and in `callerAddress` (0x6c) | `RUNTIME_NOT_PROVED` | caller A with another origin reverts, or `callerAddress` returns the origin |
+| Highest address byte `0x11 → 0x22` (0x32), lowest `0x11 → 0x10` (0x45) | `RUNTIME_NOT_PROVED` | caller A reverts |
+| Swapped caller runtimes, both directions | `WRAPPER_MISMATCH` | the configured caller reverts |
+| A third allowed address in both configuration files | `WRAPPER_MISMATCH` | — |
+| An address byte inside `creation.hex` | `CREATION_MISMATCH` | — |
