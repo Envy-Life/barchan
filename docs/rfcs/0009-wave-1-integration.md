@@ -111,6 +111,8 @@ The review found these by reading the code. None has been reproduced. File each 
 | D6 | `guard.rs:75,107` | Generated packages are named `gen/<crate>_evm_guard` and `_evm_table` by crate name only. Two crates with the same name in different packages collide, and packages for deleted crates are never pruned. |
 | D7 | `verification/README.md` | Lean is installed by piping elan's `master` install script, with no digest. Every other tool is pinned and checksummed by `scripts/setup-toolchain.sh`. |
 
+| D8 | `mir/validate.rs` | A real nested branch exports as `op 1.then.1 unsupported Cond`, but validation stops one op earlier with "a comparison is supported only as the branch's test". The build still fails before publication, but the diagnostic does not name the unsupported nesting. Only synthetic input reaches the specific message. Found while adding E5. |
+
 Also recorded, with no change proposed: wrapped MIR schema 3 is unreachable only because `u8` has no comparison; a straight-line `u16` export still gets `build/2`; and the CI toolchain is `stable` while `Cargo.toml` declares `rust-version = "1.89"`.
 
 ### E · Coverage of claims already made
@@ -176,7 +178,7 @@ Run every check on the baseline and again on each cleanup PR's head, in a fresh 
 - [ ] Replay a baseline schema 2 manifest and a baseline schema 3 manifest with the new binary. Malformed calls still revert with empty data. A failed build preserves the prior outputs. `translate` output stays `unchecked`.
 - [ ] Check storage rollback on revert, callers that differ only above the low 128 bits, and the `quote` boundaries `T − 1`, `T` and the last admitted input.
 - [ ] Coverage items E1–E6 land as tests that pass against the unchanged compiler, or move to section D with the failing test.
-- [ ] Issues D1–D7 are filed, each with a reproducing test or a note that it could not be reproduced.
+- [ ] Issues D1–D8 are filed, each with a reproducing test or a note that it could not be reproduced.
 - [ ] Each PR lists its findings with path, impact, fix commit and before/after result, plus every skipped check and remaining gap.
 
 ## Assumptions
