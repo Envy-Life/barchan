@@ -1,10 +1,10 @@
 {
   "schema": "rattle-evm.opcodes/1",
   "result": "agree",
-  "cases": 116,
+  "cases": 118,
   "anvil": "anvil Version: 1.5.1-v1.5.1",
   "hardfork": "cancun",
-  "revision": "a39bf5bd049ddb2e66ad830bd469509479606a1f",
+  "revision": "9fef730fd5c36eedf7252eed55b284c147a18f13",
   "verification_clean": true,
   "method": "anvil_setCode of each program at a fixed address, then eth_call and a mined transaction on loopback",
   "invocation": "verification/opcodes.sh --out <new-dir>",
