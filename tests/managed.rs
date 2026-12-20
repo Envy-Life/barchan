@@ -131,7 +131,8 @@ fn scenarios(lines: &[&str]) -> Scenarios {
 fn drive(lines: &[&str]) -> (Vec<Option<Effect>>, Managed) {
     let s = scenarios(lines);
     let m = model();
-    let Action::Deploy { args, .. } = &s.steps[0].action else { panic!("{lines:?} starts with a deployment") };
+    let Action::Deploy(creation) = &s.steps[0].action else { panic!("{lines:?} starts with a deployment") };
+    let args = &s.creation_args(creation, m.constructor()).unwrap();
     let (mut state, effect) = m.deploy(args, s.steps[0].value).expect("the deployment succeeds");
     let mut effects = vec![Some(effect)];
     for step in &s.steps[1..] {
@@ -259,7 +260,8 @@ fn the_constructor_rejects_zero_accounts_value_and_malformed_words() {
     let m = model();
     for line in rejected_deployments() {
         let s = scenarios(&[line.as_str()]);
-        let Action::Deploy { args, .. } = &s.steps[0].action else { panic!() };
+        let Action::Deploy(creation) = &s.steps[0].action else { panic!() };
+        let args = &s.creation_args(creation, m.constructor()).unwrap();
         assert!(m.deploy(args, s.steps[0].value).is_none(), "`{line}` must fail");
     }
 }
@@ -438,10 +440,16 @@ fn the_managed_scenarios_are_rendered_from_their_sources() {
     let parsed = Scenarios::parse(&text).unwrap();
     assert_eq!(parsed.accounts.len(), ACCOUNTS.len());
     assert!(text.contains(&format!("mint b b {M}\n")), "row 3c mints M");
-    parsed.check_constructor(model().constructor_arity()).unwrap();
-    for (crate_name, arity) in [("token", 2), ("token_alt", 2), ("ledger", 2), ("ledger_alt", 2)] {
+    parsed.check_constructor(model().constructor()).unwrap();
+    for crate_name in ["token", "token_alt", "ledger", "ledger_alt"] {
+        let oracle = Oracle::parse(&example(crate_name, "ORACLE")).unwrap();
+        let constructor = match (oracle.token(), oracle.ledger()) {
+            (Some(t), None) => t.constructor(),
+            (None, Some(l)) => l.constructor(),
+            _ => panic!("{crate_name} selects one stateful model"),
+        };
         let s = Scenarios::parse(&example(crate_name, "SCENARIOS")).unwrap();
-        s.check_constructor(arity).unwrap_or_else(|e| panic!("{crate_name}: {e:#}"));
+        s.check_constructor(constructor).unwrap_or_else(|e| panic!("{crate_name}: {e:#}"));
     }
     for example in ["managed_token", "managed_token_alt"] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(example).join("SCENARIOS");
@@ -462,8 +470,9 @@ fn every_rendered_history_keeps_the_supply_equal_to_the_balances() {
     let (mut calls, mut deployments) = (0, 0);
     for step in &s.steps {
         match &step.action {
-            Action::Deploy { args, .. } => {
-                if let Some((fresh, _)) = m.deploy(args, step.value) {
+            Action::Deploy(creation) => {
+                let args = s.creation_args(creation, m.constructor()).unwrap();
+                if let Some((fresh, _)) = m.deploy(&args, step.value) {
                     state = Some(fresh);
                     deployments += 1;
                 }
@@ -590,6 +599,15 @@ fn the_runner_catches_managed_mutants() {
             )],
             line_of("row 4", "grant a a"),
         ),
+        // Seed 1's Alice owns the contract, so Bob's revoke must fail.
+        (
+            "revoke skips the owner check",
+            vec![(
+                "if iszero(eq(caller(), r0)) { revert(0, 0) }\n                sstore(map_slot(a_0, 4), 0)",
+                "sstore(map_slot(a_0, 4), 0)".to_owned(),
+            )],
+            line_of("Seeded history: SplitMix64 seed 1", "revoke b f"),
+        ),
         (
             "revoke leaves the permission",
             vec![("sstore(map_slot(a_0, 4), 0)", "sstore(map_slot(a_0, 4), 1)".to_owned())],
@@ -599,6 +617,11 @@ fn the_runner_catches_managed_mutants() {
             "mint checks the recipient's permission",
             vec![("let r0 := sload(map_slot(caller(), 4))", "let r0 := sload(map_slot(a_0, 4))".to_owned())],
             line_of("row 1", "mint b a 2"),
+        ),
+        (
+            "mint skips the minter check",
+            vec![("if iszero(eq(r0, 1)) { revert(0, 0) }", String::new())],
+            line_of("row 2", "mint b a 2"),
         ),
         (
             "mint credits the balance twice",
@@ -614,6 +637,18 @@ fn the_runner_catches_managed_mutants() {
             "burn drops its supply write",
             vec![("sstore(0, or(s3_0, shl(128, s3_1)))", String::new())],
             line_of("row 1", "burn a 3"),
+        ),
+        // Bob burns the M − 7 just minted to him; Alice, the owner, holds only 7.
+        (
+            "burn debits the owner, not the caller",
+            vec![
+                ("let r2 := sload(map_slot(caller(), 1))", "let r2 := sload(map_slot(sload(3), 1))".to_owned()),
+                (
+                    "sstore(map_slot(caller(), 1), or(s3_2, shl(128, s3_3)))",
+                    "sstore(map_slot(sload(3), 1), or(s3_2, shl(128, s3_3)))".to_owned(),
+                ),
+            ],
+            line_of("edges", &format!("burn b {}", &*MAX - 7u8)),
         ),
         (
             "burn logs a transfer from zero",

@@ -19,9 +19,10 @@
 //! ```
 //!
 //! Senders, holders and destinations are account names. Amounts and supplies are canonical decimals below
-//! 2²⁵⁶. Each constructor argument is one word: a declared account name is its address, anything else must
-//! be such a decimal. The ledger and the token take `<holder> <supply>`, the managed token
-//! `<owner> <holder> <supply>`. A failed deployment leaves the previous one current.
+//! 2²⁵⁶. Each constructor argument is one word, read as the kind the model's constructor takes at its
+//! position: an account name for an address, such a decimal for a `uint256`. The ledger and the token take
+//! `<holder> <supply>`, the managed token `<owner> <holder> <supply>`. A failed deployment leaves the
+//! previous one current.
 
 use anyhow::{Context, Result, anyhow, bail};
 use num_bigint::BigUint;
@@ -34,10 +35,8 @@ use crate::word::{parse_value, to_word};
 /// One transaction to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// Creation with constructor arguments `args` appended. `words` is the number of arguments a `deploy`
-    /// line lists, which must match the model's constructor; `None` for `deploy-args`, whose exact bytes
-    /// may be malformed on purpose.
-    Deploy { args: Vec<u8>, words: Option<usize> },
+    /// Creation with the constructor arguments of `Scenarios::creation_args` appended.
+    Deploy(Creation),
     /// `move(to, amount)`.
     Move { to: Address, amount: BigUint },
     /// `transfer(to, amount)` (RFC 0007).
@@ -63,7 +62,7 @@ impl Action {
     pub fn calldata(&self) -> Option<Vec<u8>> {
         let w = |v: &BigUint| to_word(v);
         let (signature, words) = match self {
-            Action::Deploy { .. } => return None,
+            Action::Deploy(_) => return None,
             Action::Move { to, amount } => ("move(address,uint256)", vec![to.word(), w(amount)]),
             Action::Transfer { to, amount } => ("transfer(address,uint256)", vec![to.word(), w(amount)]),
             Action::Approve { spender, amount } => ("approve(address,uint256)", vec![spender.word(), w(amount)]),
@@ -77,6 +76,15 @@ impl Action {
         };
         Some([keccak256(signature.as_bytes())[..4].to_vec(), words.concat()].concat())
     }
+}
+
+/// A deployment's constructor arguments, as its line states them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Creation {
+    /// A `deploy` line's arguments as written, one word each. The model's constructor types them.
+    Words(Vec<String>),
+    /// A `deploy-args` line's exact bytes, which may be malformed on purpose.
+    Bytes(Vec<u8>),
 }
 
 /// One line that sends a transaction.
@@ -138,32 +146,39 @@ impl Scenarios {
             .ok_or_else(|| anyhow!("unknown account `{name}`"))
     }
 
-    /// Fails, naming the line, if a `deploy` line lists other than `arity` constructor arguments, so a
+    /// Fails, naming the line, unless every `deploy` line's arguments read as `constructor`'s kinds, so a
     /// line written for another constructor cannot become a silently different creation. Write a deliberately
     /// malformed deployment as `deploy-args`.
-    pub fn check_constructor(&self, arity: usize) -> Result<()> {
+    pub fn check_constructor(&self, constructor: &[AbiType]) -> Result<()> {
         for step in &self.steps {
-            if let Action::Deploy { words: Some(n), .. } = step.action
-                && n != arity
-            {
-                bail!(
-                    "SCENARIOS line {} `{}`: lists {n} constructor arguments, but the model's constructor takes {arity}; write malformed arguments with `deploy-args`",
-                    step.line,
-                    step.text
-                );
+            if let Action::Deploy(creation) = &step.action {
+                self.creation_args(creation, constructor)
+                    .with_context(|| format!("SCENARIOS line {} `{}`", step.line, step.text))?;
             }
         }
         Ok(())
     }
 
-    /// One constructor argument word: a declared account's address, else a canonical decimal.
-    fn argument(&self, text: &str) -> Result<[u8; 32]> {
-        match self.accounts.iter().find(|(n, _)| n == text) {
-            Some((_, address)) => Ok(address.word()),
-            None => parse_value(text, AbiType::Uint256)
-                .map(|v| to_word(&v))
-                .with_context(|| format!("`{text}` is neither a declared account nor a decimal")),
+    /// The bytes to append to the creation code. A `deploy` line's words read by position as `constructor`'s
+    /// kinds: an account name for an `address`, a canonical decimal for a `uint256`.
+    pub fn creation_args(&self, creation: &Creation, constructor: &[AbiType]) -> Result<Vec<u8>> {
+        let words = match creation {
+            Creation::Bytes(bytes) => return Ok(bytes.clone()),
+            Creation::Words(words) => words,
+        };
+        if words.len() != constructor.len() {
+            bail!(
+                "lists {} constructor arguments, but the model's constructor takes {}; write malformed arguments with `deploy-args`",
+                words.len(),
+                constructor.len()
+            );
         }
+        let word = |(text, kind): (&String, &AbiType)| match kind {
+            AbiType::Address => Ok(self.account(text)?.word()),
+            AbiType::Uint256 => Ok(to_word(&parse_value(text, AbiType::Uint256)?)),
+            AbiType::Int(_) | AbiType::Bool => bail!("a constructor takes no {}", kind.abi_name()),
+        };
+        Ok(words.iter().zip(constructor).map(word).collect::<Result<Vec<_>>>()?.concat())
     }
 
     fn step(&self, line: usize, text: &str, words: &[&str]) -> Result<Step> {
@@ -174,12 +189,11 @@ impl Scenarios {
         };
         let (sender, action) = match head {
             ["deploy", sender, args @ ..] if !args.is_empty() => {
-                let words: Vec<[u8; 32]> = args.iter().map(|a| self.argument(a)).collect::<Result<_>>()?;
-                (sender, Action::Deploy { args: words.concat(), words: Some(words.len()) })
+                (sender, Action::Deploy(Creation::Words(args.iter().map(|a| (*a).to_owned()).collect())))
             }
             ["deploy-args", sender, bytes] => {
                 let bytes = hex::decode(bytes.strip_prefix("0x").unwrap_or(bytes)).context("argument bytes")?;
-                (sender, Action::Deploy { args: bytes, words: None })
+                (sender, Action::Deploy(Creation::Bytes(bytes)))
             }
             ["move", sender, to, amount] => (sender, Action::Move { to: self.account(to)?, amount: word(amount)? }),
             ["transfer", sender, to, amount] => {
@@ -208,6 +222,11 @@ impl Scenarios {
 mod tests {
     use super::*;
 
+    /// The ledger's and the token's constructor, `(address holder, uint256 supply)`.
+    const HOLDER_SUPPLY: [AbiType; 2] = [AbiType::Address, AbiType::Uint256];
+    /// The managed token's constructor, `(address owner, address holder, uint256 supply)`.
+    const OWNER_HOLDER_SUPPLY: [AbiType; 3] = [AbiType::Address, AbiType::Address, AbiType::Uint256];
+
     #[test]
     fn a_scenario_parses() {
         let text = "# shared case\naccount a 0x00000000000000000000000000000000000000a1\n\
@@ -216,10 +235,11 @@ mod tests {
         let s = Scenarios::parse(text).unwrap();
         assert_eq!(s.accounts.len(), 2);
         assert_eq!(s.steps.len(), 4);
-        let Action::Deploy { args, words } = &s.steps[0].action else { panic!() };
-        assert_eq!((args.len(), args[63], args[31], *words), (64, 10, 0xa1, Some(2)));
+        let Action::Deploy(creation) = &s.steps[0].action else { panic!() };
+        let args = s.creation_args(creation, &HOLDER_SUPPLY).unwrap();
+        assert_eq!((args.len(), args[63], args[31]), (64, 10, 0xa1));
         assert_eq!(s.steps[2].value, 1);
-        assert_eq!(s.steps[3].action, Action::Deploy { args: vec![1], words: None });
+        assert_eq!(s.steps[3].action, Action::Deploy(Creation::Bytes(vec![1])));
     }
 
     #[test]
@@ -242,7 +262,8 @@ mod tests {
                     account b 0x00000000000000000000000000000000000000b2\n\
                     deploy a b a 7\ngrant a b\nrevoke a b\nmint b a 2\nburn a 3 value 1\n";
         let s = Scenarios::parse(text).unwrap();
-        let Action::Deploy { args, .. } = &s.steps[0].action else { panic!() };
+        let Action::Deploy(creation) = &s.steps[0].action else { panic!() };
+        let args = s.creation_args(creation, &OWNER_HOLDER_SUPPLY).unwrap();
         assert_eq!((args.len(), args[31], args[63], args[95]), (96, 0xb2, 0xa1, 7), "owner, holder, supply");
         let selectors: Vec<String> =
             s.steps[1..].iter().map(|st| hex::encode(&st.action.calldata().unwrap()[..4])).collect();
@@ -263,13 +284,31 @@ mod tests {
         let text = "account a 0x00000000000000000000000000000000000000a1\n\
                     deploy a a 7\ndeploy-args a 0x01\ndeploy a a\n";
         let s = Scenarios::parse(text).unwrap();
-        let err = format!("{:#}", s.check_constructor(2).unwrap_err());
+        let err = format!("{:#}", s.check_constructor(&HOLDER_SUPPLY).unwrap_err());
         assert!(err.contains("line 4 `deploy a a`: lists 1 constructor arguments"), "{err}");
         let ok = Scenarios::parse(
             "account a 0x00000000000000000000000000000000000000a1\ndeploy a a 7\ndeploy-args a 0x01\n",
         );
-        ok.unwrap().check_constructor(2).unwrap();
-        assert!(Scenarios::parse(text).unwrap().check_constructor(3).is_err());
+        ok.unwrap().check_constructor(&HOLDER_SUPPLY).unwrap();
+        assert!(Scenarios::parse(text).unwrap().check_constructor(&OWNER_HOLDER_SUPPLY).is_err());
+    }
+
+    /// Each word reads as the kind at its position, so a decimal cannot stand for an address or an account
+    /// for a supply. The token's `deploy a 7 a` once deployed to the address 7 with Alice's address as the supply.
+    #[test]
+    fn constructor_words_read_by_kind() {
+        let base = "account a 0x00000000000000000000000000000000000000a1\n";
+        for (line, constructor, needle) in [
+            ("deploy a 7 a", &HOLDER_SUPPLY[..], "line 2 `deploy a 7 a`: unknown account `7`"),
+            ("deploy a a 7 a", &OWNER_HOLDER_SUPPLY[..], "unknown account `7`"),
+            ("deploy a a a a", &OWNER_HOLDER_SUPPLY[..], "line 2 `deploy a a a a`"),
+            ("deploy a b 1", &HOLDER_SUPPLY[..], "unknown account `b`"),
+            ("deploy a a 01", &HOLDER_SUPPLY[..], "line 2"),
+        ] {
+            let s = Scenarios::parse(&format!("{base}{line}\n")).unwrap();
+            let err = format!("{:#}", s.check_constructor(constructor).unwrap_err());
+            assert!(err.contains(needle), "{line}: {err}");
+        }
     }
 
     #[test]
@@ -282,7 +321,6 @@ mod tests {
             (format!("{base}melt a 1\n"), "line 2"),
             (format!("{base}burn a\n"), "line 2"),
             (format!("{base}deploy a\n"), "line 2"),
-            (format!("{base}deploy a b 1\n"), "neither a declared account nor a decimal"),
             (format!("{base}deploy a a 1 value x\n"), "line 2"),
             (base.to_owned(), "no transactions"),
         ] {

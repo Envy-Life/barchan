@@ -5,10 +5,9 @@
 //! opcode trace (which positions were written and the return data), the getters through `eth_call`, and the raw
 //! words at the model's positions. A reverted step must leave every getter and slot unchanged and log nothing.
 //! After every step the model's state must also satisfy the model's invariant, such as a supply equal to the
-//! sum of the balances, and for a model that conserves supply the runtime's own `balanceOf` over the named
-//! accounts must sum to its `totalSupply`. Every `deploy` line must list as many words as the model's
-//! constructor takes.
-//! The model states the contract's ABI itself, and `Action::calldata` encodes each call, rather than either
+//! sum of the balances, and where the model's supply is the sum of its balances the runtime's own `balanceOf`
+//! over the named accounts must sum to its `totalSupply`. Every `deploy` line's words must read as the kinds
+//! the model's constructor takes. The model states the contract's ABI itself, and `Action::calldata` encodes each call, rather than either
 //! reading it from the artifacts. A malformed call to each endpoint of the latest deployment must revert with
 //! empty data.
 //!
@@ -16,14 +15,13 @@
 //! status, contract address and installed digest, return data, logs, written positions and the words at the
 //! model's positions afterwards.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
+use num_bigint::BigUint;
 use serde_json::{Map, Value, json};
 
 use super::{Report, malformed, unknown_calls};
 use crate::address::Address;
 use crate::artifacts::{Published, sha256_hex};
-use num_bigint::BigUint;
-
 use crate::oracle::{Effect, Stateful, selector, word};
 use crate::scenarios::{Action, Scenarios, Step};
 use crate::tools::anvil::{Log, Mined, Node, Outcome, Trace};
@@ -54,7 +52,7 @@ pub(super) fn run<M: Stateful>(
             bail!("the contract has no `{signature}`, which its model needs");
         }
     }
-    scenarios.check_constructor(model.constructor_arity())?;
+    scenarios.check_constructor(model.constructor())?;
     let r = Run { node, p, model, accounts: &scenarios.accounts };
     let mut current: Option<Current<M::State>> = None;
     let mut record = vec![];
@@ -64,8 +62,9 @@ pub(super) fn run<M: Stateful>(
         let mut entry =
             json!({ "line": step.line, "text": step.text, "from": step.sender.to_string(), "value": step.value });
         match &step.action {
-            Action::Deploy { args, .. } => {
-                if let Some(deployed) = r.deploy(step, args, &mut entry, report)? {
+            Action::Deploy(creation) => {
+                let args = scenarios.creation_args(creation, model.constructor()).with_context(|| name.clone())?;
+                if let Some(deployed) = r.deploy(step, &args, &mut entry, report)? {
                     current = Some(deployed);
                 }
             }
@@ -184,7 +183,7 @@ impl<M: Stateful> Run<'_, M> {
             let want = Outcome::Returned(word(&want).expect("a word").to_vec());
             report.check(format!("{name}: {what}"), got == want, || format!("got {got:?}, want {want:?}"));
         }
-        if self.model.conserves_supply() {
+        if self.model.supply_is_sum_of_balances() {
             self.observed_supply(c, name, report)?;
         }
         let mut words = vec![];
@@ -196,9 +195,7 @@ impl<M: Stateful> Run<'_, M> {
         }
         Ok(words)
     }
-}
 
-impl<M: Stateful> Run<'_, M> {
     /// For a model whose supply is the sum of its balances: the runtime's `balanceOf` over the named
     /// accounts must sum to its `totalSupply`, as the runtime itself reports them. Encoded here, not taken
     /// from the model's getters, so the check reads the runtime alone.

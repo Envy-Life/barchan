@@ -6,8 +6,8 @@
 //!
 //! A call either succeeds with exactly one event or fails. A failure changes nothing, which is the model of
 //! an empty revert with full rollback. RFC 0017's managed token (`managed`) keeps the same ledger and adds
-//! `mint` and `burn`, which the fixed-supply token never calls. Absent balances and allowances are zero, and a zero value is never
-//! stored, so two models are equal exactly when every getter agrees.
+//! `mint` and `burn`, which the fixed-supply token never calls. Absent balances and allowances are zero, and a
+//! zero value is never stored, so two models are equal exactly when every getter agrees.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -16,7 +16,7 @@ use anyhow::{Result, bail};
 use num_bigint::BigUint;
 
 use crate::address::Address;
-use crate::codegen::abi::keccak256;
+use crate::codegen::abi::{AbiType, keccak256};
 use crate::layout;
 use crate::oracle::{Effect, ExpectedLog, Stateful, constructor_args, selector, word};
 use crate::scenarios::Action;
@@ -248,8 +248,12 @@ impl Stateful for TokenModel {
         &SIGNATURES
     }
 
-    fn constructor_arity(&self) -> usize {
-        2
+    fn constructor(&self) -> &'static [AbiType] {
+        &[AbiType::Address, AbiType::Uint256]
+    }
+
+    fn supply_is_sum_of_balances(&self) -> bool {
+        true
     }
 
     /// Creation fails on the arguments `constructor_args` rejects or on the zero holder.
@@ -268,7 +272,12 @@ impl Stateful for TokenModel {
             Action::TransferFrom { from, to, amount } => {
                 Call::TransferFrom { from: *from, to: *to, value: amount.clone() }
             }
-            other => bail!("the token model has no {other:?}"),
+            Action::Deploy(_)
+            | Action::Move { .. }
+            | Action::Grant { .. }
+            | Action::Revoke { .. }
+            | Action::Mint { .. }
+            | Action::Burn { .. } => bail!("the token model has no {action:?}"),
         };
         if value != 0 {
             return Ok(None);
@@ -326,9 +335,6 @@ pub fn history(seed: u64, holder: Address, supply: &BigUint, accounts: &[Address
     let callers: Vec<Address> = accounts.iter().copied().filter(|a| *a != Address::ZERO).collect();
     assert!(!callers.is_empty(), "a history needs a nonzero account");
     let mut g = SplitMix64(seed);
-    let pick = |g: &mut SplitMix64, from: &[Address]| from[(g.next() % from.len() as u64) as usize];
-    let w = BigUint::from(1u8) << 128u32;
-    let fixed = [BigUint::ZERO, BigUint::from(1u8), &w - 1u8, w.clone(), &w + 1u8, MAX.clone()];
     let mut steps = vec![];
     for _ in 0..len {
         let caller = pick(&mut g, &callers);
@@ -337,15 +343,16 @@ pub fn history(seed: u64, holder: Address, supply: &BigUint, accounts: &[Address
         let relevant = match method {
             0 => token.balance_of(caller),
             1 => token.allowance(caller, x),
-            _ if g.next().is_multiple_of(2) => token.allowance(x, caller),
-            _ => token.balance_of(x),
+            // Only a delegated transfer draws again, for the spender's allowance or the source's balance.
+            _ => {
+                if g.next().is_multiple_of(2) {
+                    token.allowance(x, caller)
+                } else {
+                    token.balance_of(x)
+                }
+            }
         };
-        let value = match g.next() % 9 {
-            i @ 0..=5 => fixed[i as usize].clone(),
-            6 => relevant,
-            7 => (relevant + 1u8).min(MAX.clone()),
-            _ => g.word(),
-        };
+        let value = amount(&mut g, relevant);
         let call = match method {
             0 => Call::Transfer { to: x, value },
             1 => Call::Approve { spender: x, value },
@@ -356,6 +363,29 @@ pub fn history(seed: u64, holder: Address, supply: &BigUint, accounts: &[Address
         steps.push(Step { caller, call });
     }
     steps
+}
+
+/// One of `from`, uniformly, from one draw of `g`. The managed token's history shares it.
+pub(crate) fn pick(g: &mut SplitMix64, from: &[Address]) -> Address {
+    from[(g.next() % from.len() as u64) as usize]
+}
+
+/// An amount from one draw of `g`, a second for a uniform word: 0, 1, 2¹²⁸ − 1, 2¹²⁸, 2¹²⁸ + 1, `M`,
+/// `relevant`, `relevant + 1` capped at `M`, or a uniform word, each equally likely. The managed token's
+/// history shares it.
+pub(crate) fn amount(g: &mut SplitMix64, relevant: BigUint) -> BigUint {
+    let w = || BigUint::from(1u8) << 128u32;
+    match g.next() % 9 {
+        0 => BigUint::ZERO,
+        1 => BigUint::from(1u8),
+        2 => w() - 1u8,
+        3 => w(),
+        4 => w() + 1u8,
+        5 => MAX.clone(),
+        6 => relevant,
+        7 => (relevant + 1u8).min(MAX.clone()),
+        _ => g.word(),
+    }
 }
 
 #[cfg(test)]
