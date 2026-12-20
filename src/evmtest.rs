@@ -77,7 +77,7 @@ pub fn published(dir: &Path) -> Result<Published> {
     let export = published_export(dir)?;
     let wrapper = read_wrapper(dir, &manifest)?;
     let (abi, source) = codegen::contract(&export, wrapper.as_ref())?;
-    if manifest["schema"] == artifacts::SCHEMA_WRAPPED {
+    if manifest["schema"] == artifacts::SCHEMA_3 {
         check_derived(dir, &manifest, &export, &abi, &source, wrapper.is_some())?;
     }
     // The labels must describe mir.txt: a relabelled manifest would have skipped the checks above.
@@ -109,7 +109,7 @@ pub fn published(dir: &Path) -> Result<Published> {
 fn read_wrapper(dir: &Path, manifest: &Value) -> Result<Option<Wrapper>> {
     let build_json = dir.join("build.json");
     let config = dir.join(wrapper::FILE);
-    if manifest["schema"] != artifacts::SCHEMA_WRAPPED {
+    if manifest["schema"] != artifacts::SCHEMA_3 {
         let has_config = wrapper::present(dir)? || manifest["outputs"].get(wrapper::FILE).is_some();
         ensure!(!has_config, "{} has {} but schema {}", dir.display(), wrapper::FILE, manifest["schema"]);
         return Ok(None);

@@ -58,9 +58,11 @@ use crate::mir::ir::{BinOp, Function, Local, LocalId, Mode, Op, Operand, Ty, is_
 pub const MAGIC: &str = "rattle-evm-mir";
 /// The schema of an export whose functions are all straight-line.
 pub const SCHEMA: u32 = 2;
+/// The schema of an export in which some function has a top-level branch (RFC 0004).
+pub const SCHEMA_BRANCHING: u32 = 3;
 pub const ADAPTER: &str = "rattle-evm-export";
 /// Each schema this translator reads, paired with the one adapter version that writes it.
-pub const SCHEMAS: &[(u32, &str)] = &[(2, "0.2.0"), (3, "0.3.0")];
+pub const SCHEMAS: &[(u32, &str)] = &[(SCHEMA, "0.2.0"), (SCHEMA_BRANCHING, "0.3.0")];
 
 /// Upper bounds on the counts an export declares, so a corrupt count fails cleanly instead of allocating.
 const MAX_FUNCTIONS: usize = 1 << 10;
@@ -189,7 +191,7 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
     if l.lines.next().is_some() {
         bail!("data after the last function's `end`");
     }
-    if schema == 3 && !functions.iter().any(Function::branches) {
+    if schema == SCHEMA_BRANCHING && !functions.iter().any(Function::branches) {
         bail!("a schema 3 export has no branch; straight-line exports use schema 2");
     }
 
@@ -276,7 +278,7 @@ fn parse_signature_and_body(l: &mut Lines, path: Vec<String>, item_id: u64, sche
         locals.push(Local { id, param, ty });
     }
 
-    let body = if schema == 2 { flat_ops(l)? } else { branching_ops(l)? };
+    let body = if schema == SCHEMA { flat_ops(l)? } else { branching_ops(l)? };
     l.exactly("end", 0)?;
     Ok(Function { path, item_id, generics, entry_start, params, result, locals, body })
 }

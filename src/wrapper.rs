@@ -1,4 +1,5 @@
-//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel` (Wave 1, RFCs 0002 and 0003).
+//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel`: a stored counter (RFC 0002) or
+//! a caller restriction (RFC 0003).
 //!
 //! Absence selects the pure ABI. A present file must parse exactly: one JSON object with no duplicate, extra
 //! or missing fields, a known version and kind, and integer fields where integers are expected. A rejected

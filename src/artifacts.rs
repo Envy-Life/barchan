@@ -17,14 +17,17 @@ use crate::wrapper::{self, WrapperFile};
 
 /// The manifest schema of a pure contract built from a schema 2 export.
 pub const SCHEMA: &str = "rattle-evm.build/2";
-/// The manifest schema of a wrapped contract (Wave 1) or of a version 3 MIR export (RFC 0004): ordered
-/// endpoints, source items and the wrapper, `null` for the pure ABI.
-pub const SCHEMA_WRAPPED: &str = "rattle-evm.build/3";
+/// The manifest schema of every other build: a contract with a storage (RFC 0002) or caller (RFC 0003) wrapper,
+/// or a pure contract from a schema 3 MIR export (RFC 0004). It records ordered endpoints, source items and the
+/// wrapper, `null` for the pure ABI.
+pub const SCHEMA_3: &str = "rattle-evm.build/3";
+/// The former name of `SCHEMA_3`, which also labels unwrapped builds.
+pub const SCHEMA_WRAPPED: &str = SCHEMA_3;
 
 /// The manifest schema a build of `export` with or without a wrapper records: schema 2 only for a pure contract
 /// from a schema 2 export, so the RFC 0001 manifests are unchanged.
 pub fn manifest_schema(export: &Export, wrapped: bool) -> &'static str {
-    if wrapped || export.schema != export::SCHEMA { SCHEMA_WRAPPED } else { SCHEMA }
+    if wrapped || export.schema != export::SCHEMA { SCHEMA_3 } else { SCHEMA }
 }
 /// The `proof.status` of a build whose Rattle proofs were checked.
 pub const PROVED: &str = "proved";
@@ -65,7 +68,7 @@ pub fn output_names(crate_name: &str, wrapped: bool) -> Vec<String> {
     names
 }
 
-/// Builds the pure contract under schema 2.
+/// Builds the pure contract, under the schema `manifest_schema` picks for `opts.export`.
 pub fn build(opts: &Options) -> Result<Built> {
     build_wrapped(opts, None)
 }
@@ -260,8 +263,8 @@ pub fn read_verified(dir: &Path) -> Result<Value> {
     let manifest: Value =
         serde_json::from_slice(&fs::read(&path).with_context(|| format!("could not read {}", path.display()))?)
             .with_context(|| format!("{} is not JSON", path.display()))?;
-    if manifest["schema"] != SCHEMA && manifest["schema"] != SCHEMA_WRAPPED {
-        bail!("{} has schema {}, expected {SCHEMA} or {SCHEMA_WRAPPED}", path.display(), manifest["schema"]);
+    if manifest["schema"] != SCHEMA && manifest["schema"] != SCHEMA_3 {
+        bail!("{} has schema {}, expected {SCHEMA} or {SCHEMA_3}", path.display(), manifest["schema"]);
     }
     let outputs = manifest["outputs"].as_object().with_context(|| format!("{} lists no outputs", path.display()))?;
     for (name, entry) in outputs {

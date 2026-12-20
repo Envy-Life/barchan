@@ -419,7 +419,7 @@ fn an_unused_multiplication_still_bounds_the_input() {
 fn the_manifest_schema_follows_the_export() {
     let quote = export::parse(&real("quote")).unwrap();
     let counter = load("real-counter");
-    assert_eq!(artifacts::manifest_schema(&quote, false), artifacts::SCHEMA_WRAPPED);
+    assert_eq!(artifacts::manifest_schema(&quote, false), artifacts::SCHEMA_3);
     assert_eq!(artifacts::manifest_schema(&counter, false), artifacts::SCHEMA);
-    assert_eq!(artifacts::manifest_schema(&counter, true), artifacts::SCHEMA_WRAPPED);
+    assert_eq!(artifacts::manifest_schema(&counter, true), artifacts::SCHEMA_3);
 }
