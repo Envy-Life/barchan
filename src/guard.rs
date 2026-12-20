@@ -71,19 +71,18 @@ pub fn manifest_entry(f: &Function, shape: &Shape) -> Value {
 }
 
 /// `shapes[i]` belongs to `export.functions[i]`.
-pub fn guard_crate<S: Copy + Into<Shape>>(export: &Export, shapes: &[S]) -> GeneratedCrate {
+pub fn guard_crate(export: &Export, shapes: &[Shape]) -> GeneratedCrate {
     let name = format!("{}_evm_guard", export.crate_name);
     let mut lib = format!(
         "//! {GENERATED}\n//! Each function is called by the EVM contract only for the inputs it requires. Proving each\n//! call shows that the exported function's precondition admits every such input.\n"
     );
-    for (f, s) in export.functions.iter().zip(shapes) {
+    for (f, shape) in export.functions.iter().zip(shapes) {
         let ty = param_ty(f);
-        let shape: Shape = (*s).into();
         lib.push_str(&format!(
             "\n#[total]\npub fn admitted_{fn_name}(x: {ty}) -> {ty}\n    requires {{ x ≤ {max} }}\n{ensures}{{\n    {qualified}(x)\n}}\n",
             fn_name = f.name(),
             max = shape.max_input(),
-            ensures = ensures(&shape),
+            ensures = ensures(shape),
             qualified = f.qualified_name(),
         ));
     }
@@ -103,7 +102,7 @@ pub fn guard_crate<S: Copy + Into<Shape>>(export: &Export, shapes: &[S]) -> Gene
 
 /// A program that prints `<function> x f(x)` for every input each guard admits, in export order.
 /// It is unproved: a test driver, which calls the proved functions only inside their preconditions.
-pub fn table_crate<S: Copy + Into<Shape>>(export: &Export, shapes: &[S]) -> GeneratedCrate {
+pub fn table_crate(export: &Export, shapes: &[Shape]) -> GeneratedCrate {
     let name = format!("{}_evm_table", export.crate_name);
     let mut main = format!("//! {GENERATED}\n\n#[unconfined]\nfn main() {{\n");
     for (i, (f, s)) in export.functions.iter().zip(shapes).enumerate() {
@@ -112,7 +111,7 @@ pub fn table_crate<S: Copy + Into<Shape>>(export: &Export, shapes: &[S]) -> Gene
             ty = param_ty(f),
             fn_name = f.name(),
             qualified = f.qualified_name(),
-            max = Into::<Shape>::into(*s).max_input(),
+            max = s.max_input(),
         ));
     }
     main.push_str("}\n");
