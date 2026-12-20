@@ -1,6 +1,6 @@
 # RFC 0019 · Maintain rattle-evm as an open-source project
 
-**Status** Proposed · **Date** 2026-12-21 · **Baseline** `f83d875` · **Builds on** [the Wave 1 review](0009-wave-1-integration.md), [stateful verification](0008-stateful-verification.md) and [Wave 3](0017-wave-3-contract-authoring.md)
+**Status** Implemented on `feat/0019-repository-quality`, not merged; see [the implementation record](#implementation-record) · **Date** 2026-12-21 · **Baseline** `f83d875` · **Builds on** [the Wave 1 review](0009-wave-1-integration.md), [stateful verification](0008-stateful-verification.md) and [Wave 3](0017-wave-3-contract-authoring.md)
 
 A first-time contributor wants to change a contract declaration. An agent in a fresh checkout needs to review it tomorrow. Can both find the rule, reproduce the same result and tell which claims the evidence supports without reading prior conversations?
 
@@ -15,13 +15,13 @@ At the baseline, [RFC 0008](0008-stateful-verification.md) still describes a dra
 ## Acceptance criteria
 
 - [ ] **First contribution.** From the README, a newcomer can identify the experimental scope, install prerequisites, run a fast check without bootstrapping Rattle, and find the full checked build. Distinguish time, memory, platform and submodule requirements. Make it easy to report a bug, propose a change and supply test evidence. Explain review expectations, community conduct and where to report security concerns privately. Verify project contacts and reporting routes before publishing them.
-- [ ] **Agent handoff.** Keep shared constraints and links in [AGENTS.md](../../AGENTS.md), task-specific procedures in skills and contributor guides. A fresh session can locate the applicable standard, choose [checks](../../.agents/skills/verify/SKILL.md) and resume from a revision, expected result and known gaps. Human docs and skills share the same instructions where they overlap. Verify that Claude and Codex entry points resolve, including after file moves. No contributor needs an AI client to run the checks.
-- [ ] **Code and file structure.** Give readers a short map of how a declaration reaches validation, code generation, publication and replay. Explain which module owns each decision. Fix misplaced responsibilities, duplicated rules and dead paths where the review finds them. Keep the oracle, interpreter and Lean specification independent. Preserve public imports and documented commands.
-- [ ] **Tests and generated files.** Make it clear where a new rule, regression test and example belong. Distinguish real exports from synthetic [fixtures](../../tests/fixtures/README.md), and reviewed evidence from disposable output. Document provenance and regeneration. An isolated test run cannot consume old outputs or overwrite another checkout's work.
-- [ ] **Standards and automation.** Apply the [Rust standard](../standards/rust.md) to changed code. Cover Rattle and Bazel exports, Lean proof audits, shell failure handling and documentation links. Document public interfaces, units, invariants and errors where readers use them. Run repeatable checks locally and in CI, with an actionable failure example for each new rule.
-- [ ] **Open-source maintenance.** Align the license file, package metadata and third-party attribution with the declared license. Document supported versions, dependency and toolchain updates, release status, and compatibility expectations for the CLI, MIR and manifests. Preserve existing pins for this review.
-- [ ] **Build integrity.** Check workflow permissions, dependency locks, download verification and cache behavior. Show which checks a fork can run without credentials. Document any owner-only action without changing repository settings, inventing contacts or publishing packages.
-- [ ] **Evidence a reader can trust.** Reconcile current docs, RFC status, CLI help and actual checks. Preserve dated reports as historical evidence. For each verification claim identify the artifact, assumptions, command and whether CI runs it. Keep source proofs, guard proofs, host runs, sampled transactions and Lean theorems distinct. Document omissions and incomplete checks explicitly.
+- [x] **Agent handoff.** Keep shared constraints and links in [AGENTS.md](../../AGENTS.md), task-specific procedures in skills and contributor guides. A fresh session can locate the applicable standard, choose [checks](../../.agents/skills/verify/SKILL.md) and resume from a revision, expected result and known gaps. Human docs and skills share the same instructions where they overlap. Verify that Claude and Codex entry points resolve, including after file moves. No contributor needs an AI client to run the checks.
+- [x] **Code and file structure.** Give readers a short map of how a declaration reaches validation, code generation, publication and replay. Explain which module owns each decision. Fix misplaced responsibilities, duplicated rules and dead paths where the review finds them. Keep the oracle, interpreter and Lean specification independent. Preserve public imports and documented commands.
+- [x] **Tests and generated files.** Make it clear where a new rule, regression test and example belong. Distinguish real exports from synthetic [fixtures](../../tests/fixtures/README.md), and reviewed evidence from disposable output. Document provenance and regeneration. An isolated test run cannot consume old outputs or overwrite another checkout's work.
+- [x] **Standards and automation.** Apply the [Rust standard](../standards/rust.md) to changed code. Cover Rattle and Bazel exports, Lean proof audits, shell failure handling and documentation links. Document public interfaces, units, invariants and errors where readers use them. Run repeatable checks locally and in CI, with an actionable failure example for each new rule.
+- [x] **Open-source maintenance.** Align the license file, package metadata and third-party attribution with the declared license. Document supported versions, dependency and toolchain updates, release status, and compatibility expectations for the CLI, MIR and manifests. Preserve existing pins for this review.
+- [x] **Build integrity.** Check workflow permissions, dependency locks, download verification and cache behavior. Show which checks a fork can run without credentials. Document any owner-only action without changing repository settings, inventing contacts or publishing packages.
+- [x] **Evidence a reader can trust.** Reconcile current docs, RFC status, CLI help and actual checks. Preserve dated reports as historical evidence. For each verification claim identify the artifact, assumptions, command and whether CI runs it. Keep source proofs, guard proofs, host runs, sampled transactions and Lean theorems distinct. Document omissions and incomplete checks explicitly.
 
 ## Demonstrate the result
 
@@ -37,3 +37,20 @@ For structural changes, compare before and after on the same pins in isolated ch
 Finish with a concise handoff listing the revision, concrete improvements, checks run, skipped checks and unresolved decisions. Keep detailed logs with the implementation.
 
 [Wave 4](0018-wave-4-amm.md) can proceed independently. Coordinate changes to shared interfaces and rerun affected checks on the integrated revision. This review adds no contract features, changes no proof assumptions and sets no PR boundaries.
+
+## Implementation record
+
+Evidence: [`verification/evidence/rfc-0019/`](../../verification/evidence/rfc-0019/README.md), a full run on `afabfcf` beside a baseline run of `main` (`8f51d30`) on the same pins. All 129 artifact digests match.
+
+**First contribution** stays open. The README, [CONTRIBUTING.md](../../CONTRIBUTING.md), issue and PR templates cover the rest, but there is no private route for security or conduct reports yet. [SECURITY.md](../../SECURITY.md) says so, and enabling one is an [owner action](../maintenance.md#owner-only-actions); no contact was invented.
+
+| Exercise | Observed |
+| --- | --- |
+| Quick start, human and agent | A clean clone and a fresh agent session following [AGENTS.md](../../AGENTS.md) each got 144 passed, 0 failed, 27 ignored, with a clean `git status`. The agent reported four ambiguities in the fast-check list and docs, since fixed |
+| Duplicate field in a disposable copy of `token` | `` 9:9: duplicate name `balances`: already declared at 7:9 as a storage field ``, exit 1; the last good build's digests were unchanged. [docs/architecture.md](../architecture.md) traces the field to its owning rule and test |
+| `counter` and `add_two` at 254, translated on loopback Anvil | `counter` returns 255 and `add_two` reverts. `check.sh` on the translated export proves the runtime but reports `source_proof.status: unchecked` |
+| Substitute `token_alt` | [docs/verification-claims.md](../verification-claims.md) names replay as its only coverage. `token-mutants.sh` rejects its runtime (`RUNTIME_NOT_PROVED`), creation code with resealed digests (`CREATION_MISMATCH`) and record (`DEPLOYMENT_MISMATCH`) |
+
+Behavior changes, each with a reproducer: the `VECTORS` runner refuses plans it cannot evaluate instead of panicking (`the_vector_runner_refuses_steps_it_cannot_evaluate`), and `CONTRACT` reserves every plan type name such as `uint64`. No published artifact changed.
+
+CI's `runtime-proofs` job has failed on `main` since the token proofs merged in #18. `check.sh` now replays the Lean kernel once per proof environment, which cuts `mutants.sh` from more than 76 minutes to under one, but a clean build still needs about 15 GiB ([resources](../../verification/README.md#resources)). A larger runner is an owner decision.
