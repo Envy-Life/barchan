@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0c0e">
+  <title>rattle-evm — Will the proof catch the edit?</title>
+  <meta name="description" content="Change one digit. Compare a Solidity contract with a handwritten Lean model and a function checked directly in Rattle. Replay the compiled counter on all 256 inputs.">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="calls.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body id="top">
+<header class="wrap">
+  <a class="brand" href="#top"><img src="mark.svg" width="34" height="34" alt="">rattle-evm</a>
+  <nav aria-label="On this page"><a href="#compare">Compare</a><a href="#prototype">Prototype</a><a href="#proofs">Proof notes</a></nav>
+</header>
+<main>
+  <section class="hero wrap">
+    <div class="lead">
+      <h1>Will the proof<br><em>catch the edit?</em></h1>
+      <p>I changed <code>+1</code> to <code>+2</code> in Solidity. My proof still passed for the old Lean model. In Rattle, the same edit stopped the build.</p>
+      <button class="play" id="watch" aria-haspopup="dialog"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 1 15 8 2 15Z" fill="currentColor"/></svg>Watch the film <span>0:14</span></button>
+    </div>
+    <figure aria-label="Rattle build result">
+      <svg class="orbit" viewBox="0 0 560 490" aria-hidden="true">
+        <defs><path id="cross" d="M-6 0H6M0-6V6"/></defs>
+        <g fill="none" stroke="#545557">
+          <circle cx="280" cy="245" r="228" stroke-dasharray="2 9" stroke-width="2"/>
+          <circle cx="280" cy="245" r="188"/>
+          <path d="M16 245H39M521 245H544"/>
+          <g stroke="#888"><use href="#cross" x="16" y="245"/><use href="#cross" x="544" y="245"/></g>
+        </g>
+        <g id="ticks"></g>
+        <circle id="arc" cx="280" cy="245" r="188" pathLength="100" transform="rotate(-90 280 245)" fill="none" stroke="var(--orange)" stroke-width="3"/>
+        <circle id="pointer" cx="280" cy="57" r="8" fill="var(--orange)"/>
+        <g text-anchor="middle">
+          <text x="280" y="161" class="label">RULE &nbsp; x + 1</text>
+          <text x="186" y="294" class="math" font-style="italic">x</text>
+          <text x="278" y="283" id="plus">+</text>
+          <text x="368" y="294" id="digit" class="math">2</text>
+          <text x="280" y="356" class="label" id="verdict">Build stopped</text>
+        </g>
+      </svg>
+      <figcaption>
+        <button class="edit" aria-label="Change the function between adding one and adding two">Restore +1</button>
+        <span class="reader" id="message" role="status"></span>
+      </figcaption>
+    </figure>
+  </section>
+  <section id="compare" class="wrap chapter">
+    <div>
+      <div class="eyebrow">01 &nbsp; / &nbsp; Same edit, two workflows</div>
+      <h2>What did<br><em>you prove?</em></h2>
+      <p>Rattle checks the function against its rule during the build. There’s no second copy of the logic to keep in sync.</p>
+      <button class="edit">Restore +1</button>
+    </div>
+    <div class="copy">
+      <h3>Solidity + Lean</h3>
+      <div class="writes"><div>Solidity contract<span>41 → <b class="actual">43</b></span></div><div>Handwritten Lean model<span>41 → 42</span></div></div>
+      <p id="lean-result">The proof still passes for the old model.</p>
+      <h3>Rattle</h3>
+      <div class="writes"><div>Function body<span>41 → <b class="actual">43</b></span></div><div>Required result<span>41 → 42</span></div></div>
+      <p id="rattle-result">The build stops before it can emit bytecode.</p>
+      <details><summary>See the exact comparison</summary>
+        <p>In the first workflow I wrote the addition twice, once in Solidity and once as a standalone Lean model. Editing the Solidity file leaves the model untouched. When I updated the model too, Lean rejected the old proof.</p>
+        <p>Rattle checks the implementation against its own specification. For this function, the default tactic handles the proof automatically. The edit broke both the promised result and the overflow check.</p>
+        <a href="examples.zip" download class="external">Download the examples ↓</a>
+      </details>
+    </div>
+  </section>
+  <section id="prototype" class="wrap chapter">
+    <div><div class="eyebrow">02 &nbsp; / &nbsp; Working prototype</div><h2>Replay the<br><em>counter.</em></h2>
+      <p>rattle-evm compiles small functions proved in <a class="external" href="https://github.com/anthropics/rattle">Rattle</a> into Ethereum contracts. Here’s the original <code>+1</code> contract. I ran every eight-bit input on a local chain.</p>
+      <p>The proof assumes the input is below 255. The compiler generates a check to enforce that limit. Try the last two inputs.</p>
+    </div>
+    <div class="demo">
+      <div class="eyebrow">Recorded calls &nbsp; / &nbsp; Local Anvil</div>
+      <div class="readout"><span id="input">254</span><span class="arrow">→</span><output for="slider" id="result">255</output></div>
+      <input id="slider" type="range" min="0" max="255" step="1" value="254" aria-label="Counter input">
+      <div class="presets" aria-label="Example inputs">
+        <button data-x="0">0</button><button data-x="41">41</button><button data-x="254">254</button><button data-x="255">255</button>
+      </div>
+      <p id="summary" aria-live="polite"></p>
+    </div>
+  </section>
+  <section id="proofs" class="wrap chapter">
+    <div><div class="eyebrow">03 &nbsp; / &nbsp; Proof notes</div><h2>What holds<br><em>today?</em></h2></div>
+    <div class="copy">
+      <p>Rattle checks the function I wrote. For two contracts, <code>counter</code> and <code>add_two</code>, separate Lean proofs also cover the exact runtime bytecode.</p>
+      <details open><summary>The Rattle function</summary>
+        <pre><code>#[total]
+pub fn increment(x: u8) -> u8
+    <b>requires { x &lt; 255 }</b>
+    ensures { result ≡ x + 1 }
+{
+    x + 1
+}</code></pre>
+        <p>Rattle proves that the function returns its input plus one when the input is below 255. It also checks that the bound chosen by the compiler satisfies this precondition. Both proofs use Rattle’s model of the program.</p>
+      </details>
+      <details><summary>The EVM bytecode</summary>
+        <p>For every call in the project’s EVM model, the Lean theorems specify the returned data or the revert. The model omits gas costs.</p>
+        <p>The compiler pipeline itself has no general correctness proof. Each new runtime needs its own evidence.</p>
+      </details>
+    </div>
+  </section>
+</main>
+<footer class="wrap"><span>Independent compiler experiment · Local execution only</span><a href="#top">Back to top ↑</a></footer>
+<dialog aria-label="rattle-evm launch film">
+  <div class="videoBar"><span>rattle-evm</span><button id="close">Close ×</button></div>
+  <video poster="cover.png" src="rattle-evm.mp4" playsinline controls preload="none" aria-label="Will the proof catch the edit? A 14-second visual comparison with mechanical sound effects."></video>
+</dialog>
+</body>
+</html>
