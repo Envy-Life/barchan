@@ -94,11 +94,11 @@ impl Vectors {
     }
 }
 
-/// SPLITMIX64 (Steele, Lea and Flood, 2014).
-struct SplitMix64(u64);
+/// SPLITMIX64 (Steele, Lea and Flood, 2014). The token histories (RFC 0007) draw from the same pinned stream.
+pub(crate) struct SplitMix64(pub(crate) u64);
 
 impl SplitMix64 {
-    fn next(&mut self) -> u64 {
+    pub(crate) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -106,7 +106,7 @@ impl SplitMix64 {
         z ^ (z >> 31)
     }
 
-    fn word(&mut self) -> BigUint {
+    pub(crate) fn word(&mut self) -> BigUint {
         (0..4).fold(BigUint::from(0u8), |acc, _| (acc << 64u32) + self.next())
     }
 }

@@ -14,6 +14,7 @@ use std::sync::LazyLock;
 use num_bigint::BigUint;
 
 use crate::address::Address;
+use crate::vectors::SplitMix64;
 
 /// `2²⁵⁶ − 1`, the largest value of a `uint256`.
 pub static MAX: LazyLock<BigUint> = LazyLock::new(|| (BigUint::from(1u8) << 256u32) - 1u8);
@@ -145,6 +146,57 @@ impl Token {
 fn call_value_too_large(call: &Call) -> bool {
     let (Call::Transfer { value, .. } | Call::Approve { value, .. } | Call::TransferFrom { value, .. }) = call;
     *value > *MAX
+}
+
+/// One call of a history: its immediate caller and the call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub caller: Address,
+    pub call: Call,
+}
+
+/// A reproducible history of `len` calls on a token issued to `holder`, drawn from SplitMix64 with `seed`.
+///
+/// Callers are the nonzero `accounts`, and address arguments are any of `accounts`, so the zero address
+/// appears when listed. Each method is equally likely. Each amount is one of 0, 1, 2¹²⁸ − 1, 2¹²⁸, 2¹²⁸ + 1,
+/// `M`, the relevant balance or allowance, that plus one, or a uniform word. The relevant value comes from the
+/// model as the history runs, so amounts meet balances and allowances on both sides. The stream is part of
+/// the test's identity: changing it changes the recorded vectors.
+pub fn history(seed: u64, holder: Address, supply: &BigUint, accounts: &[Address], len: usize) -> Vec<Step> {
+    let (mut token, _) = Token::deploy(holder, supply.clone()).expect("a nonzero holder and a supply within M");
+    let callers: Vec<Address> = accounts.iter().copied().filter(|a| *a != Address::ZERO).collect();
+    assert!(!callers.is_empty(), "a history needs a nonzero account");
+    let mut g = SplitMix64(seed);
+    let pick = |g: &mut SplitMix64, from: &[Address]| from[(g.next() % from.len() as u64) as usize];
+    let w = BigUint::from(1u8) << 128u32;
+    let fixed = [BigUint::ZERO, BigUint::from(1u8), &w - 1u8, w.clone(), &w + 1u8, MAX.clone()];
+    let mut steps = vec![];
+    for _ in 0..len {
+        let caller = pick(&mut g, &callers);
+        let (x, y) = (pick(&mut g, accounts), pick(&mut g, accounts));
+        let method = g.next() % 3;
+        let relevant = match method {
+            0 => token.balance_of(caller),
+            1 => token.allowance(caller, x),
+            _ if g.next().is_multiple_of(2) => token.allowance(x, caller),
+            _ => token.balance_of(x),
+        };
+        let r = g.next();
+        let value = match r % 9 {
+            i @ 0..=5 => fixed[i as usize].clone(),
+            6 => relevant,
+            7 => (relevant + 1u8).min(MAX.clone()),
+            _ => g.word(),
+        };
+        let call = match method {
+            0 => Call::Transfer { to: x, value },
+            1 => Call::Approve { spender: x, value },
+            _ => Call::TransferFrom { from: x, to: y, value },
+        };
+        token.apply(caller, &call);
+        steps.push(Step { caller, call });
+    }
+    steps
 }
 
 #[cfg(test)]
