@@ -26,6 +26,7 @@ Each RFC asks one question and answers it with a small, tested contract. RFC 000
 | [0017 · Wave 3](docs/rfcs/0017-wave-3-contract-authoring.md) | Can an author declare the token by name, and extend it with an owner, minters, minting and burning? | `managed_token`, `managed_token_alt` |
 | [0017 · Wave 3](docs/rfcs/0017-wave-3-contract-authoring.md), arithmetic | Can reusable proved helpers multiply and divide `uint256` words, and run only in the nested branch that selects them? | `word_math`, `word_math_alt` |
 | [0018 · Wave 4](docs/rfcs/0018-wave-4-amm.md) | Can a pool settle swaps across two token contracts and preserve the reserve product? | Proposed constant-product pool |
+| [0019 · Repository quality](docs/rfcs/0019-repository-quality.md) | Can people and agents independently reproduce and review a change? | Proposed contribution and verification exercises |
 
 ## Repository layout
 
