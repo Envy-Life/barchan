@@ -150,6 +150,57 @@ pub struct Endpoint {
     pub returns: Vec<PlanValue>,
 }
 
+impl Endpoint {
+    /// What the steps and returned values do, which the mutability must admit.
+    pub fn effects(&self) -> Effects {
+        fn walk(steps: &[Step], e: &mut Effects) {
+            let caller = |values: &[PlanValue]| values.contains(&PlanValue::Caller);
+            for s in steps {
+                e.reads_caller |= match s {
+                    Step::Call { args, .. } | Step::Emit { args, .. } => caller(args),
+                    Step::Require(c) => c.reads_caller(),
+                    Step::Branch { condition, then_steps, else_steps } => {
+                        walk(then_steps, e);
+                        walk(else_steps, e);
+                        condition.reads_caller()
+                    }
+                    Step::Read { keys, .. } => caller(keys),
+                    Step::Write { keys, value, .. } => caller(keys) || *value == PlanValue::Caller,
+                };
+                e.reads_state |= matches!(s, Step::Read { .. });
+                e.writes |= matches!(s, Step::Write { .. } | Step::Emit { .. });
+            }
+        }
+        let mut e = Effects { reads_caller: self.returns.contains(&PlanValue::Caller), ..Effects::default() };
+        walk(&self.steps, &mut e);
+        e
+    }
+}
+
+/// An endpoint's effects, for its mutability check.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Effects {
+    /// Some step reads a storage field.
+    pub reads_state: bool,
+    /// Some value is the caller.
+    pub reads_caller: bool,
+    /// Some step writes a storage field or emits an event.
+    pub writes: bool,
+}
+
+impl Effects {
+    /// Why an endpoint declared `mutability` may not have these effects, completing "a pure endpoint …".
+    pub fn excess(self, mutability: Mutability) -> Option<&'static str> {
+        match mutability {
+            Mutability::Pure if self.reads_state || self.reads_caller || self.writes => {
+                Some("reads or changes state or the caller; declare it view or nonpayable")
+            }
+            Mutability::View if self.writes => Some("writes state or emits; declare it nonpayable"),
+            Mutability::Pure | Mutability::View | Mutability::Nonpayable => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     /// Calls an item listed in `items` with one value per ABI parameter.
@@ -174,6 +225,15 @@ pub enum Condition {
     IsZero(PlanValue),
 }
 
+impl Condition {
+    fn reads_caller(&self) -> bool {
+        match self {
+            Condition::Eq(a, b) | Condition::Ne(a, b) => [a, b].contains(&&PlanValue::Caller),
+            Condition::IsZero(a) => *a == PlanValue::Caller,
+        }
+    }
+}
+
 /// A value a step reads or an endpoint returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanValue {
@@ -188,7 +248,7 @@ pub enum PlanValue {
 }
 
 impl PlanValue {
-    fn parse(text: &str) -> Result<PlanValue> {
+    pub(crate) fn parse(text: &str) -> Result<PlanValue> {
         let parts: Vec<&str> = text.split('.').collect();
         Ok(match parts.as_slice() {
             ["arg", i] => PlanValue::Arg(decimal(i)?),
@@ -267,6 +327,18 @@ impl Plan {
     /// The layout of the item named `name`.
     pub fn item(&self, name: &str) -> Option<&ItemLayout> {
         self.items.iter().find(|l| l.item == name)
+    }
+
+    /// The plan as an `EVM.json` file would spell it: the declarations before the endpoints. RFC 0017 publishes
+    /// this for a crate declared in `CONTRACT`.
+    pub fn file_json(&self) -> Value {
+        let mut recorded = match self.json() {
+            Value::Object(m) => m,
+            _ => unreachable!("a plan is a JSON object"),
+        };
+        let endpoints = recorded.shift_remove("endpoints").expect("a plan has endpoints");
+        recorded.insert("endpoints".into(), endpoints);
+        Value::Object(recorded)
     }
 
     /// The plan as recorded in `build.json`.
