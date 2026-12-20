@@ -76,9 +76,21 @@ case $scan in
 esac
 lake env lean Audit.lean >"$work/axioms.txt" 2>&1 || {
   cat "$work/axioms.txt" >&2; mismatch AXIOM_FORBIDDEN "a final theorem depends on a non-standard axiom"; }
-# Replays every declaration of every RattleVerify module in the kernel, not only the final file.
-lake env leanchecker RattleVerify >"$work/leanchecker.log" 2>&1 || {
-  cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
+# Replays every declaration of every RattleVerify module in the kernel, not only the final file. The replay
+# depends only on the built environment, so it is recorded against the digest of every .olean file and the
+# Lean version, and skipped when this checkout already replayed exactly that environment: mutants.sh calls
+# check.sh once per control on the same proofs. `--clean` deletes the record with .lake.
+environment=$( (lean --version; find .lake/build/lib -name '*.olean' -print0 | sort -z | xargs -0 sha256sum) |
+  sha256sum | cut -d' ' -f1)
+replayed=.lake/leanchecker-replayed
+if [[ $(cat "$replayed" 2>/dev/null) == "$environment" ]]; then
+  leanchecker_result="ok: every RattleVerify module, replayed earlier for this environment"
+else
+  lake env leanchecker RattleVerify >"$work/leanchecker.log" 2>&1 || {
+    cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
+  echo "$environment" >"$replayed"
+  leanchecker_result="ok: every RattleVerify module"
+fi
 
 # --- Bind the artifacts. Digests are integrity checks; the binder compares the whole runtime. ---
 while IFS= read -r -d '' entry; do
@@ -142,6 +154,8 @@ jq -n \
   --arg deployment "$deployment" \
   --arg deployment_sha "$([[ -z $deployment ]] || sha256sum <"$deployment" | cut -d' ' -f1)" \
   --arg replay_steps "$replay_steps" \
+  --arg leanchecker "$leanchecker_result" \
+  --arg environment "$environment" \
   --rawfile sums "$work/sha256sums" \
   'def list: ltrimstr("[") | rtrimstr("]") | split(", ");
   ($b[0].kind) as $kind |
@@ -152,7 +166,8 @@ jq -n \
     mir_link: "RattleVerify.Proof.mir_agrees",
     k: $b[0].k,
     kind: $kind,
-    kernel_check: { lake_build: "ok", leanchecker: "ok: every RattleVerify module", axioms: ($axioms | list) },
+    kernel_check: { lake_build: "ok", leanchecker: $leanchecker, environment_sha256: $environment,
+      axioms: ($axioms | list) },
     toolchain: $toolchain,
     lean: $lean,
     model_revision: $revision,
