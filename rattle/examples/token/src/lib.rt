@@ -1,0 +1,36 @@
+//! RFC 0007: the fixed-supply token's accounting transitions over full 256-bit words.
+//!
+//! A 256-bit word is two `u128` limbs, low limb first: `v = lo + 2¹²⁸·hi` (RFC 0010, P1). Each `if` selects
+//! a carry or a borrow for one limb, so every operation is strict and no library function is called. The plan
+//! reads and writes the balances and allowances; these functions only compute them.
+
+/// Moves `a` from a balance `s` to a different account's balance `d`. Returns the new `(s, d)`.
+#[total]
+pub fn move_balance(sl: u128, sh: u128, dl: u128, dh: u128, al: u128, ah: u128) -> (u128, u128, u128, u128)
+    requires { al + 340282366920938463463374607431768211456 * ah ≤ sl + 340282366920938463463374607431768211456 * sh }
+    requires { dl + 340282366920938463463374607431768211456 * dh + (al + 340282366920938463463374607431768211456 * ah) ≤ 115792089237316195423570985008687907853269984665640564039457584007913129639935 }
+    ensures { result.0 + 340282366920938463463374607431768211456 * result.1 ≡ (sl + 340282366920938463463374607431768211456 * sh) - (al + 340282366920938463463374607431768211456 * ah) }
+    ensures { result.2 + 340282366920938463463374607431768211456 * result.3 ≡ (dl + 340282366920938463463374607431768211456 * dh) + (al + 340282366920938463463374607431768211456 * ah) }
+    ensures { (result.0 + 340282366920938463463374607431768211456 * result.1) + (result.2 + 340282366920938463463374607431768211456 * result.3) ≡ (sl + 340282366920938463463374607431768211456 * sh) + (dl + 340282366920938463463374607431768211456 * dh) }
+{
+    let borrow = sl < al;
+    let nsl = if borrow { sl + (340282366920938463463374607431768211455 - al) + 1 } else { sl - al };
+    let nsh = if borrow { sh - ah - 1 } else { sh - ah };
+    let carry = dl > 340282366920938463463374607431768211455 - al;
+    let ndl = if carry { dl - (340282366920938463463374607431768211455 - al) - 1 } else { dl + al };
+    let ndh = if carry { dh + ah + 1 } else { dh + ah };
+    (nsl, nsh, ndl, ndh)
+}
+
+/// Spends `a` from `x`: an allowance on a delegated transfer, or a balance whose self-transfer must still be
+/// covered. Returns `x − a`.
+#[total]
+pub fn spend(xl: u128, xh: u128, al: u128, ah: u128) -> (u128, u128)
+    requires { al + 340282366920938463463374607431768211456 * ah ≤ xl + 340282366920938463463374607431768211456 * xh }
+    ensures { result.0 + 340282366920938463463374607431768211456 * result.1 ≡ (xl + 340282366920938463463374607431768211456 * xh) - (al + 340282366920938463463374607431768211456 * ah) }
+{
+    let borrow = xl < al;
+    let nl = if borrow { xl + (340282366920938463463374607431768211455 - al) + 1 } else { xl - al };
+    let nh = if borrow { xh - ah - 1 } else { xh - ah };
+    (nl, nh)
+}

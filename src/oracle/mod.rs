@@ -10,6 +10,7 @@
 //! <endpoint> transfer                (s, d, a) ↦ (s − a, d + a) over 256-bit words   (RFC 0010, `words`)
 //! <endpoint> transfer_swapped        the same with the results exchanged
 //! <endpoint> covers                  (s, a) ↦ a ≤ s
+//! <endpoint> spend                   (x, a) ↦ x − a, defined when a ≤ x   (RFC 0007)
 //! ledger supply <R> balances <R>     RFC 0006's ledger, with its fields at these roots (`ledger`)
 //! ```
 //!

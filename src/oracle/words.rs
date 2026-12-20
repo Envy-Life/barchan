@@ -14,6 +14,8 @@ pub enum Words {
     TransferSwapped,
     /// `(s, a) ↦ a ≤ s`, as a `bool` word.
     Covers,
+    /// `(x, a) ↦ x − a`, defined when `a ≤ x` (RFC 0007's allowance spend and self-transfer check).
+    Spend,
 }
 
 impl Words {
@@ -22,6 +24,7 @@ impl Words {
             "transfer" => Words::Transfer,
             "transfer_swapped" => Words::TransferSwapped,
             "covers" => Words::Covers,
+            "spend" => Words::Spend,
             _ => return None,
         })
     }
@@ -30,7 +33,7 @@ impl Words {
     pub fn arity(self) -> usize {
         match self {
             Words::Transfer | Words::TransferSwapped => 3,
-            Words::Covers => 2,
+            Words::Covers | Words::Spend => 2,
         }
     }
 
@@ -55,6 +58,7 @@ impl Words {
                 Some(if self == Words::Transfer { vec![debited, credited] } else { vec![credited, debited] })
             }
             (Words::Covers, [s, a]) => Some(vec![BigUint::from(u8::from(a <= s))]),
+            (Words::Spend, [x, a]) => (a <= x).then(|| vec![x - a]),
             _ => unreachable!("checked against arity"),
         }
     }
@@ -83,6 +87,10 @@ mod tests {
         assert_eq!(swapped, Some(vec![n("5"), n("5")]));
         assert_eq!(Words::TransferSwapped.eval(&[w.clone(), n("0"), n("1")]), Some(vec![n("1"), &w - 1u8]));
         assert_eq!(Words::Covers.eval(&[n("1"), n("2")]), Some(vec![n("0")]));
-        assert_eq!(Words::Covers.eval(&[m.clone(), m]), Some(vec![n("1")]));
+        assert_eq!(Words::Covers.eval(&[m.clone(), m.clone()]), Some(vec![n("1")]));
+        assert_eq!(Words::Spend.eval(&[n("7"), n("2")]), Some(vec![n("5")]));
+        assert_eq!(Words::Spend.eval(&[w.clone(), n("1")]), Some(vec![&w - 1u8]));
+        assert_eq!(Words::Spend.eval(&[m.clone(), m]), Some(vec![n("0")]));
+        assert_eq!(Words::Spend.eval(&[n("2"), n("3")]), None);
     }
 }
