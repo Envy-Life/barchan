@@ -11,10 +11,28 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use anyhow::{Result, bail};
 use num_bigint::BigUint;
 
 use crate::address::Address;
+use crate::codegen::abi::keccak256;
+use crate::layout;
+use crate::oracle::Stateful;
+use crate::oracle::ledger::{Effect, ExpectedLog, selector, word};
+use crate::scenarios::Action;
 use crate::vectors::SplitMix64;
+
+/// The token's ABI, as RFC 0007 fixes it.
+const SIGNATURES: [&str; 6] = [
+    "totalSupply()",
+    "balanceOf(address)",
+    "allowance(address,address)",
+    "transfer(address,uint256)",
+    "approve(address,uint256)",
+    "transferFrom(address,address,uint256)",
+];
+const TRANSFER_EVENT: &str = "Transfer(address,address,uint256)";
+const APPROVAL_EVENT: &str = "Approval(address,address,uint256)";
 
 /// `2²⁵⁶ − 1`, the largest value of a `uint256`.
 pub static MAX: LazyLock<BigUint> = LazyLock::new(|| (BigUint::from(1u8) << 256u32) - 1u8);
@@ -146,6 +164,122 @@ impl Token {
 fn call_value_too_large(call: &Call) -> bool {
     let (Call::Transfer { value, .. } | Call::Approve { value, .. } | Call::TransferFrom { value, .. }) = call;
     *value > *MAX
+}
+
+/// The token as a deployed contract: the ledger above at the roots its `ORACLE` line states,
+/// `token supply <R> balances <R> allowances <R>`. Allowances are a two-key map, owner first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TokenModel {
+    pub supply_root: u64,
+    pub balances_root: u64,
+    pub allowances_root: u64,
+}
+
+impl TokenModel {
+    pub fn supply_slot(&self) -> [u8; 32] {
+        layout::root(self.supply_root)
+    }
+
+    pub fn balance_slot(&self, a: &Address) -> [u8; 32] {
+        layout::nested(self.balances_root, &[*a])
+    }
+
+    pub fn allowance_slot(&self, owner: &Address, spender: &Address) -> [u8; 32] {
+        layout::nested(self.allowances_root, &[*owner, *spender])
+    }
+
+    /// The positions a successful `call` from `caller` writes. Every balance move between distinct accounts
+    /// writes both balances, a self-transfer writes none, and `approve` and every `transferFrom` write the
+    /// allowance, even when its value does not change.
+    fn writes(&self, caller: Address, call: &Call) -> Vec<[u8; 32]> {
+        let moved = |from: Address, to: Address| {
+            if from == to { vec![] } else { vec![self.balance_slot(&from), self.balance_slot(&to)] }
+        };
+        let mut w = match call {
+            Call::Transfer { to, .. } => moved(caller, *to),
+            Call::Approve { spender, .. } => vec![self.allowance_slot(&caller, spender)],
+            Call::TransferFrom { from, to, .. } => {
+                [moved(*from, *to), vec![self.allowance_slot(from, &caller)]].concat()
+            }
+        };
+        w.sort();
+        w
+    }
+}
+
+fn log(event: &Event) -> ExpectedLog {
+    let (signature, x, y, value) = match event {
+        Event::Transfer { from, to, value } => (TRANSFER_EVENT, from, to, value),
+        Event::Approval { owner, spender, value } => (APPROVAL_EVENT, owner, spender, value),
+    };
+    let topics = vec![keccak256(signature.as_bytes()), x.word(), y.word()];
+    ExpectedLog { topics, data: word(value).expect("a word").to_vec() }
+}
+
+impl Stateful for TokenModel {
+    type State = Token;
+
+    fn signatures(&self) -> &'static [&'static str] {
+        &SIGNATURES
+    }
+
+    /// Creation takes `(address holder, uint256 supply)` and fails on any value, other argument lengths, a
+    /// holder word with high bits set or the zero holder.
+    fn deploy(&self, args: &[u8], value: u64) -> Option<(Token, Effect)> {
+        if value != 0 || args.len() != 64 || args[..12].iter().any(|b| *b != 0) {
+            return None;
+        }
+        let holder = Address(args[12..32].try_into().expect("20 bytes"));
+        let (token, event) = Token::deploy(holder, BigUint::from_bytes_be(&args[32..64]))?;
+        let mut writes = vec![self.supply_slot(), self.balance_slot(&holder)];
+        writes.sort();
+        Some((token, Effect { logs: vec![log(&event)], writes, output: vec![] }))
+    }
+
+    fn apply(&self, t: &mut Token, sender: &Address, action: &Action, value: u64) -> Result<Option<Effect>> {
+        let call = match action {
+            Action::Transfer { to, amount } => Call::Transfer { to: *to, value: amount.clone() },
+            Action::Approve { spender, amount } => Call::Approve { spender: *spender, value: amount.clone() },
+            Action::TransferFrom { from, to, amount } => {
+                Call::TransferFrom { from: *from, to: *to, value: amount.clone() }
+            }
+            other => bail!("the token model has no {other:?}"),
+        };
+        if value != 0 {
+            return Ok(None);
+        }
+        let Some(event) = t.apply(*sender, &call) else { return Ok(None) };
+        let one = word(&BigUint::from(1u8)).expect("a word").to_vec();
+        Ok(Some(Effect { logs: vec![log(&event)], writes: self.writes(*sender, &call), output: one }))
+    }
+
+    fn getters(&self, t: &Token, accounts: &[(String, Address)]) -> Vec<(String, Vec<u8>, BigUint)> {
+        let mut out = vec![("totalSupply()".to_owned(), selector(SIGNATURES[0]), t.total_supply())];
+        for (n, a) in accounts {
+            let data = [selector(SIGNATURES[1]), a.word().to_vec()].concat();
+            out.push((format!("balanceOf({n})"), data, t.balance_of(*a)));
+        }
+        for (n, o) in accounts {
+            for (m, s) in accounts {
+                let data = [selector(SIGNATURES[2]), o.word().to_vec(), s.word().to_vec()].concat();
+                out.push((format!("allowance({n}, {m})"), data, t.allowance(*o, *s)));
+            }
+        }
+        out
+    }
+
+    fn positions(&self, t: &Token, accounts: &[(String, Address)]) -> Vec<(String, [u8; 32], BigUint)> {
+        let mut out = vec![("supply slot".to_owned(), self.supply_slot(), t.total_supply())];
+        for (n, a) in accounts {
+            out.push((format!("balance of {n} slot"), self.balance_slot(a), t.balance_of(*a)));
+        }
+        for (n, o) in accounts {
+            for (m, s) in accounts {
+                out.push((format!("allowance of {n} for {m} slot"), self.allowance_slot(o, s), t.allowance(*o, *s)));
+            }
+        }
+        out
+    }
 }
 
 /// One call of a history: its immediate caller and the call.

@@ -10,9 +10,13 @@ use std::collections::BTreeMap;
 
 use num_bigint::BigUint;
 
+use anyhow::{Result, bail};
+
 use crate::address::Address;
 use crate::codegen::abi::keccak256;
 use crate::layout;
+use crate::oracle::Stateful;
+use crate::scenarios::Action;
 
 /// The event signature the model expects (D1).
 pub const EVENT: &str = "Moved(address,address,uint256)";
@@ -121,6 +125,45 @@ impl LedgerModel {
         let one = word(&BigUint::from(1u8)).expect("a word");
         Some(Effect { logs: vec![moved(sender, to, amount)], writes, output: one.to_vec() })
     }
+}
+
+impl Stateful for LedgerModel {
+    type State = Ledger;
+
+    fn signatures(&self) -> &'static [&'static str] {
+        &["move(address,uint256)", "totalSupply()", "balanceOf(address)"]
+    }
+
+    fn deploy(&self, args: &[u8], value: u64) -> Option<(Ledger, Effect)> {
+        LedgerModel::deploy(self, args, value)
+    }
+
+    fn apply(&self, l: &mut Ledger, sender: &Address, action: &Action, value: u64) -> Result<Option<Effect>> {
+        let Action::Move { to, amount } = action else { bail!("the ledger model has no {action:?}") };
+        Ok(self.transfer(l, sender, to, amount, value))
+    }
+
+    fn getters(&self, l: &Ledger, accounts: &[(String, Address)]) -> Vec<(String, Vec<u8>, BigUint)> {
+        let mut out = vec![("totalSupply()".to_owned(), selector("totalSupply()"), l.supply.clone())];
+        for (n, a) in accounts {
+            let data = [selector("balanceOf(address)"), a.word().to_vec()].concat();
+            out.push((format!("balanceOf({n})"), data, l.balance(a)));
+        }
+        out
+    }
+
+    fn positions(&self, l: &Ledger, accounts: &[(String, Address)]) -> Vec<(String, [u8; 32], BigUint)> {
+        let mut out = vec![("supply slot".to_owned(), self.supply_slot(), l.supply.clone())];
+        for (n, a) in accounts {
+            out.push((format!("balance of {n} slot"), self.balance_slot(a), l.balance(a)));
+        }
+        out
+    }
+}
+
+/// The 4-byte selector of `signature`.
+pub fn selector(signature: &str) -> Vec<u8> {
+    keccak256(signature.as_bytes())[..4].to_vec()
 }
 
 /// The 32-byte big-endian word of `v`, or `None` above `2²⁵⁶ − 1`.

@@ -12,6 +12,7 @@
 //! <endpoint> covers                  (s, a) ↦ a ≤ s
 //! <endpoint> spend                   (x, a) ↦ x − a, defined when a ≤ x   (RFC 0007)
 //! ledger supply <R> balances <R>     RFC 0006's ledger, with its fields at these roots (`ledger`)
+//! token supply <R> balances <R> allowances <R>   RFC 0007's token, likewise (`token`)
 //! ```
 //!
 //! A word line names a contract plan's ABI endpoint rather than a MIR function, so the binding of words to
@@ -29,7 +30,39 @@ pub mod token;
 pub mod words;
 
 pub use ledger::LedgerModel;
+pub use token::TokenModel;
 pub use words::Words;
+
+use num_bigint::BigUint;
+
+use crate::address::Address;
+use crate::scenarios::Action;
+use ledger::Effect;
+
+/// A stateful contract's independent model, which `evmtest::run_scenarios` drives on mined transactions
+/// (RFC 0006, RFC 0007). It states the contract's ABI, events and storage layout itself and never reads a
+/// plan, ABI or artifact.
+pub trait Stateful {
+    /// The abstract state after each step.
+    type State: Clone;
+
+    /// The function signatures the contract must expose.
+    fn signatures(&self) -> &'static [&'static str];
+
+    /// A deployment with `args` appended to the creation code and `value` sent, or `None` where creation
+    /// must fail.
+    fn deploy(&self, args: &[u8], value: u64) -> Option<(Self::State, Effect)>;
+
+    /// Applies one call from `sender` with `value`. `Ok(None)` where it must revert, with `state`
+    /// unchanged. An error for an action the model does not describe.
+    fn apply(&self, state: &mut Self::State, sender: &Address, action: &Action, value: u64) -> Result<Option<Effect>>;
+
+    /// Every getter to check after a step: a label, the calldata and the expected word.
+    fn getters(&self, state: &Self::State, accounts: &[(String, Address)]) -> Vec<(String, Vec<u8>, BigUint)>;
+
+    /// Every storage position to check after a step: a label, the position and the expected word.
+    fn positions(&self, state: &Self::State, accounts: &[(String, Address)]) -> Vec<(String, [u8; 32], BigUint)>;
+}
 
 /// One function's expected arithmetic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +75,8 @@ pub enum Expected {
     Words(Words),
     /// RFC 0006's ledger model, under the name `ledger`.
     Ledger(LedgerModel),
+    /// RFC 0007's token model, under the name `token`.
+    Token(TokenModel),
 }
 
 impl Expected {
@@ -51,7 +86,7 @@ impl Expected {
             Expected::Add { k } => x.checked_add(k)?,
             Expected::Piecewise { t, a, .. } if x < t => x.checked_add(a)?,
             Expected::Piecewise { t, m, .. } => (x - t).checked_mul(m)?,
-            Expected::Words(_) | Expected::Ledger(_) => return None,
+            Expected::Words(_) | Expected::Ledger(_) | Expected::Token(_) => return None,
         };
         (y <= max).then_some(y)
     }
@@ -69,7 +104,7 @@ impl Oracle {
         for (i, line) in text.lines().enumerate() {
             let bad = || {
                 anyhow!(
-                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers` or `ledger supply <R> balances <R>`, found `{line}`",
+                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>`, found `{line}`",
                     i + 1
                 )
             };
@@ -84,6 +119,17 @@ impl Oracle {
                         bail!("ORACLE line {}: the ledger's roots must differ", i + 1);
                     }
                     ("ledger", Expected::Ledger(LedgerModel { supply_root, balances_root }))
+                }
+                ["token", "supply", s, "balances", b, "allowances", a] => {
+                    let root = |r: &str| decimal::<u64>(r).map_err(|_| bad());
+                    let (supply_root, balances_root, allowances_root) = (root(s)?, root(b)?, root(a)?);
+                    if supply_root == balances_root
+                        || supply_root == allowances_root
+                        || balances_root == allowances_root
+                    {
+                        bail!("ORACLE line {}: the token's roots must differ", i + 1);
+                    }
+                    ("token", Expected::Token(TokenModel { supply_root, balances_root, allowances_root }))
                 }
                 [name, keyword] if Words::parse(keyword).is_some() => {
                     (*name, Expected::Words(Words::parse(keyword).expect("matched")))
@@ -135,6 +181,14 @@ impl Oracle {
     pub fn ledger(&self) -> Option<LedgerModel> {
         match self.expected("ledger")? {
             Expected::Ledger(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// RFC 0007's token model, if the oracle selects it.
+    pub fn token(&self) -> Option<TokenModel> {
+        match self.expected("token")? {
+            Expected::Token(m) => Some(m),
             _ => None,
         }
     }

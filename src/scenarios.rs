@@ -8,6 +8,10 @@
 //! deploy <sender> <holder> <supply> [value <wei>]   a fresh deployment with these constructor arguments
 //! deploy-args <sender> <hex>                         a fresh deployment with these exact argument bytes
 //! move <sender> <to> <amount> [value <wei>]         `move(to, amount)` on the latest deployment
+//! transfer <sender> <to> <amount> [value <wei>]     `transfer(to, amount)`             (RFC 0007)
+//! approve <sender> <spender> <amount> [value <wei>] `approve(spender, amount)`         (RFC 0007)
+//! transfer-from <sender> <from> <to> <amount> [value <wei>]
+//!                                                   `transferFrom(from, to, amount)`   (RFC 0007)
 //! ```
 //!
 //! Senders, holders and destinations are account names. Amounts and supplies are canonical decimals below
@@ -17,7 +21,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use num_bigint::BigUint;
 
 use crate::address::Address;
-use crate::codegen::abi::AbiType;
+use crate::codegen::abi::{AbiType, keccak256};
 use crate::mir::export::decimal;
 use crate::word::{parse_value, to_word};
 
@@ -28,6 +32,35 @@ pub enum Action {
     Deploy { args: Vec<u8> },
     /// `move(to, amount)`.
     Move { to: Address, amount: BigUint },
+    /// `transfer(to, amount)` (RFC 0007).
+    Transfer { to: Address, amount: BigUint },
+    /// `approve(spender, amount)` (RFC 0007).
+    Approve { spender: Address, amount: BigUint },
+    /// `transferFrom(from, to, amount)` (RFC 0007).
+    TransferFrom { from: Address, to: Address, amount: BigUint },
+}
+
+impl Action {
+    /// The call's ABI signature and argument words, as the RFCs fix them; `None` for a deployment. Stated
+    /// here rather than read from the artifacts, so a wrong ABI cannot agree with itself.
+    pub fn call(&self) -> Option<(&'static str, Vec<[u8; 32]>)> {
+        let w = |v: &BigUint| to_word(v);
+        Some(match self {
+            Action::Deploy { .. } => return None,
+            Action::Move { to, amount } => ("move(address,uint256)", vec![to.word(), w(amount)]),
+            Action::Transfer { to, amount } => ("transfer(address,uint256)", vec![to.word(), w(amount)]),
+            Action::Approve { spender, amount } => ("approve(address,uint256)", vec![spender.word(), w(amount)]),
+            Action::TransferFrom { from, to, amount } => {
+                ("transferFrom(address,address,uint256)", vec![from.word(), to.word(), w(amount)])
+            }
+        })
+    }
+
+    /// The calldata of a call: its selector, then its argument words.
+    pub fn calldata(&self) -> Option<Vec<u8>> {
+        let (signature, words) = self.call()?;
+        Some([keccak256(signature.as_bytes())[..4].to_vec(), words.concat()].concat())
+    }
 }
 
 /// One line that sends a transaction.
@@ -105,7 +138,19 @@ impl Scenarios {
                 (sender, Action::Deploy { args: bytes })
             }
             ["move", sender, to, amount] => (sender, Action::Move { to: self.account(to)?, amount: word(amount)? }),
-            _ => bail!("expected `account`, `deploy`, `deploy-args` or `move`, found `{text}`"),
+            ["transfer", sender, to, amount] => {
+                (sender, Action::Transfer { to: self.account(to)?, amount: word(amount)? })
+            }
+            ["approve", sender, spender, amount] => {
+                (sender, Action::Approve { spender: self.account(spender)?, amount: word(amount)? })
+            }
+            ["transfer-from", sender, from, to, amount] => {
+                let (from, to) = (self.account(from)?, self.account(to)?);
+                (sender, Action::TransferFrom { from, to, amount: word(amount)? })
+            }
+            _ => bail!(
+                "expected `account`, `deploy`, `deploy-args`, `move`, `transfer`, `approve` or `transfer-from`, found `{text}`"
+            ),
         };
         Ok(Step { line, text: text.to_owned(), sender: self.account(sender)?, value, action })
     }
@@ -127,6 +172,20 @@ mod tests {
         assert_eq!((args.len(), args[63], args[31]), (64, 10, 0xa1));
         assert_eq!(s.steps[2].value, 1);
         assert_eq!(s.steps[3].action, Action::Deploy { args: vec![1] });
+    }
+
+    #[test]
+    fn token_lines_parse_into_calls() {
+        let text = "account a 0x00000000000000000000000000000000000000a1\n\
+                    account s 0x00000000000000000000000000000000000000c5\n\
+                    deploy a a 10\ntransfer a s 1\napprove a s 2\ntransfer-from s a s 3 value 1\n";
+        let s = Scenarios::parse(text).unwrap();
+        let selectors: Vec<String> =
+            s.steps[1..].iter().map(|st| hex::encode(&st.action.calldata().unwrap()[..4])).collect();
+        assert_eq!(selectors, ["a9059cbb", "095ea7b3", "23b872dd"], "RFC 0007's recorded selectors");
+        let data = s.steps[3].action.calldata().unwrap();
+        assert_eq!((data.len(), data[35], data[67], data[99], s.steps[3].value), (100, 0xa1, 0xc5, 3, 1));
+        assert_eq!(s.steps[0].action.calldata(), None);
     }
 
     #[test]
