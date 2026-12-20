@@ -3,13 +3,14 @@
 //! An independent integer model, driven by the example's `ORACLE`, predicts every getter result, receipt
 //! status and stored word. Each mined transaction is checked against the model three ways: its receipt, its
 //! opcode trace (which SSTOREs ran, even if reverted) and the raw slot. `eth_call` at the same pre-state
-//! checks return and revert data. Only successful steps are compared with the Rattle host table.
+//! checks return and revert data. Every step from a valid stored value is also compared with the translator's
+//! interpreter and, if given, the Rattle host table (`evmtest::expected`).
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
-use super::{Published, Report, deploy};
+use super::{Published, Report, deploy, expected};
 use crate::codegen::abi::{AbiFunction, Mutability, word};
-use crate::mir::ir::IntTy;
+use crate::mir::ir::{Function, IntTy};
 use crate::oracle::Oracle;
 use crate::tools::anvil::{Node, Outcome, Store};
 use crate::wrapper::StoredCounter;
@@ -22,6 +23,8 @@ struct Counter<'a> {
     node: &'a Node,
     address: String,
     config: &'a StoredCounter,
+    /// The function `increment()` runs.
+    step: &'a Function,
     oracle: &'a Oracle,
     host: Option<&'a [u128]>,
     get: Vec<u8>,
@@ -52,9 +55,14 @@ fn show_stores(stores: &[Store]) -> String {
 }
 
 impl Counter<'_> {
-    /// The model's next value from `w`, or `None` where `increment()` must revert.
-    fn next(&self, w: &[u8; 32]) -> Option<u128> {
-        self.oracle.eval(&self.config.step, MAX, value(w)?)
+    /// The model's next value from `w`, or `None` where `increment()` must revert. When the models disagree, the
+    /// failure is recorded and the oracle's value is used.
+    fn next(&self, w: &[u8; 32], report: &mut Report) -> Option<u128> {
+        let x = value(w)?;
+        expected(self.step, self.oracle, MAX, self.host, x).unwrap_or_else(|detail| {
+            self.fail(report, format!("models disagree on {}({x}): {detail}", self.config.step));
+            self.oracle.eval(&self.config.step, MAX, x)
+        })
     }
 
     fn fail(&self, report: &mut Report, what: String) {
@@ -117,7 +125,7 @@ impl Counter<'_> {
 
     /// Simulates, then mines `increment()`. Returns whether it succeeded in the model.
     fn increment(&mut self, report: &mut Report) -> Result<bool> {
-        let next = self.next(&self.model);
+        let next = self.next(&self.model, report);
         let simulated = self.node.call(&self.address, &self.increment, 0)?;
         let want = if next.is_some() { Outcome::Returned(vec![]) } else { Outcome::Reverted(vec![]) };
         if simulated != want {
@@ -128,15 +136,6 @@ impl Counter<'_> {
         let stores =
             next.map(|y| vec![Store { slot: word(self.config.slot.into()), value: word(y) }]).unwrap_or_default();
         self.mine("increment()", &self.increment, 0, next.map(|_| &[][..]), &stores, report)?;
-        if let (Some(y), Some(x), Some(host)) = (next, value(&self.model), self.host) {
-            let rattle = usize::try_from(x).ok().and_then(|i| host.get(i)).copied();
-            if rattle != Some(y) {
-                self.fail(
-                    report,
-                    format!("Rattle's interpreter gives {rattle:?} for {}({x}), the model {y}", self.config.step),
-                );
-            }
-        }
         if let Some(y) = next {
             self.model = word(y);
         }
@@ -182,6 +181,7 @@ struct Matrix<'a> {
     node: &'a Node,
     published: &'a Published,
     config: &'a StoredCounter,
+    step: &'a Function,
     oracle: &'a Oracle,
     host: Option<&'a [u128]>,
 }
@@ -197,6 +197,7 @@ impl<'a> Matrix<'a> {
             node: self.node,
             address,
             config: self.config,
+            step: self.step,
             oracle: self.oracle,
             host: self.host,
             get: calldata("get"),
@@ -304,7 +305,9 @@ pub(super) fn run(
     host: Option<&[u128]>,
     report: &mut Report,
 ) -> Result<()> {
-    let m = Matrix { node, published, config, oracle, host };
+    let increment = published.abi.function("increment").context("a stored counter has increment()")?;
+    let step = increment.backing(&published.export).context("increment() has no backing function")?;
+    let m = Matrix { node, published, config, step, oracle, host };
     let first = m.persistence(address, report)?;
     m.second_deployment(&first, report)?;
     m.seeded(report)

@@ -6,11 +6,10 @@
 
 use anyhow::{Context, Result, bail};
 
-use super::{Published, Report};
+use super::{Published, Report, expected};
 use crate::address::Address;
 use crate::codegen::abi::{AbiFunction, word};
 use crate::codegen::caller::{GETTER, RESTRICTED};
-use crate::mir::interp::interpret;
 use crate::mir::ir::{Function, IntTy};
 use crate::oracle::Oracle;
 use crate::tools::anvil::{Node, Outcome};
@@ -171,16 +170,14 @@ fn sweep(c: &Contract, step: &Function, oracle: &Oracle, host: Option<&[u128]>, 
         let start = report.failed.len();
         let (mut returns, mut reverts) = (0usize, 0usize);
         for x in 0..=max {
-            let model = interpret(step, &[x]);
-            let independent = oracle.eval(step.name(), max, x);
-            let rattle = host.map(|h| usize::try_from(x).ok().and_then(|i| h.get(i)).copied());
-            if model != independent || rattle.is_some_and(|r| r != model) {
-                report.check(format!("models agree on {}({x})", step.name()), false, || {
-                    format!("translator's interpreter {model:?}, oracle {independent:?}, Rattle {rattle:?}")
-                });
-                continue;
-            }
-            let want = match independent {
+            let model = match expected(step, oracle, max, host, x) {
+                Ok(model) => model,
+                Err(detail) => {
+                    report.check(format!("models agree on {}({x})", step.name()), false, || detail);
+                    continue;
+                }
+            };
+            let want = match model {
                 Some(y) if configured => returned(word(y)),
                 _ => Outcome::Reverted(vec![]),
             };
