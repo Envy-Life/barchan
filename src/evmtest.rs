@@ -233,6 +233,25 @@ fn deploy(node: &Node, p: &Published, report: &mut Report) -> Result<Option<Stri
     Ok(ok.then_some(address))
 }
 
+/// What `f` must return for `x`, or `None` where it must revert. The translator's interpreter, the independent
+/// oracle (looked up by `f`'s source name, with results up to `result_max`) and, if given, Rattle's host run must
+/// all agree; otherwise the error describes each model's answer. `host` covers the inputs `0..host.len()`.
+fn expected(
+    f: &Function,
+    oracle: &Oracle,
+    result_max: u128,
+    host: Option<&[u128]>,
+    x: u128,
+) -> Result<Option<u128>, String> {
+    let model = interpret(f, &[x]);
+    let independent = oracle.eval(f.name(), result_max, x);
+    let rattle = host.map(|h| usize::try_from(x).ok().and_then(|i| h.get(i)).copied());
+    if model != independent || rattle.is_some_and(|r| r != model) {
+        return Err(format!("translator's interpreter {model:?}, oracle {independent:?}, Rattle {rattle:?}"));
+    }
+    Ok(model)
+}
+
 /// The inputs to sweep: every value of a narrow type, else the boundaries.
 fn inputs(max: u128, bits: u16) -> Vec<u128> {
     if bits <= EXHAUSTIVE_BITS { (0..=max).collect() } else { vec![0, 1, 41, max / 2, max - 1, max] }
@@ -260,15 +279,13 @@ fn function_matrix(
     // must agree with each other and with the chain.
     let (mut returns, mut reverts) = (0usize, 0usize);
     for x in inputs(max, param.bits) {
-        let model = interpret(f, &[x]);
-        let independent = oracle.eval(name, result_max, x);
-        let rattle = host.map(|h| usize::try_from(x).ok().and_then(|i| h.get(i)).copied());
-        if model != independent || rattle.is_some_and(|r| r != model) {
-            report.check(format!("models agree on {name}({x})"), false, || {
-                format!("translator's interpreter {model:?}, oracle {independent:?}, Rattle {rattle:?}")
-            });
-            continue;
-        }
+        let model = match expected(f, oracle, result_max, host, x) {
+            Ok(model) => model,
+            Err(detail) => {
+                report.check(format!("models agree on {name}({x})"), false, || detail);
+                continue;
+            }
+        };
         let got = node.call(address, &calldata(word(x)), 0)?;
         let want = match model {
             Some(y) => Outcome::Returned(word(y).to_vec()),
@@ -318,4 +335,29 @@ fn function_matrix(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mir::ir::IntTy;
+
+    #[test]
+    fn expected_needs_every_model_to_agree() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/real-counter.txt");
+        let export = export::parse(&fs::read_to_string(path).unwrap()).unwrap();
+        let f = &export.functions[0];
+        let max = IntTy::U8.max_unsigned();
+        let add = |k: u32| Oracle::parse(&format!("increment add {k}")).unwrap();
+        let host: Vec<u128> = (1..=255).collect();
+        assert_eq!(expected(f, &add(1), max, None, 41), Ok(Some(42)));
+        assert_eq!(expected(f, &add(1), max, Some(&host), 41), Ok(Some(42)));
+        assert_eq!(expected(f, &add(1), max, Some(&host), 255), Ok(None), "past the host run, all revert");
+        let err = expected(f, &add(2), max, None, 41).unwrap_err();
+        assert!(err.contains("interpreter Some(42), oracle Some(43)"), "{err}");
+        let mut wrong = host.clone();
+        wrong[41] = 7;
+        let err = expected(f, &add(1), max, Some(&wrong), 41).unwrap_err();
+        assert!(err.contains("Rattle Some(Some(7))"), "{err}");
+    }
 }
