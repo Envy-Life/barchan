@@ -63,6 +63,15 @@ theorem Halts.halt {n : Nat} {s : State} {h : Halt} {f : Frame} (hs : step code 
     (hn : 0 < n) (hf : f = ⟨h, s.storage, s.logs⟩) : Halts code dests call n s f :=
   hf ▸ (Halts.of_step hs).mono hn
 
+/-- A halt into a frame given in full: its halt is what `step` returns, its storage and logs the
+state's. -/
+theorem Halts.halt_eq {n : Nat} {s : State} {f : Frame} (hs : step code dests call s = .inr f.halt)
+    (hst : f.storage = s.storage) (hlg : f.logs = s.logs) (hn : 0 < n) : Halts code dests call n s f := by
+  obtain ⟨h, σ, l⟩ := f
+  simp only at hs hst hlg
+  subst hst hlg
+  exact Halts.halt hs hn rfl
+
 theorem Halts.of_eq_state {n m : Nat} {s s' : State} {f : Frame} (h : Halts code dests call m s f)
     (hs : s = s') (hm : m ≤ n) : Halts code dests call n s' f :=
   hs ▸ h.mono hm
