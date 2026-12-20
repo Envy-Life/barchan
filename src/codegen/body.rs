@@ -144,7 +144,7 @@ mod words {
     pub fn function(f: &Function) -> Vec<String> {
         let names = Names(f);
         let params: Vec<String> = f.param_ids().map(|id| names.local(id)).collect();
-        let results: Vec<String> = (0..scalars(&f.result)).map(|k| format!("r_{k}")).collect();
+        let results: Vec<String> = (0..f.result.scalars()).map(|k| format!("r_{k}")).collect();
         let mut out = vec![
             format!("// {}", f.qualified_name()),
             format!("function {}({}) -> {} {{", function_name(f), params.join(", "), results.join(", ")),
@@ -153,13 +153,6 @@ mod words {
         block(f, &f.body, &[], 1, &mut tuples, &mut out);
         out.push("}".to_owned());
         out
-    }
-
-    fn scalars(ty: &Ty) -> usize {
-        match ty {
-            Ty::Tuple(fields) => fields.len(),
-            _ => 1,
-        }
     }
 
     /// `tuples` holds each constructed tuple's field values, which only the following return reads.

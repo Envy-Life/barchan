@@ -16,6 +16,7 @@ pub mod mir;
 pub mod oracle;
 pub mod tools;
 pub mod vectors;
+pub mod word;
 pub mod wrapper;
 
 /// The Rattle revision pinned in `vendor/rattle`.

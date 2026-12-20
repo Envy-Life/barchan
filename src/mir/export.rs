@@ -110,6 +110,11 @@ impl Export {
         let (package, _) = self.target[2..].rsplit_once(':').expect("checked when parsed");
         package
     }
+
+    /// The exported function whose source name (the last path segment) is `name`.
+    pub fn function(&self, name: &str) -> Option<&Function> {
+        self.functions.iter().find(|f| f.name() == name)
+    }
 }
 
 struct Lines<'a> {

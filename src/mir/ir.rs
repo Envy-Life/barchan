@@ -18,6 +18,14 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// The number of scalars a value of this type is: a tuple's fields, else one.
+    pub fn scalars(&self) -> usize {
+        match self {
+            Ty::Tuple(fields) => fields.len(),
+            _ => 1,
+        }
+    }
+
     pub fn parse(name: &str) -> Ty {
         match name {
             "bool" => Ty::Bool,

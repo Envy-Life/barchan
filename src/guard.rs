@@ -211,10 +211,7 @@ pub fn parse_word_table(text: &str, rows: &[(&Function, Vec<Vec<u128>>)]) -> Res
     let mut lines = text.lines().enumerate();
     let mut out = vec![];
     for (f, inputs) in rows {
-        let width = match &f.result {
-            Ty::Tuple(fields) => fields.len(),
-            _ => 1,
-        };
+        let width = f.result.scalars();
         let mut values = vec![];
         for k in 0..inputs.len() {
             let (i, line) = lines.next().ok_or_else(|| anyhow!("the harness stopped before {} row {k}", f.name()))?;

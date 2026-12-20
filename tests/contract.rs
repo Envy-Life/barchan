@@ -14,14 +14,17 @@ use serde_json::json;
 use common::{publish, swap_bytecode, text, tools, wrapper};
 use rattle_evm::artifacts;
 use rattle_evm::codegen;
-use rattle_evm::evmtest::{self, plan::HostRows};
+use rattle_evm::codegen::abi::AbiType;
+use rattle_evm::evmtest::{self, plan::HostRows, plan::host_inputs};
 use rattle_evm::guard::{guard_crate, manifest_entry, parse_word_table, word_table_crate};
-use rattle_evm::mir::analysis::{Model, admission, model, paths};
+use rattle_evm::mir::analysis::{MAX_PATHS, Model, admission, model, paths};
 use rattle_evm::mir::export;
 use rattle_evm::mir::interp::interpret_all;
+use rattle_evm::mir::ir::{BinOp, IntTy, Local, Op, Operand, Ty};
 use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
 use rattle_evm::vectors::Vectors;
+use rattle_evm::wrapper::Wrapper;
 
 const MATH: &str = "contract/real-balance_math";
 const ALT: &str = "contract/real-balance_math_alt";
@@ -90,9 +93,13 @@ fn the_interpreter_follows_the_limbs() {
 fn schema_4_forms_are_checked() {
     let real = text(MATH);
     let cases = [
-        ("a bare term", edit(&real, "result term.1", "result term"), "term"),
-        ("a forward tuple field", edit(&real, "term 1 tuple 4 0 0 0 0", "term 1 tuple 4 0 0 0 1"), "term"),
-        ("a term outside the table", edit(&real, "result term.1", "result term.7"), "term.7"),
+        ("a bare term", edit(&real, "result term.1", "result term"), "names its term, as `term.<i>`"),
+        (
+            "a forward tuple field",
+            edit(&real, "term 1 tuple 4 0 0 0 0", "term 1 tuple 4 0 0 0 1"),
+            "field term 1 is not an earlier term",
+        ),
+        ("a term outside the table", edit(&real, "result term.1", "result term.7"), "`term.7` is not in the 2 terms"),
         (
             "a construct of the wrong arity",
             edit(
@@ -100,7 +107,7 @@ fn schema_4_forms_are_checked() {
                 "construct term.1 0 4 copy 8 copy 9 copy 11 copy 12",
                 "construct term.1 0 3 copy 8 copy 9 copy 11",
             ),
-            "construct",
+            "from 3 fields",
         ),
         (
             "a construct not before its return",
@@ -118,19 +125,54 @@ fn schema_4_forms_are_checked() {
             "P4",
         ),
         (
+            // The adapter's spelling of a branch inside an arm.
             "a nested branch",
-            edit(
-                &real,
-                "op 2.then.0 assign 16 binary sub strict u128 copy 1 copy 5\nop 2.then.1 assign 9 binary sub strict u128 copy 16 const u128 1",
-                "op 2.then.0 cond copy 7 then 1 else 1\nop 2.then.0.then.0 assign 9 binary sub strict u128 copy 1 copy 5\nop 2.then.0.else.0 assign 9 binary sub strict u128 copy 1 copy 5",
-            ),
-            "",
+            edit(&real, "op 2.then.0 assign 16 binary sub strict u128 copy 1 copy 5", "op 2.then.0 unsupported Cond"),
+            "op 2.then.0: statement Cond is unsupported",
         ),
     ];
     for (what, input, needle) in cases {
         let err = parse_err(&input);
         assert!(err.contains(needle), "{what}: {err}");
     }
+}
+
+/// A nested branch cannot be written in an export, but the word validator still refuses one built directly.
+#[test]
+fn a_nested_word_branch_is_rejected() {
+    let mut f = export::parse(&text(MATH)).unwrap().functions[0].clone();
+    let Op::Cond { then_ops, .. } = &mut f.body[2] else { panic!("op 2 is a branch") };
+    then_ops.insert(0, Op::Cond { test: Operand::Local(7), then_ops: vec![], else_ops: vec![] });
+    let err = validate(&f).unwrap_err().to_string();
+    assert!(err.contains("op 2.then.0: a nested branch is unsupported"), "{err}");
+}
+
+/// The analysis stops at `MAX_PATHS` instead of enumerating every path first: 40 independent branches would
+/// be 2⁴⁰ paths.
+#[test]
+fn too_many_paths_fail_fast() {
+    // Each branch tests a fresh comparison of the parameters, so no two branches are decided together.
+    let mut f = export::parse(&text(MATH)).unwrap().functions[1].clone();
+    let ret = f.body.pop().expect("covers ends in a return");
+    for k in 0..40u32 {
+        let dst = f.locals.len() as u32;
+        f.locals.push(Local { id: dst, param: false, ty: Ty::Bool });
+        f.body.push(Op::Binary {
+            dst,
+            op: BinOp::Lt,
+            mode: None,
+            ty: Ty::Int(IntTy::U128),
+            lhs: Operand::Local(k % 4),
+            rhs: Operand::Local((k + 1) % 4),
+        });
+        f.body.push(Op::Cond { test: Operand::Local(dst), then_ops: vec![], else_ops: vec![] });
+    }
+    f.body.push(ret);
+    validate(&f).unwrap();
+    let started = std::time::Instant::now();
+    let err = paths(&f).unwrap_err().to_string();
+    assert!(err.contains(&format!("more than {MAX_PATHS} paths")), "{err}");
+    assert!(started.elapsed().as_secs() < 5, "took {:?}", started.elapsed());
 }
 
 #[test]
@@ -227,7 +269,7 @@ fn plans_that_do_not_fit_the_export_are_rejected() {
         ),
         (
             edit(&plan, "\"results\": [\n        \"bool\"\n      ]", "\"results\": [\n        \"uint256\"\n      ]"),
-            "results",
+            "result 0 (uint256) does not match",
         ),
         (edit(&plan, "\"kind\": \"contract\",", "\"kind\": \"contract\",\n  \"state\": [],"), "`state`"),
         (
@@ -236,7 +278,30 @@ fn plans_that_do_not_fit_the_export_are_rejected() {
                 "\"args\": [\n            \"arg.0\",\n            \"arg.1\"\n          ]",
                 "\"args\": [\n            \"caller\",\n            \"arg.1\"\n          ]",
             ),
-            "caller",
+            "`caller` is lowered by RFC 0006",
+        ),
+        (
+            with_steps(
+                &plan,
+                1,
+                json!([{ "require": { "iszero": "arg.0" } }, { "call": "covers", "args": ["arg.0", "arg.1"] }]),
+            ),
+            "`require` and `branch` are lowered by RFC 0006",
+        ),
+        (
+            with_steps(&plan, 1, json!([{ "branch": { "iszero": "arg.0" }, "then": [], "else": [] }])),
+            "`require` and `branch` are lowered by RFC 0006",
+        ),
+        (
+            with_steps(
+                &plan,
+                1,
+                json!([
+                    { "call": "covers", "args": ["arg.0", "arg.1"] },
+                    { "call": "covers", "args": ["arg.1", "arg.0"] }
+                ]),
+            ),
+            "step 1: an endpoint calls one item",
         ),
     ];
     for (config, needle) in cases {
@@ -246,6 +311,57 @@ fn plans_that_do_not_fit_the_export_are_rejected() {
         };
         assert!(err.contains(needle), "{needle}: {err}");
     }
+}
+
+/// Rattle's host run gets only calls the item admits, even where the oracle's model admits more, and an oracle
+/// model of the wrong arity is an error, not a panic.
+#[test]
+fn host_rows_stay_inside_the_item_domain() {
+    // A stricter item: the high credit limb subtracts, so it fails wherever `ah > dh`.
+    let strict = edit(
+        &text(MATH),
+        "op 7.else.0 assign 12 binary add strict u128 copy 3 copy 5",
+        "op 7.else.0 assign 12 binary sub strict u128 copy 3 copy 5",
+    );
+    let e = export::parse(&strict).unwrap();
+    let Wrapper::Contract(plan) = wrapper(&plan_text()) else { panic!("a plan") };
+    let vectors = Vectors::parse(&example("balance_math", "VECTORS")).unwrap();
+    let oracle = Oracle::parse(&example("balance_math", "ORACLE")).unwrap();
+    let rows = host_inputs(&e, &plan, &oracle, &vectors).unwrap();
+    let (f, args) = rows.iter().find(|(f, _)| f.name() == "move_balance").unwrap();
+    assert!(!args.is_empty());
+    for a in args {
+        assert!(interpret_all(f, a).is_some(), "{a:?} is outside move_balance's domain");
+    }
+    let wrong = Oracle::parse("moveBalance covers\ncovers covers\n").unwrap();
+    let err = host_inputs(&e, &plan, &wrong, &vectors).unwrap_err().to_string();
+    assert!(
+        err.contains("endpoint `moveBalance` takes (uint256,uint256,uint256), but its oracle model takes 2"),
+        "{err}"
+    );
+}
+
+/// The example plan with endpoint `endpoint`'s steps replaced.
+fn with_steps(plan: &str, endpoint: usize, steps: serde_json::Value) -> String {
+    let mut v: serde_json::Value = serde_json::from_str(plan).unwrap();
+    v["endpoints"][endpoint]["steps"] = steps;
+    v.to_string()
+}
+
+/// A constant must fit its type when the plan is read, so an `address` result is always a canonical word.
+#[test]
+fn an_address_constant_must_fit() {
+    let mut v: serde_json::Value = serde_json::from_str(&plan_text()).unwrap();
+    v["endpoints"][1]["returns"] =
+        json!(["step.0.0", "const.address.1461501637330902918203684832716283019655932542976"]);
+    let err = format!("{:#}", Wrapper::parse(v.to_string().as_bytes()).unwrap_err());
+    assert!(err.contains("does not fit in address"), "{err}");
+    v["endpoints"][1]["returns"] =
+        json!(["step.0.0", "const.address.1461501637330902918203684832716283019655932542975"]);
+    let e = export::parse(&text(MATH)).unwrap();
+    let (abi, yul) = codegen::contract(&e, Some(&wrapper(&v.to_string()))).unwrap();
+    assert_eq!(abi.functions[1].outputs, [AbiType::Bool, AbiType::Address]);
+    assert!(yul.contains("mstore(32, 1461501637330902918203684832716283019655932542975)"), "{yul}");
 }
 
 #[test]

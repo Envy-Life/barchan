@@ -381,7 +381,8 @@ mod words {
                         self.assign(at, defined, *dst, &ty, "copy")?;
                     }
                     Op::Binary { dst, op, mode, ty, lhs, rhs } => {
-                        let result = self.binary(at, defined, *op, *mode, ty, lhs, rhs)?;
+                        let read = (self.read(at, defined, lhs)?, self.read(at, defined, rhs)?);
+                        let result = self.binary(at, *op, *mode, ty, read)?;
                         self.assign(at, defined, *dst, &result, "result")?;
                     }
                     Op::Construct { dst, ty, variant, fields } => {
@@ -431,20 +432,9 @@ mod words {
             Ok(())
         }
 
-        /// Checks one binary operation and returns its result type.
-        #[allow(clippy::too_many_arguments)]
-        fn binary(
-            &self,
-            at: Loc,
-            defined: &[bool],
-            op: BinOp,
-            mode: Option<Mode>,
-            ty: &Ty,
-            lhs: &Operand,
-            rhs: &Operand,
-        ) -> Result<Ty> {
+        /// Checks one binary operation on operands of types `(l, r)` and returns its result type.
+        fn binary(&self, at: Loc, op: BinOp, mode: Option<Mode>, ty: &Ty, (l, r): (Ty, Ty)) -> Result<Ty> {
             let who = &self.who;
-            let (l, r) = (self.read(at, defined, lhs)?, self.read(at, defined, rhs)?);
             if l != *ty || r != *ty {
                 bail!("{who}: {at}: `{op}` on {ty} reads a {l} and a {r}");
             }
