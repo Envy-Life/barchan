@@ -73,7 +73,9 @@ pub fn domain(f: &Function) -> Result<Domain> {
                 };
             }
             Op::Cond { .. } => bail!("{who}: op {i}: branches; a constant offset cannot model it"),
-            Op::Construct { .. } => unreachable!("validated: a one-parameter function returns its parameter's type"),
+            Op::Construct { .. } | Op::Call { .. } | Op::Extract { .. } => {
+                unreachable!("validated: a one-parameter function returns its parameter's type and calls nothing")
+            }
             Op::Binary { op, .. } => bail!("{who}: op {i}: `{op}` is outside the additive model"),
             Op::Unsupported { .. } => unreachable!("validated: no unsupported operations"),
         }
@@ -143,7 +145,7 @@ impl Piecewise {
     }
 
     /// The symbolic result of one operation on `path`, or a diagnostic for anything outside the model.
-    fn binary(&self, at: Loc, path: Path, op: BinOp, lhs: &Operand, rhs: &Operand) -> Result<Sym> {
+    fn binary(&self, at: &Loc, path: Path, op: BinOp, lhs: &Operand, rhs: &Operand) -> Result<Sym> {
         let who = &self.who;
         let unmodeled = || anyhow::anyhow!("{who}: {at}: `{op}` here is outside the piecewise model of RFC 0004");
         Ok(match (op, path, self.value(lhs), self.value(rhs)) {
@@ -169,7 +171,7 @@ impl Piecewise {
 
     fn block(&mut self, ops: &[Op], loc: &dyn Fn(usize) -> Loc, path: Path) -> Result<Option<Sym>> {
         for (i, op) in ops.iter().enumerate() {
-            let at = loc(i);
+            let at = &loc(i);
             match op {
                 Op::Copy { dst, src } => self.env[*dst as usize] = Some(self.value(src)),
                 Op::Binary { dst, op, lhs, rhs, .. } => {
@@ -185,10 +187,9 @@ impl Piecewise {
                         bail!("{}: {at}: branches on a test other than `x < T`", self.who);
                     };
                     let before = self.env.clone();
-                    let j = i;
-                    self.block(then_ops, &|index| Loc::Arm { cond: j, then: true, index }, Path::Below(t))?;
+                    self.block(then_ops, &|index| at.arm(true, index), Path::Below(t))?;
                     let low = std::mem::replace(&mut self.env, before.clone());
-                    self.block(else_ops, &|index| Loc::Arm { cond: j, then: false, index }, Path::AtLeast(t))?;
+                    self.block(else_ops, &|index| at.arm(false, index), Path::AtLeast(t))?;
                     let high = std::mem::replace(&mut self.env, before);
                     // Validation guarantees that only locals assigned on both arms are read afterwards.
                     for (slot, (l, h)) in self.env.iter_mut().zip(low.into_iter().zip(high)) {
@@ -200,7 +201,9 @@ impl Piecewise {
                     }
                 }
                 Op::Return { value } => return Ok(Some(self.value(value))),
-                Op::Construct { .. } => unreachable!("validated: a one-parameter function has no tuple"),
+                Op::Construct { .. } | Op::Call { .. } | Op::Extract { .. } => {
+                    unreachable!("validated: a one-parameter function has no tuple and calls nothing")
+                }
                 Op::Unsupported { .. } => unreachable!("validated: no unsupported operations"),
             }
         }
@@ -223,7 +226,7 @@ pub fn shape(f: &Function) -> Result<Shape> {
         env[id as usize] = Some(Sym::Shifted(0));
     }
     let mut p = Piecewise { who: who.clone(), max: ty.max_unsigned(), env, limit: ty.max_unsigned() };
-    let result = p.block(&f.body, &Loc::Top, Path::All)?.expect("validated functions end in a return");
+    let result = p.block(&f.body, &Loc::top, Path::All)?.expect("validated functions end in a return");
     let Sym::Joined(low, high) = result else {
         bail!("{who}: returns something other than the branch's joined result");
     };
@@ -244,8 +247,9 @@ pub enum Model {
     Paths(Vec<WordPath>),
 }
 
-pub fn model(f: &Function) -> Result<Model> {
-    if is_word_profile(f) { paths(f).map(Model::Paths) } else { shape(f).map(Model::Shape) }
+/// `functions` is the whole export, which a word-profile function's calls are resolved in.
+pub fn model(f: &Function, functions: &[Function]) -> Result<Model> {
+    if is_word_profile(f) { paths(f, functions).map(Model::Paths) } else { shape(f).map(Model::Shape) }
 }
 
 /// A value of a word-profile function (RFC 0010) in terms of its parameters, over the naturals.
@@ -254,7 +258,8 @@ pub enum Expr {
     /// The `i`th parameter.
     Param(usize),
     Const(u128),
-    /// A strict addition or subtraction, a comparison, or `bit-and`, `bit-or` or `bit-xor` of two tests.
+    /// A strict addition, subtraction, multiplication, division or remainder, a comparison, or `bit-and`,
+    /// `bit-or` or `bit-xor` of two tests.
     Binary(BinOp, Box<Expr>, Box<Expr>),
 }
 
@@ -265,10 +270,15 @@ pub enum Guard {
     Sum { a: Expr, b: Expr, max: u128 },
     /// `b ≤ a`.
     Difference { a: Expr, b: Expr },
+    /// `a × b ≤ max` (RFC 0017).
+    Product { a: Expr, b: Expr, max: u128 },
+    /// `0 < b`, for a division or a remainder (RFC 0017).
+    Divisor { b: Expr },
 }
 
 /// One feasible path through a word-profile function: the tests it takes, each with the arm chosen, the guards
-/// of the strict operations it runs, in order, and its result scalars.
+/// of the strict operations it runs, in order, and its result scalars. A call contributes its callee's path,
+/// with the callee's parameters replaced by the call's arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WordPath {
     pub tests: Vec<(Expr, bool)>,
@@ -276,11 +286,12 @@ pub struct WordPath {
     pub results: Vec<Expr>,
 }
 
-/// Every feasible path through a validated word-profile function. Branches on the same test local follow the
-/// same arm, so `k` distinct tests give at most `2^k` paths. The admitted inputs are exactly those on which
-/// some path's tests and guards all hold, which is what the generated Yul checks. Fails as soon as there are
-/// more than `MAX_PATHS`, so a function with many branches is rejected without enumerating them all.
-pub fn paths(f: &Function) -> Result<Vec<WordPath>> {
+/// Every feasible path through a validated word-profile function, whose calls are resolved in `functions`.
+/// Branches on the same test local follow the same arm, so `k` distinct tests give at most `2^k` paths, and a
+/// call multiplies the caller's paths by the callee's. The admitted inputs are exactly those on which some
+/// path's tests and guards all hold, which is what the generated Yul checks. Fails as soon as there are more
+/// than `MAX_PATHS`, so a function with many branches is rejected without enumerating them all.
+pub fn paths(f: &Function, functions: &[Function]) -> Result<Vec<WordPath>> {
     let who = f.qualified_name();
     let mut env: Vec<Option<Held>> = vec![None; f.locals.len()];
     for (i, id) in f.param_ids().enumerate() {
@@ -288,7 +299,7 @@ pub fn paths(f: &Function) -> Result<Vec<WordPath>> {
     }
     let start = Walk { env, decided: vec![], path: WordPath { tests: vec![], guards: vec![], results: vec![] } };
     let mut done = vec![];
-    walk(&who, &f.body, 0, start, &mut done)?;
+    walk(&Cx { who: &who, functions }, vec![(&f.body, 0)], start, &mut done)?;
     Ok(done)
 }
 
@@ -310,45 +321,73 @@ struct Walk {
 }
 
 impl Walk {
+    fn held(&self, id: LocalId) -> &Held {
+        self.env[id as usize].as_ref().expect("validated: assigned before use")
+    }
+
     fn scalar(&self, op: &Operand) -> Expr {
         match op {
             Operand::Const { bits, .. } => Expr::Const(*bits),
-            Operand::Local(id) => match self.env[*id as usize].as_ref().expect("validated: assigned before use") {
+            Operand::Local(id) => match self.held(*id) {
                 Held::Scalar(e) => e.clone(),
-                Held::Tuple(_) => unreachable!("validated: a tuple is only returned"),
+                Held::Tuple(_) => unreachable!("validated: a tuple is only returned or extracted from"),
             },
         }
     }
 
-    /// Runs straight-line operations, recording each strict operation's guard.
-    fn straight(&mut self, ops: &[Op]) {
-        for op in ops {
-            match op {
-                Op::Copy { dst, src } => self.env[*dst as usize] = Some(Held::Scalar(self.scalar(src))),
-                Op::Binary { dst, op, ty, lhs, rhs, .. } => {
-                    let (a, b) = (self.scalar(lhs), self.scalar(rhs));
-                    match (op, ty) {
-                        (BinOp::Add, Ty::Int(t)) => {
-                            self.path.guards.push(Guard::Sum { a: a.clone(), b: b.clone(), max: t.max_unsigned() })
-                        }
-                        (BinOp::Sub, _) => self.path.guards.push(Guard::Difference { a: a.clone(), b: b.clone() }),
-                        _ => {}
-                    }
-                    self.env[*dst as usize] = Some(Held::Scalar(Expr::Binary(*op, Box::new(a), Box::new(b))));
-                }
-                Op::Construct { dst, fields, .. } => {
-                    self.env[*dst as usize] = Some(Held::Tuple(fields.iter().map(|f| self.scalar(f)).collect()));
-                }
-                Op::Cond { .. } | Op::Return { .. } | Op::Unsupported { .. } => {
-                    unreachable!("validated: arms and top-level runs are straight-line here")
-                }
+    /// Runs one operation that neither branches, calls nor returns, recording a strict operation's guard.
+    fn straight(&mut self, op: &Op) {
+        match op {
+            Op::Copy { dst, src } => self.env[*dst as usize] = Some(Held::Scalar(self.scalar(src))),
+            Op::Binary { dst, op, ty, lhs, rhs, .. } => {
+                let (a, b) = (self.scalar(lhs), self.scalar(rhs));
+                let max = || match ty {
+                    Ty::Int(t) => t.max_unsigned(),
+                    _ => unreachable!("validated: arithmetic on u128"),
+                };
+                let guard = match op {
+                    BinOp::Add => Some(Guard::Sum { a: a.clone(), b: b.clone(), max: max() }),
+                    BinOp::Sub => Some(Guard::Difference { a: a.clone(), b: b.clone() }),
+                    BinOp::Mul => Some(Guard::Product { a: a.clone(), b: b.clone(), max: max() }),
+                    BinOp::Div | BinOp::Rem => Some(Guard::Divisor { b: b.clone() }),
+                    _ => None,
+                };
+                self.path.guards.extend(guard);
+                self.env[*dst as usize] = Some(Held::Scalar(Expr::Binary(*op, Box::new(a), Box::new(b))));
+            }
+            Op::Construct { dst, fields, .. } => {
+                self.env[*dst as usize] = Some(Held::Tuple(fields.iter().map(|f| self.scalar(f)).collect()));
+            }
+            Op::Extract { dst, src: Operand::Local(id), field, .. } => {
+                let Held::Tuple(fields) = self.held(*id) else { unreachable!("validated: extracts from a tuple") };
+                self.env[*dst as usize] = Some(Held::Scalar(fields[*field as usize].clone()));
+            }
+            Op::Extract { .. } => unreachable!("validated: extracts from a tuple local"),
+            Op::Cond { .. } | Op::Call { .. } | Op::Return { .. } | Op::Unsupported { .. } => {
+                unreachable!("walk handles branches, calls and returns")
             }
         }
     }
 }
 
-fn walk(who: &str, ops: &[Op], from: usize, mut w: Walk, done: &mut Vec<WordPath>) -> Result<()> {
-    for (i, op) in ops.iter().enumerate().skip(from) {
+struct Cx<'a> {
+    who: &'a str,
+    functions: &'a [Function],
+}
+
+/// What remains to run on a path: each enclosing block's operations from its next index on, innermost last.
+type Frames<'f> = Vec<(&'f [Op], usize)>;
+
+fn walk<'f>(cx: &Cx, mut frames: Frames<'f>, mut w: Walk, done: &mut Vec<WordPath>) -> Result<()> {
+    let who = cx.who;
+    loop {
+        let Some((ops, next)) = frames.last_mut() else { bail!("{who}: a path does not end in a return") };
+        let ops: &'f [Op] = ops;
+        let Some(op) = ops.get(*next) else {
+            frames.pop();
+            continue;
+        };
+        *next += 1;
         match op {
             Op::Cond { test: Operand::Local(id), then_ops, else_ops } => {
                 let test = w.scalar(&Operand::Local(*id));
@@ -362,18 +401,35 @@ fn walk(who: &str, ops: &[Op], from: usize, mut w: Walk, done: &mut Vec<WordPath
                         next.decided.push((*id, taken));
                         next.path.tests.push((test.clone(), taken));
                     }
-                    next.straight(if taken { then_ops } else { else_ops });
-                    walk(who, ops, i + 1, next, done)?;
+                    let mut inner = frames.clone();
+                    inner.push((if taken { then_ops } else { else_ops }, 0));
+                    walk(cx, inner, next, done)?;
                 }
                 return Ok(());
             }
             Op::Cond { .. } => unreachable!("validated: a branch tests a local"),
+            Op::Call { dst, callee, args } => {
+                let g = cx.functions.iter().find(|g| g.item_id == *callee).expect("validated: the callee is exported");
+                let args: Vec<Expr> = args.iter().map(|a| w.scalar(a)).collect();
+                for p in paths(g, cx.functions)? {
+                    let mut next = w.clone();
+                    next.path.tests.extend(p.tests.iter().map(|(e, taken)| (e.substitute(&args), *taken)));
+                    next.path.guards.extend(p.guards.iter().map(|g| g.substitute(&args)));
+                    let mut results: Vec<Expr> = p.results.iter().map(|e| e.substitute(&args)).collect();
+                    next.env[*dst as usize] = Some(match g.result {
+                        Ty::Tuple(_) => Held::Tuple(results),
+                        _ => Held::Scalar(results.remove(0)),
+                    });
+                    walk(cx, frames.clone(), next, done)?;
+                }
+                return Ok(());
+            }
             Op::Return { value } => {
                 if done.len() == MAX_PATHS {
                     bail!("{who}: has more than {MAX_PATHS} paths, the most the guard proof is generated for");
                 }
                 w.path.results = match value {
-                    Operand::Local(id) => match w.env[*id as usize].clone().expect("validated: assigned") {
+                    Operand::Local(id) => match w.held(*id).clone() {
                         Held::Scalar(e) => vec![e],
                         Held::Tuple(fields) => fields,
                     },
@@ -382,13 +438,21 @@ fn walk(who: &str, ops: &[Op], from: usize, mut w: Walk, done: &mut Vec<WordPath
                 done.push(w.path);
                 return Ok(());
             }
-            other => w.straight(std::slice::from_ref(other)),
+            other => w.straight(other),
         }
     }
-    bail!("{who}: a path does not end in a return")
 }
 
 impl Expr {
+    /// The expression with each parameter `i` replaced by `args[i]`: a callee's value at a call site.
+    pub fn substitute(&self, args: &[Expr]) -> Expr {
+        match self {
+            Expr::Param(i) => args[*i].clone(),
+            Expr::Const(c) => Expr::Const(*c),
+            Expr::Binary(op, a, b) => Expr::Binary(*op, Box::new(a.substitute(args)), Box::new(b.substitute(args))),
+        }
+    }
+
     /// The expression in a Rattle contract over the naturals, naming parameter `i` by `names[i]`. A test is a
     /// proposition: `bit-and` is `×`, `bit-or` is `⊎`.
     pub fn spec(&self, names: &[String]) -> String {
@@ -401,6 +465,9 @@ impl Expr {
                 match op {
                     BinOp::Add => format!("({a} + {b})"),
                     BinOp::Sub => format!("({a} - {b})"),
+                    BinOp::Mul => format!("({a} * {b})"),
+                    BinOp::Div => format!("({a} / {b})"),
+                    BinOp::Rem => format!("({a} % {b})"),
                     BinOp::Lt => format!("({a} < {b})"),
                     BinOp::Le => format!("({a} ≤ {b})"),
                     BinOp::Gt => format!("({b} < {a})"),
@@ -422,6 +489,18 @@ impl Guard {
         match self {
             Guard::Sum { a, b, max } => format!("({} + {} ≤ {max})", a.spec(names), b.spec(names)),
             Guard::Difference { a, b } => format!("({} ≤ {})", b.spec(names), a.spec(names)),
+            Guard::Product { a, b, max } => format!("({} * {} ≤ {max})", a.spec(names), b.spec(names)),
+            Guard::Divisor { b } => format!("(0 < {})", b.spec(names)),
+        }
+    }
+
+    /// The guard with each parameter `i` replaced by `args[i]`.
+    pub fn substitute(&self, args: &[Expr]) -> Guard {
+        match self {
+            Guard::Sum { a, b, max } => Guard::Sum { a: a.substitute(args), b: b.substitute(args), max: *max },
+            Guard::Difference { a, b } => Guard::Difference { a: a.substitute(args), b: b.substitute(args) },
+            Guard::Product { a, b, max } => Guard::Product { a: a.substitute(args), b: b.substitute(args), max: *max },
+            Guard::Divisor { b } => Guard::Divisor { b: b.substitute(args) },
         }
     }
 }

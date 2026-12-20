@@ -77,16 +77,16 @@ fn the_interpreter_follows_the_limbs() {
     let e = export::parse(&text(MATH)).unwrap();
     let mv = &e.functions[0];
     // (s, d, a) = (2¹²⁸, 0, 1): the debit borrows from the high limb.
-    assert_eq!(interpret_all(mv, &[0, 1, 0, 0, 1, 0]), Some(vec![T, 0, 1, 0]));
+    assert_eq!(interpret_all(mv, &[], &[0, 1, 0, 0, 1, 0]), Some(vec![T, 0, 1, 0]));
     // (1, 2¹²⁸ − 1, 1): the credit carries into the high limb.
-    assert_eq!(interpret_all(mv, &[1, 0, T, 0, 1, 0]), Some(vec![0, 0, 0, 1]));
+    assert_eq!(interpret_all(mv, &[], &[1, 0, T, 0, 1, 0]), Some(vec![0, 0, 0, 1]));
     // a > s leaves the domain.
-    assert_eq!(interpret_all(mv, &[0, 0, 1, 0, 1, 0]), None);
+    assert_eq!(interpret_all(mv, &[], &[0, 0, 1, 0, 1, 0]), None);
     let alt = export::parse(&text(ALT)).unwrap();
-    assert_eq!(interpret_all(&alt.functions[0], &[0, 1, 0, 0, 1, 0]), Some(vec![1, 0, T, 0]));
+    assert_eq!(interpret_all(&alt.functions[0], &[], &[0, 1, 0, 0, 1, 0]), Some(vec![1, 0, T, 0]));
     let covers = &e.functions[1];
-    assert_eq!(interpret_all(covers, &[0, 1, T, 0]), Some(vec![1]));
-    assert_eq!(interpret_all(covers, &[T, 0, 0, 1]), Some(vec![0]));
+    assert_eq!(interpret_all(covers, &[], &[0, 1, T, 0]), Some(vec![1]));
+    assert_eq!(interpret_all(covers, &[], &[T, 0, 0, 1]), Some(vec![0]));
 }
 
 #[test]
@@ -110,20 +110,21 @@ fn schema_4_forms_are_checked() {
             "from 3 fields",
         ),
         (
-            "a construct not before its return",
+            "a return of a limb from a tuple function",
             edit(&real, "op 9 return copy 6", "op 9 return copy 8"),
-            "returned by the next operation",
+            "op 9: returns a u128, but the function returns (u128, u128, u128, u128)",
         ),
         ("a schema 3 header", edit(&real, "rattle-evm-mir 4", "rattle-evm-mir 3"), "adapter"),
         (
-            "a deferred multiplication",
+            "a wrapping multiplication",
             edit(
                 &real,
                 "op 2.else.0 assign 9 binary sub strict u128 copy 1 copy 5",
-                "op 2.else.0 assign 9 binary mul strict u128 copy 1 copy 5",
+                "op 2.else.0 assign 9 binary mul wrapping u128 copy 1 copy 5",
             ),
-            "P4",
+            "op 2.else.0: Wrapping `mul` is unsupported; only strict arithmetic is",
         ),
+        ("a call in schema 4", edit(&real, "op 3 assign 18", "op 3 call 18 1 0"), "unknown op `call`"),
         (
             // The adapter's spelling of a branch inside an arm.
             "a nested branch",
@@ -137,14 +138,15 @@ fn schema_4_forms_are_checked() {
     }
 }
 
-/// A nested branch cannot be written in an export, but the word validator still refuses one built directly.
+/// RFC 0017: a word function may branch inside an arm. A branch on a test its enclosing arm already decided
+/// follows the same arm, so it adds no path.
 #[test]
-fn a_nested_word_branch_is_rejected() {
+fn a_nested_word_branch_is_accepted() {
     let mut f = export::parse(&text(MATH)).unwrap().functions[0].clone();
     let Op::Cond { then_ops, .. } = &mut f.body[2] else { panic!("op 2 is a branch") };
     then_ops.insert(0, Op::Cond { test: Operand::Local(7), then_ops: vec![], else_ops: vec![] });
-    let err = validate(&f).unwrap_err().to_string();
-    assert!(err.contains("op 2.then.0: a nested branch is unsupported"), "{err}");
+    validate(&f).unwrap();
+    assert_eq!(paths(&f, &[]).unwrap().len(), 4);
 }
 
 /// The analysis stops at `MAX_PATHS` instead of enumerating every path first: 40 independent branches would
@@ -170,7 +172,7 @@ fn too_many_paths_fail_fast() {
     f.body.push(ret);
     validate(&f).unwrap();
     let started = std::time::Instant::now();
-    let err = paths(&f).unwrap_err().to_string();
+    let err = paths(&f, &[]).unwrap_err().to_string();
     assert!(err.contains(&format!("more than {MAX_PATHS} paths")), "{err}");
     assert!(started.elapsed().as_secs() < 5, "took {:?}", started.elapsed());
 }
@@ -185,7 +187,7 @@ fn a_word_function_needs_a_plan() {
 #[test]
 fn the_admission_predicate_has_one_disjunct_per_path() {
     let e = export::parse(&text(MATH)).unwrap();
-    let mv = paths(&e.functions[0]).unwrap();
+    let mv = paths(&e.functions[0], &[]).unwrap();
     assert_eq!(mv.len(), 4);
     let names: Vec<String> = (0..6).map(|i| format!("p{i}")).collect();
     let pred = admission(&mv, &names);
@@ -193,11 +195,11 @@ fn the_admission_predicate_has_one_disjunct_per_path() {
     // The debit's high limb is guarded on every path, and so is the credit's.
     assert_eq!(pred.matches("(p5 ≤ p1)").count(), 4, "{pred}");
     assert_eq!(pred.matches("(p3 + p5 ≤ 340282366920938463463374607431768211455)").count(), 4, "{pred}");
-    let covers = paths(&e.functions[1]).unwrap();
+    let covers = paths(&e.functions[1], &[]).unwrap();
     assert_eq!(covers.len(), 1);
     assert_eq!(admission(&covers, &names[..4]), "(p0 ≡ p0)");
 
-    let models: Vec<Model> = e.functions.iter().map(|f| model(f).unwrap()).collect();
+    let models: Vec<Model> = e.functions.iter().map(|f| model(f, &e.functions).unwrap()).collect();
     let g = guard_crate(&e, &models);
     let lib = &g.files.iter().find(|(p, _)| *p == "src/lib.rt").unwrap().1;
     for needle in [
@@ -336,12 +338,14 @@ fn host_rows_stay_inside_the_item_domain() {
     let (f, args) = rows.iter().find(|(f, _)| f.name() == "move_balance").unwrap();
     assert!(!args.is_empty());
     for a in args {
-        assert!(interpret_all(f, a).is_some(), "{a:?} is outside move_balance's domain");
+        assert!(interpret_all(f, &[], a).is_some(), "{a:?} is outside move_balance's domain");
     }
     let wrong = Oracle::parse("moveBalance covers\ncovers covers\n").unwrap();
     let err = host_inputs(&e, &plan, &wrong, &vectors).unwrap_err().to_string();
     assert!(
-        err.contains("endpoint `moveBalance` takes (uint256,uint256,uint256), but its oracle model takes 2"),
+        err.contains(
+            "endpoint `moveBalance` takes (uint256,uint256,uint256), but its oracle model takes (uint256,uint256)"
+        ),
         "{err}"
     );
 }
@@ -372,7 +376,7 @@ fn an_address_constant_must_fit() {
 #[test]
 fn the_example_vectors_cover_the_rfc_rows() {
     let v = Vectors::parse(&example("balance_math", "VECTORS")).unwrap();
-    let inputs = v.expand("moveBalance", 3).unwrap();
+    let inputs = v.expand("moveBalance", &[AbiType::Uint256; 3]).unwrap();
     let m = (num_bigint::BigUint::from(1u8) << 256u32) - 1u8;
     let w = |n: u128| num_bigint::BigUint::from(n);
     let t128 = num_bigint::BigUint::from(1u8) << 128u32;
@@ -497,7 +501,7 @@ fn a_changed_host_row_is_rejected() {
     let dir = published(tmp.path(), "host", MATH, &solc);
     let e = export::parse(&text(MATH)).unwrap();
     let args = vec![0, 1, 0, 0, 1, 0];
-    let good = interpret_all(&e.functions[0], &args).unwrap();
+    let good = interpret_all(&e.functions[0], &e.functions, &args).unwrap();
     let mut bad = good.clone();
     bad[0] -= 1;
     let oracle = example("balance_math", "ORACLE");

@@ -148,13 +148,24 @@ fn constructor(export: &Export, c: &Creation, helpers: &[&str]) -> String {
 const INSTALL_RUNTIME: [&str; 2] =
     ["datacopy(0, dataoffset(\"Runtime\"), datasize(\"Runtime\"))", "return(0, datasize(\"Runtime\"))"];
 
-/// The Yul functions one code block declares: the exported functions it calls, in export order, then the
-/// helpers, each after a blank line.
+/// The Yul functions one code block declares: the exported functions it calls, directly or through other
+/// functions' calls (RFC 0017), in export order, then the helpers, each after a blank line.
 fn functions(export: &Export, called: impl Fn(&Function) -> bool, helpers: &[&str]) -> Vec<String> {
+    let mut needed: Vec<u64> = export.functions.iter().filter(|f| called(f)).map(|f| f.item_id).collect();
+    let mut k = 0;
+    while let Some(id) = needed.get(k).copied() {
+        let f = export.functions.iter().find(|f| f.item_id == id).expect("validated: callees are exported");
+        for callee in f.callees() {
+            if !needed.contains(&callee) {
+                needed.push(callee);
+            }
+        }
+        k += 1;
+    }
     let mut out = vec![];
-    for f in export.functions.iter().filter(|f| called(f)) {
+    for f in export.functions.iter().filter(|f| needed.contains(&f.item_id)) {
         out.push(String::new());
-        out.extend(body::function(f));
+        out.extend(body::function(f, &export.functions));
     }
     for h in helpers {
         out.push(String::new());
