@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Negative controls for RFC 0005.
+# Negative controls for RFC 0005 and, given the four Wave 1 directories, RFC 0008.
 #
-#   verification/mutants.sh <counter-artifact-dir> <add_two-artifact-dir>
+#   verification/mutants.sh <counter-dir> <add_two-dir> \
+#     [<stored_counter-dir> <stored_add_two-dir> <caller_a-dir> <caller_b-dir>]
 #
 # Each mutant is a copy of a translated directory with one change and, unless the mutant is about
 # stale digests, every manifest digest recomputed so that integrity checks pass. Each must fail
@@ -12,8 +13,18 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$here/.." && pwd)
-counter=$(cd "${1:?usage: mutants.sh <counter-dir> <add_two-dir>}" && pwd)
-add_two=$(cd "${2:?usage: mutants.sh <counter-dir> <add_two-dir>}" && pwd)
+usage="usage: mutants.sh <counter-dir> <add_two-dir> [<stored_counter-dir> <stored_add_two-dir> <caller_a-dir> <caller_b-dir>]"
+counter=$(cd "${1:?$usage}" && pwd)
+add_two=$(cd "${2:?$usage}" && pwd)
+stateful=0
+if (($# == 6)); then
+  stateful=1
+  stored=$(cd "$3" && pwd); stored2=$(cd "$4" && pwd); caller_a=$(cd "$5" && pwd); caller_b=$(cd "$6" && pwd)
+elif (($# != 2)); then
+  echo "$usage" >&2; exit 1
+fi
+addr_a=0x1111111111111111111111111111111111111111
+addr_b=0x2222222211111111111111111111111111111111
 
 if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
   export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
@@ -31,51 +42,62 @@ reseal() {
   local d=$1 tmp
   tmp=$(mktemp)
   jq --arg mir "$(sha "$d/mir.txt")" '.inputs.mir_export.sha256 = $mir' "$d/build.json" >"$tmp"
+  if [[ -f $d/EVM.json ]]; then
+    jq --arg h "$(sha "$d/EVM.json")" '.inputs["EVM.json"].sha256 = $h' "$tmp" >"$tmp.2" && mv "$tmp.2" "$tmp"
+  fi
   for f in $(jq -r '.outputs | keys[]' "$tmp"); do
     jq --arg f "$f" --arg h "$(sha "$d/$f")" '.outputs[$f].sha256 = $h' "$tmp" >"$tmp.2" && mv "$tmp.2" "$tmp"
   done
   mv "$tmp" "$d/build.json"
 }
 
-# Replace the runtime byte at `offset` (hex), which must currently be `old`, with `new`.
+# Replace the byte at `offset` (hex) of `file` (default runtime.hex), which must currently be `old`.
 patch_byte() {
-  local d=$1 offset=$2 old=$3 new=$4 hex
-  hex=$(sed 's/^0x//' "$d/runtime.hex" | tr -d '\n')
+  local d=$1 offset=$2 old=$3 new=$4 file=${5:-runtime.hex} hex
+  hex=$(sed 's/^0x//' "$d/$file" | tr -d '\n')
   local i=$((16#$offset * 2))
-  [[ ${hex:i:2} == "$old" ]] || { echo "patch_byte: byte 0x$offset is ${hex:i:2}, not $old" >&2; exit 1; }
-  printf '0x%s%s%s\n' "${hex:0:i}" "$new" "${hex:i+2}" >"$d/runtime.hex"
+  [[ ${hex:i:2} == "$old" ]] || { echo "patch_byte: $file byte 0x$offset is ${hex:i:2}, not $old" >&2; exit 1; }
+  printf '0x%s%s%s\n' "${hex:0:i}" "$new" "${hex:i+2}" >"$d/$file"
 }
 
-# The runtime with this mutation must not satisfy the proof layout for k.
+# The runtime with this mutation must not satisfy `<layout> mutant <param>`.
 kernel_rejects() {
-  local d=$1 k=$2 bytes file=$work/Mutant.lean
+  local d=$1 layout=$2 param=$3 bytes file=$work/Mutant.lean
   bytes=$(sed 's/^0x//' "$d/runtime.hex" | tr -d '\n' | sed -E 's/(..)/0x\1, /g; s/, $//')
-  printf 'import RattleVerify\nopen RattleVerify Proof\ndef mutant : List UInt8 := [%s]\ntheorem t : Layout mutant %s := by constructor <;> decide\n' \
-    "$bytes" "$k" >"$file"
+  printf 'import RattleVerify\nopen RattleVerify Proof\nset_option maxRecDepth 100000\ndef mutant : List UInt8 := [%s]\ntheorem t : %s mutant %s := by constructor <;> decide\n' \
+    "$bytes" "$layout" "$param" >"$file"
   ! (cd "$here" && lake env lean "$file" >/dev/null 2>&1)
 }
 
-# The first case where the model disagrees with the reference for k, as `value calldata model spec`.
+# The first case where the model disagrees with the reference: the input fields, then model and
+# spec as the last two tab-separated fields.
 counterexample() {
-  "$verify" table "$(tr -d '\n' <"$1/runtime.hex")" "$2" | awk -F'\t' '$3 != $4 && !seen { print; seen = 1 }'
+  "$verify" "$2" "$(tr -d '\n' <"$1/runtime.hex")" "$3" | awk -F'\t' '$(NF-1) != $NF && !seen { print; seen = 1 }'
 }
 
-# expect <name> <expected-code> <dir> [k-for-kernel-and-model]
+# expect <name> <expected-code> <dir> [k]
+# expect <name> <expected-code> <dir> <layout> <lean-param> <table-cmd> <table-param>
+# With a layout (a bare k means `Layout k` and `table k`), the kernel must reject the runtime and
+# the model must show a counterexample against the reference.
 expect() {
-  local name=$1 code=$2 d=$3 k=${4:-} err status=0
+  local name=$1 code=$2 d=$3 layout=${4:-} param=${5:-} tcmd=${6:-} tparam=${7:-} err status=0
+  if [[ -n $layout && -z $param ]]; then param=$layout; layout=Layout; tcmd=table; tparam=$param; fi
   err=$("$here/check.sh" "$d" --out "$work/report-$name" 2>&1 >/dev/null) || status=$?
   local got
   got=$(grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2 || true)
   local line="$name: check.sh exit $status, $got (expected $code)"
   local ok=1
   [[ $status -eq 2 && $got == "$code" && ! -e $work/report-$name ]] || ok=0
-  if [[ -n $k ]]; then
-    if kernel_rejects "$d" "$k"; then line+="; kernel rejects layout"; else line+="; KERNEL ACCEPTS"; ok=0; fi
+  if [[ -n $layout ]]; then
+    if kernel_rejects "$d" "$layout" "$param"; then line+="; kernel rejects $layout"; else line+="; KERNEL ACCEPTS"; ok=0; fi
     local cx
-    cx=$(counterexample "$d" "$k")
+    cx=$(counterexample "$d" "$tcmd" "$tparam")
     if [[ -n $cx ]]; then
-      IFS=$'\t' read -r v cd m s <<<"$cx"
-      line+="; counterexample value=$v calldata=${cd:0:12}…${cd: -4} model '$m' vs spec '$s'"
+      local -a f
+      IFS=$'\t' read -r -a f <<<"$cx"
+      local n=${#f[@]}
+      local cd=${f[n-3]}
+      line+="; counterexample ${f[*]:0:n-3} calldata=${cd:0:12}…${cd: -4} model '${f[n-2]}' vs spec '${f[n-1]}'"
     else
       line+="; NO COUNTEREXAMPLE"; ok=0
     fi
@@ -86,11 +108,19 @@ expect() {
 fresh() { rm -rf "${work:?}/${1:?}"; cp -r "$2" "$work/$1"; echo "$work/$1"; }
 
 # The kernel template must accept the unmodified runtimes, so a rejection below is about the bytes.
-for pair in "1:$counter" "2:$add_two"; do
-  if kernel_rejects "${pair#*:}" "${pair%%:*}"; then
-    echo "FAIL kernel template rejects the unmodified k=${pair%%:*} runtime" >&2; exit 1
+template_accepts() {
+  if kernel_rejects "$1" "$2" "$3"; then
+    echo "FAIL kernel template rejects the unmodified $2 $3 runtime" >&2; exit 1
   fi
-done
+}
+template_accepts "$counter" Layout 1
+template_accepts "$add_two" Layout 2
+if ((stateful)); then
+  template_accepts "$stored" StoredLayout 1
+  template_accepts "$stored2" StoredLayout 2
+  template_accepts "$caller_a" CallerLayout addrA
+  template_accepts "$caller_b" CallerLayout addrB
+fi
 
 # --- Runtime bytes (offsets from the layout in RattleVerify/Proof/Layout.lean). -----------------
 d=$(fresh guard "$counter"); patch_byte "$d" 42 fe fd; reseal "$d"
@@ -135,7 +165,7 @@ expect stale-digest DIGEST_MISMATCH "$d"
 d=$(fresh extra "$counter"); echo extra >"$d/notes.txt"
 expect extra-file DIGEST_MISMATCH "$d"
 d=$(fresh schema "$counter")
-jq '.schema = "rattle-evm.build/3"' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"
+jq '.schema = "rattle-evm.build/9"' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"
 expect unknown-schema SCHEMA_UNKNOWN "$d"
 
 # --- Files and source proof status. ---------------------------------------------------------------
@@ -160,8 +190,62 @@ else
   echo "ok   report-through-symlink: refused, nothing written"
 fi
 
+# --- RFC 0008: storage, caller and creation (offsets from Proof/StatefulLayout.lean). ------------
+if ((stateful)); then
+  S="StoredLayout 1 table-stored 1"
+  d=$(fresh st-slot "$stored"); patch_byte "$d" 3e 5f 36; reseal "$d"
+  expect stored-write-slot RUNTIME_NOT_PROVED "$d" $S
+  d=$(fresh st-nowrite "$stored"); patch_byte "$d" 3f 55 50; reseal "$d"
+  expect stored-omit-write RUNTIME_NOT_PROVED "$d" $S
+  d=$(fresh st-guard "$stored"); patch_byte "$d" 74 fe fd; reseal "$d"
+  expect stored-step-guard RUNTIME_NOT_PROVED "$d" $S
+  d=$(fresh st-get "$stored"); patch_byte "$d" 5a ff fe; reseal "$d"
+  expect stored-get-guard RUNTIME_NOT_PROVED "$d" $S
+  d=$(fresh st-swap "$stored"); cp "$stored2/runtime.hex" "$stored2/creation.hex" "$d/"; reseal "$d"
+  expect stored-swap-runtime MIR_RUNTIME_MISMATCH "$d" StoredLayout 1 table-stored 1
+  d=$(fresh st-swap2 "$stored2"); cp "$stored/runtime.hex" "$stored/creation.hex" "$d/"; reseal "$d"
+  expect stored-swap-runtime-add_two MIR_RUNTIME_MISMATCH "$d" StoredLayout 2 table-stored 2
+  d=$(fresh st-create "$stored"); patch_byte "$d" 8d fd fe creation.hex; reseal "$d"
+  expect stored-creation-byte CREATION_MISMATCH "$d"
+  d=$(fresh st-create-len "$stored"); patch_byte "$d" 01 83 82 creation.hex; reseal "$d"
+  expect stored-creation-length CREATION_MISMATCH "$d"
+  d=$(fresh st-evm "$stored"); jq -c '.slot = 1' "$d/EVM.json" >"$d/e" && mv "$d/e" "$d/EVM.json"; reseal "$d"
+  expect stored-config-file WRAPPER_MISMATCH "$d"
+  d=$(fresh st-slot1 "$stored"); jq -c '.slot = 1' "$d/EVM.json" >"$d/e" && mv "$d/e" "$d/EVM.json"
+  jq '.wrapper.slot = 1' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"; reseal "$d"
+  expect stored-config-slot WRAPPER_MISMATCH "$d"
+  d=$(fresh st-endpoint "$stored")
+  jq '.endpoints[1].mutability = "payable"' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"
+  expect stored-endpoint ABI_MISMATCH "$d"
+  d=$(fresh st-missing "$stored"); rm "$d/creation.hex"
+  expect stored-missing-creation DIGEST_MISMATCH "$d"
+
+  C="CallerLayout addrA table-caller $addr_a"
+  d=$(fresh ca-origin "$caller_a"); patch_byte "$d" 46 33 32; reseal "$d"
+  expect caller-origin-for-caller RUNTIME_NOT_PROVED "$d" $C
+  d=$(fresh ca-origin2 "$caller_a"); patch_byte "$d" 6c 33 32; reseal "$d"
+  expect callerAddress-origin RUNTIME_NOT_PROVED "$d" $C
+  d=$(fresh ca-high "$caller_a"); patch_byte "$d" 32 11 22; reseal "$d"
+  expect caller-high-address-byte RUNTIME_NOT_PROVED "$d" $C
+  d=$(fresh ca-low "$caller_a"); patch_byte "$d" 45 11 10; reseal "$d"
+  expect caller-low-address-byte RUNTIME_NOT_PROVED "$d" $C
+  d=$(fresh ca-swap "$caller_a"); cp "$caller_b/runtime.hex" "$caller_b/creation.hex" "$d/"; reseal "$d"
+  expect caller-swap-runtime WRAPPER_MISMATCH "$d" CallerLayout addrA table-caller $addr_a
+  d=$(fresh cb-swap "$caller_b"); cp "$caller_a/runtime.hex" "$caller_a/creation.hex" "$d/"; reseal "$d"
+  expect caller-swap-runtime-b WRAPPER_MISMATCH "$d" CallerLayout addrB table-caller $addr_b
+  d=$(fresh ca-addr "$caller_a")
+  jq -c '.allowed = "0x3333333311111111111111111111111111111111"' "$d/EVM.json" >"$d/e" && mv "$d/e" "$d/EVM.json"
+  jq '.wrapper.allowed = "0x3333333311111111111111111111111111111111"' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"
+  reseal "$d"
+  expect caller-config-address WRAPPER_MISMATCH "$d"
+  d=$(fresh ca-create "$caller_a"); patch_byte "$d" 3d 11 22 creation.hex; reseal "$d"
+  expect caller-creation-address CREATION_MISMATCH "$d"
+fi
+
 # --- Positive controls: the unmodified directories still prove. ---------------------------------
-for pair in "counter:$counter" "add_two:$add_two"; do
+positives=("counter:$counter" "add_two:$add_two")
+((stateful)) && positives+=("stored_counter:$stored" "stored_add_two:$stored2" "caller_a:$caller_a" "caller_b:$caller_b")
+for pair in "${positives[@]}"; do
   if "$here/check.sh" "${pair#*:}" --out "$work/report-ok-${pair%%:*}" >/dev/null 2>&1; then
     echo "ok   ${pair%%:*}: unmodified directory proves"
   else
