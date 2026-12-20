@@ -17,7 +17,9 @@ open Lean Elab Command in
             ``RattleVerify.Proof.create_installs,
             ``RattleVerify.Proof.Ledger.conservation, ``RattleVerify.Proof.Ledger.credit_fits,
             ``RattleVerify.Proof.TokenStorage.commit_R, ``RattleVerify.Proof.TokenStorage.commit_frame,
-            ``RattleVerify.Proof.TokenStorage.distinct_of_nodup] do
+            ``RattleVerify.Proof.TokenStorage.distinct_of_nodup,
+            ``RattleVerify.Proof.Token.spend_ok, ``RattleVerify.Proof.Token.spend_revert,
+            ``RattleVerify.Proof.Token.move_ok, ``RattleVerify.Proof.Token.move_revert] do
     let axs ← liftCoreM (collectAxioms n)
     IO.println s!"AXIOMS {n} {axs.toList}"
     for a in axs do
