@@ -1,0 +1,107 @@
+rattle-evm-mir 4
+adapter rattle-evm-export 0.4.0
+compiler 178810e5606b0129
+limits max-type-depth 128
+crate balance_math_alt
+target //examples/balance_math_alt:balance_math_alt
+functions 2
+function 15758823894151587498 balance_math_alt::move_balance
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 4 0 0 0 0
+entry start
+params 6 u128 u128 u128 u128 u128 u128
+result term.1
+locals 31
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 var term.1
+local 7 var bool
+local 8 var u128
+local 9 var u128
+local 10 var bool
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var u128
+local 20 var u128
+local 21 var u128
+local 22 var u128
+local 23 var non-null
+local 24 var non-null
+local 25 var usize
+local 26 var u32
+local 27 var unit
+local 28 var raw-pointer
+local 29 var non-null
+local 30 var non-null
+ops 10 26
+op 0 assign 7 binary lt - u128 copy 0 copy 4
+op 1 cond copy 7 then 4 else 1
+op 1.then.0 assign 15 operand wide-const u128 340282366920938463463374607431768211455
+op 1.then.1 assign 14 binary sub strict u128 copy 15 copy 4
+op 1.then.2 assign 13 binary add strict u128 copy 0 copy 14
+op 1.then.3 assign 8 binary add strict u128 copy 13 const u128 1
+op 1.else.0 assign 8 binary sub strict u128 copy 0 copy 4
+op 2 cond copy 7 then 2 else 1
+op 2.then.0 assign 16 binary sub strict u128 copy 1 copy 5
+op 2.then.1 assign 9 binary sub strict u128 copy 16 const u128 1
+op 2.else.0 assign 9 binary sub strict u128 copy 1 copy 5
+op 3 assign 18 operand wide-const u128 340282366920938463463374607431768211455
+op 4 assign 17 binary sub strict u128 copy 18 copy 4
+op 5 assign 10 binary gt - u128 copy 2 copy 17
+op 6 cond copy 10 then 4 else 1
+op 6.then.0 assign 21 operand wide-const u128 340282366920938463463374607431768211455
+op 6.then.1 assign 20 binary sub strict u128 copy 21 copy 4
+op 6.then.2 assign 19 binary sub strict u128 copy 2 copy 20
+op 6.then.3 assign 11 binary sub strict u128 copy 19 const u128 1
+op 6.else.0 assign 11 binary add strict u128 copy 2 copy 4
+op 7 cond copy 10 then 2 else 1
+op 7.then.0 assign 22 binary add strict u128 copy 3 copy 5
+op 7.then.1 assign 12 binary add strict u128 copy 22 const u128 1
+op 7.else.0 assign 12 binary add strict u128 copy 3 copy 5
+op 8 assign 6 construct term.1 0 4 copy 11 copy 12 copy 8 copy 9
+op 9 return copy 6
+end
+function 6365377622923062312 balance_math_alt::covers
+generics 0 0
+terms 0
+entry start
+params 4 u128 u128 u128 u128
+result bool
+locals 17
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 var bool
+local 5 var bool
+local 6 var bool
+local 7 var bool
+local 8 var bool
+local 9 var non-null
+local 10 var non-null
+local 11 var usize
+local 12 var u32
+local 13 var unit
+local 14 var raw-pointer
+local 15 var non-null
+local 16 var non-null
+ops 6 6
+op 0 assign 5 binary lt - u128 copy 3 copy 1
+op 1 assign 7 binary eq - u128 copy 3 copy 1
+op 2 assign 8 binary le - u128 copy 2 copy 0
+op 3 assign 6 binary bit-and - bool copy 7 copy 8
+op 4 assign 4 binary bit-or - bool copy 5 copy 6
+op 5 return copy 4
+end

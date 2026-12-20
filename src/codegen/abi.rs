@@ -26,10 +26,16 @@ pub fn word(v: u128) -> [u8; 32] {
     w
 }
 
-/// The Solidity type of one result word.
+/// The Solidity type of one static ABI word.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AbiType {
+    /// An integer of at most 128 bits, which MIR holds in one local.
     Int(IntTy),
+    /// A full 256-bit unsigned word, which a word-profile function takes as two `u128` limbs, low limb first
+    /// (RFC 0010).
+    Uint256,
+    /// 0 or 1 (RFC 0010).
+    Bool,
     /// A 20-byte address in the low bytes of the word, its upper 12 bytes zero (RFC 0003).
     Address,
 }
@@ -39,7 +45,37 @@ impl AbiType {
     pub fn abi_name(&self) -> String {
         match self {
             AbiType::Int(t) => t.abi_name(),
+            AbiType::Uint256 => "uint256".to_owned(),
+            AbiType::Bool => "bool".to_owned(),
             AbiType::Address => "address".to_owned(),
+        }
+    }
+
+    /// The number of MIR scalars one value of this type takes in a contract plan: two `u128` limbs for a
+    /// `uint256`, else one.
+    pub fn scalars(&self) -> usize {
+        if *self == AbiType::Uint256 { 2 } else { 1 }
+    }
+
+    /// The type an `EVM.json` version 2 plan spells `name`. Integers there are full words only.
+    pub fn parse_plan(name: &str) -> Option<AbiType> {
+        Some(match name {
+            "uint256" => AbiType::Uint256,
+            "bool" => AbiType::Bool,
+            "address" => AbiType::Address,
+            _ => return None,
+        })
+    }
+
+    /// A Yul condition that holds when the word `var` is not a valid ABI encoding of this type.
+    pub fn invalid_encoding(&self, var: &str) -> Option<String> {
+        match self {
+            // A valid value is the sign extension of its low bytes.
+            AbiType::Int(t) if t.signed => Some(format!("iszero(eq(signextend({}, {var}), {var}))", t.bits / 8 - 1)),
+            AbiType::Int(t) => Some(format!("gt({var}, {})", t.max_unsigned())),
+            AbiType::Uint256 => None,
+            AbiType::Bool => Some(format!("gt({var}, 1)")),
+            AbiType::Address => Some(format!("shr(160, {var})")),
         }
     }
 }
@@ -73,7 +109,7 @@ impl Mutability {
 pub struct AbiFunction {
     pub name: String,
     /// The argument types, each decoded from one calldata word.
-    pub params: Vec<IntTy>,
+    pub params: Vec<AbiType>,
     /// The return types, each encoded as one word; empty for an endpoint that returns no data.
     pub outputs: Vec<AbiType>,
     pub mutability: Mutability,
@@ -86,11 +122,11 @@ impl AbiFunction {
     pub fn of(f: &Function) -> AbiFunction {
         let int = |t: &Ty| match t {
             Ty::Int(t) => *t,
-            Ty::Bool | Ty::Other(_) => unreachable!("validated: integer signature"),
+            Ty::Bool | Ty::Tuple(_) | Ty::Other(_) => unreachable!("validated: integer signature"),
         };
         AbiFunction {
             name: f.name().to_owned(),
-            params: f.params.iter().map(int).collect(),
+            params: f.params.iter().map(|t| int(t).into()).collect(),
             outputs: vec![int(&f.result).into()],
             mutability: Mutability::Pure,
             source: Some(f.item_id),
@@ -104,7 +140,7 @@ impl AbiFunction {
     }
 
     pub fn signature(&self) -> String {
-        let types: Vec<String> = self.params.iter().map(IntTy::abi_name).collect();
+        let types: Vec<String> = self.params.iter().map(AbiType::abi_name).collect();
         format!("{}({})", self.name, types.join(","))
     }
 

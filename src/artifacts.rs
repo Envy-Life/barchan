@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::codegen::abi::{Abi, AbiFunction, AbiType};
 use crate::codegen::{self, yul};
 use crate::mir::export::{self, Export};
-use crate::mir::ir::{Function, IntTy};
+use crate::mir::ir::Function;
 use crate::mir::validate::validate;
 use crate::tools::solc;
 use crate::wrapper::{self, Wrapper, WrapperFile};
@@ -25,6 +25,22 @@ pub const SCHEMA: &str = "rattle-evm.build/2";
 pub const SCHEMA_3: &str = "rattle-evm.build/3";
 /// The former name of `SCHEMA_3`, which also labels unwrapped builds.
 pub const SCHEMA_WRAPPED: &str = SCHEMA_3;
+/// The manifest schema of a contract plan (RFC 0010): schema 3's layout, with `wrapper` holding the plan.
+pub const SCHEMA_4: &str = "rattle-evm.build/4";
+
+/// Whether a manifest has schema 3's layout: ordered endpoints, source items and the saved wrapper.
+fn layered(schema: &Value) -> bool {
+    schema == SCHEMA_3 || schema == SCHEMA_4
+}
+
+/// The manifest schema of a build of `export` with `wrapper`: `build/4` only for a contract plan, so every
+/// earlier build keeps its schema.
+pub fn schema_for(export: &Export, wrapper: Option<&Wrapper>) -> &'static str {
+    match wrapper {
+        Some(Wrapper::Contract(_)) => SCHEMA_4,
+        w => manifest_schema(export, w.is_some()),
+    }
+}
 
 /// The manifest schema a build of `export` with or without a wrapper records: schema 2 only for a pure contract
 /// from a schema 2 export, so the RFC 0001 manifests are unchanged.
@@ -112,7 +128,7 @@ pub fn build_wrapped(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Bu
     // One map in a fixed order (`serde_json` preserves insertion order), so schema 2 output is unchanged.
     let mut manifest = serde_json::Map::new();
     let mut put = |key: &str, value: Value| manifest.insert(key.to_owned(), value);
-    let schema = manifest_schema(export, wrapper.is_some());
+    let schema = schema_for(export, wrapper.map(|w| &w.wrapper));
     put("schema", json!(schema));
     put(
         "contract",
@@ -172,7 +188,6 @@ fn source_items(export: &Export) -> Value {
 
 /// The ordered public endpoints as `build.json` records them. Each names its backing source item, if any.
 fn endpoints(export: &Export, abi: &Abi) -> Value {
-    let ints = |ts: &[IntTy]| ts.iter().map(IntTy::abi_name).collect::<Vec<_>>();
     let words = |ts: &[AbiType]| ts.iter().map(AbiType::abi_name).collect::<Vec<_>>();
     abi.functions
         .iter()
@@ -181,7 +196,7 @@ fn endpoints(export: &Export, abi: &Abi) -> Value {
                 "name": a.name,
                 "signature": a.signature(),
                 "selector": a.selector_hex(),
-                "inputs": ints(&a.params),
+                "inputs": words(&a.params),
                 "outputs": words(&a.outputs),
                 "mutability": a.mutability.spelling(),
                 "source_item": a.backing(export).map(source_item),
@@ -265,8 +280,8 @@ pub fn read_verified(dir: &Path) -> Result<Value> {
     let manifest: Value =
         serde_json::from_slice(&fs::read(&path).with_context(|| format!("could not read {}", path.display()))?)
             .with_context(|| format!("{} is not JSON", path.display()))?;
-    if manifest["schema"] != SCHEMA && manifest["schema"] != SCHEMA_3 {
-        bail!("{} has schema {}, expected {SCHEMA} or {SCHEMA_3}", path.display(), manifest["schema"]);
+    if manifest["schema"] != SCHEMA && !layered(&manifest["schema"]) {
+        bail!("{} has schema {}, expected {SCHEMA}, {SCHEMA_3} or {SCHEMA_4}", path.display(), manifest["schema"]);
     }
     let outputs = manifest["outputs"].as_object().with_context(|| format!("{} lists no outputs", path.display()))?;
     for (name, entry) in outputs {
@@ -316,12 +331,12 @@ pub fn published(dir: &Path) -> Result<Published> {
     let export = published_export(dir)?;
     let wrapper = read_wrapper(dir, &manifest)?;
     let (abi, source) = codegen::contract(&export, wrapper.as_ref())?;
-    if manifest["schema"] == SCHEMA_3 {
+    if layered(&manifest["schema"]) {
         check_derived(dir, &manifest, &export, &abi, &source, wrapper.is_some())?;
     }
     // The labels must describe mir.txt: a relabelled manifest would have skipped the checks above.
     let at = dir.join("build.json");
-    let schema = manifest_schema(&export, wrapper.is_some());
+    let schema = schema_for(&export, wrapper.as_ref());
     ensure!(
         manifest["schema"] == schema,
         "{}: schema {} does not match mir.txt (MIR schema {}), which needs {schema}",
@@ -348,7 +363,7 @@ pub fn published(dir: &Path) -> Result<Published> {
 fn read_wrapper(dir: &Path, manifest: &Value) -> Result<Option<Wrapper>> {
     let build_json = dir.join("build.json");
     let config = dir.join(wrapper::FILE);
-    if manifest["schema"] != SCHEMA_3 {
+    if !layered(&manifest["schema"]) {
         let has_config = wrapper::present(dir)? || manifest["outputs"].get(wrapper::FILE).is_some();
         ensure!(!has_config, "{} has {} but schema {}", dir.display(), wrapper::FILE, manifest["schema"]);
         return Ok(None);

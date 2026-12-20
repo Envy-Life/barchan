@@ -8,7 +8,8 @@
 
 use anyhow::{Result, bail};
 
-use crate::mir::ir::{BinOp, Function, IntTy, Loc, Op, Operand, Ty};
+use crate::mir::ir::{BinOp, Function, IntTy, Loc, LocalId, Op, Operand, Ty};
+use crate::mir::validate::is_word_profile;
 
 /// What a validated one-parameter function does: for `x` in `0..=max_input` it returns `x + offset`, and it
 /// overflows for every larger `x`.
@@ -72,6 +73,7 @@ pub fn domain(f: &Function) -> Result<Domain> {
                 };
             }
             Op::Cond { .. } => bail!("{who}: op {i}: branches; a constant offset cannot model it"),
+            Op::Construct { .. } => unreachable!("validated: a one-parameter function returns its parameter's type"),
             Op::Binary { op, .. } => bail!("{who}: op {i}: `{op}` is outside the additive model"),
             Op::Unsupported { .. } => unreachable!("validated: no unsupported operations"),
         }
@@ -198,6 +200,7 @@ impl Piecewise {
                     }
                 }
                 Op::Return { value } => return Ok(Some(self.value(value))),
+                Op::Construct { .. } => unreachable!("validated: a one-parameter function has no tuple"),
                 Op::Unsupported { .. } => unreachable!("validated: no unsupported operations"),
             }
         }
@@ -230,4 +233,212 @@ pub fn shape(f: &Function) -> Result<Shape> {
     // Both arms are safe throughout 0..=B: below t by the checks on additions, from t on up to the tightest
     // multiplication, including any whose result is not returned.
     Ok(Shape::Piecewise { t, a, m, max_input: p.limit })
+}
+
+/// What the guard proof and the host run need of one validated function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Model {
+    /// RFCs 0001 and 0004: one parameter.
+    Shape(Shape),
+    /// RFC 0010's word profile: every feasible path.
+    Paths(Vec<WordPath>),
+}
+
+pub fn model(f: &Function) -> Result<Model> {
+    if is_word_profile(f) { paths(f).map(Model::Paths) } else { shape(f).map(Model::Shape) }
+}
+
+/// A value of a word-profile function (RFC 0010) in terms of its parameters, over the naturals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expr {
+    /// The `i`th parameter.
+    Param(usize),
+    Const(u128),
+    /// A strict addition or subtraction, a comparison, or `bit-and`, `bit-or` or `bit-xor` of two tests.
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+}
+
+/// What one strict operation needs to stay inside its type, which the Yul checks before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Guard {
+    /// `a + b ≤ max`.
+    Sum { a: Expr, b: Expr, max: u128 },
+    /// `b ≤ a`.
+    Difference { a: Expr, b: Expr },
+}
+
+/// One feasible path through a word-profile function: the tests it takes, each with the arm chosen, the guards
+/// of the strict operations it runs, in order, and its result scalars.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordPath {
+    pub tests: Vec<(Expr, bool)>,
+    pub guards: Vec<Guard>,
+    pub results: Vec<Expr>,
+}
+
+/// Every feasible path through a validated word-profile function. Branches on the same test local follow the
+/// same arm, so `k` distinct tests give at most `2^k` paths. The admitted inputs are exactly those on which
+/// some path's tests and guards all hold, which is what the generated Yul checks. Fails as soon as there are
+/// more than `MAX_PATHS`, so a function with many branches is rejected without enumerating them all.
+pub fn paths(f: &Function) -> Result<Vec<WordPath>> {
+    let who = f.qualified_name();
+    let mut env: Vec<Option<Held>> = vec![None; f.locals.len()];
+    for (i, id) in f.param_ids().enumerate() {
+        env[id as usize] = Some(Held::Scalar(Expr::Param(i)));
+    }
+    let start = Walk { env, decided: vec![], path: WordPath { tests: vec![], guards: vec![], results: vec![] } };
+    let mut done = vec![];
+    walk(&who, &f.body, 0, start, &mut done)?;
+    Ok(done)
+}
+
+/// The most paths a guard predicate is generated for: six independent branches.
+pub const MAX_PATHS: usize = 64;
+
+#[derive(Debug, Clone)]
+enum Held {
+    Scalar(Expr),
+    Tuple(Vec<Expr>),
+}
+
+#[derive(Clone)]
+struct Walk {
+    env: Vec<Option<Held>>,
+    /// The test locals already branched on, and the arm taken.
+    decided: Vec<(LocalId, bool)>,
+    path: WordPath,
+}
+
+impl Walk {
+    fn scalar(&self, op: &Operand) -> Expr {
+        match op {
+            Operand::Const { bits, .. } => Expr::Const(*bits),
+            Operand::Local(id) => match self.env[*id as usize].as_ref().expect("validated: assigned before use") {
+                Held::Scalar(e) => e.clone(),
+                Held::Tuple(_) => unreachable!("validated: a tuple is only returned"),
+            },
+        }
+    }
+
+    /// Runs straight-line operations, recording each strict operation's guard.
+    fn straight(&mut self, ops: &[Op]) {
+        for op in ops {
+            match op {
+                Op::Copy { dst, src } => self.env[*dst as usize] = Some(Held::Scalar(self.scalar(src))),
+                Op::Binary { dst, op, ty, lhs, rhs, .. } => {
+                    let (a, b) = (self.scalar(lhs), self.scalar(rhs));
+                    match (op, ty) {
+                        (BinOp::Add, Ty::Int(t)) => {
+                            self.path.guards.push(Guard::Sum { a: a.clone(), b: b.clone(), max: t.max_unsigned() })
+                        }
+                        (BinOp::Sub, _) => self.path.guards.push(Guard::Difference { a: a.clone(), b: b.clone() }),
+                        _ => {}
+                    }
+                    self.env[*dst as usize] = Some(Held::Scalar(Expr::Binary(*op, Box::new(a), Box::new(b))));
+                }
+                Op::Construct { dst, fields, .. } => {
+                    self.env[*dst as usize] = Some(Held::Tuple(fields.iter().map(|f| self.scalar(f)).collect()));
+                }
+                Op::Cond { .. } | Op::Return { .. } | Op::Unsupported { .. } => {
+                    unreachable!("validated: arms and top-level runs are straight-line here")
+                }
+            }
+        }
+    }
+}
+
+fn walk(who: &str, ops: &[Op], from: usize, mut w: Walk, done: &mut Vec<WordPath>) -> Result<()> {
+    for (i, op) in ops.iter().enumerate().skip(from) {
+        match op {
+            Op::Cond { test: Operand::Local(id), then_ops, else_ops } => {
+                let test = w.scalar(&Operand::Local(*id));
+                let arms: Vec<bool> = match w.decided.iter().find(|(t, _)| t == id) {
+                    Some((_, taken)) => vec![*taken],
+                    None => vec![true, false],
+                };
+                for taken in arms {
+                    let mut next = w.clone();
+                    if !next.decided.iter().any(|(t, _)| t == id) {
+                        next.decided.push((*id, taken));
+                        next.path.tests.push((test.clone(), taken));
+                    }
+                    next.straight(if taken { then_ops } else { else_ops });
+                    walk(who, ops, i + 1, next, done)?;
+                }
+                return Ok(());
+            }
+            Op::Cond { .. } => unreachable!("validated: a branch tests a local"),
+            Op::Return { value } => {
+                if done.len() == MAX_PATHS {
+                    bail!("{who}: has more than {MAX_PATHS} paths, the most the guard proof is generated for");
+                }
+                w.path.results = match value {
+                    Operand::Local(id) => match w.env[*id as usize].clone().expect("validated: assigned") {
+                        Held::Scalar(e) => vec![e],
+                        Held::Tuple(fields) => fields,
+                    },
+                    Operand::Const { bits, .. } => vec![Expr::Const(*bits)],
+                };
+                done.push(w.path);
+                return Ok(());
+            }
+            other => w.straight(std::slice::from_ref(other)),
+        }
+    }
+    bail!("{who}: a path does not end in a return")
+}
+
+impl Expr {
+    /// The expression in a Rattle contract over the naturals, naming parameter `i` by `names[i]`. A test is a
+    /// proposition: `bit-and` is `×`, `bit-or` is `⊎`.
+    pub fn spec(&self, names: &[String]) -> String {
+        let go = |e: &Expr| e.spec(names);
+        match self {
+            Expr::Param(i) => names[*i].clone(),
+            Expr::Const(c) => c.to_string(),
+            Expr::Binary(op, a, b) => {
+                let (a, b) = (go(a), go(b));
+                match op {
+                    BinOp::Add => format!("({a} + {b})"),
+                    BinOp::Sub => format!("({a} - {b})"),
+                    BinOp::Lt => format!("({a} < {b})"),
+                    BinOp::Le => format!("({a} ≤ {b})"),
+                    BinOp::Gt => format!("({b} < {a})"),
+                    BinOp::Ge => format!("({b} ≤ {a})"),
+                    BinOp::Eq => format!("({a} ≡ {b})"),
+                    BinOp::Ne => format!("¬ ({a} ≡ {b})"),
+                    BinOp::BitAnd => format!("({a} × {b})"),
+                    BinOp::BitOr => format!("({a} ⊎ {b})"),
+                    BinOp::BitXor => format!("(({a} × ¬ {b}) ⊎ (¬ {a} × {b}))"),
+                    _ => unreachable!("validated: word-profile operators"),
+                }
+            }
+        }
+    }
+}
+
+impl Guard {
+    pub fn spec(&self, names: &[String]) -> String {
+        match self {
+            Guard::Sum { a, b, max } => format!("({} + {} ≤ {max})", a.spec(names), b.spec(names)),
+            Guard::Difference { a, b } => format!("({} ≤ {})", b.spec(names), a.spec(names)),
+        }
+    }
+}
+
+impl WordPath {
+    /// The proposition that this path is taken and every strict operation on it is defined.
+    pub fn spec(&self, names: &[String]) -> String {
+        let tests =
+            self.tests.iter().map(|(e, taken)| if *taken { e.spec(names) } else { format!("¬ {}", e.spec(names)) });
+        let guards = self.guards.iter().map(|g| g.spec(names));
+        let parts: Vec<String> = tests.chain(guards).collect();
+        // A bare numeral has no type for Rattle to infer; a word-profile function always has a parameter.
+        if parts.is_empty() { format!("({0} ≡ {0})", names[0]) } else { format!("({})", parts.join(" × ")) }
+    }
+}
+
+/// The admission predicate of a word-profile function: some path is taken with all its guards holding.
+pub fn admission(paths: &[WordPath], names: &[String]) -> String {
+    paths.iter().map(|p| p.spec(names)).collect::<Vec<_>>().join(" ⊎ ")
 }

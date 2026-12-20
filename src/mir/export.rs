@@ -1,4 +1,4 @@
-//! Reads the adapter's export of a crate's functions (schemas `rattle-evm-mir 2` and `3`).
+//! Reads the adapter's export of a crate's functions (schemas `rattle-evm-mir 2`, `3` and `4`).
 //!
 //! The adapter (`rattle/export/src/main.rt`, a Rattle program linking the pinned compiler's own MIR reader)
 //! prints a strict line format. This parser consumes every line exactly, in order, and rejects unknown
@@ -48,6 +48,20 @@
 //!
 //! An arm's own nested bodies still appear as their statement's variant, so a nested branch arrives as
 //! `unsupported Cond`. A schema 3 export must contain at least one `cond`.
+//!
+//! Schema 4 (adapter 0.4.0, RFC 0010) is for exports in which some function has terms, such as a tuple result.
+//! It has schema 3's ops section, and each function's `generics` line is followed by its term table:
+//!
+//! ```text
+//! terms <t>                               t equals generics' term count
+//! term <i> type <ty>                      t lines, i = 0..t
+//! term <i> tuple <k> <term index>...      a tuple of k earlier terms
+//! term <i> unsupported <TermVariant>
+//! ```
+//!
+//! A type may then be `term.<i>`, never a bare `term`, and an op may be
+//! `assign <local> construct term.<i> <variant> <k> <operand>...`. A schema 4 export must have some function
+//! with terms.
 
 use std::str::FromStr;
 
@@ -60,19 +74,23 @@ pub const MAGIC: &str = "rattle-evm-mir";
 pub const SCHEMA: u32 = 2;
 /// The schema of an export in which some function has a top-level branch (RFC 0004).
 pub const SCHEMA_BRANCHING: u32 = 3;
+/// The schema of an export in which some function has terms, such as a tuple result (RFC 0010).
+pub const SCHEMA_TERMS: u32 = 4;
 pub const ADAPTER: &str = "rattle-evm-export";
 /// Each schema this translator reads, paired with the one adapter version that writes it.
-pub const SCHEMAS: &[(u32, &str)] = &[(SCHEMA, "0.2.0"), (SCHEMA_BRANCHING, "0.3.0")];
+pub const SCHEMAS: &[(u32, &str)] = &[(SCHEMA, "0.2.0"), (SCHEMA_BRANCHING, "0.3.0"), (SCHEMA_TERMS, "0.4.0")];
 
 /// Upper bounds on the counts an export declares, so a corrupt count fails cleanly instead of allocating.
 const MAX_FUNCTIONS: usize = 1 << 10;
 const MAX_LOCALS: usize = 1 << 16;
 const MAX_OPS: usize = 1 << 16;
+const MAX_TERMS: usize = 1 << 10;
 
 /// One crate's exported functions.
 #[derive(Debug, Clone)]
 pub struct Export {
-    /// The export schema: 2 for straight-line functions, 3 when some function branches.
+    /// The export schema: 2 for straight-line functions, 3 when some function branches, 4 when some function
+    /// has terms.
     pub schema: u32,
     pub adapter_version: String,
     /// The compiler's `SOURCE_HASH`, which the adapter's reader matched against the `.rtm` header.
@@ -91,6 +109,11 @@ impl Export {
     pub fn package(&self) -> &str {
         let (package, _) = self.target[2..].rsplit_once(':').expect("checked when parsed");
         package
+    }
+
+    /// The exported function whose source name (the last path segment) is `name`.
+    pub fn function(&self, name: &str) -> Option<&Function> {
+        self.functions.iter().find(|f| f.name() == name)
     }
 }
 
@@ -154,7 +177,7 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
     let schema: u32 = decimal(l.exactly(MAGIC, 1)?[0])?;
     let Some((_, version)) = SCHEMAS.iter().find(|(s, _)| *s == schema) else {
         let known: Vec<String> = SCHEMAS.iter().map(|(s, _)| s.to_string()).collect();
-        bail!("unsupported export schema {schema}; this translator reads schemas {}", known.join(" and "));
+        bail!("unsupported export schema {schema}; this translator reads schemas {}", known.join(", "));
     };
     let adapter = l.exactly("adapter", 2)?;
     if adapter[0] != ADAPTER || adapter[1] != *version {
@@ -193,6 +216,9 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
     }
     if schema == SCHEMA_BRANCHING && !functions.iter().any(Function::branches) {
         bail!("a schema 3 export has no branch; straight-line exports use schema 2");
+    }
+    if schema == SCHEMA_TERMS && !functions.iter().any(|f| f.generics.1 > 0) {
+        bail!("a schema 4 export has no function with terms; it would be schema 2 or 3");
     }
 
     Ok(Export {
@@ -238,7 +264,9 @@ fn parse_function(l: &mut Lines, crate_name: &str, schema: u32) -> Result<Functi
 
 fn parse_signature_and_body(l: &mut Lines, path: Vec<String>, item_id: u64, schema: u32) -> Result<Function> {
     let generics = l.exactly("generics", 2)?;
-    let generics = (decimal(generics[0])?, decimal(generics[1])?);
+    let generics: (u32, u32) = (decimal(generics[0])?, decimal(generics[1])?);
+    let types = if schema == SCHEMA_TERMS { Types::Terms(term_table(l, generics.1)?) } else { Types::Plain };
+    let types = &types;
     let entry_start = match l.exactly("entry", 1)?[0] {
         "start" => true,
         "resume" => false,
@@ -250,8 +278,8 @@ fn parse_signature_and_body(l: &mut Lines, path: Vec<String>, item_id: u64, sche
     if tys.len() != k {
         bail!("`params` declares {k} types but lists {}", tys.len());
     }
-    let params: Vec<Ty> = tys.iter().map(|t| Ty::parse(t)).collect();
-    let result = Ty::parse(l.exactly("result", 1)?[0]);
+    let params: Vec<Ty> = tys.iter().map(|t| types.parse(t)).collect::<Result<_>>()?;
+    let result = types.parse(l.exactly("result", 1)?[0])?;
 
     let n = count(l.exactly("locals", 1)?[0], MAX_LOCALS, "locals")?;
     if n < k {
@@ -271,31 +299,91 @@ fn parse_signature_and_body(l: &mut Lines, path: Vec<String>, item_id: u64, sche
         if param != (i < k) {
             bail!("local {i} is `{}`, but the first {k} locals are the parameters", w[1]);
         }
-        let ty = Ty::parse(w[2]);
+        let ty = types.parse(w[2])?;
         if param && ty != params[i] {
             bail!("local {i} has type {ty}, but parameter {i} has type {}", params[i]);
         }
         locals.push(Local { id, param, ty });
     }
 
-    let body = if schema == SCHEMA { flat_ops(l)? } else { branching_ops(l)? };
+    let body = if schema == SCHEMA { flat_ops(l, types)? } else { branching_ops(l, types)? };
     l.exactly("end", 0)?;
     Ok(Function { path, item_id, generics, entry_start, params, result, locals, body })
 }
 
+/// How a function's type spellings resolve: plainly (schemas 2 and 3), or through its term table (schema 4).
+enum Types {
+    Plain,
+    /// Each term's type, in table order.
+    Terms(Vec<Ty>),
+}
+
+impl Types {
+    fn parse(&self, name: &str) -> Result<Ty> {
+        match self {
+            Types::Plain => Ok(Ty::parse(name)),
+            Types::Terms(_) if name == "term" => bail!("a schema 4 type names its term, as `term.<i>`; found `term`"),
+            Types::Terms(terms) => match name.strip_prefix("term.") {
+                Some(i) => {
+                    let i: usize = decimal(i)?;
+                    terms.get(i).cloned().ok_or_else(|| anyhow!("`{name}` is not in the {} terms", terms.len()))
+                }
+                None => Ok(Ty::parse(name)),
+            },
+        }
+    }
+}
+
+/// Schema 4: `terms <t>` and t numbered `term` lines. A tuple's fields must be earlier terms.
+fn term_table(l: &mut Lines, t: u32) -> Result<Vec<Ty>> {
+    let declared = count(l.exactly("terms", 1)?[0], MAX_TERMS, "terms")?;
+    if declared != t as usize {
+        bail!("`terms` declares {declared}, but `generics` has {t}");
+    }
+    let mut terms: Vec<Ty> = Vec::with_capacity(declared);
+    for i in 0..declared {
+        let w = l.expect("term")?;
+        let [index, kind, rest @ ..] = w.as_slice() else { bail!("`term` needs an index and a kind") };
+        if decimal::<usize>(index)? != i {
+            bail!("terms must be numbered in order; expected {i}, found {index}");
+        }
+        let ty = match (*kind, rest) {
+            ("type", [name]) => Types::Plain.parse(name)?,
+            ("tuple", [k, fields @ ..]) => {
+                let k = count(k, MAX_TERMS, "tuple fields")?;
+                if fields.len() != k {
+                    bail!("term {i}: a tuple of {k} lists {} fields", fields.len());
+                }
+                let field = |f: &&str| -> Result<Ty> {
+                    let j: usize = decimal(f)?;
+                    if j >= i {
+                        bail!("term {i}: field term {j} is not an earlier term");
+                    }
+                    Ok(terms[j].clone())
+                };
+                Ty::Tuple(fields.iter().map(field).collect::<Result<_>>()?)
+            }
+            ("unsupported", [variant]) => Ty::Other(format!("term.{i} ({variant})")),
+            _ => bail!("term {i}: malformed `{}`", w[1..].join(" ")),
+        };
+        terms.push(ty);
+    }
+    Ok(terms)
+}
+
 /// Schema 2: `ops <m>` and m numbered lines.
-fn flat_ops(l: &mut Lines) -> Result<Vec<Op>> {
+fn flat_ops(l: &mut Lines, types: &Types) -> Result<Vec<Op>> {
     let m = count(l.exactly("ops", 1)?[0], MAX_OPS, "ops")?;
     let mut body = Vec::with_capacity(m);
     for j in 0..m {
         let rest = op_line(l, &j.to_string())?;
-        body.push(op(&rest).with_context(|| format!("in op {j}"))?);
+        body.push(op(&rest, types).with_context(|| format!("in op {j}"))?);
     }
     Ok(body)
 }
 
 /// Schema 3: `ops <m> <s>`, m top-level ops, each `cond` followed by its arms, s lines in all.
-fn branching_ops(l: &mut Lines) -> Result<Vec<Op>> {
+fn branching_ops(l: &mut Lines, types: &Types) -> Result<Vec<Op>> {
     let w = l.exactly("ops", 2)?;
     let m = count(w[0], MAX_OPS, "ops")?;
     let s = count(w[1], MAX_OPS, "op lines")?;
@@ -306,17 +394,17 @@ fn branching_ops(l: &mut Lines) -> Result<Vec<Op>> {
         lines += 1;
         if rest.first() == Some(&"cond") {
             // Each arm line names its own path, so only the branch's own line gets this context.
-            let (test, n, p) = cond_header(&rest[1..]).with_context(|| format!("in op {j}"))?;
+            let (test, n, p) = cond_header(&rest[1..], types).with_context(|| format!("in op {j}"))?;
             let left = s.saturating_sub(lines);
             if n + p > left {
                 bail!("in op {j}: its arms have {} ops, more than the {left} op lines that `ops` leaves", n + p);
             }
-            let then_ops = arm(l, j, "then", n)?;
-            let else_ops = arm(l, j, "else", p)?;
+            let then_ops = arm(l, j, "then", n, types)?;
+            let else_ops = arm(l, j, "else", p, types)?;
             lines += n + p;
             body.push(Op::Cond { test, then_ops, else_ops });
         } else {
-            body.push(op(&rest).with_context(|| format!("in op {j}"))?);
+            body.push(op(&rest, types).with_context(|| format!("in op {j}"))?);
         }
         if lines > s {
             bail!("more op lines than the {s} that `ops` declares");
@@ -329,8 +417,8 @@ fn branching_ops(l: &mut Lines) -> Result<Vec<Op>> {
 }
 
 /// The test and arm lengths of `cond <operand> then <n> else <p>`.
-fn cond_header(w: &[&str]) -> Result<(Operand, usize, usize)> {
-    let mut t = Tokens(w.iter());
+fn cond_header(w: &[&str], types: &Types) -> Result<(Operand, usize, usize)> {
+    let mut t = Tokens(w.iter(), types);
     let test = operand(&mut t)?;
     let mut arm_len = |keyword: &str| -> Result<usize> {
         let found = t.next()?;
@@ -347,12 +435,12 @@ fn cond_header(w: &[&str]) -> Result<(Operand, usize, usize)> {
 }
 
 /// The `len` lines of branch `j`'s arm `name` (`then` or `else`), numbered `<j>.<name>.<k>`.
-fn arm(l: &mut Lines, j: usize, name: &str, len: usize) -> Result<Vec<Op>> {
+fn arm(l: &mut Lines, j: usize, name: &str, len: usize, types: &Types) -> Result<Vec<Op>> {
     let mut ops = Vec::with_capacity(len);
     for k in 0..len {
         let path = format!("{j}.{name}.{k}");
         let rest = op_line(l, &path)?;
-        ops.push(op(&rest).with_context(|| format!("in op {path}"))?);
+        ops.push(op(&rest, types).with_context(|| format!("in op {path}"))?);
     }
     Ok(ops)
 }
@@ -367,8 +455,8 @@ fn op_line<'a>(l: &mut Lines<'a>, path: &str) -> Result<Vec<&'a str>> {
     Ok(rest.to_vec())
 }
 
-fn op(w: &[&str]) -> Result<Op> {
-    let mut t = Tokens(w.iter());
+fn op(w: &[&str], types: &Types) -> Result<Op> {
+    let mut t = Tokens(w.iter(), types);
     let op = match t.next()? {
         "return" => Op::Return { value: operand(&mut t)? },
         "unsupported" => Op::Unsupported { what: format!("statement {}", t.next()?) },
@@ -385,9 +473,16 @@ fn op(w: &[&str]) -> Result<Op> {
                         (m, true) => Some(Mode::parse(m).ok_or_else(|| anyhow!("unknown mode `{m}`"))?),
                         (m, false) => bail!("`{op}` takes no mode, found `{m}`"),
                     };
-                    let ty = Ty::parse(t.next()?);
+                    let ty = types.parse(t.next()?)?;
                     let (lhs, rhs) = (operand(&mut t)?, operand(&mut t)?);
                     Op::Binary { dst, op, mode, ty, lhs, rhs }
+                }
+                "construct" if matches!(types, Types::Terms(_)) => {
+                    let ty = types.parse(t.next()?)?;
+                    let variant: u32 = decimal(t.next()?)?;
+                    let k = count(t.next()?, MAX_TERMS, "fields")?;
+                    let fields = (0..k).map(|_| operand(&mut t)).collect::<Result<_>>()?;
+                    Op::Construct { dst, ty, variant, fields }
                 }
                 other => bail!("unknown rvalue form `{other}`"),
             }
@@ -400,7 +495,7 @@ fn op(w: &[&str]) -> Result<Op> {
     Ok(op)
 }
 
-struct Tokens<'a, 'b>(std::slice::Iter<'b, &'a str>);
+struct Tokens<'a, 'b>(std::slice::Iter<'b, &'a str>, &'b Types);
 
 impl<'a> Tokens<'a, '_> {
     fn next(&mut self) -> Result<&'a str> {
@@ -412,7 +507,7 @@ fn operand(t: &mut Tokens) -> Result<Operand> {
     Ok(match t.next()? {
         "copy" => Operand::Local(decimal(t.next()?)?),
         "const" | "wide-const" => {
-            let ty = Ty::parse(t.next()?);
+            let ty = t.1.parse(t.next()?)?;
             Operand::Const { ty, bits: decimal(t.next()?)? }
         }
         other => bail!("unknown operand `{other}`"),

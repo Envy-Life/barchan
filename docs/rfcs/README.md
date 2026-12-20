@@ -46,11 +46,14 @@ Still trusted everywhere: correspondence between checked and exported MIR, the t
 | **pure contract** | The contract built when no `EVM.json` exists: one endpoint per exported function. | — |
 | **endpoint** | One public ABI function of a contract. `Entry` is its Rust type. | "public entry", "case" |
 | **dispatcher** | The generated Yul that matches selectors, checks calldata length and canonical arguments, and runs one endpoint. | "ABI wrapper" |
-| **oracle** | The independent expectation in each example's `ORACLE` file: `add K` or `piecewise T A M`. | — |
+| **oracle** | The independent expectation in each example's `ORACLE` file: `add K` or `piecewise T A M`, or for a contract plan a word model per endpoint. | — |
 | **interpreter** | The translator's own evaluator of validated MIR (`src/mir/interp.rs`). | — |
 | **host table**, **host run** | The generated `gen/NAME_evm_table` crate and Rattle's execution of it. | "host harness" |
-| **`mir 2`, `mir 3`** | Versions of the exporter's text format, `rattle-evm-mir`. `mir 3` adds one top-level branch. | "MIR schema", "export schema" |
-| **`build/2`, `build/3`** | Versions of `build.json`, `rattle-evm.build`. `build/2` is a pure contract over `mir 2`; `build/3` is everything else. | "build schema", "schema 3 artifacts" |
+| **`mir 2`, `mir 3`, `mir 4`** | Versions of the exporter's text format, `rattle-evm-mir`. `mir 3` adds one top-level branch. `mir 4` adds a per-function term table for tuple results, `construct` and sequential top-level branches, and is written only when some function has terms. | "MIR schema", "export schema" |
+| **`build/2`, `build/3`, `build/4`** | Versions of `build.json`, `rattle-evm.build`. `build/2` is a pure contract over `mir 2`; `build/4` is a contract plan (`EVM.json` version 2); `build/3` is everything else. | "build schema", "schema 3 artifacts" |
+| **contract plan**, **item** | RFC 0010's `EVM.json` version 2: each **item** (an exported function) groups its `u128` limbs into `uint256` words, and each endpoint calls items. | "wrapper" for a plan |
+| **word profile** | A function whose parameters are all `u128` limbs. It is validated, analysed and guarded per path (RFC 0010). | — |
+| **vectors** | The listed inputs of a contract plan's endpoints in `VECTORS`: fixed rows, limb `boundary` products and `splitmix64` seeds. | "test cases" |
 | **checked**, **unchecked** | Whether an artifact set came from `build` with Rattle's proofs, or from `translate` without them. | — |
 
 ## Deferred work
@@ -62,10 +65,10 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Persistent storage | 0001 | 0002, for one `u8` in slot 0 |
 | Caller identity | 0001 | 0003, for one fixed immediate caller |
 | Control flow | 0001 | 0004, for one top-level `<` branch |
-| Wider integers, `uint256` | 0001, 0004 | 0004 adds `u16`; `uint256` is open |
+| Wider integers, `uint256` | 0001, 0004 | 0004 adds `u16`; 0010 adds `uint256` add, subtract and comparison as `u128` limbs. Word multiplication is open |
 | Storage combined with a caller policy | 0002 | Open: a crate has at most one wrapper |
 | Wrappers over `u16` or branching functions | 0004, Wave 1 guide | Open |
-| `translate` for wrapped or `mir 3` input | Wave 1 guide | Open |
+| `translate` for wrapped, plan or `mir 3` input | Wave 1 guide | Open |
 | Constructor arguments, reset, packing, external calls | 0002 | Open |
 | Events | 0001, 0002 | Open |
 | Address-valued Rattle variables, mutable owner, `tx.origin`, signatures, roles, mappings | 0003 | Open |
