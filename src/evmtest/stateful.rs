@@ -6,14 +6,16 @@
 //! words at the model's positions. A reverted step must leave every getter and slot unchanged and log nothing.
 //! After every step the model's state must also satisfy the model's invariant, such as a supply equal to the
 //! sum of the balances, and where the model's supply is the sum of its balances the runtime's own `balanceOf`
-//! over the named accounts must sum to its `totalSupply`. Every `deploy` line's words must read as the kinds
-//! the model's constructor takes. The model states the contract's ABI itself, and `Action::calldata` encodes each call, rather than either
-//! reading it from the artifacts. A malformed call to each endpoint of the latest deployment must revert with
-//! empty data.
+//! over the named accounts and every address a transfer event has named must sum to its `totalSupply`. Every
+//! `deploy` line's words must read as the kinds the model's constructor takes. The model states the contract's
+//! ABI itself, and `Action::calldata` encodes each call, rather than either reading it from the artifacts. A
+//! malformed call to each endpoint of the latest deployment must revert with empty data.
 //!
 //! Every step is also recorded as it was observed, for the deployment record (D9): sender, value, data,
 //! status, contract address and installed digest, return data, logs, written positions and the words at the
 //! model's positions afterwards.
+
+use std::collections::BTreeSet;
 
 use anyhow::{Context, Result, bail};
 use num_bigint::BigUint;
@@ -22,14 +24,33 @@ use serde_json::{Map, Value, json};
 use super::{Report, malformed, unknown_calls};
 use crate::address::Address;
 use crate::artifacts::{Published, sha256_hex};
+use crate::codegen::abi::keccak256;
 use crate::oracle::{Effect, Stateful, selector, word};
 use crate::scenarios::{Action, Scenarios, Step};
 use crate::tools::anvil::{Log, Mined, Node, Outcome, Trace};
+
+/// Events whose two indexed addresses hold balances: the token's and the ledger's. Spelled here, not taken from
+/// the models, so the supply check reads the runtime alone.
+const MOVES: [&str; 2] = ["Transfer(address,address,uint256)", "Moved(address,address,uint256)"];
 
 /// The current deployment and the model of its state.
 struct Current<S> {
     address: String,
     state: S,
+    /// Every address a successful step's transfer event named, as a word.
+    holders: BTreeSet<[u8; 32]>,
+}
+
+impl<S> Current<S> {
+    /// Adds the parties of every transfer event in `logs`.
+    fn note_holders(&mut self, logs: &[Log]) {
+        let moves: Vec<[u8; 32]> = MOVES.iter().map(|e| keccak256(e.as_bytes())).collect();
+        for log in logs {
+            if log.topics.len() == 3 && moves.contains(&log.topics[0]) {
+                self.holders.extend(&log.topics[1..]);
+            }
+        }
+    }
 }
 
 /// What one scenario step needs besides its own line.
@@ -123,7 +144,9 @@ impl<M: Stateful> Run<'_, M> {
                     format!("installed {} bytes", created.code.len())
                 });
                 check_effect(address, &created.mined, &trace, &effect, None, name, report)?;
-                Some(Current { address: address.clone(), state })
+                let mut current = Current { address: address.clone(), state, holders: BTreeSet::new() };
+                current.note_holders(&created.mined.logs);
+                Some(current)
             }
             (None, None) => {
                 report.check(format!("{name}: creation fails and logs nothing"), created.mined.logs.is_empty(), || {
@@ -164,6 +187,7 @@ impl<M: Stateful> Run<'_, M> {
             Some(effect) => {
                 check_effect(&c.address, &mined, &trace, &effect, Some(&effect.output), name, report)?;
                 c.state = after;
+                c.note_holders(&mined.logs);
             }
             None => {
                 let ok = !mined.success && mined.logs.is_empty() && trace.output.is_empty();
@@ -196,9 +220,10 @@ impl<M: Stateful> Run<'_, M> {
         Ok(words)
     }
 
-    /// For a model whose supply is the sum of its balances: the runtime's `balanceOf` over the named
-    /// accounts must sum to its `totalSupply`, as the runtime itself reports them. Encoded here, not taken
-    /// from the model's getters, so the check reads the runtime alone.
+    /// For a model whose supply is the sum of its balances: the runtime's `balanceOf` over the named accounts
+    /// and every transfer party must sum to its `totalSupply`, as the runtime itself reports them. Encoded here,
+    /// not taken from the model's getters, so the check reads the runtime alone. A balance written without a
+    /// transfer event is outside this sum; the exact write-set check rejects that write.
     fn observed_supply(&self, c: &Current<M::State>, name: &str, report: &mut Report) -> Result<()> {
         let read = |data: Vec<u8>| -> Result<Option<BigUint>> {
             Ok(match self.node.call(&c.address, &data, 0)? {
@@ -207,13 +232,15 @@ impl<M: Stateful> Run<'_, M> {
             })
         };
         let supply = read(selector("totalSupply()"))?;
+        let mut holders = c.holders.clone();
+        holders.extend(self.accounts.iter().map(|(_, a)| a.word()));
         let mut sum = Some(BigUint::ZERO);
-        for (_, a) in self.accounts {
-            let balance = read([selector("balanceOf(address)"), a.word().to_vec()].concat())?;
+        for holder in &holders {
+            let balance = read([selector("balanceOf(address)"), holder.to_vec()].concat())?;
             sum = sum.zip(balance).map(|(s, b)| s + b);
         }
         report.check(
-            format!("{name}: the runtime's balances of the named accounts sum to its totalSupply"),
+            format!("{name}: the runtime's balances of the named accounts and transfer parties sum to its totalSupply"),
             supply.is_some() && supply == sum,
             || format!("balanceOf sums to {sum:?}, totalSupply is {supply:?}"),
         );
