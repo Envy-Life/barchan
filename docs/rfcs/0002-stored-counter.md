@@ -1,6 +1,6 @@
 # RFC 0002 · Persist a proved counter step
 
-**Status** Proposed · **Milestone** 2 · **Wave** 1 · **Date** 2026-12-20
+**Status** Implemented (prototype, [#3](https://github.com/Envy-Life/rattle-evm/pull/3)) · **Milestone** 2 · **Wave** 1 · **Date** 2026-12-20
 
 **Parallel work.** Read the [Wave 1 agreement](wave-1.md) first. Own `src/codegen/storage.rs`, `src/evmtest/storage.rs`, `rattle/examples/stored_{counter,add_two}/`, `tests/storage.rs` and the shared integration points in that agreement. Publish the entry and dispatch changes as a separate, behavior-preserving commit so 0003 can reuse them. Leave the MIR exporter, arithmetic analysis, caller policy and formal model to their owners. Start from the existing counter today.
 

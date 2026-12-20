@@ -1,6 +1,6 @@
 # RFC 0003 · Expose the immediate caller and restrict a function
 
-**Status** Proposed · **Milestone** 3 · **Wave** 1 · **Date** 2026-12-20
+**Status** Implemented (prototype, [#5](https://github.com/Envy-Life/rattle-evm/pull/5)) · **Milestone** 3 · **Wave** 1 · **Date** 2026-12-20
 
 **Parallel work.** Follow the [Wave 1 agreement](wave-1.md). Own `src/codegen/caller.rs`, `src/tools/anvil/caller.rs`, `src/evmtest/caller.rs`, `rattle/examples/caller_{a,b}/`, `tests/caller.rs` and `tests/fixtures/caller/`. Start with the existing [pure counter export](../../tests/fixtures/real-counter.txt). Keep registration changes separate for the 0002 owner. This experiment needs neither storage nor new arithmetic. Leave the MIR type system to 0004.
 

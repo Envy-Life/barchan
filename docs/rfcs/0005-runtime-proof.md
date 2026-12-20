@@ -1,6 +1,6 @@
 # RFC 0005 · Prove the two RFC 0001 addition runtimes
 
-**Status** Proposed · **Milestone** 5 · **Wave** 1 · **Date** 2026-12-20
+**Status** Implemented (prototype, [#7](https://github.com/Envy-Life/rattle-evm/pull/7)) · **Milestone** 5 · **Wave** 1 · **Date** 2026-12-20
 
 **Parallel work.** Read the [Wave 1 agreement](wave-1.md). Own `verification/` exclusively, including the proof project, input capture, runner, fixtures, negative controls and documentation. Use the existing pure compiler at the shared base. Do not wait for 0002–0004, change code generation, edit the compiler's manifest or attach a proof badge to other contracts.
 
