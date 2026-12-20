@@ -2,10 +2,12 @@
 # Installs the pinned tools into .toolchain/ (git-ignored), writes rattle/setup.bazelrc for this machine and
 # prints the environment to use.
 #
-#   scripts/setup-toolchain.sh            # solc, Bazel and Anvil
-#   scripts/setup-toolchain.sh --rattle   # also bootstrap the pinned Rattle compiler (32 GiB; 84 min on
-#                                         # 28 cores, 4 to 6 hours on 12), or reuse a cached one
-#   scripts/setup-toolchain.sh --env      # only print the environment
+#   scripts/setup-toolchain.sh             # solc, Bazel and Anvil
+#   scripts/setup-toolchain.sh --rattle    # also bootstrap the pinned Rattle compiler (32 GiB; 84 min on
+#                                          # 28 cores, 4 to 6 hours on 12), or reuse a cached one
+#   scripts/setup-toolchain.sh --lean      # also the Lean release pinned in verification/lean-toolchain
+#   scripts/setup-toolchain.sh --solc-only # only solc; combine with --lean for the runtime proofs
+#   scripts/setup-toolchain.sh --env       # only print the environment
 #
 # Then: eval "$(scripts/setup-toolchain.sh --env)"
 set -euo pipefail
@@ -21,6 +23,9 @@ BAZEL_VERSION=$(cat "$root/rattle/.bazelversion")
 BAZEL_SHA256=7f775b54bbec487efaf0f49ccda1d2ed02cd34f582edfdd6aeeec76e39ef585c
 FOUNDRY_VERSION=1.5.1
 FOUNDRY_SHA256=73640b01bd9ed29fdb4965085099371f8cf0dbbec3e2086cf54564efc4dcfe88
+# Lean publishes this digest with its GitHub release. Keep the version in step with verification/lean-toolchain.
+LEAN_VERSION=4.33.1
+LEAN_SHA256=890afd185370f85666025b883914ab4f4b339136f8c96167b69cfb62aecaf235
 # Keep in step with RATTLE_REVISION in src/lib.rs and the vendor/rattle gitlink.
 RATTLE_REVISION=3237c1496bb7566637d2bacf51c67d8c984d4e56
 
@@ -31,22 +36,30 @@ mkfifo mknod mktemp mv nice nl nohup nproc numfmt od paste pathchk pr printenv p
 rm rmdir seq sha1sum sha224sum sha256sum sha384sum sha512sum shred shuf sleep sort split stat stdbuf sum sync
 tac tail tee test timeout touch tr true truncate tsort uname unexpand uniq unlink vdir wc whoami yes"
 
-usage() { sed -n '2,10s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; }
 
 env_only=false
 with_rattle=false
+with_lean=false
+solc_only=false
 for arg in "$@"; do
   case $arg in
     --env) env_only=true ;;
     --rattle) with_rattle=true ;;
+    --lean) with_lean=true ;;
+    --solc-only) solc_only=true ;;
     -h | --help) usage; exit 0 ;;
     *) echo "unknown option $arg" >&2; usage >&2; exit 2 ;;
   esac
 done
+if $solc_only && $with_rattle; then echo "--rattle needs Bazel, which --solc-only skips" >&2; exit 2; fi
 
+lean=$tc/lean
 env_lines() {
   # shellcheck disable=SC2016 # $PATH expands where the output is evaluated.
   printf 'export PATH=%q:"$PATH"\n' "$bin"
+  # shellcheck disable=SC2016
+  if [ -x "$lean/bin/lake" ]; then printf 'export PATH=%q:"$PATH"\n' "$lean/bin"; fi
   printf 'export RATTLE_EVM_SOLC=%q\n' "$bin/solc-$SOLC_VERSION"
   printf 'export RATTLE_EVM_BAZEL=%q\n' "$bin/bazel"
   printf 'export RATTLE_EVM_ANVIL=%q\n' "$bin/anvil"
@@ -71,13 +84,32 @@ fetch() {
 
 mkdir -p "$bin" "$tc/dl"
 fetch "https://github.com/ethereum/solidity/releases/download/v$SOLC_VERSION/solc-static-linux" "$bin/solc-$SOLC_VERSION" "$SOLC_SHA256"
+chmod +x "$bin/solc-$SOLC_VERSION"
+"$bin/solc-$SOLC_VERSION" --version | grep -q "Version: $SOLC_VERSION+commit" || die "unexpected solc"
+
+# Lean, without elan. The release archive is checked against its pinned digest on every run, like the others,
+# and unpacked into .toolchain/lean when that holds a different version.
+if $with_lean; then
+  [ "$(cat "$root/verification/lean-toolchain")" = "leanprover/lean4:v$LEAN_VERSION" ] ||
+    die "verification/lean-toolchain does not name Lean $LEAN_VERSION"
+  archive=$tc/dl/lean-$LEAN_VERSION-linux.tar.zst
+  fetch "https://github.com/leanprover/lean4/releases/download/v$LEAN_VERSION/lean-$LEAN_VERSION-linux.tar.zst" "$archive" "$LEAN_SHA256"
+  if ! "$lean/bin/lean" --version 2> /dev/null | grep -q "version $LEAN_VERSION,"; then
+    command -v zstd > /dev/null || die "missing zstd, which unpacks the Lean release"
+    rm -rf "$lean" "$tc/dl/lean-$LEAN_VERSION-linux"
+    tar --zstd -xf "$archive" -C "$tc/dl"
+    mv "$tc/dl/lean-$LEAN_VERSION-linux" "$lean"
+  fi
+  "$lean/bin/lean" --version | grep -q "version $LEAN_VERSION," || die "unexpected lean"
+fi
+if $solc_only; then env_lines; exit 0; fi
+
 fetch "https://github.com/bazelbuild/bazel/releases/download/$BAZEL_VERSION/bazel-$BAZEL_VERSION-linux-x86_64" "$bin/bazel" "$BAZEL_SHA256"
 foundry=$tc/dl/foundry-$FOUNDRY_VERSION.tgz
 fetch "https://github.com/foundry-rs/foundry/releases/download/v$FOUNDRY_VERSION/foundry_v${FOUNDRY_VERSION}_linux_amd64.tar.gz" "$foundry" "$FOUNDRY_SHA256"
 tar -xzf "$foundry" -C "$tc/dl" anvil
 mv "$tc/dl/anvil" "$bin/anvil"
-chmod +x "$bin/solc-$SOLC_VERSION" "$bin/bazel" "$bin/anvil"
-"$bin/solc-$SOLC_VERSION" --version | grep -q "Version: $SOLC_VERSION+commit" || die "unexpected solc"
+chmod +x "$bin/bazel" "$bin/anvil"
 "$bin/anvil" --version | head -1 | grep -q "$FOUNDRY_VERSION-v$FOUNDRY_VERSION" || die "unexpected anvil"
 [ "$("$bin/bazel" --version)" = "bazel $BAZEL_VERSION" ] || die "unexpected bazel"
 
