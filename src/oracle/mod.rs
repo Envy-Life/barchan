@@ -7,7 +7,13 @@
 //! ```text
 //! <function> add <K>                 x + K
 //! <function> piecewise <T> <A> <M>   x + A when x < T, otherwise (x - T) * M   (RFC 0004)
+//! <endpoint> transfer                (s, d, a) ↦ (s − a, d + a) over 256-bit words   (RFC 0010, `words`)
+//! <endpoint> transfer_swapped        the same with the results exchanged
+//! <endpoint> covers                  (s, a) ↦ a ≤ s
 //! ```
+//!
+//! A word line names a contract plan's ABI endpoint rather than a MIR function, so the binding of words to
+//! limbs and the result order are what the test observes.
 //!
 //! Evaluation uses widened `u128` arithmetic and checks the result against the result type's maximum once,
 //! after choosing the branch, so it shares no code or strategy with the guards in the generated Yul.
@@ -16,6 +22,10 @@ use anyhow::{Result, anyhow, bail};
 
 use crate::mir::export::decimal;
 
+pub mod words;
+
+pub use words::Words;
+
 /// One function's expected arithmetic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Expected {
@@ -23,6 +33,8 @@ pub enum Expected {
     Add { k: u128 },
     /// `x + a` below `t`, `(x - t) * m` from `t` on.
     Piecewise { t: u128, a: u128, m: u128 },
+    /// A word endpoint's model (RFC 0010).
+    Words(Words),
 }
 
 impl Expected {
@@ -32,6 +44,7 @@ impl Expected {
             Expected::Add { k } => x.checked_add(k)?,
             Expected::Piecewise { t, a, .. } if x < t => x.checked_add(a)?,
             Expected::Piecewise { t, m, .. } => (x - t).checked_mul(m)?,
+            Expected::Words(_) => return None,
         };
         (y <= max).then_some(y)
     }
@@ -49,7 +62,7 @@ impl Oracle {
         for (i, line) in text.lines().enumerate() {
             let bad = || {
                 anyhow!(
-                    "ORACLE line {}: expected `<function> add <K>` or `<function> piecewise <T> <A> <M>`, found `{line}`",
+                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers`, found `{line}`",
                     i + 1
                 )
             };
@@ -57,6 +70,9 @@ impl Oracle {
             let words: Vec<&str> = line.split(' ').collect();
             let (name, expected) = match words.as_slice() {
                 [name, "add", k] => (*name, Expected::Add { k: number(k)? }),
+                [name, keyword] if Words::parse(keyword).is_some() => {
+                    (*name, Expected::Words(Words::parse(keyword).expect("matched")))
+                }
                 [name, "piecewise", t, a, m] => {
                     let (t, a, m) = (number(t)?, number(a)?, number(m)?);
                     if t == 0 || m == 0 {
@@ -90,6 +106,14 @@ impl Oracle {
     /// undefined. `None` also for a function the oracle doesn't list.
     pub fn eval(&self, function: &str, max: u128, x: u128) -> Option<u128> {
         self.expected(function)?.eval(max, x)
+    }
+
+    /// The word model of `endpoint`, if listed as one.
+    pub fn words(&self, endpoint: &str) -> Option<Words> {
+        match self.expected(endpoint)? {
+            Expected::Words(w) => Some(w),
+            _ => None,
+        }
     }
 
     pub fn lists(&self, function: &str) -> bool {

@@ -2,6 +2,7 @@
 //! exported function, or a wrapper's matrix (`storage`, RFC 0002; `caller`, RFC 0003).
 
 mod caller;
+pub mod plan;
 mod storage;
 
 use std::path::Path;
@@ -13,6 +14,7 @@ use crate::mir::interp::interpret;
 use crate::mir::ir::Function;
 use crate::oracle::Oracle;
 use crate::tools::anvil::{Node, Outcome};
+use crate::vectors::Vectors;
 use crate::wrapper::Wrapper;
 
 /// Reading a published directory moved to `crate::artifacts`; these paths stay for existing callers.
@@ -39,6 +41,36 @@ impl Report {
     }
 }
 
+/// RFC 0010: tests a contract plan's endpoints on `vectors` against the oracle's word models. `host` holds
+/// Rattle's host run of the plan's items.
+pub fn run_contract(
+    dir: &Path,
+    anvil: &Path,
+    oracle: &Oracle,
+    vectors: &Vectors,
+    host: Option<&[plan::HostRows]>,
+) -> Result<Report> {
+    let p = published(dir)?;
+    let Some(Wrapper::Contract(contract)) = &p.wrapper else {
+        bail!("{} has no contract plan; VECTORS apply only to an EVM.json version 2 contract", dir.display());
+    };
+    let node = Node::start(anvil)?;
+    let mut report = Report { passed: vec![], failed: vec![] };
+    let Some(address) = deploy(&node, &p, &mut report)? else { return Ok(report) };
+    let c = plan::Context {
+        node: &node,
+        address: &address,
+        export: &p.export,
+        abi: &p.abi.functions,
+        plan: contract,
+        oracle,
+        vectors,
+    };
+    plan::run(&c, host, &mut report)?;
+    unknown_calls(&node, &address, &p, &mut report)?;
+    Ok(report)
+}
+
 /// `oracle` must list exactly the exported functions, by their source names. `host`, if given, holds what
 /// Rattle's interpreter returned for each function (in export order) on the inputs `0..host[i].len()`, its
 /// guard's domain; inputs past it were never given to the Rattle function, and must revert on the chain.
@@ -46,7 +78,7 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
     let p = published(dir)?;
     let export = &p.export;
     if let Some(Wrapper::Contract(_)) = &p.wrapper {
-        bail!("{} holds a contract plan (RFC 0010), which has no call matrix yet", dir.display());
+        bail!("{} holds a contract plan (RFC 0010); test it on a VECTORS file", dir.display());
     }
     for f in &export.functions {
         if !oracle.lists(f.name()) {
