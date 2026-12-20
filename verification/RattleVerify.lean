@@ -10,3 +10,5 @@ import RattleVerify.Spec.Stateful
 import RattleVerify.Proof.StatefulLayout
 import RattleVerify.Proof.Stateful
 import RattleVerify.Proof.Create
+import RattleVerify.Spec.Ledger
+import RattleVerify.Proof.Ledger
