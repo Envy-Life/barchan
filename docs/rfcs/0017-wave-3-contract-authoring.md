@@ -1,6 +1,6 @@
 # RFC 0017 · Wave 3 · Author a token without hand-writing EVM.json
 
-**Status** Implemented in PRs #19–#22, not yet merged · **Date** 2026-12-20 · **Baseline** `d22cfd8` · **Builds on** [Wave 2](wave-2.md)
+**Status** Implemented in PRs #19–#22 · **Date** 2026-12-20 · **Baseline** `d22cfd8` · **Builds on** [Wave 2](wave-2.md)
 
 An author can write proved accounting functions today, but has to wire them into a [JSON plan](../../tests/fixtures/declare/token.json) using numbered steps. Let the author name storage, events, constructor inputs and endpoints, reproduce the existing token, and build a token with controlled minting and burning. Keep the existing `build` and `test` experience.
 

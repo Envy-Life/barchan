@@ -14,7 +14,8 @@ Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) 
 | [0005 · Runtime proofs](0005-runtime-proof.md) | Can Lean prove the exact `counter` and `add_two` runtime bytes correct for every call? | Implemented, #7 | 0001's output | — | `verification/` |
 | [0009 · Wave 1 review](0009-wave-1-integration.md) | Does the merged tree keep one owner per rule and reproduce every claim? | Proposed | 0001–0005 | — | Evidence report |
 | [Wave 2 plan](wave-2.md) | Can the compiler support a fixed-supply ERC-20 and prove its state transitions? | In progress | 0001–0005, 0009 | 0017 | RFCs 0006–0008 and 0010 |
-| [0017 · Wave 3](0017-wave-3-contract-authoring.md) | Can we author a token without hand-writing JSON and extend it with mint and burn? | In PRs #19–#22, not merged | Wave 2 | — | `CONTRACT` for `ledger` and `token`, `tests/declare.rs`; `word_math`, `tests/word_math.rs`; `managed_token`, `tests/managed.rs`; [evidence report](../../verification/evidence/wave-3/README.md) |
+| [0017 · Wave 3](0017-wave-3-contract-authoring.md) | Can we author a token without hand-writing JSON and extend it with mint and burn? | Implemented, #19–#22 | Wave 2 | 0018 | `CONTRACT` for `ledger` and `token`, `tests/declare.rs`; `word_math`, `tests/word_math.rs`; `managed_token`, `tests/managed.rs`; [evidence report](../../verification/evidence/wave-3/README.md) |
+| [0018 · Wave 4](0018-wave-4-amm.md) | Can a Rattle pool swap two ERC-20s atomically and preserve the reserve product? | Proposed | 0007, 0017 | — | Proposed pool scenarios, accounting proofs and a runtime theorem |
 
 The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never reused.
 
@@ -25,6 +26,7 @@ The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never r
 3. **RFC 0009** reviews the merged tree before anything else starts, so the next milestone begins from one owner per rule and reproducible evidence.
 4. **[Wave 2](wave-2.md)** adds contract plans, stateful execution, a fixed-supply ERC-20 and work on bytecode proofs.
 5. **[Wave 3](0017-wave-3-contract-authoring.md)** adds typed contract declarations and takes up word multiplication, division, nested branches, checked MIR correspondence, Lean in CI, roles, minting and burning from [deferred work](#deferred-work).
+6. **[Wave 4](0018-wave-4-amm.md)** proposes typed external calls and full-width division for a constant-product pool. It connects the swap proof to the generated runtime under explicit token assumptions.
 
 ## What each layer establishes
 
@@ -75,11 +77,11 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Control flow | 0001 | 0004, for one top-level `<` branch |
 | Wider integers, `uint256` | 0001, 0004 | 0004 adds `u16`; 0010 adds `uint256` add, subtract and comparison as `u128` limbs |
 | Word multiplication | 0010 (P4) | 0017: checked `uint256 × uint256` as a proved helper over 64-bit halves (`word_math`) |
-| Word division | 0001, 0004 | 0017, for a `uint256` divided by a nonzero `uint64`. A `uint256` divisor is open: without loops or a `bool`-to-integer cast, long division needs Knuth's algorithm D with dozens of branch tests, beyond the 64-path guard predicate |
+| Word division | 0001, 0004 | 0017, for a `uint256` divided by a nonzero `uint64`. A `uint256` divisor is open: without loops or a `bool`-to-integer cast, long division needs Knuth's algorithm D with dozens of branch tests, beyond the 64-path guard predicate. [0018](0018-wave-4-amm.md) proposes full-width division |
 | Storage combined with a caller policy | 0002 | Open: a crate has at most one wrapper |
 | Wrappers over `u16` or branching functions | 0004, Wave 1 guide | Open |
 | `translate` for wrapped, plan or `mir 3` input | Wave 1 guide | Open |
-| Constructor arguments, reset, packing, external calls | 0002 | 0006 adds constructor arguments. Reset, packing and external calls are open |
+| Constructor arguments, reset, packing, external calls | 0002 | 0006 adds constructor arguments. [0018](0018-wave-4-amm.md) proposes typed external calls. Reset and packing remain open |
 | Events | 0001, 0002 | 0006, for non-anonymous events of word fields |
 | Address-valued Rattle variables, mutable owner, `tx.origin`, signatures, roles, mappings | 0003 | 0006 adds address-keyed mappings and `caller` as a plan value. 0017 adds a fixed owner and one minter permission in the managed token. Transferring ownership, general roles and the rest are open |
 | Mixed widths, signed or wrapping arithmetic, loops | 0001, 0004 | Open |
