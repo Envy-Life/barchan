@@ -8,6 +8,7 @@ use anyhow::{Result, bail};
 use serde_json::{Value, json};
 use tiny_keccak::{Hasher, Keccak};
 
+use crate::contract::Event;
 use crate::mir::export::Export;
 use crate::mir::ir::{Function, IntTy, Ty};
 
@@ -174,6 +175,10 @@ impl AbiFunction {
 #[derive(Debug, Clone)]
 pub struct Abi {
     pub functions: Vec<AbiFunction>,
+    /// RFC 0006: the constructor's argument types, if the contract declares a constructor.
+    pub constructor: Option<Vec<AbiType>>,
+    /// RFC 0006: the declared events.
+    pub events: Vec<Event>,
 }
 
 impl Abi {
@@ -202,14 +207,34 @@ impl Abi {
                 }
             }
         }
-        Ok(Abi { functions })
+        Ok(Abi { functions, constructor: None, events: vec![] })
     }
 
     pub fn function(&self, name: &str) -> Option<&AbiFunction> {
         self.functions.iter().find(|f| f.name == name)
     }
 
+    /// The Solidity ABI JSON: the functions, then the constructor and events if any, so a contract without
+    /// them keeps its exact `abi.json`.
     pub fn json(&self) -> Value {
-        Value::Array(self.functions.iter().map(AbiFunction::json).collect())
+        let param = |ty: &AbiType| json!({ "name": "", "type": ty.abi_name(), "internalType": ty.abi_name() });
+        let mut out: Vec<Value> = self.functions.iter().map(AbiFunction::json).collect();
+        if let Some(inputs) = &self.constructor {
+            let inputs: Vec<Value> = inputs.iter().map(param).collect();
+            out.push(json!({ "type": "constructor", "stateMutability": "nonpayable", "inputs": inputs }));
+        }
+        for e in &self.events {
+            let inputs: Vec<Value> = e
+                .fields
+                .iter()
+                .map(|f| {
+                    let mut p = param(&f.ty);
+                    p["indexed"] = f.indexed.into();
+                    p
+                })
+                .collect();
+            out.push(json!({ "type": "event", "name": e.name, "inputs": inputs, "anonymous": false }));
+        }
+        Value::Array(out)
     }
 }

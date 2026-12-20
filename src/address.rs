@@ -5,7 +5,7 @@ use std::fmt;
 use anyhow::{Result, bail};
 
 /// A 20-byte EVM address. It is never narrowed to an integer type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Address(pub [u8; 20]);
 
 impl Address {

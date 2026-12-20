@@ -197,8 +197,9 @@ words() { # NAME SED-EXPRESSION-FOR-lib.rt [SED-EXPRESSION-FOR-EVM.json]
 # A strict `<` admits a = s nowhere, but the EVM code does: the guard proof finds s = a.
 words words_narrow '/requires/s/ah ≤ sl/ah < sl/'
 expect_failure "word precondition stricter than the guard" 'theorem of //gen/words_narrow_evm_guard' "$bin" build rattle/scratch/words_narrow --out "$out"
-words words_state 's/x/x/' 's/"kind": "contract",/"kind": "contract", "state": [],/'
-expect_failure "stateful plan" 'field `state`: stateful plans are lowered by RFC 0006' "$bin" build rattle/scratch/words_state --out "$out"
+# RFC 0006: two fields at one root would alias; the plan is rejected before any proof.
+words words_state 's/x/x/' 's/"kind": "contract",/"kind": "contract", "state": [{"name": "a", "root": 0, "keys": [], "type": "uint256"}, {"name": "b", "root": 0, "keys": [], "type": "uint256"}],/'
+expect_failure "state fields share a root" '`b` repeats the name or root 0 of `a`' "$bin" build rattle/scratch/words_state --out "$out"
 words words_item 's/x/x/' 's/"item": "covers"/"item": "uncovered"/'
 expect_failure "plan item not exported" 'item `uncovered` is not exported' "$bin" build rattle/scratch/words_item --out "$out"
 
