@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "accounts": {
+    "A": "0x1111111111111111111111111111111111111111",
+    "B": "0x2222222211111111111111111111111111111111",
+    "S": "0x3333333333333333333333333333333333333333",
+    "Z": "0x0000000000000000000000000000000000000000"
+  },
+  "sequences": [
+    {
+      "name": "issuance",
+      "rfc": "RFC 0007 fixed sequence",
+      "deploy": {"holder": "A", "supply": "100"},
+      "after_deploy": {"logs": [["Transfer", "Z", "A", "100"]], "balances": {"A": "100"}, "allowances": []},
+      "steps": [
+        {"from": "A", "call": "transfer", "args": ["B", "25"], "logs": [["Transfer", "A", "B", "25"]], "balances": {"A": "75", "B": "25"}, "allowances": []},
+        {"from": "A", "call": "approve", "args": ["S", "20"], "logs": [["Approval", "A", "S", "20"]], "balances": {"A": "75", "B": "25"}, "allowances": [["A", "S", "20"]]},
+        {"from": "A", "call": "approve", "args": ["S", "10"], "logs": [["Approval", "A", "S", "10"]], "balances": {"A": "75", "B": "25"}, "allowances": [["A", "S", "10"]]},
+        {"from": "S", "call": "transferFrom", "args": ["A", "B", "7"], "logs": [["Transfer", "A", "B", "7"]], "balances": {"A": "68", "B": "32"}, "allowances": [["A", "S", "3"]]},
+        {"from": "S", "call": "transferFrom", "args": ["A", "A", "3"], "logs": [["Transfer", "A", "A", "3"]], "balances": {"A": "68", "B": "32"}, "allowances": []},
+        {"from": "S", "call": "transferFrom", "args": ["A", "B", "1"], "revert": true, "balances": {"A": "68", "B": "32"}, "allowances": []},
+        {"from": "A", "call": "transfer", "args": ["B", "0"], "logs": [["Transfer", "A", "B", "0"]], "balances": {"A": "68", "B": "32"}, "allowances": []}
+      ]
+    },
+    {
+      "name": "shared",
+      "rfc": "Wave 2 shared test case",
+      "deploy": {"holder": "A", "supply": "10"},
+      "after_deploy": {"logs": [["Transfer", "Z", "A", "10"]], "balances": {"A": "10"}, "allowances": []},
+      "steps": [
+        {"from": "A", "call": "transfer", "args": ["B", "3"], "logs": [["Transfer", "A", "B", "3"]], "balances": {"A": "7", "B": "3"}, "allowances": []},
+        {"from": "A", "call": "transfer", "args": ["B", "8"], "revert": true, "balances": {"A": "7", "B": "3"}, "allowances": []},
+        {"from": "A", "call": "transfer", "args": ["A", "2"], "logs": [["Transfer", "A", "A", "2"]], "balances": {"A": "7", "B": "3"}, "allowances": []},
+        {"from": "A", "call": "transfer", "args": ["A", "8"], "revert": true, "balances": {"A": "7", "B": "3"}, "allowances": []},
+        {"from": "A", "call": "transfer", "args": ["B", "2"], "logs": [["Transfer", "A", "B", "2"]], "balances": {"A": "5", "B": "5"}, "allowances": []}
+      ]
+    },
+    {
+      "name": "edges",
+      "rfc": "RFC 0007 edge calls that do not depend on the owner-as-spender or maximum-allowance rule",
+      "deploy": {"holder": "A", "supply": "50"},
+      "after_deploy": {"logs": [["Transfer", "Z", "A", "50"]], "balances": {"A": "50"}, "allowances": []},
+      "steps": [
+        {"from": "A", "call": "transfer", "args": ["Z", "1"], "revert": true, "balances": {"A": "50"}, "allowances": []},
+        {"from": "A", "call": "transfer", "args": ["Z", "0"], "revert": true, "balances": {"A": "50"}, "allowances": []},
+        {"from": "A", "call": "approve", "args": ["Z", "1"], "revert": true, "balances": {"A": "50"}, "allowances": []},
+        {"from": "S", "call": "transferFrom", "args": ["A", "B", "0"], "logs": [["Transfer", "A", "B", "0"]], "balances": {"A": "50"}, "allowances": []},
+        {"from": "S", "call": "transferFrom", "args": ["Z", "B", "0"], "revert": true, "balances": {"A": "50"}, "allowances": []},
+        {"from": "S", "call": "transferFrom", "args": ["A", "Z", "0"], "revert": true, "balances": {"A": "50"}, "allowances": []},
+        {"from": "A", "call": "approve", "args": ["S", "100"], "logs": [["Approval", "A", "S", "100"]], "balances": {"A": "50"}, "allowances": [["A", "S", "100"]]},
+        {"from": "S", "call": "transferFrom", "args": ["A", "B", "51"], "revert": true, "balances": {"A": "50"}, "allowances": [["A", "S", "100"]]},
+        {"from": "S", "call": "transferFrom", "args": ["A", "A", "51"], "revert": true, "balances": {"A": "50"}, "allowances": [["A", "S", "100"]]},
+        {"from": "S", "call": "transferFrom", "args": ["A", "B", "50"], "logs": [["Transfer", "A", "B", "50"]], "balances": {"B": "50"}, "allowances": [["A", "S", "50"]]},
+        {"from": "A", "call": "transfer", "args": ["B", "1"], "revert": true, "balances": {"B": "50"}, "allowances": [["A", "S", "50"]]},
+        {"from": "A", "call": "approve", "args": ["S", "0"], "logs": [["Approval", "A", "S", "0"]], "balances": {"B": "50"}, "allowances": []}
+      ]
+    },
+    {
+      "name": "policy",
+      "rfc": "RFC 0007 owner-as-spender and maximum-allowance rules, and full-word amounts",
+      "deploy": {"holder": "A", "supply": "115792089237316195423570985008687907853269984665640564039457584007913129639935"},
+      "after_deploy": {"logs": [["Transfer", "Z", "A", "115792089237316195423570985008687907853269984665640564039457584007913129639935"]], "balances": {"A": "115792089237316195423570985008687907853269984665640564039457584007913129639935"}, "allowances": []},
+      "steps": [
+        {"from": "A", "call": "transferFrom", "args": ["A", "B", "1"], "revert": true, "balances": {"A": "115792089237316195423570985008687907853269984665640564039457584007913129639935"}, "allowances": []},
+        {"from": "A", "call": "approve", "args": ["A", "5"], "logs": [["Approval", "A", "A", "5"]], "balances": {"A": "115792089237316195423570985008687907853269984665640564039457584007913129639935"}, "allowances": [["A", "A", "5"]]},
+        {"from": "A", "call": "transferFrom", "args": ["A", "B", "2"], "logs": [["Transfer", "A", "B", "2"]], "balances": {"A": "115792089237316195423570985008687907853269984665640564039457584007913129639933", "B": "2"}, "allowances": [["A", "A", "3"]]},
+        {"from": "A", "call": "approve", "args": ["S", "115792089237316195423570985008687907853269984665640564039457584007913129639935"], "logs": [["Approval", "A", "S", "115792089237316195423570985008687907853269984665640564039457584007913129639935"]], "balances": {"A": "115792089237316195423570985008687907853269984665640564039457584007913129639933", "B": "2"}, "allowances": [["A", "A", "3"], ["A", "S", "115792089237316195423570985008687907853269984665640564039457584007913129639935"]]},
+        {"from": "S", "call": "transferFrom", "args": ["A", "S", "1"], "logs": [["Transfer", "A", "S", "1"]], "balances": {"A": "115792089237316195423570985008687907853269984665640564039457584007913129639932", "B": "2", "S": "1"}, "allowances": [["A", "A", "3"], ["A", "S", "115792089237316195423570985008687907853269984665640564039457584007913129639934"]]},
+        {"from": "B", "call": "transfer", "args": ["A", "2"], "logs": [["Transfer", "B", "A", "2"]], "balances": {"A": "115792089237316195423570985008687907853269984665640564039457584007913129639934", "S": "1"}, "allowances": [["A", "A", "3"], ["A", "S", "115792089237316195423570985008687907853269984665640564039457584007913129639934"]]},
+        {"from": "S", "call": "transferFrom", "args": ["A", "B", "115792089237316195423570985008687907853269984665640564039457584007913129639934"], "logs": [["Transfer", "A", "B", "115792089237316195423570985008687907853269984665640564039457584007913129639934"]], "balances": {"B": "115792089237316195423570985008687907853269984665640564039457584007913129639934", "S": "1"}, "allowances": [["A", "A", "3"]]},
+        {"from": "S", "call": "transfer", "args": ["B", "1"], "logs": [["Transfer", "S", "B", "1"]], "balances": {"B": "115792089237316195423570985008687907853269984665640564039457584007913129639935"}, "allowances": [["A", "A", "3"]]},
+        {"from": "B", "call": "transfer", "args": ["B", "115792089237316195423570985008687907853269984665640564039457584007913129639935"], "logs": [["Transfer", "B", "B", "115792089237316195423570985008687907853269984665640564039457584007913129639935"]], "balances": {"B": "115792089237316195423570985008687907853269984665640564039457584007913129639935"}, "allowances": [["A", "A", "3"]]}
+      ]
+    }
+  ]
+}
