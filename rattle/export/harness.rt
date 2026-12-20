@@ -1,0 +1,5 @@
+//! The harness crate that rattle_evm_export declares for each export (rattle/defs.bzl). A verdict needs a
+//! `main`; this one reaches nothing, and an unsliced verdict keeps every crate below it whole.
+
+#[total]
+pub fn main() {}

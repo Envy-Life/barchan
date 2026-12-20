@@ -1,5 +1,8 @@
 load("@rattle//bazel:rules.bzl", "rattle_binary")
 
+# The root of every export's harness crate (rattle/defs.bzl).
+exports_files(["harness.rt"])
+
 # A tool, not a verified crate: like upstream's //compiler/cli/listing, it skips proofs.
 rattle_binary(
     name = "rattle_evm_export",
@@ -14,6 +17,7 @@ rattle_binary(
         "@rattle//compiler/cli",
         # The SOURCE_HASH that cli::header checks the .rtm against.
         "@rattle//compiler/cli/source-hash:compiler_source",
+        "@rattle//compiler/encoding",
         "@rattle//compiler/limits",
         "@rattle//compiler/mir",
         "@rattle//library/std",
