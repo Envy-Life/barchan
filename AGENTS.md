@@ -2,7 +2,7 @@
 
 For Wave 2, read the [four-PR plan](docs/rfcs/wave-2.md) and your assigned RFC first. Use one branch and one implementation PR per row. The Wave 1 assignments apply only to the earlier work.
 
-This is a local compiler experiment. Start with [RFC 0001](docs/rfcs/0001-counter.md) for the accepted subset, call matrix and proof assumptions. RFCs 0002–0005 extend it with storage, a caller policy, `u16` branches and bytecode proofs; [RFC 0009](docs/rfcs/0009-wave-1-integration.md) reviews the combined tree. Use the [README](README.md) for toolchain setup.
+This is a local compiler experiment. Start with [RFC 0001](docs/rfcs/0001-counter.md) for the accepted subset, call matrix and proof assumptions. RFCs 0002–0005 extend it with storage, a caller policy, `u16` branches and bytecode proofs; [RFC 0009](docs/rfcs/0009-wave-1-integration.md) reviews the combined tree. The Wave 2 RFCs build on that toward a fixed-supply ERC-20. The [RFC index](docs/rfcs/README.md) shows how they fit together, defines the shared terms and lists deferred work. Use the [README](README.md) for toolchain setup.
 
 ## Task guides
 
@@ -24,7 +24,7 @@ This is a local compiler experiment. Start with [RFC 0001](docs/rfcs/0001-counte
 
 Run commands from the repository root. Keep EVM runs on the disposable loopback Anvil node.
 
-Report which checks ran and what remains unverified. Rattle proves the source function and guard obligations under its MIR semantics. Correspondence between checked and exported MIR, the translator, ABI wrapper, solc and EVM execution remain outside that proof.
+Report which checks ran and what remains unverified. Rattle proves the source function and guard obligations under its MIR semantics. Correspondence between checked and exported MIR, the translator, dispatcher, wrappers, solc and EVM execution remain outside that proof.
 
 For Rust edits, run `cargo test --locked`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo fmt --all -- --check`. Separate pre-existing differences from the change.
 

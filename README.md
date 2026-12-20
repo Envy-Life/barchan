@@ -10,7 +10,7 @@ Rattle's proofs cover the function under Rattle's MIR semantics. The exporter, t
 
 ## Milestones
 
-Each RFC asks one question and answers it with a small, tested contract. RFC 0001 set up the pipeline. The four Wave 1 RFCs extended it in parallel, following one [integration guide](docs/rfcs/wave-1.md). RFC 0009 reviews the merged result.
+Each RFC asks one question and answers it with a small, tested contract. RFC 0001 set up the pipeline. The four Wave 1 RFCs extended it in parallel, following one [integration guide](docs/rfcs/wave-1.md). RFC 0009 reviews the merged result. The [RFC index](docs/rfcs/README.md) adds the evidence each layer gives, a glossary and the deferred work that seeds the next milestone.
 
 | RFC | Question | Examples |
 | --- | --- | --- |
