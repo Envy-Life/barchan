@@ -14,6 +14,7 @@ initial slot values or across callers and origins. `rattle-verify opcodes` runs 
 conformance programs of `RattleVerify/Conformance.lean` as `name code model` lines.
 `rattle-verify decode-facts` prints `RattleVerify/Proof/TokenDecode.lean`, the decode facts the
 token theorems step through; the file is regenerated with it, and the kernel checks each fact.
+`decode-facts <hex-file>` prints the same facts for other bytes, for the token negative controls.
 -/
 
 open RattleVerify
@@ -309,8 +310,16 @@ open Evm
 set_option maxRecDepth 100000
 "
 
-def decodeFactsCmd : IO UInt32 := do
-  let code := Runtimes.token
+/-- The facts for `Runtimes.token`, or for the bytes of a hex file when a negative control
+substitutes them for the literal. -/
+def decodeFactsCmd (file : Option String) : IO UInt32 := do
+  let code ← match file with
+    | none => pure Runtimes.token
+    | some f =>
+      let text := (← IO.FS.readFile f).trimAscii.toString
+      match Binder.decodeHex ((text.dropPrefix? "0x").map (·.toString) |>.getD text) with
+      | some bytes => pure bytes
+      | none => do IO.eprintln s!"{f} is not hex"; return 1
   IO.print decodeFactsHeader
   let dests := ", ".intercalate ((Evm.jumpdests code).map hex4)
   IO.println s!"set_option maxHeartbeats 0 in\n@[token_decode] theorem dests : jumpdests Runtimes.token = [{dests}] := by\n  decide +kernel\n"
@@ -324,7 +333,8 @@ def decodeFactsCmd : IO UInt32 := do
 
 def main : List String → IO UInt32
   | ["opcodes"] => opcodesCmd
-  | ["decode-facts"] => decodeFactsCmd
+  | ["decode-facts"] => decodeFactsCmd none
+  | ["decode-facts", file] => decodeFactsCmd (some file)
   | ["replay", creation, record, s, b, a] =>
     match s.toNat?, b.toNat?, a.toNat? with
     | some s, some b, some a => replayCmd creation record [s, b, a]

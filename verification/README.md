@@ -4,7 +4,7 @@ This is a standalone Lean 4 project. It reads compiler artifacts but changes non
 
 - **[RFC 0005](../docs/rfcs/0005-runtime-proof.md).** The two RFC 0001 addition runtimes, `counter` (k = 1) and `add_two` (k = 2), agree with checked `u8` addition for every call.
 - **[RFC 0008](../docs/rfcs/0008-stateful-verification.md) stages 1–2.** The Wave 1 storage contracts (`stored_counter`, `stored_add_two`) and caller contracts (`caller_a`, `caller_b`) agree with an independent reference for every call and every initial storage. Their shared creation code installs exactly the runtime.
-- **RFC 0008 stage 3 groundwork.** An independent token ledger with a conservation proof, and the model extended with a `KECCAK256` parameter and the opcodes that contract plans, mappings and events emit, each compared with Anvil. The token theorems of stages 3–4 are not yet written; they need RFC 0007's frozen artifacts.
+- **RFC 0008 stage 3.** RFC 0007's `token` runtime and creation bytes perform the token specification for every call, every hash function and every storage that represents a ledger, and conserve the supply over any sequence of calls after deployment. An independent ledger, the storage relation, and the opcodes that contract plans, mappings and events emit support them; each opcode is compared with Anvil.
 
 ## Setup
 
@@ -51,10 +51,14 @@ for e in token token_alt; do                         # RFC 0007's deployment rec
   target/debug/rattle-evm test "rattle/examples/$e" --out "$scratch" --record "$scratch/$e-deployment.json"
   verification/replay.sh "$scratch/$e" --record "$scratch/$e-deployment.json" --out "$scratch/replay-$e"
 done
+verification/check.sh "$scratch/token" --deployment "$scratch/token-deployment.json"
+verification/token-mutants.sh "$scratch/token" "$scratch/token-deployment.json" \
+  "$scratch/token_alt" "$scratch/token_alt-deployment.json"   # rebuilds the token proofs 4 times
 ```
 
 - **Exit codes.** `check.sh` exits 0 with a report, 2 with `MISMATCH <CODE>: <detail>` on stderr, or 1 for a missing tool. A failed run leaves no report. By default the report goes to a fresh directory `verification/reports/<crate>-<utc>-<n>/`; use `--out <dir>` to choose it. It is never written inside the artifact directory.
 - **`--clean`** deletes `.lake` and rebuilds the proofs from scratch.
+- **`--deployment <record>`** is required for a token build and refused otherwise. `check.sh` runs `replay.sh` on the record. A record for other artifacts, or one that disagrees with the model and the specification at any step, gives `MISMATCH DEPLOYMENT_MISMATCH`.
 - **`replay.sh`** binds a `rattle-evm.deployment/1` record to an artifact directory by its build.json, creation and runtime digests, else `MISMATCH DEPLOYMENT_MISMATCH`. It reads the supply, balance and allowance roots from the plan (`PLAN_MISMATCH` if they are not one field each with zero, one and two address keys). Then it replays every step through the model, from the creation code to the runtime it installs, and through `Spec.Token`, and compares the status, output, ordered logs and every storage word the record lists afterwards. A disagreement prints the rows and exits 2 with `MISMATCH REPLAY_DISAGREES`.
 - **`opcodes.sh`** runs each program of [`Conformance.lean`](RattleVerify/Conformance.lean) in the model and on Anvil 1.5.1, and requires the same return or revert data and the same ordered receipt logs. It exits 2 with `MISMATCH ANVIL_DISAGREES` otherwise.
 - **`anvil-compare.sh`** requires Anvil 1.5.1, the version `rattle-evm` pins. `summary.json` records the build.json digest, the checkout's Git revision and whether `verification/` differs from it. With `--source`, it also records the export's path after checking its digest against the manifest's `inputs.mir_export`.
@@ -128,15 +132,44 @@ theorem create_installs (r : List UInt8) (hr : r.length < 256) (call : Call) (σ
 - **One proof per pair of runtimes.** A single generic theorem over a per-offset layout covers each pair: `Layout` in `RattleVerify/Proof/Layout.lean` for the addition runtimes, and `StoredLayout` and `CallerLayout` in `RattleVerify/Proof/StatefulLayout.lean` for the Wave 1 runtimes. Each runtime instantiates its theorem by evaluating its literal bytes in the kernel. Changing any decoded instruction, push value, selector, address or jump target breaks the instance.
 - **Creation is generic.** `create_installs` holds for every runtime shorter than 256 bytes, with no literal evaluation. The binder compares the whole of `creation.hex` with `deployer` applied to the bound runtime.
 
+The token theorems are in [`Proof/TokenCorrect.lean`](RattleVerify/Proof/TokenCorrect.lean), [`Proof/TokenStep.lean`](RattleVerify/Proof/TokenStep.lean) and [`Proof/TokenCreate.lean`](RattleVerify/Proof/TokenCreate.lean). `roots` is RFC 0007's layout: supply at slot 0, balances at root 1 and allowances at root 2.
+
+```lean
+theorem token_correct (call : Call) (σ : Storage) (L : Ledger) (K : List Nat) (F : Nat)
+    (hF : 2000 ≤ F) (hcd : call.calldata.length < 2 ^ 256) (hR : R call.keccak roots K σ L)
+    (hK : ∀ m, Spec.Token.decode call.calldata = some m → ∀ a ∈ accounts call.caller.toNat m, a ∈ K) :
+    runTx F Runtimes.token call σ =
+      Spec.Token.tx call.keccak roots call.address L call.caller.toNat call.value.toNat call.calldata σ
+theorem token_step … (hD : Distinct call.keccak roots K) … :
+    t = Spec.Token.tx … ∧ R call.keccak roots K (t.post σ) (nextLedger L …) ∧
+      ∀ x, x ∉ writes call.keccak roots call.caller.toNat call.calldata → t.post σ x = σ x
+theorem token_conservation (hD : Distinct H roots K) (hF : 2000 ≤ F) (hR : R H roots K σ L) (hI : Inv K L)
+    (calls : List Call) (hcalls : ∀ c ∈ calls, Admitted H K c) :
+    sumK K (fun a => (runCalls F σ calls (balSlot H roots a)).toNat) = (σ roots.supply).toNat
+theorem token_create (call : Call) (σ : Storage) (args : List UInt8) (F : Nat) (hF : 200 ≤ F)
+    (ha : args.length < 2 ^ 255) :
+    create F (Runtimes.tokenCreation ++ args) call σ =
+      Spec.Token.deploy call.keccak roots call.address Runtimes.token call.value.toNat args σ
+theorem token_lifecycle … :   -- deploy on fresh storage, then any admitted calls:
+    sumK K (fun a => (runCalls F σ₁ calls (balSlot call.keccak roots a)).toNat) = supply
+```
+
+- **What `Spec.Token.tx` fixes.** The return data or empty revert data, the committed storage (`commit`: exactly the balance and allowance writes of the ledger step, in order) and the ordered logs, for every selector and argument. Wrong lengths, dirty addresses, nonzero value, the zero address, insufficient funds or allowance, and a credit reaching 2²⁵⁶ all revert with empty data and leave storage unchanged. Self-transfers, zero transfers and overwritten approvals are covered by the same statement.
+- **Hypotheses.** `R` says storage holds the ledger on the accounts `K` that the call names. `Distinct` says the mapping slots of `K` under `call.keccak` do not collide, which `distinct_of_nodup` reduces to a duplicate-free list for a concrete hash. Calldata is shorter than 2²⁵⁶ bytes and constructor arguments shorter than 2²⁵⁵, because the length tests compare words. No theorem assumes anything else about the hash function.
+- **Frame.** `token_step` also shows that the post-state represents the next ledger on `K` and that every slot outside the call's write list is unchanged, including slots outside the ledger.
+- **How the proofs run.** `TokenDecode.lean` states, for each instruction boundary of the literal, the instruction `decode` finds there, each fact checked by `decide +kernel`; `rattle-verify decode-facts` generates the file, and the generator is not trusted. The path lemmas of `TokenPaths.lean` step the runtime symbolically through these facts, with the 128-bit limb helpers `fn_spend` and `fn_move_balance` proved once in `Token.lean`. The creation code is stepped with its arguments symbolic: appending them changes neither decoding nor jump destinations in the constructor.
+
 | File | Role |
 | --- | --- |
 | [`Evm.lean`](RattleVerify/Evm.lean) | Executable Cancun step rules for the opcodes these runtimes and their creation code reach: 256-bit wrapping words, stack order, zero-padded big-endian calldata loads, byte-addressed memory, storage, caller, origin, `CODECOPY`, instruction boundaries and jump destination analysis. `invalid`, `unsupported` and `outOfFuel` are distinct from `revert`. `runTx` adds commit and rollback; `create` runs init code. For stage 3 it adds `LT`, `ISZERO`, `AND`, `OR`, `SHL`, `KECCAK256` through `call.keccak`, `CODESIZE`, `POP`, `MLOAD`, every `PUSHn`, `DUPn` and `SWAPn`, and `LOG0` to `LOG4`. |
 | [`Keccak.lean`](RattleVerify/Keccak.lean) | Keccak-256 for execution only. `rattle-verify` passes it as `call.keccak` when it runs the model; no theorem uses it. |
 | [`Spec/Token.lean`](RattleVerify/Spec/Token.lean) | The token's specified transactions: ABI decoding (exact length, clean addresses), the ledger step, the storage `commit` and the logs, and deployment with its argument checks. |
-| [`TokenBytes.lean`](RattleVerify/TokenBytes.lean) | RFC 0007's 1512-byte `token` runtime and 1652-byte creation code as literals. No theorem covers them yet. |
+| [`TokenBytes.lean`](RattleVerify/TokenBytes.lean) | RFC 0007's 1512-byte `token` runtime and 1652-byte creation code as literals. |
+| [`Proof/TokenDecode.lean`](RattleVerify/Proof/TokenDecode.lean), [`Proof/Token.lean`](RattleVerify/Proof/Token.lean), [`Proof/TokenMethods.lean`](RattleVerify/Proof/TokenMethods.lean), [`Proof/TokenPaths.lean`](RattleVerify/Proof/TokenPaths.lean) | Generated decode facts, the stepping tactics and limb helpers, and one lemma per outcome of each method. |
+| [`Proof/TokenCorrect.lean`](RattleVerify/Proof/TokenCorrect.lean), [`Proof/TokenStep.lean`](RattleVerify/Proof/TokenStep.lean), [`Proof/TokenCreate.lean`](RattleVerify/Proof/TokenCreate.lean) | The token theorems above. |
 | [`Replay.lean`](RattleVerify/Replay.lean) | `rattle-verify replay`, which `replay.sh` runs. |
 | [`Conformance.lean`](RattleVerify/Conformance.lean) | The 118 programs `opcodes.sh` runs: each stage 3 opcode at its boundaries, every `PUSHn`, `DUPn`, `SWAPn` and `LOGn`, an underflow for the last three families, and the hash of each token event signature. |
-| [`Spec/Ledger.lean`](RattleVerify/Spec/Ledger.lean), [`Proof/Ledger.lean`](RattleVerify/Proof/Ledger.lean) | The token ledger restated from RFC 0007's policy, and `conservation` and `credit_fits` over it. No bytes are involved yet. |
+| [`Spec/Ledger.lean`](RattleVerify/Spec/Ledger.lean), [`Proof/Ledger.lean`](RattleVerify/Proof/Ledger.lean) | The token ledger restated from RFC 0007's policy, and `conservation` and `credit_fits` over it. |
 | [`Spec/TokenStorage.lean`](RattleVerify/Spec/TokenStorage.lean), [`Proof/TokenStorage.lean`](RattleVerify/Proof/TokenStorage.lean) | How storage represents the ledger: Solidity mapping slots over a hash `H` and layout roots, the relation `R`, the assumption `Distinct` on `H`, the storage `commit` a successful step leaves, and event logs. `commit_R` carries `R` across every successful step, `commit_frame` bounds the written slots, and `distinct_of_nodup` reduces `Distinct` to a duplicate-free slot list. |
 | [`Spec.lean`](RattleVerify/Spec.lean), [`Spec/Stateful.lean`](RattleVerify/Spec/Stateful.lean) | The reference behaviour, written with `Nat` arithmetic and a separate ABI decoder and encoder. It does not mention the interpreter. |
 | [`Mir.lean`](RattleVerify/Mir.lean) | The admitted MIR fragment: a strict `u8` add of a constant, then copies, then a return. `call_admitted` proves it means `checkedAdd k`. |
@@ -148,7 +181,8 @@ At the time of writing:
 - `counter_correct`, `addTwo_correct`, `mir_agrees` and `create_installs` use only `[propext, Quot.sound]`.
 - `Ledger.conservation`, `Ledger.credit_fits`, `TokenStorage.commit_R` and `TokenStorage.distinct_of_nodup` use `[propext, Quot.sound]`, and `TokenStorage.commit_frame` uses `[propext]`.
 - The four Wave 1 runtime theorems use `[propext, Classical.choice, Quot.sound]`.
-- A clean build of the whole project takes about 6 seconds.
+- `token_correct`, `token_step`, `token_conservation`, `token_create` and `token_lifecycle` use `[propext, Classical.choice, Quot.sound]`, and `create_R` uses `[propext, Quot.sound]`.
+- `check.sh --clean`, which rebuilds the project and replays it with `leanchecker`, takes about 5 minutes, almost all of it in the token proofs.
 
 ## Binding rules
 
@@ -184,6 +218,18 @@ The common checks are the same as for schema 2: the exact file set and digests, 
 - **Runtime bytes.** The whole of `runtime.hex` equals the literal chosen by the MIR constant (stored) or by the configured address (caller).
 - **Creation bytes.** The whole of `creation.hex` equals `deployer` applied to `runtime.hex`.
 
+### Schema 4: the token
+
+A `rattle-evm.build/4` directory gets the same file-set, digest, source status, target and tool checks, and must hold `creation.hex` and `EVM.json`. Then:
+
+- **Configuration.** `EVM.json` parses to exactly the manifest's `wrapper`, `inputs."EVM.json"` is its digest, and the wrapper is a version 2 `contract` plan.
+- **Endpoints.** The manifest lists exactly the six proved methods, in order, with their signatures and selectors.
+- **Bytes.** The whole of `runtime.hex` equals `Runtimes.token` (`RUNTIME_NOT_PROVED` otherwise), and the whole of `creation.hex` equals `Runtimes.tokenCreation` (`CREATION_MISMATCH`).
+- **Plan.** The storage plan is exactly supply, balances and allowances at roots 0, 1 and 2 (`PLAN_MISMATCH`).
+- **Deployment.** `--deployment` names a record whose digests are this directory's and whose every step agrees with the model and `Spec.Token` (`DEPLOYMENT_MISMATCH`).
+
+The MIR items are not tied to the runtime: that correspondence is outside RFC 0008. The report names `token_step` and `token_create`, lists the lifecycle theorems and every hypothesis, and records the replayed deployment.
+
 Mismatch codes, in the order they are checked:
 
 | Area | Codes |
@@ -191,6 +237,7 @@ Mismatch codes, in the order they are checked:
 | Manifest and digests | `DIGEST_MISMATCH` (also a missing, unreadable or oddly named file), `SCHEMA_UNKNOWN`, `MANIFEST_FIELD`, `SOURCE_STATUS`, `MANIFEST_IDENTITY`, `ABI_MISMATCH` |
 | MIR | `MIR_HEADER`, `MIR_FUNCTION_COUNT`, `MIR_SIGNATURE`, `MIR_LOCALS`, `MIR_OP`, `MIR_MODE`, `MIR_TYPE`, `MIR_SHAPE`, `MIR_CONSTANT` |
 | Schema 3 configuration | `WRAPPER_MISMATCH` (configuration differs, is unproved, or names the other caller runtime) |
+| Schema 4 | `WRAPPER_MISMATCH`, `ABI_MISMATCH`, then `RUNTIME_NOT_PROVED`, `CREATION_MISMATCH`, `PLAN_MISMATCH`, then `DEPLOYMENT_MISMATCH` after the proof checks |
 | Runtime | `RUNTIME_FORMAT`, `RUNTIME_NOT_PROVED`, `MIR_RUNTIME_MISMATCH` |
 | Creation | `CREATION_MISMATCH` |
 | Proof and report | `KERNEL_CHECK`, `AXIOM_FORBIDDEN`, `REPORT_EXISTS` |
@@ -203,7 +250,8 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
 
 - **`Binder.parseMir`.** It maps `mir.txt` text to a `Mir.Op` term; from that term on, everything is kernel-checked. The binder's other comparisons run as compiled Lean.
 - **`Binder.literalFor` and `theoremFor`, `storedFor` and `callerFor`.** These tables tie the MIR constant k, and for callers the configured address, to a runtime literal and its theorem. `mir_agrees` and the runtime theorems share `checkedAdd`, but no single Lean theorem connects a parsed MIR term to the runtime.
-- **`Binder.bindWrapped`.** It compares `EVM.json`, `endpoints` and `abi.json` with the proved configuration. That comparison runs as compiled Lean.
+- **`Binder.bindWrapped` and `Binder.bindToken`.** They compare `EVM.json`, `endpoints`, `abi.json` and the token's storage plan with the proved configuration. That comparison runs as compiled Lean.
+- **`replay.sh` and `rattle-verify replay`.** They compare a deployment record with the model and the specification as compiled Lean. The theorems do not depend on them.
 - **`sha256sum`.** It produces the integrity digests. A wrong digest can cause a false failure but cannot bind the wrong bytes, because binding compares the whole runtime.
 - **`RattleVerify.Evm` as a description of Cancun.** For these opcodes the model is checked against Anvil 1.5.1 (`anvil-compare.sh`). The recorded results are in [`evidence/`](evidence/). That is evidence, not proof.
   - **Addition runtimes:** 267 cases per runtime.
@@ -219,7 +267,8 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
 - gas accounting, including the EIP-2200 rule that `SSTORE` fails with 2300 gas or less
 - multi-frame execution (calls, reentrancy) and account state beyond one storage map: balances, nonces and code of other accounts
 - the deployment transaction beyond the init code's own result
-- the token of [RFC 0007](../docs/rfcs/0007-erc20.md), until RFC 0008 stage 3
+- `token_alt`, which only the replay covers
+- Keccak collision resistance: the token theorems assume `Distinct` instead
 - correctness of the compiler for other programs
 - correspondence between checked and exported MIR
 - agreement between this model and every EVM implementation
@@ -268,3 +317,17 @@ Given the four Wave 1 directories, `mutants.sh` adds these controls. Runtime byt
 | Swapped caller runtimes, both directions | `WRAPPER_MISMATCH` | the configured caller reverts |
 | A third allowed address in both configuration files | `WRAPPER_MISMATCH` | — |
 | An address byte inside `creation.hex` | `CREATION_MISMATCH` | — |
+
+Given the token and `token_alt` directories and their records, `token-mutants.sh` runs the token controls. Each runtime mutant must fail binding, disagree with the token record when replayed through the model, and break the kernel proof. For the last check the script copies the proof project, substitutes the mutant bytes for both literals, regenerates `TokenDecode.lean` from them with `rattle-verify decode-facts <hex>`, and requires `lake build` of the token proofs to fail. It first requires the literal rewrite to reproduce `TokenBytes.lean` unchanged.
+
+| Control | Expected | Model counterexample |
+| --- | --- | --- |
+| Swapped allowance keys: `approve` writes `allowance[spender][owner]` (0x1f2 `CALLER → DUP6`, 0x1f8 `DUP5 → CALLER`) | `RUNTIME_NOT_PROVED`, kernel rejects | `approve a s 20` |
+| Omitted debit: `transfer` writes the debit under root 3 (0x328 `0x01 → 0x03`) | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a b 25` |
+| Duplicate self-credit: a self-transfer takes the two-slot path (0x267 `PUSH0 → DUP1`) | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a a 2` |
+| Dropped zero-value log: `transfer` jumps to a block appended at 0x5e8 that skips `LOG3` for amount zero | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a b 0` |
+| One constructor argument changed in the record | `DEPLOYMENT_MISMATCH` | — |
+| `token_alt`'s record for `token` | `DEPLOYMENT_MISMATCH` | — |
+| `token_alt` | `RUNTIME_NOT_PROVED` | — |
+| A token build without `--deployment` | refused, exit 1 | — |
+| The primary report's directory reused | `REPORT_EXISTS` | — |
