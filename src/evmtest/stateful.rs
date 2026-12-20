@@ -1,9 +1,11 @@
-//! RFC 0006 and RFC 0007: runs a stateful contract's `SCENARIOS` on mined transactions against its model,
-//! the ledger or the token.
+//! RFC 0006, RFC 0007 and RFC 0017: runs a stateful contract's `SCENARIOS` on mined transactions against its
+//! model, the ledger, the token or the managed token.
 //!
 //! Each step is mined from its sender and compared with the model four ways: the receipt status and logs, the
 //! opcode trace (which positions were written and the return data), the getters through `eth_call`, and the raw
 //! words at the model's positions. A reverted step must leave every getter and slot unchanged and log nothing.
+//! After every step the model's state must also satisfy the model's invariant, such as a supply equal to the
+//! sum of the balances.
 //! The model states the contract's ABI itself, and `Action::calldata` encodes each call, rather than either
 //! reading it from the artifacts. A malformed call to each endpoint of the latest deployment must revert with
 //! empty data.
@@ -68,6 +70,9 @@ pub(super) fn run<M: Stateful>(
             }
         }
         if let Some(c) = &current {
+            if let Err(violation) = model.invariant(&c.state, r.accounts) {
+                report.check(format!("{name}: the model's invariant holds"), false, || violation);
+            }
             let words = r.state(c, &name, report)?;
             let words: Map<String, Value> = words.iter().map(|(at, w)| (hex_of(at), hex_of(w).into())).collect();
             entry["storage_after"] = json!({ "address": c.address, "words": words });
