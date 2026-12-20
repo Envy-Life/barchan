@@ -82,8 +82,9 @@ pub fn run_contract(
 }
 
 /// RFC 0006: runs a stateful contract plan's `SCENARIOS` against the oracle's stateful model (`ledger`,
-/// RFC 0007's `token` or RFC 0017's `managed`) on mined transactions. Each `deploy` line creates a fresh contract from the published creation code. Returns the
-/// report and the deployment record (D9), which the caller keeps only if every check passed.
+/// RFC 0007's `token` or RFC 0017's `managed`) on mined transactions. Each `deploy` line creates a fresh
+/// contract from the published creation code. Returns the report and the deployment record (D9), which the
+/// caller keeps only if every check passed.
 pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<(Report, Value)> {
     let p = published(dir)?;
     let Some(Wrapper::Contract(plan)) = &p.wrapper else {

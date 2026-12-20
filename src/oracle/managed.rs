@@ -16,16 +16,17 @@ use anyhow::{Result, bail};
 use num_bigint::BigUint;
 
 use crate::address::Address;
-use crate::codegen::abi::keccak256;
+use crate::codegen::abi::{AbiType, keccak256};
 use crate::layout;
-use crate::oracle::token::{self, Event, MAX, Token, TokenModel};
+use crate::oracle::token::{self, Event, MAX, Token, TokenModel, amount, pick};
 use crate::oracle::{Effect, ExpectedLog, Stateful, constructor_words, selector, word};
 use crate::scenarios::Action;
 use crate::vectors::SplitMix64;
 
 const OWNER: &str = "owner()";
 const IS_MINTER: &str = "isMinter(address)";
-/// The managed token's ABI, as this model fixes it: RFC 0007's six functions and RFC 0017's six.
+/// The managed token's ABI, as this model fixes it: RFC 0007's six functions, which a test checks against the
+/// token's model, and RFC 0017's six.
 const SIGNATURES: [&str; 12] = [
     "totalSupply()",
     "balanceOf(address)",
@@ -45,19 +46,14 @@ const MINTER_SET_EVENT: &str = "MinterSet(address,bool)";
 /// A call that only the managed token has, as its caller sends it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Call {
-    Grant {
-        account: Address,
-    },
-    Revoke {
-        account: Address,
-    },
-    Mint {
-        to: Address,
-        value: BigUint,
-    },
-    Burn {
-        value: BigUint,
-    },
+    /// `grantMinter(account)`: the owner lets `account` mint.
+    Grant { account: Address },
+    /// `revokeMinter(account)`: the owner stops `account` minting.
+    Revoke { account: Address },
+    /// `mint(to, value)`: a minter issues `value` to `to`.
+    Mint { to: Address, value: BigUint },
+    /// `burn(value)`: the caller retires `value` of its own balance.
+    Burn { value: BigUint },
     /// One of RFC 0007's calls, with the token's own rules.
     Erc20(token::Call),
 }
@@ -65,7 +61,9 @@ pub enum Call {
 /// An event of the managed token: the ledger's, or a change of permission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManagedEvent {
+    /// A `Transfer` or `Approval` of the ledger, including a mint's and a burn's.
     Ledger(Event),
+    /// `MinterSet(account, allowed)`, from a grant (`true`) or a revoke (`false`).
     MinterSet { account: Address, allowed: bool },
 }
 
@@ -88,10 +86,12 @@ impl Managed {
         Some((Managed { ledger, owner, minters: BTreeSet::new() }, event))
     }
 
+    /// The account that grants and revokes minting, fixed at deployment.
     pub fn owner(&self) -> Address {
         self.owner
     }
 
+    /// Whether `account` may mint.
     pub fn is_minter(&self, account: Address) -> bool {
         self.minters.contains(&account)
     }
@@ -105,18 +105,8 @@ impl Managed {
     /// state unchanged.
     pub fn apply(&mut self, caller: Address, call: &Call) -> Option<ManagedEvent> {
         match call {
-            Call::Grant { account } | Call::Revoke { account } => {
-                if caller != self.owner {
-                    return None;
-                }
-                let allowed = matches!(call, Call::Grant { .. });
-                if allowed {
-                    self.minters.insert(*account)
-                } else {
-                    self.minters.remove(account)
-                };
-                Some(ManagedEvent::MinterSet { account: *account, allowed })
-            }
+            Call::Grant { account } => self.set_minter(caller, *account, true),
+            Call::Revoke { account } => self.set_minter(caller, *account, false),
             // A `uint256` argument above `M` cannot be encoded, so no caller can send it.
             Call::Mint { value, .. } | Call::Burn { value } if *value > *MAX => None,
             Call::Mint { to, value } => {
@@ -128,6 +118,19 @@ impl Managed {
             Call::Burn { value } => self.ledger.burn(caller, value).map(ManagedEvent::Ledger),
             Call::Erc20(c) => self.ledger.apply(caller, c).map(ManagedEvent::Ledger),
         }
+    }
+
+    /// Lets `account` mint or stops it, if `caller` is the owner. Logs the flag even when it does not change.
+    fn set_minter(&mut self, caller: Address, account: Address, allowed: bool) -> Option<ManagedEvent> {
+        if caller != self.owner {
+            return None;
+        }
+        if allowed {
+            self.minters.insert(account);
+        } else {
+            self.minters.remove(&account);
+        }
+        Some(ManagedEvent::MinterSet { account, allowed })
     }
 
     /// `Err` unless the balances sum to the supply.
@@ -143,32 +146,23 @@ impl Managed {
 /// `bool`; the ERC-20 fields are laid out as the token's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ManagedModel {
+    /// The slot that holds the owner's address.
     pub owner_root: u64,
+    /// The root of the mapping from address to its minting flag.
     pub minters_root: u64,
+    /// The ERC-20 ledger's roots.
     pub token: TokenModel,
 }
 
 impl ManagedModel {
+    /// The owner's slot.
     pub fn owner_slot(&self) -> [u8; 32] {
         layout::root(self.owner_root)
     }
 
+    /// The slot of `a`'s minting flag.
     pub fn minter_slot(&self, a: &Address) -> [u8; 32] {
         layout::nested(self.minters_root, &[*a])
-    }
-
-    /// The positions a successful managed call from `caller` writes. A grant or revoke writes the flag even
-    /// when it does not change, and a mint or burn writes the supply and the balance even for zero.
-    fn writes(&self, caller: Address, call: &Call) -> Vec<[u8; 32]> {
-        let t = &self.token;
-        let mut w = match call {
-            Call::Grant { account } | Call::Revoke { account } => vec![self.minter_slot(account)],
-            Call::Mint { to, .. } => vec![t.supply_slot(), t.balance_slot(to)],
-            Call::Burn { .. } => vec![t.supply_slot(), t.balance_slot(&caller)],
-            Call::Erc20(_) => unreachable!("the token model states an ERC-20 call's writes"),
-        };
-        w.sort();
-        w
     }
 }
 
@@ -189,11 +183,11 @@ impl Stateful for ManagedModel {
         &SIGNATURES
     }
 
-    fn constructor_arity(&self) -> usize {
-        3
+    fn constructor(&self) -> &'static [AbiType] {
+        &[AbiType::Address, AbiType::Address, AbiType::Uint256]
     }
 
-    fn conserves_supply(&self) -> bool {
+    fn supply_is_sum_of_balances(&self) -> bool {
         true
     }
 
@@ -207,23 +201,31 @@ impl Stateful for ManagedModel {
         Some((state, Effect { logs: vec![token::log(&event)], writes, output: vec![] }))
     }
 
+    /// A successful grant or revoke writes the flag even when it does not change, and a mint or burn writes
+    /// the supply and the balance even for zero.
     fn apply(&self, m: &mut Managed, sender: &Address, action: &Action, value: u64) -> Result<Option<Effect>> {
-        let call = match action {
-            Action::Grant { account } => Call::Grant { account: *account },
-            Action::Revoke { account } => Call::Revoke { account: *account },
-            Action::Mint { to, amount } => Call::Mint { to: *to, value: amount.clone() },
-            Action::Burn { amount } => Call::Burn { value: amount.clone() },
+        let t = &self.token;
+        let (call, mut writes) = match action {
+            Action::Grant { account } => (Call::Grant { account: *account }, vec![self.minter_slot(account)]),
+            Action::Revoke { account } => (Call::Revoke { account: *account }, vec![self.minter_slot(account)]),
+            Action::Mint { to, amount } => {
+                (Call::Mint { to: *to, value: amount.clone() }, vec![t.supply_slot(), t.balance_slot(to)])
+            }
+            Action::Burn { amount } => {
+                (Call::Burn { value: amount.clone() }, vec![t.supply_slot(), t.balance_slot(sender)])
+            }
             // The token's model states RFC 0007's calls: their value rule, event, writes and output.
             Action::Transfer { .. } | Action::Approve { .. } | Action::TransferFrom { .. } => {
-                return self.token.apply(&mut m.ledger, sender, action, value);
+                return t.apply(&mut m.ledger, sender, action, value);
             }
-            other => bail!("the managed token model has no {other:?}"),
+            Action::Deploy(_) | Action::Move { .. } => bail!("the managed token model has no {action:?}"),
         };
         if value != 0 {
             return Ok(None);
         }
         let Some(event) = m.apply(*sender, &call) else { return Ok(None) };
-        Ok(Some(Effect { logs: vec![log(&event)], writes: self.writes(*sender, &call), output: vec![] }))
+        writes.sort();
+        Ok(Some(Effect { logs: vec![log(&event)], writes, output: vec![] }))
     }
 
     fn getters(&self, m: &Managed, accounts: &[(String, Address)]) -> Vec<(String, Vec<u8>, BigUint)> {
@@ -264,7 +266,9 @@ impl Stateful for ManagedModel {
 /// One call of a history: its immediate caller and the call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
+    /// The immediate caller.
     pub caller: Address,
+    /// What it calls.
     pub call: Call,
 }
 
@@ -274,8 +278,9 @@ pub struct Step {
 /// Callers are the nonzero `accounts`, and address arguments are any of `accounts`, so the zero address
 /// appears when listed. Each of the seven methods is equally likely, and a mint or a permission change comes
 /// from the owner or a current minter half the time, so both outcomes stay reachable. Each amount is one of
-/// 0, 1, 2¹²⁸ − 1, 2¹²⁸, 2¹²⁸ + 1, `M`, the relevant balance, allowance or headroom below `M`, that plus one,
-/// or a uniform word. The stream is part of the test's identity: changing it changes the recorded scenarios.
+/// 0, 1, 2¹²⁸ − 1, 2¹²⁸, 2¹²⁸ + 1, `M`, the relevant balance, allowance or headroom below `M`, that plus
+/// one, or a uniform word, drawn as the token's history draws it. The stream is part of the test's identity:
+/// changing it changes the recorded scenarios.
 pub fn history(
     seed: u64,
     owner: Address,
@@ -288,9 +293,6 @@ pub fn history(
     let callers: Vec<Address> = accounts.iter().copied().filter(|a| *a != Address::ZERO).collect();
     assert!(!callers.is_empty(), "a history needs a nonzero account");
     let mut g = SplitMix64(seed);
-    let pick = |g: &mut SplitMix64, from: &[Address]| from[(g.next() % from.len() as u64) as usize];
-    let w = BigUint::from(1u8) << 128u32;
-    let fixed = [BigUint::ZERO, BigUint::from(1u8), &w - 1u8, w.clone(), &w + 1u8, MAX.clone()];
     let mut steps = vec![];
     for _ in 0..len {
         let method = g.next() % 7;
@@ -308,16 +310,17 @@ pub fn history(
         let relevant = match method {
             0 | 6 => ledger.balance_of(caller),
             1 => ledger.allowance(caller, x),
-            2 if g.next().is_multiple_of(2) => ledger.allowance(x, caller),
-            2 => ledger.balance_of(x),
+            // Only a delegated transfer draws again, for the spender's allowance or the source's balance.
+            2 => {
+                if g.next().is_multiple_of(2) {
+                    ledger.allowance(x, caller)
+                } else {
+                    ledger.balance_of(x)
+                }
+            }
             _ => &*MAX - ledger.total_supply(),
         };
-        let value = match g.next() % 9 {
-            i @ 0..=5 => fixed[i as usize].clone(),
-            6 => relevant,
-            7 => (relevant + 1u8).min(MAX.clone()),
-            _ => g.word(),
-        };
+        let value = amount(&mut g, relevant);
         let call = match method {
             0 => Call::Erc20(token::Call::Transfer { to: x, value }),
             1 => Call::Erc20(token::Call::Approve { spender: x, value }),
@@ -359,6 +362,12 @@ mod tests {
         assert!(m.is_minter(B));
         assert_eq!(m.apply(B, &Call::Revoke { account: B }), None, "a minter cannot revoke");
         m.check_supply().unwrap();
+    }
+
+    #[test]
+    fn the_first_six_signatures_are_the_tokens() {
+        let token = TokenModel { supply_root: 0, balances_root: 1, allowances_root: 2 };
+        assert_eq!(SIGNATURES[..6], *token.signatures());
     }
 
     #[test]

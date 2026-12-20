@@ -13,7 +13,7 @@ use num_bigint::BigUint;
 use anyhow::{Result, bail};
 
 use crate::address::Address;
-use crate::codegen::abi::keccak256;
+use crate::codegen::abi::{AbiType, keccak256};
 use crate::layout;
 use crate::oracle::{Effect, ExpectedLog, Stateful, constructor_args, selector, word};
 use crate::scenarios::Action;
@@ -110,8 +110,12 @@ impl Stateful for LedgerModel {
         &["move(address,uint256)", "totalSupply()", "balanceOf(address)"]
     }
 
-    fn constructor_arity(&self) -> usize {
-        2
+    fn constructor(&self) -> &'static [AbiType] {
+        &[AbiType::Address, AbiType::Uint256]
+    }
+
+    fn supply_is_sum_of_balances(&self) -> bool {
+        true
     }
 
     fn deploy(&self, args: &[u8], value: u64) -> Option<(Ledger, Effect)> {

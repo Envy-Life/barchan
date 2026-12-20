@@ -44,7 +44,7 @@ pub use words::Words;
 use num_bigint::BigUint;
 
 use crate::address::Address;
-use crate::codegen::abi::keccak256;
+use crate::codegen::abi::{AbiType, keccak256};
 use crate::scenarios::Action;
 
 /// One log the contract must emit, without the emitting address.
@@ -119,14 +119,13 @@ pub trait Stateful {
     /// The function signatures the contract must expose.
     fn signatures(&self) -> &'static [&'static str];
 
-    /// The number of argument words the constructor takes, which every `deploy` line must list.
-    fn constructor_arity(&self) -> usize;
+    /// The kind of each constructor argument word, by position, as every `deploy` line must list them.
+    fn constructor(&self) -> &'static [AbiType];
 
     /// Whether the contract's supply is the sum of its balances, so the runner also checks after each step
-    /// that the runtime's `balanceOf` over the named accounts sums to its `totalSupply`.
-    fn conserves_supply(&self) -> bool {
-        false
-    }
+    /// that the runtime's `balanceOf` over the named accounts sums to its `totalSupply`. A model must state
+    /// it: the ledger, the token and the managed token all keep it, the last although it mints and burns.
+    fn supply_is_sum_of_balances(&self) -> bool;
 
     /// A deployment with `args` appended to the creation code and `value` sent, or `None` where creation
     /// must fail.
