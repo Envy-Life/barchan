@@ -7,9 +7,12 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use num_bigint::BigUint;
 use serde_json::Value;
 
+use rattle_evm::address::Address;
 use rattle_evm::codegen::abi::keccak256;
+use rattle_evm::oracle::token::{Call, Event, Token};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/token").join(name)
@@ -127,4 +130,78 @@ fn the_reference_token_has_the_recorded_interface() {
     listed.sort();
     want.sort();
     assert_eq!(listed, want);
+}
+
+fn amount(v: &Value) -> BigUint {
+    v.as_str().unwrap().parse().unwrap()
+}
+
+/// Parses one recorded log, `[name, address, address, amount]`.
+fn event(accounts: &dyn Fn(&Value) -> Address, log: &Value) -> Event {
+    let (x, y, value) = (accounts(&log[1]), accounts(&log[2]), amount(&log[3]));
+    match log[0].as_str().unwrap() {
+        "Transfer" => Event::Transfer { from: x, to: y, value },
+        "Approval" => Event::Approval { owner: x, spender: y, value },
+        other => panic!("unknown event {other}"),
+    }
+}
+
+/// The model's whole state must equal the recorded nonzero balances and allowances, with the supply fixed.
+fn assert_state(t: &Token, accounts: &dyn Fn(&Value) -> Address, supply: &BigUint, want: &Value, at: &str) {
+    let mut balances: Vec<(Address, BigUint)> = want["balances"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(who, v)| (accounts(&Value::String(who.clone())), amount(v)))
+        .collect();
+    let mut allowances: Vec<(Address, Address, BigUint)> = want["allowances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (accounts(&e[0]), accounts(&e[1]), amount(&e[2])))
+        .collect();
+    balances.sort_by_key(|(a, _)| a.0);
+    allowances.sort_by_key(|(o, s, _)| (o.0, s.0));
+    let got_balances: Vec<(Address, BigUint)> = t.balances().map(|(a, v)| (a, v.clone())).collect();
+    let got_allowances: Vec<(Address, Address, BigUint)> = t.allowances().map(|(o, s, v)| (o, s, v.clone())).collect();
+    assert_eq!(got_balances, balances, "{at}: balances");
+    assert_eq!(got_allowances, allowances, "{at}: allowances");
+    assert_eq!(&t.total_supply(), supply, "{at}: supply");
+    let sum: BigUint = t.balances().map(|(_, v)| v).sum();
+    assert_eq!(&sum, supply, "{at}: balances sum to the supply");
+}
+
+/// The independent model reproduces every hand-derived step: the event or the failure, and the full state.
+#[test]
+fn the_model_reproduces_every_sequence() {
+    let s = json("sequences.json");
+    let table = s["accounts"].as_object().unwrap().clone();
+    let accounts = move |v: &Value| Address::parse(table[v.as_str().unwrap()].as_str().unwrap()).unwrap();
+    for seq in s["sequences"].as_array().unwrap() {
+        let name = seq["name"].as_str().unwrap();
+        let supply = amount(&seq["deploy"]["supply"]);
+        let (mut t, issued) = Token::deploy(accounts(&seq["deploy"]["holder"]), supply.clone()).unwrap();
+        let logs = seq["after_deploy"]["logs"].as_array().unwrap();
+        assert_eq!(vec![issued], logs.iter().map(|l| event(&accounts, l)).collect::<Vec<_>>(), "{name}: deploy");
+        assert_state(&t, &accounts, &supply, &seq["after_deploy"], &format!("{name}: deploy"));
+        for (i, step) in seq["steps"].as_array().unwrap().iter().enumerate() {
+            let at = format!("{name} step {}", i + 1);
+            let args = step["args"].as_array().unwrap();
+            let call = match step["call"].as_str().unwrap() {
+                "transfer" => Call::Transfer { to: accounts(&args[0]), value: amount(&args[1]) },
+                "approve" => Call::Approve { spender: accounts(&args[0]), value: amount(&args[1]) },
+                "transferFrom" => {
+                    Call::TransferFrom { from: accounts(&args[0]), to: accounts(&args[1]), value: amount(&args[2]) }
+                }
+                other => panic!("{at}: unknown call {other}"),
+            };
+            let got = t.apply(accounts(&step["from"]), &call);
+            let want = step["logs"].as_array().map(|logs| {
+                assert_eq!(logs.len(), 1, "{at}: a successful call logs exactly one event");
+                event(&accounts, &logs[0])
+            });
+            assert_eq!(got, want, "{at}: {call:?}");
+            assert_state(&t, &accounts, &supply, step, &at);
+        }
+    }
 }
