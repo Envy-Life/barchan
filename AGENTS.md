@@ -2,18 +2,7 @@
 
 For Wave 2, read the [four-PR plan](docs/rfcs/wave-2.md) and your assigned RFC first. Use one branch and one implementation PR per row. The Wave 1 assignments apply only to the earlier work.
 
-This is a local compiler experiment. Start with [RFC 0001](docs/rfcs/0001-counter.md) for the accepted subset, call matrix and proof assumptions. Use the [README](README.md) for toolchain setup.
-
-## Wave 1 runs in parallel
-
-Before implementing RFCs 0002–0005, read the [ownership and integration guide](docs/rfcs/wave-1.md) and your assigned RFC. Work in a separate checkout. Other agents are changing adjacent compiler stages. Preserve their changes and keep shared registration edits in a separate commit.
-
-- [0002 · Storage](docs/rfcs/0002-stored-counter.md) owns shared dispatch and integration.
-- [0003 · Callers](docs/rfcs/0003-caller.md) owns caller policy, address encoding and sender tests.
-- [0004 · Arithmetic](docs/rfcs/0004-arithmetic.md) owns MIR, arithmetic emission and source guard proofs.
-- [0005 · Verification](docs/rfcs/0005-runtime-proof.md) owns the standalone runtime proofs.
-
-Each RFC has an independent starting fixture. Do not wait for a sibling PR to begin. Report the base revision, remaining wiring, commands run and unverified claims at handoff.
+This is a local compiler experiment. Start with [RFC 0001](docs/rfcs/0001-counter.md) for the accepted subset, call matrix and proof assumptions. RFCs 0002–0005 extend it with storage, a caller policy, `u16` branches and bytecode proofs; [RFC 0009](docs/rfcs/0009-wave-1-integration.md) reviews the combined tree. Use the [README](README.md) for toolchain setup.
 
 ## Task guides
 
@@ -23,12 +12,13 @@ Each RFC has an independent starting fixture. Do not wait for a sibling PR to be
 | Simplify Rust while preserving behavior | [rattle-cognitive-rust](.agents/skills/rattle-cognitive-rust/SKILL.md) |
 | Review a change or design against its objective | [rattle-review](.agents/skills/rattle-review/SKILL.md) |
 | Propose or revise a compiler milestone | [rattle-rfc](.agents/skills/rattle-rfc/SKILL.md) |
+| Change or rerun a runtime proof | [verification README](verification/README.md) |
 
 ## Where changes belong
 
 - `rattle/export/src/main.rt` reads binary MIR with the pinned Rattle reader. Keep its text format in sync with the Rust parser. Search [src/](src/) for the `rattle-evm-mir` schema. Preserve unsupported operations for diagnostics.
 - `rattle/defs.bzl` connects the crate proof to the export. The Rust generator writes a separate guard crate to prove that admitted inputs meet the precondition. Edit generators, never their output in `rattle/gen/` or `out/`.
-- Treat `vendor/rattle` as a pinned submodule. For a deliberate upgrade, check the gitlink, `RATTLE_REVISION`, `rattle/COMPILER_HASH` and the [real export fixture](tests/fixtures/) together. The compiler source hash and Git revision identify different things.
+- Treat `vendor/rattle` as a pinned submodule. For a deliberate upgrade, check the gitlink, `RATTLE_REVISION`, `rattle/COMPILER_HASH` and the three real export fixtures together: [`real-counter.txt`](tests/fixtures/README.md), [`arithmetic/real-quote.txt` and `arithmetic/real-quote_alt.txt`](tests/fixtures/arithmetic/README.md). The compiler source hash and Git revision identify different things.
 
 ## Choose checks by the claim
 
@@ -40,7 +30,7 @@ For Rust edits, run `cargo test --locked`, `cargo clippy --locked --all-targets 
 
 ### Proof and execution
 
-With the [toolchain ready](README.md#run-the-experiment) (`target/debug/rattle-evm doctor` checks it), run the examples. `add_two` changes the offset and catches a hard-coded successor. `steps` exports two functions into one contract. `stored_counter` and `stored_add_two` wrap the step in a storage contract and test it with mined transactions. `caller_a` and `caller_b` restrict the step to one fixed caller; their addresses differ only above the low 128 bits. Use a fresh output root to preserve existing artifacts.
+With the [toolchain ready](README.md#run-the-experiment) (`target/debug/rattle-evm doctor` checks it), run the examples. `add_two` changes the offset and catches a hard-coded successor. `steps` exports two functions into one contract. `stored_counter` and `stored_add_two` wrap the step in a storage contract and test it with mined transactions. `caller_a` and `caller_b` restrict the step to one fixed caller; their addresses differ only above the low 128 bits. `quote` and `quote_alt` compile a checked `u16` branch and test every 16-bit input. Use a fresh output root to preserve existing artifacts.
 
 ```sh
 eval "$(scripts/setup-toolchain.sh --env)"
@@ -53,11 +43,30 @@ target/debug/rattle-evm test rattle/examples/stored_counter --out "$scratch"
 target/debug/rattle-evm test rattle/examples/stored_add_two --out "$scratch"
 target/debug/rattle-evm test rattle/examples/caller_a --out "$scratch"
 target/debug/rattle-evm test rattle/examples/caller_b --out "$scratch"
+target/debug/rattle-evm test rattle/examples/quote --out "$scratch"
+target/debug/rattle-evm test rattle/examples/quote_alt --out "$scratch"
 ```
 
 `cargo test --locked -- --ignored` with `RATTLE_EVM_SOLC` and `RATTLE_EVM_ANVIL` set also runs the storage and caller matrices on the fixtures without Rattle, including mutant runtimes that each matrix must reject. That run is unchecked.
 
 For rejection and publication changes, run `scripts/failure-cases.sh` after the counter in the same environment. It clears `rattle/scratch/` and `.toolchain/failure-cases/` and temporarily replaces `rattle/COMPILER_HASH`, restoring it on exit. Check for local work there first, run it alone and verify the pin afterwards.
+
+### Runtime proofs
+
+RFC 0005 proves the exact `counter` and `add_two` runtime bytes against checked addition in Lean. It needs the pinned Lean toolchain and no Bazel. See the [verification README](verification/README.md) for setup, the negative controls and the Anvil comparison.
+
+```sh
+eval "$(scripts/setup-toolchain.sh --env)"
+cargo build --locked
+scratch=$(mktemp -d)
+target/debug/rattle-evm translate tests/fixtures/real-counter.txt --out "$scratch"
+target/debug/rattle-evm translate tests/fixtures/add_two.txt --out "$scratch"
+verification/check.sh "$scratch/counter"
+verification/check.sh "$scratch/add_two"
+verification/mutants.sh "$scratch/counter" "$scratch/add_two"
+```
+
+The theorems cover those two runtimes only. Wrapped and `u16` contracts rely on the call matrices above.
 
 ### Replay without Rattle
 
