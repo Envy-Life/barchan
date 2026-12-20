@@ -4,23 +4,19 @@
 mod caller;
 mod storage;
 
-use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result, bail, ensure};
-use serde_json::{Value, json};
+use anyhow::{Result, bail};
 
-use crate::artifacts;
-use crate::codegen;
-use crate::codegen::abi::{Abi, AbiFunction, AbiType, word};
-use crate::mir::export::{self, Export};
+use crate::codegen::abi::{AbiFunction, AbiType, word};
 use crate::mir::interp::interpret;
 use crate::mir::ir::Function;
-use crate::mir::validate::validate;
 use crate::oracle::Oracle;
 use crate::tools::anvil::{Node, Outcome};
-use crate::wrapper::{self, Wrapper};
+use crate::wrapper::Wrapper;
+
+/// Reading a published directory moved to `crate::artifacts`; these paths stay for existing callers.
+pub use crate::artifacts::{Published, published};
 
 /// Parameter types at most this wide are tested on every value.
 const EXHAUSTIVE_BITS: u16 = 16;
@@ -41,130 +37,6 @@ impl Report {
         let clean = self.failed.len() == start;
         self.check(name, clean && ok, || "see the failures above".to_owned());
     }
-}
-
-fn read_hex(path: &Path) -> Result<Vec<u8>> {
-    let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
-    Ok(hex::decode(text.trim().trim_start_matches("0x"))?)
-}
-
-/// Reads and checks the export published with the artifacts.
-pub fn published_export(dir: &Path) -> Result<Export> {
-    let path = dir.join("mir.txt");
-    let export =
-        export::parse(&fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?)
-            .with_context(|| format!("could not decode {}", path.display()))?;
-    for f in &export.functions {
-        validate(f)?;
-    }
-    Ok(export)
-}
-
-/// A verified artifact directory: its decoded export, wrapper and ABI, and the bytecode to deploy.
-pub struct Published {
-    pub export: Export,
-    pub wrapper: Option<Wrapper>,
-    pub abi: Abi,
-    pub creation: Vec<u8>,
-    pub runtime: Vec<u8>,
-}
-
-/// Reads `dir` and checks that it is one complete build. Beyond the digests, a schema 3 directory must hold
-/// exactly the expected files, and its configuration, endpoints, Yul and ABI must be what the translator
-/// derives from its `mir.txt` and `EVM.json`. Nothing here starts a node.
-pub fn published(dir: &Path) -> Result<Published> {
-    let manifest = artifacts::read_verified(dir)?;
-    let export = published_export(dir)?;
-    let wrapper = read_wrapper(dir, &manifest)?;
-    let (abi, source) = codegen::contract(&export, wrapper.as_ref())?;
-    if manifest["schema"] == artifacts::SCHEMA_3 {
-        check_derived(dir, &manifest, &export, &abi, &source, wrapper.is_some())?;
-    }
-    // The labels must describe mir.txt: a relabelled manifest would have skipped the checks above.
-    let at = dir.join("build.json");
-    let schema = artifacts::manifest_schema(&export, wrapper.is_some());
-    ensure!(
-        manifest["schema"] == schema,
-        "{}: schema {} does not match mir.txt (MIR schema {}), which needs {schema}",
-        at.display(),
-        manifest["schema"],
-        export.schema
-    );
-    ensure!(
-        manifest["rattle"]["adapter_version"] == export.adapter_version.as_str(),
-        "{}: `rattle.adapter_version` does not match mir.txt",
-        at.display()
-    );
-    Ok(Published {
-        export,
-        wrapper,
-        abi,
-        creation: read_hex(&dir.join("creation.hex"))?,
-        runtime: read_hex(&dir.join("runtime.hex"))?,
-    })
-}
-
-/// The wrapper `dir` was built with: none under schema 2, which must not hold an `EVM.json`, else the saved
-/// file, which must match the recorded `wrapper` and input digest.
-fn read_wrapper(dir: &Path, manifest: &Value) -> Result<Option<Wrapper>> {
-    let build_json = dir.join("build.json");
-    let config = dir.join(wrapper::FILE);
-    if manifest["schema"] != artifacts::SCHEMA_3 {
-        let has_config = wrapper::present(dir)? || manifest["outputs"].get(wrapper::FILE).is_some();
-        ensure!(!has_config, "{} has {} but schema {}", dir.display(), wrapper::FILE, manifest["schema"]);
-        return Ok(None);
-    }
-    if manifest["wrapper"].is_null() {
-        return Ok(None);
-    }
-    let at = build_json.display();
-    let bytes = fs::read(&config).with_context(|| format!("{at}: the wrapper has no EVM.json"))?;
-    let w = Wrapper::parse(&bytes).with_context(|| format!("{at}: the saved EVM.json is invalid"))?;
-    ensure!(manifest["wrapper"] == w.json(), "{at}: `wrapper` does not match the saved EVM.json");
-    ensure!(
-        manifest["inputs"][wrapper::FILE]["sha256"] == artifacts::sha256_hex(&bytes),
-        "{at}: the EVM.json input digest does not match the saved file"
-    );
-    Ok(Some(w))
-}
-
-/// Checks a schema 3 directory against what the translator derives from its `mir.txt` and wrapper: exactly
-/// the expected files, the recorded endpoints and MIR items, and the saved Yul and ABI.
-fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: &str, wrapped: bool) -> Result<()> {
-    let build_json = dir.join("build.json");
-    let at = build_json.display();
-    let expected: BTreeSet<String> = artifacts::output_names(&export.crate_name, wrapped).into_iter().collect();
-    let listed: BTreeSet<String> =
-        manifest["outputs"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
-    let mut present = BTreeSet::new();
-    for e in fs::read_dir(dir).with_context(|| format!("could not read {}", dir.display()))? {
-        let name = e?.file_name().to_string_lossy().into_owned();
-        if name != "build.json" {
-            present.insert(name);
-        }
-    }
-    ensure!(
-        listed == expected && present == expected,
-        "{at}: expected exactly the outputs {expected:?}; build.json lists {listed:?} and the directory holds {present:?}"
-    );
-    ensure!(
-        manifest["endpoints"] == artifacts::endpoints(export, abi),
-        "{at}: `endpoints` differ from those the wrapper and MIR define"
-    );
-    ensure!(
-        manifest["mir"] == json!({ "schema": export.schema, "items": artifacts::source_items(export) }),
-        "{at}: `mir` does not describe mir.txt"
-    );
-    let yul_name = format!("{}.yul", export.crate_name);
-    ensure!(
-        fs::read_to_string(dir.join(&yul_name))? == yul,
-        "{at}: {yul_name} is not what the translator generates from mir.txt and the wrapper"
-    );
-    ensure!(
-        fs::read(dir.join("abi.json"))? == artifacts::pretty(&abi.json()),
-        "{at}: abi.json differs from the endpoints"
-    );
-    Ok(())
 }
 
 /// `oracle` must list exactly the exported functions, by their source names. `host`, if given, holds what
@@ -365,12 +237,13 @@ pub(super) fn malformed(entry: &AbiFunction, arg: u128) -> Vec<Malformed> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mir::export;
     use crate::mir::ir::IntTy;
 
     #[test]
     fn expected_needs_every_model_to_agree() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/real-counter.txt");
-        let export = export::parse(&fs::read_to_string(path).unwrap()).unwrap();
+        let export = export::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
         let f = &export.functions[0];
         let max = IntTy::U8.max_unsigned();
         let add = |k: u32| Oracle::parse(&format!("increment add {k}")).unwrap();
