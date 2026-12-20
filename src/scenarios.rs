@@ -5,17 +5,23 @@
 //!
 //! ```text
 //! account <name> <address>                          names an address for the lines below
-//! deploy <sender> <holder> <supply> [value <wei>]   a fresh deployment with these constructor arguments
+//! deploy <sender> <arg>... [value <wei>]            a fresh deployment with these constructor arguments
 //! deploy-args <sender> <hex>                         a fresh deployment with these exact argument bytes
 //! move <sender> <to> <amount> [value <wei>]         `move(to, amount)` on the latest deployment
 //! transfer <sender> <to> <amount> [value <wei>]     `transfer(to, amount)`             (RFC 0007)
 //! approve <sender> <spender> <amount> [value <wei>] `approve(spender, amount)`         (RFC 0007)
 //! transfer-from <sender> <from> <to> <amount> [value <wei>]
 //!                                                   `transferFrom(from, to, amount)`   (RFC 0007)
+//! grant <sender> <account> [value <wei>]            `grantMinter(account)`             (RFC 0017)
+//! revoke <sender> <account> [value <wei>]           `revokeMinter(account)`            (RFC 0017)
+//! mint <sender> <to> <amount> [value <wei>]         `mint(to, amount)`                 (RFC 0017)
+//! burn <sender> <amount> [value <wei>]              `burn(amount)`                     (RFC 0017)
 //! ```
 //!
 //! Senders, holders and destinations are account names. Amounts and supplies are canonical decimals below
-//! 2²⁵⁶. A failed deployment leaves the previous one current.
+//! 2²⁵⁶. Each constructor argument is one word: a declared account name is its address, anything else must
+//! be such a decimal. The ledger and the token take `<holder> <supply>`, the managed token
+//! `<owner> <holder> <supply>`. A failed deployment leaves the previous one current.
 
 use anyhow::{Context, Result, anyhow, bail};
 use num_bigint::BigUint;
@@ -38,6 +44,14 @@ pub enum Action {
     Approve { spender: Address, amount: BigUint },
     /// `transferFrom(from, to, amount)` (RFC 0007).
     TransferFrom { from: Address, to: Address, amount: BigUint },
+    /// `grantMinter(account)` (RFC 0017).
+    Grant { account: Address },
+    /// `revokeMinter(account)` (RFC 0017).
+    Revoke { account: Address },
+    /// `mint(to, amount)` (RFC 0017).
+    Mint { to: Address, amount: BigUint },
+    /// `burn(amount)` (RFC 0017).
+    Burn { amount: BigUint },
 }
 
 impl Action {
@@ -54,6 +68,10 @@ impl Action {
             Action::TransferFrom { from, to, amount } => {
                 ("transferFrom(address,address,uint256)", vec![from.word(), to.word(), w(amount)])
             }
+            Action::Grant { account } => ("grantMinter(address)", vec![account.word()]),
+            Action::Revoke { account } => ("revokeMinter(address)", vec![account.word()]),
+            Action::Mint { to, amount } => ("mint(address,uint256)", vec![to.word(), w(amount)]),
+            Action::Burn { amount } => ("burn(uint256)", vec![w(amount)]),
         };
         Some([keccak256(signature.as_bytes())[..4].to_vec(), words.concat()].concat())
     }
@@ -118,6 +136,16 @@ impl Scenarios {
             .ok_or_else(|| anyhow!("unknown account `{name}`"))
     }
 
+    /// One constructor argument word: a declared account's address, else a canonical decimal.
+    fn argument(&self, text: &str) -> Result<[u8; 32]> {
+        match self.accounts.iter().find(|(n, _)| n == text) {
+            Some((_, address)) => Ok(address.word()),
+            None => parse_value(text, AbiType::Uint256)
+                .map(|v| to_word(&v))
+                .with_context(|| format!("`{text}` is neither a declared account nor a decimal")),
+        }
+    }
+
     fn step(&self, line: usize, text: &str, words: &[&str]) -> Result<Step> {
         let word = |s: &str| parse_value(s, AbiType::Uint256);
         let (head, value) = match words {
@@ -125,9 +153,9 @@ impl Scenarios {
             _ => (words, 0),
         };
         let (sender, action) = match head {
-            ["deploy", sender, holder, supply] => {
-                let args = [self.account(holder)?.word(), to_word(&word(supply)?)].concat();
-                (sender, Action::Deploy { args })
+            ["deploy", sender, args @ ..] if !args.is_empty() => {
+                let words: Vec<[u8; 32]> = args.iter().map(|a| self.argument(a)).collect::<Result<_>>()?;
+                (sender, Action::Deploy { args: words.concat() })
             }
             ["deploy-args", sender, bytes] => {
                 let bytes = hex::decode(bytes.strip_prefix("0x").unwrap_or(bytes)).context("argument bytes")?;
@@ -144,8 +172,12 @@ impl Scenarios {
                 let (from, to) = (self.account(from)?, self.account(to)?);
                 (sender, Action::TransferFrom { from, to, amount: word(amount)? })
             }
+            ["grant", sender, account] => (sender, Action::Grant { account: self.account(account)? }),
+            ["revoke", sender, account] => (sender, Action::Revoke { account: self.account(account)? }),
+            ["mint", sender, to, amount] => (sender, Action::Mint { to: self.account(to)?, amount: word(amount)? }),
+            ["burn", sender, amount] => (sender, Action::Burn { amount: word(amount)? }),
             _ => bail!(
-                "expected `account`, `deploy`, `deploy-args`, `move`, `transfer`, `approve` or `transfer-from`, found `{text}`"
+                "expected `account`, `deploy`, `deploy-args`, `move`, `transfer`, `approve`, `transfer-from`, `grant`, `revoke`, `mint` or `burn`, found `{text}`"
             ),
         };
         Ok(Step { line, text: text.to_owned(), sender: self.account(sender)?, value, action })
@@ -185,13 +217,38 @@ mod tests {
     }
 
     #[test]
+    fn managed_lines_parse_into_calls() {
+        let text = "account a 0x00000000000000000000000000000000000000a1\n\
+                    account b 0x00000000000000000000000000000000000000b2\n\
+                    deploy a b a 7\ngrant a b\nrevoke a b\nmint b a 2\nburn a 3 value 1\n";
+        let s = Scenarios::parse(text).unwrap();
+        let Action::Deploy { args } = &s.steps[0].action else { panic!() };
+        assert_eq!((args.len(), args[31], args[63], args[95]), (96, 0xb2, 0xa1, 7), "owner, holder, supply");
+        let selectors: Vec<String> =
+            s.steps[1..].iter().map(|st| hex::encode(&st.action.calldata().unwrap()[..4])).collect();
+        let want: Vec<String> =
+            ["grantMinter(address)", "revokeMinter(address)", "mint(address,uint256)", "burn(uint256)"]
+                .iter()
+                .map(|sig| hex::encode(&keccak256(sig.as_bytes())[..4]))
+                .collect();
+        assert_eq!(selectors, want);
+        let mint = s.steps[3].action.calldata().unwrap();
+        assert_eq!((mint.len(), mint[35], mint[67]), (68, 0xa1, 2));
+        let burn = s.steps[4].action.calldata().unwrap();
+        assert_eq!((burn.len(), burn[35], s.steps[4].value), (36, 3, 1));
+    }
+
+    #[test]
     fn malformed_lines_name_the_line() {
         let base = "account a 0x00000000000000000000000000000000000000a1\n";
         for (text, needle) in [
             (format!("{base}move a c 1\n"), "line 2"),
             (format!("{base}move a a 01\n"), "line 2"),
             (format!("{base}account a 0x00000000000000000000000000000000000000a2\n"), "twice"),
-            (format!("{base}burn a 1\n"), "line 2"),
+            (format!("{base}melt a 1\n"), "line 2"),
+            (format!("{base}burn a\n"), "line 2"),
+            (format!("{base}deploy a\n"), "line 2"),
+            (format!("{base}deploy a b 1\n"), "neither a declared account nor a decimal"),
             (format!("{base}deploy a a 1 value x\n"), "line 2"),
             (base.to_owned(), "no transactions"),
         ] {

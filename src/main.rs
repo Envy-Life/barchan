@@ -86,8 +86,9 @@ enum Cmd {
         dir: PathBuf,
         /// An ORACLE file: one `<function> add <K>` or `<function> piecewise <T> <A> <M>` line per exported function,
         /// for a contract plan one `<endpoint> transfer|transfer_swapped|covers|spend` line per endpoint, or for
-        /// a stateful plan `ledger supply <root> balances <root>` or
-        /// `token supply <root> balances <root> allowances <root>`.
+        /// a stateful plan `ledger supply <root> balances <root>`,
+        /// `token supply <root> balances <root> allowances <root>` or
+        /// `managed owner <root> minters <root> supply <root> balances <root> allowances <root>`.
         #[arg(long)]
         oracle: PathBuf,
         /// A VECTORS file with the inputs of a contract plan's endpoints (RFC 0010).

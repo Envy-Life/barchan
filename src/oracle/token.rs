@@ -5,7 +5,8 @@
 //! `BigUint`, and each result is checked against `M = 2²⁵⁶ − 1` once, after exact arithmetic.
 //!
 //! A call either succeeds with exactly one event or fails. A failure changes nothing, which is the model of
-//! an empty revert with full rollback. Absent balances and allowances are zero, and a zero value is never
+//! an empty revert with full rollback. RFC 0017's managed token (`managed`) keeps the same ledger and adds
+//! `mint` and `burn`, which the fixed-supply token never calls. Absent balances and allowances are zero, and a zero value is never
 //! stored, so two models are equal exactly when every getter agrees.
 
 use std::collections::BTreeMap;
@@ -134,6 +135,31 @@ impl Token {
         }
     }
 
+    /// RFC 0017: issues `value` to `to` and logs it as a transfer from the zero address. `None` for the zero
+    /// address or a supply that would exceed `M`; a balance never exceeds the supply, so that bounds it too.
+    /// Who may mint is the managed token's rule, not the ledger's.
+    pub fn mint(&mut self, to: Address, value: &BigUint) -> Option<Event> {
+        let (supply, credited) = (&self.supply + value, self.balance_of(to) + value);
+        if to == Address::ZERO || supply > *MAX || credited > *MAX {
+            return None;
+        }
+        self.supply = supply;
+        store(&mut self.balances, to, credited);
+        Some(Event::Transfer { from: Address::ZERO, to, value: value.clone() })
+    }
+
+    /// RFC 0017: retires `value` from `from`'s own balance and logs it as a transfer to the zero address.
+    /// `None` for the zero address or a balance, or a supply, that does not cover it.
+    pub fn burn(&mut self, from: Address, value: &BigUint) -> Option<Event> {
+        let available = self.balance_of(from);
+        if from == Address::ZERO || *value > available || *value > self.supply {
+            return None;
+        }
+        self.supply -= value;
+        store(&mut self.balances, from, available - value);
+        Some(Event::Transfer { from, to: Address::ZERO, value: value.clone() })
+    }
+
     /// Moves `value` from `from` to `to`. A self-transfer still needs the balance and changes nothing.
     fn move_balance(&mut self, from: Address, to: Address, value: &BigUint) -> Option<Event> {
         if from == Address::ZERO || to == Address::ZERO {
@@ -205,7 +231,8 @@ impl TokenModel {
     }
 }
 
-fn log(event: &Event) -> ExpectedLog {
+/// The log of `event`, which the managed token emits too.
+pub(crate) fn log(event: &Event) -> ExpectedLog {
     let (signature, x, y, value) = match event {
         Event::Transfer { from, to, value } => (TRANSFER_EVENT, from, to, value),
         Event::Approval { owner, spender, value } => (APPROVAL_EVENT, owner, spender, value),
