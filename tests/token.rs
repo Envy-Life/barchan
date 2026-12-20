@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use rattle_evm::address::Address;
 use rattle_evm::codegen::abi::keccak256;
-use rattle_evm::oracle::token::{Call, Event, Token};
+use rattle_evm::oracle::token::{self, Call, Event, MAX, Step, Token};
 
 fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/token").join(name)
@@ -202,6 +202,55 @@ fn the_model_reproduces_every_sequence() {
             });
             assert_eq!(got, want, "{at}: {call:?}");
             assert_state(&t, &accounts, &supply, step, &at);
+        }
+    }
+}
+
+/// The seeded histories of RFC 0007: two seeds, 256 calls each, over A, B, S, a forwarder F and the zero
+/// address. F's real address is known only after deployment; the model uses a placeholder.
+fn histories() -> Vec<(u64, Address, BigUint, Vec<Step>)> {
+    let s = json("sequences.json");
+    let account = |k: &str| Address::parse(s["accounts"][k].as_str().unwrap()).unwrap();
+    let f = Address([0xf0; 20]);
+    let accounts = [account("A"), account("B"), account("S"), f, Address::ZERO];
+    [(1, MAX.clone()), (2, BigUint::from(100u8))]
+        .into_iter()
+        .map(|(seed, supply)| {
+            let steps = token::history(seed, accounts[0], &supply, &accounts, 256);
+            (seed, accounts[0], supply, steps)
+        })
+        .collect()
+}
+
+/// Each history is reproducible, keeps the supply, and makes every method both succeed and fail. A history
+/// that never fails a method could not catch a runtime that accepts too much, and one that never succeeds
+/// could not catch a wrong update.
+#[test]
+fn the_histories_reach_both_outcomes_of_every_method() {
+    let all = histories();
+    assert_eq!(all, histories(), "the generator is deterministic");
+    assert_ne!(all[0].3, all[1].3, "the seeds differ");
+    for (seed, holder, supply, steps) in &all {
+        let (mut t, _) = Token::deploy(*holder, supply.clone()).unwrap();
+        let mut outcomes = [[0usize; 2]; 3];
+        for step in steps {
+            let before = t.clone();
+            let ok = t.apply(step.caller, &step.call).is_some();
+            if !ok {
+                assert_eq!(t, before, "seed {seed}: a failure changed the ledger");
+            }
+            let sum: BigUint = t.balances().map(|(_, v)| v).sum();
+            assert_eq!(&sum, supply, "seed {seed}: balances sum to the supply");
+            let method = match step.call {
+                Call::Transfer { .. } => 0,
+                Call::Approve { .. } => 1,
+                Call::TransferFrom { .. } => 2,
+            };
+            outcomes[method][usize::from(ok)] += 1;
+        }
+        println!("seed {seed}: [transfer, approve, transferFrom] × [failed, succeeded] = {outcomes:?}");
+        for (method, [failed, succeeded]) in ["transfer", "approve", "transferFrom"].iter().zip(outcomes) {
+            assert!(failed > 0 && succeeded > 0, "seed {seed}: {method} failed {failed} and succeeded {succeeded}");
         }
     }
 }
