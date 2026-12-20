@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use rattle_evm::address::Address;
 use rattle_evm::artifacts::{self, Options};
 use rattle_evm::codegen;
-use rattle_evm::codegen::caller::Address;
 use rattle_evm::evmtest;
 use rattle_evm::mir::export::{self, Export};
 use rattle_evm::oracle::Oracle;

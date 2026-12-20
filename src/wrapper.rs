@@ -12,7 +12,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::{Value, json};
 
-use crate::codegen::caller::Address;
+use crate::address::Address;
 
 /// The configuration's file name, in the crate's directory.
 pub const FILE: &str = "EVM.json";

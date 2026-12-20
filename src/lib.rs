@@ -5,6 +5,7 @@
 //! (compile with solc and publish), `evmtest` (run the call matrix on Anvil). `tools` wraps the external
 //! programs; `main.rs` orchestrates.
 
+pub mod address;
 pub mod artifacts;
 pub mod codegen;
 pub mod evmtest;
