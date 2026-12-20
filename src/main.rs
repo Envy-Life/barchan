@@ -8,6 +8,7 @@ use serde_json::json;
 
 use rattle_evm::artifacts::{self, Built, sha256_hex};
 use rattle_evm::codegen;
+use rattle_evm::evmtest::plan::{self as word_plan, HostRows};
 use rattle_evm::guard;
 use rattle_evm::inputs::{self, digest};
 use rattle_evm::mir::analysis::{self, Model};
@@ -16,7 +17,8 @@ use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
 use rattle_evm::tools::bazel::{self, Bazel, CrateDir};
 use rattle_evm::tools::{anvil, solc};
-use rattle_evm::wrapper::{self, Wrapper};
+use rattle_evm::vectors::Vectors;
+use rattle_evm::wrapper::{self, Wrapper, WrapperFile};
 use rattle_evm::{RATTLE_REVISION, evmtest};
 
 /// The `rattle_evm_export` target that each crate's BUILD.bazel declares.
@@ -76,9 +78,13 @@ enum Cmd {
     /// Run the call matrix on an artifact directory, against an independent oracle.
     TestArtifacts {
         dir: PathBuf,
-        /// An ORACLE file: one `<function> add <K>` or `<function> piecewise <T> <A> <M>` line per exported function.
+        /// An ORACLE file: one `<function> add <K>` or `<function> piecewise <T> <A> <M>` line per exported function,
+        /// or for a contract plan one `<endpoint> transfer|transfer_swapped|covers` line per endpoint.
         #[arg(long)]
         oracle: PathBuf,
+        /// A VECTORS file with the inputs of a contract plan's endpoints (RFC 0010).
+        #[arg(long)]
+        vectors: Option<PathBuf>,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
         anvil: PathBuf,
     },
@@ -108,8 +114,17 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Test { target, tools } => {
             let proved = build(&target, &tools)?;
             let oracle = read_oracle(&proved.krate.dir.join("ORACLE"))?;
-            let host = host_table(&proved, &tools)?;
-            report(evmtest::run(&proved.built.dir, &tools.anvil, &oracle, Some(&host))?)
+            let vectors_path = proved.krate.dir.join("VECTORS");
+            let vectors = if vectors_path.exists() { Some(read_vectors(&vectors_path)?) } else { None };
+            if let Some(Wrapper::Contract(plan)) = proved.wrapper.as_ref().map(|w| &w.wrapper) {
+                let vectors =
+                    vectors.as_ref().ok_or_else(|| anyhow::anyhow!("a contract plan needs a VECTORS file"))?;
+                let host = word_host_table(&proved, plan, &oracle, vectors, &tools)?;
+                report(evmtest::run_contract(&proved.built.dir, &tools.anvil, &oracle, vectors, Some(&host))?)
+            } else {
+                let host = host_table(&proved, &tools)?;
+                report(evmtest::run(&proved.built.dir, &tools.anvil, &oracle, Some(&host))?)
+            }
         }
         Cmd::Translate { mir, out, solc } => {
             let bytes = fs::read(&mir).with_context(|| format!("could not read {}", mir.display()))?;
@@ -126,7 +141,13 @@ fn run(cli: Cli) -> Result<()> {
             report_built(&built);
             Ok(())
         }
-        Cmd::TestArtifacts { dir, oracle, anvil } => report(evmtest::run(&dir, &anvil, &read_oracle(&oracle)?, None)?),
+        Cmd::TestArtifacts { dir, oracle, vectors, anvil } => {
+            let oracle = read_oracle(&oracle)?;
+            report(match vectors {
+                Some(v) => evmtest::run_contract(&dir, &anvil, &oracle, &read_vectors(&v)?, None)?,
+                None => evmtest::run(&dir, &anvil, &oracle, None)?,
+            })
+        }
         Cmd::Doctor { module, tools } => doctor(&module, &tools),
     }
 }
@@ -165,6 +186,7 @@ struct Proved {
     krate: CrateDir,
     export: Export,
     models: Vec<Model>,
+    wrapper: Option<WrapperFile>,
     built: Built,
 }
 
@@ -273,12 +295,47 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         wrapper.as_ref(),
     )?;
     report_built(&built);
-    Ok(Proved { krate, export, models, built })
+    Ok(Proved { krate, export, models, wrapper, built })
 }
 
 fn read_oracle(path: &Path) -> Result<Oracle> {
     let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
     Oracle::parse(&text).with_context(|| format!("in {}", path.display()))
+}
+
+fn read_vectors(path: &Path) -> Result<Vectors> {
+    let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
+    Vectors::parse(&text).with_context(|| format!("in {}", path.display()))
+}
+
+/// RFC 0010: runs each item in Rattle's interpreter on the limbs of every vector input the oracle admits.
+fn word_host_table(
+    proved: &Proved,
+    plan: &rattle_evm::contract::Plan,
+    oracle: &Oracle,
+    vectors: &Vectors,
+    tools: &Tools,
+) -> Result<Vec<HostRows>> {
+    let inputs = word_plan::host_inputs(&proved.export, plan, oracle, vectors)?;
+    let mut rows = vec![];
+    for (item, args) in inputs {
+        let f = proved.export.functions.iter().find(|f| f.name() == item).expect("checked by the lowering");
+        rows.push((f, args));
+    }
+    let bazel = Bazel { module: proved.krate.module.clone(), program: tools.bazel.clone() };
+    let _lock = guard::lock_generated(&proved.krate.module)?;
+    let t = guard::word_table_crate(&proved.export, &rows);
+    t.write(&proved.krate.module)?;
+    let table_target = format!("{}:table", t.package());
+    bazel.build(std::slice::from_ref(&table_target))?;
+    let table = bazel.file(&table_target, "table")?;
+    let values = guard::parse_word_table(&fs::read_to_string(&table)?, &rows)?;
+    let mut host = vec![];
+    for ((f, args), results) in rows.into_iter().zip(values) {
+        println!("Rattle host run: {} on {} admitted inputs in Rattle's interpreter", f.name(), args.len());
+        host.push(HostRows { item: f.name().to_owned(), rows: args.into_iter().zip(results).collect() });
+    }
+    Ok(host)
 }
 
 /// Runs each exported function in Rattle's interpreter on every input its guard admits.
