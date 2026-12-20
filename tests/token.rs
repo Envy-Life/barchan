@@ -18,7 +18,9 @@ use rattle_evm::codegen::abi::keccak256;
 use rattle_evm::evmtest::{self, Report};
 use rattle_evm::oracle::Oracle;
 use rattle_evm::oracle::token::{self, Call, Event, MAX, Step, Token};
-use rattle_evm::scenarios::Scenarios;
+use rattle_evm::scenarios::{Action, Scenarios};
+use rattle_evm::tools::anvil::{Node, Outcome};
+use rattle_evm::word::to_word;
 
 use common::{load, publish, swap_bytecode, tools, wrapper};
 
@@ -217,8 +219,8 @@ fn the_model_reproduces_every_sequence() {
     }
 }
 
-/// The seeded histories of RFC 0007: two seeds, 256 calls each, over A, B, S, a forwarder F and the zero
-/// address. F's real address is known only after deployment; the model uses a placeholder.
+/// The seeded histories of RFC 0007: two seeds, 256 calls each, over A, B, S, F and the zero address. F
+/// stands for the forwarder here as an impersonated sender; `forwarded_failures` uses a deployed one.
 fn histories() -> Vec<(u64, Address, BigUint, Vec<Step>)> {
     let s = json("sequences.json");
     let account = |k: &str| Address::parse(s["accounts"][k].as_str().unwrap()).unwrap();
@@ -423,8 +425,92 @@ fn the_token_scenarios_run_on_anvil() {
         println!("{name}: {} checks passed", report.passed.len());
     }
     let alt = publish(&tmp.path().join("cross"), &solc, EXPORT, Some(&example("token_alt", "EVM.json")));
+    // Only the layout differs, so only the slot checks, the written positions and each step's roll-up may fail.
     let report = run(&alt, &anvil, "token");
-    assert!(!report.failed.is_empty(), "the token model must reject token_alt's layout");
+    let layout = |f: &String| f.contains(" slot: ") || f.contains(": writes exactly the model's positions: ");
+    let other: Vec<&String> =
+        report.failed.iter().filter(|f| !layout(f) && !f.contains(": agrees with the model: ")).collect();
+    assert!(report.failed.iter().any(layout), "the token model must reject token_alt's layout");
+    assert!(other.is_empty(), "token_alt differs from token beyond its layout: {other:#?}");
+}
+
+/// The calldata of `call`, through the runner's own encoder.
+fn calldata(call: &Call) -> Vec<u8> {
+    let action = match call.clone() {
+        Call::Transfer { to, value } => Action::Transfer { to, amount: value },
+        Call::Approve { spender, value } => Action::Approve { spender, amount: value },
+        Call::TransferFrom { from, to, value } => Action::TransferFrom { from, to, amount: value },
+    };
+    action.calldata().unwrap()
+}
+
+/// RFC 0007's "use the immediate caller": the published token at `dir` is called through a deployed forwarder
+/// F by a sender E that holds nothing and is approved for nothing. Every call must act as F, as the model
+/// predicts, and never as E, the transaction's origin. Returns the disagreements.
+fn forwarded_failures(dir: &Path, anvil: &Path) -> Vec<String> {
+    let p = evmtest::published(dir).unwrap();
+    let node = Node::start(anvil).unwrap();
+    let [h, b, s, e] = [0x11, 0x22, 0x33, 0xe0].map(|byte| Address([byte; 20]));
+    let supply = BigUint::from(100u8);
+    let args = [h.word(), to_word(&supply)].concat();
+    let created = node.create_from(&h, &[p.creation.as_slice(), &args].concat(), 0).unwrap();
+    let token = created.address.expect("the token deploys");
+    let target = Address::parse(&token).unwrap();
+    let (forwarder, _) = node.deploy(&evmtest::forwarder_creation(&target)).unwrap();
+    let f = Address::parse(&forwarder.to_ascii_lowercase()).unwrap();
+    let (mut model, _) = Token::deploy(h, supply).unwrap();
+    let amount = |v: u8| BigUint::from(v);
+    let steps = [
+        (h, None, Call::Transfer { to: f, value: amount(10) }),
+        (e, Some(f), Call::Transfer { to: b, value: amount(3) }),
+        (e, Some(f), Call::Approve { spender: s, value: amount(5) }),
+        (h, None, Call::Approve { spender: f, value: amount(4) }),
+        (e, Some(f), Call::TransferFrom { from: h, to: b, value: amount(4) }),
+        // Fails as F, whose balance is 7, and would also fail as E: the forwarder propagates the revert.
+        (e, Some(f), Call::Transfer { to: b, value: amount(8) }),
+    ];
+    let mut failed = vec![];
+    for (sender, via, call) in &steps {
+        let to = if via.is_some() { &forwarder } else { &token };
+        let want = model.apply(via.unwrap_or(*sender), call).is_some();
+        let mined = node.transact_from(sender, to, &calldata(call), 0).unwrap();
+        if mined.success != want {
+            failed.push(format!("{call:?} from {sender} via {via:?}: success {}, model {want}", mined.success));
+        }
+    }
+    let accounts = [h, b, s, e, f];
+    let view = |signature: &str, words: &[[u8; 32]], want: BigUint, failed: &mut Vec<String>| {
+        let data = [keccak256(signature.as_bytes())[..4].to_vec(), words.concat()].concat();
+        let got = node.call(&token, &data, 0).unwrap();
+        if got != Outcome::Returned(to_word(&want).to_vec()) {
+            failed.push(format!("{signature} of {words:?}: {got:?}, model {want}"));
+        }
+    };
+    for a in accounts {
+        view("balanceOf(address)", &[a.word()], model.balance_of(a), &mut failed);
+        for spender in accounts {
+            view("allowance(address,address)", &[a.word(), spender.word()], model.allowance(a, spender), &mut failed);
+        }
+    }
+    failed
+}
+
+/// A call through a deployed forwarder acts as the forwarder, and a runtime that reads `origin()` in place
+/// of `caller()` is caught. The `SCENARIOS` senders are impersonated, so `origin()` equals `caller()` there.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn the_token_acts_for_its_immediate_caller() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = publish(&tmp.path().join("token"), &solc, EXPORT, Some(&example("token", "EVM.json")));
+    let failed = forwarded_failures(&dir, &anvil);
+    assert!(failed.is_empty(), "{failed:#?}");
+    let yul = std::fs::read_to_string(dir.join("token.yul")).unwrap();
+    assert!(yul.contains("caller()") && !yul.contains("origin()"));
+    swap_bytecode(&dir, &solc, &yul.replace("caller()", "origin()"));
+    let failed = forwarded_failures(&dir, &anvil);
+    assert!(!failed.is_empty(), "a runtime that reads origin() must disagree with the model");
+    println!("origin() mutant: {} disagreements, first {}", failed.len(), failed[0]);
 }
 
 /// One textual edit of the published Yul: the text and its replacement.
@@ -528,7 +614,9 @@ fn the_reference_token_agrees_with_the_model() {
     }
     common::write_manifest(&dir, &m);
     let report = run(&dir, &anvil, "token");
-    let unexpected: Vec<&String> = report.failed.iter().filter(|f| !f.contains("with a trailing byte")).collect();
+    let (trailing, unexpected): (Vec<&String>, Vec<&String>) =
+        report.failed.iter().partition(|f| f.contains("with a trailing byte"));
     assert!(unexpected.is_empty(), "{unexpected:#?}");
+    assert_eq!(trailing.len(), 4, "the recorded trailing-byte differences: {trailing:#?}");
     println!("reference: {} checks passed, {} trailing-byte differences", report.passed.len(), report.failed.len());
 }
