@@ -1,6 +1,6 @@
 # rattle-evm
 
-[Wave 2](docs/rfcs/wave-2.md) covers the fixed-supply ERC-20 and its verification. The [Wave 3 proposal](docs/rfcs/0017-wave-3-contract-authoring.md) asks whether an author can build a managed token without hand-writing a JSON plan.
+[Wave 3](docs/rfcs/0017-wave-3-contract-authoring.md) introduced named declarations and a managed token. [Wave 4](docs/rfcs/0018-wave-4-amm.md) proposes a constant-product pool that swaps two Rattle tokens in one transaction.
 
 Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) and run it as an Ethereum contract?
 
@@ -25,6 +25,7 @@ Each RFC asks one question and answers it with a small, tested contract. RFC 000
 | [0007 · ERC-20](docs/rfcs/0007-erc20.md) | Can the same plan deploy a fixed-supply ERC-20 with checked 256-bit balances and allowances, agreeing with an independent model and a Solidity reference? | `token`, `token_alt` |
 | [0017 · Wave 3](docs/rfcs/0017-wave-3-contract-authoring.md) | Can an author declare the token by name, and extend it with an owner, minters, minting and burning? | `managed_token`, `managed_token_alt` |
 | [0017 · Wave 3](docs/rfcs/0017-wave-3-contract-authoring.md), arithmetic | Can reusable proved helpers multiply and divide `uint256` words, and run only in the nested branch that selects them? | `word_math`, `word_math_alt` |
+| [0018 · Wave 4](docs/rfcs/0018-wave-4-amm.md) | Can a pool settle swaps across two token contracts and preserve the reserve product? | Proposed constant-product pool |
 
 ## Repository layout
 
