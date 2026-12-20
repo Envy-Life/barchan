@@ -1,6 +1,6 @@
 # RFC 0017 · Wave 3 · Author a token without hand-writing EVM.json
 
-**Status** Proposed · **Date** 2026-12-20 · **Baseline** `d22cfd8` · **Builds on** [Wave 2](wave-2.md)
+**Status** Implemented locally, not yet merged · **Date** 2026-12-20 · **Baseline** `d22cfd8` · **Builds on** [Wave 2](wave-2.md)
 
 An author can write proved accounting functions today, but has to wire them into a [JSON plan](../../tests/fixtures/declare/token.json) using numbered steps. Let the author name storage, events, constructor inputs and endpoints, reproduce the existing token, and build a token with controlled minting and burning. Keep the existing `build` and `test` experience.
 
@@ -12,12 +12,25 @@ The managed token needs named declarations and checked addition and subtraction.
 
 ## Acceptance tests
 
-- [ ] **Authoring.** Build the ledger, `token` and `token_alt` from named declarations without hand-written JSON. For each, match its existing ABI, creation bytes and runtime bytes. Changing storage roots must still distinguish the two token layouts. Reject ambiguous inputs and duplicate or unknown names with a diagnostic identifying the conflict. Preserve the last good build.
-- [ ] **Arithmetic.** Prove the contracts of reusable checked `uint256` helpers. Compare the generated code with an independent integer model at limb boundaries and on seeded inputs. For the maximum word `M`, accept `M × 1` and return 3 for `7 / 2`. Revert on `M × 2` and division by zero. Neither failure may fire in an unselected nested branch.
-- [ ] **Managed token.** On local Anvil, run the [ERC-20 scenarios](0007-erc20.md) and the cases below. Check balances, supply, permissions and logs against an independent model after each transaction. Every failed call must leave state unchanged and emit no logs.
-- [ ] **Evidence.** Reject a build that substitutes different MIR after Rattle checks it. Show how the exporter is bound to the checked input. Run pinned Lean checks and negative controls in CI. Run the [relevant checks](../../.agents/skills/verify/SKILL.md) on one integrated revision and publish a reproducible report with artifact digests, assumptions and gaps. Distinguish source and guard proofs, host runs, sampled EVM behavior and exact-byte theorems.
+- [x] **Authoring.** Build the ledger, `token` and `token_alt` from named declarations without hand-written JSON. For each, match its existing ABI, creation bytes and runtime bytes. Changing storage roots must still distinguish the two token layouts. Reject ambiguous inputs and duplicate or unknown names with a diagnostic identifying the conflict. Preserve the last good build.
+- [x] **Arithmetic**, with a `uint64` divisor (see below). Prove the contracts of reusable checked `uint256` helpers. Compare the generated code with an independent integer model at limb boundaries and on seeded inputs. For the maximum word `M`, accept `M × 1` and return 3 for `7 / 2`. Revert on `M × 2` and division by zero. Neither failure may fire in an unselected nested branch.
+- [x] **Managed token**, on sampled histories. On local Anvil, run the [ERC-20 scenarios](0007-erc20.md) and the cases below. Check balances, supply, permissions and logs against an independent model after each transaction. Every failed call must leave state unchanged and emit no logs.
+- [x] **Evidence**, run locally; the CI job has not yet run on GitHub. Reject a build that substitutes different MIR after Rattle checks it. Show how the exporter is bound to the checked input. Run pinned Lean checks and negative controls in CI. Run the [relevant checks](../../.agents/skills/verify/SKILL.md) on one integrated revision and publish a reproducible report with artifact digests, assumptions and gaps. Distinguish source and guard proofs, host runs, sampled EVM behavior and exact-byte theorems.
 
 For arithmetic, [`word_math`](../../rattle/examples/word_math) proves `mul_words` (`uint256 × uint256`, through 64-bit halves) and `div_words` (`uint256 ÷ uint64`), and calls each from its own nested arm of `choose`. The exporter writes `mir 5` only for such crates, so earlier exports keep their bytes. Its `VECTORS` hold the four rows above, limb and half-limb boundaries and `splitmix64` seeds, checked against `BigUint` models; [`tests/word_math.rs`](../../tests/word_math.rs) adds mutant runtimes the matrix must reject. A `uint256` divisor stays open: without loops or a `bool`-to-integer cast, long division needs Knuth's algorithm D with dozens of branch tests, beyond the 64-path guard predicate.
+
+## Implementation
+
+Four stacked branches, each reviewable against its parent:
+
+| Branch | Delivers |
+| --- | --- |
+| `feat/0017-authoring` | `CONTRACT` declarations (`src/declare.rs`). The ledger and token examples are declared by name, and their former `EVM.json` files live in `tests/fixtures/declare/` |
+| `feat/0017-arithmetic` | `mir 5`: nested branches, acyclic calls, checked `mul`, `div` and `rem`, and the `uint64` ABI type. Adds `word_math` and `word_math_alt` |
+| `feat/0017-managed-token` | `managed_token` and `managed_token_alt`, the `managed` model, and the `grant`, `revoke`, `mint` and `burn` scenario lines |
+| `feat/0017-evidence` | Export from the MIR `rattle verdict --mir` checked, MIR substitution failure cases, Lean in CI, `scripts/evidence-report.sh`, and the [Wave 3 evidence report](../../verification/evidence/wave-3/README.md) |
+
+The evidence report lists what each layer established on one revision, the artifact digests, and the remaining gaps.
 
 ## Managed token examples
 
