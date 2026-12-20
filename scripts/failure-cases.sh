@@ -161,8 +161,8 @@ pub fn quote(x: u16) -> u16
     if x < 10 { x + 1 } else { (x - 10) * 3 }
 }'
 expect_failure "piecewise precondition stricter than the guard" 'theorem of //gen/quote_narrow_evm_guard' "$bin" build rattle/scratch/quote_narrow --out "$out"
-# The export prints the inner branch as `op 1.then.1 unsupported Cond`; the validator rejects the arm's
-# comparison before it, at op 1.then.0.
+# The export prints the inner branch in full (schema 5, RFC 0017), but u16 keeps RFC 0004's single branch: the
+# validator rejects the arm's comparison, at op 1.then.0.
 piecewise quote_nested '#[total]
 pub fn quote(x: u16) -> u16
     requires { x ≤ 21855 }
@@ -202,6 +202,27 @@ words words_state 's/x/x/' 's/"kind": "contract",/"kind": "contract", "state": [
 expect_failure "state fields share a root" '.b. repeats the name or root 0 of .a.' "$bin" build rattle/scratch/words_state --out "$out"
 words words_item 's/x/x/' 's/"item": "covers"/"item": "uncovered"/'
 expect_failure "plan item not exported" 'item .uncovered. is not exported' "$bin" build rattle/scratch/words_item --out "$out"
+
+# RFC 0017: checked word arithmetic, from rattle/examples/word_math with its CONTRACT.
+word_math() { # NAME SED-EXPRESSION-FOR-lib.rt [SED-EXPRESSION-FOR-BUILD.bazel] [SED-EXPRESSION-FOR-CONTRACT]
+  crates+=("$1")
+  mkdir -p "$scratch/$1"
+  cp -r rattle/examples/word_math/. "$scratch/$1/"
+  sed -i "s/word_math/$1/g" "$scratch/$1/BUILD.bazel"
+  sed -i "$2" "$scratch/$1/src/lib.rt"
+  if [ -n "${3-}" ]; then sed -i "$3" "$scratch/$1/BUILD.bazel"; fi
+  if [ -n "${4-}" ]; then sed -i "$4" "$scratch/$1/CONTRACT"; fi
+}
+# Without `_below`, the EVM code admits divisors of 2⁶⁴ and more whose remainders stay small, which the
+# precondition `d < 2⁶⁴` excludes: the guard proof fails.
+word_math wm_unbounded '/let _below/d'
+expect_failure "divisor bound the EVM code does not check" 'theorem of //gen/wm_unbounded_evm_guard' "$bin" build rattle/scratch/wm_unbounded --out "$out"
+# A helper must be exported with its callers, so its body is checked and translated too.
+word_math wm_hidden 's/x/x/' 's/"wide_mul", //'
+expect_failure "call of a function the export omits" 'wm_hidden::mul_words: op 0: statement Call is unsupported unless it calls another function the crate exports' "$bin" build rattle/scratch/wm_hidden --out "$out"
+# A uint64 divisor is one limb; declaring it a word gives the item one limb too many.
+word_math wm_limbs 's/x/x/' '' 's/^item div_words(uint256, uint64)/item div_words(uint256, uint256)/'
+expect_failure "uint64 item parameter declared as a word" 'wm_limbs/CONTRACT: [0-9]+:[0-9]+: expected uint256, found uint64' "$bin" build rattle/scratch/wm_limbs --out "$out"
 
 # RFC 0017: declarations, from rattle/examples/ledger. A broken CONTRACT fails before any proof, names the
 # conflict, and leaves the last good build in place.

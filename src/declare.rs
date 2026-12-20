@@ -1221,6 +1221,28 @@ nonpayable burn(amount: uint256) -> (bool) {
         assert_eq!(plan.endpoints[2].steps, []);
     }
 
+    /// RFC 0017: a `uint64` is a plan type like any other, bound to one limb of the item it is passed to.
+    #[test]
+    fn a_uint64_parameter_is_declared() {
+        let plan = parse(
+            "item div_words(uint256, uint64) -> (uint256)\npure div(a: uint256, d: uint64) -> (uint256) {\n    let q = div_words(a, d)\n    return q\n}\n",
+        )
+        .unwrap();
+        let d = AbiType::Int(crate::mir::ir::IntTy::U64);
+        assert_eq!(plan.items[0].params, [AbiType::Uint256, d]);
+        assert_eq!(plan.endpoints[0].inputs, [AbiType::Uint256, d]);
+        assert_eq!(
+            plan.endpoints[0].steps,
+            [Step::Call { item: "div_words".into(), args: vec![value("arg.0"), value("arg.1")] }]
+        );
+        // A word is not a `uint64`: the argument's type must match the item's.
+        let err = parse(
+            "item f(uint256, uint64) -> (uint256)\npure g(a: uint256) -> (uint256) {\n    let q = f(a, a)\n    return q\n}\n",
+        );
+        let err = err.unwrap_err().to_string();
+        assert!(err.contains("uint64"), "{err}");
+    }
+
     #[test]
     fn a_contract_needs_an_endpoint() {
         let err = parse("item spend(uint256, uint256) -> (uint256)\n").unwrap_err().to_string();
