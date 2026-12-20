@@ -112,7 +112,7 @@ fn published(tmp: &Path, name: &str, example_name: &str, solc: &Path) -> PathBuf
 fn scenarios(dir: &Path, anvil: &Path, example_name: &str) -> Report {
     let oracle = Oracle::parse(&example(example_name, "ORACLE")).unwrap();
     let scenarios = Scenarios::parse(&example(example_name, "SCENARIOS")).unwrap();
-    evmtest::run_scenarios(dir, anvil, &oracle, &scenarios).unwrap()
+    evmtest::run_scenarios(dir, anvil, &oracle, &scenarios).unwrap().0
 }
 
 #[test]
@@ -126,6 +126,15 @@ fn the_ledger_scenarios_run_on_anvil() {
         assert!(report.failed.is_empty(), "{name}: {:#?}", report.failed);
         assert!(report.passed.len() > 100, "{name}: only {} checks", report.passed.len());
     }
+    // The deployment record (D9) has one entry per transaction and is the same on a fresh node.
+    let dir = tmp.path().join("ledger").join("balance_math");
+    let oracle = Oracle::parse(&example("ledger", "ORACLE")).unwrap();
+    let s = Scenarios::parse(&example("ledger", "SCENARIOS")).unwrap();
+    let (_, first) = evmtest::run_scenarios(&dir, &anvil, &oracle, &s).unwrap();
+    let (_, second) = evmtest::run_scenarios(&dir, &anvil, &oracle, &s).unwrap();
+    assert_eq!(first, second);
+    assert_eq!(first["schema"], evmtest::DEPLOYMENT_SCHEMA);
+    assert_eq!(first["steps"].as_array().unwrap().len(), s.steps.len());
 }
 
 /// Negative controls: each mutant runtime differs from the generated Yul in one place, and the runner must

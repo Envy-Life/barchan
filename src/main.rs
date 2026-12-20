@@ -67,6 +67,10 @@ enum Cmd {
         target: Target,
         #[command(flatten)]
         tools: Tools,
+        /// For a stateful contract plan (RFC 0006): write the deployment record here, outside the artifact
+        /// directory, if every check passes.
+        #[arg(long)]
+        record: Option<PathBuf>,
     },
     /// Translate a MIR export to out/<crate>/. Does NOT check a Rattle proof: build.json says so.
     Translate {
@@ -91,6 +95,9 @@ enum Cmd {
         /// A SCENARIOS file with the transactions for a stateful contract plan (RFC 0006).
         #[arg(long)]
         scenarios: Option<PathBuf>,
+        /// With `--scenarios`: write the deployment record here, outside DIR, if every check passes.
+        #[arg(long, requires = "scenarios")]
+        record: Option<PathBuf>,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
         anvil: PathBuf,
     },
@@ -117,7 +124,7 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Cmd::Build { target, tools } => build(&target, &tools).map(|_| ()),
-        Cmd::Test { target, tools } => {
+        Cmd::Test { target, tools, record } => {
             let proved = build(&target, &tools)?;
             let oracle = read_oracle(&proved.krate.dir.join("ORACLE"))?;
             // Words cannot be enumerated, so a contract plan is tested on listed inputs, and only a plan is: a
@@ -137,12 +144,12 @@ fn run(cli: Cli) -> Result<()> {
                     );
                 }
                 // The items' arithmetic is proved; the host run covers it for the pure plans that share them.
-                return report(evmtest::run_scenarios(
-                    &proved.built.dir,
-                    &tools.anvil,
-                    &oracle,
-                    &read_scenarios(&scenarios_path)?,
-                )?);
+                let scenarios = read_scenarios(&scenarios_path)?;
+                let run = evmtest::run_scenarios(&proved.built.dir, &tools.anvil, &oracle, &scenarios)?;
+                return report_recorded(run, &proved.built.dir, record.as_deref());
+            }
+            if record.is_some() {
+                bail!("--record applies only to a stateful contract plan, which {} is not", proved.krate.package);
             }
             if scenarios_path.exists() {
                 bail!("{} applies only to a stateful contract plan", scenarios_path.display());
@@ -181,10 +188,11 @@ fn run(cli: Cli) -> Result<()> {
             report_built(&built);
             Ok(())
         }
-        Cmd::TestArtifacts { dir, oracle, vectors, scenarios, anvil } => {
+        Cmd::TestArtifacts { dir, oracle, vectors, scenarios, record, anvil } => {
             let oracle = read_oracle(&oracle)?;
             if let Some(s) = scenarios {
-                return report(evmtest::run_scenarios(&dir, &anvil, &oracle, &read_scenarios(&s)?)?);
+                let run = evmtest::run_scenarios(&dir, &anvil, &oracle, &read_scenarios(&s)?)?;
+                return report_recorded(run, &dir, record.as_deref());
             }
             report(match vectors {
                 Some(v) => evmtest::run_contract(&dir, &anvil, &oracle, &read_vectors(&v)?, None)?,
@@ -417,6 +425,25 @@ fn report(report: evmtest::Report) -> Result<()> {
     println!("EVM tests: {} passed, {} failed", report.passed.len(), report.failed.len());
     if !report.failed.is_empty() {
         bail!("{} EVM checks failed", report.failed.len());
+    }
+    Ok(())
+}
+
+/// Reports a scenario run, then writes its deployment record to `path` only if every check passed. The
+/// record never goes inside the artifact directory `dir`, which holds exactly the published files.
+fn report_recorded(run: (evmtest::Report, serde_json::Value), dir: &Path, path: Option<&Path>) -> Result<()> {
+    let (result, record) = run;
+    if let Some(path) = path {
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        let parent = parent.canonicalize().with_context(|| format!("no directory for {}", path.display()))?;
+        if parent.starts_with(dir.canonicalize()?) {
+            bail!("{} is inside the artifact directory {}; write the record elsewhere", path.display(), dir.display());
+        }
+    }
+    report(result)?;
+    if let Some(path) = path {
+        fs::write(path, artifacts::pretty(&record)).with_context(|| format!("could not write {}", path.display()))?;
+        println!("record:       {}", path.display());
     }
     Ok(())
 }
