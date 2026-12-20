@@ -3,7 +3,8 @@
 This is a standalone Lean 4 project. It reads compiler artifacts but changes none of them, and it never builds them. It proves two groups of runtimes:
 
 - **[RFC 0005](../docs/rfcs/0005-runtime-proof.md).** The two RFC 0001 addition runtimes, `counter` (k = 1) and `add_two` (k = 2), agree with checked `u8` addition for every call.
-- **[RFC 0008](../docs/rfcs/0008-stateful-verification.md) stages 1–2.** The Wave 1 storage contracts (`stored_counter`, `stored_add_two`) and caller contracts (`caller_a`, `caller_b`) agree with an independent reference for every call and every initial storage. Their shared creation code installs exactly the runtime. The token theorems of stages 3–4 are not yet written.
+- **[RFC 0008](../docs/rfcs/0008-stateful-verification.md) stages 1–2.** The Wave 1 storage contracts (`stored_counter`, `stored_add_two`) and caller contracts (`caller_a`, `caller_b`) agree with an independent reference for every call and every initial storage. Their shared creation code installs exactly the runtime.
+- **RFC 0008 stage 3 groundwork.** An independent token ledger with a conservation proof, and the model extended with a `KECCAK256` parameter and the opcodes that contract plans, mappings and events emit, each compared with Anvil. The token theorems of stages 3–4 are not yet written; they need RFC 0007's frozen artifacts.
 
 ## Setup
 
@@ -45,10 +46,12 @@ for e in stored_counter stored_add_two caller_a caller_b; do
 done
 verification/mutants.sh "$scratch/counter" "$scratch/add_two" \
   "$scratch/stored_counter" "$scratch/stored_add_two" "$scratch/caller_a" "$scratch/caller_b"
+verification/opcodes.sh --out "$scratch/opcodes"   # stage 3 step rules against Anvil; needs no artifacts
 ```
 
 - **Exit codes.** `check.sh` exits 0 with a report, 2 with `MISMATCH <CODE>: <detail>` on stderr, or 1 for a missing tool. A failed run leaves no report. By default the report goes to a fresh directory `verification/reports/<crate>-<utc>-<n>/`; use `--out <dir>` to choose it. It is never written inside the artifact directory.
 - **`--clean`** deletes `.lake` and rebuilds the proofs from scratch.
+- **`opcodes.sh`** runs each program of [`Conformance.lean`](RattleVerify/Conformance.lean) in the model and on Anvil 1.5.1, and requires the same return or revert data and the same ordered receipt logs. It exits 2 with `MISMATCH ANVIL_DISAGREES` otherwise.
 - **`anvil-compare.sh`** requires Anvil 1.5.1, the version `rattle-evm` pins. `summary.json` records the build.json digest, the checkout's Git revision and whether `verification/` differs from it. With `--source`, it also records the export's path after checking its digest against the manifest's `inputs.mir_export`.
 
 ### Check real, proved builds
@@ -72,11 +75,13 @@ Record `proof.status` from each `build.json` and the report's `source_proof` bes
 
 ### Regenerate and compare the evidence
 
-[`evidence/`](evidence/) holds the committed Anvil comparison for both runtimes. To check it, regenerate into a fresh directory with the commands above and compare:
+[`evidence/`](evidence/) holds the committed Anvil comparison for all six runtimes and the opcode programs. To check it, regenerate into a fresh directory with the commands above and compare:
 
 ```sh
-diff -r verification/evidence/anvil-counter "$scratch/anvil-counter"
-diff -r verification/evidence/anvil-add_two "$scratch/anvil-add_two"
+for e in counter add_two stored_counter stored_add_two caller_a caller_b; do
+  diff -r "verification/evidence/anvil-$e" "$scratch/anvil-$e"
+done
+diff -r verification/evidence/opcodes "$scratch/opcodes"
 ```
 
 `results.tsv` must be identical. In `summary.json`, `anvil`, `cases`, `k`, `crate` and `runtime_bytes_sha256` must be identical. The committed files predate the `source`, `build_json_sha256`, `revision` and `verification_clean` fields and the `--source` form of `invocation`, so `diff` reports those lines until the evidence is next regenerated, which adds them. Any other difference means the model, the runtime or the node changed.
@@ -107,7 +112,7 @@ theorem create_installs (r : List UInt8) (hr : r.length < 256) (call : Call) (σ
     create 8 (deployer r) call σ = .ok r σ []
 ```
 
-- **Scope of the runtime theorems.** They hold for every call value, every calldata shorter than 2²⁵⁶ bytes, every caller, origin and executing address, and every initial storage. Execution starts at pc 0 with an empty stack and zeroed memory and halts within 64 instructions. The longest RFC 0005 path takes 44 instructions, and the longest Wave 1 path takes 54.
+- **Scope of the runtime theorems.** They hold for every call value, every calldata shorter than 2²⁵⁶ bytes, every caller, origin and executing address, every `KECCAK256` hash function `call.keccak`, and every initial storage. Execution starts at pc 0 with an empty stack and zeroed memory and halts within 64 instructions. The longest RFC 0005 path takes 44 instructions, and the longest Wave 1 path takes 54.
 - **Transactions.** `runTx` runs one frame and commits storage and logs only on `RETURN` or `STOP`. A revert restores the initial storage. An invalid, unsupported or fuel-exhausted frame is a distinct `failed` result, which the theorems rule out.
 - **The references.** `storedTx` and `pureTx` turn the reference effects of [`Spec/Stateful.lean`](RattleVerify/Spec/Stateful.lean) into transactions:
   - `stored k` writes slot 0 only, and only on success.
@@ -120,7 +125,10 @@ theorem create_installs (r : List UInt8) (hr : r.length < 256) (call : Call) (σ
 
 | File | Role |
 | --- | --- |
-| [`Evm.lean`](RattleVerify/Evm.lean) | Executable Cancun step rules for the opcodes these runtimes and their creation code reach: 256-bit wrapping words, stack order, zero-padded big-endian calldata loads, byte-addressed memory, storage, caller, origin, `CODECOPY`, instruction boundaries and jump destination analysis. `invalid`, `unsupported` and `outOfFuel` are distinct from `revert`. `runTx` adds commit and rollback; `create` runs init code. |
+| [`Evm.lean`](RattleVerify/Evm.lean) | Executable Cancun step rules for the opcodes these runtimes and their creation code reach: 256-bit wrapping words, stack order, zero-padded big-endian calldata loads, byte-addressed memory, storage, caller, origin, `CODECOPY`, instruction boundaries and jump destination analysis. `invalid`, `unsupported` and `outOfFuel` are distinct from `revert`. `runTx` adds commit and rollback; `create` runs init code. For stage 3 it adds `LT`, `ISZERO`, `AND`, `OR`, `SHL`, `KECCAK256` through `call.keccak`, `CODESIZE`, `POP`, `MLOAD`, every `PUSHn`, `DUPn` and `SWAPn`, and `LOG0` to `LOG4`. |
+| [`Keccak.lean`](RattleVerify/Keccak.lean) | Keccak-256 for execution only. `rattle-verify` passes it as `call.keccak` when it runs the model; no theorem uses it. |
+| [`Conformance.lean`](RattleVerify/Conformance.lean) | The 116 programs `opcodes.sh` runs: each stage 3 opcode at its boundaries, every `PUSHn`, `DUPn`, `SWAPn` and `LOGn`, and an underflow for the last three families. |
+| [`Spec/Ledger.lean`](RattleVerify/Spec/Ledger.lean), [`Proof/Ledger.lean`](RattleVerify/Proof/Ledger.lean) | The token ledger restated from RFC 0007's policy, and `conservation` and `credit_fits` over it. No bytes are involved yet. |
 | [`Spec.lean`](RattleVerify/Spec.lean), [`Spec/Stateful.lean`](RattleVerify/Spec/Stateful.lean) | The reference behaviour, written with `Nat` arithmetic and a separate ABI decoder and encoder. It does not mention the interpreter. |
 | [`Mir.lean`](RattleVerify/Mir.lean) | The admitted MIR fragment: a strict `u8` add of a constant, then copies, then a return. `call_admitted` proves it means `checkedAdd k`. |
 | [`Runtimes.lean`](RattleVerify/Runtimes.lean) | The two 81-byte addition runtimes, the two 131-byte storage runtimes and the two 140-byte caller runtimes as literals. |
@@ -192,6 +200,7 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
   - **Storage runtimes:** 90 cases per runtime. Each sets slot 0 to a value from 0 through 2²⁵⁶ − 1 with `anvil_setStorageAt`, then sends a mined transaction.
   - **Caller runtimes:** 91 cases per runtime, including callers that differ from the allowed address only in the top bit, the lowest bit or the four bytes above bit 127. Origins differ from the caller through a forwarder contract.
   - **Creation:** each contract is deployed with its `creation.hex`, and the installed code is compared with `runtime.hex`.
+  - **Stage 3 opcodes:** 116 programs (`opcodes.sh`). The `KECCAK256` rows also check `Keccak.lean`, which the comparison runs with. The theorems never depend on it: they hold for every `call.keccak`.
 - **The Lean kernel and toolchain.** `check.sh` runs `lake build`, the axiom allowlist in `Audit.lean`, `leanchecker RattleVerify` (which replays every declaration of every project module in the kernel) and a scan of the sources for `sorry`, `native_decide`, `bv_decide`, `axiom`, `implemented_by`, `extern`, `unsafe`, `debug.` options such as `skipKernelTC`, `run_cmd`/`run_elab`/`run_meta`, `addDecl` and `#eval`. A declaration added with the kernel check skipped would pass `lake build` and the axiom audit, so `leanchecker` must cover the whole project, not only the final file. Note that `native_decide` and `bv_decide` add per-theorem axioms, which is why the audit is an allowlist rather than a blocklist.
 
 **Out of scope:**
@@ -235,7 +244,7 @@ Given the four Wave 1 directories, `mutants.sh` adds these controls. Runtime byt
 | Control | Expected | Model counterexample |
 | --- | --- | --- |
 | `stored_counter` `PUSH0 → CALLDATASIZE` before `SSTORE` (0x3e), so it writes slot 4 | `RUNTIME_NOT_PROVED` | `increment()` at slot 0 = 0 leaves slot 0 at 0; the spec gives 1 |
-| `SSTORE → POP` (0x3f) | `RUNTIME_NOT_PROVED` | `failed unsupported`; the spec returns |
+| `SSTORE → POP` (0x3f) | `RUNTIME_NOT_PROVED` | `increment()` at slot 0 = 0 returns and leaves slot 0 at 0; the spec gives 1 |
 | Step guard `0xfe → 0xfd` (0x74) | `RUNTIME_NOT_PROVED` | slot 0 = 254 reverts; the spec gives 255 |
 | `get` guard `0xff → 0xfe` (0x5a) | `RUNTIME_NOT_PROVED` | `get()` at 255 reverts; the spec returns 255 |
 | Swapped stored runtimes, both directions | `MIR_RUNTIME_MISMATCH` | slot 0 becomes the other k |

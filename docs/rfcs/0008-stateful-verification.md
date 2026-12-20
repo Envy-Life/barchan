@@ -1,6 +1,6 @@
 # RFC 0008 · Prove stateful execution and the token invariants
 
-**Status** Proposed; stages 1–2 implemented, stage 3 ledger groundwork implemented · **Milestone** Wave 2 D · **Date** 2026-12-20
+**Status** Proposed; stages 1–2 implemented, stage 3 groundwork (ledger, Keccak parameter, opcodes) implemented; rebased onto `c5ace4d` · **Milestone** Wave 2 D · **Date** 2026-12-20
 
 **One PR** that extends [RFC 0005](0005-runtime-proof.md) to storage, caller identity, creation and token behavior. It absorbs proposed RFC 0014 and the final [Wave 2 review](wave-2.md). This row owns `verification/` and the evidence summary. Stages 1 and 2 use Wave 1 artifacts and can begin now. Stage 3 binds only to the frozen artifacts from [C](0007-erc20.md).
 
@@ -84,13 +84,16 @@ verification/check.sh "$scratch/token" --deployment "$scratch/token-deployment.j
 - **Extend `Evm.lean`.**
   - Add the caller, origin and executing address to `Call`, each as `Addr := BitVec 160`. A type wider than 160 bits would need a range hypothesis for the high-byte test to mean anything. Code size comes from the code, so `Call` does not carry it.
   - Add `storage : Word → Word` and an ordered list of `Log` entries to the frame state. A total function quantifies over every storage directly. A finite map would need a canonical form before two storages could be compared.
-  - Stage 3 adds a `hash : List UInt8 → Word` parameter for `KECCAK256`. The model never fixes it.
+  - `KECCAK256` applies `call.keccak : List UInt8 → Word`. It is a field of `Call` so that every theorem quantifies over it; the model never fixes it. `rattle-verify` runs the model with `Keccak.keccak256`, a Lean implementation that no theorem uses.
 - **Restate the RFC 0005 theorems.** `counter_correct` and `addTwo_correct` keep their names. Their generic proof runs unchanged on the extended machine. Their statements gain an initial storage `σ` and the result `⟨halt, σ, []⟩`: storage unchanged, no logs.
   - **Rejected:** a projection lemma would need a separate argument about which opcodes are reached, and the symbolic execution already computes exactly that.
   - **Rejected:** defaulting `run` to zero storage would keep the old text compiling but prove less.
 - **Single-frame transaction.** `runTx` runs code against a storage snapshot. `RETURN` or `STOP` commits storage and logs. `REVERT`, `invalid`, `unsupported` and `outOfFuel` restore the snapshot and drop logs. Only the first two halts are observable as EVM results; the rest stay distinct failures of the proof.
 - **Creation.** `create` runs creation code on empty calldata. A successful creation returns the installed runtime. `CODECOPY` reads zero past the end of code. Constructor arguments are appended to the code; the stage 3 token needs `CODESIZE` to find them.
-- **Opcode set.** Stage 1 adds `SLOAD`, `SSTORE`, `CALLER`, `ORIGIN`, `PUSH20` and `CODECOPY`. `ORIGIN` exists only so that the negative control is meaningful. Stage 3 adds exactly the opcodes found by disassembling C's frozen bytes, expected to include `KECCAK256`, `MLOAD`, `LOG1`/`LOG3`, `ISZERO`, `AND`, `LT` and further `DUPn`/`SWAPn`. Any other byte stays `unsupported`. Add each opcode with a step rule and an Anvil case.
+- **Opcode set.** Stage 1 adds `SLOAD`, `SSTORE`, `CALLER`, `ORIGIN`, `PUSH20` and `CODECOPY`. `ORIGIN` exists only so that the negative control is meaningful. Stage 3 adds the opcodes found by disassembling C's frozen bytes. Any other byte stays `unsupported`. Each opcode gets a step rule and an Anvil case.
+  - **Added ahead of C.** `LT`, `ISZERO`, `AND`, `OR`, `SHL`, `KECCAK256`, `CODESIZE`, `POP`, `MLOAD`, every `PUSHn`, `DUPn` and `SWAPn`, and `LOG0` to `LOG4`. The arithmetic and stack opcodes come from disassembling RFC 0010's `balance_math` plan, which also uses `PUSH2`, `DUP` up to 8 and `SWAP` up to 6. The rest come from RFC 0006's mapping, event and constructor helpers.
+  - **Checked against Anvil.** `verification/opcodes.sh` runs 116 programs from `Conformance.lean` in the model and on Anvil and compares the return or revert data and the ordered receipt logs. The programs cover each family at its boundaries and an underflow for `DUP16`, `SWAP16` and `LOG4`.
+  - **Proofs unaffected.** `DUP1`, `DUP2` and `SWAP1` are now instances of the general `dup n` and `swap n` rules. The six existing theorems still prove from a clean build with the same axioms.
 
 ### 2 · Specifications
 
@@ -191,18 +194,19 @@ D cannot finish before C, so the plan limits that wait without splitting the PR.
 
 - **Open D's PR as a draft early.** Ask reviewers to review stages 1 and 2 commit by commit, so the final review covers only stages 3 and 4.
 - **Prepare stage 3 before C freezes.**
-  - The ledger and its conservation proof are already done.
-  - The Keccak, log, memory and mapping semantics come next.
+  - The ledger and its conservation proof are done.
+  - The Keccak parameter, log and memory semantics and the opcodes above are done and compared with Anvil.
+  - The mapping relation `R` and per-block summary lemmas come next. They need C's layout roots.
   - Binding can be rehearsed against B's candidate `ledger` artifacts in commits that are never pushed. That adds no temporary backend and duplicates no production code.
 - **Ask C to freeze early, before its own merge:** the ABI, the plan, the storage layout and the order of checks against reads. Bytes can be re-bound later.
 - **If C slips,** the PR stays labeled partial, and D asks the owner of [the Wave 2 plan](wave-2.md) to amend it. D does not split the PR on its own.
 
-C's policy must also answer the following questions, which the ledger and token theorem need:
+C's policy must also answer the following questions, which the ledger and token theorem need. Merged [RFC 0010](0010-contract-core.md) settles the first two for every plan:
 
-1. **Trailing calldata.** Does the token reject calldata longer than its ABI arguments? The Wave 1 runtimes reject any length but the exact one.
-2. **Dirty high bits.** How are dirty high bits in an address argument handled? [RFC 0010](0010-contract-core.md) says to reject them.
-3. **Log topics.** Are the `Transfer` and `Approval` topics `PUSH32` constants? D's specification holds them as constants checked against known vectors. It does not compute them with `H`.
-4. **Deployment conditions.** Does the constructor run at a fresh address with all-zero storage, and does it revert on nonzero value?
+1. **Trailing calldata. Settled.** RFC 0010 rejects wrong lengths, and its tests send calldata one byte short and one byte long. The ledger spec rejects any length but the exact one, as the Wave 1 runtimes do.
+2. **Dirty high bits. Settled.** RFC 0010 rejects an address argument with dirty high bytes, and RFC 0007 lists that case as a revert.
+3. **Log topics. Open.** Are the `Transfer` and `Approval` topics `PUSH32` constants? D's specification holds them as constants checked against known vectors. It does not compute them with `H`.
+4. **Deployment conditions. Partly settled.** RFC 0006's plan rejects nonzero value, bad argument lengths, a noncanonical address and a zero holder at creation, and decodes the arguments from `CODESIZE`. It does not yet say whether the theorem may assume a fresh address with all-zero storage.
 
 ## Acceptance
 
@@ -218,11 +222,13 @@ Stage 1–2. These results were recorded on 2026-12-20 at `6009cae` with Lean 4.
   - 90 cases per stored runtime, with slot 0 from 0 through 2²⁵⁶ − 1.
   - 91 cases per caller runtime, with callers differing only in the top bit, the lowest bit or the four bytes above bit 127, and origins differing from the caller.
   - The RFC 0005 runtimes still agree on 267 cases each.
+- [x] Rebase onto `c5ace4d`, with RFC 0010 merged. The six RFC 0005 and Wave 1 builds produce the same runtime, creation, ABI and `EVM.json` bytes as the baseline. `check.sh --clean` proves all six, Anvil reproduces every committed result row for row, and all 50 controls behave as expected.
 - [ ] Not yet done: review of these commits in a draft PR.
 
 Stage 3–4
 
-- [ ] Disassemble C's frozen token bytes and list the reached opcodes. Add each one to the model with an Anvil case.
+- [x] Add a `KECCAK256` parameter, logs, `MLOAD` and the opcodes RFC 0010 plans and RFC 0006 helpers emit, each compared with Anvil (`opcodes.sh`, 116 programs). The six existing theorems still prove with the same axioms.
+- [ ] Disassemble C's frozen token bytes and list the reached opcodes. Add any not yet modeled, each with an Anvil case.
 - [x] Define the independent ledger and prove conservation and `credit_fits` in pure Lean (`Proof/Ledger.lean`, `propext` and `Quot.sound` only). A scratch run shows that it reproduces every row of RFC 0007's sequence and the shared Wave 2 case.
 - [ ] Prove `token_create`, `token_step` and `token_conservation`. Cover allowance changes, self-transfers, zero transfers, untouched-key preservation and exact log order. List every hypothesis in the report.
 - [ ] Run the token negative controls from the fixture table. A wrong deployment record and a `token_alt` substitution are rejected.
