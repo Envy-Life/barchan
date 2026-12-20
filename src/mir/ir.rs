@@ -7,12 +7,13 @@ use std::fmt;
 
 pub type LocalId = u32;
 
-/// A MIR type. Integers and `bool` (a comparison's result, RFC 0004) are modelled; any other type keeps its
-/// export spelling for diagnostics.
+/// A MIR type. Integers, `bool` (a comparison's result, RFC 0004) and tuples of them (a schema 4 term, RFC
+/// 0010) are modelled; any other type keeps its export spelling for diagnostics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ty {
     Int(IntTy),
     Bool,
+    Tuple(Vec<Ty>),
     Other(String),
 }
 
@@ -30,6 +31,10 @@ impl fmt::Display for Ty {
         match self {
             Ty::Int(t) => t.fmt(f),
             Ty::Bool => f.write_str("bool"),
+            Ty::Tuple(fields) => {
+                let fields: Vec<String> = fields.iter().map(Ty::to_string).collect();
+                write!(f, "({})", fields.join(", "))
+            }
             Ty::Other(s) => f.write_str(s),
         }
     }
@@ -45,6 +50,7 @@ pub struct IntTy {
 impl IntTy {
     pub const U8: IntTy = IntTy { signed: false, bits: 8 };
     pub const U16: IntTy = IntTy { signed: false, bits: 16 };
+    pub const U128: IntTy = IntTy { signed: false, bits: 128 };
 
     pub fn parse(name: &str) -> Option<IntTy> {
         let signed = match name.as_bytes().first()? {
@@ -247,8 +253,10 @@ pub enum Op {
     Binary { dst: LocalId, op: BinOp, mode: Option<Mode>, ty: Ty, lhs: Operand, rhs: Operand },
     /// `Statement::Return(value)`.
     Return { value: Operand },
-    /// `Statement::Cond(test, on_true, on_false)` at the top level of a schema 3 export. Only one arm runs.
+    /// `Statement::Cond(test, on_true, on_false)` at the top level of a schema 3 or 4 export. Only one arm runs.
     Cond { test: Operand, then_ops: Vec<Op>, else_ops: Vec<Op> },
+    /// `Assign(dst, Rvalue::Construct(ty, variant, fields))` in a schema 4 export, e.g. a tuple result.
+    Construct { dst: LocalId, ty: Ty, variant: u32, fields: Vec<Operand> },
     /// Anything else the adapter saw, named for the diagnostic.
     Unsupported { what: String },
 }
@@ -267,7 +275,7 @@ pub struct Function {
     pub path: Vec<String>,
     /// Rattle's `ItemId` of `path`, which the reader recomputes.
     pub item_id: u64,
-    /// `(parameter_count, term_count)`; both must be zero.
+    /// `(parameter_count, term_count)`. A generic function has parameters; a tuple adds terms (RFC 0010).
     pub generics: (u32, u32),
     /// Whether the entry is `Start` (not a coroutine `Resume`).
     pub entry_start: bool,
@@ -296,7 +304,7 @@ impl Function {
         self.locals.iter().filter(|l| l.param).map(|l| l.id)
     }
 
-    /// Whether the body has a branch, which only a schema 3 export can carry.
+    /// Whether the body has a branch, which only a schema 3 or 4 export can carry.
     pub fn branches(&self) -> bool {
         self.body.iter().any(|op| matches!(op, Op::Cond { .. }))
     }

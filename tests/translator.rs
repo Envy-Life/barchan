@@ -8,7 +8,7 @@ use common::{fake_solc, generate, load, publish, text, wrapper};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
 use rattle_evm::guard::{guard_crate, parse_table, table_crate};
-use rattle_evm::mir::analysis::{Domain, Shape, domain};
+use rattle_evm::mir::analysis::{Domain, Model, Shape, domain};
 use rattle_evm::mir::export;
 use rattle_evm::mir::interp::interpret;
 use rattle_evm::mir::ir::item_id;
@@ -206,7 +206,8 @@ fn a_constant_result_is_a_diagnostic() {
 fn generated_crates_follow_the_arithmetic() {
     let e = load("steps");
     let shapes: Vec<Shape> = e.functions.iter().map(|f| Shape::Offset(domain(f).unwrap())).collect();
-    let g = guard_crate(&e, &shapes);
+    let models: Vec<Model> = shapes.iter().copied().map(Model::Shape).collect();
+    let g = guard_crate(&e, &models);
     assert_eq!(g.name, "steps_evm_guard");
     let lib = &g.files.iter().find(|(p, _)| *p == "src/lib.rt").unwrap().1;
     for needle in [

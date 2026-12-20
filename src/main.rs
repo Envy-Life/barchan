@@ -10,7 +10,7 @@ use rattle_evm::artifacts::{self, Built, sha256_hex};
 use rattle_evm::codegen;
 use rattle_evm::guard;
 use rattle_evm::inputs::{self, digest};
-use rattle_evm::mir::analysis::{self, Shape};
+use rattle_evm::mir::analysis::{self, Model};
 use rattle_evm::mir::export::{self, Export};
 use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
@@ -109,7 +109,7 @@ fn run(cli: Cli) -> Result<()> {
             let proved = build(&target, &tools)?;
             let oracle = read_oracle(&proved.krate.dir.join("ORACLE"))?;
             let host = host_table(&proved, &tools)?;
-            evm_tests(&proved.built.dir, &oracle, &tools.anvil, Some(&host))
+            report(evmtest::run(&proved.built.dir, &tools.anvil, &oracle, Some(&host))?)
         }
         Cmd::Translate { mir, out, solc } => {
             let bytes = fs::read(&mir).with_context(|| format!("could not read {}", mir.display()))?;
@@ -126,7 +126,7 @@ fn run(cli: Cli) -> Result<()> {
             report_built(&built);
             Ok(())
         }
-        Cmd::TestArtifacts { dir, oracle, anvil } => evm_tests(&dir, &read_oracle(&oracle)?, &anvil, None),
+        Cmd::TestArtifacts { dir, oracle, anvil } => report(evmtest::run(&dir, &anvil, &read_oracle(&oracle)?, None)?),
         Cmd::Doctor { module, tools } => doctor(&module, &tools),
     }
 }
@@ -164,7 +164,7 @@ fn compiler_pin(module: &Path) -> Result<String> {
 struct Proved {
     krate: CrateDir,
     export: Export,
-    shapes: Vec<Shape>,
+    models: Vec<Model>,
     built: Built,
 }
 
@@ -207,17 +207,17 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     if bazel.nonempty_list_attributes(&export.target)?.iter().any(|a| a == "unproved") {
         bail!("{} lists unproved modules; rattle-evm needs a fully proved crate", export.target);
     }
-    let mut shapes = vec![];
+    let mut models = vec![];
     for f in &export.functions {
         validate(f)?;
-        shapes.push(analysis::shape(f)?);
+        models.push(analysis::model(f)?);
     }
     // The contract's endpoints must resolve against the export before a second proof is spent on it.
     codegen::contract(&export, wrapper.as_ref().map(|w| &w.wrapper))
         .with_context(|| format!("in {}", krate.package))?;
 
     // 3. Prove that each EVM guard admits only inputs inside its function's precondition.
-    let g = guard::guard_crate(&export, &shapes);
+    let g = guard::guard_crate(&export, &models);
     g.write(&krate.module)?;
     let guard_target = format!("{}:proved", g.package());
     bazel.build(std::slice::from_ref(&guard_target))?;
@@ -232,17 +232,24 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         bail!("the theorem of {} changed during the build; run it again", export.target);
     }
     println!("Rattle proof: PASSED for {} and its dependencies", export.target);
-    for (f, s) in export.functions.iter().zip(&shapes) {
-        println!(
-            "Rattle proof: PASSED guard x ≤ {} lies inside the precondition of {}",
-            s.max_input(),
-            f.qualified_name()
-        );
+    for (f, m) in export.functions.iter().zip(&models) {
+        match m {
+            Model::Shape(s) => println!(
+                "Rattle proof: PASSED guard x ≤ {} lies inside the precondition of {}",
+                s.max_input(),
+                f.qualified_name()
+            ),
+            Model::Paths(paths) => println!(
+                "Rattle proof: PASSED every admitted path of the EVM code ({}) lies inside the precondition of {}",
+                paths.len(),
+                f.qualified_name()
+            ),
+        }
     }
 
     // 5. Translate, fingerprinting the crate's sources and both theorems.
     let guard_functions: Vec<_> =
-        export.functions.iter().zip(&shapes).map(|(f, s)| guard::manifest_entry(f, s)).collect();
+        export.functions.iter().zip(&models).map(|(f, m)| guard::manifest_entry(f, m)).collect();
     let proof = json!({
         "status": artifacts::PROVED,
         "checked": "off",
@@ -266,7 +273,7 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         wrapper.as_ref(),
     )?;
     report_built(&built);
-    Ok(Proved { krate, export, shapes, built })
+    Ok(Proved { krate, export, models, built })
 }
 
 fn read_oracle(path: &Path) -> Result<Oracle> {
@@ -276,15 +283,23 @@ fn read_oracle(path: &Path) -> Result<Oracle> {
 
 /// Runs each exported function in Rattle's interpreter on every input its guard admits.
 fn host_table(proved: &Proved, tools: &Tools) -> Result<Vec<Vec<u128>>> {
+    let shapes: Vec<analysis::Shape> = proved
+        .models
+        .iter()
+        .map(|m| match m {
+            Model::Shape(s) => *s,
+            Model::Paths(_) => unreachable!("a word function is exported only with a contract plan"),
+        })
+        .collect();
     let bazel = Bazel { module: proved.krate.module.clone(), program: tools.bazel.clone() };
     let _lock = guard::lock_generated(&proved.krate.module)?;
-    let t = guard::table_crate(&proved.export, &proved.shapes);
+    let t = guard::table_crate(&proved.export, &shapes);
     t.write(&proved.krate.module)?;
     let table_target = format!("{}:table", t.package());
     bazel.build(std::slice::from_ref(&table_target))?;
     let table = bazel.file(&table_target, "table")?;
     let expected: Vec<(&str, u128)> =
-        proved.export.functions.iter().zip(&proved.shapes).map(|(f, s)| (f.name(), s.max_input())).collect();
+        proved.export.functions.iter().zip(&shapes).map(|(f, s)| (f.name(), s.max_input())).collect();
     let values = guard::parse_table(&fs::read_to_string(&table)?, &expected)?;
     for (name, max) in &expected {
         println!("Rattle host run: {name} on {} inputs (0..={max}) in Rattle's interpreter", max + 1);
@@ -292,8 +307,7 @@ fn host_table(proved: &Proved, tools: &Tools) -> Result<Vec<Vec<u128>>> {
     Ok(values)
 }
 
-fn evm_tests(dir: &Path, oracle: &Oracle, anvil: &Path, host: Option<&[Vec<u128>]>) -> Result<()> {
-    let report = evmtest::run(dir, anvil, oracle, host)?;
+fn report(report: evmtest::Report) -> Result<()> {
     for p in &report.passed {
         println!("PASS {p}");
     }
