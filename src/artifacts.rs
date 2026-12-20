@@ -17,8 +17,15 @@ use crate::wrapper::{self, WrapperFile};
 
 /// The manifest schema of a pure contract built from a schema 2 export.
 pub const SCHEMA: &str = "rattle-evm.build/2";
-/// The manifest schema of a wrapped contract (Wave 1): ordered endpoints, source items and the wrapper.
+/// The manifest schema of a wrapped contract (Wave 1) or of a version 3 MIR export (RFC 0004): ordered
+/// endpoints, source items and the wrapper, `null` for the pure ABI.
 pub const SCHEMA_WRAPPED: &str = "rattle-evm.build/3";
+
+/// The manifest schema a build of `export` with or without a wrapper records: schema 2 only for a pure contract
+/// from a schema 2 export, so the RFC 0001 manifests are unchanged.
+pub fn manifest_schema(export: &Export, wrapped: bool) -> &'static str {
+    if wrapped || export.schema != export::SCHEMA { SCHEMA_WRAPPED } else { SCHEMA }
+}
 /// The `proof.status` of a build whose Rattle proofs were checked.
 pub const PROVED: &str = "proved";
 
@@ -63,7 +70,7 @@ pub fn build(opts: &Options) -> Result<Built> {
     build_wrapped(opts, None)
 }
 
-/// Builds the contract that `wrapper` selects, under schema 3, or the pure one under schema 2 without it.
+/// Builds the contract that `wrapper` selects, or the pure one without it, under `manifest_schema`.
 pub fn build_wrapped(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
     let export = opts.export;
     for f in &export.functions {
@@ -100,13 +107,14 @@ pub fn build_wrapped(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Bu
     // One map in a fixed order (`serde_json` preserves insertion order), so schema 2 output is unchanged.
     let mut manifest = serde_json::Map::new();
     let mut put = |key: &str, value: Value| manifest.insert(key.to_owned(), value);
-    put("schema", json!(if wrapper.is_some() { SCHEMA_WRAPPED } else { SCHEMA }));
+    let schema = manifest_schema(export, wrapper.is_some());
+    put("schema", json!(schema));
     put(
         "contract",
         json!({ "crate": export.crate_name, "target": export.target, "object": yul::object_name(&export.crate_name) }),
     );
-    match wrapper {
-        None => {
+    match (schema, wrapper) {
+        (SCHEMA, _) => {
             let function = |a: &AbiFunction| {
                 let mut v = source_item(a.backing(export).expect("a pure endpoint has its function"));
                 v["signature"] = a.signature().into();
@@ -115,10 +123,10 @@ pub fn build_wrapped(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Bu
             };
             put("functions", abi.functions.iter().map(function).collect());
         }
-        Some(w) => {
-            put("mir", json!({ "schema": export::SCHEMA, "items": source_items(export) }));
+        _ => {
+            put("mir", json!({ "schema": export.schema, "items": source_items(export) }));
             put("endpoints", endpoints(export, &abi));
-            put("wrapper", w.wrapper.json());
+            put("wrapper", wrapper.map_or(Value::Null, |w| w.wrapper.json()));
         }
     }
     put(

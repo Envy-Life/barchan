@@ -1,7 +1,7 @@
 //! Generates the Rattle crates that tie the EVM guards to the Rattle contracts.
 //!
-//! The Yul guards come from the strict additions in the MIR, so they admit exactly the inputs on which a
-//! function doesn't overflow (`mir::analysis::domain`). The precondition is written by hand, and MIR doesn't
+//! The Yul guards come from the strict operations in the MIR, so they admit exactly the inputs on which a
+//! function doesn't overflow or underflow (`mir::analysis::shape`). The precondition is written by hand, and MIR doesn't
 //! carry it. To show that a guard admits nothing outside the precondition, the guard crate has one function
 //! per exported function that requires only what the guard checks and calls the exported function. Rattle
 //! must prove that call's `requires`, so a precondition stricter than the guard stops the build. Its
@@ -12,7 +12,9 @@
 
 use anyhow::{Result, anyhow, bail};
 
-use crate::mir::analysis::Domain;
+use serde_json::{Value, json};
+
+use crate::mir::analysis::Shape;
 use crate::mir::export::{Export, decimal};
 use crate::mir::ir::{Function, Ty};
 
@@ -41,19 +43,47 @@ fn param_ty(f: &Function) -> String {
     }
 }
 
-/// `domains[i]` belongs to `export.functions[i]`.
-pub fn guard_crate(export: &Export, domains: &[Domain]) -> GeneratedCrate {
+/// The `ensures` clauses that the guard function states for a shape, in the source crates' own form.
+fn ensures(shape: &Shape) -> String {
+    match shape {
+        Shape::Offset(d) => format!("    ensures {{ result ≡ x + {} }}\n", d.offset),
+        Shape::Piecewise { t, a, m, .. } => format!(
+            "    ensures {{ x < {t} → result ≡ x + {a} }}\n    ensures {{ x ≥ {t} → result ≡ (x - {t}) * {m} }}\n"
+        ),
+    }
+}
+
+/// The manifest's record of what the guard proof established for `f`. An additive function keeps RFC 0001's
+/// fields exactly.
+pub fn manifest_entry(f: &Function, shape: &Shape) -> Value {
+    match shape {
+        Shape::Offset(d) => json!({
+            "function": f.qualified_name(),
+            "requires_max": d.max_input.to_string(),
+            "ensures_offset": d.offset.to_string(),
+        }),
+        Shape::Piecewise { t, a, m, max_input } => json!({
+            "function": f.qualified_name(),
+            "requires_max": max_input.to_string(),
+            "ensures_piecewise": { "threshold": t.to_string(), "add": a.to_string(), "multiplier": m.to_string() },
+        }),
+    }
+}
+
+/// `shapes[i]` belongs to `export.functions[i]`.
+pub fn guard_crate<S: Copy + Into<Shape>>(export: &Export, shapes: &[S]) -> GeneratedCrate {
     let name = format!("{}_evm_guard", export.crate_name);
     let mut lib = format!(
         "//! {GENERATED}\n//! Each function is called by the EVM contract only for the inputs it requires. Proving each\n//! call shows that the exported function's precondition admits every such input.\n"
     );
-    for (f, d) in export.functions.iter().zip(domains) {
+    for (f, s) in export.functions.iter().zip(shapes) {
         let ty = param_ty(f);
+        let shape: Shape = (*s).into();
         lib.push_str(&format!(
-            "\n#[total]\npub fn admitted_{fn_name}(x: {ty}) -> {ty}\n    requires {{ x ≤ {max} }}\n    ensures {{ result ≡ x + {k} }}\n{{\n    {qualified}(x)\n}}\n",
+            "\n#[total]\npub fn admitted_{fn_name}(x: {ty}) -> {ty}\n    requires {{ x ≤ {max} }}\n{ensures}{{\n    {qualified}(x)\n}}\n",
             fn_name = f.name(),
-            max = d.max_input,
-            k = d.offset,
+            max = shape.max_input(),
+            ensures = ensures(&shape),
             qualified = f.qualified_name(),
         ));
     }
@@ -73,16 +103,16 @@ pub fn guard_crate(export: &Export, domains: &[Domain]) -> GeneratedCrate {
 
 /// A program that prints `<function> x f(x)` for every input each guard admits, in export order.
 /// It is unproved: a test driver, which calls the proved functions only inside their preconditions.
-pub fn table_crate(export: &Export, domains: &[Domain]) -> GeneratedCrate {
+pub fn table_crate<S: Copy + Into<Shape>>(export: &Export, shapes: &[S]) -> GeneratedCrate {
     let name = format!("{}_evm_table", export.crate_name);
     let mut main = format!("//! {GENERATED}\n\n#[unconfined]\nfn main() {{\n");
-    for (i, (f, d)) in export.functions.iter().zip(domains).enumerate() {
+    for (i, (f, s)) in export.functions.iter().zip(shapes).enumerate() {
         main.push_str(&format!(
             "    let mut x{i}: {ty} = 0;\n    loop {{\n        println!(\"{fn_name} {{}} {{}}\", x{i}, {qualified}(x{i}));\n        if x{i} == {max} {{\n            break;\n        }}\n        x{i} += 1;\n    }}\n",
             ty = param_ty(f),
             fn_name = f.name(),
             qualified = f.qualified_name(),
-            max = d.max_input,
+            max = Into::<Shape>::into(*s).max_input(),
         ));
     }
     main.push_str("}\n");

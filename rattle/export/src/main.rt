@@ -1,4 +1,6 @@
-//! Prints functions of a crate's MIR in rattle-evm's export format (schema 2, see src/mir/export.rs).
+//! Prints functions of a crate's MIR in rattle-evm's export format (see src/mir/export.rs). An export whose
+//! functions are straight-line uses schema 2 with adapter 0.2.0, byte for byte as before; one with a top-level
+//! branch uses schema 3 with adapter 0.3.0 (RFC 0004).
 //!
 //!     rattle_evm_export --crate NAME --target LABEL --function NAME... [--max-type-depth N] --output PATH FILE.rtm
 //!
@@ -13,11 +15,12 @@ use cli::disk;
 use cli::header::Kind;
 use codegen::Unit;
 use limits::CompilationConfig;
-use mir::{BinaryOp, Entry, IntTy, Mode, Operand, Rvalue, Statement, Ty};
+use mir::{BinaryOp, Body, Entry, IntTy, Mode, Operand, Rvalue, Statement, Ty};
 use mir_library::Foreign;
 use std::process::ExitCode;
 
-const ADAPTER: &str = "rattle-evm-export 0.2.0";
+const ADAPTER_V2: &str = "rattle-evm-export 0.2.0";
+const ADAPTER_V3: &str = "rattle-evm-export 0.3.0";
 
 /// The compiler's default, as `rattle --help` gives it.
 const DEFAULT_MAX_TYPE_DEPTH: u32 = 128;
@@ -104,24 +107,50 @@ fn run(words: &[String]) -> Result<(), String> {
         return Err(String::from("error: the compiler's source hash isn't text"));
     };
 
+    // The schema is one for the whole export: 3 if any function branches. Every function's `ops` line follows
+    // it, so a first pass only finds out whether some function branches, and its text is discarded.
+    let mut branches = false;
+    for name in options.functions.iter() {
+        let mut ignored = String::new();
+        if function_text(&mut ignored, &unit, &foreign, options.krate.as_str(), name.as_str(), options.input.as_str(), false)? {
+            branches = true;
+        }
+    }
+    let mut functions = String::new();
+    for name in options.functions.iter() {
+        function_text(&mut functions, &unit, &foreign, options.krate.as_str(), name.as_str(), options.input.as_str(), branches)?;
+    }
+
     let mut out = String::new();
-    line(&mut out, String::from("rattle-evm-mir 2"));
-    line(&mut out, format!("adapter {ADAPTER}"));
+    if branches {
+        line(&mut out, String::from("rattle-evm-mir 3"));
+        line(&mut out, format!("adapter {ADAPTER_V3}"));
+    } else {
+        line(&mut out, String::from("rattle-evm-mir 2"));
+        line(&mut out, format!("adapter {ADAPTER_V2}"));
+    }
     line(&mut out, format!("compiler {compiler}"));
     line(&mut out, format!("limits max-type-depth {}", options.max_type_depth));
     line(&mut out, format!("crate {}", options.krate));
     line(&mut out, format!("target {}", options.target));
     line(&mut out, format!("functions {}", options.functions.len()));
-    for name in options.functions.iter() {
-        function_text(&mut out, &unit, &foreign, options.krate.as_str(), name.as_str(), options.input.as_str())?;
-    }
+    out.push_str(functions.as_str());
 
     // Written once, after everything succeeded; remove_old above means a failure leaves no output.
     disk::write(options.output.as_str(), out.as_bytes())
 }
 
-/// Appends one `function ... end` section for `krate::name`.
-fn function_text(out: &mut String, unit: &Unit, foreign: &Foreign, krate: &str, name: &str, input: &str) -> Result<(), String> {
+/// Appends one `function ... end` section for `krate::name` in schema 3 if `schema3`, else in schema 2, and
+/// returns whether its body has a top-level branch (which needs schema 3).
+fn function_text(
+    out: &mut String,
+    unit: &Unit,
+    foreign: &Foreign,
+    krate: &str,
+    name: &str,
+    input: &str,
+    schema3: bool,
+) -> Result<bool, String> {
     let qualified = format!("{krate}::{name}");
     let id = ItemId::root(krate).child(name);
     let mut found = None;
@@ -189,19 +218,59 @@ fn function_text(out: &mut String, unit: &Unit, foreign: &Foreign, krate: &str, 
         index += 1;
     }
 
-    // Only the top-level statements: a nested body is reported as its statement's variant.
-    let mut ops = Vec::new();
+    // In schema 2 the ops print exactly as before, and a `Cond` as `unsupported Cond`. In schema 3 each `Cond` prints its two arms
+    // right after it as `op <j>.then.<k>` and `op <j>.else.<k>`. Inside an arm a nested body is reported as its
+    // statement's variant, so a nested branch reaches rattle-evm as `unsupported Cond`.
+    let mut top = 0;
+    let mut branches = false;
     for statement in function.body.clone() {
-        ops.push(statement_text(statement));
+        top += 1;
+        if let Statement::Cond(..) = statement {
+            branches = true;
+        }
     }
-    line(out, format!("ops {}", ops.len()));
+    let mut ops = Vec::new();
     let mut j = 0;
-    for op in ops.iter() {
-        line(out, format!("op {j} {op}"));
+    for statement in function.body.clone() {
+        match statement {
+            Statement::Cond(test, on_true, on_false) if schema3 => {
+                let then_ops = arm_text(on_true);
+                let else_ops = arm_text(on_false);
+                ops.push(format!("op {j} cond {} then {} else {}", operand_text(test), then_ops.len(), else_ops.len()));
+                let mut k = 0;
+                for op in then_ops.iter() {
+                    ops.push(format!("op {j}.then.{k} {op}"));
+                    k += 1;
+                }
+                k = 0;
+                for op in else_ops.iter() {
+                    ops.push(format!("op {j}.else.{k} {op}"));
+                    k += 1;
+                }
+            }
+            other => ops.push(format!("op {j} {}", statement_text(other))),
+        }
         j += 1;
     }
+    if schema3 {
+        line(out, format!("ops {top} {}", ops.len()));
+    } else {
+        line(out, format!("ops {top}"));
+    }
+    for op in ops.iter() {
+        line(out, op.clone());
+    }
     line(out, String::from("end"));
-    Ok(())
+    Ok(branches)
+}
+
+/// One arm's statements, without recursing: a nested body is reported as its statement's variant.
+fn arm_text(body: Body<'_>) -> Vec<String> {
+    let mut ops = Vec::new();
+    for statement in body {
+        ops.push(statement_text(statement));
+    }
+    ops
 }
 
 fn line(out: &mut String, text: String) {

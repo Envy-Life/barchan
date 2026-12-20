@@ -10,7 +10,7 @@ use serde_json::json;
 use rattle_evm::artifacts::{self, Built, sha256_hex};
 use rattle_evm::codegen;
 use rattle_evm::guard::{self, GeneratedCrate};
-use rattle_evm::mir::analysis::{self, Domain};
+use rattle_evm::mir::analysis::{self, Shape};
 use rattle_evm::mir::export::{self, Export};
 use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
@@ -168,7 +168,7 @@ fn compiler_pin(module: &Path) -> Result<String> {
 struct Proved {
     krate: CrateDir,
     export: Export,
-    domains: Vec<Domain>,
+    shapes: Vec<Shape>,
     built: Built,
 }
 
@@ -211,17 +211,17 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     if bazel.nonempty_list_attributes(&export.target)?.iter().any(|a| a == "unproved") {
         bail!("{} lists unproved modules; rattle-evm needs a fully proved crate", export.target);
     }
-    let mut domains = vec![];
+    let mut shapes = vec![];
     for f in &export.functions {
         validate(f)?;
-        domains.push(analysis::domain(f)?);
+        shapes.push(analysis::shape(f)?);
     }
     // The contract's endpoints must resolve against the export before a second proof is spent on it.
     codegen::contract(&export, wrapper.as_ref().map(|w| &w.wrapper))
         .with_context(|| format!("in {}", krate.package))?;
 
     // 3. Prove that each EVM guard admits only inputs inside its function's precondition.
-    let g = guard::guard_crate(&export, &domains);
+    let g = guard::guard_crate(&export, &shapes);
     write_package(&krate.module, &g)?;
     let guard_target = format!("{}:proved", g.package());
     bazel.build(std::slice::from_ref(&guard_target))?;
@@ -236,21 +236,17 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         bail!("the theorem of {} changed during the build; run it again", export.target);
     }
     println!("Rattle proof: PASSED for {} and its dependencies", export.target);
-    for (f, d) in export.functions.iter().zip(&domains) {
+    for (f, s) in export.functions.iter().zip(&shapes) {
         println!(
             "Rattle proof: PASSED guard x ≤ {} lies inside the precondition of {}",
-            d.max_input,
+            s.max_input(),
             f.qualified_name()
         );
     }
 
     // 5. Translate, fingerprinting the crate's sources and both theorems.
-    let guard_functions: Vec<_> = export
-        .functions
-        .iter()
-        .zip(&domains)
-        .map(|(f, d)| json!({ "function": f.qualified_name(), "requires_max": d.max_input.to_string(), "ensures_offset": d.offset.to_string() }))
-        .collect();
+    let guard_functions: Vec<_> =
+        export.functions.iter().zip(&shapes).map(|(f, s)| guard::manifest_entry(f, s)).collect();
     let proof = json!({
         "status": artifacts::PROVED,
         "checked": "off",
@@ -274,7 +270,7 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         wrapper.as_ref(),
     )?;
     report_built(&built);
-    Ok(Proved { krate, export, domains, built })
+    Ok(Proved { krate, export, shapes, built })
 }
 
 /// Serializes runs that write generated packages under `<module>/gen/`.
@@ -362,13 +358,13 @@ fn read_oracle(path: &Path) -> Result<Oracle> {
 fn host_table(proved: &Proved, tools: &Tools) -> Result<Vec<Vec<u128>>> {
     let bazel = Bazel { module: proved.krate.module.clone(), program: tools.bazel.clone() };
     let _lock = lock_generated(&proved.krate.module)?;
-    let t = guard::table_crate(&proved.export, &proved.domains);
+    let t = guard::table_crate(&proved.export, &proved.shapes);
     write_package(&proved.krate.module, &t)?;
     let table_target = format!("{}:table", t.package());
     bazel.build(std::slice::from_ref(&table_target))?;
     let table = bazel.file(&table_target, "table")?;
     let expected: Vec<(&str, u128)> =
-        proved.export.functions.iter().zip(&proved.domains).map(|(f, d)| (f.name(), d.max_input)).collect();
+        proved.export.functions.iter().zip(&proved.shapes).map(|(f, s)| (f.name(), s.max_input())).collect();
     let values = guard::parse_table(&fs::read_to_string(&table)?, &expected)?;
     for (name, max) in &expected {
         println!("Rattle host run: {name} on {} inputs (0..={max}) in Rattle's interpreter", max + 1);
