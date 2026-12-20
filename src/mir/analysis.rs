@@ -289,7 +289,7 @@ pub struct WordPath {
 }
 
 /// Every feasible path through a validated word-profile function, whose calls are resolved in `functions`.
-/// Branches on the same test local follow the same arm, so `k` distinct tests give at most `2^k` paths, and a
+/// Branches on the same test local follow the same arm until the local is assigned again, so `k` distinct tests give at most `2^k` paths, and a
 /// call multiplies the caller's paths by the callee's. The admitted inputs are exactly those on which some
 /// path's tests and guards all hold, which is what the generated Yul checks. Fails as soon as there are more
 /// than `MAX_PATHS`, so a function with many branches is rejected without enumerating them all.
@@ -412,6 +412,10 @@ fn walk<'f>(cx: &mut Cx, mut frames: Frames<'f>, mut w: Walk, done: &mut Vec<Wor
             continue;
         };
         *next += 1;
+        // A branch decided on a local holds only until the local is assigned again.
+        if let Some(dst) = op.dst() {
+            w.decided.retain(|(id, _)| *id != dst);
+        }
         match op {
             Op::Cond { test: Operand::Local(id), then_ops, else_ops } => {
                 let test = w.scalar(&Operand::Local(*id));
