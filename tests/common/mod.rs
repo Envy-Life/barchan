@@ -86,10 +86,12 @@ pub fn tools() -> (PathBuf, PathBuf) {
 }
 
 /// Replaces the published bytecode with that of `yul` and records its digests, which replay accepts
-/// because it does not recompile.
+/// because it does not recompile. The crate and object names come from the manifest.
 pub fn swap_bytecode(dir: &Path, solc: &Path, yul: &str) {
-    let compiled = rattle_evm::tools::solc::compile(solc, "counter.yul", "Counter", yul).unwrap();
     let mut m = manifest(dir);
+    let contract = &m["contract"];
+    let (file, object) = (format!("{}.yul", contract["crate"].as_str().unwrap()), contract["object"].as_str().unwrap());
+    let compiled = rattle_evm::tools::solc::compile(solc, &file, object, yul).unwrap();
     for (name, code) in [("creation.hex", &compiled.creation), ("runtime.hex", &compiled.runtime)] {
         let text = format!("0x{}\n", hex::encode(code));
         std::fs::write(dir.join(name), &text).unwrap();
