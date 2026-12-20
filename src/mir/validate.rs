@@ -8,8 +8,12 @@
 //! RFC 0010 adds the word profile for every other signature: one or more `u128` parameters, which an
 //! `EVM.json` binding groups into 256-bit words, and a `u128`, a `bool` or a tuple of `u128` result. It admits
 //! strict addition and subtraction of any two `u128` operands, comparisons, `bit-and`, `bit-or` and `bit-xor`
-//! of `bool` locals, any number of sequential top-level branches and a final tuple `construct`. Multiplication
-//! of words is deferred (RFC 0010, P4).
+//! of `bool` locals, any number of sequential top-level branches and a final tuple `construct`.
+//!
+//! RFC 0017 adds strict multiplication, division and remainder of `u128` limbs, branches inside arms at any
+//! depth, tuples built in arms, and calls of other word-profile functions of the same export, whose tuple
+//! results are read by `extract`. A call is checked against its callee by `validate_export`; the call graph
+//! must be acyclic.
 //!
 //! Validation is per path: each arm starts from the locals defined before the branch, and after the branch a
 //! local is defined only if both arms assigned it. What the accepted arithmetic computes is
@@ -17,6 +21,7 @@
 
 use anyhow::{Result, bail};
 
+use crate::mir::export::Export;
 use crate::mir::ir::{BinOp, Function, IntTy, Loc, LocalId, Mode, Op, Operand, Ty};
 
 /// The integer types that parameters, results and every used local may have. Widening this list must come
@@ -50,12 +55,55 @@ fn noun(op: BinOp) -> &'static str {
     }
 }
 
+/// Checks one function on its own. A call can only be checked against its callee, so a function that calls
+/// is rejected here; check the whole export with `validate_export`.
 pub fn validate(f: &Function) -> Result<()> {
     if is_word_profile(f) {
-        return words::validate(f);
+        return words::validate(f, None);
     }
     signature(f)?;
     body(f)
+}
+
+/// Checks every function of the export, each call against its callee (RFC 0017). A callee must be a
+/// word-profile function of the same export, and no function may reach itself through calls.
+pub fn validate_export(export: &Export) -> Result<()> {
+    for f in &export.functions {
+        if is_word_profile(f) {
+            words::validate(f, Some(&export.functions))?;
+        } else {
+            validate(f)?;
+        }
+    }
+    let mut finished = vec![];
+    for f in &export.functions {
+        acyclic(f, &export.functions, &mut vec![f.item_id], &mut finished)?;
+    }
+    Ok(())
+}
+
+/// Fails if a call chain from `f`, which `stack` ends with, reaches a function already on it. A function in
+/// `finished` reaches no cycle, so it is searched once however many callers share it.
+fn acyclic(f: &Function, functions: &[Function], stack: &mut Vec<u64>, finished: &mut Vec<u64>) -> Result<()> {
+    for id in f.callees() {
+        if finished.contains(&id) {
+            continue;
+        }
+        let callee = Function::by_id(functions, id).expect("validated: every callee is exported");
+        if stack.contains(&id) {
+            let chain: Vec<String> = stack
+                .iter()
+                .chain([&id])
+                .map(|i| Function::by_id(functions, *i).map_or(i.to_string(), Function::qualified_name))
+                .collect();
+            bail!("{}: calls itself through {}; recursion is unsupported", callee.qualified_name(), chain.join(" -> "));
+        }
+        stack.push(id);
+        acyclic(callee, functions, stack, finished)?;
+        stack.pop();
+    }
+    finished.push(f.item_id);
+    Ok(())
 }
 
 /// Whether `f` falls under RFC 0010's word profile rather than the rules of RFCs 0001 and 0004: every
@@ -105,7 +153,7 @@ struct Checker<'f> {
 }
 
 impl Checker<'_> {
-    fn local(&self, at: Loc, id: LocalId) -> Result<&Ty> {
+    fn local(&self, at: &Loc, id: LocalId) -> Result<&Ty> {
         let who = &self.who;
         match self.f.local(id) {
             Some(local) => Ok(&local.ty),
@@ -113,7 +161,7 @@ impl Checker<'_> {
         }
     }
 
-    fn read(&self, at: Loc, defined: &[bool], op: &Operand) -> Result<()> {
+    fn read(&self, at: &Loc, defined: &[bool], op: &Operand) -> Result<()> {
         let who = &self.who;
         match op {
             Operand::Local(id) => {
@@ -139,7 +187,7 @@ impl Checker<'_> {
     }
 
     /// Defines `dst`, which must be a declared non-parameter of type `want`, assigned once on this path.
-    fn assign(&self, at: Loc, defined: &mut [bool], dst: LocalId, want: &Ty, what: &str) -> Result<()> {
+    fn assign(&self, at: &Loc, defined: &mut [bool], dst: LocalId, want: &Ty, what: &str) -> Result<()> {
         let who = &self.who;
         let Some(local) = self.f.local(dst) else { bail!("{who}: {at}: local {dst} is not declared") };
         if local.param {
@@ -163,10 +211,14 @@ impl Checker<'_> {
         let who = &self.who;
         let mut branched = false;
         for (i, op) in ops.iter().enumerate() {
-            let at = loc(i);
+            let at = &loc(i);
             match op {
                 Op::Unsupported { what } => bail!("{who}: {at}: {what} is unsupported"),
                 Op::Construct { ty, .. } => bail!("{who}: {at}: constructing a {ty} is unsupported here"),
+                Op::Call { .. } => bail!("{who}: {at}: calls are supported only between word-profile functions"),
+                Op::Extract { .. } => {
+                    bail!("{who}: {at}: extracting a tuple field is supported only in word-profile functions")
+                }
                 Op::Return { value } if top && i + 1 == ops.len() => {
                     self.read(at, defined, value)?;
                     return Ok(true);
@@ -210,7 +262,7 @@ impl Checker<'_> {
     }
 
     fn cond(&self, j: usize, test: &Operand, then_ops: &[Op], else_ops: &[Op], defined: &mut [bool]) -> Result<()> {
-        let (who, at) = (&self.who, Loc::Top(j));
+        let (who, at) = (&self.who, &Loc::top(j));
         let Operand::Local(id) = test else { bail!("{who}: {at}: branches on a constant") };
         let ty = self.local(at, *id)?;
         if *ty != Ty::Bool {
@@ -221,8 +273,8 @@ impl Checker<'_> {
         }
         let mut on_true = defined.to_vec();
         let mut on_false = defined.to_vec();
-        self.block(then_ops, &|index| Loc::Arm { cond: j, then: true, index }, &mut on_true, false)?;
-        self.block(else_ops, &|index| Loc::Arm { cond: j, then: false, index }, &mut on_false, false)?;
+        self.block(then_ops, &|index| at.arm(true, index), &mut on_true, false)?;
+        self.block(else_ops, &|index| at.arm(false, index), &mut on_false, false)?;
         // A local assigned on one arm only stays undefined after the branch; reading it later fails then.
         for (d, (t, e)) in defined.iter_mut().zip(on_true.iter().zip(&on_false)) {
             *d = *t && *e;
@@ -230,7 +282,7 @@ impl Checker<'_> {
         Ok(())
     }
 
-    fn binary(&self, at: Loc, op: BinOp, mode: Option<Mode>, ty: &Ty, lhs: &Operand, rhs: &Operand) -> Result<()> {
+    fn binary(&self, at: &Loc, op: BinOp, mode: Option<Mode>, ty: &Ty, lhs: &Operand, rhs: &Operand) -> Result<()> {
         let who = &self.who;
         let Ty::Int(int) = ty else { bail!("{who}: {at}: binary operator `{op}` on {ty} is unsupported") };
         if !admits(*int, op) {
@@ -276,21 +328,24 @@ fn body(f: &Function) -> Result<()> {
     });
     let checker = Checker { f, who: who.clone(), ty, test };
     let mut defined: Vec<bool> = f.locals.iter().map(|l| l.param).collect();
-    if !checker.block(&f.body, &Loc::Top, &mut defined, true)? {
+    if !checker.block(&f.body, &Loc::top, &mut defined, true)? {
         bail!("{who}: does not end in a return");
     }
     Ok(())
 }
 
-/// RFC 0010's word profile.
+/// RFC 0010's word profile, with RFC 0017's multiplication, division, nested branches and calls.
 mod words {
     use anyhow::{Result, bail};
 
-    use crate::mir::ir::{BinOp, Function, IntTy, Loc, LocalId, Mode, Op, Operand, Ty};
+    use crate::mir::ir::{BinOp, Function, IntTy, Loc, LocalId, Mode, Op, Operand, Ty, Unsupported};
+
+    use super::is_word_profile;
 
     const LIMB: Ty = Ty::Int(IntTy::U128);
 
-    pub fn validate(f: &Function) -> Result<()> {
+    /// `functions` is the whole export, against which calls are checked; `None` rejects every call.
+    pub fn validate(f: &Function, functions: Option<&[Function]>) -> Result<()> {
         let who = f.qualified_name();
         if f.generics.0 != 0 {
             bail!("{who}: generic functions are unsupported");
@@ -309,20 +364,22 @@ mod words {
         if f.generics.1 == 0 && matches!(f.result, Ty::Tuple(_)) {
             bail!("{who}: returns a tuple but declares no terms");
         }
-        let c = Checker { f, who: who.clone() };
+        let c = Checker { f, who: who.clone(), functions };
         let mut defined: Vec<bool> = f.locals.iter().map(|l| l.param).collect();
-        c.block(&f.body, &Loc::Top, &mut defined, true)?;
+        c.block(&f.body, &Loc::top, &mut defined, true)?;
         Ok(())
     }
 
     struct Checker<'f> {
         f: &'f Function,
         who: String,
+        functions: Option<&'f [Function]>,
     }
 
     impl Checker<'_> {
-        /// The type of a value `op` reads, which must be defined on this path. Tuples are read only by `return`.
-        fn read(&self, at: Loc, defined: &[bool], op: &Operand) -> Result<Ty> {
+        /// The type of a value `op` reads, which must be defined on this path. Tuples are read only by `return`
+        /// and `extract`.
+        fn read(&self, at: &Loc, defined: &[bool], op: &Operand) -> Result<Ty> {
             let who = &self.who;
             match op {
                 Operand::Local(id) => {
@@ -342,7 +399,19 @@ mod words {
             }
         }
 
-        fn assign(&self, at: Loc, defined: &mut [bool], dst: LocalId, want: &Ty, what: &str) -> Result<()> {
+        /// A scalar operand: a tuple may only be returned or have a field extracted.
+        fn scalar(&self, at: &Loc, defined: &[bool], op: &Operand) -> Result<Ty> {
+            let ty = self.read(at, defined, op)?;
+            if matches!(ty, Ty::Tuple(_)) {
+                bail!(
+                    "{}: {at}: reads a tuple as a scalar; a tuple may only be returned or have a field extracted",
+                    self.who
+                );
+            }
+            Ok(ty)
+        }
+
+        fn assign(&self, at: &Loc, defined: &mut [bool], dst: LocalId, want: &Ty, what: &str) -> Result<()> {
             let who = &self.who;
             let Some(local) = self.f.local(dst) else { bail!("{who}: {at}: local {dst} is not declared") };
             if local.param {
@@ -360,9 +429,13 @@ mod words {
         fn block(&self, ops: &[Op], loc: &dyn Fn(usize) -> Loc, defined: &mut [bool], top: bool) -> Result<()> {
             let who = &self.who;
             for (i, op) in ops.iter().enumerate() {
-                let at = loc(i);
+                let at = &loc(i);
                 let last = i + 1 == ops.len();
                 match op {
+                    Op::Unsupported { what: Unsupported::Call } => bail!(
+                        "{who}: {at}: statement Call is unsupported unless it calls another function the crate \
+                         exports; list the callee in the target's `functions`"
+                    ),
                     Op::Unsupported { what } => bail!("{who}: {at}: {what} is unsupported"),
                     Op::Return { value } if top && last => {
                         let ty = self.read(at, defined, value)?;
@@ -374,23 +447,15 @@ mod words {
                     Op::Return { .. } if !top => bail!("{who}: {at}: returns inside a branch, which is unsupported"),
                     Op::Return { .. } => bail!("{who}: {at}: returns before the last operation"),
                     Op::Copy { dst, src } => {
-                        let ty = self.read(at, defined, src)?;
-                        if matches!(ty, Ty::Tuple(_)) {
-                            bail!("{who}: {at}: copies a tuple; a tuple may only be returned");
-                        }
+                        let ty = self.scalar(at, defined, src)?;
                         self.assign(at, defined, *dst, &ty, "copy")?;
                     }
                     Op::Binary { dst, op, mode, ty, lhs, rhs } => {
-                        let read = (self.read(at, defined, lhs)?, self.read(at, defined, rhs)?);
+                        let read = (self.scalar(at, defined, lhs)?, self.scalar(at, defined, rhs)?);
                         let result = self.binary(at, *op, *mode, ty, read)?;
                         self.assign(at, defined, *dst, &result, "result")?;
                     }
                     Op::Construct { dst, ty, variant, fields } => {
-                        let next_returns =
-                            matches!(ops.get(i + 1), Some(Op::Return { value: Operand::Local(r) }) if r == dst);
-                        if !top || !next_returns {
-                            bail!("{who}: {at}: a tuple is supported only as the value returned by the next operation");
-                        }
                         let Ty::Tuple(want) = ty else {
                             bail!("{who}: {at}: constructs a {ty}; only tuples are supported")
                         };
@@ -401,25 +466,53 @@ mod words {
                             bail!("{who}: {at}: constructs a {ty} from {} fields", fields.len());
                         }
                         for (k, (field, want)) in fields.iter().zip(want).enumerate() {
-                            let got = self.read(at, defined, field)?;
+                            let got = self.scalar(at, defined, field)?;
                             if got != *want {
                                 bail!("{who}: {at}: field {k} of the {ty} is a {got}");
                             }
                         }
                         self.assign(at, defined, *dst, ty, "tuple")?;
                     }
-                    Op::Cond { test, then_ops, else_ops } => {
-                        if !top {
-                            bail!("{who}: {at}: a nested branch is unsupported");
+                    Op::Call { dst, callee, args } => {
+                        let g = self.callee(at, *callee)?;
+                        let callee_name = g.qualified_name();
+                        if args.len() != g.params.len() {
+                            bail!(
+                                "{who}: {at}: calls {callee_name} with {} arguments; it takes {}",
+                                args.len(),
+                                g.params.len()
+                            );
                         }
+                        for (k, (arg, want)) in args.iter().zip(&g.params).enumerate() {
+                            let got = self.scalar(at, defined, arg)?;
+                            if got != *want {
+                                bail!(
+                                    "{who}: {at}: argument {k} of the call of {callee_name} is a {got}, not a {want}"
+                                );
+                            }
+                        }
+                        self.assign(at, defined, *dst, &g.result, "call result")?;
+                    }
+                    Op::Extract { dst, src, variant, field } => {
+                        let ty = self.read(at, defined, src)?;
+                        let Ty::Tuple(fields) = &ty else { bail!("{who}: {at}: extracts a field of a {ty}") };
+                        if *variant != 0 {
+                            bail!("{who}: {at}: extracts from variant {variant} of a tuple");
+                        }
+                        let Some(want) = fields.get(*field as usize) else {
+                            bail!("{who}: {at}: extracts field {field} of a {ty}")
+                        };
+                        self.assign(at, defined, *dst, want, "field")?;
+                    }
+                    Op::Cond { test, then_ops, else_ops } => {
                         let Operand::Local(id) = test else { bail!("{who}: {at}: branches on a constant") };
                         if self.read(at, defined, test)? != Ty::Bool {
                             bail!("{who}: {at}: branches on local {id}, which is not a bool");
                         }
                         let mut on_true = defined.to_vec();
                         let mut on_false = defined.to_vec();
-                        self.block(then_ops, &|index| Loc::Arm { cond: i, then: true, index }, &mut on_true, false)?;
-                        self.block(else_ops, &|index| Loc::Arm { cond: i, then: false, index }, &mut on_false, false)?;
+                        self.block(then_ops, &|index| at.arm(true, index), &mut on_true, false)?;
+                        self.block(else_ops, &|index| at.arm(false, index), &mut on_false, false)?;
                         for (d, (t, e)) in defined.iter_mut().zip(on_true.iter().zip(&on_false)) {
                             *d = *t && *e;
                         }
@@ -432,21 +525,33 @@ mod words {
             Ok(())
         }
 
+        /// The function a call names: a word-profile function of the same export.
+        fn callee(&self, at: &Loc, id: u64) -> Result<&Function> {
+            let who = &self.who;
+            let Some(functions) = self.functions else {
+                bail!("{who}: {at}: calls item {id}; a call is checked against its callee in the whole export")
+            };
+            let Some(g) = Function::by_id(functions, id) else {
+                bail!("{who}: {at}: a call of item {id}, which the export does not include, is unsupported")
+            };
+            if !is_word_profile(g) {
+                bail!("{who}: {at}: calls {}, which is not a word-profile function", g.qualified_name());
+            }
+            Ok(g)
+        }
+
         /// Checks one binary operation on operands of types `(l, r)` and returns its result type.
-        fn binary(&self, at: Loc, op: BinOp, mode: Option<Mode>, ty: &Ty, (l, r): (Ty, Ty)) -> Result<Ty> {
+        fn binary(&self, at: &Loc, op: BinOp, mode: Option<Mode>, ty: &Ty, (l, r): (Ty, Ty)) -> Result<Ty> {
             let who = &self.who;
             if l != *ty || r != *ty {
                 bail!("{who}: {at}: `{op}` on {ty} reads a {l} and a {r}");
             }
             match (op, ty) {
-                (BinOp::Add | BinOp::Sub, &LIMB) => match mode {
+                (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem, &LIMB) => match mode {
                     Some(Mode::Strict) => Ok(LIMB),
                     Some(m) => bail!("{who}: {at}: {m:?} `{op}` is unsupported; only strict arithmetic is"),
                     None => unreachable!("the reader requires a mode for `{op}`"),
                 },
-                (BinOp::Mul, &LIMB) => {
-                    bail!("{who}: {at}: multiplication of u128 limbs is deferred to a later RFC (RFC 0010, P4)")
-                }
                 (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne, &LIMB) => Ok(Ty::Bool),
                 (BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor, Ty::Bool) => Ok(Ty::Bool),
                 _ => bail!("{who}: {at}: binary operator `{op}` on {ty} is unsupported"),

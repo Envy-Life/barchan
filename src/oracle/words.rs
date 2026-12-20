@@ -1,9 +1,14 @@
 //! RFC 0010: the independent model of a word-profile example, over arbitrary-precision naturals.
 //!
-//! It never reads MIR, a plan or an artifact, and it shares no code or strategy with the limb arithmetic: it
-//! works on whole words and checks each result against `2²⁵⁶ − 1` once.
+//! It never reads MIR, a plan or an artifact, and it shares no arithmetic or strategy with the limb code: it
+//! works on whole words and checks each result against `2²⁵⁶ − 1` once. It borrows only the plan's `AbiType`
+//! names, so that its argument types compare with an endpoint's. An argument above its type's maximum, such as
+//! a `uint64` of 2⁶⁴, is not a valid encoding, so the endpoint must revert on it; that bound is computed here.
 
 use num_bigint::BigUint;
+
+use crate::codegen::abi::AbiType;
+use crate::mir::ir::IntTy;
 
 /// What an `ORACLE` line expects of a word endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +21,15 @@ pub enum Words {
     Covers,
     /// `(x, a) ↦ x − a`, defined when `a ≤ x` (RFC 0007's allowance spend and self-transfer check).
     Spend,
+    /// `(a, b) ↦ a × b`, defined when `a × b ≤ M` (RFC 0017).
+    Mul,
+    /// `(a, d) ↦ ⌊a / d⌋` for a `uint64` divisor, defined when `d ≠ 0` (RFC 0017).
+    Div,
+    /// `(k, a, b, d) ↦ a × b` when `k = 0`, `⌊a / d⌋` when `k = 1`, else `a`, with `k` and `d` of type `uint64`:
+    /// only the selected operation may fail (RFC 0017).
+    Select,
+    /// `Select` with the first two cases exchanged: `⌊a / d⌋` when `k = 0`, `a × b` when `k = 1`.
+    SelectSwapped,
 }
 
 impl Words {
@@ -25,15 +39,22 @@ impl Words {
             "transfer_swapped" => Words::TransferSwapped,
             "covers" => Words::Covers,
             "spend" => Words::Spend,
+            "mul" => Words::Mul,
+            "div" => Words::Div,
+            "select" => Words::Select,
+            "select_swapped" => Words::SelectSwapped,
             _ => return None,
         })
     }
 
-    /// The number of argument words.
-    pub fn arity(self) -> usize {
+    /// The ABI types of the arguments, in order.
+    pub fn inputs(self) -> &'static [AbiType] {
+        const DIVISOR: AbiType = AbiType::Int(IntTy::U64);
         match self {
-            Words::Transfer | Words::TransferSwapped => 3,
-            Words::Covers | Words::Spend => 2,
+            Words::Transfer | Words::TransferSwapped => &[AbiType::Uint256; 3],
+            Words::Covers | Words::Spend | Words::Mul => &[AbiType::Uint256; 2],
+            Words::Div => &[AbiType::Uint256, DIVISOR],
+            Words::Select | Words::SelectSwapped => &[DIVISOR, AbiType::Uint256, AbiType::Uint256, DIVISOR],
         }
     }
 
@@ -45,6 +66,16 @@ impl Words {
     /// The returned words, or `None` where the endpoint must revert.
     pub fn eval(self, args: &[BigUint]) -> Option<Vec<BigUint>> {
         let max = (BigUint::from(1u8) << 256u32) - 1u8;
+        let fits = |v: &BigUint, ty: &AbiType| match ty {
+            AbiType::Int(IntTy::U64) => v.bits() <= 64,
+            AbiType::Uint256 => *v <= max,
+            other => unreachable!("word models take uint256 and uint64 arguments, not {other:?}"),
+        };
+        if args.iter().zip(self.inputs()).any(|(v, ty)| !fits(v, ty)) {
+            return None;
+        }
+        let product = |a: &BigUint, b: &BigUint| Some(a * b).filter(|p| *p <= max);
+        let quotient = |a: &BigUint, d: &BigUint| (*d != BigUint::from(0u8)).then(|| a / d);
         match (self, args) {
             (Words::Transfer | Words::TransferSwapped, [s, d, a]) => {
                 if a > s {
@@ -59,7 +90,20 @@ impl Words {
             }
             (Words::Covers, [s, a]) => Some(vec![BigUint::from(u8::from(a <= s))]),
             (Words::Spend, [x, a]) => (a <= x).then(|| vec![x - a]),
-            _ => unreachable!("checked against arity"),
+            (Words::Mul, [a, b]) => product(a, b).map(|p| vec![p]),
+            (Words::Div, [a, d]) => quotient(a, d).map(|q| vec![q]),
+            (Words::Select | Words::SelectSwapped, [k, a, b, d]) => {
+                let (first, second) = (BigUint::from(0u8), BigUint::from(1u8));
+                let (mul_on, div_on) = if self == Words::Select { (first, second) } else { (second, first) };
+                if *k == mul_on {
+                    product(a, b).map(|p| vec![p])
+                } else if *k == div_on {
+                    quotient(a, d).map(|q| vec![q])
+                } else {
+                    Some(vec![a.clone()])
+                }
+            }
+            _ => unreachable!("expand gives one word per input"),
         }
     }
 }
@@ -92,5 +136,29 @@ mod tests {
         assert_eq!(Words::Spend.eval(&[w.clone(), n("1")]), Some(vec![&w - 1u8]));
         assert_eq!(Words::Spend.eval(&[m.clone(), m]), Some(vec![n("0")]));
         assert_eq!(Words::Spend.eval(&[n("2"), n("3")]), None);
+    }
+
+    /// RFC 0017's rows: `M × 1` is `M`, `M × 2` reverts, `7 / 2` is 3, division by zero reverts, and neither
+    /// failure matters in an unselected case.
+    #[test]
+    fn arithmetic_matches_the_rfc_rows() {
+        let m = n("115792089237316195423570985008687907853269984665640564039457584007913129639935");
+        let two64 = n("18446744073709551616");
+        assert_eq!(Words::Mul.eval(&[m.clone(), n("1")]), Some(vec![m.clone()]));
+        assert_eq!(Words::Mul.eval(&[m.clone(), n("2")]), None);
+        assert_eq!(Words::Mul.eval(&[n("0"), m.clone()]), Some(vec![n("0")]));
+        assert_eq!(Words::Div.eval(&[n("7"), n("2")]), Some(vec![n("3")]));
+        assert_eq!(Words::Div.eval(&[n("7"), n("0")]), None);
+        assert_eq!(Words::Div.eval(&[m.clone(), &two64 - 1u8]), Some(vec![&m / (&two64 - 1u8)]));
+        assert_eq!(Words::Div.eval(&[n("7"), two64.clone()]), None, "not a uint64");
+        let select = |k: &str, a: &BigUint, b: &str, d: &str| Words::Select.eval(&[n(k), a.clone(), n(b), n(d)]);
+        assert_eq!(select("1", &m, "2", "2"), Some(vec![&m / 2u8]), "M × 2 is not selected");
+        assert_eq!(select("0", &m, "1", "0"), Some(vec![m.clone()]), "division by zero is not selected");
+        assert_eq!(select("2", &m, "2", "0"), Some(vec![m.clone()]), "neither is selected");
+        assert_eq!(select("0", &m, "2", "1"), None);
+        assert_eq!(select("1", &n("7"), "1", "0"), None);
+        let swapped = Words::SelectSwapped.eval(&[n("0"), n("7"), n("3"), n("2")]);
+        assert_eq!(swapped, Some(vec![n("3")]));
+        assert_eq!(Words::SelectSwapped.eval(&[n("1"), n("7"), n("3"), n("2")]), Some(vec![n("21")]));
     }
 }

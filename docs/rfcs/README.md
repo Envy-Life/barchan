@@ -14,7 +14,7 @@ Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) 
 | [0005 · Runtime proofs](0005-runtime-proof.md) | Can Lean prove the exact `counter` and `add_two` runtime bytes correct for every call? | Implemented, #7 | 0001's output | — | `verification/` |
 | [0009 · Wave 1 review](0009-wave-1-integration.md) | Does the merged tree keep one owner per rule and reproduce every claim? | Proposed | 0001–0005 | — | Evidence report |
 | [Wave 2 plan](wave-2.md) | Can the compiler support a fixed-supply ERC-20 and prove its state transitions? | In progress | 0001–0005, 0009 | 0017 | RFCs 0006–0008 and 0010 |
-| [0017 · Wave 3](0017-wave-3-contract-authoring.md) | Can we author a token without hand-writing JSON and extend it with mint and burn? | Proposed | Wave 2 | — | Proposed checks for both token layouts and managed supply |
+| [0017 · Wave 3](0017-wave-3-contract-authoring.md) | Can we author a token without hand-writing JSON and extend it with mint and burn? | Proposed | Wave 2 | — | Arithmetic: `word_math`, `word_math_alt`, `tests/word_math.rs`. Proposed checks for both token layouts and managed supply |
 
 The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never reused.
 
@@ -52,12 +52,12 @@ Still trusted everywhere: correspondence between checked and exported MIR, the t
 | **oracle** | The independent expectation in each example's `ORACLE` file: `add K` or `piecewise T A M`, or for a contract plan a word model per endpoint. | — |
 | **interpreter** | The translator's own evaluator of validated MIR (`src/mir/interp.rs`). | — |
 | **host table**, **host run** | The generated `gen/NAME_evm_table` crate and Rattle's execution of it. | "host harness" |
-| **`mir 2`, `mir 3`, `mir 4`** | Versions of the exporter's text format, `rattle-evm-mir`. `mir 3` adds one top-level branch. `mir 4` adds a per-function term table for tuple results, `construct` and sequential top-level branches, and is written only when some function has terms. | "MIR schema", "export schema" |
+| **`mir 2` to `mir 5`** | Versions of the exporter's text format, `rattle-evm-mir`. `mir 3` adds one top-level branch. `mir 4` adds a per-function term table for tuple results, `construct` and sequential top-level branches, and is written only when some function has terms. `mir 5` (RFC 0017) adds branches inside arms at any depth, `call` of another function of the export by item id (a call of any other function stays `unsupported Call`) and `extract` of a tuple field, and is written only when some function nests a branch or makes such a call. | "MIR schema", "export schema" |
 | **`build/2`, `build/3`, `build/4`** | Versions of `build.json`, `rattle-evm.build`. `build/2` is a pure contract over `mir 2`; `build/4` is a contract plan (`EVM.json` version 2); `build/3` is everything else. | "build schema", "schema 3 artifacts" |
 | **contract plan**, **item** | RFC 0010's `EVM.json` version 2: each **item** (an exported function) groups its `u128` limbs into `uint256` words, and each endpoint calls items. | "wrapper" for a plan |
 | **declarations** | RFC 0017's `CONTRACT` file: a contract plan written with named items, state fields, events, constructor inputs and endpoints. It lowers to the same plan as `EVM.json` version 2, which `build` publishes. | "DSL" |
-| **word profile** | A function whose parameters are all `u128` limbs. It is validated, analysed and guarded per path (RFC 0010). | — |
-| **vectors** | The listed inputs of a contract plan's endpoints in `VECTORS`: fixed rows, limb `boundary` products and `splitmix64` seeds. | "test cases" |
+| **word profile** | A function whose parameters are all `u128` limbs. It is validated, analysed and guarded per path (RFC 0010). A call inlines its callee's paths into the caller's (RFC 0017). | — |
+| **vectors** | The listed inputs of a contract plan's endpoints in `VECTORS`: fixed rows, limb `boundary` products, `halves` products with the 64-bit half boundaries and `splitmix64` seeds. | "test cases" |
 | **state field** | A named storage root in a stateful plan's `state`: a word, or a mapping keyed by addresses in Solidity's layout (RFC 0006). | "slot" for a mapping |
 | **scenarios** | A stateful plan's transactions in `SCENARIOS`: named accounts, deployments and calls (`move`, or RFC 0007's `transfer`, `approve` and `transfer-from`), each checked against the ledger or token model. | "vectors" |
 | **deployment record** | The `rattle-evm.deployment/1` file `--record` writes: the chain, artifact digests and every transaction with its logs, writes and storage. | "trace" |
@@ -72,15 +72,18 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Persistent storage | 0001 | 0002, for one `u8` in slot 0 |
 | Caller identity | 0001 | 0003, for one fixed immediate caller |
 | Control flow | 0001 | 0004, for one top-level `<` branch |
-| Wider integers, `uint256` | 0001, 0004 | 0004 adds `u16`; 0010 adds `uint256` add, subtract and comparison as `u128` limbs. Word multiplication is open |
+| Wider integers, `uint256` | 0001, 0004 | 0004 adds `u16`; 0010 adds `uint256` add, subtract and comparison as `u128` limbs |
+| Word multiplication | 0010 (P4) | 0017: checked `uint256 × uint256` as a proved helper over 64-bit halves (`word_math`) |
+| Word division | 0001, 0004 | 0017, for a `uint256` divided by a nonzero `uint64`. A `uint256` divisor is open: without loops or a `bool`-to-integer cast, long division needs Knuth's algorithm D with dozens of branch tests, beyond the 64-path guard predicate |
 | Storage combined with a caller policy | 0002 | Open: a crate has at most one wrapper |
 | Wrappers over `u16` or branching functions | 0004, Wave 1 guide | Open |
 | `translate` for wrapped, plan or `mir 3` input | Wave 1 guide | Open |
 | Constructor arguments, reset, packing, external calls | 0002 | 0006 adds constructor arguments. Reset, packing and external calls are open |
 | Events | 0001, 0002 | 0006, for non-anonymous events of word fields |
 | Address-valued Rattle variables, mutable owner, `tx.origin`, signatures, roles, mappings | 0003 | 0006 adds address-keyed mappings and `caller` as a plan value. The rest is open |
-| Mixed widths, signed or wrapping arithmetic, loops, nested branches, division | 0001, 0004 | Open |
-| Calls, pointers, foreign functions, system calls | 0001 | Open |
+| Mixed widths, signed or wrapping arithmetic, loops | 0001, 0004 | Open |
+| Nested branches | 0001, 0004, 0010 (P7) | 0017, in word-profile functions at any depth (`mir 5`). `u8` and `u16` functions keep one top-level branch |
+| Calls, pointers, foreign functions, system calls | 0001 | 0017 adds calls between word-profile functions of one export, acyclic and by item id. Method, generic and indirect calls, pointers, foreign functions and system calls are open |
 | General AnTT preconditions as runtime guards | 0001 | Open |
 | Runtime theorems for `steps`, wrapped and `u16` contracts, creation code and deployment | 0005 | Open |
 | Correspondence between checked and exported MIR | 0001, 0005 | Open; 0001 suggests exporting what `rattle verdict --mir` checked |

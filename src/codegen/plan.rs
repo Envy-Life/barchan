@@ -1,9 +1,10 @@
 //! Lowers a contract plan (RFC 0010, RFC 0006) to dispatcher entries and creation code.
 //!
 //! Each item layout is checked against its exported function: every `uint256` parameter is two `u128` limbs,
-//! low limb first, and the result's scalars group into the declared result values. An argument word is split
-//! into limbs with `and(w, 2¹²⁸ − 1)` and `shr(128, w)`; each `uint256` result is packed back with
-//! `or(lo, shl(128, hi))`.
+//! low limb first, a `uint64` parameter is one limb (RFC 0017), and the result's scalars group into the
+//! declared result values. An argument word is split into limbs with `and(w, 2¹²⁸ − 1)` and `shr(128, w)`; a
+//! `uint64` value is passed as it is, since its type keeps it below 2⁶⁴. Each `uint256` result is packed back
+//! with `or(lo, shl(128, hi))`.
 //!
 //! RFC 0006 adds state and events. A `read` loads a declared field, at its root or at a mapping position
 //! (`layout`), and reverts if a stored `bool` or `address` is not a canonical word. A `write` stores one word.
@@ -78,12 +79,15 @@ fn check_layout(layout: &ItemLayout, export: &Export) -> Result<()> {
     if !is_word_profile(f) {
         bail!("{who} is not a word-profile function: its parameters are not all u128 limbs");
     }
-    if let Some(t) = layout.params.iter().find(|t| **t != AbiType::Uint256) {
-        bail!("field `params`: {} is not a word; an item's parameters are uint256 limb pairs", t.abi_name());
+    if let Some(t) = layout.params.iter().find(|t| !matches!(t, AbiType::Uint256 | AbiType::Int(IntTy::U64))) {
+        bail!(
+            "field `params`: {} is not a word; an item's parameters are uint256 limb pairs or uint64 limbs",
+            t.abi_name()
+        );
     }
     let limbs: usize = layout.params.iter().map(AbiType::scalars).sum();
     if limbs != f.params.len() {
-        bail!("field `params`: {} words are {limbs} limbs, but {who} takes {}", layout.params.len(), f.params.len());
+        bail!("field `params`: {} values are {limbs} limbs, but {who} takes {}", layout.params.len(), f.params.len());
     }
     let scalars: Vec<&Ty> = match &f.result {
         Ty::Tuple(fields) => fields.iter().collect(),
@@ -190,8 +194,12 @@ impl<'a> Lowering<'a> {
                     if ty != *want {
                         bail!("argument {a} is {}, but `{item}` takes {}", ty.abi_name(), want.abi_name());
                     }
-                    limbs.push(format!("and({yul}, {LIMB_MASK})"));
-                    limbs.push(format!("shr(128, {yul})"));
+                    if *want == AbiType::Uint256 {
+                        limbs.push(format!("and({yul}, {LIMB_MASK})"));
+                        limbs.push(format!("shr(128, {yul})"));
+                    } else {
+                        limbs.push(yul);
+                    }
                 }
                 let names: Vec<String> = (0..layout.result_scalars()).map(|k| format!("s{s}_{k}")).collect();
                 self.line(depth, format!("let {} := {}({})", names.join(", "), function_name(f), limbs.join(", ")));

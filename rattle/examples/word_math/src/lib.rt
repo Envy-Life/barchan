@@ -1,0 +1,86 @@
+//! RFC 0017: checked multiplication and division of 256-bit words, as reusable helpers with proved contracts.
+//!
+//! A 256-bit word is two `u128` limbs, low limb first: `v = lo + 2¹²⁸·hi`. Every operation is strict, so a
+//! product above `2²⁵⁶ − 1` or a zero divisor leaves the function undefined and the EVM code reverts. A limb
+//! product is formed from 64-bit halves, whose products fit a `u128`; each `if` selects a carry. The divisor
+//! is below 2⁶⁴, so each step of the long division by 64-bit digits fits a `u128`.
+
+/// The full product of two limbs, low half first.
+#[total]
+pub fn wide_mul(a: u128, b: u128) -> (u128, u128)
+    ensures { result.0 + 2 ^ 128 * result.1 ≡ a * b }
+{
+    let a0 = a % 18446744073709551616;
+    let a1 = a / 18446744073709551616;
+    let b0 = b % 18446744073709551616;
+    let b1 = b / 18446744073709551616;
+    let p00 = a0 * b0;
+    let p01 = a0 * b1;
+    let p10 = a1 * b0;
+    let p11 = a1 * b1;
+    let c1 = p01 > 340282366920938463463374607431768211455 - p10;
+    let mid = if c1 { p01 - (340282366920938463463374607431768211455 - p10) - 1 } else { p01 + p10 };
+    let mid_lo = (mid % 18446744073709551616) * 18446744073709551616;
+    let c0 = p00 > 340282366920938463463374607431768211455 - mid_lo;
+    let lo = if c0 { p00 - (340282366920938463463374607431768211455 - mid_lo) - 1 } else { p00 + mid_lo };
+    let h1 = p11 + mid / 18446744073709551616;
+    let h2 = if c1 { h1 + 18446744073709551616 } else { h1 };
+    let hi = if c0 { h2 + 1 } else { h2 };
+    (lo, hi)
+}
+
+/// The product of the words `a` and `b`, defined only where it fits a word. A product with both high limbs
+/// nonzero is at least 2²⁵⁶, so `0 - bh` fails there.
+#[total]
+pub fn mul_words(al: u128, ah: u128, bl: u128, bh: u128) -> (u128, u128)
+    requires { (al + 2 ^ 128 * ah) * (bl + 2 ^ 128 * bh) < 2 ^ 256 }
+    ensures { result.0 + 2 ^ 128 * result.1 ≡ (al + 2 ^ 128 * ah) * (bl + 2 ^ 128 * bh) }
+{
+    let (lo, hi) = wide_mul(al, bl);
+    let top = if ah == 0 {
+        hi + al * bh
+    } else {
+        let zero = 0 - bh;
+        hi + ah * bl + zero
+    };
+    (lo, top)
+}
+
+/// The quotient of the word `a` by a nonzero `d` below 2⁶⁴, rounded down. `_below` fails for a larger `d`, so
+/// the EVM code admits exactly the precondition.
+#[total]
+pub fn div_words(al: u128, ah: u128, d: u128) -> (u128, u128)
+    requires { 0 < d }
+    requires { d < 2 ^ 64 }
+    ensures { (result.0 + 2 ^ 128 * result.1) * d ≤ al + 2 ^ 128 * ah }
+    ensures { al + 2 ^ 128 * ah < (result.0 + 2 ^ 128 * result.1) * d + d }
+{
+    let _below = 18446744073709551615 - d;
+    let qh = ah / d;
+    let r2 = ah % d;
+    let x1 = r2 * 18446744073709551616 + al / 18446744073709551616;
+    let q1 = x1 / d;
+    let r1 = x1 % d;
+    let x0 = r1 * 18446744073709551616 + al % 18446744073709551616;
+    let q0 = x0 / d;
+    (q1 * 18446744073709551616 + q0, qh)
+}
+
+/// `a × b` when `k = 0`, `a / d` when `k = 1`, and `a` otherwise. Each helper is called in its own nested arm,
+/// so only the selected one's precondition is required.
+#[total]
+pub fn choose(k: u128, al: u128, ah: u128, bl: u128, bh: u128, d: u128) -> (u128, u128)
+    requires { k ≡ 0 → (al + 2 ^ 128 * ah) * (bl + 2 ^ 128 * bh) < 2 ^ 256 }
+    requires { k ≡ 1 → (0 < d × d < 2 ^ 64) }
+    ensures { k ≡ 0 → result.0 + 2 ^ 128 * result.1 ≡ (al + 2 ^ 128 * ah) * (bl + 2 ^ 128 * bh) }
+    ensures { k ≡ 1 → (result.0 + 2 ^ 128 * result.1) * d ≤ al + 2 ^ 128 * ah }
+    ensures { k ≡ 1 → al + 2 ^ 128 * ah < (result.0 + 2 ^ 128 * result.1) * d + d }
+    ensures { 2 ≤ k → (result.0 ≡ al × result.1 ≡ ah) }
+{
+    let (lo, hi) = if k < 2 {
+        if k == 0 { mul_words(al, ah, bl, bh) } else { div_words(al, ah, d) }
+    } else {
+        (al, ah)
+    };
+    (lo, hi)
+}

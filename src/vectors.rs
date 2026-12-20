@@ -7,12 +7,22 @@
 //! <endpoint> <word>...                          one input, in canonical decimal
 //! <endpoint> splitmix64 seed <n> count <k>      k inputs from the pinned generator below
 //! <endpoint> boundary                           every combination of the limb boundary values
+//! <endpoint> halves                             the same with the 64-bit half boundaries added (RFC 0017)
 //! ```
 //!
-//! `boundary` takes each `u128` limb of each argument from {0, 1, 2¹²⁷, 2¹²⁸ − 1}, so an endpoint of `n` words
-//! has `4^(2n)` inputs. The generator is SplitMix64, written out here so its stream never changes with a
-//! dependency. Each argument is drawn as one of: a boundary word (0, 1, 2¹²⁸ − 1, 2¹²⁸, 2¹²⁸ + 1 or
-//! 2²⁵⁶ − 1), a uniform word, or an earlier argument plus −1, 0 or +1 (so that amounts meet balances).
+//! `boundary` takes each `u128` limb of each `uint256` argument from {0, 1, 2¹²⁷, 2¹²⁸ − 1}, so an endpoint of
+//! `n` words has `4^(2n)` inputs. `halves` adds 2⁶⁴ − 1 and 2⁶⁴, where a limb product splits (RFC 0017), for
+//! `6^(2n)` inputs. A narrower integer argument, such as a `uint64`, is one limb from {0, 1, 2^(w−1), 2^w − 1}
+//! for its width `w`.
+//!
+//! The generator is SplitMix64, written out here so its stream never changes with a dependency. Each `uint256`
+//! argument is drawn as one of: a boundary word (0, 1, 2¹²⁸ − 1, 2¹²⁸, 2¹²⁸ + 1 or 2²⁵⁶ − 1), a uniform word, or
+//! an earlier argument plus −1, 0 or +1 (so that amounts meet balances). A narrower integer argument is drawn
+//! as one of: a boundary value of its type or 2, a uniform value of its type, or a value below 16. A `bool` or
+//! `address` argument is never drawn, so an endpoint that takes one lists fixed inputs only.
+//!
+//! A fixed input is any canonical word, even for a narrower argument: a value above its type is not a valid
+//! encoding, so the model expects a revert.
 
 use anyhow::{Result, anyhow, bail};
 use num_bigint::BigUint;
@@ -30,6 +40,7 @@ enum Line {
     Fixed(Vec<BigUint>),
     Generated { seed: u64, count: usize },
     Boundary,
+    Halves,
 }
 
 /// A parsed `VECTORS` file.
@@ -51,6 +62,7 @@ impl Vectors {
             let words: Vec<&str> = line.split(' ').collect();
             let entry = match words.as_slice() {
                 [name, "boundary"] => (name, Line::Boundary),
+                [name, "halves"] => (name, Line::Halves),
                 [name, "splitmix64", "seed", seed, "count", count] => {
                     let count: usize = decimal(count).map_err(|e| anyhow!("{}: {e}", at()))?;
                     if count == 0 || count > MAX_COUNT {
@@ -63,7 +75,7 @@ impl Vectors {
                     (name, Line::Fixed(values.iter().map(parse).collect::<Result<_>>()?))
                 }
                 _ => bail!(
-                    "{}: expected `<endpoint> <word>...`, `<endpoint> splitmix64 seed <n> count <k>` or `<endpoint> boundary`, found `{line}`",
+                    "{}: expected `<endpoint> <word>...`, `<endpoint> splitmix64 seed <n> count <k>`, `<endpoint> boundary` or `<endpoint> halves`, found `{line}`",
                     at()
                 ),
             };
@@ -77,17 +89,24 @@ impl Vectors {
         self.lines.iter().map(|(_, n, _)| n.as_str())
     }
 
-    /// Every input for `endpoint`, in file order, checking that fixed inputs have `arity` words.
-    pub fn expand(&self, endpoint: &str, arity: usize) -> Result<Inputs> {
+    /// Every input for `endpoint`, whose arguments have the ABI types `types`, in file order, checking that
+    /// fixed inputs have one word per argument.
+    pub fn expand(&self, endpoint: &str, types: &[AbiType]) -> Result<Inputs> {
+        let arity = types.len();
         let mut out = vec![];
         for (number, name, line) in self.lines.iter().filter(|(_, n, _)| n == endpoint) {
+            let drawn = !matches!(line, Line::Fixed(_));
+            if drawn && let Some(ty) = types.iter().find(|t| matches!(t, AbiType::Bool | AbiType::Address)) {
+                bail!("VECTORS line {number}: `{name}` takes a {}, which only fixed inputs may give", ty.abi_name());
+            }
             match line {
                 Line::Fixed(words) if words.len() != arity => {
                     bail!("VECTORS line {number}: `{name}` takes {arity} words, but the line lists {}", words.len())
                 }
                 Line::Fixed(words) => out.push(words.clone()),
-                Line::Generated { seed, count } => out.extend(generate(*seed, *count, arity)),
-                Line::Boundary => out.extend(boundary(arity)),
+                Line::Generated { seed, count } => out.extend(generate(*seed, *count, types)),
+                Line::Boundary => out.extend(combinations(types, &[0, 1, 1 << 127, u128::MAX])),
+                Line::Halves => out.extend(combinations(types, &[0, 1, HALF - 1, HALF, 1 << 127, u128::MAX])),
             }
         }
         Ok(out)
@@ -116,25 +135,40 @@ fn special_words() -> Vec<BigUint> {
     vec![BigUint::from(0u8), BigUint::from(1u8), &w - 1u8, w.clone(), w + 1u8, max_word()]
 }
 
-fn generate(seed: u64, count: usize, arity: usize) -> Inputs {
+/// 2⁶⁴, where a `u128` limb splits into halves.
+const HALF: u128 = 1 << 64;
+
+fn generate(seed: u64, count: usize, types: &[AbiType]) -> Inputs {
     let mut g = SplitMix64(seed);
     let specials = special_words();
     (0..count)
         .map(|_| {
             let mut args: Vec<BigUint> = vec![];
-            for _ in 0..arity {
+            for ty in types {
                 let r = g.next();
-                let v = match (r % 3, args.is_empty()) {
-                    (0, _) | (2, true) => specials[((r >> 2) % specials.len() as u64) as usize].clone(),
-                    (1, _) => g.word(),
-                    _ => {
-                        let base = &args[((r >> 2) % args.len() as u64) as usize];
-                        match (r >> 8) % 3 {
-                            0 if *base > BigUint::from(0u8) => base - 1u8,
-                            1 if *base < max_word() => base + 1u8,
-                            _ => base.clone(),
-                        }
+                let v = match ty {
+                    AbiType::Int(t) => {
+                        let max = t.max_unsigned();
+                        let narrow = [0, 1, 2, max / 2 + 1, max];
+                        BigUint::from(match r % 3 {
+                            0 => narrow[((r >> 2) % narrow.len() as u64) as usize],
+                            1 => u128::from(g.next()) & max,
+                            _ => u128::from((r >> 2) % 16),
+                        })
                     }
+                    AbiType::Uint256 => match (r % 3, args.is_empty()) {
+                        (0, _) | (2, true) => specials[((r >> 2) % specials.len() as u64) as usize].clone(),
+                        (1, _) => g.word(),
+                        _ => {
+                            let base = &args[((r >> 2) % args.len() as u64) as usize];
+                            match (r >> 8) % 3 {
+                                0 if *base > BigUint::from(0u8) => base - 1u8,
+                                1 if *base < max_word() => base + 1u8,
+                                _ => base.clone(),
+                            }
+                        }
+                    },
+                    AbiType::Bool | AbiType::Address => unreachable!("expand draws only integers"),
                 };
                 args.push(v);
             }
@@ -143,19 +177,46 @@ fn generate(seed: u64, count: usize, arity: usize) -> Inputs {
         .collect()
 }
 
-fn boundary(arity: usize) -> Inputs {
-    let limbs = [0u128, 1, 1 << 127, u128::MAX];
-    let n = 2 * arity;
-    (0..4usize.pow(n as u32))
+/// Every combination of limb values: each `uint256` argument's two limbs from `word_limbs`, each narrower
+/// integer argument from its type's boundary values. The first limb varies fastest.
+fn combinations(types: &[AbiType], word_limbs: &[u128]) -> Inputs {
+    let choices: Vec<Vec<u128>> = types
+        .iter()
+        .flat_map(|ty| match ty {
+            AbiType::Int(t) => {
+                let max = t.max_unsigned();
+                vec![vec![0, 1, max / 2 + 1, max]]
+            }
+            AbiType::Uint256 => vec![word_limbs.to_vec(), word_limbs.to_vec()],
+            AbiType::Bool | AbiType::Address => unreachable!("expand draws only integers"),
+        })
+        .collect();
+    let total: usize = choices.iter().map(Vec::len).product();
+    (0..total)
         .map(|mut code| {
-            let picks: Vec<u128> = (0..n)
-                .map(|_| {
-                    let l = limbs[code % 4];
-                    code /= 4;
+            let picks: Vec<u128> = choices
+                .iter()
+                .map(|c| {
+                    let l = c[code % c.len()];
+                    code /= c.len();
                     l
                 })
                 .collect();
-            picks.chunks(2).map(|c| from_limbs(c[0], c[1])).collect()
+            let mut at = 0;
+            types
+                .iter()
+                .map(|ty| match ty {
+                    AbiType::Int(_) => {
+                        at += 1;
+                        BigUint::from(picks[at - 1])
+                    }
+                    AbiType::Uint256 => {
+                        at += 2;
+                        from_limbs(picks[at - 2], picks[at - 1])
+                    }
+                    AbiType::Bool | AbiType::Address => unreachable!("expand draws only integers"),
+                })
+                .collect()
         })
         .collect()
 }
@@ -182,23 +243,52 @@ mod tests {
         // The first outputs of SplitMix64 from seed 0, as published with the algorithm.
         let mut g = SplitMix64(0);
         assert_eq!([g.next(), g.next()], [0xe220_a839_7b1d_cdaf, 0x6e78_9e6a_a1b9_65f4]);
-        let a = generate(1, 64, 3);
-        assert_eq!(a, generate(1, 64, 3));
-        assert_ne!(a, generate(2, 64, 3));
+        let words = [AbiType::Uint256; 3];
+        let a = generate(1, 64, &words);
+        assert_eq!(a, generate(1, 64, &words));
+        assert_ne!(a, generate(2, 64, &words));
         assert!(a.iter().flatten().all(|w| *w <= max_word()));
     }
 
     #[test]
     fn lines_expand_in_order() {
         let v = Vectors::parse("f 7 3 2\nf boundary\ng 1 2\nf splitmix64 seed 1 count 5\n").unwrap();
-        let f = v.expand("f", 3).unwrap();
+        let f = v.expand("f", &[AbiType::Uint256; 3]).unwrap();
         assert_eq!(f.len(), 1 + 4096 + 5);
         assert_eq!(f[0], [7u8, 3, 2].map(BigUint::from));
-        let err = v.expand("g", 3).unwrap_err().to_string();
+        let err = v.expand("g", &[AbiType::Uint256; 3]).unwrap_err().to_string();
         assert!(err.contains("VECTORS line 3: `g` takes 3 words, but the line lists 2"), "{err}");
         let w = BigUint::from(1u8) << 128u32;
         assert!(f.contains(&vec![w.clone(), BigUint::from(0u8), BigUint::from(1u8)]));
         assert!(f.contains(&vec![max_word(), max_word(), max_word()]));
+    }
+
+    #[test]
+    fn narrow_arguments_stay_in_their_type() {
+        use crate::mir::ir::IntTy;
+        let types = [AbiType::Int(IntTy::U64), AbiType::Uint256];
+        let v =
+            Vectors::parse("d halves\nd boundary\nd splitmix64 seed 3 count 256\nd 18446744073709551616 7\n").unwrap();
+        let inputs = v.expand("d", &types).unwrap();
+        assert_eq!(inputs.len(), 4 * 36 + 4 * 16 + 256 + 1);
+        let max64 = BigUint::from(u64::MAX);
+        assert!(inputs[..inputs.len() - 1].iter().all(|args| args[0] <= max64));
+        assert!(inputs.iter().any(|args| args[1] == BigUint::from(1u128 << 64)));
+        assert!(inputs.iter().any(|args| args[0] == BigUint::from(0u8)));
+        assert!(inputs.iter().any(|args| args[0] == BigUint::from(1u8)));
+        // A fixed row may hold an invalid encoding, which the model expects to revert.
+        assert_eq!(inputs.last().unwrap()[0], BigUint::from(1u128 << 64));
+    }
+
+    #[test]
+    fn only_fixed_inputs_give_a_bool_or_an_address() {
+        let v = Vectors::parse("f 1 2\nf boundary\n").unwrap();
+        for ty in [AbiType::Bool, AbiType::Address] {
+            let err = v.expand("f", &[ty, AbiType::Uint256]).unwrap_err().to_string();
+            assert!(err.contains("VECTORS line 2: `f` takes a "), "{err}");
+            let fixed = Vectors::parse("f 1 2\n").unwrap();
+            assert_eq!(fixed.expand("f", &[ty, AbiType::Uint256]).unwrap().len(), 1);
+        }
     }
 
     #[test]
