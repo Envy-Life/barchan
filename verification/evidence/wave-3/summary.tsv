@@ -11,24 +11,25 @@ test-quote	pass	EVM tests: 13 passed, 0 failed
 test-quote_alt	pass	EVM tests: 13 passed, 0 failed
 test-balance_math	pass	EVM tests: 16 passed, 0 failed
 test-balance_math_alt	pass	EVM tests: 16 passed, 0 failed
-test-ledger	pass	EVM tests: 360 passed, 0 failed
-test-ledger_alt	pass	EVM tests: 360 passed, 0 failed
-test-token	pass	EVM tests: 36412 passed, 0 failed
-test-token_alt	pass	EVM tests: 36412 passed, 0 failed
+test-ledger	pass	EVM tests: 384 passed, 0 failed
+test-ledger_alt	pass	EVM tests: 384 passed, 0 failed
+test-token	pass	EVM tests: 36969 passed, 0 failed
+test-token_alt	pass	EVM tests: 36969 passed, 0 failed
 test-word_math	pass	EVM tests: 28 passed, 0 failed
 test-word_math_alt	pass	EVM tests: 28 passed, 0 failed
 test-managed_token	pass	EVM tests: 46884 passed, 0 failed
 test-managed_token_alt	pass	EVM tests: 46884 passed, 0 failed
-cargo-fmt	pass	
-cargo-clippy	pass	    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.05s
-cargo-test	pass	
-cargo-test-ignored	pass	
-shellcheck	pass	
+build-json-binding	pass	19 of 19 build.json files record the binding
+cargo-fmt	pass	no output
+cargo-clippy	pass	0 warnings or errors
+cargo-test	pass	141 passed, 27 ignored
+cargo-test-ignored	pass	27 passed, 0 ignored
+shellcheck	pass	no output
 translate-counter	pass	output:       $OUT/translated/counter
 translate-add_two	pass	output:       $OUT/translated/add_two
 lean-translated-counter	pass	report: $OUT/lean/translated-counter/report.json
 lean-translated-add_two	pass	report: $OUT/lean/translated-add_two/report.json
 lean-proved-counter	pass	report: $OUT/lean/proved-counter/report.json
 lean-proved-add_two	pass	report: $OUT/lean/proved-add_two/report.json
-lean-mutants	pass	all controls behaved as expected
-failure-cases	pass	failure cases: 0 failed
+lean-mutants	pass	26 ok, 0 FAIL
+failure-cases	pass	39 PASS, 0 FAIL

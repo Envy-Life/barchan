@@ -4,7 +4,7 @@ One run of every check on one revision, with the digest of every artifact it pub
 
 | | |
 | --- | --- |
-| Revision checked | `30896b7` (clean tree). The next commit adds only this directory and the RFC status |
+| Revision checked | `9654daf` (clean tree). The next commit adds only this directory and the RFC status |
 | Rattle | `3237c149`, compiler hash `178810e5606b0129` |
 | Tools | solc 0.8.30 (Cancun, optimizer off), Anvil 1.5.1, Bazel 9.3.1, Lean 4.33.1 |
 | Files | [`summary.tsv`](summary.tsv) one line per check, with the counts that this README cites (`$OUT` is the output root), [`digests.tsv`](digests.tsv) the SHA-256 of every published file, [`revision.txt`](revision.txt) |
@@ -14,7 +14,7 @@ eval "$(scripts/setup-toolchain.sh --env)"
 scripts/evidence-report.sh "$(mktemp -d)/wave-3" --failure-cases   # run alone: see the script's header
 ```
 
-**Result: 33 of 33 checks passed.** No check was skipped. The GitHub CI job that runs the Lean checks was not run, because nothing was pushed. Its steps were run locally.
+**Result: 34 of 34 checks passed.** No check was skipped. The GitHub CI job that runs the Lean checks was not run, because nothing was pushed. Its steps were run locally.
 
 ## What each layer showed
 
@@ -28,7 +28,7 @@ Each layer answers a different question. A pass in one layer says nothing about 
 | EVM matrix (sampled) | Loopback Anvil against independent models | 0 failures. Counts are per example, below. |
 | Exact-byte theorems | `verification/check.sh` on translated and proved `counter` and `add_two`, and `mutants.sh` | All four bind and check. `mutants.sh` reported 26 `ok` lines: 24 negative controls fail as expected and the 2 unmodified directories prove. These are still the only runtimes with theorems. |
 | Rejections | `scripts/failure-cases.sh` | 39 PASS, 0 FAIL. `rattle/COMPILER_HASH` was restored. |
-| Translator | `cargo fmt`, `clippy -D warnings`, `cargo test`, `cargo test -- --ignored`, `shellcheck` | 137 tests passed, then 27 ignored tests with solc and Anvil passed, including every mutant matrix. Clean. |
+| Translator | `cargo fmt`, `clippy -D warnings`, `cargo test`, `cargo test -- --ignored`, `shellcheck` | 141 tests passed, then 27 ignored tests with solc and Anvil passed, including every mutant matrix. Clean. |
 
 | Example | Rattle proofs passed | EVM matrix | `runtime.hex` SHA-256 (first 16) |
 | --- | --- | --- | --- |
@@ -43,10 +43,10 @@ Each layer answers a different question. A pass in one layer says nothing about 
 | `quote_alt` | 2 | 13 passed | `be641bedf028a8d1` |
 | `balance_math` | 3 | 16 passed | `4dc011bf4f13496e` |
 | `balance_math_alt` | 3 | 16 passed | `3a0b80e0bd8a568f` |
-| `ledger` | 3 | 360 passed | `a16fa46d4381747f` |
-| `ledger_alt` | 3 | 360 passed | `9ebab02fe6ae8dab` |
-| `token` | 3 | 36412 passed | `40f6cb5c8dc7d118` |
-| `token_alt` | 3 | 36412 passed | `d54eeb9ab55bc696` |
+| `ledger` | 3 | 384 passed | `a16fa46d4381747f` |
+| `ledger_alt` | 3 | 384 passed | `9ebab02fe6ae8dab` |
+| `token` | 3 | 36969 passed | `40f6cb5c8dc7d118` |
+| `token_alt` | 3 | 36969 passed | `d54eeb9ab55bc696` |
 | `word_math` | 5 | 28 passed | `7fb4194a8aeca7ef` |
 | `word_math_alt` | 5 | 28 passed | `43cdf35365d70fa5` |
 | `managed_token` | 5 | 46884 passed | `7ef56e2490d904e2` |
@@ -56,7 +56,7 @@ Each layer answers a different question. A pass in one layer says nothing about 
 
 - **Authoring: met.** `ledger`, `ledger_alt`, `token` and `token_alt` are declared in `CONTRACT`. Their published `EVM.json` is byte-identical to the former hand-written file, and `tests/declare.rs` checks this. The two token layouts differ only in their roots and compile to different runtimes. `src/declare.rs` rejects duplicate, unknown and ambiguous names and literals, giving line and column and naming the other declaration. A crate with both files is rejected. `failure-cases.sh` shows a broken `CONTRACT` leaves the last good build unchanged.
 - **Arithmetic: met, with a narrower divisor.** `mul_words` multiplies two `uint256` values and `div_words` divides a `uint256` by a `uint64`. Their contracts and guards are proved. They are called from nested arms of `choose`, and `VECTORS` cover M × 1, M × 2, 7 / 2 = 3, division by zero, both failures in unselected arms, limb and half-limb boundaries and seeds, all against `BigUint` models. **Gap:** a `uint256` divisor stays open, because Rattle has no loops and long division exceeds the 64-path guard predicate.
-- **Managed token: met on sampled histories.** The RFC rows, the ERC-20 scenarios and two seeded 256-call histories run on both layouts. After every step the runner compares balances, supply, owner, minters, allowances, raw storage, exact writes and logs with `src/oracle/managed.rs`. A failed call must revert with no logs and no change. The runner also checks that the runtime's balances over the named accounts sum to its `totalSupply`. Ten mutant runtimes are rejected, including the two arithmetic traps.
+- **Managed token: met on sampled histories.** The RFC rows, the ERC-20 scenarios and two seeded 256-call histories run on both layouts. After every step the runner compares balances, supply, owner, minters, allowances, raw storage, exact writes and logs with `src/oracle/managed.rs`. A failed call must revert with no logs and no change. The runner also checks that the runtime's balances over the named accounts sum to its `totalSupply`; it does the same for `ledger` and `token`. Thirteen mutant runtimes are rejected, including the two arithmetic traps and three that drop or misdirect an authorization check.
 - **Evidence: met locally.** Substituted MIR is rejected in both directions, and so is a harness over another crate. The binding is described in `rattle/defs.bzl`, `rattle/export/src/main.rt` and the [RFC index](../../../docs/rfcs/README.md). The `runtime-proofs` CI job runs `check.sh` and `mutants.sh` on pinned Lean. It has passed locally but not yet on GitHub.
 
 ## Unchanged artifacts
