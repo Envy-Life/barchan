@@ -17,6 +17,8 @@
 //! <endpoint> select_swapped          the same with k = 0 and k = 1 exchanged
 //! ledger supply <R> balances <R>     RFC 0006's ledger, with its fields at these roots (`ledger`)
 //! token supply <R> balances <R> allowances <R>   RFC 0007's token, likewise (`token`)
+//! managed owner <R> minters <R> supply <R> balances <R> allowances <R>
+//!                                    RFC 0017's managed token, likewise (`managed`)
 //! ```
 //!
 //! A word line names a contract plan's ABI endpoint rather than a MIR function, so the binding of words to
@@ -30,17 +32,19 @@ use anyhow::{Result, anyhow, bail};
 use crate::mir::export::decimal;
 
 pub mod ledger;
+pub mod managed;
 pub mod token;
 pub mod words;
 
 pub use ledger::LedgerModel;
+pub use managed::ManagedModel;
 pub use token::TokenModel;
 pub use words::Words;
 
 use num_bigint::BigUint;
 
 use crate::address::Address;
-use crate::codegen::abi::keccak256;
+use crate::codegen::abi::{AbiType, keccak256};
 use crate::scenarios::Action;
 
 /// One log the contract must emit, without the emitting address.
@@ -83,11 +87,26 @@ pub fn word(v: &BigUint) -> Option<[u8; 32]> {
 /// creation must fail on them: any value, other than exactly two words, or a holder word with high bits set.
 /// The ledger and the token share this constructor (RFC 0006 D3, RFC 0007).
 pub fn constructor_args(args: &[u8], value: u64) -> Option<(Address, BigUint)> {
-    if value != 0 || args.len() != 64 || args[..12].iter().any(|b| *b != 0) {
+    let ([holder], supply) = constructor_words::<1>(args, value)?;
+    Some((holder, supply))
+}
+
+/// Decodes `N` address words and then one `uint256` word, the arguments of a nonpayable constructor, or `None`
+/// where creation must fail on them: any value, other than exactly `N + 1` words, or an address word with
+/// high bits set.
+pub fn constructor_words<const N: usize>(args: &[u8], value: u64) -> Option<([Address; N], BigUint)> {
+    if value != 0 || args.len() != 32 * (N + 1) {
         return None;
     }
-    let holder = Address(args[12..32].try_into().expect("checked: 64 bytes"));
-    Some((holder, BigUint::from_bytes_be(&args[32..64])))
+    let (heads, last) = args.split_at(32 * N);
+    let mut addresses = [Address::ZERO; N];
+    for (address, w) in addresses.iter_mut().zip(heads.chunks(32)) {
+        if w[..12].iter().any(|b| *b != 0) {
+            return None;
+        }
+        *address = Address(w[12..].try_into().expect("a 32-byte chunk"));
+    }
+    Some((addresses, BigUint::from_bytes_be(last)))
 }
 
 /// A stateful contract's independent model, which `evmtest::run_scenarios` drives on mined transactions
@@ -99,6 +118,15 @@ pub trait Stateful {
 
     /// The function signatures the contract must expose.
     fn signatures(&self) -> &'static [&'static str];
+
+    /// The kind of each constructor argument word, by position, as every `deploy` line must list them.
+    fn constructor(&self) -> &'static [AbiType];
+
+    /// Whether the contract's supply is the sum of its balances, so the runner also checks after each step
+    /// that the runtime's `balanceOf` over the named accounts and transfer parties sums to its `totalSupply`.
+    /// A model must state it: the ledger, the token and the managed token all keep it, the last although it
+    /// mints and burns.
+    fn supply_is_sum_of_balances(&self) -> bool;
 
     /// A deployment with `args` appended to the creation code and `value` sent, or `None` where creation
     /// must fail.
@@ -113,6 +141,13 @@ pub trait Stateful {
 
     /// Every storage position to check after a step: a label, the position and the expected word.
     fn positions(&self, state: &Self::State, accounts: &[(String, Address)]) -> Vec<(String, [u8; 32], BigUint)>;
+
+    /// A property every state the model reaches must have, checked after each step: `Err` describes the
+    /// violation. Since the getters are checked against the same state, a property of the named accounts
+    /// also holds of what the contract reports.
+    fn invariant(&self, _state: &Self::State, _accounts: &[(String, Address)]) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// One function's expected arithmetic.
@@ -128,6 +163,8 @@ pub enum Expected {
     Ledger(LedgerModel),
     /// RFC 0007's token model, under the name `token`.
     Token(TokenModel),
+    /// RFC 0017's managed token model, under the name `managed`.
+    Managed(ManagedModel),
 }
 
 impl Expected {
@@ -137,7 +174,7 @@ impl Expected {
             Expected::Add { k } => x.checked_add(k)?,
             Expected::Piecewise { t, a, .. } if x < t => x.checked_add(a)?,
             Expected::Piecewise { t, m, .. } => (x - t).checked_mul(m)?,
-            Expected::Words(_) | Expected::Ledger(_) | Expected::Token(_) => return None,
+            Expected::Words(_) | Expected::Ledger(_) | Expected::Token(_) | Expected::Managed(_) => return None,
         };
         (y <= max).then_some(y)
     }
@@ -155,7 +192,7 @@ impl Oracle {
         for (i, line) in text.lines().enumerate() {
             let bad = || {
                 anyhow!(
-                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers|spend|mul|div|select|select_swapped` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>`, found `{line}`",
+                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers|spend|mul|div|select|select_swapped` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>` or `managed owner <R> minters <R> supply <R> balances <R> allowances <R>`, found `{line}`",
                     i + 1
                 )
             };
@@ -181,6 +218,16 @@ impl Oracle {
                         bail!("ORACLE line {}: the token's roots must differ", i + 1);
                     }
                     ("token", Expected::Token(TokenModel { supply_root, balances_root, allowances_root }))
+                }
+                ["managed", "owner", o, "minters", m, "supply", s, "balances", b, "allowances", a] => {
+                    let root = |r: &str| decimal::<u64>(r).map_err(|_| bad());
+                    let roots = [root(o)?, root(m)?, root(s)?, root(b)?, root(a)?];
+                    if roots.iter().enumerate().any(|(i, r)| roots[..i].contains(r)) {
+                        bail!("ORACLE line {}: the managed token's roots must differ", i + 1);
+                    }
+                    let [owner_root, minters_root, supply_root, balances_root, allowances_root] = roots;
+                    let token = TokenModel { supply_root, balances_root, allowances_root };
+                    ("managed", Expected::Managed(ManagedModel { owner_root, minters_root, token }))
                 }
                 [name, keyword] if Words::parse(keyword).is_some() => {
                     (*name, Expected::Words(Words::parse(keyword).expect("matched")))
@@ -244,6 +291,14 @@ impl Oracle {
         }
     }
 
+    /// RFC 0017's managed token model, if the oracle selects it.
+    pub fn managed(&self) -> Option<ManagedModel> {
+        match self.expected("managed")? {
+            Expected::Managed(m) => Some(m),
+            _ => None,
+        }
+    }
+
     pub fn lists(&self, function: &str) -> bool {
         self.expected(function).is_some()
     }
@@ -266,6 +321,35 @@ mod tests {
         let alt = Oracle::parse("quote piecewise 4 2 2\n").unwrap();
         let q = |x| alt.eval("quote", 65535, x);
         assert_eq!((q(3), q(4), q(32771), q(32772)), (Some(5), Some(0), Some(65534), None));
+    }
+
+    #[test]
+    fn the_managed_line_names_five_distinct_roots() {
+        let o = Oracle::parse("managed owner 3 minters 4 supply 0 balances 1 allowances 2\n").unwrap();
+        let m = o.managed().unwrap();
+        assert_eq!((m.owner_root, m.minters_root, m.token.supply_root, m.token.allowances_root), (3, 4, 0, 2));
+        assert_eq!((o.token(), o.ledger()), (None, None));
+        for bad in [
+            "managed owner 3 minters 3 supply 0 balances 1 allowances 2",
+            "managed owner 3 minters 4 supply 0 balances 1 allowances 0",
+            "managed owner 3 minters 4 supply 0 balances 1",
+        ] {
+            assert!(Oracle::parse(bad).is_err(), "`{bad}` was accepted");
+        }
+    }
+
+    #[test]
+    fn constructor_words_reject_value_length_and_dirty_addresses() {
+        let a = Address([0x11; 20]);
+        let args = [a.word(), Address([0x22; 20]).word(), word(&BigUint::from(7u8)).unwrap()].concat();
+        let ([x, y], supply) = constructor_words::<2>(&args, 0).unwrap();
+        assert_eq!((x, y.0[0], supply), (a, 0x22, BigUint::from(7u8)));
+        assert!(constructor_words::<2>(&args, 1).is_none());
+        assert!(constructor_words::<2>(&args[..64], 0).is_none());
+        assert!(constructor_words::<1>(&args, 0).is_none());
+        let mut dirty = args.clone();
+        dirty[32 + 11] = 1;
+        assert!(constructor_words::<2>(&dirty, 0).is_none());
     }
 
     #[test]

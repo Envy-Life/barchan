@@ -81,9 +81,10 @@ pub fn run_contract(
     Ok(report)
 }
 
-/// RFC 0006: runs a stateful contract plan's `SCENARIOS` against the oracle's stateful model (`ledger`, or
-/// RFC 0007's `token`) on mined transactions. Each `deploy` line creates a fresh contract from the published creation code. Returns the
-/// report and the deployment record (D9), which the caller keeps only if every check passed.
+/// RFC 0006: runs a stateful contract plan's `SCENARIOS` against the oracle's stateful model (`ledger`,
+/// RFC 0007's `token` or RFC 0017's `managed`) on mined transactions. Each `deploy` line creates a fresh
+/// contract from the published creation code. Returns the report and the deployment record (D9), which the
+/// caller keeps only if every check passed.
 pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<(Report, Value)> {
     let p = published(dir)?;
     let Some(Wrapper::Contract(plan)) = &p.wrapper else {
@@ -94,11 +95,14 @@ pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scen
     }
     let node = Node::start(anvil)?;
     let mut report = Report { passed: vec![], failed: vec![] };
-    let steps = match (oracle.ledger(), oracle.token()) {
-        (Some(model), None) => stateful::run(&node, &p, &model, scenarios, &mut report)?,
-        (None, Some(model)) => stateful::run(&node, &p, &model, scenarios, &mut report)?,
-        (Some(_), Some(_)) => bail!("the oracle selects both `ledger` and `token`; a contract has one model"),
-        (None, None) => bail!("the oracle does not select a stateful model such as `ledger` or `token`"),
+    let steps = match (oracle.ledger(), oracle.token(), oracle.managed()) {
+        (Some(model), None, None) => stateful::run(&node, &p, &model, scenarios, &mut report)?,
+        (None, Some(model), None) => stateful::run(&node, &p, &model, scenarios, &mut report)?,
+        (None, None, Some(model)) => stateful::run(&node, &p, &model, scenarios, &mut report)?,
+        (None, None, None) => {
+            bail!("the oracle does not select a stateful model such as `ledger`, `token` or `managed`")
+        }
+        _ => bail!("the oracle selects more than one of `ledger`, `token` and `managed`; a contract has one model"),
     };
     let manifest = dir.join("build.json");
     let build_json = std::fs::read(&manifest).with_context(|| format!("could not read {}", manifest.display()))?;
