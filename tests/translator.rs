@@ -1,36 +1,19 @@
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 
 use serde_json::json;
 
+use common::{generate, load, text};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
-use rattle_evm::codegen::yul;
 use rattle_evm::guard::{guard_crate, parse_table, table_crate};
 use rattle_evm::mir::analysis::{Domain, domain};
-use rattle_evm::mir::export::{self, Export};
+use rattle_evm::mir::export;
 use rattle_evm::mir::interp::interpret;
 use rattle_evm::mir::ir::item_id;
 use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.txt"))
-}
-
-fn text(name: &str) -> String {
-    std::fs::read_to_string(fixture(name)).unwrap()
-}
-
-fn load(name: &str) -> Export {
-    export::parse(&text(name)).unwrap()
-}
-
-fn generate(e: &Export) -> String {
-    for f in &e.functions {
-        validate(f).unwrap();
-    }
-    yul::generate(e, &Abi::of(e).unwrap())
-}
 
 #[test]
 fn selector_matches_the_rfc() {

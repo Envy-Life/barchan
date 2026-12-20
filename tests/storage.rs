@@ -5,32 +5,20 @@
 //! the pinned solc and Anvil (`RATTLE_EVM_SOLC`, `RATTLE_EVM_ANVIL`) and is ignored by default. It is not a
 //! proved run: use `rattle-evm test rattle/examples/stored_counter` for that.
 
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+mod common;
+
+use std::path::Path;
 
 use serde_json::{Value, json};
 
-use rattle_evm::artifacts::{self, Options};
+use common::{fake_solc, load, manifest, publish, swap_bytecode, text, tools, wrapper, write_manifest};
+use rattle_evm::artifacts;
 use rattle_evm::codegen;
 use rattle_evm::evmtest;
-use rattle_evm::mir::export::{self, Export};
+use rattle_evm::mir::export;
 use rattle_evm::oracle::Oracle;
-use rattle_evm::wrapper::{Wrapper, WrapperFile};
 
 const CONFIG: &str = r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0}"#;
-
-fn text(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.txt"));
-    std::fs::read_to_string(path).unwrap()
-}
-
-fn load(name: &str) -> Export {
-    export::parse(&text(name)).unwrap()
-}
-
-fn wrapper(config: &str) -> Wrapper {
-    Wrapper::parse(config.as_bytes()).unwrap()
-}
 
 fn yul(name: &str) -> String {
     codegen::contract(&load(name), Some(&wrapper(CONFIG))).unwrap().1
@@ -108,34 +96,6 @@ fn configurations_that_do_not_fit_the_export_name_the_crate_and_field() {
     }
 }
 
-/// A solc that prints fixed bytecode for the `Counter` object, so publication runs without the toolchain.
-fn fake_solc(dir: &Path) -> PathBuf {
-    let path = dir.join("solc");
-    let evm = r#"{"evm":{"bytecode":{"object":"6000"},"deployedBytecode":{"object":"00"}}}"#;
-    let script = format!(
-        "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo \"Version: 0.8.30+commit.73712a01.Linux.g++\"; exit; }}\ncat >/dev/null\necho '{{\"contracts\":{{\"counter.yul\":{{\"Counter\":{evm}}}}}}}'\n"
-    );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
-}
-
-/// Builds `fixture` into `<out>/<crate>/`, wrapped by `config` if given, and returns that directory.
-fn publish(out: &Path, solc: &Path, fixture: &str, config: Option<&str>) -> PathBuf {
-    let text = text(fixture);
-    let export = export::parse(&text).unwrap();
-    let opts = Options {
-        export: &export,
-        export_bytes: text.as_bytes(),
-        out_root: out,
-        solc,
-        proof: json!({ "status": "unchecked" }),
-        inputs: vec![],
-    };
-    let file = config.map(|c| WrapperFile { wrapper: wrapper(c), bytes: c.as_bytes().to_vec() });
-    artifacts::build_wrapped(&opts, file.as_ref()).unwrap().dir
-}
-
 #[test]
 fn wrapped_builds_record_schema_3_and_replay() {
     let tmp = tempfile::tempdir().unwrap();
@@ -143,7 +103,7 @@ fn wrapped_builds_record_schema_3_and_replay() {
     let config = format!("{CONFIG}\n");
     let dir = publish(&tmp.path().join("out"), &solc, "real-counter", Some(&config));
 
-    let manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("build.json")).unwrap()).unwrap();
+    let manifest = manifest(&dir);
     assert_eq!(manifest["schema"], "rattle-evm.build/3");
     assert_eq!(manifest["wrapper"], wrapper(CONFIG).json());
     assert_eq!(
@@ -163,8 +123,7 @@ fn wrapped_builds_record_schema_3_and_replay() {
 
     // The same export without EVM.json is the unchanged pure contract under schema 2.
     let pure = publish(&tmp.path().join("pure"), &solc, "real-counter", None);
-    let manifest: Value = serde_json::from_slice(&std::fs::read(pure.join("build.json")).unwrap()).unwrap();
-    assert_eq!(manifest["schema"], "rattle-evm.build/2");
+    assert_eq!(common::manifest(&pure)["schema"], "rattle-evm.build/2");
     assert!(!pure.join("EVM.json").exists());
     assert!(evmtest::published(&pure).unwrap().wrapper.is_none());
     // A pure directory may not hold an EVM.json, not even a dangling link.
@@ -186,10 +145,9 @@ enum Tamper {
 impl Tamper {
     fn apply(&self, dir: &Path) {
         let edit_manifest = |f: &dyn Fn(&mut Value)| {
-            let path = dir.join("build.json");
-            let mut m: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            let mut m = manifest(dir);
             f(&mut m);
-            std::fs::write(&path, serde_json::to_string_pretty(&m).unwrap()).unwrap();
+            write_manifest(dir, &m);
         };
         match self {
             Tamper::Write(name, text) => std::fs::write(dir.join(name), text).unwrap(),
@@ -254,8 +212,7 @@ fn edited_wrapped_artifacts_fail_replay_before_deployment() {
 #[test]
 #[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
 fn stored_fixtures_run_on_anvil() {
-    let solc = PathBuf::from(std::env::var("RATTLE_EVM_SOLC").expect("RATTLE_EVM_SOLC"));
-    let anvil = PathBuf::from(std::env::var("RATTLE_EVM_ANVIL").expect("RATTLE_EVM_ANVIL"));
+    let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
     for (fixture, k) in [("real-counter", 1), ("add_two", 2)] {
         let dir = publish(&tmp.path().join(fixture), &solc, fixture, Some(CONFIG));
@@ -274,8 +231,7 @@ fn stored_fixtures_run_on_anvil() {
 #[test]
 #[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
 fn mined_checks_catch_what_simulation_misses() {
-    let solc = PathBuf::from(std::env::var("RATTLE_EVM_SOLC").expect("RATTLE_EVM_SOLC"));
-    let anvil = PathBuf::from(std::env::var("RATTLE_EVM_ANVIL").expect("RATTLE_EVM_ANVIL"));
+    let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
     // Under a mined transaction's 1,000,000 gas `lt(gas(), 5000000)` is 1; under `eth_call` it is 0.
     let mutants = [
@@ -298,15 +254,7 @@ fn mined_checks_catch_what_simulation_misses() {
         let dir = publish(&tmp.path().join(format!("m{i}")), &solc, "real-counter", Some(CONFIG));
         let yul = std::fs::read_to_string(dir.join("counter.yul")).unwrap();
         assert_eq!(yul.matches(from).count(), 1, "{what}: `{from}` must occur once");
-        let compiled =
-            rattle_evm::tools::solc::compile(&solc, "counter.yul", "Counter", &yul.replace(from, to)).unwrap();
-        let mut manifest: Value = serde_json::from_slice(&std::fs::read(dir.join("build.json")).unwrap()).unwrap();
-        for (name, code) in [("creation.hex", &compiled.creation), ("runtime.hex", &compiled.runtime)] {
-            let text = format!("0x{}\n", hex::encode(code));
-            std::fs::write(dir.join(name), &text).unwrap();
-            manifest["outputs"][name] = json!({ "sha256": artifacts::sha256_hex(text.as_bytes()) });
-        }
-        std::fs::write(dir.join("build.json"), serde_json::to_string_pretty(&manifest).unwrap()).unwrap();
+        swap_bytecode(&dir, &solc, &yul.replace(from, to));
         let report = evmtest::run(&dir, &anvil, &oracle, None).unwrap();
         assert!(report.failed.iter().any(|f| f.contains(needle)), "{what}: not caught; failures {:#?}", report.failed);
     }
