@@ -1,5 +1,7 @@
 # Working on rattle-evm
 
+For Wave 2, read the [four-PR plan](docs/rfcs/wave-2.md) and your assigned RFC first. Use one branch and one implementation PR per row. The Wave 1 assignments apply only to the earlier work.
+
 This is a local compiler experiment. Start with [RFC 0001](docs/rfcs/0001-counter.md) for the accepted subset, call matrix and proof assumptions. Use the [README](README.md) for toolchain setup.
 
 ## Wave 1 runs in parallel
