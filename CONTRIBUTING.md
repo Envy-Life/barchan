@@ -4,7 +4,7 @@ rattle-evm is a research compiler. A change is useful when it states what it cla
 
 ## Before you start
 
-- Run the [quick start](README.md#quick-start): `cargo test --locked` and `python3 -I scripts/check-docs.py`.
+- Run the [fast checks](#checks), at least the [quick start](README.md#quick-start)'s `cargo test --locked` and `python3 -I scripts/check-docs.py`.
 - Read the [architecture guide](docs/architecture.md) to find the module that owns the behavior you want to change, and [what each check establishes](docs/verification-claims.md) to choose the evidence.
 - A new contract feature starts as an RFC. Follow the [RFC guide](.agents/skills/rattle-rfc/SKILL.md) and the [RFC index](docs/rfcs/README.md). A fix, a test or a documentation change needs no RFC.
 
@@ -48,18 +48,20 @@ A PR that changes a shared compiler path (codegen, MIR reading, the plan, public
 
 ## Checks
 
-| Check | Command | CI |
-| --- | --- | --- |
-| Format | `cargo fmt --all -- --check` | yes |
-| Lints | `cargo clippy --locked --all-targets -- -D warnings` | yes |
-| Translator tests | `cargo test --locked` | yes |
-| Minimum Rust | `cargo +1.89 check --locked --all-targets` | yes |
-| Rustdoc | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps` | yes |
-| Shell | `shellcheck -x scripts/*.sh verification/*.sh` | yes |
-| Docs and agent entry points | `python3 -I scripts/check-docs.py` | yes |
-| Runtime proofs on translated fixtures | [verification README](verification/README.md#commands) | yes |
-| Anvil tests | `cargo test --locked -- --ignored`, after `eval "$(scripts/setup-toolchain.sh --env)"` | no |
-| Checked builds, failure cases, all Lean bindings | `scripts/evidence-report.sh "$(mktemp -d)/report" --failure-cases` | no |
+The first seven rows are the **fast checks**. They need no toolchain beyond Rust (with the `rustfmt` and `clippy` components and a 1.89 toolchain), `python3` and shellcheck, and run in under a minute. Run them before every PR.
+
+| Check | Command | Needs | CI |
+| --- | --- | --- | --- |
+| Format | `cargo fmt --all -- --check` | no toolchain | yes |
+| Lints | `cargo clippy --locked --all-targets -- -D warnings` | no toolchain | yes |
+| Translator tests | `cargo test --locked` | no toolchain | yes |
+| Minimum Rust | `cargo +1.89 check --locked --all-targets` | no toolchain | yes |
+| Rustdoc | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps` | no toolchain | yes |
+| Shell | `shellcheck -x scripts/*.sh verification/*.sh` | no toolchain | yes |
+| Docs and agent entry points | `python3 -I scripts/check-docs.py` | no toolchain | yes |
+| Runtime proofs on translated fixtures | [verification README](verification/README.md#commands) | solc, Lean, Anvil | yes |
+| Anvil tests | `cargo test --locked -- --ignored`, after `eval "$(scripts/setup-toolchain.sh --env)"` | solc, Anvil | no |
+| Checked builds, failure cases, all Lean bindings | `scripts/evidence-report.sh "$(mktemp -d)/report" --failure-cases` | everything, including Rattle | no |
 
 Follow the [Rust standard](docs/standards/rust.md) in code you change. Document public interfaces with their units, invariants and errors. Each new check needs an example of the failure it reports and how to fix it, like the one in `scripts/check-docs.py`.
 

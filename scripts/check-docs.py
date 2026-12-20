@@ -12,7 +12,8 @@ Checks every tracked Markdown file outside the Rattle submodule:
 - Each `.agents/skills/<name>/SKILL.md` starts with front matter whose `name` is `<name>` and which has a
   `description`.
 
-Prints one `path:line: problem` line per failure and exits 1 if there is any; for example
+Prints `check-docs: ok` and exits 0 when everything resolves. Otherwise it prints one `path:line: problem` line
+per failure and exits 1; for example
 `docs/rfcs/0006-stateful-contracts.md:55: no such file: ../../src/oracle.rs`. Fix the link, or the heading it
 points to, and run it again. Uses only the Python standard library and `git`.
 """
@@ -119,10 +120,12 @@ def main():
     tracked = subprocess.run(
         ["git", "-C", ROOT, "ls-files", "-z", "--", "*.md"], check=True, capture_output=True, text=True
     ).stdout.split("\0")
+    checked = 0
     for rel in sorted(f for f in tracked if f and not f.startswith("vendor/")):
         path = os.path.join(ROOT, rel)
         if not os.path.islink(path):
             check_links(path)
+            checked += 1
     check_link_to("CLAUDE.md", "AGENTS.md")
     check_link_to(".claude/skills", "../.agents/skills")
     check_skills()
@@ -131,6 +134,7 @@ def main():
     if problems:
         print(f"check-docs: {len(problems)} problems", file=sys.stderr)
         return 1
+    print(f"check-docs: ok, {checked} Markdown files")
     return 0
 
 

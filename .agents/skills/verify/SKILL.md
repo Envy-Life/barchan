@@ -9,12 +9,14 @@ Choose checks that can disprove the claim. Exercise the affected user path with 
 
 ## Translator
 
-Run from the repository root. [CI](../../../.github/workflows/ci.yml) covers these fast checks, and the [runtime theorems](#specialized-checks) on the translated fixtures with their Anvil comparison. It skips Rattle and the ignored tests. [What each check establishes](../../../docs/verification-claims.md) lists every claim, its command and whether CI runs it.
+Run the fast checks from the repository root: the first seven rows of the [contributor guide's checks](../../../CONTRIBUTING.md#checks), which need no pinned toolchain. [CI](../../../.github/workflows/ci.yml) runs them, and also the [runtime theorems](#specialized-checks) on the translated fixtures with their Anvil comparison, which need solc, Lean and Anvil. It skips Rattle and the ignored tests. [What each check establishes](../../../docs/verification-claims.md) lists every claim, its command and whether CI runs it.
 
 ```sh
 cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+cargo +1.89 check --locked --all-targets
+RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 shellcheck -x scripts/*.sh verification/*.sh
 python3 -I scripts/check-docs.py
 ```

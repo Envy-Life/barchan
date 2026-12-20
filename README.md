@@ -19,18 +19,18 @@ cargo test --locked                # translator tests; 27 tests that need solc a
 python3 -I scripts/check-docs.py   # documentation links and agent entry points
 ```
 
-Neither command writes outside `target/`, so `git status` stays clean. CI runs the same checks plus formatting, clippy, rustdoc, the minimum Rust version and shellcheck; [CONTRIBUTING.md](CONTRIBUTING.md) lists them.
+Neither command changes a tracked file: Cargo writes only to its target directory, so `git status` stays clean. CI also runs formatting, clippy, rustdoc, the minimum Rust version and shellcheck, which need rustup's `rustfmt` and `clippy` components, a 1.89 toolchain and [shellcheck](https://www.shellcheck.net/). The [checks table](CONTRIBUTING.md#checks) lists all of them; the ones marked "no toolchain" are the fast checks.
 
 ## What each level of checking needs
 
 | Level | Adds | Platform | Time | Memory and disk | Submodule |
 | --- | --- | --- | --- | --- | --- |
-| Fast check | Translator tests, docs check | Any that runs Rust 1.89; CI uses x86-64 Linux | Seconds | Under 1 GiB | Not needed |
+| Fast check | Translator tests, docs check | x86-64 Linux in CI; other platforms are untested | Seconds | Under 1 GiB | Not needed |
 | Local EVM runs | `cargo test -- --ignored`, `translate` and `test-artifacts` on loopback Anvil | x86-64 Linux | Minutes | Under 1 GiB | Not needed |
 | Runtime proofs | Lean theorems, binding and negative controls ([verification README](verification/README.md#commands)) | x86-64 Linux | About 5 minutes for a clean proof build | About 4 GiB for Lean, plus the proof build | Not needed |
 | Full checked build | Rattle source and guard proofs for every example | x86-64 Linux with GNU coreutils 8.31 or later | 84 minutes to bootstrap Rattle on 28 cores (upstream budgets 4 to 6 hours on 12), then minutes per example | About 32 GiB of memory; about 6 GiB for the compiler and 5 GiB of Bazel output per checkout | `vendor/rattle` |
 
-`scripts/setup-toolchain.sh` installs every pinned tool into the checkout's git-ignored `.toolchain/` and checks each download against its digest. It never changes files outside the checkout, except for a reusable copy of the compiler in `~/.cache/rattle-evm/`.
+`scripts/setup-toolchain.sh` installs every pinned tool into the checkout's git-ignored `.toolchain/` and checks each download against its digest. Outside the checkout it writes only a reusable copy of the compiler in `~/.cache/rattle-evm/`, and with `--rattle` it adds rustup's musl target for the bootstrap. Bazel keeps its output under `~/.cache/bazel/`.
 
 ## Milestones
 
