@@ -1,12 +1,14 @@
 import Lean.Data.Json
 import RattleVerify.Mir
 import RattleVerify.Runtimes
+import RattleVerify.Proof.Create
 
 /-!
 # Binding a build directory to a theorem
 
-Reads an RFC 0001 artifact set (`build.json` schema 2, `abi.json`, `mir.txt`, `runtime.hex`) and
-decides which theorem, if any, covers it. A file digest alone binds nothing: the decision is
+Reads an RFC 0001 artifact set (`build.json` schema 2, `abi.json`, `mir.txt`, `runtime.hex`), or a
+Wave 1 storage or caller set (schema 3, which adds `EVM.json` and `creation.hex`), and decides
+which theorem, if any, covers it. A file digest alone binds nothing: the decision is
 the equality of the whole runtime with a proved literal, together with the parsed MIR term's
 admitted constant.
 
@@ -192,12 +194,21 @@ structure Inputs where
   abiJson : String
   mirTxt : String
   runtimeHex : String
+  /-- Present when the directory holds them; schema 3 requires both. -/
+  creationHex : Option String := none
+  evmJson : Option String := none
   /-- SHA-256 of every regular file in the directory, by name. -/
   digests : List (String × String)
 
 structure Binding where
   k : Nat
+  /-- `pure`, `stored-counter` or `caller`. -/
+  kind : String
   theorem_ : String
+  /-- The creation theorem, for schema 3. -/
+  creationTheorem : Option String := none
+  /-- The caller theorem's allowed address. -/
+  allowed : Option String := none
   crate : String
   target : String
   compiler : String
@@ -229,15 +240,117 @@ def checkSourceProof (build : Json) : B Json := do
     pure proof
   | other => fail "SOURCE_STATUS" s!"unknown proof.status `{other}`"
 
+def schema2 : String := "rattle-evm.build/2"
+def schema3 : String := "rattle-evm.build/3"
+
+/-- `0x<lowercase hex>\n`, decoded. -/
+def hexFile (text code name : String) : B (List UInt8) := do
+  let some hex := (text.dropPrefix? "0x").bind (·.toString.dropSuffix? "\n")
+    | fail code s!"{name} must be `0x<hex>\\n`"
+  let some bytes := decodeHex hex.toString | fail code s!"{name} is not lowercase hex"
+  pure bytes
+
+/-! ## Schema 3: the Wave 1 storage and caller contracts -/
+
+/-- The addresses the caller theorems cover, as `EVM.json` spells them. Trusted, like
+`literalFor`: this table ties a configured address to a runtime literal and its theorem. -/
+def callerFor : String → Option (List UInt8 × String)
+  | "0x1111111111111111111111111111111111111111" => some (Runtimes.callerA, "RattleVerify.Proof.callerA_correct")
+  | "0x2222222211111111111111111111111111111111" => some (Runtimes.callerB, "RattleVerify.Proof.callerB_correct")
+  | _ => none
+
+def storedFor : Nat → Option (List UInt8 × String)
+  | 1 => some (Runtimes.storedCounter, "RattleVerify.Proof.storedCounter_correct")
+  | 2 => some (Runtimes.storedAddTwo, "RattleVerify.Proof.storedAddTwo_correct")
+  | _ => none
+
+def abiParam (ty : String) : Json := Json.mkObj [("name", ""), ("type", ty), ("internalType", ty)]
+
+def abiFn (name mutability : String) (inputs outputs : List String) : Json :=
+  Json.mkObj [("type", "function"), ("name", name), ("stateMutability", mutability),
+    ("inputs", Json.arr (inputs.map abiParam).toArray), ("outputs", Json.arr (outputs.map abiParam).toArray)]
+
+def endpoint (name sig sel : String) (inputs outputs : List String) (mutability : String)
+    (source : Option (String × String)) : Json :=
+  Json.mkObj [("name", name), ("signature", sig), ("selector", sel),
+    ("inputs", Json.arr (inputs.map Json.str).toArray), ("outputs", Json.arr (outputs.map Json.str).toArray),
+    ("mutability", mutability),
+    ("source_item", match source with
+      | some (item, id) => Json.mkObj [("item", item), ("item_id", id)]
+      | none => Json.null)]
+
+/-- Bind a schema 3 directory: the configuration, endpoints, ABI, runtime and creation code must
+be exactly those a theorem covers. -/
+def bindWrapped (i : Inputs) (build : Json) (mir : MirFacts) (sourceProof : Json) : B Binding := do
+  -- The source item the manifest records is the one `mir.txt` holds.
+  need ((← field build ["mir", "schema"]) == Json.num 2 &&
+        (← field build ["mir", "items"]) == Json.arr #[Json.mkObj [("item", mir.item), ("item_id", mir.itemId)]])
+    "MANIFEST_IDENTITY" "mir.items differs from mir.txt"
+  -- The configuration: the published file, the manifest's copy and its input digest agree.
+  let some evmText := i.evmJson | fail "DIGEST_MISMATCH" "EVM.json is missing"
+  let wrapper ← field build ["wrapper"]
+  match Json.parse evmText with
+  | .ok j => need (j == wrapper) "WRAPPER_MISMATCH" "EVM.json differs from build.json's wrapper"
+  | .error e => fail "WRAPPER_MISMATCH" s!"EVM.json: {e}"
+  let some evmDigest := i.digests.lookup "EVM.json" | fail "DIGEST_MISMATCH" "EVM.json is missing"
+  need ((← str build ["inputs", "EVM.json", "sha256"]) == evmDigest) "DIGEST_MISMATCH"
+    "inputs.EVM.json is not the published EVM.json"
+  let step := mir.item.drop (mir.crate.length + 2) |>.toString
+  let source := some (mir.item, mir.itemId)
+  let (kind, literal, theorem_, allowed, endpoints, abi) ← match (← str build ["wrapper", "kind"]) with
+    | "stored-counter" => do
+      need (wrapper == Json.mkObj [("version", 1), ("kind", "stored-counter"), ("step", step), ("slot", 0)])
+        "WRAPPER_MISMATCH" "only a version 1 stored counter of slot 0 stepping the exported function is proved"
+      let some (literal, theorem_) := storedFor mir.k | fail "MIR_CONSTANT" s!"no stored theorem for adding {mir.k}"
+      pure ("stored-counter", literal, theorem_, none,
+        Json.arr #[endpoint "get" "get()" "0x6d4ce63c" [] ["uint8"] "view" none,
+                   endpoint "increment" "increment()" "0xd09de08a" [] [] "nonpayable" source],
+        Json.arr #[abiFn "get" "view" [] ["uint8"], abiFn "increment" "nonpayable" [] []])
+    | "caller" => do
+      let allowed ← str build ["wrapper", "allowed"]
+      need (wrapper == Json.mkObj [("version", 1), ("kind", "caller"), ("step", step), ("allowed", allowed)])
+        "WRAPPER_MISMATCH" "only a version 1 caller configuration stepping the exported function is proved"
+      let some (literal, theorem_) := callerFor allowed | fail "WRAPPER_MISMATCH" s!"no caller theorem for {allowed}"
+      need (mir.k == 1) "MIR_CONSTANT" s!"no caller theorem for adding {mir.k}"
+      pure ("caller", literal, theorem_, some allowed,
+        Json.arr #[endpoint "callerAddress" "callerAddress()" "0xfaa8aab1" [] ["address"] "view" none,
+                   endpoint "restrictedStep" "restrictedStep(uint8)" "0xfc64263b" ["uint8"] ["uint8"] "view" source],
+        Json.arr #[abiFn "callerAddress" "view" [] ["address"], abiFn "restrictedStep" "view" ["uint8"] ["uint8"]])
+    | other => fail "WRAPPER_MISMATCH" s!"no theorem for wrapper kind `{other}`"
+  need ((← field build ["endpoints"]) == endpoints) "ABI_MISMATCH" s!"endpoints are not the proved {kind} endpoints"
+  match Json.parse i.abiJson with
+  | .ok j => need (j == abi) "ABI_MISMATCH" s!"abi.json is not the proved {kind} ABI"
+  | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
+  -- The runtime, then the creation code around it.
+  let bytes ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
+  if bytes != literal then
+    match kind with
+    | "stored-counter" =>
+      if some bytes == (storedFor (3 - mir.k)).map (·.1) then
+        fail "MIR_RUNTIME_MISMATCH" s!"mir.txt adds {mir.k} but runtime.hex is the k={3 - mir.k} stored runtime"
+    | _ =>
+      if [Runtimes.callerA, Runtimes.callerB].contains bytes then
+        fail "WRAPPER_MISMATCH" s!"EVM.json allows {allowed.getD ""} but runtime.hex is the other caller runtime"
+    fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) is not the proved {kind} runtime"
+  let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
+  let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
+  need (creation == Proof.deployer bytes) "CREATION_MISMATCH"
+    "creation.hex is not the proved deployer of runtime.hex"
+  pure { k := mir.k, kind, theorem_, creationTheorem := some "RattleVerify.Proof.create_installs", allowed,
+         crate := mir.crate, target := mir.target, compiler := mir.compiler, sourceProof }
+
 def bindArtifacts (i : Inputs) : B Binding := do
   let build ← match Json.parse i.buildJson with
     | .ok j => pure j
     | .error e => fail "MANIFEST_FIELD" s!"build.json: {e}"
-  need ((← str build ["schema"]) == "rattle-evm.build/2") "SCHEMA_UNKNOWN" "build.json schema"
+  let schema ← str build ["schema"]
+  need (schema == schema2 || schema == schema3) "SCHEMA_UNKNOWN" s!"build.json schema `{schema}`"
   -- Integrity: the directory holds exactly build.json plus the listed outputs, with their digests.
   let outputs ← field build ["outputs"]
   let names := keys outputs
-  for req in ["runtime.hex", "mir.txt", "abi.json"] do
+  let required := ["runtime.hex", "mir.txt", "abi.json"] ++
+    (if schema == schema3 then ["creation.hex", "EVM.json"] else [])
+  for req in required do
     need (names.contains req) "MANIFEST_FIELD" s!"outputs lacks {req}"
   let files := i.digests.map (·.1)
   need (files.all fun f => f == "build.json" || names.contains f) "DIGEST_MISMATCH"
@@ -259,6 +372,7 @@ def bindArtifacts (i : Inputs) : B Binding := do
         (← str build ["contract", "target"]) == mir.target &&
         (← str build ["rattle", "compiler_source_hash"]) == mir.compiler) "MANIFEST_IDENTITY"
     "contract or compiler differs from mir.txt"
+  if schema == schema3 then bindWrapped i build mir sourceProof else
   let fns ← match (← field build ["functions"]).getArr? with
     | .ok a => pure a
     | .error _ => fail "MANIFEST_FIELD" "functions"
@@ -271,16 +385,14 @@ def bindArtifacts (i : Inputs) : B Binding := do
   | .ok abi => need (abi == expectedAbi) "ABI_MISMATCH" "abi.json is not `increment(uint8) → uint8`"
   | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
   -- The runtime: the whole byte string must equal the proved literal for this MIR constant.
-  let some hex := (i.runtimeHex.dropPrefix? "0x").bind (·.toString.dropSuffix? "\n")
-    | fail "RUNTIME_FORMAT" "runtime.hex must be `0x<hex>\\n`"
-  let some bytes := decodeHex hex.toString | fail "RUNTIME_FORMAT" "runtime.hex is not lowercase hex"
+  let bytes ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
   let (some literal, some theorem_) := (literalFor mir.k, theoremFor mir.k)
     | fail "MIR_CONSTANT" s!"no theorem for adding {mir.k}"
   if bytes != literal then
     if some bytes == literalFor (3 - mir.k) then
       fail "MIR_RUNTIME_MISMATCH" s!"mir.txt adds {mir.k} but runtime.hex is the k={3 - mir.k} runtime"
     else fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) is not the proved k={mir.k} runtime"
-  pure { k := mir.k, theorem_, crate := mir.crate, target := mir.target, compiler := mir.compiler,
-         sourceProof }
+  pure { k := mir.k, kind := "pure", theorem_, crate := mir.crate, target := mir.target,
+         compiler := mir.compiler, sourceProof }
 
 end RattleVerify.Binder

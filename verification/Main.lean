@@ -8,7 +8,9 @@ and prints the binding as JSON. A mismatch prints `MISMATCH <CODE>: <detail>` an
 one outcome line: `return <hex>`, `revert <hex>`, `invalid <fault>`, `unsupported <pc> <op>` or
 `out-of-fuel`. `rattle-verify spec <k> …` prints the reference outcome in the same form, and
 `rattle-verify table <runtime-hex> <k>` prints model and reference outcomes for the whole
-comparison matrix as tab-separated `value calldata model spec` lines.
+comparison matrix as tab-separated `value calldata model spec` lines. `table-stored <hex> <k>` and
+`table-caller <hex> <allowed>` do the same for the RFC 0008 storage and caller runtimes, across
+initial slot values or across callers and origins.
 -/
 
 open RattleVerify
@@ -71,13 +73,23 @@ def bindCmd (dir : System.FilePath) (digestFile : System.FilePath) : IO UInt32 :
     match ← readArtifact dir name code with
     | .ok text => texts := texts.push text
     | .error (code, detail) => return ← mismatch code detail
+  -- Schema 3 also needs these; the binder decides whether their absence is a mismatch.
+  let mut optional : Array (Option String) := #[]
+  for (name, code) in [("creation.hex", "CREATION_MISMATCH"), ("EVM.json", "WRAPPER_MISMATCH")] do
+    if digests.any (·.1 == name) then
+      match ← readArtifact dir name code with
+      | .ok text => optional := optional.push (some text)
+      | .error (code, detail) => return ← mismatch code detail
+    else optional := optional.push none
   let inputs : Binder.Inputs := {
-    buildJson := texts[0]!, abiJson := texts[1]!, mirTxt := texts[2]!, runtimeHex := texts[3]!, digests }
+    buildJson := texts[0]!, abiJson := texts[1]!, mirTxt := texts[2]!, runtimeHex := texts[3]!,
+    creationHex := optional[0]!, evmJson := optional[1]!, digests }
   match Binder.bindArtifacts inputs with
   | .error m => mismatch m.code m.detail
   | .ok b =>
     IO.println (Json.compress (Json.mkObj [
-      ("k", toJson b.k), ("theorem", toJson b.theorem_), ("crate", toJson b.crate),
+      ("k", toJson b.k), ("kind", toJson b.kind), ("theorem", toJson b.theorem_),
+      ("creation_theorem", toJson b.creationTheorem), ("allowed", toJson b.allowed), ("crate", toJson b.crate),
       ("target", toJson b.target), ("compiler", toJson b.compiler),
       ("source_proof", Json.mkObj [
         ("status", b.sourceProof.getObjValD "status"),
@@ -110,6 +122,68 @@ def tableCmd (code : List UInt8) (k : Nat) : IO UInt32 := do
     IO.println s!"{v}\t0x{hexOf cd}\t{model}\t{showOutcome (Spec.spec k v cd)}"
   pure 0
 
+/-! ## Stateful comparison tables (RFC 0008)
+
+Each line is `σ0 caller origin value calldata model spec`, where an outcome is `return 0x…` or
+`revert 0x…` followed by ` slot0=<n>` for the committed slot 0, or `failed <halt>`. -/
+
+def showTx (σ0 : Nat) : Evm.Tx → String
+  | .ok d σ logs => s!"return 0x{hexOf d} slot0={(σ 0).toNat}" ++ (if logs.isEmpty then "" else " logs")
+  | .revert d => s!"revert 0x{hexOf d} slot0={σ0}"
+  | .failed h => s!"failed {showHalt h}"
+
+def showEffect (σ0 : Nat) : Spec.Effect → String
+  | .ret d slot => s!"return 0x{hexOf d} slot0={slot.getD σ0}"
+  | .revert d => s!"revert 0x{hexOf d} slot0={σ0}"
+
+def storage0 (σ0 : Nat) : Evm.Storage := fun k => if k = 0 then BitVec.ofNat 256 σ0 else 0
+
+def statefulCall (v : Nat) (cd : List UInt8) (caller origin : Nat) : Evm.Call :=
+  { value := BitVec.ofNat 256 v, calldata := cd, caller := BitVec.ofNat 160 caller,
+    origin := BitVec.ofNat 160 origin, address := 0 }
+
+/-- The initial values of slot 0 every stored table runs, around each boundary. -/
+def slotValues : List Nat := [0, 1, 252, 253, 254, 255, 256, 2 ^ 255, 2 ^ 256 - 1]
+
+def storedCalls : List (Nat × List UInt8) :=
+  [(0, Spec.getSelector), (0, Spec.incrementSelector), (1, Spec.incrementSelector), (1, Spec.getSelector),
+   (0, Spec.incrementSelector ++ [0]), (0, Spec.getSelector ++ Spec.encodeWord 0), (0, []),
+   (0, [0xd0, 0x9d, 0xe0]), (0, [0xd0, 0x9d, 0xe0, 0x8b]), (0, Spec.selector ++ Spec.encodeWord 1)]
+
+def storedTableCmd (code : List UInt8) (k : Nat) : IO UInt32 := do
+  for σ0 in slotValues do
+    for (v, cd) in storedCalls do
+      let model := showTx σ0 (Evm.runTx 1000 code (statefulCall v cd 0 0) (storage0 σ0))
+      let spec := showEffect σ0 (Spec.stored k v cd σ0)
+      IO.println s!"{σ0}\t0\t0\t{v}\t0x{hexOf cd}\t{model}\t{spec}"
+  pure 0
+
+/-- Callers that differ from the allowed address in one high byte, one low byte or entirely. -/
+def callerCases (allowed : Nat) : List (Nat × Nat) :=
+  [(allowed, allowed), (allowed, 0), (0, allowed), (allowed ^^^ (1 <<< 159), allowed),
+   (allowed ^^^ 1, allowed), (allowed ^^^ (0x33333333 <<< 128), 0), (2 ^ 160 - 1, 2 ^ 160 - 1)]
+
+def callerCalls : List (Nat × List UInt8) :=
+  let step (x : Nat) := Spec.restrictedStepSelector ++ Spec.encodeWord x
+  [(0, Spec.callerAddressSelector), (0, step 0), (0, step 253), (0, step 254), (0, step 255),
+   (0, step 256), (0, step (2 ^ 256 - 1)), (1, step 0), (1, Spec.callerAddressSelector),
+   (0, step 0 ++ [0]), (0, (step 0).take 35), (0, Spec.callerAddressSelector ++ [0]), (0, [])]
+
+def callerTableCmd (code : List UInt8) (allowed : Nat) : IO UInt32 := do
+  for (c, o) in callerCases allowed do
+    for (v, cd) in callerCalls do
+      let model := showTx 0 (Evm.runTx 1000 code (statefulCall v cd c o) (storage0 0))
+      let spec := showEffect 0 (match Spec.callerStep allowed v cd c with
+        | .ret d => .ret d none
+        | .revert d => .revert d)
+      IO.println s!"0\t0x{Nat.toDigits 16 c |> String.ofList}\t0x{Nat.toDigits 16 o |> String.ofList}\t{v}\t0x{hexOf cd}\t{model}\t{spec}"
+  pure 0
+
+def parseHexNat (s : String) : Option Nat := do
+  let h := (s.dropPrefix? "0x").map (·.toString) |>.getD s
+  let bytes ← Binder.decodeHex (if h.length % 2 == 1 then "0" ++ h else h)
+  pure (Spec.beNat bytes)
+
 def main : List String → IO UInt32
   | ["bind", dir, digests] => bindCmd dir digests
   | ["run", code, value, cd] =>
@@ -122,6 +196,14 @@ def main : List String → IO UInt32
     match Binder.decodeHex ((code.dropPrefix? "0x").map (·.toString) |>.getD code), k.toNat? with
     | some code, some k => tableCmd code k
     | _, _ => do IO.eprintln "usage: table <runtime-hex> <k>"; pure 1
+  | ["table-stored", code, k] =>
+    match Binder.decodeHex ((code.dropPrefix? "0x").map (·.toString) |>.getD code), k.toNat? with
+    | some code, some k => storedTableCmd code k
+    | _, _ => do IO.eprintln "usage: table-stored <runtime-hex> <k>"; pure 1
+  | ["table-caller", code, allowed] =>
+    match Binder.decodeHex ((code.dropPrefix? "0x").map (·.toString) |>.getD code), parseHexNat allowed with
+    | some code, some a => callerTableCmd code a
+    | _, _ => do IO.eprintln "usage: table-caller <runtime-hex> <allowed-address-hex>"; pure 1
   | ["spec", k, value, cd] =>
     match k.toNat?, parseCall value cd with
     | some k, some (v, bytes) => do IO.println (showOutcome (Spec.spec k v bytes)); pure 0
