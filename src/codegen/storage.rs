@@ -7,29 +7,16 @@
 use anyhow::{Result, bail};
 
 use crate::codegen::abi::{AbiFunction, AbiType, Mutability};
+use crate::codegen::resolve_step;
 use crate::codegen::yul::{Entry, REVERT, function_name};
 use crate::mir::export::Export;
-use crate::mir::ir::{IntTy, Ty};
+use crate::mir::ir::IntTy;
 use crate::wrapper::{FILE, StoredCounter};
 
-/// Resolves `config.step` to the export's sole `u8 → u8` function and returns `get()` and `increment()`.
+/// Resolves `config.step` with `resolve_step` and returns `get()` and `increment()`.
 pub fn entries(config: &StoredCounter, export: &Export) -> Result<Vec<Entry>> {
+    let f = resolve_step(export, &config.step, "a stored counter")?;
     let at = || format!("{} {FILE}", export.target);
-    let [f] = export.functions.as_slice() else {
-        let names: Vec<String> = export.functions.iter().map(|f| f.qualified_name()).collect();
-        bail!(
-            "{}: field `step`: a stored counter needs exactly one exported function, found {}",
-            at(),
-            names.join(", ")
-        )
-    };
-    if f.name() != config.step {
-        let (step, name, item) = (&config.step, f.name(), f.qualified_name());
-        bail!("{}: field `step`: `{step}` is not exported; the crate exports `{name}` ({item})", at());
-    }
-    if f.params != [Ty::Int(IntTy::U8)] || f.result != Ty::Int(IntTy::U8) {
-        bail!("{}: field `step`: {} must take one u8 and return u8", at(), f.qualified_name());
-    }
     // `Wrapper::parse` already rejects other slots; a hand-built `StoredCounter` must not slip past.
     if config.slot != 0 {
         bail!("{}: field `slot`: unsupported slot {}", at(), config.slot);

@@ -4,13 +4,14 @@
 //! when `caller()` equals the configured address in all 160 bits. The address is a constant in the runtime:
 //! the step function never sees it, and the contract never reads a sender from calldata or `origin()`.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 
 use crate::codegen::abi::{AbiFunction, AbiType, Mutability};
+use crate::codegen::resolve_step;
 use crate::codegen::yul::{Entry, REVERT, function_name};
 use crate::mir::export::Export;
-use crate::mir::ir::{IntTy, Ty};
-use crate::wrapper::{Caller, FILE};
+use crate::mir::ir::IntTy;
+use crate::wrapper::Caller;
 
 /// The address type moved to `crate::address`; this path stays for existing callers.
 pub use crate::address::Address;
@@ -20,26 +21,10 @@ pub const GETTER: &str = "callerAddress";
 /// The public name of the restricted step.
 pub const RESTRICTED: &str = "restrictedStep";
 
-/// Resolves `config.step` to the export's sole `u8 → u8` function and returns `callerAddress()` and
-/// `restrictedStep(uint8)`. The dispatcher has already rejected value, wrong lengths and a noncanonical `a_0`
-/// when a body runs.
+/// Resolves `config.step` with `resolve_step` and returns `callerAddress()` and `restrictedStep(uint8)`. The
+/// dispatcher has already rejected value, wrong lengths and a noncanonical `a_0` when a body runs.
 pub fn entries(config: &Caller, export: &Export) -> Result<Vec<Entry>> {
-    let at = || format!("{} {FILE}", export.target);
-    let [f] = export.functions.as_slice() else {
-        let names: Vec<String> = export.functions.iter().map(|f| f.qualified_name()).collect();
-        bail!(
-            "{}: field `step`: a caller wrapper needs exactly one exported function, found {}",
-            at(),
-            names.join(", ")
-        )
-    };
-    if f.name() != config.step {
-        let (step, name, item) = (&config.step, f.name(), f.qualified_name());
-        bail!("{}: field `step`: `{step}` is not exported; the crate exports `{name}` ({item})", at());
-    }
-    if f.params != [Ty::Int(IntTy::U8)] || f.result != Ty::Int(IntTy::U8) {
-        bail!("{}: field `step`: {} must take one u8 and return u8", at(), f.qualified_name());
-    }
+    let f = resolve_step(export, &config.step, "a caller wrapper")?;
     let getter = Entry {
         abi: AbiFunction {
             name: GETTER.to_owned(),
