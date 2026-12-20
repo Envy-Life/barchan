@@ -98,8 +98,9 @@ if [[ $kind == token ]]; then
     replay_status=$?
   case $replay_status in
     0) ;;
-    2) cat "$work/replay.err" >&2
-       grep -q '^MISMATCH DEPLOYMENT_MISMATCH' "$work/replay.err" && exit 2
+    2) grep -q '^MISMATCH DEPLOYMENT_MISMATCH' "$work/replay.err" && { cat "$work/replay.err" >&2; exit 2; }
+       # One code per failure: replay's own mismatch line becomes detail under DEPLOYMENT_MISMATCH.
+       sed 's/^MISMATCH /replay: /' "$work/replay.err" >&2
        mismatch DEPLOYMENT_MISMATCH "the record disagrees with the proved model and specification" ;;
     *) cat "$work/replay.err" >&2; die "replay.sh failed" ;;
   esac
