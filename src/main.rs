@@ -27,7 +27,10 @@ use rattle_evm::{RATTLE_REVISION, evmtest};
 const EXPORT_TARGET: &str = "evm";
 
 #[derive(Parser)]
-#[command(version, about = "Translate proved Rattle functions to EVM bytecode (RFC 0001)")]
+#[command(
+    version,
+    about = "An experimental compiler from proved Rattle functions and contract plans to EVM bytecode via Yul"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -67,8 +70,8 @@ enum Cmd {
         target: Target,
         #[command(flatten)]
         tools: Tools,
-        /// For a stateful contract plan (RFC 0006): write the deployment record here, outside the artifact
-        /// directory, if every check passes.
+        /// For a stateful contract plan (RFC 0006): write the `rattle-evm.deployment/1` record of every
+        /// transaction here, outside the artifact directory, if every check passes.
         #[arg(long)]
         record: Option<PathBuf>,
     },
@@ -81,11 +84,14 @@ enum Cmd {
         #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
         solc: PathBuf,
     },
-    /// Run the call matrix on an artifact directory, against an independent oracle.
+    /// Run the call matrix on an artifact directory, against an independent oracle. Runs no Rattle: the
+    /// directory's `proof.status` stays whatever `build` or `translate` recorded.
     TestArtifacts {
+        /// An artifact directory written by `build`, `test` or `translate`, e.g. out/counter.
         dir: PathBuf,
         /// An ORACLE file: one `<function> add <K>` or `<function> piecewise <T> <A> <M>` line per exported function,
-        /// for a contract plan one `<endpoint> transfer|transfer_swapped|covers|spend` line per endpoint, or for
+        /// for a contract plan one `<endpoint> <model>` line per endpoint, with a model of `transfer`,
+        /// `transfer_swapped`, `covers`, `spend`, `mul`, `div`, `select` or `select_swapped`, or for
         /// a stateful plan `ledger supply <root> balances <root>`,
         /// `token supply <root> balances <root> allowances <root>` or
         /// `managed owner <root> minters <root> supply <root> balances <root> allowances <root>`.
@@ -97,7 +103,8 @@ enum Cmd {
         /// A SCENARIOS file with the transactions for a stateful contract plan (RFC 0006).
         #[arg(long)]
         scenarios: Option<PathBuf>,
-        /// With `--scenarios`: write the deployment record here, outside DIR, if every check passes.
+        /// With `--scenarios`: write the `rattle-evm.deployment/1` record here, outside DIR, if every check
+        /// passes. `verification/replay.sh` replays a record through the Lean model.
         #[arg(long, requires = "scenarios")]
         record: Option<PathBuf>,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]

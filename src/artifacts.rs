@@ -23,7 +23,9 @@ pub const SCHEMA: &str = "rattle-evm.build/2";
 /// or a pure contract from a schema 3 MIR export (RFC 0004). It records ordered endpoints, source items and the
 /// wrapper, `null` for the pure ABI.
 pub const SCHEMA_3: &str = "rattle-evm.build/3";
-/// The former name of `SCHEMA_3`, which also labels unwrapped builds.
+/// The former name of `SCHEMA_3`, which also labels unwrapped builds. Nothing in the crate uses it; it stays so
+/// that existing imports keep compiling.
+#[deprecated(note = "use `SCHEMA_3`")]
 pub const SCHEMA_WRAPPED: &str = SCHEMA_3;
 /// The manifest schema of a contract plan (RFC 0010): schema 3's layout, with `wrapper` holding the plan.
 pub const SCHEMA_4: &str = "rattle-evm.build/4";

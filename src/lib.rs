@@ -1,9 +1,23 @@
-//! rattle-evm: translate proved Rattle MIR functions to EVM bytecode. See docs/rfcs/0001-counter.md.
+//! rattle-evm: an experimental compiler from proved Rattle functions and contract plans to EVM bytecode via Yul.
+//! See [the architecture guide](https://github.com/Envy-Life/rattle-evm/blob/main/docs/architecture.md) for how a
+//! declaration reaches each stage and which module owns each decision.
 //!
-//! The stages, in pipeline order: `mir` (read, check and model the exported MIR), `guard` (generate the
-//! Rattle crates that prove the EVM guards and run the host table), `codegen` (ABI and Yul), `artifacts`
-//! (compile with solc, publish, and read a published directory back), `evmtest` (run the call matrix on
-//! Anvil). `tools` wraps the external programs; `main.rs` orchestrates.
+//! The stages, in pipeline order:
+//!
+//! 1. **Configuration.** `wrapper` reads a crate's optional `EVM.json` or `CONTRACT`. `declare` parses and
+//!    resolves `CONTRACT` into a `contract::Plan`, the same plan an `EVM.json` version 2 file spells out, and
+//!    `contract` owns the plan's rules. `inputs` snapshots the crate's sources.
+//! 2. **Proof and export.** `tools::bazel` builds the crate's `evm` target, which proves it with Rattle and
+//!    exports the checked MIR (`rattle/defs.bzl`). `mir` reads, validates and models the export.
+//! 3. **Guards.** `guard` generates the Rattle crates that prove the EVM guards and run the host table.
+//! 4. **Code generation.** `codegen` lowers the export and the plan to the ABI and one Yul object; `layout`
+//!    places mappings as Solidity does.
+//! 5. **Publication.** `artifacts` compiles with `tools::solc`, writes `build.json` and publishes the directory
+//!    atomically, then reads a published directory back for testing.
+//! 6. **Testing.** `evmtest` runs the call matrices and `SCENARIOS` (`scenarios`) on a disposable Anvil node
+//!    (`tools::anvil`) against the independent `oracle`, with `VECTORS` (`vectors`) for word endpoints.
+//!
+//! `word` and `address` hold shared value helpers. `main.rs` orchestrates the CLI.
 
 pub mod address;
 pub mod artifacts;
