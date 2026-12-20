@@ -3,6 +3,7 @@
 pub mod abi;
 pub mod body;
 pub mod caller;
+pub mod plan;
 pub mod storage;
 pub mod yul;
 
@@ -32,7 +33,7 @@ pub fn contract(export: &Export, wrapper: Option<&Wrapper>) -> Result<(Abi, Stri
     let entries = match wrapper {
         Wrapper::StoredCounter(c) => storage::entries(c, export)?,
         Wrapper::Caller(c) => caller::entries(c, export)?,
-        Wrapper::Contract(_) => bail!("{FILE}: contract plans (RFC 0010) are parsed but not lowered yet"),
+        Wrapper::Contract(p) => plan::entries(p, export)?,
     };
     let abi = Abi::new(entries.iter().map(|e| e.abi.clone()).collect())?;
     let source = yul::assemble(export, &entries)?;
