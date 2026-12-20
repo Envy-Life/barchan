@@ -318,7 +318,7 @@ impl Parser {
         let (tok, pos) = self.next();
         match &tok {
             Tok::Ident(t) => AbiType::parse_plan(t)
-                .ok_or_else(|| anyhow!("{pos}: unknown type `{t}`; expected uint256, bool or address")),
+                .ok_or_else(|| anyhow!("{pos}: unknown type `{t}`; expected uint256, uint64, bool or address")),
             other => bail!("{pos}: expected a type, found {other}"),
         }
     }

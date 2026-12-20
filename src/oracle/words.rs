@@ -1,8 +1,9 @@
 //! RFC 0010: the independent model of a word-profile example, over arbitrary-precision naturals.
 //!
-//! It never reads MIR, a plan or an artifact, and it shares no code or strategy with the limb arithmetic: it
-//! works on whole words and checks each result against `2²⁵⁶ − 1` once. An argument above its ABI type's
-//! maximum, such as a `uint64` of 2⁶⁴, is not a valid encoding, so the endpoint must revert on it.
+//! It never reads MIR, a plan or an artifact, and it shares no arithmetic or strategy with the limb code: it
+//! works on whole words and checks each result against `2²⁵⁶ − 1` once. It borrows only the plan's `AbiType`
+//! names, so that its argument types compare with an endpoint's. An argument above its type's maximum, such as
+//! a `uint64` of 2⁶⁴, is not a valid encoding, so the endpoint must revert on it; that bound is computed here.
 
 use num_bigint::BigUint;
 
@@ -71,8 +72,9 @@ impl Words {
     pub fn eval(self, args: &[BigUint]) -> Option<Vec<BigUint>> {
         let max = (BigUint::from(1u8) << 256u32) - 1u8;
         let fits = |v: &BigUint, ty: &AbiType| match ty {
-            AbiType::Int(t) => *v <= BigUint::from(t.max_unsigned()),
-            _ => *v <= max,
+            AbiType::Int(IntTy::U64) => v.bits() <= 64,
+            AbiType::Uint256 => *v <= max,
+            other => unreachable!("word models take uint256 and uint64 arguments, not {other:?}"),
         };
         if args.iter().zip(self.inputs()).any(|(v, ty)| !fits(v, ty)) {
             return None;
