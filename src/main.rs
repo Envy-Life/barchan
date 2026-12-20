@@ -9,6 +9,7 @@ use serde_json::json;
 use rattle_evm::artifacts::{self, Built, sha256_hex};
 use rattle_evm::codegen;
 use rattle_evm::contract::Plan;
+use rattle_evm::declare;
 use rattle_evm::evmtest::plan::{self as word_plan, HostRows};
 use rattle_evm::guard;
 use rattle_evm::inputs::{self, digest};
@@ -292,8 +293,13 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         models.push(analysis::model(f)?);
     }
     // The contract's endpoints must resolve against the export before a second proof is spent on it.
-    codegen::contract(&export, wrapper.as_ref().map(|w| &w.wrapper))
-        .with_context(|| format!("in {}", krate.package))?;
+    codegen::contract(&export, wrapper.as_ref().map(|w| &w.wrapper)).with_context(|| match &wrapper {
+        // The lowering names fields of the generated EVM.json, which the author never wrote.
+        Some(w) if w.source == declare::FILE => {
+            format!("in {}: the plan declared in {} does not fit the export", krate.package, declare::FILE)
+        }
+        _ => format!("in {}", krate.package),
+    })?;
 
     // 3. Prove that each EVM guard admits only inputs inside its function's precondition.
     let g = guard::guard_crate(&export, &models);

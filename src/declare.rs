@@ -30,7 +30,9 @@
 //! `return …` in an endpoint. A condition is `a == b`, `a != b` or `iszero(a)`. A value is a name, `caller`,
 //! a decimal, a 40-digit `0x` address, `true` or `false`; a literal takes its type from where it is used.
 //! Names bound in an arm end with it. Every name is declared once: items, fields, events and endpoints share
-//! one namespace, and a local or parameter may not reuse any visible name.
+//! one namespace, and a local or parameter may not reuse any visible name. An event's field names are labels
+//! for the reader, distinct within the event, and nothing refers to them. An endpoint's mutability must cover
+//! its effects, as `codegen::plan` requires: `pure` reads no state and no caller, and `view` writes nothing.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -48,6 +50,7 @@ use crate::word;
 pub const FILE: &str = "CONTRACT";
 
 const KEYWORDS: &[&str] = &[
+    "_",
     "item",
     "storage",
     "event",
@@ -143,7 +146,7 @@ fn lex(text: &str) -> Result<Vec<(Tok, Pos)>> {
                 out.push((Tok::Ident(chars[c..e].iter().collect()), pos));
                 c = e;
             } else if ch.is_ascii_digit() {
-                let e = run(c, |x| x.is_ascii_alphanumeric());
+                let e = run(c, |x| x.is_ascii_alphanumeric() || x == '_');
                 let word: String = chars[c..e].iter().collect();
                 let tok = match word.strip_prefix("0x") {
                     Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
@@ -664,6 +667,7 @@ fn resolve(decls: Vec<Decl>) -> Result<Plan> {
         match head {
             None => plan.constructor = Some(Constructor { inputs, steps }),
             Some((name, mutability)) => {
+                check_mutability(&name, mutability, &steps, &returns)?;
                 plan.endpoints.push(Endpoint { name: name.text, mutability, inputs, steps, returns })
             }
         }
@@ -672,6 +676,54 @@ fn resolve(decls: Vec<Decl>) -> Result<Plan> {
         bail!("a contract needs at least one endpoint (pure, view or nonpayable)");
     }
     Ok(plan)
+}
+
+/// Rejects an endpoint whose effects exceed its mutability, at its name, before any proof runs.
+fn check_mutability(name: &Name, mutability: Mutability, steps: &[Step], returns: &[PlanValue]) -> Result<()> {
+    #[derive(Default)]
+    struct Effects {
+        reads_state: bool,
+        reads_caller: bool,
+        writes: bool,
+    }
+    fn walk(steps: &[Step], e: &mut Effects) {
+        for s in steps {
+            let values = match s {
+                Step::Call { args, .. } | Step::Emit { args, .. } => args.clone(),
+                Step::Require(c) => condition_values(c),
+                Step::Branch { condition, then_steps, else_steps } => {
+                    walk(then_steps, e);
+                    walk(else_steps, e);
+                    condition_values(condition)
+                }
+                Step::Read { keys, .. } => keys.clone(),
+                Step::Write { keys, value, .. } => [keys.as_slice(), std::slice::from_ref(value)].concat(),
+            };
+            e.reads_caller |= values.contains(&PlanValue::Caller);
+            e.reads_state |= matches!(s, Step::Read { .. });
+            e.writes |= matches!(s, Step::Write { .. } | Step::Emit { .. });
+        }
+    }
+    fn condition_values(c: &Condition) -> Vec<PlanValue> {
+        match c {
+            Condition::Eq(a, b) | Condition::Ne(a, b) => vec![a.clone(), b.clone()],
+            Condition::IsZero(a) => vec![a.clone()],
+        }
+    }
+    let mut e = Effects::default();
+    walk(steps, &mut e);
+    e.reads_caller |= returns.contains(&PlanValue::Caller);
+    match mutability {
+        Mutability::Pure if e.reads_state || e.reads_caller || e.writes => bail!(
+            "{}: `{}` is pure but reads or changes state or the caller; declare it view or nonpayable",
+            name.pos,
+            name.text
+        ),
+        Mutability::View if e.writes => {
+            bail!("{}: `{}` is view but writes state or emits; declare it nonpayable", name.pos, name.text)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// A local name: what it stands for, its type and where it was bound.
@@ -830,6 +882,10 @@ impl Scope<'_> {
     }
 
     fn field(&self, name: &Name) -> Result<&Field> {
+        if self.locals.iter().any(|l| l.name.text == name.text) || self.params.iter().any(|p| p.name.text == name.text)
+        {
+            bail!("{}: `{}` is a local value, not a storage field", name.pos, name.text);
+        }
         self.plan.field(&name.text).ok_or_else(|| self.unknown(name, Kind::Field))
     }
 
@@ -1109,6 +1165,11 @@ nonpayable burn(amount: uint256) -> (bool) {
             ("require holder != 0", "require holder < 0", "7:20: unexpected character `<`"),
             ("require holder != 0", "require holder != 0abc", "7:23: `0abc` is not a decimal"),
             ("nonpayable burn", "payable burn", "13:1: expected a declaration"),
+            ("nonpayable burn", "view burn", "13:6: `burn` is view but writes state or emits"),
+            ("nonpayable burn", "pure burn", "13:6: `burn` is pure but reads or changes state or the caller"),
+            ("burn(amount: uint256)", "burn(_: uint256)", "13:17: `_` is a keyword, not a parameter name"),
+            ("require holder != 0", "require holder != 1_000", "7:23: `1_000` is not a decimal"),
+            ("balances[caller] = rest", "own = rest", "17:9: `own` is a local value, not a storage field"),
         ];
         let mut wrong = vec![];
         for (from, to, needle) in cases {
