@@ -2,6 +2,8 @@
 
 `ledger.json`, `ledger_alt.json`, `token.json` and `token_alt.json` are the **hand-written** `EVM.json` plans of those examples at `9662d62`, moved here when the crates switched to `CONTRACT` declarations. `tests/declare.rs` requires each crate's declarations to publish exactly these bytes as its `EVM.json`.
 
+`published/` holds the plans that `managed_token`, `managed_token_alt`, `word_math` and `word_math_alt` publish. These crates were declared in `CONTRACT` from the start, so there is no hand-written plan to compare with. The snapshots were taken at `8f51d30`, and each is byte-identical to the `EVM.json` that a checked build of the crate published at that revision. A change in step numbering or a value fails `tests/declare.rs`. `RATTLE_EVM_BLESS=1 cargo test --test declare` rewrites them, only for a deliberate, explained change.
+
 Checked builds (`rattle-evm test rattle/examples/<name>`, pinned solc 0.8.30 and Rattle `3237c149`) before and after the switch produced identical artifacts. The table lists the first 16 hex digits of each SHA-256 digest. The `.yul` and published `EVM.json` files were also identical. Only `build.json` differs, because its source inputs list `CONTRACT` instead of `EVM.json`.
 
 | Example | File | `EVM.json` at `9662d62` | `CONTRACT` |
