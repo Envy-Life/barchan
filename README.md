@@ -1,5 +1,7 @@
 # rattle-evm
 
+The [Wave 2 proposals](docs/rfcs/wave-2.md) group the path to a fixed-supply ERC-20 into four implementation PRs. Each proposal identifies what can start independently and what must be integrated before it lands.
+
 Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) and run it as an Ethereum contract?
 
 [**RFC 0001 · Compile a pure counter step to the EVM**](docs/rfcs/0001-counter.md) describes the first experiment, now implemented as a prototype. Given a counter value of 41, the contract returns 42. Given 255, it reverts before violating the function's precondition.
