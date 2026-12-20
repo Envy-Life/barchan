@@ -9,7 +9,7 @@ Choose checks that can disprove the claim. Exercise the affected user path with 
 
 ## Translator
 
-Run the fast checks from the repository root: the first seven rows of the [contributor guide's checks](../../../CONTRIBUTING.md#checks), which need no pinned toolchain. [CI](../../../.github/workflows/ci.yml) runs them, and also the [runtime theorems](#specialized-checks) on the translated fixtures with their Anvil comparison, which need solc, Lean and Anvil. It skips Rattle and the ignored tests. [What each check establishes](../../../docs/verification-claims.md) lists every claim, its command and whether CI runs it.
+Run the fast checks from the repository root: the first seven rows of the [contributor guide's checks](../../../CONTRIBUTING.md#checks), which need no pinned toolchain. [CI](../../../.github/workflows/ci.yml) runs them, and also the [runtime theorems](#specialized-checks) on the translated fixtures with their Anvil comparison, which need solc, Lean and Anvil; that job needs more memory than a standard runner has and fails until the owner gives it a larger one. It skips Rattle and the ignored tests. [What each check establishes](../../../docs/verification-claims.md) lists every claim, its command and whether CI runs it.
 
 ```sh
 cargo fmt --all -- --check

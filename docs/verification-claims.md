@@ -4,6 +4,8 @@ Each row is one claim the repository makes, the artifact it is about, what it as
 
 CI cannot run Rattle, which needs a bootstrapped compiler and about 32 GiB. Every row marked **local** needs the [full toolchain](../README.md#run-the-full-experiment). `scripts/evidence-report.sh OUT --failure-cases --token-mutants` runs every local row on one revision and records the results.
 
+**CI's `runtime-proofs` job is failing.** Every **yes** in the Lean and real-EVM sections below comes from that job. Since the token proofs merged, it needs more memory than a standard hosted runner has ([resources](../verification/README.md#resources)), so on `main` those rows run only locally until the owner gives the job a larger runner. The `translator` rows are unaffected.
+
 ## Source, guards and the translator
 
 | Claim | Artifact | Assumes | Command | CI |
@@ -27,7 +29,7 @@ CI cannot run Rattle, which needs a bootstrapped compiler and about 32 GiB. Ever
 
 ## Exact runtime bytes, in Lean
 
-The theorems hold for every call under the Lean model of the EVM in `verification/RattleVerify/Evm.lean`; the trusted parts are listed in [the trust boundary](../verification/README.md#trust-boundary). CI builds and audits **every** theorem (`lake build`, the axiom allowlist and `leanchecker`), but it can bind only runtimes it can translate without Rattle. Since the token proofs merged, that job needs more memory than a standard hosted runner has and has failed on `main`; until the owner gives it a larger runner, treat every **CI** in this section as "local, and in CI once the runner fits" ([resources](../verification/README.md#resources)).
+The theorems hold for every call under the Lean model of the EVM in `verification/RattleVerify/Evm.lean`; the trusted parts are listed in [the trust boundary](../verification/README.md#trust-boundary). CI builds and audits **every** theorem (`lake build`, the axiom allowlist and `leanchecker`), but it can bind only runtimes it can translate without Rattle. That job is [currently failing](#what-each-check-establishes).
 
 | Claim | Artifact | Assumes | Command | CI |
 | --- | --- | --- | --- | --- |

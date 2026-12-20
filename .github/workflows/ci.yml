@@ -6,7 +6,9 @@
 #   Rattle. `check.sh` then builds every theorem in verification/, audits their axioms and replays the project in
 #   the kernel, but binds only these two runtimes; their manifests stay `unchecked`. It also runs the RFC 0005
 #   negative controls, compares both runtimes and the stage 3 opcode programs with Anvil, and checks the
-#   committed evidence for those comparisons.
+#   committed evidence for those comparisons. Since the token proofs merged it needs about 16 GiB with
+#   LEAN_NUM_THREADS=1 (verification/README.md#resources), more than a standard hosted runner has, so it fails
+#   until it runs on a larger runner; docs/maintenance.md lists that as an owner action.
 #
 # Rattle is not run here: a checked build needs a bootstrapped compiler and about 32 GiB. So `rattle-evm test`,
 # scripts/failure-cases.sh, the Wave 1 and token bindings, `replay.sh` and `token-mutants.sh` run locally; see
