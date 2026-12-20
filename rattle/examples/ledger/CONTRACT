@@ -1,0 +1,44 @@
+# RFC 0006's ledger, declared by name (RFC 0017). `ledger_alt` differs only in its roots.
+# The items are the proved functions in src/lib.rt; every uint256 is two u128 limbs, low limb first.
+item move_balance(uint256, uint256, uint256) -> (uint256, uint256)
+item covers(uint256, uint256) -> (bool)
+
+storage supply: uint256 @ 0
+storage balances: address => uint256 @ 1
+
+event Moved(from: address indexed, to: address indexed, amount: uint256)
+
+constructor(holder: address, amount: uint256) {
+    require holder != 0
+    supply = amount
+    balances[holder] = amount
+    emit Moved(0, holder, amount)
+}
+
+view totalSupply() -> (uint256) {
+    let total = supply
+    return total
+}
+
+view balanceOf(account: address) -> (uint256) {
+    let balance = balances[account]
+    return balance
+}
+
+nonpayable move(to: address, amount: uint256) -> (bool) {
+    require to != 0
+    require caller != 0
+    if caller == to {
+        let own = balances[caller]
+        let covered = covers(own, amount)
+        require covered != false
+    } else {
+        let from_balance = balances[caller]
+        let to_balance = balances[to]
+        let (from_after, to_after) = move_balance(from_balance, to_balance, amount)
+        balances[caller] = from_after
+        balances[to] = to_after
+    }
+    emit Moved(caller, to, amount)
+    return true
+}

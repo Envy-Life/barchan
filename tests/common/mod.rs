@@ -27,6 +27,14 @@ pub fn load(name: &str) -> Export {
     export::parse(&text(name)).unwrap()
 }
 
+/// The `EVM.json` that `rattle/examples/<name>/CONTRACT` declares (RFC 0017), as `build` publishes it.
+pub fn declared(name: &str) -> String {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name);
+    let file = Wrapper::load(&dir).unwrap().expect("a CONTRACT");
+    assert_eq!(file.source, rattle_evm::declare::FILE, "{name} is declared in CONTRACT");
+    String::from_utf8(file.bytes).unwrap()
+}
+
 /// A wrapper configuration that must parse.
 pub fn wrapper(config: &str) -> Wrapper {
     Wrapper::parse(config.as_bytes()).unwrap()
@@ -64,7 +72,7 @@ pub fn publish(out: &Path, solc: &Path, fixture: &str, config: Option<&str>) -> 
         proof: json!({ "status": "unchecked" }),
         inputs: vec![],
     };
-    let file = config.map(|c| WrapperFile { wrapper: wrapper(c), bytes: c.as_bytes().to_vec() });
+    let file = config.map(|c| WrapperFile::from_json(c.as_bytes().to_vec()).unwrap());
     artifacts::build_wrapped(&opts, file.as_ref()).unwrap().dir
 }
 

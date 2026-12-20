@@ -22,7 +22,7 @@ use rattle_evm::scenarios::{Action, Scenarios};
 use rattle_evm::tools::anvil::{Node, Outcome};
 use rattle_evm::word::to_word;
 
-use common::{load, publish, swap_bytecode, tools, wrapper};
+use common::{declared, load, publish, swap_bytecode, tools, wrapper};
 
 /// The real export of `rattle/examples/token`, whose items both token plans call.
 const EXPORT: &str = "token/real-token";
@@ -375,7 +375,7 @@ fn example(name: &str, file: &str) -> String {
 /// Both plans lower over the real export to exactly the recorded interface, and differ only in their roots.
 #[test]
 fn the_token_plans_lower_to_the_recorded_abi() {
-    let lower = |name: &str| codegen::contract(&load(EXPORT), Some(&wrapper(&example(name, "EVM.json")))).unwrap();
+    let lower = |name: &str| codegen::contract(&load(EXPORT), Some(&wrapper(&declared(name)))).unwrap();
     let ((abi, yul), (alt_abi, alt_yul)) = (lower("token"), lower("token_alt"));
     let mut got: Vec<(String, String)> =
         abi.functions.iter().map(|f| (f.signature(), format!("0x{}", hex::encode(f.selector())))).collect();
@@ -419,12 +419,12 @@ fn the_token_scenarios_run_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
     for name in ["token", "token_alt"] {
-        let dir = publish(&tmp.path().join(name), &solc, EXPORT, Some(&example(name, "EVM.json")));
+        let dir = publish(&tmp.path().join(name), &solc, EXPORT, Some(&declared(name)));
         let report = run(&dir, &anvil, name);
         assert!(report.failed.is_empty(), "{name}: {:#?}", report.failed);
         println!("{name}: {} checks passed", report.passed.len());
     }
-    let alt = publish(&tmp.path().join("cross"), &solc, EXPORT, Some(&example("token_alt", "EVM.json")));
+    let alt = publish(&tmp.path().join("cross"), &solc, EXPORT, Some(&declared("token_alt")));
     // Only the layout differs, so only the slot checks, the written positions and each step's roll-up may fail.
     let report = run(&alt, &anvil, "token");
     let layout = |f: &String| f.contains(" slot: ") || f.contains(": writes exactly the model's positions: ");
@@ -502,7 +502,7 @@ fn forwarded_failures(dir: &Path, anvil: &Path) -> Vec<String> {
 fn the_token_acts_for_its_immediate_caller() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
-    let dir = publish(&tmp.path().join("token"), &solc, EXPORT, Some(&example("token", "EVM.json")));
+    let dir = publish(&tmp.path().join("token"), &solc, EXPORT, Some(&declared("token")));
     let failed = forwarded_failures(&dir, &anvil);
     assert!(failed.is_empty(), "{failed:#?}");
     let yul = std::fs::read_to_string(dir.join("token.yul")).unwrap();
@@ -571,7 +571,7 @@ fn the_runner_catches_token_mutants() {
         ),
     ];
     for (i, (what, edits, needle)) in mutants.iter().enumerate() {
-        let dir = publish(&tmp.path().join(format!("m{i}")), &solc, EXPORT, Some(&example("token", "EVM.json")));
+        let dir = publish(&tmp.path().join(format!("m{i}")), &solc, EXPORT, Some(&declared("token")));
         let mut yul = std::fs::read_to_string(dir.join("token.yul")).unwrap();
         for (from, to) in edits {
             assert_eq!(yul.matches(from.as_str()).count(), 1, "{what}: `{from}` must occur once");
@@ -597,7 +597,7 @@ fn the_runner_catches_token_mutants() {
 fn the_reference_token_agrees_with_the_model() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
-    let dir = publish(&tmp.path().join("reference"), &solc, EXPORT, Some(&example("token", "EVM.json")));
+    let dir = publish(&tmp.path().join("reference"), &solc, EXPORT, Some(&declared("token")));
     let out = Command::new(&solc)
         .args(["--evm-version", "cancun", "--combined-json", "bin,bin-runtime"])
         .arg(fixture("ReferenceToken.sol"))
