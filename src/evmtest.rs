@@ -110,7 +110,7 @@ fn read_wrapper(dir: &Path, manifest: &Value) -> Result<Option<Wrapper>> {
     let build_json = dir.join("build.json");
     let config = dir.join(wrapper::FILE);
     if manifest["schema"] != artifacts::SCHEMA_WRAPPED {
-        let has_config = config.symlink_metadata().is_ok() || manifest["outputs"].get(wrapper::FILE).is_some();
+        let has_config = wrapper::present(dir)? || manifest["outputs"].get(wrapper::FILE).is_some();
         ensure!(!has_config, "{} has {} but schema {}", dir.display(), wrapper::FILE, manifest["schema"]);
         return Ok(None);
     }
