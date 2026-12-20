@@ -69,7 +69,7 @@ fn run(ops: &[Op], functions: &[Function], env: &mut Env) -> Option<Option<Value
                 env[*dst as usize] = Some(Value::Tuple(fields.iter().map(|f| scalar(env, f)).collect()));
             }
             Op::Call { dst, callee, args } => {
-                let g = functions.iter().find(|g| g.item_id == *callee).expect("validated: the callee is exported");
+                let g = Function::by_id(functions, *callee).expect("validated: the callee is exported");
                 let args: Vec<u128> = args.iter().map(|a| scalar(env, a)).collect();
                 let mut out = interpret_all(g, functions, &args)?;
                 env[*dst as usize] = Some(match g.result {

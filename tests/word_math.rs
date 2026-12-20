@@ -20,7 +20,7 @@ use rattle_evm::guard::guard_crate;
 use rattle_evm::mir::analysis::{Model, admission, model, paths};
 use rattle_evm::mir::export::{self, Export};
 use rattle_evm::mir::interp::interpret_all;
-use rattle_evm::mir::ir::{Local, Op, Operand};
+use rattle_evm::mir::ir::{Local, Op, Operand, item_id};
 use rattle_evm::mir::validate::{validate, validate_export};
 use rattle_evm::oracle::Oracle;
 use rattle_evm::vectors::Vectors;
@@ -206,8 +206,8 @@ fn schema_5_forms_are_checked() {
 }
 
 /// A tuple local built on one arm of a branch and built again after it; the nested branch in `op 2.then` only makes
-/// the export schema 5, which `extract` needs. The EVM code keeps one value per tuple local, so without the check it read the first `construct` and
-/// returned (9, 9) for (9, 5), where the MIR returns (5, 9).
+/// the export schema 5, which `extract` needs. Had the Yul generator kept the first `construct` past its arm, it
+/// would return (9, 9) for (9, 5), where the MIR returns (5, 9).
 const REBUILT: &str = "rattle-evm-mir 5
 adapter rattle-evm-export 0.5.0
 compiler 178810e5606b0129
@@ -247,24 +247,102 @@ end
 ";
 
 #[test]
-fn a_tuple_local_is_not_rebuilt_after_one_arm() {
+fn a_tuple_rebuilt_after_one_arm_reads_its_own_fields() {
     let e = export::parse(REBUILT).unwrap();
+    validate_export(&e).unwrap();
     let f = function(&e, "rebuilt");
     assert_eq!(interpret_all(f, &e.functions, &[9, 5]), Some(vec![5, 9]), "the MIR rebuilds the tuple");
-    let err = export_err(REBUILT);
-    assert!(
-        err.contains("op 2.else.0: assigns tuple local 3 again after a branch assigned it on one arm only"),
-        "{err}"
-    );
-    // The same function with a fresh local for the second tuple is accepted.
-    let fresh = edit(
-        &edit(REBUILT, "op 2.else.0 assign 3 construct", "op 2.else.0 assign 6 construct"),
-        "extract copy 3 0 0",
-        "extract copy 6 0 0",
-    );
-    let e = export::parse(&fresh).unwrap();
+    // On the path where p0 ≥ p1, local 4 is the rebuilt tuple's field 0, p1.
+    let yul = codegen::body::function(f, &e.functions).join("\n");
+    assert!(yul.contains("        t_4 := p_1\n"), "{yul}");
+    assert!(!yul.contains("t_4 := p_0"), "{yul}");
+}
+
+/// A tuple local built on the `then` arm and read there, and built with its fields swapped only inside a nested arm
+/// of the `else` arm. The Yul emits the `else` arm first; had it kept that arm's tuple, the `then` arm would read
+/// p1 where the MIR reads p0.
+const SWAPPED: &str = "rattle-evm-mir 5
+adapter rattle-evm-export 0.5.0
+compiler 178810e5606b0129
+limits max-type-depth 128
+crate probe
+target //scratch/probe:probe
+functions 1
+function 7757013654045099531 probe::swapped
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 2 u128 u128
+result term.0
+locals 6
+local 0 param u128
+local 1 param u128
+local 2 var bool
+local 3 var term.1
+local 4 var u128
+local 5 var u128
+ops 3 9
+op 0 assign 2 binary lt - u128 copy 0 copy 1
+op 1 cond copy 2 then 2 else 2
+op 1.then.0 assign 3 construct term.1 0 2 copy 0 copy 1
+op 1.then.1 assign 4 extract copy 3 0 0
+op 1.else.0 cond copy 2 then 1 else 1
+op 1.else.0.then.0 assign 3 construct term.1 0 2 copy 1 copy 0
+op 1.else.0.else.0 assign 5 operand const u128 0
+op 1.else.1 assign 4 operand const u128 7
+op 2 return copy 4
+end
+";
+
+#[test]
+fn a_tuple_built_in_one_arm_stays_in_it() {
+    let e = export::parse(SWAPPED).unwrap();
     validate_export(&e).unwrap();
-    assert_eq!(interpret_all(function(&e, "rebuilt"), &e.functions, &[9, 5]), Some(vec![5, 9]));
+    let f = function(&e, "swapped");
+    assert_eq!(interpret_all(f, &e.functions, &[1, 5]), Some(vec![1]));
+    assert_eq!(interpret_all(f, &e.functions, &[5, 1]), Some(vec![7]));
+    let yul = codegen::body::function(f, &e.functions).join("\n");
+    let then_arm = &yul[yul.find("    default {\n        t_4").expect("the outer then arm")..];
+    assert!(then_arm.starts_with("    default {\n        t_4 := p_0\n"), "{yul}");
+}
+
+/// A chain of `n + 1` functions, each but the last calling the next twice and returning the first result.
+fn chain(n: usize) -> String {
+    let id = |i: usize| item_id(&["probe".to_owned(), format!("f{i}")]);
+    let mut s = format!(
+        "rattle-evm-mir 5\nadapter rattle-evm-export 0.5.0\ncompiler 178810e5606b0129\nlimits max-type-depth 128\n\
+         crate probe\ntarget //scratch/probe:probe\nfunctions {}\n",
+        n + 1
+    );
+    for i in 0..=n {
+        s += &format!(
+            "function {} probe::f{i}\ngenerics 0 0\nterms 0\nentry start\nparams 1 u128\nresult u128\n",
+            id(i)
+        );
+        if i < n {
+            let next = id(i + 1);
+            s += &format!(
+                "locals 3\nlocal 0 param u128\nlocal 1 var u128\nlocal 2 var u128\nops 3 3\n\
+                 op 0 call 1 {next} 1 copy 0\nop 1 call 2 {next} 1 copy 0\nop 2 return copy 1\nend\n"
+            );
+        } else {
+            s += "locals 1\nlocal 0 param u128\nops 1 1\nop 0 return copy 0\nend\n";
+        }
+    }
+    s
+}
+
+/// A callee shared by two call sites is searched and walked once: a chain of 64 doubled calls would otherwise
+/// take 2⁶⁴ steps.
+#[test]
+fn a_doubly_calling_chain_is_checked_in_linear_time() {
+    let e = export::parse(&chain(64)).unwrap();
+    validate_export(&e).unwrap();
+    let p = paths(&e.functions[0], &e.functions).unwrap();
+    assert_eq!(p.len(), 1);
+    assert_eq!(p[0].results, [rattle_evm::mir::analysis::Expr::Param(0)]);
 }
 
 /// `wide_mul` calling `mul_words` would close a cycle through `mul_words`'s own call.

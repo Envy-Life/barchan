@@ -18,7 +18,8 @@
 //! The generator is SplitMix64, written out here so its stream never changes with a dependency. Each `uint256`
 //! argument is drawn as one of: a boundary word (0, 1, 2¹²⁸ − 1, 2¹²⁸, 2¹²⁸ + 1 or 2²⁵⁶ − 1), a uniform word, or
 //! an earlier argument plus −1, 0 or +1 (so that amounts meet balances). A narrower integer argument is drawn
-//! as one of: a boundary value of its type or 2, a uniform value of its type, or a value below 16.
+//! as one of: a boundary value of its type or 2, a uniform value of its type, or a value below 16. A `bool` or
+//! `address` argument is never drawn, so an endpoint that takes one lists fixed inputs only.
 //!
 //! A fixed input is any canonical word, even for a narrower argument: a value above its type is not a valid
 //! encoding, so the model expects a revert.
@@ -94,6 +95,10 @@ impl Vectors {
         let arity = types.len();
         let mut out = vec![];
         for (number, name, line) in self.lines.iter().filter(|(_, n, _)| n == endpoint) {
+            let drawn = !matches!(line, Line::Fixed(_));
+            if drawn && let Some(ty) = types.iter().find(|t| matches!(t, AbiType::Bool | AbiType::Address)) {
+                bail!("VECTORS line {number}: `{name}` takes a {}, which only fixed inputs may give", ty.abi_name());
+            }
             match line {
                 Line::Fixed(words) if words.len() != arity => {
                     bail!("VECTORS line {number}: `{name}` takes {arity} words, but the line lists {}", words.len())
@@ -151,7 +156,7 @@ fn generate(seed: u64, count: usize, types: &[AbiType]) -> Inputs {
                             _ => u128::from((r >> 2) % 16),
                         })
                     }
-                    _ => match (r % 3, args.is_empty()) {
+                    AbiType::Uint256 => match (r % 3, args.is_empty()) {
                         (0, _) | (2, true) => specials[((r >> 2) % specials.len() as u64) as usize].clone(),
                         (1, _) => g.word(),
                         _ => {
@@ -163,6 +168,7 @@ fn generate(seed: u64, count: usize, types: &[AbiType]) -> Inputs {
                             }
                         }
                     },
+                    AbiType::Bool | AbiType::Address => unreachable!("expand draws only integers"),
                 };
                 args.push(v);
             }
@@ -181,7 +187,8 @@ fn combinations(types: &[AbiType], word_limbs: &[u128]) -> Inputs {
                 let max = t.max_unsigned();
                 vec![vec![0, 1, max / 2 + 1, max]]
             }
-            _ => vec![word_limbs.to_vec(), word_limbs.to_vec()],
+            AbiType::Uint256 => vec![word_limbs.to_vec(), word_limbs.to_vec()],
+            AbiType::Bool | AbiType::Address => unreachable!("expand draws only integers"),
         })
         .collect();
     let total: usize = choices.iter().map(Vec::len).product();
@@ -203,10 +210,11 @@ fn combinations(types: &[AbiType], word_limbs: &[u128]) -> Inputs {
                         at += 1;
                         BigUint::from(picks[at - 1])
                     }
-                    _ => {
+                    AbiType::Uint256 => {
                         at += 2;
                         from_limbs(picks[at - 2], picks[at - 1])
                     }
+                    AbiType::Bool | AbiType::Address => unreachable!("expand draws only integers"),
                 })
                 .collect()
         })
@@ -270,6 +278,17 @@ mod tests {
         assert!(inputs.iter().any(|args| args[0] == BigUint::from(1u8)));
         // A fixed row may hold an invalid encoding, which the model expects to revert.
         assert_eq!(inputs.last().unwrap()[0], BigUint::from(1u128 << 64));
+    }
+
+    #[test]
+    fn only_fixed_inputs_give_a_bool_or_an_address() {
+        let v = Vectors::parse("f 1 2\nf boundary\n").unwrap();
+        for ty in [AbiType::Bool, AbiType::Address] {
+            let err = v.expand("f", &[ty, AbiType::Uint256]).unwrap_err().to_string();
+            assert!(err.contains("VECTORS line 2: `f` takes a "), "{err}");
+            let fixed = Vectors::parse("f 1 2\n").unwrap();
+            assert_eq!(fixed.expand("f", &[ty, AbiType::Uint256]).unwrap().len(), 1);
+        }
     }
 
     #[test]

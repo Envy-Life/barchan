@@ -85,7 +85,7 @@ use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::mir::ir::{BinOp, Function, Local, LocalId, Mode, Op, Operand, Ty, is_identifier, item_id};
+use crate::mir::ir::{BinOp, Function, Local, LocalId, Mode, Op, Operand, Ty, Unsupported, is_identifier, item_id};
 
 pub const MAGIC: &str = "rattle-evm-mir";
 /// The schema of an export whose functions are all straight-line.
@@ -495,12 +495,17 @@ fn op(w: &[&str], types: &Types, nested: bool) -> Result<Op> {
             let args = (0..k).map(|_| operand(&mut t)).collect::<Result<_>>()?;
             Op::Call { dst, callee, args }
         }
-        "unsupported" => Op::Unsupported { what: format!("statement {}", t.next()?) },
+        "unsupported" => Op::Unsupported {
+            what: match t.next()? {
+                "Call" => Unsupported::Call,
+                variant => Unsupported::Statement(variant.to_owned()),
+            },
+        },
         "assign" => {
             let dst: LocalId = decimal(t.next()?)?;
             match t.next()? {
                 "operand" => Op::Copy { dst, src: operand(&mut t)? },
-                "unsupported" => Op::Unsupported { what: format!("rvalue {}", t.next()?) },
+                "unsupported" => Op::Unsupported { what: Unsupported::Rvalue(t.next()?.to_owned()) },
                 "binary" => {
                     let spelling = t.next()?;
                     let op = BinOp::parse(spelling).ok_or_else(|| anyhow!("unknown binary operator `{spelling}`"))?;

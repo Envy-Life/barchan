@@ -58,11 +58,6 @@ impl Words {
         }
     }
 
-    /// The number of arguments.
-    pub fn arity(self) -> usize {
-        self.inputs().len()
-    }
-
     /// Whether some input is outside the endpoint's domain, so a vector set must reach a revert.
     pub fn partial(self) -> bool {
         !matches!(self, Words::Covers)
@@ -108,7 +103,7 @@ impl Words {
                     Some(vec![a.clone()])
                 }
             }
-            _ => unreachable!("checked against arity"),
+            _ => unreachable!("expand gives one word per input"),
         }
     }
 }

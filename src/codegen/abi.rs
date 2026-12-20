@@ -139,7 +139,7 @@ impl AbiFunction {
     /// The exported function this endpoint calls, found by item ID rather than by position.
     pub fn backing<'a>(&self, export: &'a Export) -> Option<&'a Function> {
         let id = self.source?;
-        export.functions.iter().find(|f| f.item_id == id)
+        Function::by_id(&export.functions, id)
     }
 
     pub fn signature(&self) -> String {
