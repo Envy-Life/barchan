@@ -1,5 +1,5 @@
 #!/bin/bash
-# RFC 0001–0003 acceptance: each broken input must exit nonzero with a diagnostic and publish no
+# RFC 0001–0003 and later acceptance: each broken input must exit nonzero with a diagnostic and publish no
 # artifacts.
 #
 # Run after `eval "$(scripts/setup-toolchain.sh --env)"`, with no other rattle-evm run in progress. It builds
@@ -202,6 +202,35 @@ words words_state 's/x/x/' 's/"kind": "contract",/"kind": "contract", "state": [
 expect_failure "state fields share a root" '`b` repeats the name or root 0 of `a`' "$bin" build rattle/scratch/words_state --out "$out"
 words words_item 's/x/x/' 's/"item": "covers"/"item": "uncovered"/'
 expect_failure "plan item not exported" 'item `uncovered` is not exported' "$bin" build rattle/scratch/words_item --out "$out"
+
+# RFC 0017: declarations, from rattle/examples/ledger. A broken CONTRACT fails before any proof, names the
+# conflict, and leaves the last good build in place.
+declared() { # NAME SED-EXPRESSION-FOR-CONTRACT
+  crates+=("$1")
+  mkdir -p "$scratch/$1"
+  cp -r rattle/examples/ledger/. "$scratch/$1/"
+  sed -i "s/ledger/$1/g" "$scratch/$1/BUILD.bazel"
+  sed -i "$2" "$scratch/$1/CONTRACT"
+}
+declared declared_dup 's/^storage balances:/storage covers:/; s/balances\[/covers[/g'
+expect_failure "declared name used twice" '7:9: duplicate name .covers.: already declared at 4:6 as an item' "$bin" build rattle/scratch/declared_dup --out "$out"
+declared declared_both 's/x/x/'
+cp tests/fixtures/declare/ledger.json "$scratch/declared_both/EVM.json"
+expect_failure "declarations beside an EVM.json" 'has both EVM.json and CONTRACT' "$bin" build rattle/scratch/declared_both --out "$out"
+declared declared_kept 's/x/x/'
+kept=$work/kept
+if "$bin" build rattle/scratch/declared_kept --out "$kept" > "$work/kept.log" 2>&1; then
+  before=$(sha256sum "$kept"/declared_kept/* | sha256sum)
+  sed -i 's/^item covers(uint256, uint256) -> (bool)$/item covers(uint256, uint256) -> (uint256)/' "$scratch/declared_kept/CONTRACT"
+  expect_failure "declared result of the wrong type" 'expected uint256, found a bool' "$bin" build rattle/scratch/declared_kept --out "$kept"
+  if [ "$(sha256sum "$kept"/declared_kept/* | sha256sum)" = "$before" ]; then
+    echo "PASS the last good declared build is unchanged"
+  else
+    fail "the last good declared build changed after a failed build"
+  fi
+else
+  fail "could not build rattle/scratch/declared_kept for the preservation case" "$work/kept.log"
+fi
 
 # A saved configuration edited after the build fails replay before any node starts.
 good=$work/good
