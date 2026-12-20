@@ -189,6 +189,14 @@ impl Stateful for ManagedModel {
         &SIGNATURES
     }
 
+    fn constructor_arity(&self) -> usize {
+        3
+    }
+
+    fn conserves_supply(&self) -> bool {
+        true
+    }
+
     /// Creation takes `(owner, holder, supply)` and fails on malformed arguments, value, or a zero owner or
     /// holder.
     fn deploy(&self, args: &[u8], value: u64) -> Option<(Managed, Effect)> {

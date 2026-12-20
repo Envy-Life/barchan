@@ -248,6 +248,10 @@ impl Stateful for TokenModel {
         &SIGNATURES
     }
 
+    fn constructor_arity(&self) -> usize {
+        2
+    }
+
     /// Creation fails on the arguments `constructor_args` rejects or on the zero holder.
     fn deploy(&self, args: &[u8], value: u64) -> Option<(Token, Effect)> {
         let (holder, supply) = constructor_args(args, value)?;

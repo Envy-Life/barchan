@@ -119,6 +119,15 @@ pub trait Stateful {
     /// The function signatures the contract must expose.
     fn signatures(&self) -> &'static [&'static str];
 
+    /// The number of argument words the constructor takes, which every `deploy` line must list.
+    fn constructor_arity(&self) -> usize;
+
+    /// Whether the contract's supply is the sum of its balances, so the runner also checks after each step
+    /// that the runtime's `balanceOf` over the named accounts sums to its `totalSupply`.
+    fn conserves_supply(&self) -> bool {
+        false
+    }
+
     /// A deployment with `args` appended to the creation code and `value` sent, or `None` where creation
     /// must fail.
     fn deploy(&self, args: &[u8], value: u64) -> Option<(Self::State, Effect)>;

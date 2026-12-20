@@ -34,8 +34,10 @@ use crate::word::{parse_value, to_word};
 /// One transaction to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
-    /// Creation with constructor arguments `args` appended.
-    Deploy { args: Vec<u8> },
+    /// Creation with constructor arguments `args` appended. `words` is the number of arguments a `deploy`
+    /// line lists, which must match the model's constructor; `None` for `deploy-args`, whose exact bytes
+    /// may be malformed on purpose.
+    Deploy { args: Vec<u8>, words: Option<usize> },
     /// `move(to, amount)`.
     Move { to: Address, amount: BigUint },
     /// `transfer(to, amount)` (RFC 0007).
@@ -136,6 +138,24 @@ impl Scenarios {
             .ok_or_else(|| anyhow!("unknown account `{name}`"))
     }
 
+    /// Fails, naming the line, if a `deploy` line lists other than `arity` constructor arguments, so a
+    /// line written for another constructor cannot become a silently different creation. Write a deliberately
+    /// malformed deployment as `deploy-args`.
+    pub fn check_constructor(&self, arity: usize) -> Result<()> {
+        for step in &self.steps {
+            if let Action::Deploy { words: Some(n), .. } = step.action
+                && n != arity
+            {
+                bail!(
+                    "SCENARIOS line {} `{}`: lists {n} constructor arguments, but the model's constructor takes {arity}; write malformed arguments with `deploy-args`",
+                    step.line,
+                    step.text
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// One constructor argument word: a declared account's address, else a canonical decimal.
     fn argument(&self, text: &str) -> Result<[u8; 32]> {
         match self.accounts.iter().find(|(n, _)| n == text) {
@@ -155,11 +175,11 @@ impl Scenarios {
         let (sender, action) = match head {
             ["deploy", sender, args @ ..] if !args.is_empty() => {
                 let words: Vec<[u8; 32]> = args.iter().map(|a| self.argument(a)).collect::<Result<_>>()?;
-                (sender, Action::Deploy { args: words.concat() })
+                (sender, Action::Deploy { args: words.concat(), words: Some(words.len()) })
             }
             ["deploy-args", sender, bytes] => {
                 let bytes = hex::decode(bytes.strip_prefix("0x").unwrap_or(bytes)).context("argument bytes")?;
-                (sender, Action::Deploy { args: bytes })
+                (sender, Action::Deploy { args: bytes, words: None })
             }
             ["move", sender, to, amount] => (sender, Action::Move { to: self.account(to)?, amount: word(amount)? }),
             ["transfer", sender, to, amount] => {
@@ -196,10 +216,10 @@ mod tests {
         let s = Scenarios::parse(text).unwrap();
         assert_eq!(s.accounts.len(), 2);
         assert_eq!(s.steps.len(), 4);
-        let Action::Deploy { args } = &s.steps[0].action else { panic!() };
-        assert_eq!((args.len(), args[63], args[31]), (64, 10, 0xa1));
+        let Action::Deploy { args, words } = &s.steps[0].action else { panic!() };
+        assert_eq!((args.len(), args[63], args[31], *words), (64, 10, 0xa1, Some(2)));
         assert_eq!(s.steps[2].value, 1);
-        assert_eq!(s.steps[3].action, Action::Deploy { args: vec![1] });
+        assert_eq!(s.steps[3].action, Action::Deploy { args: vec![1], words: None });
     }
 
     #[test]
@@ -222,7 +242,7 @@ mod tests {
                     account b 0x00000000000000000000000000000000000000b2\n\
                     deploy a b a 7\ngrant a b\nrevoke a b\nmint b a 2\nburn a 3 value 1\n";
         let s = Scenarios::parse(text).unwrap();
-        let Action::Deploy { args } = &s.steps[0].action else { panic!() };
+        let Action::Deploy { args, .. } = &s.steps[0].action else { panic!() };
         assert_eq!((args.len(), args[31], args[63], args[95]), (96, 0xb2, 0xa1, 7), "owner, holder, supply");
         let selectors: Vec<String> =
             s.steps[1..].iter().map(|st| hex::encode(&st.action.calldata().unwrap()[..4])).collect();
@@ -236,6 +256,20 @@ mod tests {
         assert_eq!((mint.len(), mint[35], mint[67]), (68, 0xa1, 2));
         let burn = s.steps[4].action.calldata().unwrap();
         assert_eq!((burn.len(), burn[35], s.steps[4].value), (36, 3, 1));
+    }
+
+    #[test]
+    fn a_deploy_line_must_match_the_constructor() {
+        let text = "account a 0x00000000000000000000000000000000000000a1\n\
+                    deploy a a 7\ndeploy-args a 0x01\ndeploy a a\n";
+        let s = Scenarios::parse(text).unwrap();
+        let err = format!("{:#}", s.check_constructor(2).unwrap_err());
+        assert!(err.contains("line 4 `deploy a a`: lists 1 constructor arguments"), "{err}");
+        let ok = Scenarios::parse(
+            "account a 0x00000000000000000000000000000000000000a1\ndeploy a a 7\ndeploy-args a 0x01\n",
+        );
+        ok.unwrap().check_constructor(2).unwrap();
+        assert!(Scenarios::parse(text).unwrap().check_constructor(3).is_err());
     }
 
     #[test]
