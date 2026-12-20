@@ -19,7 +19,7 @@ use num_bigint::BigUint;
 use crate::address::Address;
 use crate::codegen::abi::AbiType;
 use crate::mir::export::decimal;
-use crate::word::parse_value;
+use crate::word::{parse_value, to_word};
 
 /// One transaction to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,11 +33,15 @@ pub enum Action {
 /// One line that sends a transaction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
-    /// The line number, from 1, and its text, to name the step in a report.
+    /// The line number, from 1, to name the step in a report.
     pub line: usize,
+    /// The line's text, to name the step in a report.
     pub text: String,
+    /// The account that sends the transaction.
     pub sender: Address,
+    /// The value sent, in wei.
     pub value: u64,
+    /// What the transaction does.
     pub action: Action,
 }
 
@@ -46,6 +50,7 @@ pub struct Step {
 pub struct Scenarios {
     /// The named accounts, in declaration order. Getters and slots are checked for each after every step.
     pub accounts: Vec<(String, Address)>,
+    /// The transactions, in file order.
     pub steps: Vec<Step>,
 }
 
@@ -92,7 +97,7 @@ impl Scenarios {
         };
         let (sender, action) = match head {
             ["deploy", sender, holder, supply] => {
-                let args = [self.account(holder)?.word(), crate::word::to_word(&word(supply)?)].concat();
+                let args = [self.account(holder)?.word(), to_word(&word(supply)?)].concat();
                 (sender, Action::Deploy { args })
             }
             ["deploy-args", sender, bytes] => {

@@ -56,7 +56,9 @@ pub struct Mined {
 pub struct Log {
     /// The emitting contract.
     pub address: Address,
+    /// Topic 0, usually the event signature hash, then any indexed fields.
     pub topics: Vec<[u8; 32]>,
+    /// The data bytes: the non-indexed fields.
     pub data: Vec<u8>,
 }
 
@@ -79,7 +81,7 @@ impl Mined {
 impl Log {
     fn of(v: &Value) -> Result<Log> {
         let address = v["address"].as_str().with_context(|| format!("log has no address: {v}"))?;
-        let address = Address::parse(&address.to_ascii_lowercase()).context("log address")?;
+        let address = rpc_address(address).context("log address")?;
         let topics = v["topics"].as_array().with_context(|| format!("log has no topics: {v}"))?;
         let topics = topics.iter().map(parse_word).collect::<Result<Vec<_>>>()?;
         Ok(Log { address, topics, data: parse_bytes(&v["data"])? })
@@ -329,6 +331,11 @@ impl Node {
     fn block_number(&self) -> Result<u64> {
         quantity(&self.rpc("eth_blockNumber", json!([]))?)
     }
+}
+
+/// An address as a node reports it, in any letter case.
+fn rpc_address(s: &str) -> Result<Address> {
+    Address::parse(&s.to_ascii_lowercase())
 }
 
 /// A word as a JSON-RPC data string with all 64 digits.

@@ -1,5 +1,6 @@
 //! Runs a published artifact directory on a disposable Anvil node: the pure call matrix (RFC 0001) for every
-//! exported function, or a wrapper's matrix (`storage`, RFC 0002; `caller`, RFC 0003).
+//! exported function, a wrapper's matrix (`storage`, RFC 0002; `caller`, RFC 0003), a contract plan's
+//! vectors (`plan`, RFC 0010) or a stateful plan's scenarios (`ledger`, RFC 0006).
 
 mod caller;
 mod ledger;
@@ -8,14 +9,17 @@ mod storage;
 
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
 
+use crate::artifacts::sha256_hex;
 use crate::codegen::abi::{AbiFunction, AbiType, word};
 use crate::mir::interp::interpret;
 use crate::mir::ir::Function;
 use crate::oracle::Oracle;
 use crate::scenarios::Scenarios;
-use crate::tools::anvil::{Node, Outcome};
+use crate::tools::anvil::{self, Node, Outcome};
+use crate::tools::solc;
 use crate::vectors::Vectors;
 use crate::wrapper::Wrapper;
 
@@ -24,6 +28,9 @@ pub use crate::artifacts::{Published, published};
 
 /// Parameter types at most this wide are tested on every value.
 const EXHAUSTIVE_BITS: u16 = 16;
+
+/// The schema of the deployment record that `test --record` writes (RFC 0006, D9).
+pub const DEPLOYMENT_SCHEMA: &str = "rattle-evm.deployment/1";
 
 pub struct Report {
     pub passed: Vec<String>,
@@ -76,12 +83,7 @@ pub fn run_contract(
 /// RFC 0006: runs a stateful contract plan's `SCENARIOS` against the oracle's ledger model on mined
 /// transactions. Each `deploy` line creates a fresh contract from the published creation code. Returns the
 /// report and the deployment record (D9), which the caller keeps only if every check passed.
-pub fn run_scenarios(
-    dir: &Path,
-    anvil: &Path,
-    oracle: &Oracle,
-    scenarios: &Scenarios,
-) -> Result<(Report, serde_json::Value)> {
+pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<(Report, Value)> {
     let p = published(dir)?;
     let Some(Wrapper::Contract(plan)) = &p.wrapper else {
         bail!("{} has no contract plan; SCENARIOS apply only to an EVM.json version 2 contract", dir.display());
@@ -89,28 +91,25 @@ pub fn run_scenarios(
     if !plan.is_stateful() {
         bail!("{} declares no state, events or constructor; test it with VECTORS", dir.display());
     }
-    let model = oracle
-        .ledger()
-        .ok_or_else(|| anyhow::anyhow!("the oracle does not select a stateful model such as `ledger`"))?;
+    let model =
+        oracle.ledger().ok_or_else(|| anyhow!("the oracle does not select a stateful model such as `ledger`"))?;
     let node = Node::start(anvil)?;
     let mut report = Report { passed: vec![], failed: vec![] };
     let steps = ledger::run(&node, &p, &model, scenarios, &mut report)?;
-    let build_json = std::fs::read(dir.join("build.json"))?;
-    let record = serde_json::json!({
+    let manifest = dir.join("build.json");
+    let build_json = std::fs::read(&manifest).with_context(|| format!("could not read {}", manifest.display()))?;
+    let record = json!({
         "schema": DEPLOYMENT_SCHEMA,
-        "chain": { "id": node.chain_id()?, "hardfork": "cancun", "anvil": crate::tools::anvil::VERSION },
+        "chain": { "id": node.chain_id()?, "hardfork": solc::EVM_VERSION, "anvil": anvil::VERSION },
         "artifacts": {
-            "build_json_sha256": crate::artifacts::sha256_hex(&build_json),
-            "creation_sha256": crate::artifacts::sha256_hex(&p.creation),
-            "runtime_sha256": crate::artifacts::sha256_hex(&p.runtime),
+            "build_json_sha256": sha256_hex(&build_json),
+            "creation_sha256": sha256_hex(&p.creation),
+            "runtime_sha256": sha256_hex(&p.runtime),
         },
         "steps": steps,
     });
     Ok((report, record))
 }
-
-/// The schema of the deployment record that `test --record` writes (RFC 0006, D9).
-pub const DEPLOYMENT_SCHEMA: &str = "rattle-evm.deployment/1";
 
 /// `oracle` must list exactly the exported functions, by their source names. `host`, if given, holds what
 /// Rattle's interpreter returned for each function (in export order) on the inputs `0..host[i].len()`, its

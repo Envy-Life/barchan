@@ -143,10 +143,12 @@ fn run(cli: Cli) -> Result<()> {
                         scenarios_path.display()
                     );
                 }
-                // The items' arithmetic is proved; the host run covers it for the pure plans that share them.
+                let record = record.map(|r| record_path(&proved.built.dir, &r)).transpose()?;
                 let scenarios = read_scenarios(&scenarios_path)?;
-                let run = evmtest::run_scenarios(&proved.built.dir, &tools.anvil, &oracle, &scenarios)?;
-                return report_recorded(run, &proved.built.dir, record.as_deref());
+                // The items' arithmetic is proved; the host run covers it only for the pure plans that share them.
+                println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
+                let (result, steps) = evmtest::run_scenarios(&proved.built.dir, &tools.anvil, &oracle, &scenarios)?;
+                return report_recorded(result, &steps, record.as_deref());
             }
             if record.is_some() {
                 bail!("--record applies only to a stateful contract plan, which {} is not", proved.krate.package);
@@ -191,8 +193,9 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::TestArtifacts { dir, oracle, vectors, scenarios, record, anvil } => {
             let oracle = read_oracle(&oracle)?;
             if let Some(s) = scenarios {
-                let run = evmtest::run_scenarios(&dir, &anvil, &oracle, &read_scenarios(&s)?)?;
-                return report_recorded(run, &dir, record.as_deref());
+                let record = record.map(|r| record_path(&dir, &r)).transpose()?;
+                let (result, steps) = evmtest::run_scenarios(&dir, &anvil, &oracle, &read_scenarios(&s)?)?;
+                return report_recorded(result, &steps, record.as_deref());
             }
             report(match vectors {
                 Some(v) => evmtest::run_contract(&dir, &anvil, &oracle, &read_vectors(&v)?, None)?,
@@ -429,20 +432,30 @@ fn report(report: evmtest::Report) -> Result<()> {
     Ok(())
 }
 
-/// Reports a scenario run, then writes its deployment record to `path` only if every check passed. The
-/// record never goes inside the artifact directory `dir`, which holds exactly the published files.
-fn report_recorded(run: (evmtest::Report, serde_json::Value), dir: &Path, path: Option<&Path>) -> Result<()> {
-    let (result, record) = run;
-    if let Some(path) = path {
+/// Where a deployment record for the artifacts in `dir` will be written, checked before any transaction. The
+/// record never goes inside `dir`, which holds exactly the published files, including through a symbolic link.
+fn record_path(dir: &Path, path: &Path) -> Result<PathBuf> {
+    let resolved = if path.exists() {
+        path.canonicalize().with_context(|| format!("could not resolve {}", path.display()))?
+    } else {
         let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let parent = parent.canonicalize().with_context(|| format!("no directory for {}", path.display()))?;
-        if parent.starts_with(dir.canonicalize()?) {
-            bail!("{} is inside the artifact directory {}; write the record elsewhere", path.display(), dir.display());
-        }
+        let name = path.file_name().with_context(|| format!("{} names no file", path.display()))?;
+        parent.join(name)
+    };
+    let dir = dir.canonicalize().with_context(|| format!("could not resolve {}", dir.display()))?;
+    if resolved.starts_with(&dir) {
+        bail!("{} is inside the artifact directory {}; write the record elsewhere", path.display(), dir.display());
     }
+    Ok(resolved)
+}
+
+/// Reports a scenario run, then writes its deployment record to `path`, from `record_path`, only if every
+/// check passed.
+fn report_recorded(result: evmtest::Report, record: &serde_json::Value, path: Option<&Path>) -> Result<()> {
     report(result)?;
     if let Some(path) = path {
-        fs::write(path, artifacts::pretty(&record)).with_context(|| format!("could not write {}", path.display()))?;
+        fs::write(path, artifacts::pretty(record)).with_context(|| format!("could not write {}", path.display()))?;
         println!("record:       {}", path.display());
     }
     Ok(())

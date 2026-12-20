@@ -10,10 +10,15 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
+use rattle_evm::address::Address;
 use rattle_evm::codegen;
+use rattle_evm::codegen::abi::{keccak256, word};
 use rattle_evm::evmtest::{self, Report};
+use rattle_evm::layout;
 use rattle_evm::oracle::Oracle;
 use rattle_evm::scenarios::Scenarios;
+use rattle_evm::tools::anvil::{Node, Outcome};
+use rattle_evm::wrapper::Wrapper;
 
 use common::{load, publish, swap_bytecode, tools, wrapper};
 
@@ -23,6 +28,11 @@ const MATH: &str = "contract/real-balance_math";
 fn example(name: &str, file: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name).join(file);
     std::fs::read_to_string(path).unwrap()
+}
+
+/// Topic 0 of the ledger's event (D1), as hex.
+fn moved_topic() -> String {
+    hex::encode(keccak256(b"Moved(address,address,uint256)"))
 }
 
 /// Replaces exactly one occurrence of `from`.
@@ -54,9 +64,7 @@ fn the_ledger_lowers_to_the_rfc_abi() {
     ] {
         assert!(yul.contains(needle), "missing `{needle}` in\n{yul}");
     }
-    // The topic is the event signature's hash: keccak256("Moved(address,address,uint256)").
-    let topic = hex::encode(rattle_evm::codegen::abi::keccak256(b"Moved(address,address,uint256)"));
-    assert!(yul.contains(&format!("log3(0, 32, 0x{topic}, caller(), a_0)")), "{yul}");
+    assert!(yul.contains(&format!("log3(0, 32, 0x{}, caller(), a_0)", moved_topic())), "{yul}");
 }
 
 #[test]
@@ -100,7 +108,7 @@ fn ledger_plans_that_break_the_declarations_are_rejected() {
             "keys are unsupported",
         ),
     ] {
-        let err = format!("{:#}", rattle_evm::wrapper::Wrapper::parse(config.as_bytes()).unwrap_err());
+        let err = format!("{:#}", Wrapper::parse(config.as_bytes()).unwrap_err());
         assert!(err.contains(needle), "{needle}: {err}");
     }
 }
@@ -144,7 +152,7 @@ fn the_ledger_scenarios_run_on_anvil() {
 fn the_runner_catches_mutant_runtimes() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
-    let topic = hex::encode(rattle_evm::codegen::abi::keccak256(b"Moved(address,address,uint256)"));
+    let topic = moved_topic();
     let mutants = [
         (
             "the balances use another root",
@@ -198,11 +206,6 @@ fn the_runner_catches_mutant_runtimes() {
 #[test]
 #[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
 fn nested_maps_and_late_reverts_run_on_anvil() {
-    use rattle_evm::address::Address;
-    use rattle_evm::codegen::abi::{keccak256, word};
-    use rattle_evm::layout;
-    use rattle_evm::tools::anvil::{Node, Outcome};
-
     let plan = serde_json::json!({
         "version": 2, "kind": "contract", "items": [],
         "state": [

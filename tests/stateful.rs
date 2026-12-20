@@ -6,6 +6,8 @@
 //! compares it with `layout.txt`; `RATTLE_EVM_BLESS=1` rewrites the file. `transactions_from_any_sender`
 //! exercises impersonated senders, logs, late reverts, failed creation and 32-byte slots with `Probe.yul`.
 
+mod common;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -35,10 +37,6 @@ fn fixture(name: &str) -> PathBuf {
 
 fn address(s: &str) -> Address {
     Address::parse(s).unwrap()
-}
-
-fn tool(var: &str) -> PathBuf {
-    PathBuf::from(std::env::var(var).unwrap_or_else(|_| panic!("{var} is not set")))
 }
 
 /// One `layout.txt` line: a root, its keys outermost first, and the slot.
@@ -80,7 +78,7 @@ fn compile_layout(solc_path: &Path) -> Vec<u8> {
         "language": "Solidity",
         "sources": { "Layout.sol": { "content": source } },
         "settings": {
-            "evmVersion": "cancun",
+            "evmVersion": solc::EVM_VERSION,
             "optimizer": { "enabled": false },
             "outputSelection": { "*": { "Layout": ["evm.bytecode.object"] } },
         },
@@ -97,8 +95,9 @@ fn compile_layout(solc_path: &Path) -> Vec<u8> {
 #[test]
 #[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
 fn layout_vectors_come_from_solc() {
-    let node = Node::start(&tool("RATTLE_EVM_ANVIL")).unwrap();
-    let (contract, _) = node.deploy(&compile_layout(&tool("RATTLE_EVM_SOLC"))).unwrap();
+    let (solc, anvil) = common::tools();
+    let node = Node::start(&anvil).unwrap();
+    let (contract, _) = node.deploy(&compile_layout(&solc)).unwrap();
     // Each setter stores exactly once; the trace says where solc put it.
     let stored_at = |data: Vec<u8>| {
         let mined = node.transact(&contract, &data, 0).unwrap();
@@ -131,8 +130,9 @@ fn layout_vectors_come_from_solc() {
 #[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
 fn transactions_from_any_sender() {
     let yul = std::fs::read_to_string(fixture("Probe.yul")).unwrap().replace("__MAP_SLOT__", layout::MAP_SLOT_YUL);
-    let code = solc::compile(&tool("RATTLE_EVM_SOLC"), "Probe.yul", "Probe", &yul).unwrap();
-    let node = Node::start(&tool("RATTLE_EVM_ANVIL")).unwrap();
+    let (solc_path, anvil) = common::tools();
+    let code = solc::compile(&solc_path, "Probe.yul", "Probe", &yul).unwrap();
+    let node = Node::start(&anvil).unwrap();
     let (a, b) = (address(KEYS[2]), address(KEYS[3]));
 
     let refused = node.create_from(&a, &code.creation, 1).unwrap();

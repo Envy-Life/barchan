@@ -20,13 +20,16 @@ pub const EVENT: &str = "Moved(address,address,uint256)";
 /// The roots the example declares, as its `ORACLE` states them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LedgerModel {
+    /// The slot that holds the total supply.
     pub supply_root: u64,
+    /// The root of the mapping from address to balance.
     pub balances_root: u64,
 }
 
 /// The ledger's abstract state.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ledger {
+    /// The total supply, fixed at deployment.
     pub supply: BigUint,
     balances: BTreeMap<Address, BigUint>,
 }
@@ -41,13 +44,16 @@ impl Ledger {
 /// One log the contract must emit, without the emitting address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpectedLog {
+    /// Topic 0, the hash of `EVENT`, then the sender and the destination.
     pub topics: Vec<[u8; 32]>,
+    /// The amount, one word.
     pub data: Vec<u8>,
 }
 
 /// What a successful transaction must observably do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Effect {
+    /// The logs, in emission order.
     pub logs: Vec<ExpectedLog>,
     /// The storage positions it writes, sorted. A reverted transaction keeps none.
     pub writes: Vec<[u8; 32]>,
@@ -55,27 +61,13 @@ pub struct Effect {
     pub output: Vec<u8>,
 }
 
-/// The 32-byte big-endian word of `v`, or `None` above `2²⁵⁶ − 1`.
-pub fn word(v: &BigUint) -> Option<[u8; 32]> {
-    let bytes = v.to_bytes_be();
-    if bytes.len() > 32 {
-        return None;
-    }
-    let mut w = [0u8; 32];
-    w[32 - bytes.len()..].copy_from_slice(&bytes);
-    Some(w)
-}
-
-fn moved(from: &Address, to: &Address, amount: &BigUint) -> ExpectedLog {
-    let topic0 = keccak256(EVENT.as_bytes());
-    ExpectedLog { topics: vec![topic0, from.word(), to.word()], data: word(amount).expect("a word").to_vec() }
-}
-
 impl LedgerModel {
+    /// The position of the total supply.
     pub fn supply_slot(&self) -> [u8; 32] {
-        layout::nested(self.supply_root, &[])
+        layout::root(self.supply_root)
     }
 
+    /// The position of `a`'s balance.
     pub fn balance_slot(&self, a: &Address) -> [u8; 32] {
         layout::nested(self.balances_root, &[*a])
     }
@@ -126,10 +118,25 @@ impl LedgerModel {
             writes = vec![self.balance_slot(sender), self.balance_slot(to)];
             writes.sort();
         }
-        let mut one = [0u8; 32];
-        one[31] = 1;
+        let one = word(&BigUint::from(1u8)).expect("a word");
         Some(Effect { logs: vec![moved(sender, to, amount)], writes, output: one.to_vec() })
     }
+}
+
+/// The 32-byte big-endian word of `v`, or `None` above `2²⁵⁶ − 1`.
+pub fn word(v: &BigUint) -> Option<[u8; 32]> {
+    let bytes = v.to_bytes_be();
+    if bytes.len() > 32 {
+        return None;
+    }
+    let mut w = [0u8; 32];
+    w[32 - bytes.len()..].copy_from_slice(&bytes);
+    Some(w)
+}
+
+fn moved(from: &Address, to: &Address, amount: &BigUint) -> ExpectedLog {
+    let topic0 = keccak256(EVENT.as_bytes());
+    ExpectedLog { topics: vec![topic0, from.word(), to.word()], data: word(amount).expect("a word").to_vec() }
 }
 
 #[cfg(test)]
