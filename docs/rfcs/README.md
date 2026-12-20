@@ -34,7 +34,7 @@ Keep these separate in every RFC, report and PR.
 | --- | --- | --- |
 | Rattle source proof | The source function meets its contract under Rattle's MIR semantics | Every example |
 | Guard proof | Every input the generated guards admit satisfies the source precondition | Every example |
-| Host run | Rattle's own execution of the source function on every admitted input | Every example except the stateful `ledger`, `ledger_alt`, `token` and `token_alt`, under `rattle-evm test` |
+| Host run | Rattle's own execution of the source function on every admitted input | Every example except the stateful `ledger`, `ledger_alt`, `token`, `token_alt`, `managed_token` and `managed_token_alt`, under `rattle-evm test` |
 | EVM matrix | The deployed runtime agrees with the oracle, the interpreter and the host run, and rejects malformed calls | Every example, on loopback Anvil |
 | Runtime theorem | The exact runtime bytes behave as specified for every call | `counter` and `add_two` only |
 
@@ -59,7 +59,8 @@ Still trusted everywhere: correspondence between checked and exported MIR, the t
 | **word profile** | A function whose parameters are all `u128` limbs. It is validated, analysed and guarded per path (RFC 0010). A call inlines its callee's paths into the caller's (RFC 0017). | — |
 | **vectors** | The listed inputs of a contract plan's endpoints in `VECTORS`: fixed rows, limb `boundary` products, `halves` products with the 64-bit half boundaries and `splitmix64` seeds. | "test cases" |
 | **state field** | A named storage root in a stateful plan's `state`: a word, or a mapping keyed by addresses in Solidity's layout (RFC 0006). | "slot" for a mapping |
-| **scenarios** | A stateful plan's transactions in `SCENARIOS`: named accounts, deployments and calls (`move`, or RFC 0007's `transfer`, `approve` and `transfer-from`), each checked against the ledger or token model. | "vectors" |
+| **scenarios** | A stateful plan's transactions in `SCENARIOS`: named accounts, deployments and calls (`move`, RFC 0007's `transfer`, `approve` and `transfer-from`, or RFC 0017's `grant`, `revoke`, `mint` and `burn`), each checked against the ledger, token or managed token model. | "vectors" |
+| **owner**, **minter** | In the managed token (RFC 0017), the **owner** is the address its constructor stores, the only caller that may grant or revoke mint permission. A **minter** is an address the owner has granted, which may mint. Both are checked against the immediate caller. | "admin" (the storage field's name only), "role" |
 | **deployment record** | The `rattle-evm.deployment/1` file `--record` writes: the chain, artifact digests and every transaction with its logs, writes and storage. | "trace" |
 | **checked**, **unchecked** | Whether an artifact set came from `build` with Rattle's proofs, or from `translate` without them. | — |
 
@@ -80,7 +81,7 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | `translate` for wrapped, plan or `mir 3` input | Wave 1 guide | Open |
 | Constructor arguments, reset, packing, external calls | 0002 | 0006 adds constructor arguments. Reset, packing and external calls are open |
 | Events | 0001, 0002 | 0006, for non-anonymous events of word fields |
-| Address-valued Rattle variables, mutable owner, `tx.origin`, signatures, roles, mappings | 0003 | 0006 adds address-keyed mappings and `caller` as a plan value. The rest is open |
+| Address-valued Rattle variables, mutable owner, `tx.origin`, signatures, roles, mappings | 0003 | 0006 adds address-keyed mappings and `caller` as a plan value. 0017 adds a fixed owner and one minter permission in the managed token. Transferring ownership, general roles and the rest are open |
 | Mixed widths, signed or wrapping arithmetic, loops | 0001, 0004 | Open |
 | Nested branches | 0001, 0004, 0010 (P7) | 0017, in word-profile functions at any depth (`mir 5`). `u8` and `u16` functions keep one top-level branch |
 | Calls, pointers, foreign functions, system calls | 0001 | 0017 adds calls between word-profile functions of one export, acyclic and by item id. Method, generic and indirect calls, pointers, foreign functions and system calls are open |
@@ -88,7 +89,8 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Runtime theorems for `steps`, wrapped and `u16` contracts, creation code and deployment | 0005 | Open |
 | Correspondence between checked and exported MIR | 0001, 0005 | Open; 0001 suggests exporting what `rattle verdict --mir` checked |
 | Compiler-wide correctness, gas accounting | 0001, 0005 | Open |
-| Token standards, public deployment | 0001 | 0007, for a fixed-supply ERC-20 on local Anvil. Optional metadata, minting, burning and public deployment are open |
+| Token standards, public deployment | 0001 | 0007, for a fixed-supply ERC-20 on local Anvil. 0017 adds owner-controlled minting and holder burning in `managed_token`, tested on sampled histories. Optional metadata and public deployment are open |
+| A proof that the supply equals the sum of balances over every managed-token history | 0017 | Open: the `credit` and `debit` items prove that the supply and one balance move together, and the model checks the sum after each sampled step |
 | Rattle, Anvil or Lean in CI | 0009 | Open |
 
 ## Writing a new RFC
