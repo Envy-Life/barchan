@@ -22,9 +22,9 @@ usage="usage: opcodes.sh --out <dir>"
 out=$(realpath -m -- "$2")
 [[ ! -e $out ]] || { echo "MISMATCH REPORT_EXISTS: $out already exists" >&2; exit 2; }
 
-if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
-  export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
-fi
+# shellcheck source=verification/lean-env.sh
+source "$here/lean-env.sh"
+use_pinned_lean
 for tool in lake anvil curl jq git; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done

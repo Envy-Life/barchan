@@ -28,9 +28,9 @@ case "$out/" in "$artifacts"/*) die "the results must not be written inside $art
 [[ ! -e $out ]] || { echo "MISMATCH REPORT_EXISTS: $out already exists" >&2; exit 2; }
 for f in build.json creation.hex runtime.hex; do [[ -f $artifacts/$f ]] || die "no $f in $artifacts"; done
 
-if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
-  export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
-fi
+# shellcheck source=verification/lean-env.sh
+source "$here/lean-env.sh"
+use_pinned_lean
 for tool in lake jq sha256sum xxd git; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
