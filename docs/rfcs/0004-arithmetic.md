@@ -1,6 +1,6 @@
 # RFC 0004 · Compile checked arithmetic across a branch
 
-**Status** Proposed · **Milestone** 4 · **Wave** 1 · **Date** 2026-12-20
+**Status** Implemented (prototype, [#6](https://github.com/Envy-Life/rattle-evm/pull/6)) · **Milestone** 4 · **Wave** 1 · **Date** 2026-12-20
 
 **Parallel work.** Follow the [Wave 1 agreement](wave-1.md). Own the exporter, MIR, guard and oracle paths in that guide plus `src/codegen/body.rs`, `rattle/examples/quote{,_alt}/`, `tests/arithmetic.rs` and `tests/fixtures/arithmetic/`. Leave endpoint dispatch, policies and bytecode proofs with the other agents. Keep the call from the shared Yul generator and any CLI, host or manifest wiring in a separate integration commit. Begin with a real conditional export. No wrapper is required.
 
