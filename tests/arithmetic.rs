@@ -12,7 +12,7 @@ use common::{generate, load, text};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
 use rattle_evm::guard::{guard_crate, manifest_entry, table_crate};
-use rattle_evm::mir::analysis::{Domain, Shape, shape};
+use rattle_evm::mir::analysis::{Domain, Model, Shape, shape};
 use rattle_evm::mir::export;
 use rattle_evm::mir::interp::interpret;
 use rattle_evm::mir::ir::{Function, Op, Operand, item_id};
@@ -326,7 +326,8 @@ fn the_yul_branches_and_guards_each_arm() {
 fn the_guard_crate_states_the_piecewise_contract() {
     let e = export::parse(&real("quote")).unwrap();
     let shapes: Vec<Shape> = e.functions.iter().map(|f| shape(f).unwrap()).collect();
-    let g = guard_crate(&e, &shapes);
+    let models: Vec<Model> = shapes.iter().copied().map(Model::Shape).collect();
+    let g = guard_crate(&e, &models);
     let lib = &g.files.iter().find(|(p, _)| *p == "src/lib.rt").unwrap().1;
     for needle in [
         "pub fn admitted_quote(x: u16) -> u16",
@@ -340,7 +341,7 @@ fn the_guard_crate_states_the_piecewise_contract() {
     let table = table_crate(&e, &shapes);
     let main = &table.files.iter().find(|(p, _)| *p == "src/main.rt").unwrap().1;
     assert!(main.contains("let mut x0: u16 = 0;") && main.contains("if x0 == 21855"), "{main}");
-    let entry = manifest_entry(&e.functions[0], &shapes[0]);
+    let entry = manifest_entry(&e.functions[0], &models[0]);
     assert_eq!(entry["requires_max"], "21855");
     assert_eq!(entry["ensures_piecewise"]["multiplier"], "3");
     assert!(entry.get("ensures_offset").is_none());

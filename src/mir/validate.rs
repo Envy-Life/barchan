@@ -5,6 +5,12 @@
 //! constant, strict multiplication by a constant, an unsigned less-than and a single top-level branch on it.
 //! The `u8` rules are unchanged, so the storage and caller wrappers keep the original subset.
 //!
+//! RFC 0010 adds the word profile for every other signature: one or more `u128` parameters, which an
+//! `EVM.json` binding groups into 256-bit words, and a `u128`, a `bool` or a tuple of `u128` result. It admits
+//! strict addition and subtraction of any two `u128` operands, comparisons, `bit-and`, `bit-or` and `bit-xor`
+//! of `bool` locals, any number of sequential top-level branches and a final tuple `construct`. Multiplication
+//! of words is deferred (RFC 0010, P4).
+//!
 //! Validation is per path: each arm starts from the locals defined before the branch, and after the branch a
 //! local is defined only if both arms assigned it. What the accepted arithmetic computes is
 //! `analysis.rs`'s job, which rejects any shape it cannot model.
@@ -45,8 +51,17 @@ fn noun(op: BinOp) -> &'static str {
 }
 
 pub fn validate(f: &Function) -> Result<()> {
+    if is_word_profile(f) {
+        return words::validate(f);
+    }
     signature(f)?;
     body(f)
+}
+
+/// Whether `f` falls under RFC 0010's word profile rather than the rules of RFCs 0001 and 0004: every
+/// parameter is a `u128` limb. Neither earlier RFC admits `u128`, so their diagnostics are unchanged.
+pub fn is_word_profile(f: &Function) -> bool {
+    !f.params.is_empty() && f.params.iter().all(|t| *t == Ty::Int(IntTy::U128))
 }
 
 /// Whether `f` stays inside RFC 0001's subset: `u8`, straight-line, strict addition only. The storage and caller
@@ -57,8 +72,11 @@ pub fn rfc0001_subset(f: &Function) -> bool {
 
 fn signature(f: &Function) -> Result<()> {
     let who = f.qualified_name();
-    if f.generics != (0, 0) {
+    if f.generics.0 != 0 {
         bail!("{who}: generic functions are unsupported");
+    }
+    if f.generics.1 != 0 {
+        bail!("{who}: has {} terms, such as a tuple, which only a word-profile function may have", f.generics.1);
     }
     if !f.entry_start {
         bail!("{who}: coroutines are unsupported");
@@ -148,6 +166,7 @@ impl Checker<'_> {
             let at = loc(i);
             match op {
                 Op::Unsupported { what } => bail!("{who}: {at}: {what} is unsupported"),
+                Op::Construct { ty, .. } => bail!("{who}: {at}: constructing a {ty} is unsupported here"),
                 Op::Return { value } if top && i + 1 == ops.len() => {
                     self.read(at, defined, value)?;
                     return Ok(true);
@@ -261,4 +280,177 @@ fn body(f: &Function) -> Result<()> {
         bail!("{who}: does not end in a return");
     }
     Ok(())
+}
+
+/// RFC 0010's word profile.
+mod words {
+    use anyhow::{Result, bail};
+
+    use crate::mir::ir::{BinOp, Function, IntTy, Loc, LocalId, Mode, Op, Operand, Ty};
+
+    const LIMB: Ty = Ty::Int(IntTy::U128);
+
+    pub fn validate(f: &Function) -> Result<()> {
+        let who = f.qualified_name();
+        if f.generics.0 != 0 {
+            bail!("{who}: generic functions are unsupported");
+        }
+        if !f.entry_start {
+            bail!("{who}: coroutines are unsupported");
+        }
+        let result_ok = match &f.result {
+            Ty::Int(IntTy::U128) | Ty::Bool => true,
+            Ty::Tuple(fields) => !fields.is_empty() && fields.iter().all(|t| *t == LIMB),
+            _ => false,
+        };
+        if !result_ok {
+            bail!("{who}: returns {}; a word-profile function returns u128, bool or a tuple of u128", f.result);
+        }
+        if f.generics.1 == 0 && matches!(f.result, Ty::Tuple(_)) {
+            bail!("{who}: returns a tuple but declares no terms");
+        }
+        let c = Checker { f, who: who.clone() };
+        let mut defined: Vec<bool> = f.locals.iter().map(|l| l.param).collect();
+        c.block(&f.body, &Loc::Top, &mut defined, true)?;
+        Ok(())
+    }
+
+    struct Checker<'f> {
+        f: &'f Function,
+        who: String,
+    }
+
+    impl Checker<'_> {
+        /// The type of a value `op` reads, which must be defined on this path. Tuples are read only by `return`.
+        fn read(&self, at: Loc, defined: &[bool], op: &Operand) -> Result<Ty> {
+            let who = &self.who;
+            match op {
+                Operand::Local(id) => {
+                    let Some(local) = self.f.local(*id) else { bail!("{who}: {at}: local {id} is not declared") };
+                    if !defined[*id as usize] {
+                        bail!("{who}: {at}: local {id} is read before it is assigned on this path");
+                    }
+                    Ok(local.ty.clone())
+                }
+                // Every bit pattern of a `u128` constant fits.
+                Operand::Const { ty, .. } => {
+                    if *ty != LIMB {
+                        bail!("{who}: {at}: constant of type {ty}; only u128 constants are supported here");
+                    }
+                    Ok(LIMB)
+                }
+            }
+        }
+
+        fn assign(&self, at: Loc, defined: &mut [bool], dst: LocalId, want: &Ty, what: &str) -> Result<()> {
+            let who = &self.who;
+            let Some(local) = self.f.local(dst) else { bail!("{who}: {at}: local {dst} is not declared") };
+            if local.param {
+                bail!("{who}: {at}: assigns to parameter {dst}");
+            }
+            if local.ty != *want {
+                bail!("{who}: {at}: assigns a {want} {what} to local {dst} of type {}", local.ty);
+            }
+            if std::mem::replace(&mut defined[dst as usize], true) {
+                bail!("{who}: {at}: local {dst} is assigned twice");
+            }
+            Ok(())
+        }
+
+        fn block(&self, ops: &[Op], loc: &dyn Fn(usize) -> Loc, defined: &mut [bool], top: bool) -> Result<()> {
+            let who = &self.who;
+            for (i, op) in ops.iter().enumerate() {
+                let at = loc(i);
+                let last = i + 1 == ops.len();
+                match op {
+                    Op::Unsupported { what } => bail!("{who}: {at}: {what} is unsupported"),
+                    Op::Return { value } if top && last => {
+                        let ty = self.read(at, defined, value)?;
+                        if ty != self.f.result {
+                            bail!("{who}: {at}: returns a {ty}, but the function returns {}", self.f.result);
+                        }
+                        return Ok(());
+                    }
+                    Op::Return { .. } if !top => bail!("{who}: {at}: returns inside a branch, which is unsupported"),
+                    Op::Return { .. } => bail!("{who}: {at}: returns before the last operation"),
+                    Op::Copy { dst, src } => {
+                        let ty = self.read(at, defined, src)?;
+                        if matches!(ty, Ty::Tuple(_)) {
+                            bail!("{who}: {at}: copies a tuple; a tuple may only be returned");
+                        }
+                        self.assign(at, defined, *dst, &ty, "copy")?;
+                    }
+                    Op::Binary { dst, op, mode, ty, lhs, rhs } => {
+                        let read = (self.read(at, defined, lhs)?, self.read(at, defined, rhs)?);
+                        let result = self.binary(at, *op, *mode, ty, read)?;
+                        self.assign(at, defined, *dst, &result, "result")?;
+                    }
+                    Op::Construct { dst, ty, variant, fields } => {
+                        let next_returns =
+                            matches!(ops.get(i + 1), Some(Op::Return { value: Operand::Local(r) }) if r == dst);
+                        if !top || !next_returns {
+                            bail!("{who}: {at}: a tuple is supported only as the value returned by the next operation");
+                        }
+                        let Ty::Tuple(want) = ty else {
+                            bail!("{who}: {at}: constructs a {ty}; only tuples are supported")
+                        };
+                        if *variant != 0 {
+                            bail!("{who}: {at}: constructs variant {variant} of a tuple");
+                        }
+                        if fields.len() != want.len() {
+                            bail!("{who}: {at}: constructs a {ty} from {} fields", fields.len());
+                        }
+                        for (k, (field, want)) in fields.iter().zip(want).enumerate() {
+                            let got = self.read(at, defined, field)?;
+                            if got != *want {
+                                bail!("{who}: {at}: field {k} of the {ty} is a {got}");
+                            }
+                        }
+                        self.assign(at, defined, *dst, ty, "tuple")?;
+                    }
+                    Op::Cond { test, then_ops, else_ops } => {
+                        if !top {
+                            bail!("{who}: {at}: a nested branch is unsupported");
+                        }
+                        let Operand::Local(id) = test else { bail!("{who}: {at}: branches on a constant") };
+                        if self.read(at, defined, test)? != Ty::Bool {
+                            bail!("{who}: {at}: branches on local {id}, which is not a bool");
+                        }
+                        let mut on_true = defined.to_vec();
+                        let mut on_false = defined.to_vec();
+                        self.block(then_ops, &|index| Loc::Arm { cond: i, then: true, index }, &mut on_true, false)?;
+                        self.block(else_ops, &|index| Loc::Arm { cond: i, then: false, index }, &mut on_false, false)?;
+                        for (d, (t, e)) in defined.iter_mut().zip(on_true.iter().zip(&on_false)) {
+                            *d = *t && *e;
+                        }
+                    }
+                }
+            }
+            if top {
+                bail!("{who}: does not end in a return");
+            }
+            Ok(())
+        }
+
+        /// Checks one binary operation on operands of types `(l, r)` and returns its result type.
+        fn binary(&self, at: Loc, op: BinOp, mode: Option<Mode>, ty: &Ty, (l, r): (Ty, Ty)) -> Result<Ty> {
+            let who = &self.who;
+            if l != *ty || r != *ty {
+                bail!("{who}: {at}: `{op}` on {ty} reads a {l} and a {r}");
+            }
+            match (op, ty) {
+                (BinOp::Add | BinOp::Sub, &LIMB) => match mode {
+                    Some(Mode::Strict) => Ok(LIMB),
+                    Some(m) => bail!("{who}: {at}: {m:?} `{op}` is unsupported; only strict arithmetic is"),
+                    None => unreachable!("the reader requires a mode for `{op}`"),
+                },
+                (BinOp::Mul, &LIMB) => {
+                    bail!("{who}: {at}: multiplication of u128 limbs is deferred to a later RFC (RFC 0010, P4)")
+                }
+                (BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne, &LIMB) => Ok(Ty::Bool),
+                (BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor, Ty::Bool) => Ok(Ty::Bool),
+                _ => bail!("{who}: {at}: binary operator `{op}` on {ty} is unsupported"),
+            }
+        }
+    }
 }

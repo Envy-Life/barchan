@@ -8,12 +8,15 @@
 pub mod address;
 pub mod artifacts;
 pub mod codegen;
+pub mod contract;
 pub mod evmtest;
 pub mod guard;
 pub mod inputs;
 pub mod mir;
 pub mod oracle;
 pub mod tools;
+pub mod vectors;
+pub mod word;
 pub mod wrapper;
 
 /// The Rattle revision pinned in `vendor/rattle`.

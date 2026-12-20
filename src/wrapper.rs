@@ -1,5 +1,5 @@
-//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel`: a stored counter (RFC 0002) or
-//! a caller restriction (RFC 0003).
+//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel`: a stored counter (RFC 0002),
+//! a caller restriction (RFC 0003), or, in version 2, a contract plan (RFC 0010, `contract.rs`).
 //!
 //! Absence selects the pure ABI. A present file must parse exactly: one JSON object with no duplicate, extra
 //! or missing fields, a known version and kind, and integer fields where integers are expected. A rejected
@@ -15,6 +15,7 @@ use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
 use serde_json::{Value, json};
 
 use crate::address::Address;
+use crate::contract::{self, Plan};
 
 /// The configuration's file name, in the crate's directory.
 pub const FILE: &str = "EVM.json";
@@ -34,6 +35,8 @@ pub struct WrapperFile {
 pub enum Wrapper {
     StoredCounter(StoredCounter),
     Caller(Caller),
+    /// RFC 0010: a version 2 plan of endpoints over the exported items.
+    Contract(Plan),
 }
 
 /// RFC 0002: a byte in one storage slot, read by `get()` and advanced by `increment()` through `step`.
@@ -60,8 +63,18 @@ impl Wrapper {
         let text = std::str::from_utf8(bytes).context("not UTF-8")?;
         let Object(mut fields) = serde_json::from_str(text).context("not a single JSON object")?;
         let version = take(&mut fields, "version")?;
+        if version.as_u64() == Some(contract::VERSION) {
+            let kind = take(&mut fields, "kind")?;
+            if matches!(kind.as_str(), Some(STORED_COUNTER | CALLER)) {
+                bail!("field `version`: kind {kind} is version {VERSION}, not {version}");
+            }
+            if kind.as_str() != Some(contract::KIND) {
+                bail!("field `kind`: version {} has only kind \"{}\", found {kind}", contract::VERSION, contract::KIND);
+            }
+            return Ok(Wrapper::Contract(Plan::parse_fields(fields)?));
+        }
         if version.as_u64() != Some(VERSION) {
-            bail!("field `version`: unsupported version {version}; expected {VERSION}");
+            bail!("field `version`: unsupported version {version}; expected {VERSION} or {}", contract::VERSION);
         }
         let kind = take(&mut fields, "kind")?;
         let wrapper = match kind.as_str() {
@@ -122,6 +135,7 @@ impl Wrapper {
             Wrapper::Caller(c) => {
                 json!({ "version": VERSION, "kind": CALLER, "step": c.step, "allowed": c.allowed.to_string() })
             }
+            Wrapper::Contract(p) => p.json(),
         }
     }
 }
@@ -137,12 +151,13 @@ pub fn present(dir: &Path) -> Result<bool> {
     }
 }
 
-fn take(fields: &mut BTreeMap<String, Value>, name: &str) -> Result<Value> {
+pub(crate) fn take(fields: &mut BTreeMap<String, Value>, name: &str) -> Result<Value> {
     fields.remove(name).ok_or_else(|| anyhow!("field `{name}`: missing"))
 }
 
-/// A JSON object whose keys are distinct. `serde_json::Value` would silently keep the last of two.
-struct Object(BTreeMap<String, Value>);
+/// A JSON object whose keys are distinct, at every depth. `serde_json::Value` would silently keep the last of
+/// two.
+pub(crate) struct Object(pub(crate) BTreeMap<String, Value>);
 
 impl<'de> Deserialize<'de> for Object {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Object, D::Error> {
@@ -154,7 +169,7 @@ impl<'de> Deserialize<'de> for Object {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Object, A::Error> {
                 let mut out = BTreeMap::new();
-                while let Some((k, v)) = map.next_entry::<String, Value>()? {
+                while let Some((k, Strict(v))) = map.next_entry::<String, Strict>()? {
                     if out.contains_key(&k) {
                         return Err(serde::de::Error::custom(format!("field `{k}`: duplicate")));
                     }
@@ -164,6 +179,54 @@ impl<'de> Deserialize<'de> for Object {
             }
         }
         d.deserialize_map(V)
+    }
+}
+
+/// Any JSON value whose objects, at every depth, have distinct keys.
+struct Strict(Value);
+
+impl<'de> Deserialize<'de> for Strict {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Strict, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = Strict;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a JSON value")
+            }
+            fn visit_bool<E>(self, v: bool) -> std::result::Result<Strict, E> {
+                Ok(Strict(Value::Bool(v)))
+            }
+            fn visit_i64<E>(self, v: i64) -> std::result::Result<Strict, E> {
+                Ok(Strict(Value::from(v)))
+            }
+            fn visit_u64<E>(self, v: u64) -> std::result::Result<Strict, E> {
+                Ok(Strict(Value::from(v)))
+            }
+            fn visit_f64<E>(self, v: f64) -> std::result::Result<Strict, E> {
+                Ok(Strict(serde_json::Number::from_f64(v).map_or(Value::Null, Value::Number)))
+            }
+            fn visit_str<E>(self, v: &str) -> std::result::Result<Strict, E> {
+                Ok(Strict(Value::String(v.to_owned())))
+            }
+            fn visit_string<E>(self, v: String) -> std::result::Result<Strict, E> {
+                Ok(Strict(Value::String(v)))
+            }
+            fn visit_unit<E>(self) -> std::result::Result<Strict, E> {
+                Ok(Strict(Value::Null))
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<Strict, A::Error> {
+                let mut out = vec![];
+                while let Some(Strict(v)) = seq.next_element::<Strict>()? {
+                    out.push(v);
+                }
+                Ok(Strict(Value::Array(out)))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<Strict, A::Error> {
+                let Object(fields) = Object::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
+                Ok(Strict(Value::Object(fields.into_iter().collect())))
+            }
+        }
+        d.deserialize_any(V)
     }
 }
 
@@ -209,6 +272,8 @@ mod tests {
             (base("-1"), "`slot`"),
             (base("18446744073709551616"), "`slot`"),
             (r#"{"version":2,"kind":"stored-counter","step":"increment","slot":0}"#.into(), "`version`"),
+            (r#"{"version":2,"kind":"owner","step":"increment","slot":0}"#.into(), "`kind`"),
+            (r#"{"version":3,"kind":"stored-counter","step":"increment","slot":0}"#.into(), "`version`"),
             (r#"{"version":"1","kind":"stored-counter","step":"increment","slot":0}"#.into(), "`version`"),
             (r#"{"version":1,"kind":"owner","step":"increment","slot":0}"#.into(), "`kind`"),
             (r#"{"version":1,"kind":"stored-counter","slot":0}"#.into(), "`step`"),

@@ -3,6 +3,7 @@
 pub mod abi;
 pub mod body;
 pub mod caller;
+pub mod plan;
 pub mod storage;
 pub mod yul;
 
@@ -10,7 +11,7 @@ use anyhow::{Result, bail};
 
 use crate::mir::export::Export;
 use crate::mir::ir::Function;
-use crate::mir::validate::rfc0001_subset;
+use crate::mir::validate::{is_word_profile, rfc0001_subset};
 use crate::wrapper::{FILE, Wrapper};
 use abi::Abi;
 
@@ -18,6 +19,13 @@ use abi::Abi;
 /// Returns the ABI and the Yul source.
 pub fn contract(export: &Export, wrapper: Option<&Wrapper>) -> Result<(Abi, String)> {
     let Some(wrapper) = wrapper else {
+        if let Some(f) = export.functions.iter().find(|f| is_word_profile(f)) {
+            bail!(
+                "{}: {} takes u128 limbs; group them into words with an {FILE} version 2 plan (RFC 0010)",
+                export.target,
+                f.qualified_name()
+            );
+        }
         let abi = Abi::of(export)?;
         let source = yul::generate(export, &abi);
         return Ok((abi, source));
@@ -25,6 +33,7 @@ pub fn contract(export: &Export, wrapper: Option<&Wrapper>) -> Result<(Abi, Stri
     let entries = match wrapper {
         Wrapper::StoredCounter(c) => storage::entries(c, export)?,
         Wrapper::Caller(c) => caller::entries(c, export)?,
+        Wrapper::Contract(p) => plan::entries(p, export)?,
     };
     let abi = Abi::new(entries.iter().map(|e| e.abi.clone()).collect())?;
     let source = yul::assemble(export, &entries)?;
