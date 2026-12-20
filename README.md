@@ -21,6 +21,7 @@ Each RFC asks one question and answers it with a small, tested contract. RFC 000
 | [0005 · Runtime proofs](docs/rfcs/0005-runtime-proof.md) | Can Lean prove the exact `counter` and `add_two` runtime bytes correct for every call? | `verification/` |
 | [0009 · Wave 1 review](docs/rfcs/0009-wave-1-integration.md) | Does the merged tree keep one owner per rule and reproduce every claim? | — |
 | [0010 · Contract core](docs/rfcs/0010-contract-core.md) | Can a contract plan call proved `u128`-limb functions on full `uint256` words and return several results? | `balance_math`, `balance_math_alt` |
+| [0006 · Stateful contracts](docs/rfcs/0006-stateful-contracts.md) | Can a plan keep balances in Solidity-layout mappings, emit events and run a constructor, tested by transactions from several senders? | `ledger`, `ledger_alt` |
 
 ## Repository layout
 
@@ -32,7 +33,8 @@ Each RFC asks one question and answers it with a small, tested contract. RFC 000
 | `src/guard.rs` | The generated Rattle crates: the guard proof and the host-run table |
 | `src/wrapper.rs`, `src/contract.rs` | The optional `EVM.json`: a version 1 wrapper, or a version 2 contract plan (RFC 0010) |
 | `src/vectors.rs` | The `VECTORS` inputs of a contract plan's endpoints |
-| `src/artifacts.rs`, `src/evmtest.rs`, `src/evmtest/`, `src/oracle/` | `solc` output and atomic publication, the Anvil call matrices (pure, storage, caller and contract plan), and the examples' independent oracle |
+| `src/scenarios.rs`, `src/layout.rs` | The `SCENARIOS` transactions of a stateful plan, and Solidity's mapping positions (RFC 0006) |
+| `src/artifacts.rs`, `src/evmtest.rs`, `src/evmtest/`, `src/oracle/` | `solc` output and atomic publication, the Anvil call matrices (pure, storage, caller, contract plan and ledger scenarios), and the examples' independent oracle, including the ledger model |
 | `src/tools/` | Bazel, `solc` and Anvil |
 | `rattle/` | A Bazel module built against `vendor/rattle`: the MIR exporter (`export/`), the rules (`defs.bzl`) and the example crates (`examples/`) |
 | `scripts/` | Toolchain setup and the failure-case checks |
@@ -70,11 +72,13 @@ target/debug/rattle-evm test rattle/examples/quote
 target/debug/rattle-evm test rattle/examples/quote_alt
 target/debug/rattle-evm test rattle/examples/balance_math
 target/debug/rattle-evm test rattle/examples/balance_math_alt
+target/debug/rattle-evm test rattle/examples/ledger
+target/debug/rattle-evm test rattle/examples/ledger_alt
 scripts/failure-cases.sh
 ```
 
 The first `test` also proves Rattle's `core` library and builds the exporter, which takes a few minutes. Each run prints the Rattle proof result, the host run and the EVM results separately. `cargo test --locked` covers the translator without Rattle. The runtime proofs need Lean instead of Rattle; see the [verification README](verification/README.md).
 
-A crate exports functions through a `rattle_evm_export` target named `evm` in its `BUILD.bazel`, and lists its oracle in `ORACLE`, one line per function: `<function> add <K>`, or `<function> piecewise <T> <A> <M>` for a `u16` branch ([RFC 0004](docs/rfcs/0004-arithmetic.md)). See `rattle/examples/steps` for two functions in one contract. An optional `EVM.json` beside `BUILD.bazel` selects a contract wrapper instead of the pure ABI; `rattle/examples/stored_counter` keeps a byte in storage ([RFC 0002](docs/rfcs/0002-stored-counter.md)), and `rattle/examples/caller_a` admits only one caller ([RFC 0003](docs/rfcs/0003-caller.md)). An `EVM.json` of version 2 is a contract plan instead ([RFC 0010](docs/rfcs/0010-contract-core.md)): it groups `u128` limb parameters into `uint256` words and lists the endpoints that call each item. Its `ORACLE` names one word model per endpoint (`transfer`, `transfer_swapped` or `covers`), and a `VECTORS` file lists the inputs to test, since words cannot be enumerated; see `rattle/examples/balance_math`. `translate` builds only the pure contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
+A crate exports functions through a `rattle_evm_export` target named `evm` in its `BUILD.bazel`, and lists its oracle in `ORACLE`, one line per function: `<function> add <K>`, or `<function> piecewise <T> <A> <M>` for a `u16` branch ([RFC 0004](docs/rfcs/0004-arithmetic.md)). See `rattle/examples/steps` for two functions in one contract. An optional `EVM.json` beside `BUILD.bazel` selects a contract wrapper instead of the pure ABI; `rattle/examples/stored_counter` keeps a byte in storage ([RFC 0002](docs/rfcs/0002-stored-counter.md)), and `rattle/examples/caller_a` admits only one caller ([RFC 0003](docs/rfcs/0003-caller.md)). An `EVM.json` of version 2 is a contract plan instead ([RFC 0010](docs/rfcs/0010-contract-core.md)): it groups `u128` limb parameters into `uint256` words and lists the endpoints that call each item. Its `ORACLE` names one word model per endpoint (`transfer`, `transfer_swapped` or `covers`), and a `VECTORS` file lists the inputs to test, since words cannot be enumerated; see `rattle/examples/balance_math`. A plan with `state`, `events` or a `constructor` is stateful ([RFC 0006](docs/rfcs/0006-stateful-contracts.md)): its `ORACLE` is `ledger supply <root> balances <root>`, and a `SCENARIOS` file replaces `VECTORS` with accounts, deployments and moves sent from those accounts; see `rattle/examples/ledger`. `test --record <file>` writes a `rattle-evm.deployment/1` record of every transaction, and `test-artifacts --scenarios <file>` replays one without Rattle. `translate` builds only the pure contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
 
 Independent research project for local experiments only.
