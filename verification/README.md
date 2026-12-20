@@ -27,13 +27,25 @@ target/debug/rattle-evm translate tests/fixtures/add_two.txt --out "$scratch"
 
 verification/check.sh "$scratch/counter" --clean       # bind, rebuild, audit, report
 verification/check.sh "$scratch/add_two"
-verification/anvil-compare.sh "$scratch/counter" --out "$scratch/anvil-counter"
-verification/anvil-compare.sh "$scratch/add_two" --out "$scratch/anvil-add_two"
+verification/anvil-compare.sh "$scratch/counter" --out "$scratch/anvil-counter" --source tests/fixtures/real-counter.txt
+verification/anvil-compare.sh "$scratch/add_two" --out "$scratch/anvil-add_two" --source tests/fixtures/add_two.txt
 verification/mutants.sh "$scratch/counter" "$scratch/add_two"
 ```
 
 - **Exit codes.** `check.sh` exits 0 with a report, 2 with `MISMATCH <CODE>: <detail>` on stderr, or 1 for a missing tool. A failed run leaves no report. By default the report goes to a fresh directory `verification/reports/<crate>-<utc>-<n>/`; use `--out <dir>` to choose it. It is never written inside the artifact directory.
 - **`--clean`** deletes `.lake` and rebuilds the proofs from scratch.
+- **`anvil-compare.sh`** requires Anvil 1.5.1, the version `rattle-evm` pins. `summary.json` records the build.json digest, the checkout's Git revision and whether `verification/` differs from it. With `--source`, it also records the export's path after checking its digest against the manifest's `inputs.mir_export`.
+
+### Regenerate and compare the evidence
+
+[`evidence/`](evidence/) holds the committed Anvil comparison for both runtimes. To check it, regenerate into a fresh directory with the commands above and compare:
+
+```sh
+diff -r verification/evidence/anvil-counter "$scratch/anvil-counter"
+diff -r verification/evidence/anvil-add_two "$scratch/anvil-add_two"
+```
+
+`results.tsv` must be identical. In `summary.json`, `anvil`, `cases`, `k`, `crate` and `runtime_bytes_sha256` must be identical. The committed files predate the `source`, `build_json_sha256`, `revision` and `verification_clean` fields and the `--source` form of `invocation`, so `diff` reports those lines until the evidence is next regenerated, which adds them. Any other difference means the model, the runtime or the node changed.
 
 ## What is proved
 
