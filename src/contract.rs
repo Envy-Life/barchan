@@ -2,7 +2,8 @@
 //!
 //! A plan separates the proved, pure MIR items from the contract that supplies their inputs and returns their
 //! results. `items` declares, once per item, how its `u128` limb parameters and its result scalars group into
-//! ABI values: a `uint256` is two limbs, low limb first, and a `bool` result is one scalar. `endpoints` lists
+//! ABI values: a `uint256` is two limbs, low limb first, a `uint64` parameter one limb (RFC 0017), and a `bool`
+//! result is one scalar. `endpoints` lists
 //! the public functions in order, each with its ABI inputs, ordered steps and returned values.
 //!
 //! ```json
@@ -446,8 +447,9 @@ fn types(v: Value, what: &str) -> Result<Vec<AbiType>> {
         .iter()
         .map(|t| {
             let name = string(t, what)?;
-            AbiType::parse_plan(&name)
-                .ok_or_else(|| anyhow!("field `{what}`: unknown type `{name}`; expected uint256, bool or address"))
+            AbiType::parse_plan(&name).ok_or_else(|| {
+                anyhow!("field `{what}`: unknown type `{name}`; expected uint256, uint64, bool or address")
+            })
         })
         .collect()
 }

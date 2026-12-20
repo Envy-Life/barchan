@@ -58,6 +58,7 @@ pub struct IntTy {
 impl IntTy {
     pub const U8: IntTy = IntTy { signed: false, bits: 8 };
     pub const U16: IntTy = IntTy { signed: false, bits: 16 };
+    pub const U64: IntTy = IntTy { signed: false, bits: 64 };
     pub const U128: IntTy = IntTy { signed: false, bits: 128 };
 
     pub fn parse(name: &str) -> Option<IntTy> {
@@ -261,12 +262,53 @@ pub enum Op {
     Binary { dst: LocalId, op: BinOp, mode: Option<Mode>, ty: Ty, lhs: Operand, rhs: Operand },
     /// `Statement::Return(value)`.
     Return { value: Operand },
-    /// `Statement::Cond(test, on_true, on_false)` at the top level of a schema 3 or 4 export. Only one arm runs.
+    /// `Statement::Cond(test, on_true, on_false)` at the top level of a schema 3 or 4 export, or at any depth of
+    /// a schema 5 export. Only one arm runs.
     Cond { test: Operand, then_ops: Vec<Op>, else_ops: Vec<Op> },
-    /// `Assign(dst, Rvalue::Construct(ty, variant, fields))` in a schema 4 export, e.g. a tuple result.
+    /// `Assign(dst, Rvalue::Construct(ty, variant, fields))` in a schema 4 or 5 export, e.g. a tuple result.
     Construct { dst: LocalId, ty: Ty, variant: u32, fields: Vec<Operand> },
+    /// `Statement::Call(dst, Function(callee, []), args)` in a schema 5 export: a call of another exported function,
+    /// named by its item ID (RFC 0017).
+    Call { dst: LocalId, callee: u64, args: Vec<Operand> },
+    /// `Assign(dst, Rvalue::Extract(src, variant, field))` in a schema 5 export: one field of a tuple (RFC 0017).
+    Extract { dst: LocalId, src: Operand, variant: u32, field: u32 },
     /// Anything else the adapter saw, named for the diagnostic.
-    Unsupported { what: String },
+    Unsupported { what: Unsupported },
+}
+
+impl Op {
+    /// The local this operation assigns, if any.
+    pub fn dst(&self) -> Option<LocalId> {
+        match self {
+            Op::Copy { dst, .. }
+            | Op::Binary { dst, .. }
+            | Op::Construct { dst, .. }
+            | Op::Call { dst, .. }
+            | Op::Extract { dst, .. } => Some(*dst),
+            Op::Return { .. } | Op::Cond { .. } | Op::Unsupported { .. } => None,
+        }
+    }
+}
+
+/// A statement or rvalue the adapter reports as `unsupported <variant>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unsupported {
+    /// `Statement::Call` of a function the export does not list.
+    Call,
+    /// Any other statement, by its MIR variant name.
+    Statement(String),
+    /// An rvalue, by its MIR variant name.
+    Rvalue(String),
+}
+
+impl fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Unsupported::Call => f.write_str("statement Call"),
+            Unsupported::Statement(variant) => write!(f, "statement {variant}"),
+            Unsupported::Rvalue(variant) => write!(f, "rvalue {variant}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -316,22 +358,71 @@ impl Function {
     pub fn branches(&self) -> bool {
         self.body.iter().any(|op| matches!(op, Op::Cond { .. }))
     }
+
+    /// The function `id` names among `functions`, an export's functions.
+    pub fn by_id(functions: &[Function], id: u64) -> Option<&Function> {
+        functions.iter().find(|f| f.item_id == id)
+    }
+
+    /// The item IDs this function calls, at any depth, in body order and with repeats.
+    pub fn callees(&self) -> Vec<u64> {
+        fn walk(ops: &[Op], out: &mut Vec<u64>) {
+            for op in ops {
+                match op {
+                    Op::Call { callee, .. } => out.push(*callee),
+                    Op::Cond { then_ops, else_ops, .. } => {
+                        walk(then_ops, out);
+                        walk(else_ops, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut out = vec![];
+        walk(&self.body, &mut out);
+        out
+    }
+
+    /// Whether some branch sits inside an arm, which only a schema 5 export can carry.
+    pub fn nests(&self) -> bool {
+        let has_cond = |ops: &[Op]| ops.iter().any(|op| matches!(op, Op::Cond { .. }));
+        self.body
+            .iter()
+            .any(|op| matches!(op, Op::Cond { then_ops, else_ops, .. } if has_cond(then_ops) || has_cond(else_ops)))
+    }
 }
 
-/// Where an operation sits: `op 1` at the top level, `op 1.then.0` or `op 1.else.2` inside an arm. Diagnostics
-/// use the export's own spelling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Loc {
-    Top(usize),
-    Arm { cond: usize, then: bool, index: usize },
+/// Where an operation sits: `op 1` at the top level, `op 1.then.0` or `op 1.else.2` inside an arm, and
+/// `op 1.then.0.else.2` inside a nested arm (schema 5). Diagnostics use the export's own spelling.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loc {
+    /// The index of the top-level operation.
+    top: usize,
+    /// Each arm entered below it, outermost first: whether it is the `then` arm, and the index within it.
+    arms: Vec<(bool, usize)>,
+}
+
+impl Loc {
+    /// The `j`th top-level operation.
+    pub fn top(j: usize) -> Loc {
+        Loc { top: j, arms: vec![] }
+    }
+
+    /// The `index`th operation of this branch's `then` or `else` arm.
+    pub fn arm(&self, then: bool, index: usize) -> Loc {
+        let mut arms = self.arms.clone();
+        arms.push((then, index));
+        Loc { top: self.top, arms }
+    }
 }
 
 impl fmt::Display for Loc {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Loc::Top(j) => write!(f, "op {j}"),
-            Loc::Arm { cond, then, index } => write!(f, "op {cond}.{}.{index}", if *then { "then" } else { "else" }),
+        write!(f, "op {}", self.top)?;
+        for (then, index) in &self.arms {
+            write!(f, ".{}.{index}", if *then { "then" } else { "else" })?;
         }
+        Ok(())
     }
 }
 

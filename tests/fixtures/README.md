@@ -1,6 +1,6 @@
 # MIR export fixtures
 
-These files are in the adapter's export format, schema `rattle-evm-mir 2`, which `src/mir/export.rs` documents. Two subdirectories have their own provenance: [`arithmetic/`](arithmetic/README.md) holds the real schema 3 exports of `quote` and `quote_alt` (RFC 0004), and [`caller/`](caller/README.md) documents the caller fixtures (RFC 0003).
+These files are in the adapter's export format, schema `rattle-evm-mir 2`, which `src/mir/export.rs` documents. Subdirectories have their own provenance: [`arithmetic/`](arithmetic/README.md) holds the real schema 3 exports of `quote` and `quote_alt` (RFC 0004), [`caller/`](caller/README.md) documents the caller fixtures (RFC 0003), [`contract/`](contract/README.md) holds the real schema 4 exports of `balance_math` and `balance_math_alt` (RFC 0010), and [`word_math/`](word_math/README.md) the real schema 5 exports of `word_math` and `word_math_alt` (RFC 0017).
 
 | File | Provenance |
 |---|---|

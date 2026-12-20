@@ -13,7 +13,7 @@ use crate::codegen::abi::{Abi, AbiFunction, AbiType};
 use crate::codegen::{self, yul};
 use crate::mir::export::{self, Export};
 use crate::mir::ir::Function;
-use crate::mir::validate::validate;
+use crate::mir::validate::validate_export;
 use crate::tools::solc;
 use crate::wrapper::{self, Wrapper, WrapperFile};
 
@@ -94,9 +94,7 @@ pub fn build(opts: &Options) -> Result<Built> {
 /// Builds the contract that `wrapper` selects, or the pure one without it, under `manifest_schema`.
 pub fn build_wrapped(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
     let export = opts.export;
-    for f in &export.functions {
-        validate(f)?;
-    }
+    validate_export(export)?;
     let (abi, source) = codegen::contract(export, wrapper.map(|w| &w.wrapper))?;
     let yul_name = format!("{}.yul", export.crate_name);
     let compiled = solc::compile(opts.solc, &yul_name, &yul::object_name(&export.crate_name), &source)?;
@@ -308,9 +306,7 @@ fn published_export(dir: &Path) -> Result<Export> {
     let export =
         export::parse(&fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?)
             .with_context(|| format!("could not decode {}", path.display()))?;
-    for f in &export.functions {
-        validate(f)?;
-    }
+    validate_export(&export)?;
     Ok(export)
 }
 

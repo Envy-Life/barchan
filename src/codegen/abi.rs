@@ -58,10 +58,12 @@ impl AbiType {
         if *self == AbiType::Uint256 { 2 } else { 1 }
     }
 
-    /// The type an `EVM.json` version 2 plan spells `name`. Integers there are full words only.
+    /// The type a contract plan spells `name`: a full word, `bool`, `address`, or a `uint64`, which an item
+    /// takes as one `u128` limb (RFC 0017).
     pub fn parse_plan(name: &str) -> Option<AbiType> {
         Some(match name {
             "uint256" => AbiType::Uint256,
+            "uint64" => AbiType::Int(IntTy::U64),
             "bool" => AbiType::Bool,
             "address" => AbiType::Address,
             _ => return None,
@@ -137,7 +139,7 @@ impl AbiFunction {
     /// The exported function this endpoint calls, found by item ID rather than by position.
     pub fn backing<'a>(&self, export: &'a Export) -> Option<&'a Function> {
         let id = self.source?;
-        export.functions.iter().find(|f| f.item_id == id)
+        Function::by_id(&export.functions, id)
     }
 
     pub fn signature(&self) -> String {

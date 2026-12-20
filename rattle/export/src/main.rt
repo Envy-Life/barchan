@@ -2,7 +2,9 @@
 //! functions are straight-line uses schema 2 with adapter 0.2.0, byte for byte as before; one with a top-level
 //! branch uses schema 3 with adapter 0.3.0 (RFC 0004). One in which some function has terms, such as a tuple
 //! result, uses schema 4 with adapter 0.4.0 (RFC 0010): it prints each function's term table, names a term
-//! type by its index and prints `Construct`.
+//! type by its index and prints `Construct`. One in which some function has a branch inside an arm, or calls a
+//! non-generic function, uses schema 5 with adapter 0.5.0 (RFC 0017): it prints arms at every depth, each call
+//! of a non-generic function by its item id, and `Extract`.
 //!
 //!     rattle_evm_export --crate NAME --target LABEL --function NAME... [--max-type-depth N] --output PATH FILE.rtm
 //!
@@ -17,13 +19,14 @@ use cli::disk;
 use cli::header::Kind;
 use codegen::{Named, Unit};
 use limits::CompilationConfig;
-use mir::{BinaryOp, Body, Entry, IntTy, Mode, Operand, PackedFunction, Rvalue, Statement, Term, Ty};
+use mir::{BinaryOp, Body, Entry, FunctionRef, IntTy, Mode, Operand, PackedFunction, Rvalue, Statement, Term, Ty};
 use mir_library::Foreign;
 use std::process::ExitCode;
 
 const ADAPTER_V2: &str = "rattle-evm-export 0.2.0";
 const ADAPTER_V3: &str = "rattle-evm-export 0.3.0";
 const ADAPTER_V4: &str = "rattle-evm-export 0.4.0";
+const ADAPTER_V5: &str = "rattle-evm-export 0.5.0";
 
 /// The compiler's default, as `rattle --help` gives it.
 const DEFAULT_MAX_TYPE_DEPTH: u32 = 128;
@@ -117,13 +120,21 @@ fn run(words: &[String]) -> Result<(), String> {
         return Err(String::from("error: the compiler's source hash isn't text"));
     };
 
-    // The schema is one for the whole export: 4 if any function has terms, else 3 if any function branches.
-    // Every function's `ops` line follows it, so the functions are looked up, and checked, before any is printed.
+    // The schema is one for the whole export: 5 if any function nests a branch or calls another exported
+    // function, else 4 if any function has terms, else 3 if any function branches. Every function's `ops` line
+    // follows it, so the functions are looked up, and checked, before any is printed. A call of a function the
+    // export omits stays `unsupported Call`, naming no item the reader could resolve.
     let mut found = Vec::new();
-    let mut branches = false;
-    let mut terms = false;
+    let mut exported = Vec::new();
     for name in options.functions.iter() {
         let named = lookup(&unit, &foreign, options.krate.as_str(), name.as_str(), options.input.as_str())?;
+        exported.push(named.id().to_bits());
+        found.push(named);
+    }
+    let mut branches = false;
+    let mut terms = false;
+    let mut nested = false;
+    for named in found.iter() {
         let function = named.item().get();
         if has_top_level_cond(function.body.clone()) {
             branches = true;
@@ -131,15 +142,21 @@ fn run(words: &[String]) -> Result<(), String> {
         if function.generics.terms.len() > 0 {
             terms = true;
         }
-        found.push(named);
+        if needs_schema5(function.body.clone(), true, exported.as_slice()) {
+            nested = true;
+        }
     }
     let mut functions = String::new();
     for named in found.iter() {
-        function_text(&mut functions, *named, branches || terms, terms);
+        let schema3 = branches || terms || nested;
+        function_text(&mut functions, *named, schema3, terms || nested, nested, exported.as_slice());
     }
 
     let mut out = String::new();
-    if terms {
+    if nested {
+        line(&mut out, String::from("rattle-evm-mir 5"));
+        line(&mut out, format!("adapter {ADAPTER_V5}"));
+    } else if terms {
         line(&mut out, String::from("rattle-evm-mir 4"));
         line(&mut out, format!("adapter {ADAPTER_V4}"));
     } else if branches {
@@ -215,9 +232,79 @@ fn has_top_level_cond(body: Body<'_>) -> bool {
     false
 }
 
+/// Whether the body needs schema 5: a branch inside an arm (`top` is false there), or a call of an exported
+/// function, at any depth.
+fn needs_schema5(body: Body<'_>, top: bool, exported: &[u64]) -> bool {
+    for statement in body {
+        match statement {
+            Statement::Call(_, FunctionRef::Function(id, generics), _)
+                if generics.len() == 0 && contains(exported, id.to_bits()) =>
+            {
+                return true
+            }
+            Statement::Cond(_, on_true, on_false) => {
+                if !top || needs_schema5(on_true, false, exported) || needs_schema5(on_false, false, exported) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether `id` is one of `ids`.
+fn contains(ids: &[u64], id: u64) -> bool {
+    for each in ids.iter() {
+        if *each == id {
+            return true;
+        }
+    }
+    false
+}
+
+/// The number of statements directly in `body`.
+fn statement_count(body: Body<'_>) -> usize {
+    let mut n = 0;
+    for _ in body {
+        n += 1;
+    }
+    n
+}
+
+/// Schema 5: appends the statements of `body`, numbered `<prefix><k>`, each branch followed at once by its arms
+/// at any depth, as `<prefix><k>.then.<i>` and `<prefix><k>.else.<i>`.
+fn nested_text(ops: &mut Vec<String>, body: Body<'_>, prefix: &str, exported: &[u64]) {
+    let mut k = 0;
+    for statement in body {
+        match statement {
+            Statement::Cond(test, on_true, on_false) => {
+                ops.push(format!(
+                    "op {prefix}{k} cond {} then {} else {}",
+                    operand_text(test, true),
+                    statement_count(on_true.clone()),
+                    statement_count(on_false.clone())
+                ));
+                nested_text(ops, on_true, format!("{prefix}{k}.then.").as_str(), exported);
+                nested_text(ops, on_false, format!("{prefix}{k}.else.").as_str(), exported);
+            }
+            other => ops.push(format!("op {prefix}{k} {}", statement_text(other, true, true, exported))),
+        }
+        k += 1;
+    }
+}
+
 /// Appends one `function ... end` section for a function `lookup` found. `schema3` prints top-level branches
-/// with their arms, as schemas 3 and 4 do; `schema4` adds the term table, term indices and `Construct`.
-fn function_text(out: &mut String, named: &Named<PackedFunction>, schema3: bool, schema4: bool) {
+/// with their arms, as schemas 3 and 4 do; `schema4` adds the term table, term indices and `Construct`;
+/// `schema5` prints arms at every depth, calls of the `exported` functions and `Extract`.
+fn function_text(
+    out: &mut String,
+    named: &Named<PackedFunction>,
+    schema3: bool,
+    schema4: bool,
+    schema5: bool,
+    exported: &[u64],
+) {
     let qualified = named.name().as_str();
     let id = named.id();
     let function = named.item().get();
@@ -262,16 +349,32 @@ fn function_text(out: &mut String, named: &Named<PackedFunction>, schema3: bool,
         index += 1;
     }
 
-    // In schema 2 the ops print exactly as before, and a `Cond` as `unsupported Cond`. In schema 3 each `Cond` prints its two arms
-    // right after it as `op <j>.then.<k>` and `op <j>.else.<k>`. Inside an arm a nested body is reported as its
-    // statement's variant, so a nested branch reaches rattle-evm as `unsupported Cond`.
-    let mut top = 0;
-    for _ in function.body.clone() {
-        top += 1;
-    }
+    // In schema 2 the ops print exactly as before, and a `Cond` as `unsupported Cond`. In schemas 3 and 4 each
+    // `Cond` prints its two arms right after it as `op <j>.then.<k>` and `op <j>.else.<k>`, and inside an arm a
+    // nested body is reported as its statement's variant. Schema 5 prints arms at every depth.
+    let top = statement_count(function.body.clone());
     let mut ops = Vec::new();
+    if schema5 {
+        nested_text(&mut ops, function.body.clone(), "", exported);
+    } else {
+        top_level_text(&mut ops, function.body.clone(), schema3, schema4);
+    }
+    if schema3 {
+        line(out, format!("ops {top} {}", ops.len()));
+    } else {
+        line(out, format!("ops {top}"));
+    }
+    for op in ops.iter() {
+        line(out, op.clone());
+    }
+    line(out, String::from("end"));
+}
+
+/// Schemas 2 to 4: appends the top-level statements of `body`, numbered `<j>`; with `schema3`, each branch is
+/// followed by its arms, whose own nested bodies print as their statement's variant.
+fn top_level_text(ops: &mut Vec<String>, body: Body<'_>, schema3: bool, schema4: bool) {
     let mut j = 0;
-    for statement in function.body.clone() {
+    for statement in body {
         match statement {
             Statement::Cond(test, on_true, on_false) if schema3 => {
                 let then_ops = arm_text(on_true, schema4);
@@ -293,26 +396,17 @@ fn function_text(out: &mut String, named: &Named<PackedFunction>, schema3: bool,
                     k += 1;
                 }
             }
-            other => ops.push(format!("op {j} {}", statement_text(other, schema4))),
+            other => ops.push(format!("op {j} {}", statement_text(other, schema4, false, &[]))),
         }
         j += 1;
     }
-    if schema3 {
-        line(out, format!("ops {top} {}", ops.len()));
-    } else {
-        line(out, format!("ops {top}"));
-    }
-    for op in ops.iter() {
-        line(out, op.clone());
-    }
-    line(out, String::from("end"));
 }
 
 /// One arm's statements, without recursing: a nested body is reported as its statement's variant.
 fn arm_text(body: Body<'_>, schema4: bool) -> Vec<String> {
     let mut ops = Vec::new();
     for statement in body {
-        ops.push(statement_text(statement, schema4));
+        ops.push(statement_text(statement, schema4, false, &[]));
     }
     ops
 }
@@ -453,7 +547,7 @@ fn binary_name(op: BinaryOp) -> (&'static str, &'static str) {
     }
 }
 
-fn rvalue_text(rvalue: Rvalue<'_>, schema4: bool) -> String {
+fn rvalue_text(rvalue: Rvalue<'_>, schema4: bool, schema5: bool) -> String {
     match rvalue {
         Rvalue::Operand(operand) => format!("operand {}", operand_text(operand, schema4)),
         Rvalue::Binary(op, ty, a, b) => {
@@ -482,6 +576,9 @@ fn rvalue_text(rvalue: Rvalue<'_>, schema4: bool) -> String {
         Rvalue::RoundingCast(..) => String::from("unsupported RoundingCast"),
         Rvalue::ChooseBits(..) => String::from("unsupported ChooseBits"),
         Rvalue::Construct(..) => String::from("unsupported Construct"),
+        Rvalue::Extract(operand, variant, field) if schema5 => {
+            format!("extract {} {variant} {field}", operand_text(operand, true))
+        }
         Rvalue::Extract(..) => String::from("unsupported Extract"),
         Rvalue::VariantOf(..) => String::from("unsupported VariantOf"),
         Rvalue::Load(..) => String::from("unsupported Load"),
@@ -502,9 +599,25 @@ fn rvalue_text(rvalue: Rvalue<'_>, schema4: bool) -> String {
     }
 }
 
-fn statement_text(statement: Statement<'_>, schema4: bool) -> String {
+/// One statement's text. In `schema5`, a call of one of the `exported` item ids prints as
+/// `call <local> <item id> <k> <operand>...`, and `Extract` prints; any other call stays `unsupported Call`.
+fn statement_text(statement: Statement<'_>, schema4: bool, schema5: bool, exported: &[u64]) -> String {
     match statement {
-        Statement::Assign(local, rvalue) => format!("assign {local} {}", rvalue_text(rvalue, schema4)),
+        Statement::Assign(local, rvalue) => format!("assign {local} {}", rvalue_text(rvalue, schema4, schema5)),
+        Statement::Call(local, FunctionRef::Function(id, generics), operands)
+            if schema5 && generics.len() == 0 && contains(exported, id.to_bits()) =>
+        {
+            let mut args = Vec::new();
+            for operand in operands {
+                args.push(operand_text(operand, true));
+            }
+            let mut text = format!("call {local} {} {}", id.to_bits(), args.len());
+            for arg in args.iter() {
+                text.push(' ');
+                text.push_str(arg.as_str());
+            }
+            text
+        }
         Statement::Return(operand) => format!("return {}", operand_text(operand, schema4)),
         Statement::Store(..) => String::from("unsupported Store"),
         Statement::Vector(..) => String::from("unsupported Vector"),

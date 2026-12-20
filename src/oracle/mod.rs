@@ -11,6 +11,10 @@
 //! <endpoint> transfer_swapped        the same with the results exchanged
 //! <endpoint> covers                  (s, a) ↦ a ≤ s
 //! <endpoint> spend                   (x, a) ↦ x − a, defined when a ≤ x   (RFC 0007)
+//! <endpoint> mul                     (a, b) ↦ a × b, defined when a × b ≤ 2²⁵⁶ − 1   (RFC 0017)
+//! <endpoint> div                     (a, d) ↦ ⌊a / d⌋ for a uint64 d, defined when d ≠ 0
+//! <endpoint> select                  (k, a, b, d) ↦ a × b if k = 0, ⌊a / d⌋ if k = 1, else a
+//! <endpoint> select_swapped          the same with k = 0 and k = 1 exchanged
 //! ledger supply <R> balances <R>     RFC 0006's ledger, with its fields at these roots (`ledger`)
 //! token supply <R> balances <R> allowances <R>   RFC 0007's token, likewise (`token`)
 //! ```
@@ -151,7 +155,7 @@ impl Oracle {
         for (i, line) in text.lines().enumerate() {
             let bad = || {
                 anyhow!(
-                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers|spend` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>`, found `{line}`",
+                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers|spend|mul|div|select|select_swapped` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>`, found `{line}`",
                     i + 1
                 )
             };

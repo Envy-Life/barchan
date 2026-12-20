@@ -290,42 +290,46 @@ pub(super) struct Malformed {
 }
 
 /// The malformed calls that every matrix sends to `entry`, derived from its ABI: a call carrying one wei, one
-/// byte short and one with a trailing byte, and for an entry with parameters, the selector alone and first
-/// argument words that its type rejects: for an integer, one with a nonzero high byte and one just past its
-/// maximum; for a `bool`, 2 and a nonzero high byte; for an address, a nonzero byte above its 20 bytes. Every
-/// `uint256` word is valid. Every argument word of the well-formed call they start from is `arg`. Each matrix
-/// sends them with its own call and adds its own cases.
+/// byte short and one with a trailing byte, and for an entry with parameters, the selector alone and, for each
+/// argument in turn, words that its type rejects: for an integer, one with a nonzero high byte and one just past
+/// its maximum; for a `bool`, 2 and a nonzero high byte; for an address, a nonzero byte above its 20 bytes. Every
+/// `uint256` word is valid. Every other argument word of the well-formed call they start from is `arg`. Cases for
+/// the first argument keep their plain names; later ones name the argument. Each matrix sends them with its own
+/// call and adds its own cases.
 pub(super) fn malformed(entry: &AbiFunction, arg: u128) -> Vec<Malformed> {
     let selector = entry.selector();
-    let with_first = |first: [u8; 32]| {
-        let rest = entry.params.iter().skip(1).flat_map(|_| word(arg));
-        selector.iter().copied().chain(first).chain(rest).collect::<Vec<u8>>()
+    let with = |at: usize, bad: [u8; 32]| {
+        let words = (0..entry.params.len()).flat_map(|i| if i == at { bad } else { word(arg) });
+        selector.iter().copied().chain(words).collect::<Vec<u8>>()
     };
-    let good = if entry.params.is_empty() { selector.to_vec() } else { with_first(word(arg)) };
+    let good = with(usize::MAX, word(arg));
     let case =
         |what: &str, data: Vec<u8>, value: u64| Malformed { what: format!("{}: {what}", entry.name), data, value };
     let mut out = vec![];
-    if let Some(first) = entry.params.first() {
+    for (i, param) in entry.params.iter().enumerate() {
+        let name = |what: &str| if i == 0 { what.to_owned() } else { format!("{what} (argument {})", i + 1) };
         let mut high = word(1);
         high[0] = 1;
-        match first {
+        match param {
             AbiType::Int(t) => {
                 if let Some(past) = t.max_unsigned().checked_add(1) {
-                    out.push(case("argument word one past the type's maximum", with_first(word(past)), 0));
+                    out.push(case(&name("argument word one past the type's maximum"), with(i, word(past)), 0));
                 }
-                out.push(case("argument word with a nonzero high byte", with_first(high), 0));
+                out.push(case(&name("argument word with a nonzero high byte"), with(i, high), 0));
             }
             AbiType::Bool => {
-                out.push(case("a bool argument of 2", with_first(word(2)), 0));
-                out.push(case("argument word with a nonzero high byte", with_first(high), 0));
+                out.push(case(&name("a bool argument of 2"), with(i, word(2)), 0));
+                out.push(case(&name("argument word with a nonzero high byte"), with(i, high), 0));
             }
             AbiType::Address => {
                 let mut dirty = word(1);
                 dirty[11] = 1;
-                out.push(case("an address argument with a dirty high byte", with_first(dirty), 0));
+                out.push(case(&name("an address argument with a dirty high byte"), with(i, dirty), 0));
             }
             AbiType::Uint256 => {}
         }
+    }
+    if !entry.params.is_empty() {
         out.push(case("the selector alone", selector.to_vec(), 0));
     }
     out.push(case("calldata one byte short", good[..good.len() - 1].to_vec(), 0));
@@ -386,6 +390,18 @@ mod tests {
             ("f: a call carrying one wei", good.clone(), 1),
         ]
         .map(|(w, d, v)| (w.to_owned(), d, v));
+        assert_eq!(got, want);
+        // Every argument is checked, not only the first: a `uint64` after a `uint256`.
+        let div = endpoint(vec![AbiType::Uint256, IntTy::U64.into()]);
+        let s = div.selector();
+        let got: Vec<(String, Vec<u8>)> = malformed(&div, 7).into_iter().map(|m| (m.what, m.data)).take(2).collect();
+        let past = [&s[..], &word(7)[..], &word(1 << 64)[..]].concat();
+        let dirty = [&s[..], &word(7)[..], &high[..]].concat();
+        let want = [
+            ("f: argument word one past the type's maximum (argument 2)", past),
+            ("f: argument word with a nonzero high byte (argument 2)", dirty),
+        ]
+        .map(|(w, d)| (w.to_owned(), d));
         assert_eq!(got, want);
         let get = endpoint(vec![]);
         let s = get.selector();
