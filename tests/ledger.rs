@@ -182,3 +182,72 @@ fn the_runner_catches_mutant_runtimes() {
         assert!(report.failed.iter().any(|f| f.contains(needle)), "{what}: not caught; failures {:#?}", report.failed);
     }
 }
+
+/// D8: test-only plans over the same export, published through the production lowering. A two-key map stores
+/// each owner-spender entry at the Solidity position, so exchanging the keys moves it. A write and a log
+/// followed by a failing check leave neither behind.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn nested_maps_and_late_reverts_run_on_anvil() {
+    use rattle_evm::address::Address;
+    use rattle_evm::codegen::abi::{keccak256, word};
+    use rattle_evm::layout;
+    use rattle_evm::tools::anvil::{Node, Outcome};
+
+    let plan = serde_json::json!({
+        "version": 2, "kind": "contract", "items": [],
+        "state": [
+            { "name": "allowances", "root": 2, "keys": ["address", "address"], "type": "uint256" },
+            { "name": "last", "root": 3, "keys": [], "type": "uint256" }
+        ],
+        "events": [{ "name": "Poked", "fields": [{ "type": "uint256", "indexed": false }] }],
+        "endpoints": [
+            { "name": "approve", "mutability": "nonpayable", "inputs": ["address", "uint256"],
+              "steps": [{ "write": "allowances", "keys": ["caller", "arg.0"], "value": "arg.1" }], "returns": [] },
+            { "name": "allowance", "mutability": "view", "inputs": ["address", "address"],
+              "steps": [{ "read": "allowances", "keys": ["arg.0", "arg.1"] }], "returns": ["step.0.0"] },
+            { "name": "poke", "mutability": "nonpayable", "inputs": ["uint256"],
+              "steps": [
+                  { "write": "last", "keys": [], "value": "arg.0" },
+                  { "emit": "Poked", "args": ["arg.0"] },
+                  { "require": { "ne": ["arg.0", "const.uint256.0"] } }
+              ], "returns": [] }
+        ]
+    })
+    .to_string();
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = publish(tmp.path(), &solc, MATH, Some(&plan));
+    let creation = rattle_evm::artifacts::published(&dir).unwrap().creation;
+    let node = Node::start(&anvil).unwrap();
+    let (a, b) = (
+        Address::parse("0x1111111111111111111111111111111111111111").unwrap(),
+        Address::parse("0x2222222211111111111111111111111111111111").unwrap(),
+    );
+    let address = node.create_from(&a, &creation, 0).unwrap().address.unwrap();
+    let call = |sig: &str, words: &[[u8; 32]]| [&keccak256(sig.as_bytes())[..4], &words.concat()].concat();
+
+    // a approves b for 5, b approves a for 9.
+    for (owner, spender, v) in [(a, b, 5), (b, a, 9)] {
+        let mined = node
+            .transact_from(&owner, &address, &call("approve(address,uint256)", &[spender.word(), word(v)]), 0)
+            .unwrap();
+        assert!(mined.success);
+        let stores = node.trace(&mined.hash).unwrap().stores;
+        assert_eq!(stores.len(), 1);
+        assert_eq!(stores[0].slot, layout::nested(2, &[owner, spender]), "owner first, spender second");
+        assert_eq!(node.storage_word(&address, &layout::nested(2, &[owner, spender])).unwrap(), word(v));
+    }
+    for (owner, spender, v) in [(a, b, 5), (b, a, 9), (a, a, 0)] {
+        let got = node.call(&address, &call("allowance(address,address)", &[owner.word(), spender.word()]), 0).unwrap();
+        assert_eq!(got, Outcome::Returned(word(v).to_vec()), "allowance({owner}, {spender})");
+    }
+
+    let ok = node.transact_from(&a, &address, &call("poke(uint256)", &[word(7)]), 0).unwrap();
+    assert!(ok.success && ok.logs.len() == 1);
+    let late = node.transact_from(&a, &address, &call("poke(uint256)", &[word(0)]), 0).unwrap();
+    assert!(!late.success && late.logs.is_empty());
+    let trace = node.trace(&late.hash).unwrap();
+    assert_eq!(trace.stores.len(), 1, "the write ran before the failing check");
+    assert_eq!(node.storage_word(&address, &layout::nested(3, &[])).unwrap(), word(7), "and was rolled back");
+}
