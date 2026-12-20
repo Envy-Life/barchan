@@ -1,7 +1,8 @@
 //! Runs a validated function on concrete arguments with MIR's semantics. The tests compare it with the chain,
 //! Rattle's own interpreter and an independent oracle.
 //!
-//! A branch runs only its selected arm, so an operation that would fail on the other arm has no effect.
+//! A branch runs only its selected arm, so an operation that would fail on the other arm has no effect. A call
+//! runs its callee the same way (RFC 0017).
 
 use crate::mir::ir::{BinOp, Function, Mode, Op, Operand, Ty};
 
@@ -15,22 +16,23 @@ enum Value {
 type Env = Vec<Option<Value>>;
 
 /// Returns `None` where strict arithmetic would overflow or underflow, i.e. outside the proved domain. For a
-/// function with one scalar result.
+/// function with one scalar result that calls nothing.
 pub fn interpret(f: &Function, args: &[u128]) -> Option<u128> {
-    match interpret_all(f, args)?.as_slice() {
+    match interpret_all(f, &[], args)?.as_slice() {
         [v] => Some(*v),
         _ => unreachable!("interpret is for scalar results; use interpret_all"),
     }
 }
 
 /// Every result scalar in order: one for a scalar result, a tuple's fields otherwise. `None` where strict
-/// arithmetic would overflow or underflow.
-pub fn interpret_all(f: &Function, args: &[u128]) -> Option<Vec<u128>> {
+/// arithmetic would overflow or underflow, or division by zero, here or in a callee. Calls are resolved in
+/// `functions`, the export.
+pub fn interpret_all(f: &Function, functions: &[Function], args: &[u128]) -> Option<Vec<u128>> {
     let mut env: Env = vec![None; f.locals.len()];
     for (slot, a) in f.param_ids().zip(args) {
         env[slot as usize] = Some(Value::Scalar(*a));
     }
-    match run(&f.body, &mut env)?.unwrap_or_else(|| unreachable!("validated functions end in a return")) {
+    match run(&f.body, functions, &mut env)?.unwrap_or_else(|| unreachable!("validated functions end in a return")) {
         Value::Scalar(v) => Some(vec![v]),
         Value::Tuple(fields) => Some(fields),
     }
@@ -41,7 +43,7 @@ fn scalar(env: &Env, op: &Operand) -> u128 {
         Operand::Const { bits, .. } => *bits,
         Operand::Local(id) => match env[*id as usize].as_ref().expect("validated: assigned before use") {
             Value::Scalar(v) => *v,
-            Value::Tuple(_) => unreachable!("validated: a tuple is only returned"),
+            Value::Tuple(_) => unreachable!("validated: a tuple is only returned or extracted from"),
         },
     }
 }
@@ -55,7 +57,7 @@ fn value(env: &Env, op: &Operand) -> Value {
 
 /// Runs a block. `None` when strict arithmetic fails, `Some(None)` when it falls through, `Some(Some(v))` when
 /// it returns `v`.
-fn run(ops: &[Op], env: &mut Env) -> Option<Option<Value>> {
+fn run(ops: &[Op], functions: &[Function], env: &mut Env) -> Option<Option<Value>> {
     for op in ops {
         match op {
             Op::Copy { dst, src } => env[*dst as usize] = Some(value(env, src)),
@@ -66,9 +68,22 @@ fn run(ops: &[Op], env: &mut Env) -> Option<Option<Value>> {
             Op::Construct { dst, fields, .. } => {
                 env[*dst as usize] = Some(Value::Tuple(fields.iter().map(|f| scalar(env, f)).collect()));
             }
+            Op::Call { dst, callee, args } => {
+                let g = functions.iter().find(|g| g.item_id == *callee).expect("validated: the callee is exported");
+                let args: Vec<u128> = args.iter().map(|a| scalar(env, a)).collect();
+                let mut out = interpret_all(g, functions, &args)?;
+                env[*dst as usize] = Some(match g.result {
+                    Ty::Tuple(_) => Value::Tuple(out),
+                    _ => Value::Scalar(out.remove(0)),
+                });
+            }
+            Op::Extract { dst, src, field, .. } => {
+                let Value::Tuple(fields) = value(env, src) else { unreachable!("validated: extracts from a tuple") };
+                env[*dst as usize] = Some(Value::Scalar(fields[*field as usize]));
+            }
             Op::Cond { test, then_ops, else_ops } => {
                 let arm = if scalar(env, test) != 0 { then_ops } else { else_ops };
-                if let Some(v) = run(arm, env)? {
+                if let Some(v) = run(arm, functions, env)? {
                     return Some(Some(v));
                 }
             }
@@ -100,7 +115,9 @@ fn binary(op: BinOp, mode: Option<Mode>, ty: &Ty, a: u128, b: u128) -> Option<u1
         BinOp::Add => a.checked_add(b),
         BinOp::Sub => a.checked_sub(b),
         BinOp::Mul => a.checked_mul(b),
-        _ => unreachable!("validated: add, sub, mul or a comparison"),
+        BinOp::Div => a.checked_div(b),
+        BinOp::Rem => a.checked_rem(b),
+        _ => unreachable!("validated: add, sub, mul, div, rem or a comparison"),
     };
     match (mode, exact) {
         (Some(Mode::Strict), Some(v)) if v <= max => Some(v),

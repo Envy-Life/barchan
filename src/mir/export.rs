@@ -1,4 +1,4 @@
-//! Reads the adapter's export of a crate's functions (schemas `rattle-evm-mir 2`, `3` and `4`).
+//! Reads the adapter's export of a crate's functions (schemas `rattle-evm-mir 2`, `3`, `4` and `5`).
 //!
 //! The adapter (`rattle/export/src/main.rt`, a Rattle program linking the pinned compiler's own MIR reader)
 //! prints a strict line format. This parser consumes every line exactly, in order, and rejects unknown
@@ -62,6 +62,24 @@
 //! A type may then be `term.<i>`, never a bare `term`, and an op may be
 //! `assign <local> construct term.<i> <variant> <k> <operand>...`. A schema 4 export must have some function
 //! with terms.
+//!
+//! Schema 5 (adapter 0.5.0, RFC 0017) is for exports in which some function has a branch inside an arm or a
+//! call. It has schema 4's term table, and its arms may hold branches of their own, numbered by their path:
+//!
+//! ```text
+//! op <path> cond <operand> then <n> else <p>    followed at once by its arms, at any depth
+//! op <path>.then.<k> <op...>                    e.g. `op 1.then.0.else.2`
+//! ```
+//!
+//! The ops section's `s` counts every op line at every depth. Two more forms read a call and its results:
+//!
+//! ```text
+//! op <path> call <local> <item id> <k> <operand>...      a call of another exported function, by item ID
+//! op <path> assign <local> extract <operand> <variant> <field>
+//! ```
+//!
+//! A call of anything else (a method, a generic function, a pointer) stays `unsupported Call`. A schema 5
+//! export must have some function with a nested branch or a call.
 
 use std::str::FromStr;
 
@@ -76,9 +94,12 @@ pub const SCHEMA: u32 = 2;
 pub const SCHEMA_BRANCHING: u32 = 3;
 /// The schema of an export in which some function has terms, such as a tuple result (RFC 0010).
 pub const SCHEMA_TERMS: u32 = 4;
+/// The schema of an export in which some function has a nested branch or a call (RFC 0017).
+pub const SCHEMA_NESTED: u32 = 5;
 pub const ADAPTER: &str = "rattle-evm-export";
 /// Each schema this translator reads, paired with the one adapter version that writes it.
-pub const SCHEMAS: &[(u32, &str)] = &[(SCHEMA, "0.2.0"), (SCHEMA_BRANCHING, "0.3.0"), (SCHEMA_TERMS, "0.4.0")];
+pub const SCHEMAS: &[(u32, &str)] =
+    &[(SCHEMA, "0.2.0"), (SCHEMA_BRANCHING, "0.3.0"), (SCHEMA_TERMS, "0.4.0"), (SCHEMA_NESTED, "0.5.0")];
 
 /// Upper bounds on the counts an export declares, so a corrupt count fails cleanly instead of allocating.
 const MAX_FUNCTIONS: usize = 1 << 10;
@@ -90,7 +111,7 @@ const MAX_TERMS: usize = 1 << 10;
 #[derive(Debug, Clone)]
 pub struct Export {
     /// The export schema: 2 for straight-line functions, 3 when some function branches, 4 when some function
-    /// has terms.
+    /// has terms, 5 when some function nests a branch or calls.
     pub schema: u32,
     pub adapter_version: String,
     /// The compiler's `SOURCE_HASH`, which the adapter's reader matched against the `.rtm` header.
@@ -220,6 +241,9 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
     if schema == SCHEMA_TERMS && !functions.iter().any(|f| f.generics.1 > 0) {
         bail!("a schema 4 export has no function with terms; it would be schema 2 or 3");
     }
+    if schema == SCHEMA_NESTED && !functions.iter().any(|f| f.nests() || !f.callees().is_empty()) {
+        bail!("a schema 5 export has no nested branch and no call; it would be schema 2, 3 or 4");
+    }
 
     Ok(Export {
         schema,
@@ -265,7 +289,7 @@ fn parse_function(l: &mut Lines, crate_name: &str, schema: u32) -> Result<Functi
 fn parse_signature_and_body(l: &mut Lines, path: Vec<String>, item_id: u64, schema: u32) -> Result<Function> {
     let generics = l.exactly("generics", 2)?;
     let generics: (u32, u32) = (decimal(generics[0])?, decimal(generics[1])?);
-    let types = if schema == SCHEMA_TERMS { Types::Terms(term_table(l, generics.1)?) } else { Types::Plain };
+    let types = if schema >= SCHEMA_TERMS { Types::Terms(term_table(l, generics.1)?) } else { Types::Plain };
     let types = &types;
     let entry_start = match l.exactly("entry", 1)?[0] {
         "start" => true,
@@ -306,12 +330,13 @@ fn parse_signature_and_body(l: &mut Lines, path: Vec<String>, item_id: u64, sche
         locals.push(Local { id, param, ty });
     }
 
-    let body = if schema == SCHEMA { flat_ops(l, types)? } else { branching_ops(l, types)? };
+    let body = if schema == SCHEMA { flat_ops(l, types)? } else { branching_ops(l, types, schema == SCHEMA_NESTED)? };
     l.exactly("end", 0)?;
     Ok(Function { path, item_id, generics, entry_start, params, result, locals, body })
 }
 
-/// How a function's type spellings resolve: plainly (schemas 2 and 3), or through its term table (schema 4).
+/// How a function's type spellings resolve: plainly (schemas 2 and 3), or through its term table (schemas 4
+/// and 5).
 enum Types {
     Plain,
     /// Each term's type, in table order.
@@ -377,43 +402,57 @@ fn flat_ops(l: &mut Lines, types: &Types) -> Result<Vec<Op>> {
     let mut body = Vec::with_capacity(m);
     for j in 0..m {
         let rest = op_line(l, &j.to_string())?;
-        body.push(op(&rest, types).with_context(|| format!("in op {j}"))?);
+        body.push(op(&rest, types, false).with_context(|| format!("in op {j}"))?);
     }
     Ok(body)
 }
 
-/// Schema 3: `ops <m> <s>`, m top-level ops, each `cond` followed by its arms, s lines in all.
-fn branching_ops(l: &mut Lines, types: &Types) -> Result<Vec<Op>> {
+/// Schemas 3 to 5: `ops <m> <s>`, m top-level ops, each `cond` followed by its arms, s lines in all. Only
+/// schema 5 (`nested`) has branches inside arms, calls and extracts.
+fn branching_ops(l: &mut Lines, types: &Types, nested: bool) -> Result<Vec<Op>> {
     let w = l.exactly("ops", 2)?;
     let m = count(w[0], MAX_OPS, "ops")?;
     let s = count(w[1], MAX_OPS, "op lines")?;
-    let mut lines = 0usize;
+    let mut r = Reader { types, nested, declared: s, lines: 0 };
     let mut body = Vec::with_capacity(m);
     for j in 0..m {
-        let rest = op_line(l, &j.to_string())?;
-        lines += 1;
-        if rest.first() == Some(&"cond") {
-            // Each arm line names its own path, so only the branch's own line gets this context.
-            let (test, n, p) = cond_header(&rest[1..], types).with_context(|| format!("in op {j}"))?;
-            let left = s.saturating_sub(lines);
-            if n + p > left {
-                bail!("in op {j}: its arms have {} ops, more than the {left} op lines that `ops` leaves", n + p);
-            }
-            let then_ops = arm(l, j, "then", n, types)?;
-            let else_ops = arm(l, j, "else", p, types)?;
-            lines += n + p;
-            body.push(Op::Cond { test, then_ops, else_ops });
-        } else {
-            body.push(op(&rest, types).with_context(|| format!("in op {j}"))?);
-        }
-        if lines > s {
-            bail!("more op lines than the {s} that `ops` declares");
-        }
+        body.push(r.numbered(l, &j.to_string(), true)?);
     }
-    if lines != s {
-        bail!("`ops` declares {s} op lines but the body has {lines}");
+    if r.lines != s {
+        bail!("`ops` declares {s} op lines but the body has {}", r.lines);
     }
     Ok(body)
+}
+
+/// Reads the op lines of one branching body, counting them against the `s` that `ops` declares.
+struct Reader<'t> {
+    types: &'t Types,
+    nested: bool,
+    declared: usize,
+    lines: usize,
+}
+
+impl Reader<'_> {
+    /// The op numbered `path` and, if it is a branch, its arms. A branch inside an arm only in schema 5.
+    fn numbered(&mut self, l: &mut Lines, path: &str, top: bool) -> Result<Op> {
+        let rest = op_line(l, path)?;
+        self.lines += 1;
+        if self.lines > self.declared {
+            bail!("more op lines than the {} that `ops` declares", self.declared);
+        }
+        if rest.first() != Some(&"cond") || !(top || self.nested) {
+            return op(&rest, self.types, self.nested).with_context(|| format!("in op {path}"));
+        }
+        // Each arm line names its own path, so only the branch's own line gets this context.
+        let (test, n, p) = cond_header(&rest[1..], self.types).with_context(|| format!("in op {path}"))?;
+        let left = self.declared - self.lines;
+        if n + p > left {
+            bail!("in op {path}: its arms have {} ops, more than the {left} op lines that `ops` leaves", n + p);
+        }
+        let then_ops = (0..n).map(|k| self.numbered(l, &format!("{path}.then.{k}"), false)).collect::<Result<_>>()?;
+        let else_ops = (0..p).map(|k| self.numbered(l, &format!("{path}.else.{k}"), false)).collect::<Result<_>>()?;
+        Ok(Op::Cond { test, then_ops, else_ops })
+    }
 }
 
 /// The test and arm lengths of `cond <operand> then <n> else <p>`.
@@ -434,17 +473,6 @@ fn cond_header(w: &[&str], types: &Types) -> Result<(Operand, usize, usize)> {
     Ok((test, n, p))
 }
 
-/// The `len` lines of branch `j`'s arm `name` (`then` or `else`), numbered `<j>.<name>.<k>`.
-fn arm(l: &mut Lines, j: usize, name: &str, len: usize, types: &Types) -> Result<Vec<Op>> {
-    let mut ops = Vec::with_capacity(len);
-    for k in 0..len {
-        let path = format!("{j}.{name}.{k}");
-        let rest = op_line(l, &path)?;
-        ops.push(op(&rest, types).with_context(|| format!("in op {path}"))?);
-    }
-    Ok(ops)
-}
-
 /// The fields of the next `op` line, after checking that its index is exactly `path`.
 fn op_line<'a>(l: &mut Lines<'a>, path: &str) -> Result<Vec<&'a str>> {
     let w = l.expect("op")?;
@@ -455,10 +483,18 @@ fn op_line<'a>(l: &mut Lines<'a>, path: &str) -> Result<Vec<&'a str>> {
     Ok(rest.to_vec())
 }
 
-fn op(w: &[&str], types: &Types) -> Result<Op> {
+/// One op. `nested` (schema 5) also reads `call` and `extract`.
+fn op(w: &[&str], types: &Types, nested: bool) -> Result<Op> {
     let mut t = Tokens(w.iter(), types);
     let op = match t.next()? {
         "return" => Op::Return { value: operand(&mut t)? },
+        "call" if nested => {
+            let dst: LocalId = decimal(t.next()?)?;
+            let callee: u64 = decimal(t.next()?)?;
+            let k = count(t.next()?, MAX_LOCALS, "arguments")?;
+            let args = (0..k).map(|_| operand(&mut t)).collect::<Result<_>>()?;
+            Op::Call { dst, callee, args }
+        }
         "unsupported" => Op::Unsupported { what: format!("statement {}", t.next()?) },
         "assign" => {
             let dst: LocalId = decimal(t.next()?)?;
@@ -483,6 +519,11 @@ fn op(w: &[&str], types: &Types) -> Result<Op> {
                     let k = count(t.next()?, MAX_TERMS, "fields")?;
                     let fields = (0..k).map(|_| operand(&mut t)).collect::<Result<_>>()?;
                     Op::Construct { dst, ty, variant, fields }
+                }
+                "extract" if nested => {
+                    let src = operand(&mut t)?;
+                    let (variant, field) = (decimal(t.next()?)?, decimal(t.next()?)?);
+                    Op::Extract { dst, src, variant, field }
                 }
                 other => bail!("unknown rvalue form `{other}`"),
             }

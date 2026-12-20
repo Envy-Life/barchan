@@ -18,7 +18,7 @@ use crate::oracle::Oracle;
 use crate::oracle::words::Words;
 use crate::tools::anvil::{Node, Outcome};
 use crate::vectors::{self, Vectors};
-use crate::word::{from_limbs, limbs};
+use crate::word::{from_limbs, limbs, max_of};
 
 /// Rattle's host run of one item: each row's limb arguments and result scalars.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +64,7 @@ fn check_host(export: &Export, host: &[HostRows], report: &mut Report) -> Result
             .ok_or_else(|| anyhow!("Rattle's host run names `{}`, which is not exported", h.item))?;
         let start = report.failed.len();
         for (args, got) in &h.rows {
-            let want = interpret_all(f, args);
+            let want = interpret_all(f, &export.functions, args);
             if want.as_ref() != Some(got) {
                 report.check(format!("Rattle's host run of {}{args:?}", h.item), false, || {
                     format!("Rattle {got:?}, translator's interpreter {want:?}")
@@ -84,7 +84,7 @@ fn endpoint(c: &Context, e: &Endpoint, report: &mut Report) -> Result<()> {
     let name = &e.name;
     let model = word_model(c.oracle, e)?;
     let entry = c.abi.iter().find(|a| a.name == *name).expect("every plan endpoint is in the ABI");
-    let inputs = c.vectors.expand(name, model.arity())?;
+    let inputs = c.vectors.expand(name, model.inputs())?;
     if inputs.is_empty() {
         bail!("VECTORS lists no inputs for `{name}`");
     }
@@ -130,16 +130,12 @@ fn endpoint(c: &Context, e: &Endpoint, report: &mut Report) -> Result<()> {
     Ok(())
 }
 
-/// The oracle's model of endpoint `e`, which must take exactly the endpoint's inputs, all `uint256` words.
+/// The oracle's model of endpoint `e`, which must take exactly the endpoint's input types.
 fn word_model(oracle: &Oracle, e: &Endpoint) -> Result<Words> {
     let name = &e.name;
     let model = oracle.words(name).ok_or_else(|| anyhow!("the oracle does not list endpoint `{name}`"))?;
-    if e.inputs.len() != model.arity() || e.inputs.iter().any(|t| *t != AbiType::Uint256) {
-        bail!(
-            "endpoint `{name}` takes ({}), but its oracle model takes {} uint256 words",
-            types(&e.inputs),
-            model.arity()
-        );
+    if e.inputs != model.inputs() {
+        bail!("endpoint `{name}` takes ({}), but its oracle model takes ({})", types(&e.inputs), types(model.inputs()));
     }
     Ok(model)
 }
@@ -159,7 +155,7 @@ pub fn host_inputs<'e>(
     let mut out: Vec<HostInputs<'e>> = vec![];
     for e in &plan.endpoints {
         let model = word_model(oracle, e)?;
-        for args in vectors.expand(&e.name, model.arity())? {
+        for args in vectors.expand(&e.name, model.inputs())? {
             if model.eval(&args).is_none() {
                 continue;
             }
@@ -177,8 +173,9 @@ pub fn host_inputs<'e>(
     Ok(out)
 }
 
-/// The endpoint's returned words by the translator's interpreter, run through the plan: `None` where a call
-/// leaves its item's domain. `admitted` sees each call the interpreter admits, with its limb arguments.
+/// The endpoint's returned words by the translator's interpreter, run through the plan: `None` where an
+/// argument is not a valid encoding of its type, which the dispatcher rejects, or where a call leaves its
+/// item's domain. `admitted` sees each call the interpreter admits, with its limb arguments.
 ///
 /// The plan was lowered when the artifacts were read, so its items exist and its steps are calls.
 fn evaluate<'e>(
@@ -188,6 +185,9 @@ fn evaluate<'e>(
     args: &[BigUint],
     admitted: &mut dyn FnMut(&'e Function, &[u128]),
 ) -> Option<Vec<BigUint>> {
+    if args.iter().zip(&e.inputs).any(|(v, ty)| *v > max_of(*ty)) {
+        return None;
+    }
     let mut results: Vec<(&ItemLayout, Vec<u128>)> = vec![];
     let value = |results: &[(&ItemLayout, Vec<u128>)], v: &PlanValue| -> BigUint {
         match v {
@@ -208,8 +208,16 @@ fn evaluate<'e>(
         let Step::Call { item, args: call_args } = step else { unreachable!("rejected by the lowering") };
         let layout = plan.item(item).expect("checked by the lowering");
         let f = export.function(item).expect("checked by the lowering");
-        let limbs: Vec<u128> = call_args.iter().flat_map(|a| limbs(&value(&results, a))).collect();
-        let out = interpret_all(f, &limbs)?;
+        // A `uint256` is two limbs, low first; a narrower integer is one.
+        let limbs: Vec<u128> = call_args
+            .iter()
+            .zip(&layout.params)
+            .flat_map(|(a, ty)| {
+                let [lo, hi] = limbs(&value(&results, a));
+                if *ty == AbiType::Uint256 { vec![lo, hi] } else { vec![lo] }
+            })
+            .collect();
+        let out = interpret_all(f, &export.functions, &limbs)?;
         admitted(f, &limbs);
         results.push((layout, out));
     }

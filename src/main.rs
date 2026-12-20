@@ -14,7 +14,7 @@ use rattle_evm::guard;
 use rattle_evm::inputs::{self, digest};
 use rattle_evm::mir::analysis::{self, Model};
 use rattle_evm::mir::export::{self, Export};
-use rattle_evm::mir::validate::validate;
+use rattle_evm::mir::validate::validate_export;
 use rattle_evm::oracle::Oracle;
 use rattle_evm::scenarios::Scenarios;
 use rattle_evm::tools::bazel::{self, Bazel, CrateDir};
@@ -288,10 +288,10 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     if bazel.nonempty_list_attributes(&export.target)?.iter().any(|a| a == "unproved") {
         bail!("{} lists unproved modules; rattle-evm needs a fully proved crate", export.target);
     }
+    validate_export(&export)?;
     let mut models = vec![];
     for f in &export.functions {
-        validate(f)?;
-        models.push(analysis::model(f)?);
+        models.push(analysis::model(f, &export.functions)?);
     }
     // The contract's endpoints must resolve against the export before a second proof is spent on it.
     codegen::contract(&export, wrapper.as_ref().map(|w| &w.wrapper)).with_context(|| match &wrapper {
