@@ -4,7 +4,7 @@ One run of every check on one revision, with the digest of every artifact it pub
 
 | | |
 | --- | --- |
-| Revision checked | `9654daf` (clean tree). The next commit adds only this directory and the RFC status |
+| Revision checked | `475d43e` (clean tree `2f7a27f`). A rebase later gave the same tree the commit `dea04d4`, so `revision.txt` names the original. The next commit changes only this directory |
 | Rattle | `3237c149`, compiler hash `178810e5606b0129` |
 | Tools | solc 0.8.30 (Cancun, optimizer off), Anvil 1.5.1, Bazel 9.3.1, Lean 4.33.1 |
 | Files | [`summary.tsv`](summary.tsv) one line per check, with the counts that this README cites (`$OUT` is the output root), [`digests.tsv`](digests.tsv) the SHA-256 of every published file, [`revision.txt`](revision.txt) |
@@ -14,7 +14,7 @@ eval "$(scripts/setup-toolchain.sh --env)"
 scripts/evidence-report.sh "$(mktemp -d)/wave-3" --failure-cases   # run alone: see the script's header
 ```
 
-**Result: 34 of 34 checks passed.** No check was skipped. The GitHub CI job that runs the Lean checks was not run, because nothing was pushed. Its steps were run locally.
+**Result: 34 of 34 checks passed.** No check was skipped. GitHub CI runs the translator suite and the Lean checks on each pushed revision of the PRs; this report is the local run.
 
 ## What each layer showed
 
@@ -28,7 +28,7 @@ Each layer answers a different question. A pass in one layer says nothing about 
 | EVM matrix (sampled) | Loopback Anvil against independent models | 0 failures. Counts are per example, below. |
 | Exact-byte theorems | `verification/check.sh` on translated and proved `counter` and `add_two`, and `mutants.sh` | All four bind and check. `mutants.sh` reported 26 `ok` lines: 24 negative controls fail as expected and the 2 unmodified directories prove. These are still the only runtimes with theorems. |
 | Rejections | `scripts/failure-cases.sh` | 39 PASS, 0 FAIL. `rattle/COMPILER_HASH` was restored. |
-| Translator | `cargo fmt`, `clippy -D warnings`, `cargo test`, `cargo test -- --ignored`, `shellcheck` | 141 tests passed, then 27 ignored tests with solc and Anvil passed, including every mutant matrix. Clean. |
+| Translator | `cargo fmt`, `clippy -D warnings`, `cargo test`, `cargo test -- --ignored`, `shellcheck` | 142 tests passed, then 27 ignored tests with solc and Anvil passed, including every mutant matrix. Clean. |
 
 | Example | Rattle proofs passed | EVM matrix | `runtime.hex` SHA-256 (first 16) |
 | --- | --- | --- | --- |
@@ -56,8 +56,8 @@ Each layer answers a different question. A pass in one layer says nothing about 
 
 - **Authoring: met.** `ledger`, `ledger_alt`, `token` and `token_alt` are declared in `CONTRACT`. Their published `EVM.json` is byte-identical to the former hand-written file, and `tests/declare.rs` checks this. The two token layouts differ only in their roots and compile to different runtimes. `src/declare.rs` rejects duplicate, unknown and ambiguous names and literals, giving line and column and naming the other declaration. A crate with both files is rejected. `failure-cases.sh` shows a broken `CONTRACT` leaves the last good build unchanged.
 - **Arithmetic: met, with a narrower divisor.** `mul_words` multiplies two `uint256` values and `div_words` divides a `uint256` by a `uint64`. Their contracts and guards are proved. They are called from nested arms of `choose`, and `VECTORS` cover M × 1, M × 2, 7 / 2 = 3, division by zero, both failures in unselected arms, limb and half-limb boundaries and seeds, all against `BigUint` models. **Gap:** a `uint256` divisor stays open, because Rattle has no loops and long division exceeds the 64-path guard predicate.
-- **Managed token: met on sampled histories.** The RFC rows, the ERC-20 scenarios and two seeded 256-call histories run on both layouts. After every step the runner compares balances, supply, owner, minters, allowances, raw storage, exact writes and logs with `src/oracle/managed.rs`. A failed call must revert with no logs and no change. The runner also checks that the runtime's balances over the named accounts sum to its `totalSupply`; it does the same for `ledger` and `token`. Thirteen mutant runtimes are rejected, including the two arithmetic traps and three that drop or misdirect an authorization check.
-- **Evidence: met locally.** Substituted MIR is rejected in both directions, and so is a harness over another crate. The binding is described in `rattle/defs.bzl`, `rattle/export/src/main.rt` and the [RFC index](../../../docs/rfcs/README.md). The `runtime-proofs` CI job runs `check.sh` and `mutants.sh` on pinned Lean. It has passed locally but not yet on GitHub.
+- **Managed token: met on sampled histories.** The RFC rows, the ERC-20 scenarios and two seeded 256-call histories run on both layouts. After every step the runner compares balances, supply, owner, minters, allowances, raw storage, exact writes and logs with `src/oracle/managed.rs`. A failed call must revert with no logs and no change. The runner also checks that the runtime's balances over the named accounts and every address a transfer event named sum to its `totalSupply`; it does the same for `ledger` and `token`. Thirteen mutant runtimes are rejected, including the two arithmetic traps and three that drop or misdirect an authorization check.
+- **Evidence: met.** Substituted MIR is rejected in both directions, and so is a harness over another crate. The binding is described in `rattle/defs.bzl`, `rattle/export/src/main.rt` and the [RFC index](../../../docs/rfcs/README.md). The `runtime-proofs` CI job runs `check.sh` and `mutants.sh` on pinned Lean. It passes locally and on GitHub.
 
 ## Unchanged artifacts
 
@@ -96,5 +96,5 @@ done | cut -d' ' -f1 | sort | uniq -c
   - Calls must be acyclic, between functions of one export.
   - Ownership cannot be transferred, and there are no general roles.
 - **Not run:**
-  - GitHub CI.
+  - Rattle proofs and the Anvil matrices in GitHub CI, which runs only the translator suite and the Lean checks.
   - A cold Bazel cache. Most proofs here were incremental on warm caches. The new examples' first builds ran cold in their own checkouts.

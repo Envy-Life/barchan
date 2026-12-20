@@ -1,6 +1,6 @@
-revision 9654dafa5234bd51a8885354613beed957a76af2
+revision 475d43e9fdf3292ceb6686c59e7996384f603d4f
 dirty 0 paths
 rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
 compiler_hash 178810e5606b0129
 lean leanprover/lean4:v4.33.1
-date 2026-12-20T18:45:42Z
+date 2026-12-20T19:09:04Z
