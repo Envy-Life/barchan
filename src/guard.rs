@@ -82,8 +82,8 @@ fn ensures(shape: &Shape) -> String {
     }
 }
 
-/// The manifest's record of what the guard proof established for `f`. An additive function keeps RFC 0001's
-/// fields exactly.
+/// The manifest's record of what the guard proof established for `f`. An additive function keeps the fields
+/// RFC 0001 defined, exactly; a piecewise one records the fields RFC 0004 added.
 pub fn manifest_entry(f: &Function, shape: &Shape) -> Value {
     match shape {
         Shape::Offset(d) => json!({
