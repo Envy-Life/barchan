@@ -25,7 +25,8 @@ pub struct Entry {
     /// Statements that see the arguments as `a_0`, `a_1`, ... and must end by returning or reverting. A body
     /// calls its backing function, if any, by `function_name`.
     pub body: Vec<String>,
-    /// Item IDs of further functions the body calls besides `abi.source` (RFC 0006).
+    /// Item IDs of every function the body calls, `abi.source` included (RFC 0006). Empty when the body calls
+    /// only `abi.source`.
     pub calls: Vec<u64>,
 }
 
@@ -33,6 +34,7 @@ pub struct Entry {
 /// each; creation reverts unless exactly those words follow the code, each canonical, and no value is sent.
 #[derive(Debug, Clone)]
 pub struct Creation {
+    /// The constructor's argument types, one appended word each.
     pub params: Vec<AbiType>,
     /// Statements that see the arguments as `a_0`, `a_1`, ... and fall through; creation then returns the
     /// runtime. A revert aborts creation.
@@ -72,14 +74,15 @@ pub fn assemble_contract(
     creation: Option<&Creation>,
     helpers: &[&str],
 ) -> Result<String> {
+    let exported = |id: &&u64| export.functions.iter().any(|f| f.item_id == **id);
     for e in entries {
-        if let (Some(id), None) = (e.abi.source, e.abi.backing(export)) {
+        let missing = e.abi.source.iter().chain(&e.calls).find(|id| !exported(id));
+        if let Some(id) = missing {
             bail!("endpoint {} calls item {id}, which {} does not export", e.abi.signature(), export.crate_name);
         }
-        let calls = e.calls.iter().chain(creation.iter().flat_map(|c| &c.calls));
-        if let Some(id) = calls.into_iter().find(|id| !export.functions.iter().any(|f| f.item_id == **id)) {
-            bail!("endpoint {} calls item {id}, which {} does not export", e.abi.signature(), export.crate_name);
-        }
+    }
+    if let Some(id) = creation.and_then(|c| c.calls.iter().find(|id| !exported(id))) {
+        bail!("the constructor calls item {id}, which {} does not export", export.crate_name);
     }
     let mut runtime = String::new();
     let mut line = |indent: usize, s: &str| writeln!(runtime, "{:indent$}{s}", "", indent = 12 + 4 * indent).unwrap();
@@ -93,24 +96,14 @@ pub fn assemble_contract(
         line(0, "}");
     }
     line(0, &format!("default {REVERT}"));
-    let called =
-        |f: &&Function| entries.iter().any(|e| e.abi.source == Some(f.item_id) || e.calls.contains(&f.item_id));
-    for f in export.functions.iter().filter(called) {
-        line(0, "");
-        for s in body::function(f) {
-            line(0, &s);
-        }
-    }
-    for h in helpers {
-        line(0, "");
-        for s in h.lines() {
-            line(0, s);
-        }
+    let called = |f: &Function| entries.iter().any(|e| e.abi.source == Some(f.item_id) || e.calls.contains(&f.item_id));
+    for s in functions(export, called, helpers) {
+        line(0, &s);
     }
 
     let object = object_name(&export.crate_name);
     let creation_code = match creation {
-        None => "        datacopy(0, dataoffset(\"Runtime\"), datasize(\"Runtime\"))\n        return(0, datasize(\"Runtime\"))\n".to_owned(),
+        None => INSTALL_RUNTIME.iter().map(|s| format!("        {s}\n")).collect(),
         Some(c) => constructor(export, c, helpers),
     };
     Ok(format!(
@@ -142,22 +135,30 @@ fn constructor(export: &Export, c: &Creation, helpers: &[&str]) -> String {
             line(&format!("if {invalid} {REVERT}"));
         }
     }
-    for s in &c.body {
+    for s in c.body.iter().map(String::as_str).chain(INSTALL_RUNTIME) {
         line(s);
     }
-    line("datacopy(0, dataoffset(\"Runtime\"), datasize(\"Runtime\"))");
-    line("return(0, datasize(\"Runtime\"))");
-    for f in export.functions.iter().filter(|f| c.calls.contains(&f.item_id)) {
-        line("");
-        for s in body::function(f) {
-            line(&s);
-        }
+    for s in functions(export, |f| c.calls.contains(&f.item_id), helpers) {
+        line(&s);
+    }
+    out
+}
+
+/// The creation code's last statements: copy the runtime to memory and return it.
+const INSTALL_RUNTIME: [&str; 2] =
+    ["datacopy(0, dataoffset(\"Runtime\"), datasize(\"Runtime\"))", "return(0, datasize(\"Runtime\"))"];
+
+/// The Yul functions one code block declares: the exported functions it calls, in export order, then the
+/// helpers, each after a blank line.
+fn functions(export: &Export, called: impl Fn(&Function) -> bool, helpers: &[&str]) -> Vec<String> {
+    let mut out = vec![];
+    for f in export.functions.iter().filter(|f| called(f)) {
+        out.push(String::new());
+        out.extend(body::function(f));
     }
     for h in helpers {
-        line("");
-        for s in h.lines() {
-            line(s);
-        }
+        out.push(String::new());
+        out.extend(h.lines().map(str::to_owned));
     }
     out
 }

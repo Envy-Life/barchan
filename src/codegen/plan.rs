@@ -17,7 +17,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use crate::codegen::abi::{AbiFunction, AbiType, Mutability, keccak256};
 use crate::codegen::yul::{Creation, Entry, REVERT, function_name};
-use crate::contract::{Condition, Constructor, Endpoint, Event, ItemLayout, Plan, PlanValue, Step};
+use crate::contract::{Condition, Constructor, Endpoint, ItemLayout, Plan, PlanValue, Step};
 use crate::layout;
 use crate::mir::export::Export;
 use crate::mir::ir::{Function, IntTy, Ty};
@@ -269,7 +269,7 @@ impl<'a> Lowering<'a> {
                 self.line(depth, format!("sstore({slot}, {yul})"));
             }
             Step::Emit { event, args } => {
-                let declared: &Event =
+                let declared =
                     self.plan.event(event).ok_or_else(|| anyhow!("event `{event}` is not declared in `events`"))?;
                 if args.len() != declared.fields.len() {
                     bail!("`{event}` has {} fields, given {}", declared.fields.len(), args.len());
@@ -308,13 +308,13 @@ impl<'a> Lowering<'a> {
 
     /// The Yul position of the declared field at `keys`, and its value type.
     fn slot(&mut self, field: &str, keys: &[PlanValue]) -> Result<(String, AbiType)> {
-        let declared = self.plan.field(field).ok_or_else(|| anyhow!("field `{field}` is not declared in `state`"))?;
-        let (root, ty, want) = (declared.root, declared.ty, declared.keys.clone());
-        if keys.len() != want.len() {
-            bail!("`{field}` takes {} keys, given {}", want.len(), keys.len());
+        let plan = self.plan;
+        let declared = plan.field(field).ok_or_else(|| anyhow!("field `{field}` is not declared in `state`"))?;
+        if keys.len() != declared.keys.len() {
+            bail!("`{field}` takes {} keys, given {}", declared.keys.len(), keys.len());
         }
         let mut yul = vec![];
-        for (j, (key, want)) in keys.iter().zip(&want).enumerate() {
+        for (j, (key, want)) in keys.iter().zip(&declared.keys).enumerate() {
             let (k, ty) = self.value(key).with_context(|| format!("field `keys[{j}]`"))?;
             if ty != *want {
                 bail!("field `keys[{j}]`: {} given for a {} key of `{field}`", ty.abi_name(), want.abi_name());
@@ -323,7 +323,7 @@ impl<'a> Lowering<'a> {
         }
         self.effects.mappings |= !yul.is_empty();
         let refs: Vec<&str> = yul.iter().map(String::as_str).collect();
-        Ok((layout::map_slot_call(root, &refs), ty))
+        Ok((layout::map_slot_call(declared.root, &refs), declared.ty))
     }
 
     fn condition(&mut self, c: &Condition) -> Result<String> {

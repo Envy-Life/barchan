@@ -144,7 +144,7 @@ RFC 0010 merged with `Step::Branch`, `Step::Require`, `PlanValue::Caller` and `P
 | D8 | A test-only plan with an owner-to-spender map and a `poke` that writes, logs and then fails a `require` | The late revert is a failing `require` after a write and a log, not a credit overflow against a seeded balance. Both produce the same observation. |
 | D9 | The `rattle-evm.deployment/1` record from `test --record` and `test-artifacts --scenarios --record` | It records the words at the model's positions after each step, not before-and-after pairs. The previous step's entry holds the earlier words. |
 | D10 | Senders are impersonated, including the zero address | — |
-| Host run | **None for stateful plans.** `test` proves the crate and both guards, then runs the scenarios. | **Gap:** Rattle's interpreter does not run the ledger's items. They are the same source as `balance_math`, whose host run covers them, but they are not the same crate. |
+| Host run | **None for stateful plans.** `test` proves the crate and both guards, prints `Rattle host run: none`, then runs the scenarios. | **Gap:** Rattle's interpreter does not run the ledger's items. They are the same source as `balance_math`, whose host run covers them, but they are not the same crate. |
 
 ### Evidence
 

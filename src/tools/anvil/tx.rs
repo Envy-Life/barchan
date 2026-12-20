@@ -6,7 +6,7 @@
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use super::{Mined, Node, parse_bytes};
+use super::{Mined, Node, parse_bytes, quantity, rpc_address};
 use crate::address::Address;
 
 /// What a sender is given beyond the value it sends, so that gas never limits a test: 10¹⁸ wei.
@@ -15,6 +15,7 @@ const SENDER_BALANCE: u64 = 1_000_000_000_000_000_000;
 /// What a mined creation transaction did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Created {
+    /// The creation transaction's receipt.
     pub mined: Mined,
     /// The new contract's address. Anvil 1.5.1 reports none for a failed creation.
     pub address: Option<String>,
@@ -25,12 +26,12 @@ pub struct Created {
 impl Node {
     /// The node's chain id.
     pub fn chain_id(&self) -> Result<u64> {
-        super::quantity(&self.rpc("eth_chainId", json!([]))?)
+        quantity(&self.rpc("eth_chainId", json!([]))?)
     }
 
     /// The funded account that `deploy`, `call` and `transact` use.
     pub fn default_sender(&self) -> Address {
-        Address::parse(&self.from.to_ascii_lowercase()).expect("eth_accounts returns addresses")
+        rpc_address(&self.from).expect("eth_accounts returns addresses")
     }
 
     /// Mines one transaction from `from`, which need not be a node account. The node signs for it only for
@@ -44,10 +45,11 @@ impl Node {
             self.rpc("anvil_impersonateAccount", json!([sender]))?;
         }
         let receipt = self.mine(&sender, to, data, value_wei);
-        if impersonate {
-            self.rpc("anvil_stopImpersonatingAccount", json!([sender]))?;
-        }
+        let stopped =
+            if impersonate { self.rpc("anvil_stopImpersonatingAccount", json!([sender])).map(drop) } else { Ok(()) };
+        // A mining failure explains more than a failure to stop impersonating that follows it.
         let receipt = receipt?;
+        stopped?;
         let named = receipt["from"].as_str().map(str::to_ascii_lowercase);
         if named.as_deref() != Some(sender.as_str()) {
             bail!("receipt of a transaction from {sender} names sender {}", receipt["from"]);
@@ -70,7 +72,7 @@ impl Node {
             Value::Null => None,
             a => {
                 let text = a.as_str().with_context(|| format!("creation {}: bad contract address {a}", mined.hash))?;
-                Some(Address::parse(&text.to_ascii_lowercase())?.to_string())
+                Some(rpc_address(text)?.to_string())
             }
         };
         if mined.success != address.is_some() {
