@@ -4,7 +4,7 @@ use anyhow::Result;
 use serde_json::json;
 
 use super::{Node, Outcome};
-use crate::codegen::caller::Address;
+use crate::address::Address;
 
 impl Node {
     /// Like `Node::call`, but `from` is the sender and so the callee's `caller()`.

@@ -7,8 +7,9 @@
 use anyhow::{Context, Result, bail};
 
 use super::{Published, Report};
+use crate::address::Address;
 use crate::codegen::abi::{AbiFunction, word};
-use crate::codegen::caller::{Address, GETTER, RESTRICTED};
+use crate::codegen::caller::{GETTER, RESTRICTED};
 use crate::mir::interp::interpret;
 use crate::mir::ir::{Function, IntTy};
 use crate::oracle::Oracle;
