@@ -47,7 +47,8 @@ jobs:
           verification/check.sh "$RUNNER_TEMP/artifacts/add_two" --out "$RUNNER_TEMP/reports/add_two"
       - name: Negative controls
         run: verification/mutants.sh "$RUNNER_TEMP/artifacts/counter" "$RUNNER_TEMP/artifacts/add_two"
-      - uses: actions/upload-artifact@v4
+      - if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: runtime-proof-reports
           path: |

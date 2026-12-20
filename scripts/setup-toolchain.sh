@@ -86,7 +86,9 @@ chmod +x "$bin/solc-$SOLC_VERSION"
 "$bin/solc-$SOLC_VERSION" --version | grep -q "Version: $SOLC_VERSION+commit" || die "unexpected solc"
 
 # Lean, without elan. The release archive is checked against its pinned digest on every run, like the others,
-# and unpacked into .toolchain/lean when that holds a different version. The verification scripts find it there.
+# and unpacked into .toolchain/lean when that holds a different version. Only the archive is verified: an
+# unpacked tree with the right `lean --version` is reused as it is, so delete .toolchain/lean to unpack again.
+# CI caches only the archive and always unpacks it fresh. The verification scripts find it there.
 # It stays off the PATH that --env prints: the release ships clang and ld.lld, and Bazel's C++ toolchain
 # detection would pick those up.
 if $with_lean; then
