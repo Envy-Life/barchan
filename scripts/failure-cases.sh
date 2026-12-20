@@ -185,6 +185,23 @@ pub fn increment(x: u8) -> u8
 }'
 expect_failure "stored counter around a branching u8 step" 'stored_branch::increment: op 0: binary operator .lt. on u8 is unsupported' "$bin" build rattle/scratch/stored_branch --out "$out"
 
+# RFC 0010: word crates, from rattle/examples/balance_math, with their EVM.json plan.
+words() { # NAME SED-EXPRESSION-FOR-lib.rt [SED-EXPRESSION-FOR-EVM.json]
+  crates+=("$1")
+  mkdir -p "$scratch/$1"
+  cp -r rattle/examples/balance_math/. "$scratch/$1/"
+  sed -i "s/balance_math/$1/g" "$scratch/$1/BUILD.bazel"
+  sed -i "$2" "$scratch/$1/src/lib.rt"
+  if [ -n "${3-}" ]; then sed -i "$3" "$scratch/$1/EVM.json"; fi
+}
+# A strict `<` admits a = s nowhere, but the EVM code does: the guard proof finds s = a.
+words words_narrow '/requires/s/ah ≤ sl/ah < sl/'
+expect_failure "word precondition stricter than the guard" 'theorem of //gen/words_narrow_evm_guard' "$bin" build rattle/scratch/words_narrow --out "$out"
+words words_state 's/x/x/' 's/"kind": "contract",/"kind": "contract", "state": [],/'
+expect_failure "stateful plan" 'field `state`: stateful plans are lowered by RFC 0006' "$bin" build rattle/scratch/words_state --out "$out"
+words words_item 's/x/x/' 's/"item": "covers"/"item": "uncovered"/'
+expect_failure "plan item not exported" 'item `uncovered` is not exported' "$bin" build rattle/scratch/words_item --out "$out"
+
 # A saved configuration edited after the build fails replay before any node starts.
 good=$work/good
 if "$bin" build rattle/examples/stored_counter --out "$good" > "$work/good.log" 2>&1; then

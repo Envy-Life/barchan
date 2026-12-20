@@ -1,0 +1,31 @@
+//! RFC 0010: `balance_math` with the result words swapped, so the test must observe their order.
+//!
+//! A 256-bit word is two `u128` limbs, low limb first: `v = lo + 2¹²⁸·hi`. Each `if` selects a carry or a
+//! borrow for one limb, so every operation is strict and no library function is called.
+
+/// Moves `a` from a balance `s` to a different account's balance `d`. Returns the new `(d, s)`.
+#[total]
+pub fn move_balance(sl: u128, sh: u128, dl: u128, dh: u128, al: u128, ah: u128) -> (u128, u128, u128, u128)
+    requires { al + 340282366920938463463374607431768211456 * ah ≤ sl + 340282366920938463463374607431768211456 * sh }
+    requires { dl + 340282366920938463463374607431768211456 * dh + (al + 340282366920938463463374607431768211456 * ah) ≤ 115792089237316195423570985008687907853269984665640564039457584007913129639935 }
+    ensures { result.2 + 340282366920938463463374607431768211456 * result.3 ≡ (sl + 340282366920938463463374607431768211456 * sh) - (al + 340282366920938463463374607431768211456 * ah) }
+    ensures { result.0 + 340282366920938463463374607431768211456 * result.1 ≡ (dl + 340282366920938463463374607431768211456 * dh) + (al + 340282366920938463463374607431768211456 * ah) }
+    ensures { (result.0 + 340282366920938463463374607431768211456 * result.1) + (result.2 + 340282366920938463463374607431768211456 * result.3) ≡ (sl + 340282366920938463463374607431768211456 * sh) + (dl + 340282366920938463463374607431768211456 * dh) }
+{
+    let borrow = sl < al;
+    let nsl = if borrow { sl + (340282366920938463463374607431768211455 - al) + 1 } else { sl - al };
+    let nsh = if borrow { sh - ah - 1 } else { sh - ah };
+    let carry = dl > 340282366920938463463374607431768211455 - al;
+    let ndl = if carry { dl - (340282366920938463463374607431768211455 - al) - 1 } else { dl + al };
+    let ndh = if carry { dh + ah + 1 } else { dh + ah };
+    (ndl, ndh, nsl, nsh)
+}
+
+/// Whether the word `s` covers the word `a`, i.e. `a ≤ s`.
+#[total]
+pub fn covers(sl: u128, sh: u128, al: u128, ah: u128) -> bool
+    ensures { result ≡ true → al + 340282366920938463463374607431768211456 * ah ≤ sl + 340282366920938463463374607431768211456 * sh }
+    ensures { result ≡ false → sl + 340282366920938463463374607431768211456 * sh < al + 340282366920938463463374607431768211456 * ah }
+{
+    (ah < sh) | ((ah == sh) & (al <= sl))
+}
