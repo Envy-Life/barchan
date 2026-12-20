@@ -10,9 +10,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use crate::artifacts::sha256_hex;
-use crate::declare;
 use crate::tools::bazel::CrateDir;
-use crate::wrapper;
+use crate::wrapper::{self, Source};
 
 /// The SHA-256 digest of a file, in lowercase hex.
 pub fn digest(path: &Path) -> Result<String> {
@@ -36,9 +35,9 @@ pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
         Ok(())
     }
     let mut files = vec![krate.dir.join("BUILD.bazel")];
-    for name in [wrapper::FILE, declare::FILE] {
-        if wrapper::present_named(&krate.dir, name)? {
-            files.push(krate.dir.join(name));
+    for source in Source::ALL {
+        if wrapper::present_named(&krate.dir, source.file_name())? {
+            files.push(krate.dir.join(source.file_name()));
         }
     }
     for sub in ["src", "specs", "lemmas", "proofs"] {

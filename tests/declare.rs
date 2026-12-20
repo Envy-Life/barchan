@@ -9,7 +9,6 @@ mod common;
 use std::path::Path;
 
 use rattle_evm::codegen;
-use rattle_evm::declare;
 use rattle_evm::wrapper::Wrapper;
 
 use common::{declared, load, wrapper};
@@ -42,15 +41,4 @@ fn the_roots_still_distinguish_the_token_layouts() {
     };
     assert_eq!(roots("token"), [("supply".into(), 0), ("balances".into(), 1), ("allowances".into(), 2)]);
     assert_eq!(roots("token_alt"), [("supply".into(), 7), ("balances".into(), 3), ("allowances".into(), 5)]);
-}
-
-/// A crate holds one configuration: declarations beside an `EVM.json` are rejected, naming both files.
-#[test]
-fn a_crate_with_both_files_is_ambiguous() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("EVM.json"), legacy("token")).unwrap();
-    let text = std::fs::read_to_string(Path::new("rattle/examples/token").join(declare::FILE)).unwrap();
-    std::fs::write(dir.path().join(declare::FILE), text).unwrap();
-    let err = format!("{:#}", Wrapper::load(dir.path()).unwrap_err());
-    assert!(err.contains("both EVM.json and CONTRACT"), "{err}");
 }

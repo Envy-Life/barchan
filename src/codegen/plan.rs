@@ -15,7 +15,7 @@
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::codegen::abi::{AbiFunction, AbiType, Mutability, keccak256};
+use crate::codegen::abi::{AbiFunction, AbiType, keccak256};
 use crate::codegen::yul::{Creation, Entry, REVERT, function_name};
 use crate::contract::{Condition, Constructor, Endpoint, ItemLayout, Plan, PlanValue, Step};
 use crate::layout;
@@ -118,17 +118,8 @@ fn entry(plan: &Plan, e: &Endpoint, export: &Export) -> Result<(Entry, bool)> {
         outputs.push(ty);
     }
     l.line(0, format!("return(0, {})", 32 * e.returns.len()));
-    let effects = &l.effects;
-    match e.mutability {
-        Mutability::Pure if effects.reads_state || effects.reads_caller || effects.writes() => {
-            bail!(
-                "field `mutability`: a pure endpoint reads or changes state or the caller; declare it view or nonpayable"
-            )
-        }
-        Mutability::View if effects.writes() => {
-            bail!("field `mutability`: a view endpoint writes state or emits; declare it nonpayable")
-        }
-        _ => {}
+    if let Some(why) = e.effects().excess(e.mutability) {
+        bail!("field `mutability`: a {} endpoint {why}", e.mutability.spelling());
     }
     // The manifest names one backing item; an endpoint that calls several names none and `calls` lists them.
     let source = match l.items.as_slice() {
@@ -136,29 +127,13 @@ fn entry(plan: &Plan, e: &Endpoint, export: &Export) -> Result<(Entry, bool)> {
         _ => None,
     };
     let abi = AbiFunction { name: e.name.clone(), params: e.inputs.clone(), outputs, mutability: e.mutability, source };
-    Ok((Entry { abi, body: l.body, calls: l.items }, l.effects.mappings))
+    Ok((Entry { abi, body: l.body, calls: l.items }, l.mappings))
 }
 
 fn creation(plan: &Plan, c: &Constructor, export: &Export) -> Result<(Creation, bool)> {
     let mut l = Lowering::new(plan, export, &c.inputs);
     l.steps(&c.steps, 0)?;
-    Ok((Creation { params: c.inputs.clone(), body: l.body, calls: l.items }, l.effects.mappings))
-}
-
-/// What a body's steps do, for the mutability check and the helper functions it needs.
-#[derive(Debug, Default)]
-struct Effects {
-    reads_state: bool,
-    reads_caller: bool,
-    stores: bool,
-    emits: bool,
-    mappings: bool,
-}
-
-impl Effects {
-    fn writes(&self) -> bool {
-        self.stores || self.emits
-    }
+    Ok((Creation { params: c.inputs.clone(), body: l.body, calls: l.items }, l.mappings))
 }
 
 /// A value a step produced: the Yul names of its scalars and its result values' types.
@@ -179,21 +154,13 @@ struct Lowering<'a> {
     scope: Vec<(usize, Binding)>,
     /// The distinct items called, in first-call order.
     items: Vec<u64>,
-    effects: Effects,
+    /// Some field is a mapping, so the body needs the slot helper.
+    mappings: bool,
 }
 
 impl<'a> Lowering<'a> {
     fn new(plan: &'a Plan, export: &'a Export, inputs: &'a [AbiType]) -> Lowering<'a> {
-        Lowering {
-            plan,
-            export,
-            inputs,
-            body: vec![],
-            next: 0,
-            scope: vec![],
-            items: vec![],
-            effects: Effects::default(),
-        }
+        Lowering { plan, export, inputs, body: vec![], next: 0, scope: vec![], items: vec![], mappings: false }
     }
 
     fn line(&mut self, depth: usize, s: String) {
@@ -251,7 +218,6 @@ impl<'a> Lowering<'a> {
             }
             Step::Read { field, keys } => {
                 let (slot, ty) = self.slot(field, keys)?;
-                self.effects.reads_state = true;
                 let name = format!("r{s}");
                 self.line(depth, format!("let {name} := sload({slot})"));
                 if let Some(invalid) = ty.invalid_encoding(&name) {
@@ -265,7 +231,6 @@ impl<'a> Lowering<'a> {
                 if got != ty {
                     bail!("field `value`: {} is written to `{field}`, which holds {}", got.abi_name(), ty.abi_name());
                 }
-                self.effects.stores = true;
                 self.line(depth, format!("sstore({slot}, {yul})"));
             }
             Step::Emit { event, args } => {
@@ -290,7 +255,6 @@ impl<'a> Lowering<'a> {
                 for (j, d) in data.iter().enumerate() {
                     self.line(depth, format!("mstore({}, {d})", 32 * j));
                 }
-                self.effects.emits = true;
                 self.line(depth, format!("log{}(0, {}, {})", topics.len(), 32 * data.len(), topics.join(", ")));
             }
         }
@@ -321,7 +285,7 @@ impl<'a> Lowering<'a> {
             }
             yul.push(k);
         }
-        self.effects.mappings |= !yul.is_empty();
+        self.mappings |= !yul.is_empty();
         let refs: Vec<&str> = yul.iter().map(String::as_str).collect();
         Ok((layout::map_slot_call(declared.root, &refs), declared.ty))
     }
@@ -371,10 +335,7 @@ impl<'a> Lowering<'a> {
             }
             // Parsing checked that the constant fits its type, so it is already a canonical ABI word.
             PlanValue::Const { ty, value } => (value.clone(), *ty),
-            PlanValue::Caller => {
-                self.effects.reads_caller = true;
-                ("caller()".to_owned(), AbiType::Address)
-            }
+            PlanValue::Caller => ("caller()".to_owned(), AbiType::Address),
         })
     }
 }

@@ -29,10 +29,11 @@
 //! result), `field[k]… = v` (a write), `require c`, `if c { … } else { … }`, `emit Event(…)`, or a final
 //! `return …` in an endpoint. A condition is `a == b`, `a != b` or `iszero(a)`. A value is a name, `caller`,
 //! a decimal, a 40-digit `0x` address, `true` or `false`; a literal takes its type from where it is used.
-//! Names bound in an arm end with it. Every name is declared once: items, fields, events and endpoints share
-//! one namespace, and a local or parameter may not reuse any visible name. An event's field names are labels
-//! for the reader, distinct within the event, and nothing refers to them. An endpoint's mutability must cover
-//! its effects, as `codegen::plan` requires: `pure` reads no state and no caller, and `view` writes nothing.
+//! Names bound in an arm end with it. Items, fields and events share one namespace, and a local or parameter
+//! may not reuse any of their names or another visible local. Endpoints have their own namespace, since only
+//! the ABI names them, so an endpoint may share its item's name. An event's field names are labels for the
+//! reader, distinct within the event, and nothing refers to them. An endpoint's mutability must cover its
+//! effects, as `codegen::plan` requires: `pure` reads no state and no caller, and `view` writes nothing.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -74,11 +75,16 @@ const KEYWORDS: &[&str] = &[
     "address",
 ];
 
+/// Matched in order, so a two-character symbol precedes its one-character prefix.
+const SYMBOLS: &[&str] = &["->", "=>", "==", "!=", "(", ")", "[", "]", "{", "}", ",", ":", "@", "="];
+
+const DECLARATIONS: &str = "a declaration (item, storage, event, constructor, pure, view or nonpayable)";
+
 /// A line and column in the file, both from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Pos {
-    pub line: usize,
-    pub col: usize,
+struct Pos {
+    line: usize,
+    col: usize,
 }
 
 impl fmt::Display for Pos {
@@ -117,8 +123,6 @@ impl fmt::Display for Tok {
     }
 }
 
-const SYMBOLS: &[&str] = &["->", "=>", "==", "!=", "(", ")", "[", "]", "{", "}", ",", ":", "@", "="];
-
 fn lex(text: &str) -> Result<Vec<(Tok, Pos)>> {
     let mut out = vec![];
     for (l, line) in text.lines().enumerate() {
@@ -134,30 +138,13 @@ fn lex(text: &str) -> Result<Vec<(Tok, Pos)>> {
                 c += 1;
                 continue;
             }
-            let run = |c: usize, ok: fn(char) -> bool| -> usize {
-                let mut e = c;
-                while e < chars.len() && ok(chars[e]) {
-                    e += 1;
-                }
-                e
-            };
-            if ch.is_ascii_alphabetic() || ch == '_' {
-                let e = run(c, |x| x.is_ascii_alphanumeric() || x == '_');
-                out.push((Tok::Ident(chars[c..e].iter().collect()), pos));
-                c = e;
-            } else if ch.is_ascii_digit() {
-                let e = run(c, |x| x.is_ascii_alphanumeric() || x == '_');
-                let word: String = chars[c..e].iter().collect();
-                let tok = match word.strip_prefix("0x") {
-                    Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => {
-                        Tok::Hex(hex.to_owned())
-                    }
-                    _ if word.bytes().all(|b| b.is_ascii_digit()) => Tok::Int(word),
-                    _ => bail!("{pos}: `{word}` is not a decimal or a 0x literal"),
-                };
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                let len = chars[c..].iter().take_while(|x| x.is_ascii_alphanumeric() || **x == '_').count();
+                let word: String = chars[c..c + len].iter().collect();
+                c += len;
+                let tok = if ch.is_ascii_digit() { literal(word, pos)? } else { Tok::Ident(word) };
                 out.push((tok, pos));
-                c = e;
-            } else if let Some(sym) = SYMBOLS.iter().find(|s| chars[c..].starts_with(&s.chars().collect::<Vec<_>>())) {
+            } else if let Some(sym) = SYMBOLS.iter().find(|s| s.chars().eq(chars[c..].iter().take(s.len()).copied())) {
                 out.push((Tok::Sym(sym), pos));
                 c += sym.len();
             } else {
@@ -168,6 +155,15 @@ fn lex(text: &str) -> Result<Vec<(Tok, Pos)>> {
     let end = Pos { line: text.lines().count() + 1, col: 1 };
     out.push((Tok::End, end));
     Ok(out)
+}
+
+/// A word that starts with a digit: a decimal or a `0x` literal.
+fn literal(word: String, pos: Pos) -> Result<Tok> {
+    Ok(match word.strip_prefix("0x") {
+        Some(hex) if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) => Tok::Hex(hex.to_owned()),
+        _ if word.bytes().all(|b| b.is_ascii_digit()) => Tok::Int(word),
+        _ => bail!("{pos}: `{word}` is not a decimal or a 0x literal"),
+    })
 }
 
 /// A name and where it is written.
@@ -245,11 +241,19 @@ struct Param {
     ty: AbiType,
 }
 
+/// An event's field as declared: its label only explains the field.
+#[derive(Debug)]
+struct EventFieldDecl {
+    label: Name,
+    ty: AbiType,
+    indexed: bool,
+}
+
 #[derive(Debug)]
 enum Decl {
     Item { name: Name, params: Vec<AbiType>, results: Vec<AbiType> },
     Storage { name: Name, keys: Vec<AbiType>, ty: AbiType, root: u64 },
-    Event { name: Name, fields: Vec<(Name, AbiType, bool)> },
+    Event { name: Name, fields: Vec<EventFieldDecl> },
     Constructor { pos: Pos, params: Vec<Param>, body: Vec<Stmt> },
     Endpoint { name: Name, mutability: Mutability, params: Vec<Param>, outputs: Vec<AbiType>, body: Vec<Stmt> },
 }
@@ -294,10 +298,10 @@ impl Parser {
 
     fn expect_sym(&mut self, sym: &str) -> Result<Pos> {
         let (tok, pos) = self.next();
-        if tok != Tok::Sym(SYMBOLS.iter().find(|s| **s == sym).expect("a known symbol")) {
-            bail!("{pos}: expected `{sym}`, found {tok}");
+        match tok {
+            Tok::Sym(s) if s == sym => Ok(pos),
+            other => bail!("{pos}: expected `{sym}`, found {other}"),
         }
-        Ok(pos)
     }
 
     /// An identifier that is not a keyword.
@@ -321,9 +325,12 @@ impl Parser {
 
     /// `( T, … )`, or one bare type.
     fn types(&mut self) -> Result<Vec<AbiType>> {
-        if !self.eat_sym("(") {
-            return Ok(vec![self.ty()?]);
-        }
+        if self.is_sym("(") { self.tuple() } else { Ok(vec![self.ty()?]) }
+    }
+
+    /// `( T, … )`.
+    fn tuple(&mut self) -> Result<Vec<AbiType>> {
+        self.expect_sym("(")?;
         let mut out = vec![];
         while !self.eat_sym(")") {
             if !out.is_empty() {
@@ -346,16 +353,25 @@ impl Parser {
         let pos = self.pos();
         let (tok, _) = self.next();
         let Tok::Ident(word) = tok else {
-            bail!(
-                "{pos}: expected a declaration (item, storage, event, constructor, pure, view or nonpayable), found {tok}"
-            );
+            bail!("{pos}: expected {DECLARATIONS}, found {tok}");
         };
+        let mutability = match word.as_str() {
+            "pure" => Some(Mutability::Pure),
+            "view" => Some(Mutability::View),
+            "nonpayable" => Some(Mutability::Nonpayable),
+            _ => None,
+        };
+        if let Some(mutability) = mutability {
+            let name = self.name("an endpoint name")?;
+            let params = self.params()?;
+            let outputs = if self.eat_sym("->") { self.types()? } else { vec![] };
+            let body = self.block()?;
+            return Ok(Decl::Endpoint { name, mutability, params, outputs, body });
+        }
         Ok(match word.as_str() {
             "item" => {
                 let name = self.name("an item name")?;
-                self.expect_sym("(")?;
-                self.at -= 1;
-                let params = self.types()?;
+                let params = self.tuple()?;
                 self.expect_sym("->")?;
                 let results = self.types()?;
                 Decl::Item { name, params, results }
@@ -384,14 +400,14 @@ impl Parser {
                     if !fields.is_empty() {
                         self.expect_sym(",")?;
                     }
-                    let field = self.name("a field name")?;
+                    let label = self.name("a field name")?;
                     self.expect_sym(":")?;
                     let ty = self.ty()?;
                     let indexed = self.is_word("indexed");
                     if indexed {
                         self.next();
                     }
-                    fields.push((field, ty, indexed));
+                    fields.push(EventFieldDecl { label, ty, indexed });
                 }
                 Decl::Event { name, fields }
             }
@@ -400,21 +416,7 @@ impl Parser {
                 let body = self.block()?;
                 Decl::Constructor { pos, params, body }
             }
-            "pure" | "view" | "nonpayable" => {
-                let mutability = match word.as_str() {
-                    "pure" => Mutability::Pure,
-                    "view" => Mutability::View,
-                    _ => Mutability::Nonpayable,
-                };
-                let name = self.name("an endpoint name")?;
-                let params = self.params()?;
-                let outputs = if self.eat_sym("->") { self.types()? } else { vec![] };
-                let body = self.block()?;
-                Decl::Endpoint { name, mutability, params, outputs, body }
-            }
-            other => bail!(
-                "{pos}: expected a declaration (item, storage, event, constructor, pure, view or nonpayable), found `{other}`"
-            ),
+            other => bail!("{pos}: expected {DECLARATIONS}, found `{other}`"),
         })
     }
 
@@ -494,9 +496,13 @@ impl Parser {
         }
         if self.is_word("return") {
             self.next();
-            let mut values = vec![self.value()?];
-            while self.eat_sym(",") {
+            let mut values = vec![];
+            // `return` is last, so a bare one is followed by the block's end.
+            if !self.is_sym("}") {
                 values.push(self.value()?);
+                while self.eat_sym(",") {
+                    values.push(self.value()?);
+                }
             }
             return Ok(Stmt::Return { values, pos });
         }
@@ -570,13 +576,12 @@ impl Parser {
     }
 }
 
-/// What a top-level name declares, and where.
+/// What a name in the shared namespace declares.
 #[derive(Debug, Clone, Copy)]
 enum Kind {
     Item,
     Field,
     Event,
-    Endpoint,
 }
 
 impl Kind {
@@ -585,14 +590,26 @@ impl Kind {
             Kind::Item => "item",
             Kind::Field => "storage field",
             Kind::Event => "event",
-            Kind::Endpoint => "endpoint",
         }
     }
 
     fn noun(self) -> String {
-        let article = if matches!(self, Kind::Item | Kind::Event | Kind::Endpoint) { "an" } else { "a" };
+        let article = match self {
+            Kind::Item | Kind::Event => "an",
+            Kind::Field => "a",
+        };
         format!("{article} {}", self.word())
     }
+}
+
+/// A constructor's or endpoint's body, resolved once every declaration is known.
+struct Body {
+    /// The endpoint's name and mutability; `None` for the constructor.
+    head: Option<(Name, Mutability)>,
+    params: Vec<Param>,
+    outputs: Vec<AbiType>,
+    stmts: Vec<Stmt>,
+    pos: Pos,
 }
 
 fn resolve(decls: Vec<Decl>) -> Result<Plan> {
@@ -604,6 +621,8 @@ fn resolve(decls: Vec<Decl>) -> Result<Plan> {
         globals.insert(name.text.clone(), (kind, name.pos));
         Ok(())
     };
+    // Only the ABI names an endpoint, so endpoints are distinct from each other alone.
+    let mut endpoints: BTreeMap<String, Pos> = BTreeMap::new();
     let mut plan = Plan { items: vec![], endpoints: vec![], state: vec![], events: vec![], constructor: None };
     let mut roots: BTreeMap<u64, Name> = BTreeMap::new();
     let mut constructor_at: Option<Pos> = None;
@@ -633,15 +652,21 @@ fn resolve(decls: Vec<Decl>) -> Result<Plan> {
             }
             Decl::Event { name, fields } => {
                 declare(&name, Kind::Event)?;
-                for (j, (f, _, _)) in fields.iter().enumerate() {
-                    if let Some((g, _, _)) = fields[..j].iter().find(|(g, _, _)| g.text == f.text) {
-                        bail!("{}: duplicate field `{}` of event `{}`: already at {}", f.pos, f.text, name.text, g.pos);
+                for (j, f) in fields.iter().enumerate() {
+                    if let Some(g) = fields[..j].iter().find(|g| g.label.text == f.label.text) {
+                        bail!(
+                            "{}: duplicate field `{}` of event `{}`: already at {}",
+                            f.label.pos,
+                            f.label.text,
+                            name.text,
+                            g.label.pos
+                        );
                     }
                 }
-                if fields.iter().filter(|f| f.2).count() > MAX_INDEXED {
+                if fields.iter().filter(|f| f.indexed).count() > MAX_INDEXED {
                     bail!("{}: event `{}` indexes more than {MAX_INDEXED} fields", name.pos, name.text);
                 }
-                let fields = fields.into_iter().map(|(_, ty, indexed)| EventField { ty, indexed }).collect();
+                let fields = fields.into_iter().map(|f| EventField { ty: f.ty, indexed: f.indexed }).collect();
                 plan.events.push(Event { name: name.text, fields });
             }
             Decl::Constructor { pos, params, body } => {
@@ -649,26 +674,35 @@ fn resolve(decls: Vec<Decl>) -> Result<Plan> {
                     bail!("{pos}: a second constructor; the first is at {at}");
                 }
                 constructor_at = Some(pos);
-                bodies.push((None, params, vec![], body, pos));
+                bodies.push(Body { head: None, params, outputs: vec![], stmts: body, pos });
             }
             Decl::Endpoint { name, mutability, params, outputs, body } => {
-                declare(&name, Kind::Endpoint)?;
+                if let Some(at) = endpoints.get(&name.text) {
+                    bail!("{}: duplicate endpoint `{}`: already declared at {at}", name.pos, name.text);
+                }
+                endpoints.insert(name.text.clone(), name.pos);
                 let pos = name.pos;
-                bodies.push((Some((name, mutability)), params, outputs, body, pos));
+                bodies.push(Body { head: Some((name, mutability)), params, outputs, stmts: body, pos });
             }
         }
     }
     // Bodies resolve after every declaration, so an endpoint may use a field declared below it.
-    for (head, params, outputs, body, pos) in bodies {
-        let mut scope = Scope { plan: &plan, globals: &globals, params: &params, locals: vec![], next: 0 };
+    for b in bodies {
+        let is_endpoint = b.head.is_some();
+        let mut scope =
+            Scope { plan: &plan, globals: &globals, params: &b.params, locals: vec![], next: 0, is_endpoint };
         scope.check_params()?;
-        let (steps, returns) = scope.body(&body, &outputs, head.is_some(), pos)?;
-        let inputs = params.iter().map(|p| p.ty).collect();
-        match head {
+        let (steps, returns) = scope.body(&b.stmts, &b.outputs, b.pos)?;
+        let inputs = b.params.iter().map(|p| p.ty).collect();
+        match b.head {
             None => plan.constructor = Some(Constructor { inputs, steps }),
             Some((name, mutability)) => {
-                check_mutability(&name, mutability, &steps, &returns)?;
-                plan.endpoints.push(Endpoint { name: name.text, mutability, inputs, steps, returns })
+                let endpoint = Endpoint { name: name.text, mutability, inputs, steps, returns };
+                // The same rule as `codegen::plan`, reported at the endpoint's name before any proof runs.
+                if let Some(why) = endpoint.effects().excess(mutability) {
+                    bail!("{}: `{}` is {} but {why}", name.pos, endpoint.name, mutability.spelling());
+                }
+                plan.endpoints.push(endpoint);
             }
         }
     }
@@ -678,52 +712,9 @@ fn resolve(decls: Vec<Decl>) -> Result<Plan> {
     Ok(plan)
 }
 
-/// Rejects an endpoint whose effects exceed its mutability, at its name, before any proof runs.
-fn check_mutability(name: &Name, mutability: Mutability, steps: &[Step], returns: &[PlanValue]) -> Result<()> {
-    #[derive(Default)]
-    struct Effects {
-        reads_state: bool,
-        reads_caller: bool,
-        writes: bool,
-    }
-    fn walk(steps: &[Step], e: &mut Effects) {
-        for s in steps {
-            let values = match s {
-                Step::Call { args, .. } | Step::Emit { args, .. } => args.clone(),
-                Step::Require(c) => condition_values(c),
-                Step::Branch { condition, then_steps, else_steps } => {
-                    walk(then_steps, e);
-                    walk(else_steps, e);
-                    condition_values(condition)
-                }
-                Step::Read { keys, .. } => keys.clone(),
-                Step::Write { keys, value, .. } => [keys.as_slice(), std::slice::from_ref(value)].concat(),
-            };
-            e.reads_caller |= values.contains(&PlanValue::Caller);
-            e.reads_state |= matches!(s, Step::Read { .. });
-            e.writes |= matches!(s, Step::Write { .. } | Step::Emit { .. });
-        }
-    }
-    fn condition_values(c: &Condition) -> Vec<PlanValue> {
-        match c {
-            Condition::Eq(a, b) | Condition::Ne(a, b) => vec![a.clone(), b.clone()],
-            Condition::IsZero(a) => vec![a.clone()],
-        }
-    }
-    let mut e = Effects::default();
-    walk(steps, &mut e);
-    e.reads_caller |= returns.contains(&PlanValue::Caller);
-    match mutability {
-        Mutability::Pure if e.reads_state || e.reads_caller || e.writes => bail!(
-            "{}: `{}` is pure but reads or changes state or the caller; declare it view or nonpayable",
-            name.pos,
-            name.text
-        ),
-        Mutability::View if e.writes => {
-            bail!("{}: `{}` is view but writes state or emits; declare it nonpayable", name.pos, name.text)
-        }
-        _ => Ok(()),
-    }
+/// `n` and the noun, plural unless `n` is 1.
+fn count(n: usize, noun: &str) -> String {
+    if n == 1 { format!("1 {noun}") } else { format!("{n} {noun}s") }
 }
 
 /// A local name: what it stands for, its type and where it was bound.
@@ -742,6 +733,8 @@ struct Scope<'a> {
     locals: Vec<Local>,
     /// The next step's number.
     next: usize,
+    /// Whether this is an endpoint's body, which may end with `return`, or the constructor's.
+    is_endpoint: bool,
 }
 
 impl Scope<'_> {
@@ -772,28 +765,26 @@ impl Scope<'_> {
         Ok(())
     }
 
-    fn body(
-        &mut self,
-        body: &[Stmt],
-        outputs: &[AbiType],
-        is_endpoint: bool,
-        pos: Pos,
-    ) -> Result<(Vec<Step>, Vec<PlanValue>)> {
+    fn body(&mut self, body: &[Stmt], outputs: &[AbiType], pos: Pos) -> Result<(Vec<Step>, Vec<PlanValue>)> {
         let (last, init) = match body.split_last() {
             Some((Stmt::Return { values, pos }, init)) => (Some((values, *pos)), init),
             _ => (None, body),
         };
         let steps = self.stmts(init)?;
         let returns = match last {
-            Some((_, at)) if !is_endpoint => bail!("{at}: a constructor returns nothing"),
+            Some((_, at)) if !self.is_endpoint => bail!("{at}: a constructor returns nothing"),
             Some((values, at)) => {
                 if values.len() != outputs.len() {
-                    bail!("{at}: returns {} values, but the endpoint declares {}", values.len(), outputs.len());
+                    bail!(
+                        "{at}: returns {}, but the endpoint declares {}",
+                        count(values.len(), "value"),
+                        outputs.len()
+                    );
                 }
                 values.iter().zip(outputs).map(|(v, ty)| self.value(v, Some(*ty))).collect::<Result<_>>()?
             }
             None if !outputs.is_empty() => {
-                bail!("{pos}: the endpoint declares {} outputs but does not end with `return`", outputs.len())
+                bail!("{pos}: the endpoint declares {} but does not end with `return`", count(outputs.len(), "output"))
             }
             None => vec![],
         };
@@ -820,10 +811,10 @@ impl Scope<'_> {
                 let layout = self.plan.item(&item.text).ok_or_else(|| self.unknown(item, Kind::Item))?;
                 if args.len() != layout.params.len() {
                     bail!(
-                        "{}: `{}` takes {} arguments, found {}",
+                        "{}: `{}` takes {}, found {}",
                         item.pos,
                         item.text,
-                        layout.params.len(),
+                        count(layout.params.len(), "argument"),
                         args.len()
                     );
                 }
@@ -833,10 +824,10 @@ impl Scope<'_> {
                 if let Some(binds) = binds {
                     if binds.len() != results.len() {
                         bail!(
-                            "{}: `{}` returns {} values, but {} are bound",
+                            "{}: `{}` returns {}, but the `let` binds {}",
                             item.pos,
                             item.text,
-                            results.len(),
+                            count(results.len(), "value"),
                             binds.len()
                         );
                     }
@@ -864,11 +855,18 @@ impl Scope<'_> {
             Stmt::Emit { event, args } => {
                 let e = self.plan.event(&event.text).ok_or_else(|| self.unknown(event, Kind::Event))?;
                 if args.len() != e.fields.len() {
-                    bail!("{}: `{}` has {} fields, found {} values", event.pos, event.text, e.fields.len(), args.len());
+                    bail!(
+                        "{}: `{}` has {}, found {}",
+                        event.pos,
+                        event.text,
+                        count(e.fields.len(), "field"),
+                        count(args.len(), "value")
+                    );
                 }
                 let args = args.iter().zip(&e.fields).map(|(a, f)| self.value(a, Some(f.ty))).collect::<Result<_>>()?;
                 Step::Emit { event: event.text.clone(), args }
             }
+            Stmt::Return { pos, .. } if !self.is_endpoint => bail!("{pos}: a constructor returns nothing"),
             Stmt::Return { pos, .. } => bail!("{pos}: `return` must be the endpoint's last statement"),
         })
     }
@@ -891,7 +889,7 @@ impl Scope<'_> {
 
     fn keys(&self, name: &Name, f: &Field, keys: &[Value]) -> Result<Vec<PlanValue>> {
         if keys.len() != f.keys.len() {
-            bail!("{}: `{}` takes {} keys, found {}", name.pos, name.text, f.keys.len(), keys.len());
+            bail!("{}: `{}` takes {}, found {}", name.pos, name.text, count(f.keys.len(), "key"), keys.len());
         }
         keys.iter().zip(&f.keys).map(|(k, t)| self.value(k, Some(*t))).collect()
     }
@@ -1098,7 +1096,7 @@ nonpayable burn(amount: uint256) -> (bool) {
                 "let own = spend[caller]",
                 "14:15: `spend` is an item (declared at 1:6), not a storage field",
             ),
-            ("let own = balances[caller]", "let own = balances", "14:15: `balances` takes 1 keys, found 0"),
+            ("let own = balances[caller]", "let own = balances", "14:15: `balances` takes 1 key, found 0"),
             (
                 "emit Transfer(caller, 0, amount)",
                 "emit Transferred(caller, 0, amount)",
@@ -1120,7 +1118,7 @@ nonpayable burn(amount: uint256) -> (bool) {
                 "        spend(own)\n    }",
                 "19:9: `spend` takes 2 arguments, found 1",
             ),
-            ("let rest = spend", "let (rest, more) = spend", "16:28: `spend` returns 1 values, but 2 are bound"),
+            ("let rest = spend", "let (rest, more) = spend", "16:28: `spend` returns 1 value, but the `let` binds 2"),
             ("if caller == 0x", "if 1 == 0x", "15:8: the type of this comparison is ambiguous"),
             ("if caller == 0x", "if iszero(0) {} if caller == 0x", "15:15: the type of this constant is ambiguous"),
             ("if caller == 0x", "if own == 0x", "15:15: a 0x literal is a 40-digit address"),
@@ -1132,7 +1130,7 @@ nonpayable burn(amount: uint256) -> (bool) {
                 "require holder != 1461501637330902918203684832716283019655932542976",
                 "does not fit in address",
             ),
-            ("    return true\n", "", "13:12: the endpoint declares 1 outputs but does not end with `return`"),
+            ("    return true\n", "", "13:12: the endpoint declares 1 output but does not end with `return`"),
             ("    return true\n", "    return true, true\n", "22:5: returns 2 values, but the endpoint declares 1"),
             (
                 "    emit Transfer(caller, 0, amount)\n    return true",
@@ -1142,7 +1140,7 @@ nonpayable burn(amount: uint256) -> (bool) {
             (
                 "        spend(own, amount)\n    }\n",
                 "        spend(own, amount)\n    }\n    burn(own, amount)\n",
-                "`burn` is an endpoint",
+                "21:5: unknown item `burn`",
             ),
             (
                 "    emit Transfer(caller, 0, amount)\n    return",
@@ -1170,6 +1168,19 @@ nonpayable burn(amount: uint256) -> (bool) {
             ("burn(amount: uint256)", "burn(_: uint256)", "13:17: `_` is a keyword, not a parameter name"),
             ("require holder != 0", "require holder != 1_000", "7:23: `1_000` is not a decimal"),
             ("balances[caller] = rest", "own = rest", "17:9: `own` is a local value, not a storage field"),
+            (
+                "constructor(holder",
+                "view burn() {}\nconstructor(holder",
+                "14:12: duplicate endpoint `burn`: already declared at 6:6",
+            ),
+            ("        spend(own, amount)\n    }", "        spnd(own, amount)\n    }", "19:9: unknown item `spnd`"),
+            (
+                "        spend(own, amount)\n    }",
+                "        supply(own, amount)\n    }",
+                "19:9: `supply` is a storage field (declared at 2:9), not an item",
+            ),
+            ("    return true\n", "    return\n", "22:5: returns 0 values, but the endpoint declares 1"),
+            ("    require holder != 0", "    return 1\n    require holder != 0", "7:5: a constructor returns nothing"),
         ];
         let mut wrong = vec![];
         for (from, to, needle) in cases {
@@ -1181,6 +1192,22 @@ nonpayable burn(amount: uint256) -> (bool) {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Only the ABI names an endpoint, so it may share its item's name, and a bare `return` ends a body.
+    #[test]
+    fn endpoints_have_their_own_namespace() {
+        let text = format!(
+            "{GOOD}pure spend(a: uint256, b: uint256) -> (uint256) {{\n    let burn = spend(a, b)\n    return burn\n}}\nnonpayable noop() {{\n    return\n}}\n"
+        );
+        let plan = parse(&text).unwrap();
+        let names: Vec<&str> = plan.endpoints.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["burn", "spend", "noop"]);
+        assert_eq!(
+            plan.endpoints[1].steps,
+            [Step::Call { item: "spend".into(), args: vec![value("arg.0"), value("arg.1")] }]
+        );
+        assert_eq!(plan.endpoints[2].steps, []);
     }
 
     #[test]

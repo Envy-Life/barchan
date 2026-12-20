@@ -1,6 +1,6 @@
-//! A crate's optional contract wrapper, from `EVM.json` (or RFC 0017's `CONTRACT`, `declare.rs`) beside its
-//! `BUILD.bazel`: a stored counter (RFC 0002),
-//! a caller restriction (RFC 0003), or, in version 2, a contract plan (RFC 0010, `contract.rs`).
+//! A crate's optional contract wrapper, from `EVM.json` beside its `BUILD.bazel`: a stored counter (RFC 0002),
+//! a caller restriction (RFC 0003), or, in version 2, a contract plan (RFC 0010, `contract.rs`). RFC 0017's
+//! `CONTRACT` (`declare.rs`) declares the same plan by name instead.
 //!
 //! Absence selects the pure ABI. A present file must parse exactly: one JSON object with no duplicate, extra
 //! or missing fields, a known version and kind, and integer fields where integers are expected. A rejected
@@ -31,10 +31,32 @@ pub struct WrapperFile {
     pub wrapper: Wrapper,
     /// The `EVM.json` file's exact bytes, or the plan generated from `CONTRACT` (RFC 0017).
     pub bytes: Vec<u8>,
-    /// The file read from the crate, `EVM.json` or `CONTRACT`, which the source snapshot fingerprints.
-    pub source: &'static str,
+    /// The file read from the crate, which the source snapshot fingerprints.
+    pub source: Source,
     /// That file's exact bytes.
     pub source_bytes: Vec<u8>,
+}
+
+/// Which file of the crate configures the wrapper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// `EVM.json`, any version.
+    Json,
+    /// RFC 0017's `CONTRACT`, which declares a plan.
+    Declared,
+}
+
+impl Source {
+    /// Every source, in the order the snapshot lists them.
+    pub const ALL: [Source; 2] = [Source::Json, Source::Declared];
+
+    /// The file's name in the crate's directory.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Source::Json => FILE,
+            Source::Declared => declare::FILE,
+        }
+    }
 }
 
 /// A validated wrapper configuration.
@@ -68,7 +90,7 @@ impl WrapperFile {
     /// An `EVM.json` file's exact bytes, parsed.
     pub fn from_json(bytes: Vec<u8>) -> Result<WrapperFile> {
         let wrapper = Wrapper::parse(&bytes)?;
-        Ok(WrapperFile { wrapper, source: FILE, source_bytes: bytes.clone(), bytes })
+        Ok(WrapperFile { wrapper, source: Source::Json, source_bytes: bytes.clone(), bytes })
     }
 }
 
@@ -156,7 +178,14 @@ impl Wrapper {
         let plan = declare::parse(text).with_context(|| format!("invalid declarations {}", path.display()))?;
         let mut bytes = serde_json::to_vec_pretty(&plan.file_json()).expect("a JSON value serializes");
         bytes.push(b'\n');
-        Ok(Some(WrapperFile { wrapper: Wrapper::Contract(plan), bytes, source: declare::FILE, source_bytes }))
+        // The published EVM.json must read back as the plan that is compiled.
+        let wrapper = Wrapper::Contract(plan);
+        let published = Wrapper::parse(&bytes)
+            .with_context(|| format!("the {FILE} generated from {} does not parse", path.display()))?;
+        if published != wrapper {
+            bail!("the {FILE} generated from {} reads back as a different plan", path.display());
+        }
+        Ok(Some(WrapperFile { wrapper, bytes, source: Source::Declared, source_bytes }))
     }
 
     /// The configuration as recorded in `build.json`.
@@ -295,7 +324,7 @@ mod tests {
         std::fs::write(&path, text).unwrap();
         let file = Wrapper::load(dir.path()).unwrap().unwrap();
         assert_eq!((file.wrapper, file.bytes), (Wrapper::parse(text.as_bytes()).unwrap(), text.as_bytes().to_vec()));
-        assert_eq!((file.source, file.source_bytes), (FILE, text.as_bytes().to_vec()));
+        assert_eq!((file.source, file.source_bytes), (Source::Json, text.as_bytes().to_vec()));
         // RFC 0017: declarations beside an EVM.json are ambiguous.
         std::fs::write(dir.path().join(declare::FILE), "").unwrap();
         let err = format!("{:#}", Wrapper::load(dir.path()).unwrap_err());

@@ -14,7 +14,7 @@ use rattle_evm::codegen::abi::Abi;
 use rattle_evm::codegen::yul;
 use rattle_evm::mir::export::{self, Export};
 use rattle_evm::mir::validate::validate;
-use rattle_evm::wrapper::{Wrapper, WrapperFile};
+use rattle_evm::wrapper::{Source, Wrapper, WrapperFile};
 
 /// The text of `tests/fixtures/<name>.txt`; `name` may include a subdirectory.
 pub fn text(name: &str) -> String {
@@ -31,7 +31,7 @@ pub fn load(name: &str) -> Export {
 pub fn declared(name: &str) -> String {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name);
     let file = Wrapper::load(&dir).unwrap().expect("a CONTRACT");
-    assert_eq!(file.source, rattle_evm::declare::FILE, "{name} is declared in CONTRACT");
+    assert_eq!(file.source, Source::Declared, "{name} is declared in CONTRACT");
     String::from_utf8(file.bytes).unwrap()
 }
 
