@@ -1,4 +1,5 @@
 import RattleVerify.Evm
+import RattleVerify.Spec.TokenStorage
 
 /-!
 # Opcode conformance programs
@@ -44,6 +45,20 @@ def binary (name : String) (op : UInt8) (pairs : List (Nat × Nat)) : List (Stri
 /-- Memory holding `pattern 0 … pattern 6` at words 0 to 6. -/
 def filled : List UInt8 := (List.range 7).flatMap fun i => store (32 * i) (pattern i)
 
+/-- Hash `bs` with `KECCAK256` and return the word. Stores `bs` word by word, zero-padded. -/
+def hashOf (bs : List UInt8) : List UInt8 :=
+  let padded := bs ++ List.replicate 31 0
+  ((List.range ((bs.length + 31) / 32)).flatMap fun i =>
+    store (32 * i) (ofBytes ((padded.drop (32 * i)).take 32)).toNat) ++
+    push2 bs.length ++ push2 0 ++ [0x20] ++ returnWords 1
+
+/-- The event signatures and the topic constants `Spec.TokenStorage` states for them. `opcodes`
+fails unless `Keccak.keccak256` of each signature is its constant, and the `topic-` rows check that
+Anvil's `KECCAK256` gives the same word. -/
+def topics : List (String × String × Word) :=
+  [("transfer", "Transfer(address,address,uint256)", Spec.TokenStorage.transferTopic),
+   ("approval", "Approval(address,address,uint256)", Spec.TokenStorage.approvalTopic)]
+
 /-- Each program, by name. Every family's boundary is included: `PUSH1` to `PUSH32`, `DUP1` to
 `DUP16`, `SWAP1` to `SWAP16`, `LOG0` to `LOG4`, and an underflow for each of the last three. -/
 def cases : List (String × List UInt8) :=
@@ -78,6 +93,7 @@ def cases : List (String × List UInt8) :=
       [0xa1, 0x00]),
    ("dup16-underflow", ((List.range 15).flatMap fun j => [0x60, UInt8.ofNat (j + 1)]) ++ [0x8f] ++ returnWords 1),
    ("swap16-underflow", ((List.range 16).flatMap fun j => [0x60, UInt8.ofNat (j + 1)]) ++ [0x9f] ++ returnWords 1),
-   ("log4-underflow", push32 1 ++ push32 2 ++ push32 3 ++ push2 0 ++ push2 0 ++ [0xa4, 0x00])]
+   ("log4-underflow", push32 1 ++ push32 2 ++ push32 3 ++ push2 0 ++ push2 0 ++ [0xa4, 0x00])] ++
+  topics.map fun (name, sig, _) => (s!"topic-{name}", hashOf sig.toUTF8.toList)
 
 end RattleVerify.Conformance

@@ -14,3 +14,5 @@ import RattleVerify.Proof.Stateful
 import RattleVerify.Proof.Create
 import RattleVerify.Spec.Ledger
 import RattleVerify.Proof.Ledger
+import RattleVerify.Spec.TokenStorage
+import RattleVerify.Proof.TokenStorage
