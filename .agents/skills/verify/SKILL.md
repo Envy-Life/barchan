@@ -1,0 +1,54 @@
+---
+name: verify
+description: Verify rattle-evm changes with Rust tests, real CLI execution on local Anvil, Rattle proofs or Lean checks. Use to select and report evidence for a compiler claim.
+---
+
+# Verify the claimed behavior
+
+Choose checks that can disprove the claim. Exercise the affected user path with an expected result derived independently of the compiler. Include a failing input or changed fixture. Record commands, observed outputs and omissions. Keep prior failures visible.
+
+## Translator
+
+Run from the repository root. [CI](../../../.github/workflows/ci.yml) covers the fast checks. It skips the external toolchain and ignored tests.
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+shellcheck scripts/*.sh verification/*.sh
+```
+
+## Run the CLI
+
+Use the [Linux prerequisites](../../../README.md#run-the-experiment). For a fresh checkout, `scripts/setup-toolchain.sh` installs pinned solc, Bazel and Anvil. For checked builds, initialize submodules with `git submodule update --init --recursive` and use `scripts/setup-toolchain.sh --rattle` instead. Bootstrapping Rattle can take hours and needs about 32 GiB.
+
+```sh
+eval "$(scripts/setup-toolchain.sh --env)"
+cargo build --locked
+scratch=$(mktemp -d)
+```
+
+**Replay without Rattle.** This checks deployed bytes and behavior on disposable loopback Anvil. The manifest stays unchecked. For the counter expect 254 to return 255 and 255 to revert. The ignored suite exercises additional local EVM matrices and mutants.
+
+```sh
+target/debug/rattle-evm translate tests/fixtures/real-counter.txt --out "$scratch"
+target/debug/rattle-evm test-artifacts "$scratch/counter" --oracle rattle/examples/counter/ORACLE
+cargo test --locked -- --ignored
+```
+
+**Checked build.** Use the affected [example](../../../rattle/examples/) and its alternate when available. A fresh root prevents replay output from masking a build failure.
+
+```sh
+target/debug/rattle-evm doctor
+scratch=$(mktemp -d)
+target/debug/rattle-evm test rattle/examples/counter --out "$scratch"
+target/debug/rattle-evm test rattle/examples/add_two --out "$scratch"
+```
+
+Report source and guard proofs separately from host execution and Anvil results. Stateful scenarios use mined transactions and an independent model. Compare writes, untouched keys and logs on success and revert. A sampled history cannot establish an invariant for every call.
+
+## Specialized checks
+
+- **Build failures.** After a checked counter run, use `scripts/failure-cases.sh` alone in a disposable checkout. It clears `rattle/scratch/` and `.toolchain/failure-cases/` and temporarily changes `rattle/COMPILER_HASH`. Check for local work first and verify restoration afterwards.
+- **Runtime theorems.** Follow the [Lean setup and commands](../../../verification/README.md#commands) for exact artifact binding, Anvil comparison and negative controls. Report the specific bytes, theorem and assumptions covered. Investigate a mismatch before updating any saved evidence.
+- **Rattle upgrades.** Compare the submodule gitlink and `RATTLE_REVISION` pins, the separate compiler source hash in `rattle/COMPILER_HASH`, and [real export fixtures](../../../tests/fixtures/README.md). A synthetic fixture cannot establish exporter compatibility.
