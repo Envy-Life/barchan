@@ -123,8 +123,9 @@ pub trait Stateful {
     fn constructor(&self) -> &'static [AbiType];
 
     /// Whether the contract's supply is the sum of its balances, so the runner also checks after each step
-    /// that the runtime's `balanceOf` over the named accounts sums to its `totalSupply`. A model must state
-    /// it: the ledger, the token and the managed token all keep it, the last although it mints and burns.
+    /// that the runtime's `balanceOf` over the named accounts and transfer parties sums to its `totalSupply`.
+    /// A model must state it: the ledger, the token and the managed token all keep it, the last although it
+    /// mints and burns.
     fn supply_is_sum_of_balances(&self) -> bool;
 
     /// A deployment with `args` appended to the creation code and `value` sent, or `None` where creation
