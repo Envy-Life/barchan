@@ -1,5 +1,9 @@
 # Wave 1 · Parallel implementation guide
 
+**Status** Closed (record) · **Wave** 1 · **Date** 2026-12-20
+
+RFCs 0002–0005 merged in [#3](https://github.com/Envy-Life/rattle-evm/pull/3), [#5](https://github.com/Envy-Life/rattle-evm/pull/5), [#6](https://github.com/Envy-Life/rattle-evm/pull/6) and [#7](https://github.com/Envy-Life/rattle-evm/pull/7). This guide is kept as the record of how the wave was split and which contracts the four branches agreed on. The [artifact and proof contract](#artifact-and-proof-contract) and the [shared decisions](#shared-decisions) still describe the current tree. [RFC 0009](0009-wave-1-integration.md) reviews the merged result. The ownership table and handoff rules no longer apply.
+
 Four agents can start from the same revision. Read your row, the shared decisions below and your RFC before editing. All four proposals use [RFC 0001](0001-counter.md) as implemented at [95b4b53](https://github.com/Envy-Life/rattle-evm/commit/95b4b53c4538f4ad4e44961e25d17e53ff6f89e4). Branch from the commit containing these RFCs or a descendant. Each agent works in a separate checkout and opens one feature PR. No feature PR is a prerequisite for starting another.
 
 | Agent | Start immediately | Independent evidence | Owns |

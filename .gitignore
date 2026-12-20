@@ -1,3 +1,5 @@
 .toolchain/
 out/
 target/
+.claude/worktrees/
+.claude/settings.local.json

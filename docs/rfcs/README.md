@@ -1,0 +1,83 @@
+# RFC series
+
+Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) and run it as an Ethereum contract without losing what the proof says? Each RFC answers one narrower question with a small contract, a second fixture that changes the expected result, and evidence kept separate by layer.
+
+## Series
+
+| RFC | Question | Status | Depends on | Extended by | Evidence |
+| --- | --- | --- | --- | --- | --- |
+| [0001 · Pure counter](0001-counter.md) | Can a proved `u8` step run as a contract that reverts outside its precondition? | Implemented, #1 | — | 0002, 0003, 0004, 0005 | `counter`, `add_two`, `steps`; `tests/translator.rs`; `scripts/failure-cases.sh` |
+| [Wave 1 guide](wave-1.md) | How do four extensions of 0001 proceed in parallel without colliding? | Closed (record) | 0001 at `95b4b53` | 0009 | Shared contracts still in force |
+| [0002 · Stored counter](0002-stored-counter.md) | Can the same step update a storage slot across mined transactions, with rollback? | Implemented, #3 | 0001 | 0003 (shared dispatcher) | `stored_counter`, `stored_add_two`; `tests/storage.rs` |
+| [0003 · Immediate caller](0003-caller.md) | Can a contract admit one fixed caller, including through a forwarder? | Implemented, #5 | 0001, 0002's dispatcher | — | `caller_a`, `caller_b`; `tests/caller.rs` |
+| [0004 · Checked arithmetic](0004-arithmetic.md) | Can a `u16` function branch and run only the checked arithmetic it selects? | Implemented, #6 | 0001 | — | `quote`, `quote_alt`; `tests/arithmetic.rs` |
+| [0005 · Runtime proofs](0005-runtime-proof.md) | Can Lean prove the exact `counter` and `add_two` runtime bytes correct for every call? | Implemented, #7 | 0001's output | — | `verification/` |
+| [0009 · Wave 1 review](0009-wave-1-integration.md) | Does the merged tree keep one owner per rule and reproduce every claim? | Proposed | 0001–0005 | — | Evidence report |
+
+The [Wave 2 plan](wave-2.md) holds RFCs 0006–0008 and 0010. Numbers are never reused.
+
+## How the program fits together
+
+1. **Milestone 1 (RFC 0001)** built the whole pipeline once, for the smallest useful function. A proved Rattle crate is exported as MIR, validated, given a generated guard proof, translated to Yul, compiled by solc and tested on Anvil against an independent oracle.
+2. **Wave 1 (RFCs 0002–0005)** extended that pipeline in four independent directions at once: state (storage), identity (the caller), arithmetic (width and one branch) and assurance (a bytecode proof). Each RFC is a milestone of its own (2 to 5). The [Wave 1 guide](wave-1.md) fixed the contracts between them: the wrapper format, the dispatcher, `build/3` and the artifact and proof contract.
+3. **RFC 0009** reviews the merged tree before anything else starts, so the next milestone begins from one owner per rule and reproducible evidence.
+4. **Next.** The [Wave 2 plan](wave-2.md). Each later RFC should state which row of the [deferred work](#deferred-work) below it picks up and link back here.
+
+## What each layer establishes
+
+Keep these separate in every RFC, report and PR.
+
+| Layer | Establishes | Covers today |
+| --- | --- | --- |
+| Rattle source proof | The source function meets its contract under Rattle's MIR semantics | Every example |
+| Guard proof | Every input the generated guards admit satisfies the source precondition | Every example |
+| Host run | Rattle's own execution of the source function on every admitted input | Every example, under `rattle-evm test` |
+| EVM matrix | The deployed runtime agrees with the oracle, the interpreter and the host run, and rejects malformed calls | Every example, on loopback Anvil |
+| Runtime theorem | The exact runtime bytes behave as specified for every call | `counter` and `add_two` only |
+
+Still trusted everywhere: correspondence between checked and exported MIR, the translator, solc and the EVM implementation.
+
+## Glossary
+
+| Term | Meaning | Not |
+| --- | --- | --- |
+| **source function** | The proved Rattle function the contract runs. `EVM.json` names it in its `step` field. | "proved function", "step" in prose |
+| **wrapper** | The contract shape `EVM.json` selects: `stored-counter` or `caller`. A caller **policy** is the allowed address inside a caller wrapper. | "contract wrapper", "ABI wrapper" |
+| **pure contract** | The contract built when no `EVM.json` exists: one endpoint per exported function. | — |
+| **endpoint** | One public ABI function of a contract. `Entry` is its Rust type. | "public entry", "case" |
+| **dispatcher** | The generated Yul that matches selectors, checks calldata length and canonical arguments, and runs one endpoint. | "ABI wrapper" |
+| **oracle** | The independent expectation in each example's `ORACLE` file: `add K` or `piecewise T A M`. | — |
+| **interpreter** | The translator's own evaluator of validated MIR (`src/mir/interp.rs`). | — |
+| **host table**, **host run** | The generated `gen/NAME_evm_table` crate and Rattle's execution of it. | "host harness" |
+| **`mir 2`, `mir 3`** | Versions of the exporter's text format, `rattle-evm-mir`. `mir 3` adds one top-level branch. | "MIR schema", "export schema" |
+| **`build/2`, `build/3`** | Versions of `build.json`, `rattle-evm.build`. `build/2` is a pure contract over `mir 2`; `build/3` is everything else. | "build schema", "schema 3 artifacts" |
+| **checked**, **unchecked** | Whether an artifact set came from `build` with Rattle's proofs, or from `translate` without them. | — |
+
+## Deferred work
+
+Each row names the RFC that deferred it and any RFC that has since taken it up.
+
+| Item | Deferred by | Taken up |
+| --- | --- | --- |
+| Persistent storage | 0001 | 0002, for one `u8` in slot 0 |
+| Caller identity | 0001 | 0003, for one fixed immediate caller |
+| Control flow | 0001 | 0004, for one top-level `<` branch |
+| Wider integers, `uint256` | 0001, 0004 | 0004 adds `u16`; `uint256` is open |
+| Storage combined with a caller policy | 0002 | Open: a crate has at most one wrapper |
+| Wrappers over `u16` or branching functions | 0004, Wave 1 guide | Open |
+| `translate` for wrapped or `mir 3` input | Wave 1 guide | Open |
+| Constructor arguments, reset, packing, external calls | 0002 | Open |
+| Events | 0001, 0002 | Open |
+| Address-valued Rattle variables, mutable owner, `tx.origin`, signatures, roles, mappings | 0003 | Open |
+| Mixed widths, signed or wrapping arithmetic, loops, nested branches, division | 0001, 0004 | Open |
+| Calls, pointers, foreign functions, system calls | 0001 | Open |
+| General AnTT preconditions as runtime guards | 0001 | Open |
+| Runtime theorems for `steps`, wrapped and `u16` contracts, creation code and deployment | 0005 | Open |
+| Correspondence between checked and exported MIR | 0001, 0005 | Open; 0001 suggests exporting what `rattle verdict --mir` checked |
+| Compiler-wide correctness, gas accounting | 0001, 0005 | Open |
+| Token standards, public deployment | 0001 | Open |
+| Rattle, Anvil or Lean in CI | 0009 | Open |
+
+## Writing a new RFC
+
+Follow the [rattle-rfc skill](../../.agents/skills/rattle-rfc/SKILL.md) and use the terms above. State which deferred row the RFC takes up, link its dependencies, and add it to the series table in the same PR.

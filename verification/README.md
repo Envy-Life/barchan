@@ -50,7 +50,7 @@ theorem mir_agrees (k : Nat) (ops : List Mir.Op) (h : Mir.admittedK ops = some k
 
 - **Scope of the runtime theorems.** They hold for every call value and every calldata shorter than 2²⁵⁶ bytes. Execution starts at pc 0 with an empty stack and zeroed memory and halts within 64 instructions; the longest path takes 44.
 - **Possible outcomes.** `toHalt` produces only `ret` or `revert` with exact data. So the theorems rule out invalid jumps, stack faults, unsupported opcodes and running out of fuel.
-- **One proof for both runtimes.** A single generic theorem over a per-offset `Layout` (`Proof/Layout.lean`) covers both. Each runtime instantiates it by evaluating its literal bytes in the kernel, so changing any decoded instruction, push value, selector or jump target breaks the instance.
+- **One proof for both runtimes.** A single generic theorem over a per-offset `Layout` (`RattleVerify/Proof/Layout.lean`) covers both. Each runtime instantiates it by evaluating its literal bytes in the kernel, so changing any decoded instruction, push value, selector or jump target breaks the instance.
 
 | File | Role |
 | --- | --- |

@@ -1,6 +1,6 @@
 # RFC 0003 · Expose the immediate caller and restrict a function
 
-**Status** Proposed · **Milestone** 3 · **Wave** 1 · **Date** 2026-12-20
+**Status** Implemented (prototype, [#5](https://github.com/Envy-Life/rattle-evm/pull/5)) · **Milestone** 3 · **Wave** 1 · **Date** 2026-12-20
 
 **Parallel work.** Follow the [Wave 1 agreement](wave-1.md). Own `src/codegen/caller.rs`, `src/tools/anvil/caller.rs`, `src/evmtest/caller.rs`, `rattle/examples/caller_{a,b}/`, `tests/caller.rs` and `tests/fixtures/caller/`. Start with the existing [pure counter export](../../tests/fixtures/real-counter.txt). Keep registration changes separate for the 0002 owner. This experiment needs neither storage nor new arithmetic. Leave the MIR type system to 0004.
 
@@ -57,3 +57,15 @@ For an admitted caller and canonical `x ≤ 254`, the source and guard prove the
 - [ ] Check wrong selectors, the original pure selector, high argument bits, bad lengths and value on both endpoints. Every rejected call reverts with empty data.
 - [ ] Invalid policy inputs fail with field-specific diagnostics and publish nothing new. Changing only the policy changes the runtime and its recorded digest. Replay rejects a mismatched policy before running.
 - [ ] Confirm no storage operations or public aliases were added. Report arithmetic proof results separately from caller tests.
+
+## Results
+
+Recorded on 2026-12-20 at `916a0b8` during the [RFC 0009](0009-wave-1-integration.md) review. `rattle-evm test` ran with a fresh output root, and the ignored Anvil tests ran with the pinned solc 0.8.30 and Anvil 1.5.1. `scripts/failure-cases.sh` was not rerun. The decision and acceptance list above are unchanged. Boxes stay unchecked until the RFC 0009 acceptance run completes.
+
+| Acceptance item | Evidence | Status |
+| --- | --- | --- |
+| All 256 bytes for A and B; host, oracle and EVM agree | `rattle-evm test` on `caller_a` and `caller_b`, 33 checks each; `tests/caller.rs:258` without Rattle | Passed |
+| Canonical getter, forwarding and high bytes | The caller matrix in `src/evmtest/caller.rs`; `tests/caller.rs:279` rejects partial and hidden policies | Passed |
+| Malformed calls on both endpoints | The caller matrix, including the original pure selector | Passed |
+| Policy diagnostics, digest change and replay mismatch | `tests/caller.rs`; `scripts/failure-cases.sh` (`caller_short` and others) | Unit tests passed; script not rerun |
+| No storage operations or aliases | The matrix's opcode scan ("uses no storage, log, call, origin or block opcode"); `tests/caller.rs:145` | Passed |

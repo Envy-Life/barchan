@@ -1,5 +1,5 @@
 #!/bin/bash
-# RFC 0001 and RFC 0002 acceptance: each broken input must exit nonzero with a diagnostic and publish no
+# RFC 0001–0003 acceptance: each broken input must exit nonzero with a diagnostic and publish no
 # artifacts.
 #
 # Run after `eval "$(scripts/setup-toolchain.sh --env)"`, with no other rattle-evm run in progress. It builds
