@@ -30,6 +30,10 @@ def showOutcome : Spec.Outcome → String
   | .ret d => s!"return 0x{hexOf d}"
   | .revert d => s!"revert 0x{hexOf d}"
 
+/-- A call from the zero address, for the pure runtimes that read neither caller nor storage. -/
+def pureCall (v : Nat) (cd : List UInt8) : Evm.Call :=
+  { value := BitVec.ofNat 256 v, calldata := cd, caller := 0, origin := 0, address := 0 }
+
 def parseCall (value cd : String) : Option (Nat × List UInt8) := do
   let v ← value.toNat?
   let bytes ← Binder.decodeHex ((cd.dropPrefix? "0x").map (·.toString) |>.getD cd)
@@ -102,7 +106,7 @@ def cases : List (Nat × List UInt8) :=
 /-- One tab-separated line per case: value, calldata, model outcome, reference outcome. -/
 def tableCmd (code : List UInt8) (k : Nat) : IO UInt32 := do
   for (v, cd) in cases do
-    let model := showHalt (Evm.run 1000 code ⟨BitVec.ofNat 256 v, cd⟩)
+    let model := showHalt ((Evm.run 1000 code (pureCall v cd) (fun _ => 0)).halt)
     IO.println s!"{v}\t0x{hexOf cd}\t{model}\t{showOutcome (Spec.spec k v cd)}"
   pure 0
 
@@ -111,7 +115,7 @@ def main : List String → IO UInt32
   | ["run", code, value, cd] =>
     match Binder.decodeHex ((code.dropPrefix? "0x").map (·.toString) |>.getD code), parseCall value cd with
     | some code, some (v, bytes) => do
-      IO.println (showHalt (Evm.run 1000 code ⟨BitVec.ofNat 256 v, bytes⟩))
+      IO.println (showHalt ((Evm.run 1000 code (pureCall v bytes) (fun _ => 0)).halt))
       pure 0
     | _, _ => do IO.eprintln "usage: run <runtime-hex> <value> <calldata-hex>"; pure 1
   | ["table", code, k] =>
