@@ -142,7 +142,7 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
 - gas accounting, creation code and deployment
 - storage and caller wrappers
 - correctness of the compiler for other programs
-- correspondence between checked and exported MIR
+- correspondence between checked and exported MIR. Since RFC 0017 the build prints `mir.txt` from the MIR a Rattle verdict checked and records that file's digest as `proof.crate.verified_mir`, but this checker does not read it
 - agreement between this model and every EVM implementation
 
 Any new runtime needs its own evidence.
