@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use common::{generate, load, text};
+use common::{fake_solc, generate, load, publish, text, wrapper};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
 use rattle_evm::guard::{guard_crate, parse_table, table_crate};
@@ -318,6 +318,85 @@ fn failed_builds_publish_nothing() {
     assert!(try_build("wrapping", missing_solc).is_err());
     let left: Vec<_> = std::fs::read_dir(out.path()).unwrap().collect();
     assert!(left.is_empty(), "left behind {left:?}");
+}
+
+/// Every file under `root`, by path relative to it, with its bytes. Dot files (locks) are included.
+fn tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
+                files.insert(rel, std::fs::read(&path).unwrap());
+            }
+        }
+    }
+    files
+}
+
+/// A rebuild that fails leaves the artifacts already published byte for byte as they were, through the
+/// library and the CLI, for a pure and a wrapped directory. Each rebuild would change the output: it uses a
+/// different export of the same crate.
+#[test]
+fn a_failed_rebuild_keeps_the_previous_artifacts() {
+    const CONFIG: &str = r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0}"#;
+    let tmp = tempfile::tempdir().unwrap();
+    let good_solc = fake_solc(tmp.path());
+    let failing_solc = tmp.path().join("failing-solc");
+    std::fs::write(
+        &failing_solc,
+        "#!/bin/sh\n[ \"$1\" = --version ] && { echo \"Version: 0.8.30+commit.73712a01.Linux.g++\"; exit; }\ncat >/dev/null\necho '{\"errors\":[{\"severity\":\"error\",\"formattedMessage\":\"injected failure\"}]}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&failing_solc, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let missing_solc = tmp.path().join("missing-solc");
+
+    for config in [None, Some(CONFIG)] {
+        let out = tmp.path().join(if config.is_some() { "wrapped" } else { "pure" });
+        publish(&out, &good_solc, "real-counter", config);
+        let before = tree(&out);
+        assert!(before.contains_key("counter/build.json"), "{:?}", before.keys());
+
+        for (solc, needle) in [(&missing_solc, "missing-solc"), (&failing_solc, "injected failure")] {
+            let bytes = text("counter").into_bytes();
+            let export = export::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
+            let opts = artifacts::Options {
+                export: &export,
+                export_bytes: &bytes,
+                out_root: &out,
+                solc,
+                proof: json!({ "status": "unchecked" }),
+                inputs: vec![],
+            };
+            let file = config.map(|c| rattle_evm::wrapper::WrapperFile { wrapper: wrapper(c), bytes: c.into() });
+            let err = artifacts::build_wrapped(&opts, file.as_ref()).err().expect("the rebuild fails");
+            assert!(format!("{err:#}").contains(needle), "{err:#}");
+            assert!(tree(&out) == before, "{} changed the artifacts after: {err:#}", solc.display());
+        }
+
+        if config.is_none() {
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/counter.txt");
+            let run = std::process::Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+                .arg("translate")
+                .arg(&fixture)
+                .arg("--out")
+                .arg(&out)
+                .arg("--solc")
+                .arg(&missing_solc)
+                .env_remove("RATTLE_EVM_SOLC")
+                .output()
+                .unwrap();
+            assert!(!run.status.success(), "translate succeeded without solc");
+            assert!(tree(&out) == before, "a failed `translate` changed the artifacts");
+        }
+        // The control: the same rebuild with a working solc does replace them.
+        publish(&out, &good_solc, "counter", config);
+        assert!(tree(&out) != before, "the rebuild would not have changed the artifacts");
+    }
 }
 
 #[test]
