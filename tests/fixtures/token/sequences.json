@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "accounts": {
+    "A": "0x1111111111111111111111111111111111111111",
+    "B": "0x2222222211111111111111111111111111111111",
+    "S": "0x3333333333333333333333333333333333333333",
+    "Z": "0x0000000000000000000000000000000000000000"
+  },
+  "sequences": [
+    {
+      "name": "issuance",
+      "rfc": "RFC 0007 fixed sequence",
+      "deploy": { "holder": "A", "supply": "100" },
+      "after_deploy": {
+        "logs": [["Transfer", "Z", "A", "100"]],
+        "balances": { "A": "100" },
+        "allowances": []
+      },
+      "steps": [
+        { "from": "A", "call": "transfer", "args": ["B", "25"],
+          "logs": [["Transfer", "A", "B", "25"]],
+          "balances": { "A": "75", "B": "25" }, "allowances": [] },
+        { "from": "A", "call": "approve", "args": ["S", "20"],
+          "logs": [["Approval", "A", "S", "20"]],
+          "balances": { "A": "75", "B": "25" }, "allowances": [["A", "S", "20"]] },
+        { "from": "A", "call": "approve", "args": ["S", "10"],
+          "logs": [["Approval", "A", "S", "10"]],
+          "balances": { "A": "75", "B": "25" }, "allowances": [["A", "S", "10"]] },
+        { "from": "S", "call": "transferFrom", "args": ["A", "B", "7"],
+          "logs": [["Transfer", "A", "B", "7"]],
+          "balances": { "A": "68", "B": "32" }, "allowances": [["A", "S", "3"]] },
+        { "from": "S", "call": "transferFrom", "args": ["A", "A", "3"],
+          "logs": [["Transfer", "A", "A", "3"]],
+          "balances": { "A": "68", "B": "32" }, "allowances": [] },
+        { "from": "S", "call": "transferFrom", "args": ["A", "B", "1"],
+          "revert": true,
+          "balances": { "A": "68", "B": "32" }, "allowances": [] },
+        { "from": "A", "call": "transfer", "args": ["B", "0"],
+          "logs": [["Transfer", "A", "B", "0"]],
+          "balances": { "A": "68", "B": "32" }, "allowances": [] }
+      ]
+    },
+    {
+      "name": "shared",
+      "rfc": "Wave 2 shared test case",
+      "deploy": { "holder": "A", "supply": "10" },
+      "after_deploy": {
+        "logs": [["Transfer", "Z", "A", "10"]],
+        "balances": { "A": "10" },
+        "allowances": []
+      },
+      "steps": [
+        { "from": "A", "call": "transfer", "args": ["B", "3"],
+          "logs": [["Transfer", "A", "B", "3"]],
+          "balances": { "A": "7", "B": "3" }, "allowances": [] },
+        { "from": "A", "call": "transfer", "args": ["B", "8"],
+          "revert": true,
+          "balances": { "A": "7", "B": "3" }, "allowances": [] },
+        { "from": "A", "call": "transfer", "args": ["A", "2"],
+          "logs": [["Transfer", "A", "A", "2"]],
+          "balances": { "A": "7", "B": "3" }, "allowances": [] },
+        { "from": "A", "call": "transfer", "args": ["A", "8"],
+          "revert": true,
+          "balances": { "A": "7", "B": "3" }, "allowances": [] },
+        { "from": "A", "call": "transfer", "args": ["B", "2"],
+          "logs": [["Transfer", "A", "B", "2"]],
+          "balances": { "A": "5", "B": "5" }, "allowances": [] }
+      ]
+    },
+    {
+      "name": "edges",
+      "rfc": "RFC 0007 edge calls that do not depend on the owner-as-spender or maximum-allowance rule",
+      "deploy": { "holder": "A", "supply": "50" },
+      "after_deploy": {
+        "logs": [["Transfer", "Z", "A", "50"]],
+        "balances": { "A": "50" },
+        "allowances": []
+      },
+      "steps": [
+        { "from": "A", "call": "transfer", "args": ["Z", "1"], "revert": true,
+          "balances": { "A": "50" }, "allowances": [] },
+        { "from": "A", "call": "transfer", "args": ["Z", "0"], "revert": true,
+          "balances": { "A": "50" }, "allowances": [] },
+        { "from": "A", "call": "approve", "args": ["Z", "1"], "revert": true,
+          "balances": { "A": "50" }, "allowances": [] },
+        { "from": "S", "call": "transferFrom", "args": ["A", "B", "0"],
+          "logs": [["Transfer", "A", "B", "0"]],
+          "balances": { "A": "50" }, "allowances": [] },
+        { "from": "S", "call": "transferFrom", "args": ["Z", "B", "0"], "revert": true,
+          "balances": { "A": "50" }, "allowances": [] },
+        { "from": "S", "call": "transferFrom", "args": ["A", "Z", "0"], "revert": true,
+          "balances": { "A": "50" }, "allowances": [] },
+        { "from": "A", "call": "approve", "args": ["S", "100"],
+          "logs": [["Approval", "A", "S", "100"]],
+          "balances": { "A": "50" }, "allowances": [["A", "S", "100"]] },
+        { "from": "S", "call": "transferFrom", "args": ["A", "B", "51"], "revert": true,
+          "balances": { "A": "50" }, "allowances": [["A", "S", "100"]] },
+        { "from": "S", "call": "transferFrom", "args": ["A", "A", "51"], "revert": true,
+          "balances": { "A": "50" }, "allowances": [["A", "S", "100"]] },
+        { "from": "S", "call": "transferFrom", "args": ["A", "B", "50"],
+          "logs": [["Transfer", "A", "B", "50"]],
+          "balances": { "B": "50" }, "allowances": [["A", "S", "50"]] },
+        { "from": "A", "call": "transfer", "args": ["B", "1"], "revert": true,
+          "balances": { "B": "50" }, "allowances": [["A", "S", "50"]] },
+        { "from": "A", "call": "approve", "args": ["S", "0"],
+          "logs": [["Approval", "A", "S", "0"]],
+          "balances": { "B": "50" }, "allowances": [] }
+      ]
+    }
+  ]
+}
