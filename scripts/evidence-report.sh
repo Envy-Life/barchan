@@ -81,6 +81,7 @@ detail() {
     cargo-clippy)
       echo "$(grep -E '^(warning|error)(\[|: )' "$2" |
         grep -cvE 'could not compile|build failed|aborting due to|generated [0-9]+ warning') warnings or errors" ;;
+    test-*) grep -m1 'EVM tests:' "$2" || tail -1 "$2" | cut -c1-200 ;;
     rustdoc) echo "$(grep -cE '^(warning|error)' "$2") warnings or errors" ;;
     cargo-fmt | shellcheck | check-docs) if [ -s "$2" ]; then echo "$(wc -l < "$2") lines of output"; else echo "no output"; fi ;;
     *) tail -1 "$2" | cut -c1-200 ;;
