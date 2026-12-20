@@ -49,8 +49,9 @@ fn forwarder_runtime(target: &Address) -> Vec<u8> {
     hex::decode(format!("{FORWARDER_HEAD}{}{FORWARDER_TAIL}", hex::encode(target.0))).expect("constant hex")
 }
 
-/// The forwarder's creation code.
-fn forwarder_creation(target: &Address) -> Vec<u8> {
+/// The creation code of a forwarder that calls `target` with its own calldata and returns or reverts with
+/// the result, so `target` sees the forwarder as its caller.
+pub fn forwarder_creation(target: &Address) -> Vec<u8> {
     [hex::decode(FORWARDER_INIT).expect("constant hex"), forwarder_runtime(target)].concat()
 }
 

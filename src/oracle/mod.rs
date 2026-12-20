@@ -151,7 +151,7 @@ impl Oracle {
         for (i, line) in text.lines().enumerate() {
             let bad = || {
                 anyhow!(
-                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>`, found `{line}`",
+                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers|spend` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>`, found `{line}`",
                     i + 1
                 )
             };
