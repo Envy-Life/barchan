@@ -38,7 +38,7 @@ Keep these separate in every RFC, report and PR.
 | EVM matrix | The deployed runtime agrees with the oracle, the interpreter and the host run, and rejects malformed calls | Every example, on loopback Anvil |
 | Runtime theorem | The exact runtime bytes behave as specified for every call | `counter` and `add_two` only |
 
-Still trusted everywhere: correspondence between checked and exported MIR, the translator, solc and the EVM implementation.
+Still trusted everywhere: the translator, solc and the EVM implementation. Since RFC 0017 the export is printed from the MIR that `rattle verdict --mir` checked, and the build fails unless the crate's `.rtm` matches it; the verdict, the exporter and the Bazel wiring from sources to theorem remain trusted.
 
 ## Glossary
 
@@ -87,7 +87,7 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Calls, pointers, foreign functions, system calls | 0001 | 0017 adds calls between word-profile functions of one export, acyclic and by item id. Method, generic and indirect calls, pointers, foreign functions and system calls are open |
 | General AnTT preconditions as runtime guards | 0001 | Open |
 | Runtime theorems for `steps`, wrapped and `u16` contracts, creation code and deployment | 0005 | Open |
-| Correspondence between checked and exported MIR | 0001, 0005 | Open; 0001 suggests exporting what `rattle verdict --mir` checked |
+| Correspondence between checked and exported MIR | 0001, 0005 | 0017 exports what `rattle verdict --mir` checked and rejects a `.rtm` that differs |
 | Compiler-wide correctness, gas accounting | 0001, 0005 | Open |
 | Token standards, public deployment | 0001 | 0007, for a fixed-supply ERC-20 on local Anvil. 0017 adds owner-controlled minting and holder burning in `managed_token`, tested on sampled histories. Optional metadata and public deployment are open |
 | A proof that the supply equals the sum of balances over every managed-token history | 0017 | Open: the `credit` and `debit` items prove that the supply and one balance move together, and after each step of the sampled histories the runner checks the sum in the model and, over the named accounts and every transfer party, in the runtime's `balanceOf` and `totalSupply` |
