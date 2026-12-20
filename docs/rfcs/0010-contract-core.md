@@ -147,12 +147,49 @@ Rattle proves the limb-level source, and its `ensures` tie limbs to words over n
 | A runtime that drops a carry or swaps outputs | The matrix fails on the carry row `d = 2¹²⁸ − 1, a = 1` and on `(2¹²⁸, 0, 1)`. `balance_math_alt` shows that the order is observed. |
 | A malformed argument from the boundary list | Empty revert |
 
+## Implementation
+
+This section records what the A PR built on `f89f35a`, where it departs from the scope above and what still needs a maintainer's confirmation. Two independent design reviews informed the choices; the scope's text above is unchanged.
+
+### Decisions as built
+
+| # | As built | Change from the proposed default |
+| --- | --- | --- |
+| P1 | As proposed. Results are listed word by word, low limb first within each word: `move_balance` returns `(s_lo, s_hi, d_lo, d_hi)`. | — |
+| P2 | As proposed. The source compares `sl < al` and `dl > MAX − al` and selects each limb with an `if`. | — |
+| P3 | `EVM.json` version 2, `"kind": "contract"` ([`contract.rs`](../../src/contract.rs)). `items` declares each item's word layout once; each endpoint lists `inputs`, `steps` and `returns`. A value is `arg.i`, `step.s.k`, `caller` or `const.<type>.<n>`; a condition is `eq`, `ne` or `iszero`. The parser accepts `require`, `branch`, `caller` and the `state`, `events` and `constructor` sections; [`codegen/plan.rs`](../../src/codegen/plan.rs) rejects each by name as RFC 0006's. Duplicate JSON keys are rejected at every depth. | The scope proposed `Signature`, `AbiType` with signed widths and a host `U256` in `contract.rs`. The plan reuses `codegen::abi::AbiType` (`uint256`, `bool`, `address`, and the existing `uint8`/`uint16`) and models words with `num-bigint`, so there is one ABI type and no second word type. |
+| P4 | Strict `add` and `sub` on `u128`, with every comparison. `mul` on `u128` is rejected with "deferred (RFC 0010, P4)". | **Narrower than proposed:** no limb multiplication, so no `uint256 × uint128` endpoint. No Wave 2 consumer needs it yet. **Needs confirmation.** |
+| P5 | As proposed, keyed by endpoint: `moveBalance transfer`, `transfer_swapped` and `covers` select models in [`oracle/words.rs`](../../src/oracle/words.rs) over `num-bigint = 0.4.8`. [`VECTORS`](../../rattle/examples/balance_math/VECTORS) lists fixed rows, `splitmix64 seed <n> count <k>` and `boundary`. The run prints a SHA-256 of each endpoint's expanded inputs. | `boundary` was added; see P6. |
+| P6 | Rattle's host run covers the vector inputs that the model admits, mapped through the plan to item limbs and deduplicated: 2210 `move_balance` rows and 846 `covers` rows. `boundary` takes every limb from {0, 1, 2¹²⁷, 2¹²⁸ − 1}: 4⁶ = 4096 inputs for three words, all run by the model, the interpreter and Anvil. | **Replaces the `u8`-limb analogue.** Its count was wrong (six `u8` limbs are 2⁴⁸ inputs, not 2²⁴), and a second source over `u8` limbs would test a different program. The limb product exercises every carry and borrow decision at full width. **Needs confirmation.** |
+| P7 | Sequential top-level branches with straight-line arms that assign one scalar join each. A `construct` must come immediately before the `return` of the same local. | **Source-style constraint:** sources build their tuple once, after the branches, as `balance_math` does. **Needs confirmation.** |
+| P8 | As proposed. `bool` and `address` decode with `gt(v, 1)` and `shr(160, v)` guards, and `bool` may be an item result. No example endpoint takes a `bool` or `address` argument yet. | — |
+| P9 | As proposed: `mir 4` only when some function has terms (several branches alone stay `mir 3`), and `build/4` only for a plan. | — |
+
+Admission is a disjunction over feasible paths. Each disjunct holds the path's branch tests and the range of every strict operation on it, over naturals. The guard crate requires it and calls the item, so Rattle proves that every input the Yul admits satisfies the item's `requires`. `move_balance` has four paths and `covers` one.
+
+### Evidence
+
+All on `f89f35a` with the pinned toolchain (Rattle `3237c149`, compiler `178810e5606b0129`, solc 0.8.30, Anvil 1.5.1, Bazel 9.3.1, rustc 1.98.0), on 2026-12-20.
+
+- `rattle-evm test rattle/examples/balance_math` and `balance_math_alt` prove both crates and both guards. Each runs the host rows and 16 EVM checks. `moveBalance` has 6155 inputs (SHA-256 `f3445769d177ad0e…`): 2533 return the model's words and 3622 revert empty. `covers` has 1287 inputs, all returning.
+- Two builds of each crate into fresh roots are byte-identical (16 files).
+- The nine Wave 1 examples, built by `main`'s binary and by this branch against the same module, are byte-identical across all 67 output files. Each passes `rattle-evm test`. `real-counter.txt` replays, and `verification/check.sh` proves the `counter` and `add_two` runtimes.
+- `scripts/failure-cases.sh` passes 27 cases, including three new ones. A strict `<` in `move_balance`'s first `requires` fails the guard proof with counterexample `s = a = 1`. A plan with `state`, and a plan naming an unexported item, fail before any proof.
+- `tests/contract.rs` runs without tools. It reads both real exports, checks eight malformed `mir 4` forms, the admission predicate and guard crate, the word table and plan lowering, and five bad plans. Its ignored tests run on Anvil. The examples pass. `balance_math_alt` fails the `transfer` model on `(2¹²⁸, 0, 1)`. A changed host row is rejected. Four mutant runtimes are each caught: a dropped carry on `(1, 2¹²⁸ − 1, 1)`, a revert at `d = M − a` on `(5, M − 5, 5)`, swapped limbs on `(2¹²⁸, 0, 1)` and a strict `covers` on `(0, 0)`.
+
+### Not covered
+
+- No PR of B or C has consumed the interface yet.
+- `translate` and `test-artifacts` do not read an `EVM.json`. A plan replays only through `evmtest::run_contract`, from the ignored tests or a `test-artifacts --vectors` run on a published directory.
+- A `bool` argument of 2 and an `address` with a dirty high byte are generated by `malformed` and unit-tested, but no example endpoint takes either, so neither has run on Anvil.
+- The proofs still do not cover word splitting and packing, the plan's binding, solc or the EVM.
+
 ## Acceptance
 
-- [ ] New examples produce schema 4 manifests, MIR, ABI, Yul and deployable bytes. Both result orders match the independent vectors. Repeated builds agree.
-- [ ] A too-strict precondition fails the guard proof. Bad arity, limb order, unsupported modes or incorrect result types fail with item and operation context. Add negative controls for a dropped carry and swapped outputs.
-- [ ] B can consume the typed interface without modifying the MIR parser. Existing manifests and pure bytes still replay. The Rattle proofs do not cover ABI encoding or EVM execution.
-- [ ] The interface commit is the first commit of the PR, and B's PR records its SHA. Its consumer test passes without parser changes.
-- [ ] The nine Wave 1 examples produce byte-identical `mir.txt`, ABI, Yul, creation and runtime bytes and manifests. `tests/fixtures/real-counter.txt` still replays. `verification/check.sh` still passes on `counter` and `add_two`.
-- [ ] The vectors include every boundary case above and two recorded seeds. The `u8`-limb analogue is exhaustive on the interpreter and the model.
-- [ ] The PR lists its base, owned files, commands, positive and negative results and the remaining assumptions, including which of P1 to P9 were confirmed.
+- [x] New examples produce schema 4 manifests, MIR, ABI, Yul and deployable bytes. Both result orders match the independent vectors. Repeated builds agree.
+- [x] A too-strict precondition fails the guard proof. Bad arity, limb order, unsupported modes or incorrect result types fail with item and operation context. Add negative controls for a dropped carry and swapped outputs.
+- [ ] B can consume the typed interface without modifying the MIR parser. Existing manifests and pure bytes still replay. The Rattle proofs do not cover ABI encoding or EVM execution. *Replay holds and the plan parser is separate from the MIR reader; B has not consumed it yet.*
+- [ ] The interface commit is the first commit of the PR, and B's PR records its SHA. Its consumer test passes without parser changes. *The first commit is the interface; B's SHA record is B's.*
+- [x] The nine Wave 1 examples produce byte-identical `mir.txt`, ABI, Yul, creation and runtime bytes and manifests. `tests/fixtures/real-counter.txt` still replays. `verification/check.sh` still passes on `counter` and `add_two`.
+- [ ] The vectors include every boundary case above and two recorded seeds. The `u8`-limb analogue is exhaustive on the interpreter and the model. *Boundary cases and seeds 1 and 2 are in; the analogue is replaced by the limb product (P6), pending confirmation.*
+- [x] The PR lists its base, owned files, commands, positive and negative results and the remaining assumptions, including which of P1 to P9 were confirmed.
