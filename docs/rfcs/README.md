@@ -91,7 +91,7 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Compiler-wide correctness, gas accounting | 0001, 0005 | Open |
 | Token standards, public deployment | 0001 | 0007, for a fixed-supply ERC-20 on local Anvil. 0017 adds owner-controlled minting and holder burning in `managed_token`, tested on sampled histories. Optional metadata and public deployment are open |
 | A proof that the supply equals the sum of balances over every managed-token history | 0017 | Open: the `credit` and `debit` items prove that the supply and one balance move together, and after each step of the sampled histories the runner checks the sum in the model and, over the named accounts and every transfer party, in the runtime's `balanceOf` and `totalSupply` |
-| Rattle, Anvil or Lean in CI | 0009 | Open |
+| Rattle, Anvil or Lean in CI | 0009 | 0017 runs the Lean checks and negative controls in CI. Rattle and Anvil are open |
 
 ## Writing a new RFC
 
