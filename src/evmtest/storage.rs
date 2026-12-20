@@ -8,7 +8,7 @@
 
 use anyhow::{Context, Result};
 
-use super::{Published, Report, deploy, expected};
+use super::{Malformed, Published, Report, deploy, expected};
 use crate::codegen::abi::{AbiFunction, Mutability, word};
 use crate::mir::ir::{Function, IntTy};
 use crate::oracle::Oracle;
@@ -144,8 +144,10 @@ impl Counter<'_> {
         Ok(next.is_some())
     }
 
-    /// Calls outside the interface: each reverts with empty data, simulated and mined, and writes nothing.
-    fn malformed(&self, report: &mut Report) -> Result<()> {
+    /// Calls outside the interface: the shared cases (`evmtest::malformed`) for both endpoints, then empty
+    /// calldata, an unknown selector, the legacy `increment(uint8)` and an argument word after `increment()`. Each
+    /// reverts with empty data, simulated and mined, and writes nothing.
+    fn malformed(&self, endpoints: [&AbiFunction; 2], report: &mut Report) -> Result<()> {
         let legacy = AbiFunction {
             name: "increment".into(),
             params: vec![IntTy::U8],
@@ -153,23 +155,20 @@ impl Counter<'_> {
             mutability: Mutability::Nonpayable,
             source: None,
         };
-        let cases: [(&str, Vec<u8>, u64); 9] = [
-            ("empty calldata", vec![], 0),
-            ("a three-byte selector", self.increment[..3].to_vec(), 0),
-            ("an unknown selector", vec![0, 0, 0, 0], 0),
-            ("the legacy increment(uint8)", [&legacy.selector()[..], &word(1)[..]].concat(), 0),
-            ("increment() with a trailing byte", [&self.increment[..], &[0]].concat(), 0),
-            ("get() with a trailing byte", [&self.get[..], &[0]].concat(), 0),
-            ("increment() carrying one wei", self.increment.clone(), 1),
-            ("get() carrying one wei", self.get.clone(), 1),
-            ("increment() with a zero argument word", [&self.increment[..], &[0; 32]].concat(), 0),
-        ];
-        for (what, data, value_wei) in cases {
-            let got = self.node.call(&self.address, &data, value_wei)?;
+        let case = |what: &str, data: Vec<u8>| Malformed { what: what.to_owned(), data, value: 0 };
+        let mut cases: Vec<Malformed> = endpoints.into_iter().flat_map(|e| super::malformed(e, 0)).collect();
+        cases.extend([
+            case("empty calldata", vec![]),
+            case("an unknown selector", vec![0, 0, 0, 0]),
+            case("the legacy increment(uint8)", [&legacy.selector()[..], &word(1)[..]].concat()),
+            case("increment() with a zero argument word", [&self.increment[..], &[0; 32]].concat()),
+        ]);
+        for m in cases {
+            let got = self.node.call(&self.address, &m.data, m.value)?;
             if got != Outcome::Reverted(vec![]) {
-                self.fail(report, format!("{what} gave {got:?}, expected an empty revert"));
+                self.fail(report, format!("{} gave {got:?}, expected an empty revert", m.what));
             }
-            self.mine(what, &data, value_wei, None, &[], report)?;
+            self.mine(&m.what, &m.data, m.value, None, &[], report)?;
             self.observe(report)?;
         }
         Ok(())
@@ -187,12 +186,13 @@ struct Matrix<'a> {
 }
 
 impl<'a> Matrix<'a> {
+    fn endpoint(&self, name: &str) -> &'a AbiFunction {
+        self.published.abi.function(name).expect("a stored counter has get and increment")
+    }
+
     /// A fresh deployment's model: the slot starts at zero.
     fn counter(&self, address: String) -> Counter<'a> {
-        let calldata = |name: &str| {
-            let endpoint = self.published.abi.function(name).expect("a stored counter has get and increment");
-            endpoint.selector().to_vec()
-        };
+        let calldata = |name: &str| self.endpoint(name).selector().to_vec();
         Counter {
             node: self.node,
             address,
@@ -235,7 +235,7 @@ impl<'a> Matrix<'a> {
                 observed_twice = true;
             }
             if !malformed && v >= 41 {
-                c.malformed(report)?;
+                c.malformed([self.endpoint("get"), self.endpoint("increment")], report)?;
                 malformed = true;
             }
         }
