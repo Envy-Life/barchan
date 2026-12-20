@@ -25,13 +25,16 @@ def beNat (bs : List UInt8) : Nat := bs.foldl (fun acc b => acc * 256 + b.toNat)
 def encodeWord (n : Nat) : List UInt8 :=
   (List.range 32).map fun i => UInt8.ofNat (n / 256 ^ (31 - i) % 256)
 
-/-- The ABI-decoded `uint8` argument of `increment(uint8)`, if the calldata is exactly the
-selector and one canonical word. Any other shape is rejected. -/
-def decodeArg (cd : List UInt8) : Option Nat :=
-  if cd.length = 36 ∧ cd.take 4 = selector then
+/-- The ABI-decoded `uint8` argument of a one-argument function with selector `sel`, if the
+calldata is exactly the selector and one canonical word. Any other shape is rejected. -/
+def decodeArgFor (sel : List UInt8) (cd : List UInt8) : Option Nat :=
+  if cd.length = 36 ∧ cd.take 4 = sel then
     let x := beNat (cd.drop 4)
     if x < 256 then some x else none
   else none
+
+/-- The argument of `increment(uint8)`. -/
+def decodeArg (cd : List UInt8) : Option Nat := decodeArgFor selector cd
 
 /-- Rust's checked `u8` addition: the admitted function's meaning. -/
 def checkedAdd (k x : Nat) : Option Nat :=
