@@ -61,7 +61,10 @@ detail() {
     cargo-test | cargo-test-ignored) cargo_totals "$2" ;;
     failure-cases) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
     lean-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
-    cargo-clippy) echo "$(grep -cE '^(warning|error)' "$2") warnings or errors" ;;
+    # Cargo's own summary lines (could not compile, build failed, N warnings generated) are not lints.
+    cargo-clippy)
+      echo "$(grep -E '^(warning|error)(\[|: )' "$2" |
+        grep -cvE 'could not compile|build failed|aborting due to|generated [0-9]+ warning') warnings or errors" ;;
     cargo-fmt | shellcheck) if [ -s "$2" ]; then echo "$(wc -l < "$2") lines of output"; else echo "no output"; fi ;;
     *) tail -1 "$2" | cut -c1-200 ;;
   esac
