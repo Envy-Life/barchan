@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
@@ -99,15 +100,14 @@ impl Wrapper {
         Ok(wrapper)
     }
 
-    /// Reads `<crate_dir>/EVM.json` if it exists. A directory, a dangling symlink or an unreadable file is an
-    /// error, not an absent configuration.
-    pub fn load(crate_dir: &std::path::Path) -> Result<Option<WrapperFile>> {
+    /// Reads `<crate_dir>/EVM.json` if it is `present`. A directory, a dangling symlink or an unreadable file
+    /// is an error, not an absent configuration.
+    pub fn load(crate_dir: &Path) -> Result<Option<WrapperFile>> {
+        if !present(crate_dir)? {
+            return Ok(None);
+        }
         let path = crate_dir.join(FILE);
-        let bytes = match std::fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && !path.is_symlink() => return Ok(None),
-            Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
-        };
+        let bytes = std::fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
         let wrapper = Wrapper::parse(&bytes).with_context(|| format!("invalid wrapper {}", path.display()))?;
         Ok(Some(WrapperFile { wrapper, bytes }))
     }
@@ -122,6 +122,17 @@ impl Wrapper {
                 json!({ "version": VERSION, "kind": CALLER, "step": c.step, "allowed": c.allowed.to_string() })
             }
         }
+    }
+}
+
+/// Whether `dir` holds an `EVM.json` entry of any kind. A dangling symlink or a directory is present, so reading
+/// it fails instead of selecting the pure ABI. An entry that cannot be checked is an error.
+pub fn present(dir: &Path) -> Result<bool> {
+    let path = dir.join(FILE);
+    match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e).with_context(|| format!("could not check {}", path.display())),
     }
 }
 

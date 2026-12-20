@@ -316,10 +316,8 @@ fn sources(krate: &CrateDir) -> Result<Vec<(String, String)>> {
         Ok(())
     }
     let mut files = vec![krate.dir.join("BUILD.bazel")];
-    let config = krate.dir.join(wrapper::FILE);
-    // A dangling symlink still counts as present, so reading it fails instead of selecting the pure ABI.
-    if config.symlink_metadata().is_ok() {
-        files.push(config);
+    if wrapper::present(&krate.dir)? {
+        files.push(krate.dir.join(wrapper::FILE));
     }
     for sub in ["src", "specs", "lemmas", "proofs"] {
         let d = krate.dir.join(sub);
