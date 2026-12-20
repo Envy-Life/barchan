@@ -1,4 +1,5 @@
-//! RFC 0007: the fixed-supply token's accounting transitions over full 256-bit words.
+//! RFC 0007: the fixed-supply token's accounting transitions over full 256-bit words. `token_alt` has the
+//! same source and a plan at other storage roots.
 //!
 //! A 256-bit word is two `u128` limbs, low limb first: `v = lo + 2¹²⁸·hi` (RFC 0010, P1). Each `if` selects
 //! a carry or a borrow for one limb, so every operation is strict and no library function is called. The plan
