@@ -1,0 +1,99 @@
+//! Helpers shared by the integration tests: fixture loading, code generation, publication with a fake solc,
+//! manifest edits and the pinned tools for the ignored Anvil runs.
+//!
+//! Each test crate uses a different subset, so unused helpers are expected.
+#![allow(dead_code)]
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use rattle_evm::artifacts::{self, Options};
+use rattle_evm::codegen::abi::Abi;
+use rattle_evm::codegen::yul;
+use rattle_evm::mir::export::{self, Export};
+use rattle_evm::mir::validate::validate;
+use rattle_evm::wrapper::{Wrapper, WrapperFile};
+
+/// The text of `tests/fixtures/<name>.txt`; `name` may include a subdirectory.
+pub fn text(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.txt"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// The parsed fixture `name`.
+pub fn load(name: &str) -> Export {
+    export::parse(&text(name)).unwrap()
+}
+
+/// A wrapper configuration that must parse.
+pub fn wrapper(config: &str) -> Wrapper {
+    Wrapper::parse(config.as_bytes()).unwrap()
+}
+
+/// The pure contract's Yul, after validating every function.
+pub fn generate(e: &Export) -> String {
+    for f in &e.functions {
+        validate(f).unwrap();
+    }
+    yul::generate(e, &Abi::of(e).unwrap())
+}
+
+/// A solc that prints fixed bytecode for the `Counter` object, so publication runs without the toolchain.
+pub fn fake_solc(dir: &Path) -> PathBuf {
+    let path = dir.join("solc");
+    let evm = r#"{"evm":{"bytecode":{"object":"6000"},"deployedBytecode":{"object":"00"}}}"#;
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo \"Version: 0.8.30+commit.73712a01.Linux.g++\"; exit; }}\ncat >/dev/null\necho '{{\"contracts\":{{\"counter.yul\":{{\"Counter\":{evm}}}}}}}'\n"
+    );
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+/// Builds `fixture` into `<out>/<crate>/`, wrapped by `config` if given, and returns that directory.
+pub fn publish(out: &Path, solc: &Path, fixture: &str, config: Option<&str>) -> PathBuf {
+    let text = text(fixture);
+    let export = export::parse(&text).unwrap();
+    let opts = Options {
+        export: &export,
+        export_bytes: text.as_bytes(),
+        out_root: out,
+        solc,
+        proof: json!({ "status": "unchecked" }),
+        inputs: vec![],
+    };
+    let file = config.map(|c| WrapperFile { wrapper: wrapper(c), bytes: c.as_bytes().to_vec() });
+    artifacts::build_wrapped(&opts, file.as_ref()).unwrap().dir
+}
+
+/// The published `build.json` of `dir`.
+pub fn manifest(dir: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(dir.join("build.json")).unwrap()).unwrap()
+}
+
+/// Overwrites the published `build.json` of `dir`.
+pub fn write_manifest(dir: &Path, manifest: &Value) {
+    std::fs::write(dir.join("build.json"), serde_json::to_string_pretty(manifest).unwrap()).unwrap();
+}
+
+/// The pinned solc and Anvil from `RATTLE_EVM_SOLC` and `RATTLE_EVM_ANVIL`.
+pub fn tools() -> (PathBuf, PathBuf) {
+    let solc = PathBuf::from(std::env::var("RATTLE_EVM_SOLC").expect("RATTLE_EVM_SOLC"));
+    let anvil = PathBuf::from(std::env::var("RATTLE_EVM_ANVIL").expect("RATTLE_EVM_ANVIL"));
+    (solc, anvil)
+}
+
+/// Replaces the published bytecode with that of `yul` and records its digests, which replay accepts
+/// because it does not recompile.
+pub fn swap_bytecode(dir: &Path, solc: &Path, yul: &str) {
+    let compiled = rattle_evm::tools::solc::compile(solc, "counter.yul", "Counter", yul).unwrap();
+    let mut m = manifest(dir);
+    for (name, code) in [("creation.hex", &compiled.creation), ("runtime.hex", &compiled.runtime)] {
+        let text = format!("0x{}\n", hex::encode(code));
+        std::fs::write(dir.join(name), &text).unwrap();
+        m["outputs"][name] = json!({ "sha256": artifacts::sha256_hex(text.as_bytes()) });
+    }
+    write_manifest(dir, &m);
+}
