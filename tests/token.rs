@@ -501,3 +501,34 @@ fn the_runner_catches_token_mutants() {
         println!("{what}: caught at {needle}");
     }
 }
+
+/// The hand-written Solidity reference token runs the same `SCENARIOS` under the same model. Its compiler
+/// output stands in for the plan's runtime, so this checks the model, the scenarios and the policy against an
+/// implementation that shares nothing with rattle-evm. Solidity's ABI decoder accepts trailing calldata, so
+/// the runner's trailing-byte checks are the only expected differences.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn the_reference_token_agrees_with_the_model() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = publish(&tmp.path().join("reference"), &solc, EXPORT, Some(&example("token", "EVM.json")));
+    let out = Command::new(&solc)
+        .args(["--evm-version", "cancun", "--combined-json", "bin,bin-runtime"])
+        .arg(fixture("ReferenceToken.sol"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let built: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let contract = built["contracts"].as_object().unwrap().values().next().unwrap();
+    let mut m = common::manifest(&dir);
+    for (name, key) in [("creation.hex", "bin"), ("runtime.hex", "bin-runtime")] {
+        let text = format!("0x{}\n", contract[key].as_str().unwrap());
+        std::fs::write(dir.join(name), &text).unwrap();
+        m["outputs"][name] = serde_json::json!({ "sha256": rattle_evm::artifacts::sha256_hex(text.as_bytes()) });
+    }
+    common::write_manifest(&dir, &m);
+    let report = run(&dir, &anvil, "token");
+    let unexpected: Vec<&String> = report.failed.iter().filter(|f| !f.contains("with a trailing byte")).collect();
+    assert!(unexpected.is_empty(), "{unexpected:#?}");
+    println!("reference: {} checks passed, {} trailing-byte differences", report.passed.len(), report.failed.len());
+}
