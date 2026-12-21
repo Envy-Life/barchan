@@ -12,6 +12,8 @@ open Lean Elab Command in
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
   for n in [``RattleVerify.Proof.counter_correct, ``RattleVerify.Proof.addTwo_correct,
             ``RattleVerify.Proof.mir_agrees,
+            -- RFC 0025: the solc-optimized addition runtimes.
+            ``RattleVerify.Proof.counterOpt_correct, ``RattleVerify.Proof.addTwoOpt_correct,
             ``RattleVerify.Proof.storedCounter_correct, ``RattleVerify.Proof.storedAddTwo_correct,
             ``RattleVerify.Proof.callerA_correct, ``RattleVerify.Proof.callerB_correct,
             ``RattleVerify.Proof.create_installs,

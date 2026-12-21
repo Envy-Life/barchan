@@ -33,76 +33,18 @@ trap 'rm -rf "$work"' EXIT
 verify=$here/.lake/build/bin/rattle-verify
 failures=0
 
-# Replace the byte at `offset` (hex) of `file` (default runtime.hex), which must currently be `old`.
-patch_byte() {
-  local d=$1 offset=$2 old=$3 new=$4 file=${5:-runtime.hex} hex
-  hex=$(sed 's/^0x//' "$d/$file" | tr -d '\n')
-  local i=$((16#$offset * 2))
-  [[ ${hex:i:2} == "$old" ]] || { echo "patch_byte: $file byte 0x$offset is ${hex:i:2}, not $old" >&2; exit 1; }
-  printf '0x%s%s%s\n' "${hex:0:i}" "$new" "${hex:i+2}" >"$d/$file"
-}
+# shellcheck source=verification/controls.sh
+source "$here/controls.sh"
 
-# The runtime with this mutation must not satisfy `<layout> mutant <param>`.
-kernel_rejects() {
-  local d=$1 layout=$2 param=$3 bytes file=$work/Mutant.lean
-  bytes=$(sed 's/^0x//' "$d/runtime.hex" | tr -d '\n' | sed -E 's/(..)/0x\1, /g; s/, $//')
-  printf 'import RattleVerify\nopen RattleVerify Proof\nset_option maxRecDepth 100000\ndef mutant : List UInt8 := [%s]\ntheorem t : %s mutant %s := by constructor <;> decide\n' \
-    "$bytes" "$layout" "$param" >"$file"
-  ! (cd "$here" && lake env lean "$file" >/dev/null 2>&1)
-}
-
-# The first case where the model disagrees with the reference: the input fields, then model and
-# spec as the last two tab-separated fields.
-counterexample() {
-  "$verify" "$2" "$(tr -d '\n' <"$1/runtime.hex")" "$3" | awk -F'\t' '$(NF-1) != $NF && !seen { print; seen = 1 }'
-}
-
-# expect <name> <expected-code> <dir> [k]
-# expect <name> <expected-code> <dir> <layout> <lean-param> <table-cmd> <table-param>
-# With a layout (a bare k means `Layout k` and `table k`), the kernel must reject the runtime and
-# the model must show a counterexample against the reference.
-expect() {
-  local name=$1 code=$2 d=$3 layout=${4:-} param=${5:-} tcmd=${6:-} tparam=${7:-} err status=0
-  if [[ -n $layout && -z $param ]]; then param=$layout; layout=Layout; tcmd=table; tparam=$param; fi
-  err=$("$here/check.sh" "$d" --out "$work/report-$name" 2>&1 >/dev/null) || status=$?
-  local got
-  got=$(grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2 || true)
-  local line="$name: check.sh exit $status, $got (expected $code)"
-  local ok=1
-  [[ $status -eq 2 && $got == "$code" && ! -e $work/report-$name ]] || ok=0
-  if [[ -n $layout ]]; then
-    if kernel_rejects "$d" "$layout" "$param"; then line+="; kernel rejects $layout"; else line+="; KERNEL ACCEPTS"; ok=0; fi
-    local cx
-    cx=$(counterexample "$d" "$tcmd" "$tparam")
-    if [[ -n $cx ]]; then
-      local -a f
-      IFS=$'\t' read -r -a f <<<"$cx"
-      local n=${#f[@]}
-      local cd=${f[n-3]}
-      line+="; counterexample ${f[*]:0:n-3} calldata=${cd:0:12}…${cd: -4} model '${f[n-2]}' vs spec '${f[n-1]}'"
-    else
-      line+="; NO COUNTEREXAMPLE"; ok=0
-    fi
-  fi
-  if ((ok)); then echo "ok   $line"; else echo "FAIL $line"; failures=$((failures + 1)); fi
-}
-
-fresh() { rm -rf "${work:?}/${1:?}"; cp -r "$2" "$work/$1"; echo "$work/$1"; }
-
-# The kernel template must accept the unmodified runtimes, so a rejection below is about the bytes.
-template_accepts() {
-  if kernel_rejects "$1" "$2" "$3"; then
-    echo "FAIL kernel template rejects the unmodified $2 $3 runtime" >&2; exit 1
-  fi
-}
-template_accepts "$counter" Layout 1
-template_accepts "$add_two" Layout 2
+queue_template accept "$counter" Layout 1
+queue_template accept "$add_two" Layout 2
 if ((stateful)); then
-  template_accepts "$stored" StoredLayout 1
-  template_accepts "$stored2" StoredLayout 2
-  template_accepts "$caller_a" CallerLayout addrA
-  template_accepts "$caller_b" CallerLayout addrB
+  queue_template accept "$stored" StoredLayout 1
+  queue_template accept "$stored2" StoredLayout 2
+  queue_template accept "$caller_a" CallerLayout addrA
+  queue_template accept "$caller_b" CallerLayout addrB
 fi
+wait_templates
 
 # --- Runtime bytes (offsets from the layout in RattleVerify/Proof/Layout.lean). -----------------
 d=$(fresh guard "$counter"); patch_byte "$d" 42 fe fd; reseal "$d"
@@ -167,9 +109,9 @@ expect proved-without-digests SOURCE_STATUS "$d"
 # A report path that reaches the artifact directory through a symlink must be refused.
 d=$(fresh link "$counter"); ln -s "$d" "$work/link"
 if "$here/check.sh" "$d" --out "$work/link/report" >/dev/null 2>&1 || [[ -e $d/report ]]; then
-  echo "FAIL report-through-symlink: check.sh wrote inside the artifact directory"; failures=$((failures + 1))
+  queue_line 1 "FAIL report-through-symlink: check.sh wrote inside the artifact directory"
 else
-  echo "ok   report-through-symlink: refused, nothing written"
+  queue_line 0 "ok   report-through-symlink: refused, nothing written"
 fi
 
 # --- RFC 0008: storage, caller and creation (offsets from Proof/StatefulLayout.lean). ------------
@@ -223,6 +165,8 @@ if ((stateful)); then
   d=$(fresh ca-create "$caller_a"); patch_byte "$d" 3d 11 22 creation.hex; reseal "$d"
   expect caller-creation-address CREATION_MISMATCH "$d"
 fi
+
+finish_controls
 
 # --- Positive controls: the unmodified directories still prove. ---------------------------------
 positives=("counter:$counter" "add_two:$add_two")
