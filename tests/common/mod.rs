@@ -16,10 +16,25 @@ use rattle_evm::mir::export::{self, Export};
 use rattle_evm::mir::validate::validate;
 use rattle_evm::wrapper::{Source, Wrapper, WrapperFile};
 
+/// The path of `tests/fixtures/<rel>`.
+pub fn fixture(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(rel)
+}
+
 /// The text of `tests/fixtures/<name>.txt`; `name` may include a subdirectory.
 pub fn text(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.txt"));
-    std::fs::read_to_string(path).unwrap()
+    std::fs::read_to_string(fixture(&format!("{name}.txt"))).unwrap()
+}
+
+/// Asserts that `actual` equals the snapshot `tests/fixtures/<rel>`, after rewriting the snapshot when
+/// `RATTLE_EVM_BLESS` is set. Bless only a deliberate, reviewed change.
+pub fn snapshot(rel: &str, actual: &str) {
+    let file = fixture(rel);
+    if std::env::var_os("RATTLE_EVM_BLESS").is_some() {
+        std::fs::write(&file, actual).unwrap();
+    }
+    let expected = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    assert!(expected == actual, "{rel} changed:\n{actual}");
 }
 
 /// The parsed fixture `name`.

@@ -11,12 +11,10 @@
 
 mod common;
 
-use std::path::Path;
-
 use rattle_evm::codegen;
 use rattle_evm::wrapper::Wrapper;
 
-use common::{declared, load, wrapper};
+use common::{declared, fixture, load, snapshot, wrapper};
 
 const EXAMPLES: [&str; 4] = ["ledger", "ledger_alt", "token", "token_alt"];
 
@@ -24,8 +22,7 @@ const EXAMPLES: [&str; 4] = ["ledger", "ledger_alt", "token", "token_alt"];
 const DECLARED: [&str; 4] = ["managed_token", "managed_token_alt", "word_math", "word_math_alt"];
 
 fn legacy(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/declare").join(format!("{name}.json"));
-    std::fs::read_to_string(path).unwrap()
+    std::fs::read_to_string(fixture(&format!("declare/{name}.json"))).unwrap()
 }
 
 #[test]
@@ -39,12 +36,7 @@ fn declarations_publish_the_hand_written_plans() {
 #[test]
 fn declared_plans_are_pinned() {
     for name in DECLARED {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/declare/published/{name}.json"));
-        if std::env::var_os("RATTLE_EVM_BLESS").is_some() {
-            std::fs::write(&file, declared(name)).unwrap();
-        }
-        let pinned = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-        assert!(declared(name) == pinned, "{name}'s published plan changed:\n{}", declared(name));
+        snapshot(&format!("declare/published/{name}.json"), &declared(name));
     }
 }
 

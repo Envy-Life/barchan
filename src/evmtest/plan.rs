@@ -176,31 +176,22 @@ pub fn host_inputs<'e>(
 }
 
 /// Refuses a plan that `evaluate` cannot run. The lowering accepts `require`, `if` and `caller` in any plan, but
-/// this runner sends calls from no particular account and evaluates each endpoint as a sequence of item calls,
-/// so such an endpoint needs a stateful plan with `SCENARIOS`.
+/// this runner sends calls from no particular account and evaluates each endpoint as a sequence of item calls.
+/// Only `SCENARIOS` can test such an endpoint, and they need a plan with state, events or a constructor.
 fn only_calls(plan: &Plan) -> Result<()> {
     for e in &plan.endpoints {
-        let name = &e.name;
-        for step in &e.steps {
-            let Step::Call { args, .. } = step else {
-                let what = match step {
-                    Step::Require(_) => "`require`",
-                    Step::Branch { .. } => "`if`",
-                    _ => "state",
-                };
-                bail!(
-                    "endpoint `{name}` uses {what}, which the VECTORS runner cannot evaluate; test it with SCENARIOS"
-                );
-            };
-            if args.contains(&PlanValue::Caller) {
-                bail!(
-                    "endpoint `{name}` reads `caller`, which the VECTORS runner cannot evaluate; test it with SCENARIOS"
-                );
-            }
-        }
-        if e.returns.contains(&PlanValue::Caller) {
-            bail!("endpoint `{name}` reads `caller`, which the VECTORS runner cannot evaluate; test it with SCENARIOS");
-        }
+        let what = match e.steps.iter().find(|s| !matches!(s, Step::Call { .. })) {
+            Some(Step::Require(_)) => "uses `require`",
+            Some(Step::Branch { .. }) => "uses `if`",
+            Some(_) => "uses state",
+            None if e.effects().reads_caller => "reads `caller`",
+            None => continue,
+        };
+        bail!(
+            "endpoint `{}` {what}, which the VECTORS runner cannot evaluate; only SCENARIOS can, in a plan with \
+             state, events or a constructor",
+            e.name
+        );
     }
     Ok(())
 }
