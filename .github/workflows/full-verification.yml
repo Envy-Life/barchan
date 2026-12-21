@@ -1,0 +1,101 @@
+# Full Rattle, Anvil and Lean verification on trusted revisions (RFC 0020).
+#
+# Runs only on `main` (weekly schedule) or manual `workflow_dispatch` by maintainers — never on `pull_request`,
+# because bootstrapping Rattle and running the Lean proofs executes untrusted build code on a large runner.
+#
+# Why standard GitHub-hosted runners (7 to 16 GiB RAM) are insufficient (measured on 2026-12-21, x86-64 Linux;
+# see verification/README.md#resources and scripts/setup-toolchain.sh):
+# - Rattle compiler bootstrap (`scripts/setup-toolchain.sh --rattle`): still needs ~32 GiB RAM; 84 min on 28
+#   cores (4 to 6 hours on 12 cores), cached per revision under `~/.cache/rattle-evm/`.
+# - Clean Lean proof build (`verification/check.sh --clean`) and `leanchecker RattleVerify`: after RFC 0021's
+#   `DecodeTree` + `HStep` optimizations, clean `lake build` peaks around ~2.4 GiB (~72 s on 28 cores) and
+#   `leanchecker RattleVerify` with `LEAN_NUM_THREADS=1` peaks around ~2.2 GiB (~29 s, down from ~15 GiB;
+#   unbounded threads peak at ~29.4 GiB). Full mutant suites still benefit from generous RAM alongside the
+#   Rattle bootstrap.
+# - Disk: Lean release (~3 GiB) and `.lake/build/lib` (~108 MiB), Bazel/Rattle caches and build outputs, plus
+#   evidence report artifacts require at least 50 GiB free disk.
+#
+# Required runner capacity for the `[self-hosted, linux, x64, rattle-full]` pool:
+# - Architecture/OS: x86-64 Linux
+# - Memory: >= 32 GiB RAM (with `LEAN_NUM_THREADS=1` set below)
+# - Disk: >= 50 GiB free space
+# - Host tools: rustup, curl, tar, zstd, sha256sum, jq, xxd, git, shellcheck, python3, GNU coreutils/findutils,
+#   GNU time (/usr/bin/time)
+#
+# Any failed or skipped required check causes `scripts/evidence-report.sh` to exit nonzero and fail this job.
+# The report directory is written under `$RUNNER_TEMP` and its `summary.tsv`, `timings.tsv`,
+# `benchmarks/run1.md` and failing check logs are published to the step summary.
+name: full-verification
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-verification-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  full-verification:
+    # Dedicated large x86-64 Linux runner: >= 32 GiB RAM, >= 50 GiB free disk (see header).
+    # Guard workflow_dispatch so non-main branches can never execute on the self-hosted runner.
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64, rattle-full]
+    timeout-minutes: 360
+    env:
+      LEAN_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Check host prerequisites
+        run: '[ -x /usr/bin/time ] || { echo "missing GNU /usr/bin/time"; exit 1; }'
+      - name: Install Rust stable
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - name: Install and verify pinned toolchain (Rattle and Lean)
+        run: scripts/setup-toolchain.sh --rattle --lean
+      - name: Run full evidence report
+        run: |
+          eval "$(scripts/setup-toolchain.sh --env)"
+          scripts/evidence-report.sh "$RUNNER_TEMP/evidence-report-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+      - name: Publish step summary
+        if: always()
+        run: |
+          report="$RUNNER_TEMP/evidence-report-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -d "$report" ] || exit 0
+          {
+            echo "### Evidence report (\`$report\`)"
+            if [ -f "$report/summary.tsv" ]; then
+              echo "#### Summary"
+              echo '```tsv'
+              cat "$report/summary.tsv"
+              echo '```'
+            fi
+            if [ -f "$report/timings.tsv" ]; then
+              echo "#### Timings"
+              echo '```tsv'
+              cat "$report/timings.tsv"
+              echo '```'
+            fi
+            if [ -f "$report/benchmarks/run1.md" ]; then
+              echo "#### Benchmark baseline"
+              cat "$report/benchmarks/run1.md"
+              echo ""
+            fi
+            if [ -f "$report/summary.tsv" ]; then
+              awk -F'\t' 'NR > 1 && $2 == "fail" { print $1 }' "$report/summary.tsv" | while IFS= read -r check; do
+                log="$report/logs/$check.txt"
+                if [ -f "$log" ]; then
+                  echo "#### Failed check: \`$check\` (last 40 lines)"
+                  echo '```text'
+                  tail -n 40 "$log"
+                  echo '```'
+                fi
+              done
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
