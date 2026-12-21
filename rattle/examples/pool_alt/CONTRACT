@@ -1,0 +1,179 @@
+# `pool` at other storage roots, with its endpoints in another order (RFC 0018). Only the roots and the order
+# differ. Every bound and quotient comes from the proved items in src/lib.rt: `divmod` computes each quotient, and
+# an item admits it only as the exact certificate `q·den + r = num`, `r < den`. Every amount is at most
+# CAP = 2^112 - 1, which the items check before they multiply. A uint256 is two u128 limbs, low first.
+item capped(uint256) -> (uint256)
+item swap_quote(uint256, uint256, uint256) -> (uint256, uint256)
+item swap_settle(uint256, uint256, uint256, uint256, uint256, uint256) -> (uint256, uint256, uint256)
+item seed(uint256, uint256) -> (uint256)
+item join_terms(uint256, uint256, uint256) -> (uint256, uint256)
+item join_cost(uint256, uint256, uint256, uint256, uint256, uint256) -> (uint256, uint256)
+item exit_terms(uint256, uint256, uint256) -> (uint256, uint256)
+item exit_payout(uint256, uint256, uint256, uint256, uint256, uint256) -> (uint256, uint256)
+item credit_shares(uint256, uint256, uint256) -> (uint256, uint256)
+item debit_shares(uint256, uint256, uint256) -> (uint256, uint256)
+
+# Each token call reverts unless the token has code, the call succeeds and it returns one canonical bool.
+extern transfer(to: address, value: uint256) -> (bool)
+extern transferFrom(from: address, to: address, value: uint256) -> (bool)
+
+storage tokenX: address @ 15
+storage tokenY: address @ 11
+storage reserveX: uint256 @ 13
+storage reserveY: uint256 @ 10
+storage totalShares: uint256 @ 14
+storage sharesOf: address => uint256 @ 12
+
+event Swap(trader: address indexed, amountIn: uint256, amountOut: uint256, xForY: bool)
+event Deposit(provider: address indexed, shares: uint256, amountX: uint256, amountY: uint256)
+event Withdraw(provider: address indexed, shares: uint256, amountX: uint256, amountY: uint256)
+
+constructor(x: address, y: address) {
+    require x != 0
+    require y != 0
+    require x != y
+    tokenX = x
+    tokenY = y
+}
+
+view tokenX() -> (address) {
+    let token = tokenX
+    return token
+}
+
+view tokenY() -> (address) {
+    let token = tokenY
+    return token
+}
+
+view reserves() -> (uint256, uint256) {
+    let x = reserveX
+    let y = reserveY
+    return x, y
+}
+
+view totalShares() -> (uint256) {
+    let total = totalShares
+    return total
+}
+
+view sharesOf(account: address) -> (uint256) {
+    let owned = sharesOf[account]
+    return owned
+}
+
+# Burns `shares` of the caller's for `⌊shares·r / S⌋` of each reserve r, at least the stated minima.
+nonpayable removeLiquidity(shares: uint256, minX: uint256, minY: uint256) -> (uint256, uint256) {
+    let total = totalShares
+    let owned = sharesOf[caller]
+    let (total_after, owned_after) = debit_shares(total, owned, shares)
+    let rx = reserveX
+    let ry = reserveY
+    let (num_x, den_x) = exit_terms(total, shares, rx)
+    let (q_x, r_x) = divmod(num_x, den_x)
+    let (px, rx_after) = exit_payout(total, shares, rx, minX, q_x, r_x)
+    let (num_y, den_y) = exit_terms(total, shares, ry)
+    let (q_y, r_y) = divmod(num_y, den_y)
+    let (py, ry_after) = exit_payout(total, shares, ry, minY, q_y, r_y)
+    reserveX = rx_after
+    reserveY = ry_after
+    totalShares = total_after
+    sharesOf[caller] = owned_after
+    let tx = tokenX
+    let paid_x = tx.transfer(caller, px)
+    require paid_x == true
+    let ty = tokenY
+    let paid_y = ty.transfer(caller, py)
+    require paid_y == true
+    emit Withdraw(caller, shares, px, py)
+    return px, py
+}
+
+# Adds `shares` to the S outstanding for `⌈shares·r / S⌉` of each reserve r, at most the stated maxima.
+nonpayable addLiquidity(shares: uint256, maxX: uint256, maxY: uint256) -> (uint256, uint256) {
+    capped(maxX)
+    capped(maxY)
+    let total = totalShares
+    let rx = reserveX
+    let ry = reserveY
+    let (num_x, den_x) = join_terms(total, shares, rx)
+    let (q_x, r_x) = divmod(num_x, den_x)
+    let (cx, rx_after) = join_cost(total, shares, rx, maxX, q_x, r_x)
+    let (num_y, den_y) = join_terms(total, shares, ry)
+    let (q_y, r_y) = divmod(num_y, den_y)
+    let (cy, ry_after) = join_cost(total, shares, ry, maxY, q_y, r_y)
+    let owned = sharesOf[caller]
+    let (total_after, owned_after) = credit_shares(total, owned, shares)
+    reserveX = rx_after
+    reserveY = ry_after
+    totalShares = total_after
+    sharesOf[caller] = owned_after
+    let tx = tokenX
+    let pulled_x = tx.transferFrom(caller, this, cx)
+    require pulled_x == true
+    let ty = tokenY
+    let pulled_y = ty.transferFrom(caller, this, cy)
+    require pulled_y == true
+    emit Deposit(caller, shares, cx, cy)
+    return cx, cy
+}
+
+# The first deposit into an empty pool: one share per unit of X. With no shares outstanding the caller owns none,
+# so `credit_shares` returns `amountX` twice.
+nonpayable seed(amountX: uint256, amountY: uint256) -> (uint256) {
+    let total = totalShares
+    require total == 0
+    let minted = seed(amountX, amountY)
+    let owned = sharesOf[caller]
+    let (total_after, owned_after) = credit_shares(total, owned, minted)
+    reserveX = amountX
+    reserveY = amountY
+    totalShares = total_after
+    sharesOf[caller] = owned_after
+    let tx = tokenX
+    let pulled_x = tx.transferFrom(caller, this, amountX)
+    require pulled_x == true
+    let ty = tokenY
+    let pulled_y = ty.transferFrom(caller, this, amountY)
+    require pulled_y == true
+    emit Deposit(caller, minted, amountX, amountY)
+    return minted
+}
+
+# The same with Y in and X out: x is Y's reserve and y is X's.
+nonpayable swapYForX(amountIn: uint256, minOut: uint256) -> (uint256) {
+    let x = reserveY
+    let y = reserveX
+    let (num, den) = swap_quote(x, y, amountIn)
+    let (q, r) = divmod(num, den)
+    let (out, x_after, y_after) = swap_settle(x, y, amountIn, minOut, q, r)
+    reserveY = x_after
+    reserveX = y_after
+    let input = tokenY
+    let pulled = input.transferFrom(caller, this, amountIn)
+    require pulled == true
+    let output = tokenX
+    let paid = output.transfer(caller, out)
+    require paid == true
+    emit Swap(caller, amountIn, out, false)
+    return out
+}
+
+# Pays `out = ⌊997·d·y / (1000·x + 997·d)⌋` of Y for d of X, with x and y the reserves of X and Y.
+nonpayable swapXForY(amountIn: uint256, minOut: uint256) -> (uint256) {
+    let x = reserveX
+    let y = reserveY
+    let (num, den) = swap_quote(x, y, amountIn)
+    let (q, r) = divmod(num, den)
+    let (out, x_after, y_after) = swap_settle(x, y, amountIn, minOut, q, r)
+    reserveX = x_after
+    reserveY = y_after
+    let input = tokenX
+    let pulled = input.transferFrom(caller, this, amountIn)
+    require pulled == true
+    let output = tokenY
+    let paid = output.transfer(caller, out)
+    require paid == true
+    emit Swap(caller, amountIn, out, true)
+    return out
+}

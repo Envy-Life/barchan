@@ -1,0 +1,979 @@
+//! RFC 0018: the pool's independent model, its multi-contract scenarios and the Solidity reference runs.
+//!
+//! The tools-free tests drive `oracle::world::World` through the rendered `rattle/examples/pool/SCENARIOS` and
+//! compare RFC 0018's acceptance examples with hand-derived values, check that the seeded histories reach both
+//! outcomes of every method with the accounting invariants intact, and keep the recorded file in step with its
+//! sources. The ignored tests need the pinned solc and Anvil: they run the whole file on the hand-written
+//! `ReferencePool.sol` with the reference token, then with the Rattle token plans, and show that a fee-less
+//! pool and a pool that ignores a token's return data are rejected. Then they run it on the Rattle `pool` and
+//! `pool_alt` plans over the real pool export with the Rattle token plans, and show that four mutants of the
+//! generated pool runtime are rejected at the step that exposes each. Those runs are not proved: use
+//! `rattle-evm test rattle/examples/pool`, which builds and proves the pool and both tokens.
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use num_bigint::BigUint;
+use serde_json::Value;
+
+use rattle_evm::address::Address;
+use rattle_evm::codegen;
+use rattle_evm::codegen::abi::keccak256;
+use rattle_evm::evmtest::{self, ArtifactSet, Report};
+use rattle_evm::oracle::pool::{self, CAP, Target};
+use rattle_evm::oracle::world::{Kind, Outcome, World};
+use rattle_evm::oracle::{ExpectedLog, Oracle};
+use rattle_evm::scenarios::{Action, Deployments, LineKind};
+use rattle_evm::tools::solc;
+use rattle_evm::word::to_word;
+
+use common::{declared, edit_fn, example_dir, load, publish, snapshot, swap_bytecode, tools, wrapper};
+
+/// The SCENARIOS accounts. Alice is `a` and Bob `b`, which differ only above the low 128 bits; `e` holds no
+/// code and stands in for a token that has none.
+const ACCOUNTS: [(&str, &str); 5] = [
+    ("a", "0x1111111111111111111111111111111111111111"),
+    ("b", "0x2222222211111111111111111111111111111111"),
+    ("c", "0x3333333333333333333333333333333333333333"),
+    ("e", "0xe0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0"),
+    ("zero", "0x0000000000000000000000000000000000000000"),
+];
+
+/// The number of lines `seeded` writes before a section's own steps.
+const SETUP: usize = 10;
+
+/// The two pool crates, which run the same transactions at their own roots.
+const POOLS: [&str; 2] = ["pool", "pool_alt"];
+
+/// Each contract name and the artifact set it deploys, with the pool from the crate `pool`.
+fn contracts(pool: &str) -> [(&str, &str); 4] {
+    [("X", "token"), ("Y", "token_alt"), ("P", pool), ("D", "double")]
+}
+
+/// 2¹¹³, each token's supply: more than `CAP`, so the cap and not a balance rejects a deposit of `CAP + 1`.
+const SUPPLY: &str = "10384593717069655257060992658440192";
+/// 10³², seed 1's supply: below `CAP`, but enough to bring a reserve near it.
+const HISTORY_SUPPLY: &str = "100000000000000000000000000000000";
+/// 2⁸⁰.
+const TWO_80: &str = "1208925819614629174706176";
+
+fn n(v: &str) -> BigUint {
+    v.parse().unwrap()
+}
+
+fn cap() -> String {
+    CAP.to_string()
+}
+
+fn address(name: &str) -> Address {
+    Address::parse(ACCOUNTS.iter().find(|(n, _)| *n == name).expect("a listed account").1).unwrap()
+}
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn fixture(name: &str) -> PathBuf {
+    root().join("tests/fixtures/pool").join(name)
+}
+
+fn oracle(path: &Path) -> Oracle {
+    Oracle::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// The ORACLE of each set: the token and pool examples' own, and the double's fixture.
+fn oracles() -> BTreeMap<&'static str, Oracle> {
+    let mut out: BTreeMap<&'static str, Oracle> = ["token", "token_alt", "pool", "pool_alt"]
+        .into_iter()
+        .map(|n| (n, oracle(&example_dir(n).join("ORACLE"))))
+        .collect();
+    out.insert("double", oracle(&fixture("double.ORACLE")));
+    out
+}
+
+/// The deployment lines of a pool over `(tx, ty)`, created in that order, or `ty` first when `swapped`.
+fn deploy_pool(tx: &str, ty: &str, swapped: bool) -> Vec<String> {
+    let tokens = if swapped { [ty, tx] } else { [tx, ty] };
+    let mut out: Vec<String> = tokens.iter().map(|t| format!("deploy {t} a a {SUPPLY}")).collect();
+    out.push(format!("deploy P a {tx} {ty}"));
+    out
+}
+
+/// D4's initial state: a pool over `(tx, ty)` seeded by Alice with `x` and `y`, Bob holding 2⁸¹ of each token,
+/// and both approving the pool for `CAP` of each.
+fn seeded(tx: &str, ty: &str, swapped: bool, x: &str, y: &str) -> Vec<String> {
+    let mut out = deploy_pool(tx, ty, swapped);
+    for t in [tx, ty] {
+        out.push(format!("transfer {t} a b 2417851639229258349412352"));
+    }
+    for who in ["a", "b"] {
+        for t in [tx, ty] {
+            out.push(format!("approve {t} {who} P {}", cap()));
+        }
+    }
+    out.push(format!("seed P a {x} {y}"));
+    out
+}
+
+/// One `SCENARIOS` section: a title, which its comment line starts with, and its lines.
+type Section = (String, Vec<String>);
+
+/// How a section names its deployments: the pool's X created first with `token`'s layout, or second with
+/// `token_alt`'s.
+const IN_ORDER: &str = "X then Y";
+const SWAPPED: &str = "Y as the pool's X, created second";
+
+/// RFC 0018's acceptance examples and the cap boundaries, over the pool's tokens `tx` and `ty`, created in that
+/// order unless `swapped`.
+fn examples(tx: &str, ty: &str, swapped: bool) -> Vec<Section> {
+    let variant = if swapped { SWAPPED } else { IN_ORDER };
+    let s = |x: &str, y: &str| seeded(tx, ty, swapped, x, y);
+    let with = |mut lines: Vec<String>, more: &[String]| {
+        lines.extend(more.iter().cloned());
+        lines
+    };
+    let two_80_less = (n(TWO_80) - 1u8).to_string();
+    let c = cap();
+    let minus = |k: u32| (&*CAP - k).to_string();
+    vec![
+        (
+            format!("D4 row 1 ({variant}): swap 100 X with minimum 906 Y"),
+            with(s("1000", "10000"), &["swap-x-for-y P a 100 906".into()]),
+        ),
+        (
+            format!("D4 row 2 ({variant}): minimum 907 Y, or only 99 X approved"),
+            with(
+                s("1000", "10000"),
+                &["swap-x-for-y P a 100 907".into(), format!("approve {tx} a P 99"), "swap-x-for-y P a 100 906".into()],
+            ),
+        ),
+        (
+            format!("D4 row 3 ({variant}): 1 Y rounds to zero, 100 Y pays 9 X"),
+            with(s("1000", "10000"), &["swap-y-for-x P a 1 0".into(), "swap-y-for-x P a 100 0".into()]),
+        ),
+        (
+            format!("D4 row 4a ({variant}): 2^80 X into 2^80 X and 1997 Y"),
+            with(s(TWO_80, "1997"), &[format!("swap-x-for-y P b {TWO_80} 0")]),
+        ),
+        (
+            format!("D4 row 4b ({variant}): 2^80 - 1 X into 2^80 X and 1997 Y"),
+            with(s(TWO_80, "1997"), &[format!("swap-x-for-y P b {two_80_less} 0")]),
+        ),
+        (
+            format!("D4 row 5 ({variant}): add and burn 10 shares after the 906 swap"),
+            with(
+                s("1000", "10000"),
+                &[
+                    "swap-x-for-y P a 100 906".into(),
+                    "add-liquidity P b 10 10 91".into(),
+                    "add-liquidity P b 10 11 90".into(),
+                    "add-liquidity P b 10 11 91".into(),
+                    "remove-liquidity P b 10 12 90".into(),
+                    "remove-liquidity P b 10 11 91".into(),
+                    "remove-liquidity P b 11 11 90".into(),
+                    "remove-liquidity P b 10 11 90".into(),
+                    "remove-liquidity P a 1000 1100 9095".into(),
+                    "seed P b 1 1".into(),
+                ],
+            ),
+        ),
+        (format!("cap on deposits ({variant}): seed CAP + 1, then CAP"), {
+            let mut lines = deploy_pool(tx, ty, swapped);
+            lines.extend([format!("approve {tx} a P {c}"), format!("approve {ty} a P {c}")]);
+            lines.extend([
+                format!("seed P a {} 1", &*CAP + 1u8),
+                format!("seed P a 1 {}", &*CAP + 1u8),
+                format!("seed P a {c} {c}"),
+                "swap-x-for-y P a 1 0".into(),
+                "seed P a 1 1".into(),
+            ]);
+            lines
+        }),
+        (
+            format!("cap on shares ({variant}): add up to CAP shares, then one more"),
+            with(
+                s("1000", "1000"),
+                &[
+                    format!("add-liquidity P a {} {c} {c}", minus(999)),
+                    format!("add-liquidity P a {} {c} {c}", minus(1000)),
+                    format!("add-liquidity P a 1 {c} {c}"),
+                ],
+            ),
+        ),
+        (
+            format!("cap on swaps ({variant}): x + d up to CAP, then one more"),
+            with(
+                s("1000", "10000"),
+                &[
+                    format!("swap-x-for-y P a {} 0", minus(999)),
+                    format!("swap-x-for-y P a {} 0", minus(1000)),
+                    "swap-x-for-y P a 1 0 value 1".into(),
+                    "swap-y-for-x P b 1 1 value 1".into(),
+                ],
+            ),
+        ),
+    ]
+}
+
+/// The misbehaving doubles of the table in `src/oracle/double.rs`, and a token without code.
+fn failures() -> Vec<Section> {
+    let c = cap();
+    let pool_over_double = |mode: u32, nth: u32| -> Vec<String> {
+        vec![
+            format!("deploy D a a {SUPPLY} {mode} {nth}"),
+            format!("deploy X a a {SUPPLY}"),
+            "deploy P a X D".into(),
+            "transfer X a b 1000000".into(),
+            format!("approve X a P {c}"),
+            format!("approve D a P {c}"),
+            format!("approve X b P {c}"),
+            format!("approve D b P {c}"),
+        ]
+    };
+    let mut out = vec![
+        ("constructor: two distinct tokens with code".to_owned(), {
+            let mut lines = vec![format!("deploy X a a {SUPPLY}"), format!("deploy Y a a {SUPPLY}")];
+            lines.extend(
+                ["deploy P a X X", "deploy P a zero Y", "deploy P a X zero", "deploy P a X Y value 1"]
+                    .map(String::from),
+            );
+            lines.push(format!("deploy-args P a 0x{}", "00".repeat(32)));
+            lines.push(format!("deploy-args P a 0x01{}{}{}", "00".repeat(11), "11".repeat(20), "00".repeat(32)));
+            lines.push("deploy P a X Y".into());
+            lines
+        }),
+        ("a token without code".to_owned(), {
+            let mut lines =
+                vec![format!("deploy X a a {SUPPLY}"), "deploy P a X e".into(), format!("approve X a P {c}")];
+            lines.extend(["seed P a 1000 10000", "deploy P a e X", "seed P a 1000 10000"].map(String::from));
+            lines
+        }),
+        ("D4 row 6: false on the second transferFrom of a deposit".to_owned(), {
+            let mut lines = pool_over_double(1, 1);
+            lines.push("seed P a 1000 10000".into());
+            lines
+        }),
+        ("false on a later deposit, until a direct call takes the count".to_owned(), {
+            let mut lines = pool_over_double(1, 2);
+            lines.extend(
+                [
+                    "seed P a 1000 10000",
+                    "add-liquidity P a 10 100 1000",
+                    "transfer D a b 1",
+                    "add-liquidity P a 10 100 1000",
+                ]
+                .map(String::from),
+            );
+            lines
+        }),
+    ];
+    for (mode, what) in [(2, "no data"), (3, "31 bytes"), (4, "64 bytes"), (5, "a dirty bool 2"), (6, "a revert")] {
+        let mut lines = pool_over_double(mode, 2);
+        lines.extend(
+            [
+                "seed P a 1000 10000",
+                "swap-x-for-y P b 100 0",
+                "swap-y-for-x P a 100 0",
+                "remove-liquidity P a 10 0 0",
+                "transfer D a b 1",
+                "approve D b P 7",
+                "swap-x-for-y P b 100 0",
+            ]
+            .map(String::from),
+        );
+        out.push((format!("mode {mode}, {what}, on the second call"), lines));
+        let mut lines = pool_over_double(mode, 0);
+        lines.extend(["seed P a 1000 10000", "transfer D a b 1", "transfer-from P a a b 0"].map(String::from));
+        out.push((format!("mode {mode}, {what}, on every call"), lines));
+    }
+    out
+}
+
+/// The seeded histories: seed 1 with three providers over 10³² of each token, X created first; seed 2 with two
+/// providers over 10²¹, Y created first and the pool's X.
+fn histories() -> Vec<(u64, &'static str, &'static str, bool, Vec<pool::Step>)> {
+    let providers = |names: &[&str]| names.iter().map(|x| address(x)).collect::<Vec<_>>();
+    vec![
+        (1, "X", "Y", false, pool::history(1, &providers(&["a", "b", "c"]), &n(HISTORY_SUPPLY), 240)),
+        (2, "Y", "X", true, pool::history(2, &providers(&["a", "b"]), &n("1000000000000000000000"), 240)),
+    ]
+}
+
+/// The name of `a` in a rendered history: an account, or the pool.
+fn name(a: &Address) -> &'static str {
+    if *a == Target::Pool.address() {
+        return "P";
+    }
+    ACCOUNTS.iter().find(|(_, x)| Address::parse(x).unwrap() == *a).expect("a listed account").0
+}
+
+/// One history step as a `SCENARIOS` line, with X and Y named `tx` and `ty`.
+fn line(step: &pool::Step, tx: &str, ty: &str) -> String {
+    let token = match step.target {
+        Target::X => tx,
+        Target::Y => ty,
+        Target::Pool => "P",
+    };
+    let who = name(&step.caller);
+    let text = match &step.action {
+        Action::Transfer { to, amount } => format!("transfer {token} {who} {} {amount}", name(to)),
+        Action::Approve { spender, amount } => format!("approve {token} {who} {} {amount}", name(spender)),
+        Action::Swap { x_for_y, amount_in, min_out } => {
+            let op = if *x_for_y { "swap-x-for-y" } else { "swap-y-for-x" };
+            format!("{op} P {who} {amount_in} {min_out}")
+        }
+        Action::Seed { amount_x, amount_y } => format!("seed P {who} {amount_x} {amount_y}"),
+        Action::AddLiquidity { shares, max_x, max_y } => format!("add-liquidity P {who} {shares} {max_x} {max_y}"),
+        Action::RemoveLiquidity { shares, min_x, min_y } => {
+            format!("remove-liquidity P {who} {shares} {min_x} {min_y}")
+        }
+        other => panic!("a pool history has no {other:?}"),
+    };
+    if step.value == 0 { text } else { format!("{text} value {}", step.value) }
+}
+
+/// Every section of the file, in order.
+fn sections() -> Vec<Section> {
+    let mut out = examples("X", "Y", false);
+    out.extend(examples("Y", "X", true));
+    out.extend(failures());
+    for (seed, tx, ty, swapped, steps) in histories() {
+        let supply = if seed == 1 { HISTORY_SUPPLY.to_owned() } else { "1000000000000000000000".to_owned() };
+        let tokens = if swapped { [ty, tx] } else { [tx, ty] };
+        let mut lines: Vec<String> = tokens.iter().map(|t| format!("deploy {t} a a {supply}")).collect();
+        lines.push(format!("deploy P a {tx} {ty}"));
+        lines.extend(steps.iter().map(|s| line(s, tx, ty)));
+        let title = format!("Seeded history: SplitMix64 seed {seed}, {} calls (oracle::pool::history)", steps.len());
+        out.push((title, lines));
+    }
+    out
+}
+
+/// Renders the `SCENARIOS` of the crate `pool`. The file is derived, never edited.
+fn render(pool: &str) -> String {
+    let mut out = vec![
+        "# RFC 0018: the pool's transactions over two tokens, inputs only. The ORACLE models compute every result."
+            .to_owned(),
+        "# Generated by tests/pool.rs from D4's examples, the token doubles and the seeded histories; rerun with"
+            .to_owned(),
+        "# RATTLE_EVM_BLESS=1 to record. A contract name stands for its latest deployment's address.".to_owned(),
+    ];
+    out.extend(ACCOUNTS.iter().map(|(n, a)| format!("account {n} {a}")));
+    out.extend(contracts(pool).iter().map(|(n, s)| format!("contract {n} {s}")));
+    for (title, lines) in sections() {
+        out.push(String::new());
+        out.push(format!("# {title}."));
+        out.extend(lines);
+    }
+    out.join("\n") + "\n"
+}
+
+/// One step as the model ran it: its section, its text, what it did (`None` for a revert) and the world and
+/// deployments after it.
+struct Row {
+    section: String,
+    text: String,
+    outcome: Option<Outcome>,
+    world: World,
+    current: BTreeMap<String, Address>,
+}
+
+/// Runs `text` through the world model alone, placing the k-th successful deployment at an address made of
+/// the byte `0x40 + k`. Every step must keep the accounting invariants.
+fn drive(text: &str) -> Vec<Row> {
+    let d = Deployments::parse(text).unwrap();
+    let kinds: BTreeMap<&str, Kind> = oracles().iter().map(|(s, o)| (*s, Kind::of(o).unwrap())).collect();
+    let titles: Vec<&str> = text.lines().collect();
+    let (mut world, mut current) = (World::default(), BTreeMap::<String, Address>::new());
+    let mut rows = vec![];
+    let mut created = 0u8;
+    for line in &d.steps {
+        let section = titles[..line.line].iter().rev().find(|l| l.starts_with("# ")).unwrap().to_string();
+        let lookup = |name: &str| current.get(name).copied();
+        let outcome = match &line.kind {
+            LineKind::Deploy(creation) => {
+                let kind = kinds[d.set(&line.contract).unwrap()];
+                let args = d.creation_args(creation, kind.constructor(), &lookup).unwrap();
+                let at = Address([0x40 + created; 20]);
+                world.deploy(kind, at, &args, line.value).map(|(next, out)| {
+                    created += 1;
+                    world = next;
+                    current.insert(line.contract.clone(), at);
+                    out
+                })
+            }
+            LineKind::Call(words) => {
+                let action = d.action(words, &lookup).unwrap();
+                let to = current[&line.contract];
+                world.call(to, line.sender, &action, line.value).unwrap().map(|(next, out)| {
+                    world = next;
+                    out
+                })
+            }
+        };
+        world.invariant().unwrap_or_else(|e| panic!("after `{}`: {e}", line.text));
+        rows.push(Row { section, text: line.text.clone(), outcome, world: world.clone(), current: current.clone() });
+    }
+    rows
+}
+
+/// The rows of the section whose comment starts with `# {title}`.
+fn section<'a>(rows: &'a [Row], title: &str) -> Vec<&'a Row> {
+    let found: Vec<&Row> = rows.iter().filter(|r| r.section.starts_with(&format!("# {title}"))).collect();
+    assert!(!found.is_empty(), "no section `{title}`");
+    found
+}
+
+/// The one row with `text` in the section `title`.
+fn row<'a>(rows: &'a [Row], title: &str, text: &str) -> &'a Row {
+    let found: Vec<&Row> = section(rows, title).into_iter().filter(|r| r.text == text).collect();
+    assert_eq!(found.len(), 1, "`{text}` in `{title}`");
+    found[0]
+}
+
+fn words(values: &[u64]) -> Vec<u8> {
+    values.iter().flat_map(|v| to_word(&BigUint::from(*v))).collect()
+}
+
+fn reserves(r: &Row) -> (BigUint, BigUint) {
+    r.world.pool(&r.current["P"]).unwrap().reserves()
+}
+
+/// A token's `Transfer` log, encoded by hand from the ERC-20 event signature.
+fn transfer(emitter: Address, from: Address, to: Address, value: u64) -> (Address, ExpectedLog) {
+    let topics = vec![keccak256(b"Transfer(address,address,uint256)"), from.word(), to.word()];
+    (emitter, ExpectedLog { topics, data: to_word(&BigUint::from(value)).to_vec() })
+}
+
+/// D4 row 1, in both deployment orders and layouts: 906 Y for 100 X, exactly 100 X of allowance spent, reserves
+/// (1100, 9094), and the product rising from 10,000,000 to 10,003,400. The logs are X's pull, Y's payout and
+/// then the pool's `Swap`, each from its own contract.
+#[test]
+fn row_1_pays_906() {
+    let rows = drive(&render("pool"));
+    for (variant, tx, ty) in [(IN_ORDER, "X", "Y"), (SWAPPED, "Y", "X")] {
+        let title = format!("D4 row 1 ({variant})");
+        let r = row(&rows, &title, "swap-x-for-y P a 100 906");
+        let out = r.outcome.as_ref().expect("the swap succeeds");
+        assert_eq!(out.output, words(&[906]));
+        let (a, p, x, y) = (address("a"), r.current["P"], r.current[tx], r.current[ty]);
+        let swap = ExpectedLog {
+            topics: vec![keccak256(b"Swap(address,uint256,uint256,bool)"), a.word()],
+            data: words(&[100, 906, 1]),
+        };
+        assert_eq!(out.logs, vec![transfer(x, a, p, 100), transfer(y, p, a, 906), (p, swap)]);
+        assert_eq!(reserves(r), (BigUint::from(1100u32), BigUint::from(9094u32)));
+        let (rx, ry) = reserves(r);
+        assert_eq!(rx * ry, BigUint::from(10_003_400u32));
+        let ledger = r.world.ledger(&x).unwrap();
+        let before = row(&rows, &title, "seed P a 1000 10000").world.ledger(&x).unwrap().allowance(a, p);
+        assert_eq!(ledger.allowance(a, p), before - 100u8, "exactly 100 X of allowance");
+        assert_eq!(ledger.balance_of(p), BigUint::from(1100u32));
+        assert_eq!(out.writes.len(), 3, "X, Y and the pool write");
+    }
+}
+
+/// D4 rows 2 and 3: a minimum of 907, an allowance of 99 and an output that rounds to zero each revert and
+/// change nothing; 100 Y pays 9 X.
+#[test]
+fn rows_2_and_3_revert_or_pay_9() {
+    let rows = drive(&render("pool"));
+    for variant in [IN_ORDER, SWAPPED] {
+        let title = format!("D4 row 2 ({variant})");
+        let reverted: Vec<&str> =
+            section(&rows, &title).iter().filter(|r| r.outcome.is_none()).map(|r| r.text.as_str()).collect();
+        assert_eq!(reverted, ["swap-x-for-y P a 100 907", "swap-x-for-y P a 100 906"]);
+        let rows2 = section(&rows, &title);
+        let last = rows2.last().unwrap();
+        assert_eq!(reserves(last), (BigUint::from(1000u32), BigUint::from(10_000u32)));
+        let title = format!("D4 row 3 ({variant})");
+        assert!(row(&rows, &title, "swap-y-for-x P a 1 0").outcome.is_none());
+        assert_eq!(row(&rows, &title, "swap-y-for-x P a 100 0").outcome.as_ref().unwrap().output, words(&[9]));
+    }
+}
+
+/// D4 row 4: with reserves of 2⁸⁰ X and 1,997 Y, 2⁸⁰ X pays 997 Y and one unit less pays 996.
+#[test]
+fn row_4_pays_997_and_996() {
+    let rows = drive(&render("pool"));
+    for variant in [IN_ORDER, SWAPPED] {
+        let a = row(&rows, &format!("D4 row 4a ({variant})"), &format!("swap-x-for-y P b {TWO_80} 0"));
+        assert_eq!(a.outcome.as_ref().unwrap().output, words(&[997]));
+        let less = format!("swap-x-for-y P b {} 0", n(TWO_80) - 1u8);
+        let b = row(&rows, &format!("D4 row 4b ({variant})"), &less);
+        assert_eq!(b.outcome.as_ref().unwrap().output, words(&[996]));
+    }
+}
+
+/// D4 row 5: after the 906 swap Bob adds 10 shares for (11, 91) and burns them for (11, 90); each bound one
+/// unit tighter reverts. Alice then burns all 1,000 shares for (1100, 9095), which empties the pool, and Bob
+/// can seed it again.
+#[test]
+fn row_5_adds_and_burns_10_shares() {
+    let rows = drive(&render("pool"));
+    for variant in [IN_ORDER, SWAPPED] {
+        let title = format!("D4 row 5 ({variant})");
+        let rows5 = section(&rows, &title);
+        let got: Vec<(&str, Option<Vec<u8>>)> =
+            rows5.iter().skip(SETUP).map(|r| (r.text.as_str(), r.outcome.as_ref().map(|o| o.output.clone()))).collect();
+        let want = vec![
+            ("swap-x-for-y P a 100 906", Some(words(&[906]))),
+            ("add-liquidity P b 10 10 91", None),
+            ("add-liquidity P b 10 11 90", None),
+            ("add-liquidity P b 10 11 91", Some(words(&[11, 91]))),
+            ("remove-liquidity P b 10 12 90", None),
+            ("remove-liquidity P b 10 11 91", None),
+            ("remove-liquidity P b 11 11 90", None),
+            ("remove-liquidity P b 10 11 90", Some(words(&[11, 90]))),
+            ("remove-liquidity P a 1000 1100 9095", Some(words(&[1100, 9095]))),
+            ("seed P b 1 1", Some(words(&[1]))),
+        ];
+        assert_eq!(got, want, "{variant}");
+        let drained = rows5[rows5.len() - 2];
+        let p = drained.world.pool(&drained.current["P"]).unwrap();
+        assert_eq!((p.reserves(), p.total_shares()), ((BigUint::ZERO, BigUint::ZERO), BigUint::ZERO));
+    }
+}
+
+/// D4 row 6: a double that returns false on the deposit's second `transferFrom` reverts the seed, so X's
+/// pull, its allowance debit and its log are undone and no share is minted. A later deposit fails the same way,
+/// since the revert also undoes the double's count, until a direct call takes the second count.
+#[test]
+fn row_6_a_false_return_reverts_the_deposit() {
+    let rows = drive(&render("pool"));
+    let first = row(&rows, "D4 row 6", "seed P a 1000 10000");
+    assert!(first.outcome.is_none());
+    let (x, p, a) = (first.current["X"], first.current["P"], address("a"));
+    assert_eq!(first.world.ledger(&x).unwrap().allowance(a, p), *CAP, "the allowance debit is undone");
+    assert_eq!(first.world.ledger(&x).unwrap().balance_of(p), BigUint::ZERO);
+    assert_eq!(first.world.pool(&p).unwrap().total_shares(), BigUint::ZERO);
+    let later = "false on a later deposit";
+    let adds: Vec<bool> = section(&rows, later)
+        .iter()
+        .filter(|r| r.text.starts_with("add-liquidity"))
+        .map(|r| r.outcome.is_some())
+        .collect();
+    assert_eq!(adds, [false, true]);
+    let direct = row(&rows, later, "transfer D a b 1").outcome.as_ref().unwrap();
+    assert_eq!((direct.output.clone(), direct.logs.len()), (vec![0; 32], 0), "false, and nothing moves");
+}
+
+/// Each malformed return reverts the pool call that receives it, on a pull and on a payout, but not a direct
+/// call; a reverting double reverts both. A token without code makes every deposit revert.
+#[test]
+fn malformed_returns_and_missing_code_revert_the_pool_call() {
+    let rows = drive(&render("pool"));
+    for mode in 2..=6 {
+        let rows_m = section(&rows, &format!("mode {mode}, "));
+        let ok = |text: &str| -> Vec<bool> {
+            rows_m.iter().filter(|r| r.text == text).map(|r| r.outcome.is_some()).collect()
+        };
+        assert_eq!(ok("seed P a 1000 10000"), [true, false], "mode {mode}: honest first call, then every call");
+        assert_eq!(ok("swap-y-for-x P a 100 0"), [false], "mode {mode}: the pull");
+        assert_eq!(ok("remove-liquidity P a 10 0 0"), [false], "mode {mode}: the payout");
+        let direct = mode != 6;
+        assert_eq!(ok("transfer D a b 1"), [direct, direct], "mode {mode}: a direct call");
+        assert_eq!(ok("swap-x-for-y P b 100 0"), [false, direct], "mode {mode}: after the direct call");
+    }
+    let seeds: Vec<bool> = section(&rows, "a token without code")
+        .iter()
+        .filter(|r| r.text.starts_with("seed"))
+        .map(|r| r.outcome.is_some())
+        .collect();
+    assert_eq!(seeds, [false, false]);
+}
+
+/// Deposits and swaps reach exactly `CAP` and no further, and the constructor rejects equal, zero and
+/// malformed arguments.
+#[test]
+fn the_caps_and_the_constructor_hold() {
+    let rows = drive(&render("pool"));
+    let c = cap();
+    for variant in [IN_ORDER, SWAPPED] {
+        let ok = |title: &str, setup: usize| -> Vec<bool> {
+            let rows = section(&rows, &format!("{title} ({variant})"));
+            rows.iter().skip(setup).map(|r| r.outcome.is_some()).collect()
+        };
+        assert_eq!(ok("cap on deposits", 5), [false, false, true, false, false]);
+        let p = row(&rows, &format!("cap on deposits ({variant})"), &format!("seed P a {c} {c}"));
+        assert_eq!(reserves(p), (CAP.clone(), CAP.clone()));
+        assert_eq!(ok("cap on shares", SETUP), [false, true, false]);
+        assert_eq!(ok("cap on swaps", SETUP), [false, true, false, false]);
+    }
+    let deploys: Vec<bool> = section(&rows, "constructor").iter().skip(2).map(|r| r.outcome.is_some()).collect();
+    assert_eq!(deploys, [false, false, false, false, false, false, true]);
+}
+
+/// Each history is reproducible, keeps the invariants, and makes every method both succeed and fail.
+#[test]
+fn the_histories_reach_both_outcomes_of_every_method() {
+    let steps = |h: Vec<(u64, &str, &str, bool, Vec<pool::Step>)>| h.into_iter().map(|h| h.4).collect::<Vec<_>>();
+    let all = steps(histories());
+    assert_eq!(all, steps(histories()), "the generator is deterministic");
+    assert_ne!(all[0], all[1], "the seeds differ");
+    let rows = drive(&render("pool"));
+    for (seed, ..) in histories() {
+        let rows_h = section(&rows, &format!("Seeded history: SplitMix64 seed {seed}"));
+        let mut outcomes: BTreeMap<&str, [usize; 2]> = BTreeMap::new();
+        for r in &rows_h[3..] {
+            let method = r.text.split(' ').next().unwrap();
+            outcomes.entry(method).or_default()[usize::from(r.outcome.is_some())] += 1;
+        }
+        println!("seed {seed}: method → [failed, succeeded] = {outcomes:?}");
+        for method in ["approve", "swap-x-for-y", "swap-y-for-x", "seed", "add-liquidity", "remove-liquidity"] {
+            let [failed, succeeded] = outcomes.get(method).copied().unwrap_or_default();
+            assert!(failed > 0 && succeeded > 0, "seed {seed}: {method} failed {failed} and succeeded {succeeded}");
+        }
+        assert!(rows_h.len() > 200, "seed {seed}: at least 200 calls");
+    }
+}
+
+/// Each pool crate's recorded file matches its sources, and differs from the other's only in its pool's set.
+#[test]
+fn the_pool_scenarios_are_rendered_from_their_sources() {
+    for pool in POOLS {
+        let text = render(pool);
+        let d = Deployments::parse(&text).unwrap();
+        assert_eq!((d.accounts.len(), d.contracts.len()), (ACCOUNTS.len(), contracts(pool).len()));
+        snapshot(&format!("rattle/examples/{pool}/SCENARIOS"), &text);
+    }
+    assert_eq!(render("pool").replace("contract P pool\n", "contract P pool_alt\n"), render("pool_alt"));
+}
+
+/// Creation and runtime code of the one contract in the Solidity `source`, compiled as `rattle-evm test` compiles
+/// a `SETS` file's `solidity` set.
+fn solidity(solc: &Path, source: &Path) -> (Vec<u8>, Vec<u8>) {
+    let compiled = solc::compile_solidity(solc, source).unwrap();
+    (compiled.creation, compiled.runtime)
+}
+
+/// The artifact sets of a reference run: `pool` from the Solidity `pool_source`, `double` from
+/// `TokenDouble.sol`, and `token` and `token_alt` from `tokens`.
+fn sets(solc: &Path, pool_source: &Path, tokens: [(&str, ArtifactSet); 2]) -> BTreeMap<String, ArtifactSet> {
+    let o = oracles();
+    let (pc, pr) = solidity(solc, pool_source);
+    let (dc, dr) = solidity(solc, &fixture("TokenDouble.sol"));
+    let mut out = BTreeMap::from([
+        ("pool".to_owned(), ArtifactSet::bytecode(pc, pr, &o["pool"]).unwrap()),
+        ("double".to_owned(), ArtifactSet::bytecode(dc, dr, &o["double"]).unwrap()),
+    ]);
+    for (name, set) in tokens {
+        out.insert(name.to_owned(), set);
+    }
+    out
+}
+
+/// The Solidity reference token for both token sets, at RFC 0007's `token` roots.
+fn reference_tokens(solc: &Path) -> [(&'static str, ArtifactSet); 2] {
+    let o = oracles();
+    let token = || {
+        let (c, r) = solidity(solc, &root().join("tests/fixtures/token/ReferenceToken.sol"));
+        ArtifactSet::bytecode(c, r, &o["token"]).unwrap()
+    };
+    [("token", token()), ("token_alt", token())]
+}
+
+fn run(sets: &BTreeMap<String, ArtifactSet>, anvil: &Path) -> Report {
+    run_file("pool", sets, anvil)
+}
+
+/// Runs the `SCENARIOS` of the crate `pool` on `sets`.
+fn run_file(pool: &str, sets: &BTreeMap<String, ArtifactSet>, anvil: &Path) -> Report {
+    let d = Deployments::parse(&std::fs::read_to_string(example_dir(pool).join("SCENARIOS")).unwrap()).unwrap();
+    evmtest::run_deployments(sets, anvil, &d).unwrap().0
+}
+
+/// The line label of the step `text` in the section whose comment starts with `# {title}`.
+fn line_of(title: &str, text: &str) -> String {
+    let file = std::fs::read_to_string(example_dir("pool").join("SCENARIOS")).unwrap();
+    let lines: Vec<&str> = file.lines().collect();
+    let start = lines.iter().position(|l| l.starts_with(&format!("# {title}"))).expect("the section");
+    let i = start + lines[start..].iter().position(|l| *l == text).expect("the step in the section");
+    format!("SCENARIOS line {} `{text}`", i + 1)
+}
+
+/// The hand-written reference pool, the reference token and the doubles pass every step of the file: the D4
+/// examples in both deployment orders, the failure fixtures and both seeded histories.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn the_reference_pool_agrees_with_the_model() {
+    let (solc, anvil) = tools();
+    let report = run(&sets(&solc, &fixture("ReferencePool.sol"), reference_tokens(&solc)), &anvil);
+    assert!(report.failed.is_empty(), "{:#?}", &report.failed[..report.failed.len().min(20)]);
+    println!("reference pool: {} checks passed", report.passed.len());
+}
+
+/// The reference pool over the Rattle token plans, `token` and `token_alt`, published over the real token
+/// export: the pool settles against both layouts, and the token plans get their malformed and unknown calls.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn the_reference_pool_trades_the_rattle_tokens() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let o = oracles();
+    let plan = |name: &'static str| {
+        let dir = publish(&tmp.path().join(name), &solc, "token/real-token", Some(&declared(name)));
+        (name, ArtifactSet::published(&dir, &o[name]).unwrap())
+    };
+    let report = run(&sets(&solc, &fixture("ReferencePool.sol"), [plan("token"), plan("token_alt")]), &anvil);
+    assert!(report.failed.is_empty(), "{:#?}", &report.failed[..report.failed.len().min(20)]);
+    println!("reference pool over the Rattle tokens: {} checks passed", report.passed.len());
+}
+
+/// Negative controls: a pool without the fee pays 909 Y in D4's first case, and one that ignores a token's
+/// return data accepts the false deposit. The model must report each at the named step.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn the_runner_rejects_pool_mutants() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let source = std::fs::read_to_string(fixture("ReferencePool.sol")).unwrap();
+    let mutants = [
+        (
+            "fee-less",
+            "out = 997 * d * y / (1000 * x + 997 * d);",
+            "out = d * y / (x + d);",
+            line_of("D4 row 1 (X then Y)", "swap-x-for-y P a 100 906"),
+            "returns the model's data: 0x000000000000000000000000000000000000000000000000000000000000038d",
+        ),
+        (
+            "return data unchecked",
+            "require(ok && ret.length == 32 && abi.decode(ret, (uint256)) == 1);",
+            "require(ok);",
+            line_of("D4 row 6", "seed P a 1000 10000"),
+            "reverts with empty data and no logs",
+        ),
+    ];
+    for (what, from, to, step, needle) in mutants {
+        assert_eq!(source.matches(from).count(), 1, "{what}: `{from}` must occur once");
+        let path = tmp.path().join(format!("{}.sol", what.replace(' ', "_")));
+        std::fs::write(&path, source.replacen(from, to, 1)).unwrap();
+        let report = run(&sets(&solc, &path, reference_tokens(&solc)), &anvil);
+        let first = report.failed.first().cloned().unwrap_or_default();
+        assert!(first.starts_with(&step), "{what}: the first failure is not at {step}: {first}");
+        assert!(
+            report.failed.iter().any(|f| f.starts_with(&step) && f.contains(needle)),
+            "{what}: {step} does not report `{needle}`: {:#?}",
+            report.failed.iter().take(5).collect::<Vec<_>>()
+        );
+        println!("{what}: first rejected at {step}; {} failures", report.failed.len());
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// The Rattle pool plans over the real export of `rattle/examples/pool`.
+
+/// The real export of the pool's items.
+const POOL_EXPORT: &str = "pool/real-pool";
+
+/// Both pool plans lower over the real export to D3's interface, and differ in their roots and endpoint order.
+#[test]
+fn the_pool_plans_lower_to_d3s_abi() {
+    let lower = |name: &str| codegen::contract(&load(POOL_EXPORT), Some(&wrapper(&declared(name)))).unwrap();
+    let ((abi, yul), (alt_abi, alt_yul)) = (lower("pool"), lower("pool_alt"));
+    let signatures = |abi: &codegen::abi::Abi| {
+        let mut s: Vec<String> = abi.functions.iter().map(|f| f.signature()).collect();
+        s.sort();
+        s
+    };
+    let mut want: Vec<String> = pool::SIGNATURES.iter().map(|s| (*s).to_owned()).collect();
+    want.sort();
+    assert_eq!(signatures(&abi), want);
+    assert_eq!(signatures(&alt_abi), want);
+    let order = |abi: &codegen::abi::Abi| abi.functions.iter().map(|f| f.signature()).collect::<Vec<_>>();
+    assert_ne!(order(&abi), order(&alt_abi), "another endpoint order");
+    assert_ne!(yul, alt_yul, "other roots");
+    let events: Vec<String> = abi
+        .json()
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["type"] == "event")
+        .map(|e| e["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(events, ["Swap", "Deposit", "Withdraw"]);
+}
+
+/// The Rattle pool sets of a run: `pool` (or `pool_alt`) and both tokens published over their real exports,
+/// and the hand-written double. Not proved.
+fn rattle_sets(tmp: &Path, solc: &Path, pool: &str) -> BTreeMap<String, ArtifactSet> {
+    let o = oracles();
+    let (dc, dr) = solidity(solc, &fixture("TokenDouble.sol"));
+    let mut out = BTreeMap::from([("double".to_owned(), ArtifactSet::bytecode(dc, dr, &o["double"]).unwrap())]);
+    for (name, fixture) in [("token", "token/real-token"), ("token_alt", "token/real-token"), (pool, POOL_EXPORT)] {
+        let dir = publish(&tmp.join(name), solc, fixture, Some(&declared(name)));
+        out.insert(name.to_owned(), ArtifactSet::published(&dir, &o[name]).unwrap());
+    }
+    out
+}
+
+/// Both Rattle pool plans pass every step of their file against the Rattle tokens and the doubles: D4's examples
+/// in both deployment orders and token layouts, the caps, the constructor, the doubles and both seeded
+/// histories. `pool_alt`'s runtime under `pool`'s model fails only where the layout shows.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn the_rattle_pools_agree_with_the_model() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    for pool in POOLS {
+        let sets = rattle_sets(&tmp.path().join(pool), &solc, pool);
+        let report = run_file(pool, &sets, &anvil);
+        assert!(report.failed.is_empty(), "{pool}: {:#?}", &report.failed[..report.failed.len().min(20)]);
+        println!("{pool}: {} checks passed", report.passed.len());
+    }
+    let mut cross = rattle_sets(&tmp.path().join("cross"), &solc, "pool_alt");
+    let alt = cross.remove("pool_alt").unwrap();
+    let kind = Kind::of(&oracles()["pool"]).unwrap();
+    cross.insert("pool".to_owned(), ArtifactSet { kind, ..alt });
+    let report = run_file("pool", &cross, &anvil);
+    let layout = |f: &String| f.contains(" slot: ") || f.contains(": writes exactly the model's positions: ");
+    let other: Vec<&String> =
+        report.failed.iter().filter(|f| !layout(f) && !f.contains(": agrees with the model: ")).collect();
+    assert!(report.failed.iter().any(layout), "the pool model must reject pool_alt's layout");
+    assert!(other.is_empty(), "pool_alt differs from pool beyond its layout: {:#?}", &other[..other.len().min(20)]);
+}
+
+/// `rattle-evm test-deployments` runs the pool's whole file with the published pool and token directories as
+/// `--set`s and the double as a `--solidity-set`, and refuses a record inside any directory, not only the last.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn test_deployments_runs_the_pool_scenarios_with_the_double() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let dirs: Vec<(&str, PathBuf)> =
+        [("pool", POOL_EXPORT), ("token", "token/real-token"), ("token_alt", "token/real-token")]
+            .into_iter()
+            .map(|(name, fixture)| (name, publish(&tmp.path().join(name), &solc, fixture, Some(&declared(name)))))
+            .collect();
+    let cli = |record: &Path| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rattle-evm"));
+        cmd.arg("test-deployments").arg(example_dir("pool").join("SCENARIOS"));
+        for (name, dir) in &dirs {
+            cmd.arg("--set").arg(name).arg(dir).arg(example_dir(name).join("ORACLE"));
+        }
+        cmd.arg("--solidity-set").arg("double").arg(fixture("TokenDouble.sol")).arg(fixture("double.ORACLE"));
+        cmd.arg("--record").arg(record).arg("--solc").arg(&solc).arg("--anvil").arg(&anvil);
+        cmd.output().unwrap()
+    };
+    let inside = cli(&dirs[0].1.join("record.json"));
+    let stderr = String::from_utf8_lossy(&inside.stderr);
+    assert!(!inside.status.success() && stderr.contains("is inside the artifact directory"), "{stderr}");
+    assert!(!dirs[0].1.join("record.json").exists());
+    let record = tmp.path().join("record.json");
+    let out = cli(&record);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{}\n{}", stdout, String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("set double: compiling") && stdout.contains(", 0 failed"), "{stdout}");
+    let record: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
+    let sets = record["sets"].as_object().unwrap();
+    assert_eq!(sets.keys().collect::<Vec<_>>(), ["double", "pool", "token", "token_alt"]);
+}
+
+/// The dispatcher case of `signature`, as a range of `yul`.
+fn case(yul: &str, signature: &str) -> std::ops::Range<usize> {
+    let selector = hex::encode(&keccak256(signature.as_bytes())[..4]);
+    let start = yul.find(&format!("case 0x{selector} {{")).unwrap_or_else(|| panic!("no case for {signature}"));
+    let end = start + yul[start..].find("\n            }\n").expect("the case ends");
+    start..end
+}
+
+/// The pool's fee dropped from both swap items, so that the quote is `⌊d·y / (x + d)⌋`: 909 in D4's first case.
+fn feeless(yul: &str) -> String {
+    let mut yul = yul.to_owned();
+    for item in ["fn_swap_quote", "fn_swap_settle"] {
+        yul = edit_fn(&yul, item, "mul(997, p_4)", "p_4", 2);
+        yul = edit_fn(&yul, item, "mul(1000, p_0)", "p_0", 2);
+    }
+    yul
+}
+
+/// Every `require ok == true` after a token call dropped: the call still needs code, success and one canonical
+/// bool, but `false` passes.
+fn ignores_returns(yul: &str) -> String {
+    let checks = |l: &str| {
+        let l = l.trim();
+        l.starts_with("if iszero(eq(x") && l.ends_with("_0, 1)) { revert(0, 0) }")
+    };
+    assert_eq!(yul.lines().filter(|l| checks(l)).count(), 10, "two token calls in each of five endpoints");
+    yul.lines().filter(|l| !checks(l)).map(|l| format!("{l}\n")).collect()
+}
+
+/// `swapXForY` pays Y out before it pulls X in: the two token calls change places.
+fn pays_first(yul: &str) -> String {
+    let range = case(yul, "swapXForY(uint256,uint256)");
+    let body = &yul[range.clone()];
+    let line_of = |needle: &str| {
+        let at = body.find(needle).unwrap_or_else(|| panic!("no `{needle}` in swapXForY"));
+        body[..at].rfind('\n').unwrap() + 1
+    };
+    let (pull, pay, event) = (line_of(":= sload(0)"), line_of(":= sload(1)"), line_of("mstore(0, a_0)"));
+    assert!(pull < pay && pay < event);
+    let swapped = format!("{}{}{}{}", &body[..pull], &body[pay..event], &body[pull..pay], &body[event..]);
+    format!("{}{swapped}{}", &yul[..range.start], &yul[range.end..])
+}
+
+/// `addLiquidity`'s cost rounds down: both cost items drop the `S − 1` that makes their quotient a ceiling.
+fn rounds_down(yul: &str) -> String {
+    let yul = edit_fn(yul, "fn_join_terms", "fn_mul_add(p_2, p_4, t_14)", "fn_mul_add(p_2, p_4, 0)", 1);
+    edit_fn(&yul, "fn_join_cost", "fn_mul_add(p_2, p_4, t_23)", "fn_mul_add(p_2, p_4, 0)", 1)
+}
+
+/// RFC 0018's negative controls on the Rattle pool: each mutant of its generated runtime must first fail at the
+/// step that exposes it, with the named check. A fee-less pool pays 909 in D4's first case, a pool that ignores
+/// a token's return accepts the double's `false`, a pool that pays before it pulls emits the token logs in the
+/// wrong order, and a cost that rounds down admits a deposit one unit short.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn the_runner_rejects_rattle_pool_mutants() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    type Mutate = fn(&str) -> String;
+    let mutants: [(&str, Mutate, String, &str); 4] = [
+        (
+            "fee-less",
+            feeless,
+            line_of("D4 row 1 (X then Y)", "swap-x-for-y P a 100 906"),
+            "returns the model's data: 0x000000000000000000000000000000000000000000000000000000000000038d",
+        ),
+        (
+            "token return ignored",
+            ignores_returns,
+            line_of("D4 row 6", "seed P a 1000 10000"),
+            "reverts with empty data and no logs",
+        ),
+        (
+            "pays out before pulling in",
+            pays_first,
+            line_of("D4 row 1 (X then Y)", "swap-x-for-y P a 100 906"),
+            "emits exactly the model's logs",
+        ),
+        (
+            "addLiquidity rounds down",
+            rounds_down,
+            line_of("D4 row 5 (X then Y)", "add-liquidity P b 10 11 90"),
+            "reverts with empty data and no logs",
+        ),
+    ];
+    for (i, (what, mutate, step, needle)) in mutants.into_iter().enumerate() {
+        let sets = rattle_sets(&tmp.path().join(format!("m{i}")), &solc, "pool");
+        let dir = tmp.path().join(format!("m{i}")).join("pool").join("pool");
+        let yul = std::fs::read_to_string(dir.join("pool.yul")).unwrap();
+        let mutated = mutate(&yul);
+        assert_ne!(mutated, yul, "{what}: the edit changed nothing");
+        swap_bytecode(&dir, &solc, &mutated);
+        let mut sets = sets;
+        sets.insert("pool".to_owned(), ArtifactSet::published(&dir, &oracles()["pool"]).unwrap());
+        let report = run(&sets, &anvil);
+        let first = report.failed.first().cloned().unwrap_or_default();
+        assert!(first.starts_with(&step), "{what}: the first failure is not at {step}: {first}");
+        assert!(
+            report.failed.iter().any(|f| f.starts_with(&step) && f.contains(needle)),
+            "{what}: {step} does not report `{needle}`: {:#?}",
+            report.failed.iter().take(5).collect::<Vec<_>>()
+        );
+        println!("{what}: first rejected at {step}; {} failures", report.failed.len());
+    }
+}

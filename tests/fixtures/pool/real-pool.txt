@@ -1,0 +1,722 @@
+rattle-evm-mir 5
+adapter rattle-evm-export 0.5.0
+compiler 178810e5606b0129
+limits max-type-depth 128
+crate pool
+target //examples/pool:pool
+functions 11
+function 746159080762751783 pool::mul_add
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 3 u128 u128 u128
+result term.1
+locals 50
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 var term.1
+local 4 var u128
+local 5 var u128
+local 6 var u128
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var u128
+local 20 var u128
+local 21 var u128
+local 22 var u128
+local 23 var u128
+local 24 var u128
+local 25 var u128
+local 26 var u128
+local 27 var u128
+local 28 var u128
+local 29 var u128
+local 30 var u128
+local 31 var u128
+local 32 var u128
+local 33 var u128
+local 34 var u128
+local 35 var u128
+local 36 var u128
+local 37 var u128
+local 38 var u128
+local 39 var u128
+local 40 var u128
+local 41 var u128
+local 42 var non-null
+local 43 var non-null
+local 44 var usize
+local 45 var u32
+local 46 var unit
+local 47 var raw-pointer
+local 48 var non-null
+local 49 var non-null
+ops 40 40
+op 0 assign 14 operand wide-const u128 10633823966279326983230456482242756607
+op 1 assign 4 binary sub strict u128 copy 14 copy 0
+op 2 assign 15 operand wide-const u128 10633823966279326983230456482242756607
+op 3 assign 5 binary sub strict u128 copy 15 copy 1
+op 4 assign 16 operand wide-const u128 10633823966279326983230456482242756607
+op 5 assign 6 binary sub strict u128 copy 16 copy 2
+op 6 assign 17 operand wide-const u128 18446744073709551616
+op 7 assign 7 binary rem strict u128 copy 0 copy 17
+op 8 assign 18 operand wide-const u128 18446744073709551616
+op 9 assign 8 binary div strict u128 copy 0 copy 18
+op 10 assign 19 operand wide-const u128 18446744073709551616
+op 11 assign 9 binary rem strict u128 copy 1 copy 19
+op 12 assign 20 operand wide-const u128 18446744073709551616
+op 13 assign 10 binary div strict u128 copy 1 copy 20
+op 14 assign 21 binary mul strict u128 copy 7 copy 9
+op 15 assign 23 operand wide-const u128 18446744073709551616
+op 16 assign 22 binary rem strict u128 copy 2 copy 23
+op 17 assign 11 binary add strict u128 copy 21 copy 22
+op 18 assign 26 binary mul strict u128 copy 7 copy 10
+op 19 assign 27 binary mul strict u128 copy 8 copy 9
+op 20 assign 25 binary add strict u128 copy 26 copy 27
+op 21 assign 29 operand wide-const u128 18446744073709551616
+op 22 assign 28 binary div strict u128 copy 2 copy 29
+op 23 assign 24 binary add strict u128 copy 25 copy 28
+op 24 assign 31 operand wide-const u128 18446744073709551616
+op 25 assign 30 binary div strict u128 copy 11 copy 31
+op 26 assign 12 binary add strict u128 copy 24 copy 30
+op 27 assign 32 binary mul strict u128 copy 8 copy 10
+op 28 assign 34 operand wide-const u128 18446744073709551616
+op 29 assign 33 binary div strict u128 copy 12 copy 34
+op 30 assign 13 binary add strict u128 copy 32 copy 33
+op 31 assign 37 operand wide-const u128 18446744073709551616
+op 32 assign 36 binary rem strict u128 copy 11 copy 37
+op 33 assign 40 operand wide-const u128 18446744073709551616
+op 34 assign 39 binary rem strict u128 copy 12 copy 40
+op 35 assign 41 operand wide-const u128 18446744073709551616
+op 36 assign 38 binary mul strict u128 copy 39 copy 41
+op 37 assign 35 binary add strict u128 copy 36 copy 38
+op 38 assign 3 construct term.1 0 2 copy 35 copy 13
+op 39 return copy 3
+end
+function 12614067619425664017 pool::swap_quote
+generics 0 3
+terms 3
+term 0 type u128
+term 1 tuple 4 0 0 0 0
+term 2 tuple 2 0 0
+entry start
+params 6 u128 u128 u128 u128 u128 u128
+result term.1
+locals 32
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 var term.1
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var u128
+local 20 var u128
+local 21 var u128
+local 22 var u128
+local 23 var term.2
+local 24 var non-null
+local 25 var non-null
+local 26 var usize
+local 27 var u32
+local 28 var unit
+local 29 var raw-pointer
+local 30 var non-null
+local 31 var non-null
+ops 19 19
+op 0 assign 7 binary sub strict u128 const u128 0 copy 1
+op 1 assign 8 binary sub strict u128 const u128 0 copy 3
+op 2 assign 9 binary sub strict u128 const u128 0 copy 5
+op 3 assign 10 binary add strict u128 copy 0 copy 4
+op 4 assign 20 operand wide-const u128 5192296858534827628530496329220095
+op 5 assign 11 binary sub strict u128 copy 20 copy 10
+op 6 assign 21 operand wide-const u128 5192296858534827628530496329220095
+op 7 assign 12 binary sub strict u128 copy 21 copy 2
+op 8 assign 13 binary sub strict u128 copy 0 const u128 1
+op 9 assign 14 binary sub strict u128 copy 2 const u128 1
+op 10 assign 15 binary sub strict u128 copy 4 const u128 1
+op 11 assign 16 binary mul strict u128 const u128 997 copy 4
+op 12 assign 22 binary mul strict u128 const u128 1000 copy 0
+op 13 assign 17 binary add strict u128 copy 22 copy 16
+op 14 call 23 746159080762751783 3 copy 16 copy 2 const u128 0
+op 15 assign 18 extract copy 23 0 0
+op 16 assign 19 extract copy 23 0 1
+op 17 assign 6 construct term.1 0 4 copy 18 copy 19 copy 17 const u128 0
+op 18 return copy 6
+end
+function 6975991276847424672 pool::swap_settle
+generics 0 3
+terms 3
+term 0 type u128
+term 1 tuple 6 0 0 0 0 0 0
+term 2 tuple 2 0 0
+entry start
+params 12 u128 u128 u128 u128 u128 u128 u128 u128 u128 u128 u128 u128
+result term.1
+locals 55
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 param u128
+local 7 param u128
+local 8 param u128
+local 9 param u128
+local 10 param u128
+local 11 param u128
+local 12 var term.1
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var u128
+local 20 var u128
+local 21 var u128
+local 22 var u128
+local 23 var u128
+local 24 var u128
+local 25 var u128
+local 26 var u128
+local 27 var u128
+local 28 var u128
+local 29 var u128
+local 30 var u128
+local 31 var u128
+local 32 var u128
+local 33 var u128
+local 34 var u128
+local 35 var u128
+local 36 var u128
+local 37 var u128
+local 38 var u128
+local 39 var u128
+local 40 var u128
+local 41 var u128
+local 42 var u128
+local 43 var u128
+local 44 var u128
+local 45 var term.2
+local 46 var term.2
+local 47 var non-null
+local 48 var non-null
+local 49 var usize
+local 50 var u32
+local 51 var unit
+local 52 var raw-pointer
+local 53 var non-null
+local 54 var non-null
+ops 36 36
+op 0 assign 13 binary sub strict u128 const u128 0 copy 1
+op 1 assign 14 binary sub strict u128 const u128 0 copy 3
+op 2 assign 15 binary sub strict u128 const u128 0 copy 5
+op 3 assign 16 binary sub strict u128 const u128 0 copy 9
+op 4 assign 17 binary sub strict u128 const u128 0 copy 11
+op 5 assign 18 binary sub strict u128 const u128 0 copy 7
+op 6 assign 19 binary add strict u128 copy 0 copy 4
+op 7 assign 40 operand wide-const u128 5192296858534827628530496329220095
+op 8 assign 20 binary sub strict u128 copy 40 copy 19
+op 9 assign 41 operand wide-const u128 5192296858534827628530496329220095
+op 10 assign 21 binary sub strict u128 copy 41 copy 2
+op 11 assign 42 operand wide-const u128 5192296858534827628530496329220095
+op 12 assign 22 binary sub strict u128 copy 42 copy 8
+op 13 assign 23 binary sub strict u128 copy 0 const u128 1
+op 14 assign 24 binary sub strict u128 copy 2 const u128 1
+op 15 assign 25 binary sub strict u128 copy 4 const u128 1
+op 16 assign 26 binary mul strict u128 const u128 997 copy 4
+op 17 assign 43 binary mul strict u128 const u128 1000 copy 0
+op 18 assign 27 binary add strict u128 copy 43 copy 26
+op 19 assign 44 binary sub strict u128 copy 27 copy 10
+op 20 assign 28 binary sub strict u128 copy 44 const u128 1
+op 21 call 45 746159080762751783 3 copy 8 copy 27 copy 10
+op 22 assign 29 extract copy 45 0 0
+op 23 assign 30 extract copy 45 0 1
+op 24 call 46 746159080762751783 3 copy 26 copy 2 const u128 0
+op 25 assign 31 extract copy 46 0 0
+op 26 assign 32 extract copy 46 0 1
+op 27 assign 33 binary sub strict u128 copy 31 copy 29
+op 28 assign 34 binary sub strict u128 copy 29 copy 31
+op 29 assign 35 binary sub strict u128 copy 32 copy 30
+op 30 assign 36 binary sub strict u128 copy 30 copy 32
+op 31 assign 37 binary sub strict u128 copy 8 const u128 1
+op 32 assign 38 binary sub strict u128 copy 8 copy 6
+op 33 assign 39 binary sub strict u128 copy 2 copy 8
+op 34 assign 12 construct term.1 0 6 copy 8 const u128 0 copy 19 const u128 0 copy 39 const u128 0
+op 35 return copy 12
+end
+function 2985740125803340506 pool::seed
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 4 u128 u128 u128 u128
+result term.1
+locals 21
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 var term.1
+local 5 var u128
+local 6 var u128
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var u128
+local 13 var non-null
+local 14 var non-null
+local 15 var usize
+local 16 var u32
+local 17 var unit
+local 18 var raw-pointer
+local 19 var non-null
+local 20 var non-null
+ops 10 10
+op 0 assign 5 binary sub strict u128 const u128 0 copy 1
+op 1 assign 6 binary sub strict u128 const u128 0 copy 3
+op 2 assign 11 operand wide-const u128 5192296858534827628530496329220095
+op 3 assign 7 binary sub strict u128 copy 11 copy 0
+op 4 assign 12 operand wide-const u128 5192296858534827628530496329220095
+op 5 assign 8 binary sub strict u128 copy 12 copy 2
+op 6 assign 9 binary sub strict u128 copy 0 const u128 1
+op 7 assign 10 binary sub strict u128 copy 2 const u128 1
+op 8 assign 4 construct term.1 0 2 copy 0 const u128 0
+op 9 return copy 4
+end
+function 7004596240096255542 pool::capped
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 2 u128 u128
+result term.1
+locals 14
+local 0 param u128
+local 1 param u128
+local 2 var term.1
+local 3 var u128
+local 4 var u128
+local 5 var u128
+local 6 var non-null
+local 7 var non-null
+local 8 var usize
+local 9 var u32
+local 10 var unit
+local 11 var raw-pointer
+local 12 var non-null
+local 13 var non-null
+ops 5 5
+op 0 assign 3 binary sub strict u128 const u128 0 copy 1
+op 1 assign 5 operand wide-const u128 5192296858534827628530496329220095
+op 2 assign 4 binary sub strict u128 copy 5 copy 0
+op 3 assign 2 construct term.1 0 2 copy 0 const u128 0
+op 4 return copy 2
+end
+function 9047827359325646757 pool::join_terms
+generics 0 3
+terms 3
+term 0 type u128
+term 1 tuple 4 0 0 0 0
+term 2 tuple 2 0 0
+entry start
+params 6 u128 u128 u128 u128 u128 u128
+result term.1
+locals 28
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 var term.1
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var term.2
+local 20 var non-null
+local 21 var non-null
+local 22 var usize
+local 23 var u32
+local 24 var unit
+local 25 var raw-pointer
+local 26 var non-null
+local 27 var non-null
+ops 15 15
+op 0 assign 7 binary sub strict u128 const u128 0 copy 1
+op 1 assign 8 binary sub strict u128 const u128 0 copy 3
+op 2 assign 9 binary sub strict u128 const u128 0 copy 5
+op 3 assign 10 binary add strict u128 copy 0 copy 2
+op 4 assign 17 operand wide-const u128 5192296858534827628530496329220095
+op 5 assign 11 binary sub strict u128 copy 17 copy 10
+op 6 assign 18 operand wide-const u128 5192296858534827628530496329220095
+op 7 assign 12 binary sub strict u128 copy 18 copy 4
+op 8 assign 13 binary sub strict u128 copy 2 const u128 1
+op 9 assign 14 binary sub strict u128 copy 0 const u128 1
+op 10 call 19 746159080762751783 3 copy 2 copy 4 copy 14
+op 11 assign 15 extract copy 19 0 0
+op 12 assign 16 extract copy 19 0 1
+op 13 assign 6 construct term.1 0 4 copy 15 copy 16 copy 0 const u128 0
+op 14 return copy 6
+end
+function 11185636948912791265 pool::join_cost
+generics 0 3
+terms 3
+term 0 type u128
+term 1 tuple 4 0 0 0 0
+term 2 tuple 2 0 0
+entry start
+params 12 u128 u128 u128 u128 u128 u128 u128 u128 u128 u128 u128 u128
+result term.1
+locals 47
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 param u128
+local 7 param u128
+local 8 param u128
+local 9 param u128
+local 10 param u128
+local 11 param u128
+local 12 var term.1
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var u128
+local 20 var u128
+local 21 var u128
+local 22 var u128
+local 23 var u128
+local 24 var u128
+local 25 var u128
+local 26 var u128
+local 27 var u128
+local 28 var u128
+local 29 var u128
+local 30 var u128
+local 31 var u128
+local 32 var u128
+local 33 var u128
+local 34 var u128
+local 35 var u128
+local 36 var term.2
+local 37 var term.2
+local 38 var bool
+local 39 var non-null
+local 40 var non-null
+local 41 var usize
+local 42 var u32
+local 43 var unit
+local 44 var raw-pointer
+local 45 var non-null
+local 46 var non-null
+ops 28 30
+op 0 assign 13 binary sub strict u128 const u128 0 copy 1
+op 1 assign 14 binary sub strict u128 const u128 0 copy 3
+op 2 assign 15 binary sub strict u128 const u128 0 copy 5
+op 3 assign 16 binary sub strict u128 const u128 0 copy 9
+op 4 assign 17 binary sub strict u128 const u128 0 copy 11
+op 5 assign 18 binary add strict u128 copy 0 copy 2
+op 6 assign 34 operand wide-const u128 5192296858534827628530496329220095
+op 7 assign 19 binary sub strict u128 copy 34 copy 18
+op 8 assign 20 binary add strict u128 copy 4 copy 8
+op 9 assign 35 operand wide-const u128 5192296858534827628530496329220095
+op 10 assign 21 binary sub strict u128 copy 35 copy 20
+op 11 assign 22 binary sub strict u128 copy 2 const u128 1
+op 12 assign 23 binary sub strict u128 copy 0 const u128 1
+op 13 assign 24 binary sub strict u128 copy 23 copy 10
+op 14 call 36 746159080762751783 3 copy 8 copy 0 copy 10
+op 15 assign 25 extract copy 36 0 0
+op 16 assign 26 extract copy 36 0 1
+op 17 call 37 746159080762751783 3 copy 2 copy 4 copy 23
+op 18 assign 27 extract copy 37 0 0
+op 19 assign 28 extract copy 37 0 1
+op 20 assign 29 binary sub strict u128 copy 27 copy 25
+op 21 assign 30 binary sub strict u128 copy 25 copy 27
+op 22 assign 31 binary sub strict u128 copy 28 copy 26
+op 23 assign 32 binary sub strict u128 copy 26 copy 28
+op 24 assign 38 binary eq - u128 copy 7 const u128 0
+op 25 cond copy 38 then 1 else 1
+op 25.then.0 assign 33 binary sub strict u128 copy 6 copy 8
+op 25.else.0 assign 33 operand const u128 0
+op 26 assign 12 construct term.1 0 4 copy 8 const u128 0 copy 20 const u128 0
+op 27 return copy 12
+end
+function 1757885729854521749 pool::exit_terms
+generics 0 3
+terms 3
+term 0 type u128
+term 1 tuple 4 0 0 0 0
+term 2 tuple 2 0 0
+entry start
+params 6 u128 u128 u128 u128 u128 u128
+result term.1
+locals 27
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 var term.1
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var term.2
+local 19 var non-null
+local 20 var non-null
+local 21 var usize
+local 22 var u32
+local 23 var unit
+local 24 var raw-pointer
+local 25 var non-null
+local 26 var non-null
+ops 14 14
+op 0 assign 7 binary sub strict u128 const u128 0 copy 1
+op 1 assign 8 binary sub strict u128 const u128 0 copy 3
+op 2 assign 9 binary sub strict u128 const u128 0 copy 5
+op 3 assign 16 operand wide-const u128 5192296858534827628530496329220095
+op 4 assign 10 binary sub strict u128 copy 16 copy 0
+op 5 assign 17 operand wide-const u128 5192296858534827628530496329220095
+op 6 assign 11 binary sub strict u128 copy 17 copy 4
+op 7 assign 12 binary sub strict u128 copy 2 const u128 1
+op 8 assign 13 binary sub strict u128 copy 0 copy 2
+op 9 call 18 746159080762751783 3 copy 2 copy 4 const u128 0
+op 10 assign 14 extract copy 18 0 0
+op 11 assign 15 extract copy 18 0 1
+op 12 assign 6 construct term.1 0 4 copy 14 copy 15 copy 0 const u128 0
+op 13 return copy 6
+end
+function 15834658602073879752 pool::exit_payout
+generics 0 3
+terms 3
+term 0 type u128
+term 1 tuple 4 0 0 0 0
+term 2 tuple 2 0 0
+entry start
+params 12 u128 u128 u128 u128 u128 u128 u128 u128 u128 u128 u128 u128
+result term.1
+locals 48
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 param u128
+local 7 param u128
+local 8 param u128
+local 9 param u128
+local 10 param u128
+local 11 param u128
+local 12 var term.1
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var u128
+local 20 var u128
+local 21 var u128
+local 22 var u128
+local 23 var u128
+local 24 var u128
+local 25 var u128
+local 26 var u128
+local 27 var u128
+local 28 var u128
+local 29 var u128
+local 30 var u128
+local 31 var u128
+local 32 var u128
+local 33 var u128
+local 34 var u128
+local 35 var u128
+local 36 var u128
+local 37 var u128
+local 38 var term.2
+local 39 var term.2
+local 40 var non-null
+local 41 var non-null
+local 42 var usize
+local 43 var u32
+local 44 var unit
+local 45 var raw-pointer
+local 46 var non-null
+local 47 var non-null
+ops 29 29
+op 0 assign 13 binary sub strict u128 const u128 0 copy 1
+op 1 assign 14 binary sub strict u128 const u128 0 copy 3
+op 2 assign 15 binary sub strict u128 const u128 0 copy 5
+op 3 assign 16 binary sub strict u128 const u128 0 copy 9
+op 4 assign 17 binary sub strict u128 const u128 0 copy 11
+op 5 assign 18 binary sub strict u128 const u128 0 copy 7
+op 6 assign 35 operand wide-const u128 5192296858534827628530496329220095
+op 7 assign 19 binary sub strict u128 copy 35 copy 0
+op 8 assign 36 operand wide-const u128 5192296858534827628530496329220095
+op 9 assign 20 binary sub strict u128 copy 36 copy 4
+op 10 assign 21 binary sub strict u128 copy 2 const u128 1
+op 11 assign 22 binary sub strict u128 copy 0 copy 2
+op 12 assign 23 binary sub strict u128 copy 4 copy 8
+op 13 assign 37 binary sub strict u128 copy 0 copy 10
+op 14 assign 24 binary sub strict u128 copy 37 const u128 1
+op 15 call 38 746159080762751783 3 copy 8 copy 0 copy 10
+op 16 assign 25 extract copy 38 0 0
+op 17 assign 26 extract copy 38 0 1
+op 18 call 39 746159080762751783 3 copy 2 copy 4 const u128 0
+op 19 assign 27 extract copy 39 0 0
+op 20 assign 28 extract copy 39 0 1
+op 21 assign 29 binary sub strict u128 copy 27 copy 25
+op 22 assign 30 binary sub strict u128 copy 25 copy 27
+op 23 assign 31 binary sub strict u128 copy 28 copy 26
+op 24 assign 32 binary sub strict u128 copy 26 copy 28
+op 25 assign 33 binary sub strict u128 copy 8 const u128 1
+op 26 assign 34 binary sub strict u128 copy 8 copy 6
+op 27 assign 12 construct term.1 0 4 copy 8 const u128 0 copy 23 const u128 0
+op 28 return copy 12
+end
+function 18439430384989672587 pool::credit_shares
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 4 0 0 0 0
+entry start
+params 6 u128 u128 u128 u128 u128 u128
+result term.1
+locals 23
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 var term.1
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var non-null
+local 16 var non-null
+local 17 var usize
+local 18 var u32
+local 19 var unit
+local 20 var raw-pointer
+local 21 var non-null
+local 22 var non-null
+ops 10 10
+op 0 assign 7 binary sub strict u128 const u128 0 copy 1
+op 1 assign 8 binary sub strict u128 const u128 0 copy 5
+op 2 assign 9 binary sub strict u128 const u128 0 copy 3
+op 3 assign 10 binary sub strict u128 copy 0 copy 2
+op 4 assign 11 binary add strict u128 copy 0 copy 4
+op 5 assign 14 operand wide-const u128 5192296858534827628530496329220095
+op 6 assign 12 binary sub strict u128 copy 14 copy 11
+op 7 assign 13 binary add strict u128 copy 2 copy 4
+op 8 assign 6 construct term.1 0 4 copy 11 const u128 0 copy 13 const u128 0
+op 9 return copy 6
+end
+function 4046933381776762672 pool::debit_shares
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 4 0 0 0 0
+entry start
+params 6 u128 u128 u128 u128 u128 u128
+result term.1
+locals 24
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 var term.1
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var non-null
+local 17 var non-null
+local 18 var usize
+local 19 var u32
+local 20 var unit
+local 21 var raw-pointer
+local 22 var non-null
+local 23 var non-null
+ops 11 11
+op 0 assign 7 binary sub strict u128 const u128 0 copy 1
+op 1 assign 8 binary sub strict u128 const u128 0 copy 5
+op 2 assign 9 binary sub strict u128 const u128 0 copy 3
+op 3 assign 15 operand wide-const u128 5192296858534827628530496329220095
+op 4 assign 10 binary sub strict u128 copy 15 copy 0
+op 5 assign 11 binary sub strict u128 copy 0 copy 2
+op 6 assign 12 binary sub strict u128 copy 4 const u128 1
+op 7 assign 13 binary sub strict u128 copy 2 copy 4
+op 8 assign 14 binary sub strict u128 copy 0 copy 4
+op 9 assign 6 construct term.1 0 4 copy 14 const u128 0 copy 13 const u128 0
+op 10 return copy 6
+end

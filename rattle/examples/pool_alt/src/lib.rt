@@ -1,0 +1,350 @@
+//! RFC 0018: `pool`'s items. Its contract keeps the pool at other roots and lists the endpoints in another order.
+//!
+//! The constant-product pool's arithmetic, as items with proved contracts.
+//!
+//! A 256-bit word is two `u128` limbs, low limb first: `v = lo + 2¹²⁸·hi` (`specs.word`). Every amount is
+//! at most CAP = 2¹¹² − 1, so it fits its low limb and each item checks that its high limb is zero. Products
+//! reach 2²³⁴, so `mul_add` forms `a·b + c` from 64-bit digits as two limbs, without a branch.
+//!
+//! A quotient comes from outside as a certificate `(q, r)`, which the RFC 0018 `divmod` builtin computes. An
+//! item checks `q·den + r = num` and `r < den` with strict operations, so the EVM's guard admits exactly the
+//! precondition. The precondition states that equation by the limbs `mul_add` returns for each side
+//! (`specs.low`, `specs.high`), which are the terms the guard computes; each item's `ensures` restates it
+//! over the naturals, and `proofs/Certificates.antt` proves the converse. Then the quotient is the exact
+//! floor, or the ceiling where the numerator adds `den − 1`.
+
+/// `a·b + c` as two limbs, low first, for operands below 2¹²³. The limbs are `specs.low` and `specs.high`.
+#[total]
+pub fn mul_add(a: u128, b: u128, c: u128) -> (u128, u128)
+    requires { a < 2 ^ 123 }
+    requires { b < 2 ^ 123 }
+    requires { c < 2 ^ 123 }
+    ensures { result.0 + 2 ^ 128 * result.1 ≡ a * b + c }
+    ensures { result.0 ≡ specs.low a b c }
+    ensures { result.1 ≡ specs.high a b c }
+{
+    let _a = 10633823966279326983230456482242756607 - a;
+    let _b = 10633823966279326983230456482242756607 - b;
+    let _c = 10633823966279326983230456482242756607 - c;
+    let a0 = a % 18446744073709551616;
+    let a1 = a / 18446744073709551616;
+    let b0 = b % 18446744073709551616;
+    let b1 = b / 18446744073709551616;
+    let t0 = a0 * b0 + c % 18446744073709551616;
+    prove! { a1 < 2 ^ 59 };
+    prove! { b1 < 2 ^ 59 };
+    prove! { a0 * b1 < 2 ^ 123 };
+    prove! { a1 * b0 < 2 ^ 123 };
+    let t1 = a0 * b1 + a1 * b0 + c / 18446744073709551616 + t0 / 18446744073709551616;
+    let hi = a1 * b1 + t1 / 18446744073709551616;
+    (t0 % 18446744073709551616 + (t1 % 18446744073709551616) * 18446744073709551616, hi)
+}
+
+/// The swap's quotient terms for input reserve `x`, output reserve `y` and input `d`: the numerator
+/// `997·d·y` and the denominator `1000·x + 997·d`. All three are positive and `x + d` and `y` are at most CAP.
+#[total]
+pub fn swap_quote(xl: u128, xh: u128, yl: u128, yh: u128, dl: u128, dh: u128) -> (u128, u128, u128, u128)
+    requires { specs.word xl xh + specs.word dl dh < 2 ^ 112 }
+    requires { specs.word yl yh < 2 ^ 112 }
+    requires { 0 < specs.word xl xh }
+    requires { 0 < specs.word yl yh }
+    requires { 0 < specs.word dl dh }
+    ensures { specs.word result.0 result.1 ≡ 997 * specs.word dl dh * specs.word yl yh }
+    ensures { specs.word result.2 result.3 ≡ 1000 * specs.word xl xh + 997 * specs.word dl dh }
+{
+    let _xh = 0 - xh;
+    let _yh = 0 - yh;
+    let _dh = 0 - dh;
+    let nx = xl + dl;
+    let _nx = 5192296858534827628530496329220095 - nx;
+    let _y = 5192296858534827628530496329220095 - yl;
+    let _x0 = xl - 1;
+    let _y0 = yl - 1;
+    let _d0 = dl - 1;
+    let m = 997 * dl;
+    let den = 1000 * xl + m;
+    let (lo, hi) = mul_add(m, yl, 0);
+    (lo, hi, den, 0)
+}
+
+/// Checks the certificate `(q, r)` of the swap's quotient and settles: returns the output
+/// `out = ⌊997·d·y / (1000·x + 997·d)⌋` and the new reserves `(x + d, y − out)`. The output must be positive
+/// and at least `minOut`. Then `0 < out < y`, and the reserve product does not fall.
+#[total]
+pub fn swap_settle(
+    xl: u128, xh: u128, yl: u128, yh: u128, dl: u128, dh: u128,
+    ml: u128, mh: u128, ql: u128, qh: u128, rl: u128, rh: u128,
+) -> (u128, u128, u128, u128, u128, u128)
+    requires { specs.word xl xh + specs.word dl dh < 2 ^ 112 }
+    requires { specs.word yl yh < 2 ^ 112 }
+    requires { 0 < specs.word xl xh }
+    requires { 0 < specs.word yl yh }
+    requires { 0 < specs.word dl dh }
+    requires { specs.word ql qh < 2 ^ 112 }
+    requires { specs.word rl rh < 1000 * specs.word xl xh + 997 * specs.word dl dh }
+    requires { specs.low ql (1000 * xl + 997 * dl) rl ≡ specs.low (997 * dl) yl 0 }
+    requires { specs.high ql (1000 * xl + 997 * dl) rl ≡ specs.high (997 * dl) yl 0 }
+    requires { 0 < specs.word ql qh }
+    requires { specs.word ml mh ≤ specs.word ql qh }
+    ensures { specs.word ql qh * (1000 * specs.word xl xh + 997 * specs.word dl dh) + specs.word rl rh ≡ 997 * specs.word dl dh * specs.word yl yh }
+    ensures { specs.word result.0 result.1 ≡ 997 * specs.word dl dh * specs.word yl yh / (1000 * specs.word xl xh + 997 * specs.word dl dh) }
+    ensures { 0 < specs.word result.0 result.1 }
+    ensures { specs.word result.0 result.1 < specs.word yl yh }
+    ensures { specs.word ml mh ≤ specs.word result.0 result.1 }
+    ensures { specs.word result.2 result.3 ≡ specs.word xl xh + specs.word dl dh }
+    ensures { specs.word result.4 result.5 ≡ specs.word yl yh - specs.word result.0 result.1 }
+    ensures { specs.word result.2 result.3 < 2 ^ 112 }
+    ensures { specs.word result.4 result.5 < 2 ^ 112 }
+    ensures { specs.word xl xh * specs.word yl yh ≤ specs.word result.2 result.3 * specs.word result.4 result.5 }
+{
+    let _xh = 0 - xh;
+    let _yh = 0 - yh;
+    let _dh = 0 - dh;
+    let _qh = 0 - qh;
+    let _rh = 0 - rh;
+    let _mh = 0 - mh;
+    let nx = xl + dl;
+    let _nx = 5192296858534827628530496329220095 - nx;
+    let _y = 5192296858534827628530496329220095 - yl;
+    let _q = 5192296858534827628530496329220095 - ql;
+    let _x0 = xl - 1;
+    let _y0 = yl - 1;
+    let _d0 = dl - 1;
+    let m = 997 * dl;
+    let den = 1000 * xl + m;
+    let _r = den - rl - 1;
+    let (plo, phi) = mul_add(ql, den, rl);
+    let (nlo, nhi) = mul_add(m, yl, 0);
+    let _lo = nlo - plo;
+    let _lo2 = plo - nlo;
+    let _hi = nhi - phi;
+    let _hi2 = phi - nhi;
+    let _q0 = ql - 1;
+    let _min = ql - ml;
+    prove! { ql * (1000 * xl + 997 * dl) + rl ≡ 997 * dl * yl };
+    prove! { ql * den < yl * den };
+    prove! { ql < yl };
+    let ny = yl - ql;
+    prove! { ql ≡ 997 * dl * yl / (1000 * xl + 997 * dl) };
+    prove! { dl * ql ≤ dl * yl };
+    prove! { 1000 * (xl * ql) + 997 * (dl * ql) ≤ 997 * (dl * yl) };
+    prove! { xl * yl ≤ (xl + dl) * (yl - ql) };
+    (ql, 0, nx, 0, ny, 0)
+}
+
+/// The first deposit: both amounts positive and at most CAP. Returns the shares minted, one per unit of X.
+#[total]
+pub fn seed(al: u128, ah: u128, bl: u128, bh: u128) -> (u128, u128)
+    requires { 0 < specs.word al ah }
+    requires { specs.word al ah < 2 ^ 112 }
+    requires { 0 < specs.word bl bh }
+    requires { specs.word bl bh < 2 ^ 112 }
+    ensures { specs.word result.0 result.1 ≡ specs.word al ah }
+{
+    let _ah = 0 - ah;
+    let _bh = 0 - bh;
+    let _a = 5192296858534827628530496329220095 - al;
+    let _b = 5192296858534827628530496329220095 - bl;
+    let _a0 = al - 1;
+    let _b0 = bl - 1;
+    (al, 0)
+}
+
+/// An amount argument that no other item bounds, such as a deposit's maximum: at most CAP. Returns it.
+#[total]
+pub fn capped(al: u128, ah: u128) -> (u128, u128)
+    requires { specs.word al ah < 2 ^ 112 }
+    ensures { specs.word result.0 result.1 ≡ specs.word al ah }
+{
+    let _ah = 0 - ah;
+    let _a = 5192296858534827628530496329220095 - al;
+    (al, 0)
+}
+
+/// The quotient terms of the cost of `s` new shares in a reserve `r` with `S` shares outstanding: the
+/// numerator `s·r + S − 1` and the denominator `S`, so that the quotient is `⌈s·r / S⌉`.
+#[total]
+pub fn join_terms(tl: u128, th: u128, sl: u128, sh: u128, rl: u128, rh: u128) -> (u128, u128, u128, u128)
+    requires { 0 < specs.word tl th }
+    requires { 0 < specs.word sl sh }
+    requires { specs.word tl th + specs.word sl sh < 2 ^ 112 }
+    requires { specs.word rl rh < 2 ^ 112 }
+    ensures { specs.word result.0 result.1 ≡ specs.word sl sh * specs.word rl rh + specs.word tl th - 1 }
+    ensures { specs.word result.2 result.3 ≡ specs.word tl th }
+{
+    let _th = 0 - th;
+    let _sh = 0 - sh;
+    let _rh = 0 - rh;
+    let total = tl + sl;
+    let _total = 5192296858534827628530496329220095 - total;
+    let _r = 5192296858534827628530496329220095 - rl;
+    let _s0 = sl - 1;
+    let below = tl - 1;
+    let (lo, hi) = mul_add(sl, rl, below);
+    (lo, hi, tl, 0)
+}
+
+/// Checks the certificate `(q, rem)` of `⌈s·r / S⌉` and returns that cost `c` and the reserve `r + c`. The
+/// cost must be at most `max`, and `S + s` and `r + c` at most CAP.
+#[total]
+pub fn join_cost(
+    tl: u128, th: u128, sl: u128, sh: u128, rl: u128, rh: u128,
+    ml: u128, mh: u128, ql: u128, qh: u128, el: u128, eh: u128,
+) -> (u128, u128, u128, u128)
+    requires { 0 < specs.word tl th }
+    requires { 0 < specs.word sl sh }
+    requires { specs.word tl th + specs.word sl sh < 2 ^ 112 }
+    requires { specs.word rl rh + specs.word ql qh < 2 ^ 112 }
+    requires { specs.word el eh < specs.word tl th }
+    requires { specs.low ql tl el ≡ specs.low sl rl (tl - 1) }
+    requires { specs.high ql tl el ≡ specs.high sl rl (tl - 1) }
+    requires { specs.word ql qh ≤ specs.word ml mh }
+    ensures { specs.word ql qh * specs.word tl th + specs.word el eh ≡ specs.word sl sh * specs.word rl rh + specs.word tl th - 1 }
+    ensures { specs.word result.0 result.1 ≡ (specs.word sl sh * specs.word rl rh + specs.word tl th - 1) / specs.word tl th }
+    ensures { specs.word sl sh * specs.word rl rh ≤ specs.word result.0 result.1 * specs.word tl th }
+    ensures { specs.word result.0 result.1 * specs.word tl th < specs.word sl sh * specs.word rl rh + specs.word tl th }
+    ensures { specs.word result.0 result.1 ≤ specs.word ml mh }
+    ensures { specs.word result.2 result.3 ≡ specs.word rl rh + specs.word result.0 result.1 }
+    ensures { specs.word result.2 result.3 < 2 ^ 112 }
+{
+    let _th = 0 - th;
+    let _sh = 0 - sh;
+    let _rh = 0 - rh;
+    let _qh = 0 - qh;
+    let _eh = 0 - eh;
+    let total = tl + sl;
+    let _total = 5192296858534827628530496329220095 - total;
+    let nr = rl + ql;
+    let _nr = 5192296858534827628530496329220095 - nr;
+    let _s0 = sl - 1;
+    let below = tl - 1;
+    let _e = below - el;
+    let (plo, phi) = mul_add(ql, tl, el);
+    let (nlo, nhi) = mul_add(sl, rl, below);
+    let _lo = nlo - plo;
+    let _lo2 = plo - nlo;
+    let _hi = nhi - phi;
+    let _hi2 = phi - nhi;
+    let _m = if mh == 0 { ml - ql } else { 0 };
+    prove! { ql * tl + el ≡ sl * rl + tl - 1 };
+    prove! { ql ≡ (sl * rl + tl - 1) / tl };
+    (ql, 0, nr, 0)
+}
+
+/// The quotient terms of the payout for burning `s` of `S` shares from a reserve `r`: the numerator `s·r` and
+/// the denominator `S`, so that the quotient is `⌊s·r / S⌋`.
+#[total]
+pub fn exit_terms(tl: u128, th: u128, sl: u128, sh: u128, rl: u128, rh: u128) -> (u128, u128, u128, u128)
+    requires { 0 < specs.word sl sh }
+    requires { specs.word sl sh ≤ specs.word tl th }
+    requires { specs.word tl th < 2 ^ 112 }
+    requires { specs.word rl rh < 2 ^ 112 }
+    ensures { specs.word result.0 result.1 ≡ specs.word sl sh * specs.word rl rh }
+    ensures { specs.word result.2 result.3 ≡ specs.word tl th }
+{
+    let _th = 0 - th;
+    let _sh = 0 - sh;
+    let _rh = 0 - rh;
+    let _t = 5192296858534827628530496329220095 - tl;
+    let _r = 5192296858534827628530496329220095 - rl;
+    let _s0 = sl - 1;
+    let _s = tl - sl;
+    let (lo, hi) = mul_add(sl, rl, 0);
+    (lo, hi, tl, 0)
+}
+
+/// Checks the certificate `(q, rem)` of `⌊s·r / S⌋` and returns that payout `p` and the reserve `r − p`. The
+/// payout must be positive and at least `min`. Burning every share pays the whole reserve.
+#[total]
+pub fn exit_payout(
+    tl: u128, th: u128, sl: u128, sh: u128, rl: u128, rh: u128,
+    ml: u128, mh: u128, ql: u128, qh: u128, el: u128, eh: u128,
+) -> (u128, u128, u128, u128)
+    requires { 0 < specs.word sl sh }
+    requires { specs.word sl sh ≤ specs.word tl th }
+    requires { specs.word tl th < 2 ^ 112 }
+    requires { specs.word rl rh < 2 ^ 112 }
+    requires { specs.word ql qh ≤ specs.word rl rh }
+    requires { specs.word el eh < specs.word tl th }
+    requires { specs.low ql tl el ≡ specs.low sl rl 0 }
+    requires { specs.high ql tl el ≡ specs.high sl rl 0 }
+    requires { 0 < specs.word ql qh }
+    requires { specs.word ml mh ≤ specs.word ql qh }
+    ensures { specs.word ql qh * specs.word tl th + specs.word el eh ≡ specs.word sl sh * specs.word rl rh }
+    ensures { specs.word result.0 result.1 ≡ specs.word sl sh * specs.word rl rh / specs.word tl th }
+    ensures { specs.word result.0 result.1 * specs.word tl th ≤ specs.word sl sh * specs.word rl rh }
+    ensures { specs.word sl sh * specs.word rl rh < specs.word result.0 result.1 * specs.word tl th + specs.word tl th }
+    ensures { 0 < specs.word result.0 result.1 }
+    ensures { specs.word ml mh ≤ specs.word result.0 result.1 }
+    ensures { specs.word result.2 result.3 ≡ specs.word rl rh - specs.word result.0 result.1 }
+    ensures { specs.word sl sh ≡ specs.word tl th → specs.word result.0 result.1 ≡ specs.word rl rh }
+    ensures { specs.word sl sh ≡ specs.word tl th → specs.word result.2 result.3 ≡ 0 }
+{
+    let _th = 0 - th;
+    let _sh = 0 - sh;
+    let _rh = 0 - rh;
+    let _qh = 0 - qh;
+    let _eh = 0 - eh;
+    let _mh = 0 - mh;
+    let _t = 5192296858534827628530496329220095 - tl;
+    let _r = 5192296858534827628530496329220095 - rl;
+    let _s0 = sl - 1;
+    let _s = tl - sl;
+    let nr = rl - ql;
+    let _e = tl - el - 1;
+    let (plo, phi) = mul_add(ql, tl, el);
+    let (nlo, nhi) = mul_add(sl, rl, 0);
+    let _lo = nlo - plo;
+    let _lo2 = plo - nlo;
+    let _hi = nhi - phi;
+    let _hi2 = phi - nhi;
+    let _q0 = ql - 1;
+    let _min = ql - ml;
+    prove! { ql * tl + el ≡ sl * rl };
+    prove! { ql ≡ sl * rl / tl };
+    (ql, 0, nr, 0)
+}
+
+/// Credits `s` new shares to a provider that owns `o` of the `S` outstanding. Returns `(S + s, o + s)`;
+/// `S + s` must be at most CAP.
+#[total]
+pub fn credit_shares(tl: u128, th: u128, ol: u128, oh: u128, sl: u128, sh: u128) -> (u128, u128, u128, u128)
+    requires { specs.word ol oh ≤ specs.word tl th }
+    requires { specs.word tl th + specs.word sl sh < 2 ^ 112 }
+    ensures { specs.word result.0 result.1 ≡ specs.word tl th + specs.word sl sh }
+    ensures { specs.word result.2 result.3 ≡ specs.word ol oh + specs.word sl sh }
+    ensures { specs.word result.2 result.3 ≤ specs.word result.0 result.1 }
+{
+    let _th = 0 - th;
+    let _sh = 0 - sh;
+    let _oh = 0 - oh;
+    let _o = tl - ol;
+    let total = tl + sl;
+    let _total = 5192296858534827628530496329220095 - total;
+    let owned = ol + sl;
+    (total, 0, owned, 0)
+}
+
+/// Debits `s` burned shares from a provider that owns `o` of the `S` outstanding. Returns `(S − s, o − s)`;
+/// `s` must be positive and at most `o`. Burning all `S` leaves none outstanding.
+#[total]
+pub fn debit_shares(tl: u128, th: u128, ol: u128, oh: u128, sl: u128, sh: u128) -> (u128, u128, u128, u128)
+    requires { specs.word ol oh ≤ specs.word tl th }
+    requires { specs.word tl th < 2 ^ 112 }
+    requires { 0 < specs.word sl sh }
+    requires { specs.word sl sh ≤ specs.word ol oh }
+    ensures { specs.word result.0 result.1 ≡ specs.word tl th - specs.word sl sh }
+    ensures { specs.word result.2 result.3 ≡ specs.word ol oh - specs.word sl sh }
+    ensures { specs.word result.2 result.3 ≤ specs.word result.0 result.1 }
+    ensures { specs.word sl sh ≡ specs.word tl th → specs.word result.0 result.1 ≡ 0 }
+{
+    let _th = 0 - th;
+    let _sh = 0 - sh;
+    let _oh = 0 - oh;
+    let _t = 5192296858534827628530496329220095 - tl;
+    let _o = tl - ol;
+    let _s0 = sl - 1;
+    let owned = ol - sl;
+    let total = tl - sl;
+    (total, 0, owned, 0)
+}

@@ -1,0 +1,28 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+load("//:defs.bzl", "rattle_evm_export")
+
+# proved and proves_on_build default to True, so building the crate checks its theorem.
+rattle_library(
+    name = "pool",
+    visibility = ["//visibility:public"],
+)
+
+# rattle-evm reads the target named `evm`. `mul_add` is a helper that the other items call, so it is exported
+# too and its body is checked and translated with its callers.
+rattle_evm_export(
+    name = "evm",
+    crate = ":pool",
+    functions = [
+        "mul_add",
+        "swap_quote",
+        "swap_settle",
+        "seed",
+        "capped",
+        "join_terms",
+        "join_cost",
+        "exit_terms",
+        "exit_payout",
+        "credit_shares",
+        "debit_shares",
+    ],
+)
