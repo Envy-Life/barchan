@@ -1,0 +1,1051 @@
+{
+  "version": 2,
+  "kind": "contract",
+  "items": [
+    {
+      "item": "capped",
+      "params": [
+        "uint256"
+      ],
+      "results": [
+        "uint256"
+      ]
+    },
+    {
+      "item": "swap_quote",
+      "params": [
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256",
+        "uint256"
+      ]
+    },
+    {
+      "item": "swap_settle",
+      "params": [
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256",
+        "uint256",
+        "uint256"
+      ]
+    },
+    {
+      "item": "seed",
+      "params": [
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256"
+      ]
+    },
+    {
+      "item": "join_terms",
+      "params": [
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256",
+        "uint256"
+      ]
+    },
+    {
+      "item": "join_cost",
+      "params": [
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256",
+        "uint256"
+      ]
+    },
+    {
+      "item": "exit_terms",
+      "params": [
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256",
+        "uint256"
+      ]
+    },
+    {
+      "item": "exit_payout",
+      "params": [
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256",
+        "uint256"
+      ]
+    },
+    {
+      "item": "credit_shares",
+      "params": [
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256",
+        "uint256"
+      ]
+    },
+    {
+      "item": "debit_shares",
+      "params": [
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256",
+        "uint256"
+      ]
+    }
+  ],
+  "state": [
+    {
+      "name": "tokenX",
+      "root": 15,
+      "keys": [],
+      "type": "address"
+    },
+    {
+      "name": "tokenY",
+      "root": 11,
+      "keys": [],
+      "type": "address"
+    },
+    {
+      "name": "reserveX",
+      "root": 13,
+      "keys": [],
+      "type": "uint256"
+    },
+    {
+      "name": "reserveY",
+      "root": 10,
+      "keys": [],
+      "type": "uint256"
+    },
+    {
+      "name": "totalShares",
+      "root": 14,
+      "keys": [],
+      "type": "uint256"
+    },
+    {
+      "name": "sharesOf",
+      "root": 12,
+      "keys": [
+        "address"
+      ],
+      "type": "uint256"
+    }
+  ],
+  "events": [
+    {
+      "name": "Swap",
+      "fields": [
+        {
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "type": "uint256",
+          "indexed": false
+        },
+        {
+          "type": "uint256",
+          "indexed": false
+        },
+        {
+          "type": "bool",
+          "indexed": false
+        }
+      ]
+    },
+    {
+      "name": "Deposit",
+      "fields": [
+        {
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "type": "uint256",
+          "indexed": false
+        },
+        {
+          "type": "uint256",
+          "indexed": false
+        },
+        {
+          "type": "uint256",
+          "indexed": false
+        }
+      ]
+    },
+    {
+      "name": "Withdraw",
+      "fields": [
+        {
+          "type": "address",
+          "indexed": true
+        },
+        {
+          "type": "uint256",
+          "indexed": false
+        },
+        {
+          "type": "uint256",
+          "indexed": false
+        },
+        {
+          "type": "uint256",
+          "indexed": false
+        }
+      ]
+    }
+  ],
+  "externs": [
+    {
+      "name": "transfer",
+      "params": [
+        "address",
+        "uint256"
+      ],
+      "results": [
+        "bool"
+      ]
+    },
+    {
+      "name": "transferFrom",
+      "params": [
+        "address",
+        "address",
+        "uint256"
+      ],
+      "results": [
+        "bool"
+      ]
+    }
+  ],
+  "constructor": {
+    "inputs": [
+      "address",
+      "address"
+    ],
+    "steps": [
+      {
+        "require": {
+          "ne": [
+            "arg.0",
+            "const.address.0"
+          ]
+        }
+      },
+      {
+        "require": {
+          "ne": [
+            "arg.1",
+            "const.address.0"
+          ]
+        }
+      },
+      {
+        "require": {
+          "ne": [
+            "arg.0",
+            "arg.1"
+          ]
+        }
+      },
+      {
+        "write": "tokenX",
+        "keys": [],
+        "value": "arg.0"
+      },
+      {
+        "write": "tokenY",
+        "keys": [],
+        "value": "arg.1"
+      }
+    ]
+  },
+  "endpoints": [
+    {
+      "name": "tokenX",
+      "mutability": "view",
+      "inputs": [],
+      "steps": [
+        {
+          "read": "tokenX",
+          "keys": []
+        }
+      ],
+      "returns": [
+        "step.0.0"
+      ]
+    },
+    {
+      "name": "tokenY",
+      "mutability": "view",
+      "inputs": [],
+      "steps": [
+        {
+          "read": "tokenY",
+          "keys": []
+        }
+      ],
+      "returns": [
+        "step.0.0"
+      ]
+    },
+    {
+      "name": "reserves",
+      "mutability": "view",
+      "inputs": [],
+      "steps": [
+        {
+          "read": "reserveX",
+          "keys": []
+        },
+        {
+          "read": "reserveY",
+          "keys": []
+        }
+      ],
+      "returns": [
+        "step.0.0",
+        "step.1.0"
+      ]
+    },
+    {
+      "name": "totalShares",
+      "mutability": "view",
+      "inputs": [],
+      "steps": [
+        {
+          "read": "totalShares",
+          "keys": []
+        }
+      ],
+      "returns": [
+        "step.0.0"
+      ]
+    },
+    {
+      "name": "sharesOf",
+      "mutability": "view",
+      "inputs": [
+        "address"
+      ],
+      "steps": [
+        {
+          "read": "sharesOf",
+          "keys": [
+            "arg.0"
+          ]
+        }
+      ],
+      "returns": [
+        "step.0.0"
+      ]
+    },
+    {
+      "name": "removeLiquidity",
+      "mutability": "nonpayable",
+      "inputs": [
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "steps": [
+        {
+          "read": "totalShares",
+          "keys": []
+        },
+        {
+          "read": "sharesOf",
+          "keys": [
+            "caller"
+          ]
+        },
+        {
+          "call": "debit_shares",
+          "args": [
+            "step.0.0",
+            "step.1.0",
+            "arg.0"
+          ]
+        },
+        {
+          "read": "reserveX",
+          "keys": []
+        },
+        {
+          "read": "reserveY",
+          "keys": []
+        },
+        {
+          "call": "exit_terms",
+          "args": [
+            "step.0.0",
+            "arg.0",
+            "step.3.0"
+          ]
+        },
+        {
+          "divmod": [
+            "step.5.0",
+            "step.5.1"
+          ]
+        },
+        {
+          "call": "exit_payout",
+          "args": [
+            "step.0.0",
+            "arg.0",
+            "step.3.0",
+            "arg.1",
+            "step.6.0",
+            "step.6.1"
+          ]
+        },
+        {
+          "call": "exit_terms",
+          "args": [
+            "step.0.0",
+            "arg.0",
+            "step.4.0"
+          ]
+        },
+        {
+          "divmod": [
+            "step.8.0",
+            "step.8.1"
+          ]
+        },
+        {
+          "call": "exit_payout",
+          "args": [
+            "step.0.0",
+            "arg.0",
+            "step.4.0",
+            "arg.2",
+            "step.9.0",
+            "step.9.1"
+          ]
+        },
+        {
+          "write": "reserveX",
+          "keys": [],
+          "value": "step.7.1"
+        },
+        {
+          "write": "reserveY",
+          "keys": [],
+          "value": "step.10.1"
+        },
+        {
+          "write": "totalShares",
+          "keys": [],
+          "value": "step.2.0"
+        },
+        {
+          "write": "sharesOf",
+          "keys": [
+            "caller"
+          ],
+          "value": "step.2.1"
+        },
+        {
+          "read": "tokenX",
+          "keys": []
+        },
+        {
+          "extern": "transfer",
+          "target": "step.15.0",
+          "args": [
+            "caller",
+            "step.7.0"
+          ]
+        },
+        {
+          "require": {
+            "eq": [
+              "step.16.0",
+              "const.bool.1"
+            ]
+          }
+        },
+        {
+          "read": "tokenY",
+          "keys": []
+        },
+        {
+          "extern": "transfer",
+          "target": "step.18.0",
+          "args": [
+            "caller",
+            "step.10.0"
+          ]
+        },
+        {
+          "require": {
+            "eq": [
+              "step.19.0",
+              "const.bool.1"
+            ]
+          }
+        },
+        {
+          "emit": "Withdraw",
+          "args": [
+            "caller",
+            "arg.0",
+            "step.7.0",
+            "step.10.0"
+          ]
+        }
+      ],
+      "returns": [
+        "step.7.0",
+        "step.10.0"
+      ]
+    },
+    {
+      "name": "addLiquidity",
+      "mutability": "nonpayable",
+      "inputs": [
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "steps": [
+        {
+          "call": "capped",
+          "args": [
+            "arg.1"
+          ]
+        },
+        {
+          "call": "capped",
+          "args": [
+            "arg.2"
+          ]
+        },
+        {
+          "read": "totalShares",
+          "keys": []
+        },
+        {
+          "read": "reserveX",
+          "keys": []
+        },
+        {
+          "read": "reserveY",
+          "keys": []
+        },
+        {
+          "call": "join_terms",
+          "args": [
+            "step.2.0",
+            "arg.0",
+            "step.3.0"
+          ]
+        },
+        {
+          "divmod": [
+            "step.5.0",
+            "step.5.1"
+          ]
+        },
+        {
+          "call": "join_cost",
+          "args": [
+            "step.2.0",
+            "arg.0",
+            "step.3.0",
+            "arg.1",
+            "step.6.0",
+            "step.6.1"
+          ]
+        },
+        {
+          "call": "join_terms",
+          "args": [
+            "step.2.0",
+            "arg.0",
+            "step.4.0"
+          ]
+        },
+        {
+          "divmod": [
+            "step.8.0",
+            "step.8.1"
+          ]
+        },
+        {
+          "call": "join_cost",
+          "args": [
+            "step.2.0",
+            "arg.0",
+            "step.4.0",
+            "arg.2",
+            "step.9.0",
+            "step.9.1"
+          ]
+        },
+        {
+          "read": "sharesOf",
+          "keys": [
+            "caller"
+          ]
+        },
+        {
+          "call": "credit_shares",
+          "args": [
+            "step.2.0",
+            "step.11.0",
+            "arg.0"
+          ]
+        },
+        {
+          "write": "reserveX",
+          "keys": [],
+          "value": "step.7.1"
+        },
+        {
+          "write": "reserveY",
+          "keys": [],
+          "value": "step.10.1"
+        },
+        {
+          "write": "totalShares",
+          "keys": [],
+          "value": "step.12.0"
+        },
+        {
+          "write": "sharesOf",
+          "keys": [
+            "caller"
+          ],
+          "value": "step.12.1"
+        },
+        {
+          "read": "tokenX",
+          "keys": []
+        },
+        {
+          "extern": "transferFrom",
+          "target": "step.17.0",
+          "args": [
+            "caller",
+            "this",
+            "step.7.0"
+          ]
+        },
+        {
+          "require": {
+            "eq": [
+              "step.18.0",
+              "const.bool.1"
+            ]
+          }
+        },
+        {
+          "read": "tokenY",
+          "keys": []
+        },
+        {
+          "extern": "transferFrom",
+          "target": "step.20.0",
+          "args": [
+            "caller",
+            "this",
+            "step.10.0"
+          ]
+        },
+        {
+          "require": {
+            "eq": [
+              "step.21.0",
+              "const.bool.1"
+            ]
+          }
+        },
+        {
+          "emit": "Deposit",
+          "args": [
+            "caller",
+            "arg.0",
+            "step.7.0",
+            "step.10.0"
+          ]
+        }
+      ],
+      "returns": [
+        "step.7.0",
+        "step.10.0"
+      ]
+    },
+    {
+      "name": "seed",
+      "mutability": "nonpayable",
+      "inputs": [
+        "uint256",
+        "uint256"
+      ],
+      "steps": [
+        {
+          "read": "totalShares",
+          "keys": []
+        },
+        {
+          "require": {
+            "eq": [
+              "step.0.0",
+              "const.uint256.0"
+            ]
+          }
+        },
+        {
+          "call": "seed",
+          "args": [
+            "arg.0",
+            "arg.1"
+          ]
+        },
+        {
+          "read": "sharesOf",
+          "keys": [
+            "caller"
+          ]
+        },
+        {
+          "call": "credit_shares",
+          "args": [
+            "step.0.0",
+            "step.3.0",
+            "step.2.0"
+          ]
+        },
+        {
+          "write": "reserveX",
+          "keys": [],
+          "value": "arg.0"
+        },
+        {
+          "write": "reserveY",
+          "keys": [],
+          "value": "arg.1"
+        },
+        {
+          "write": "totalShares",
+          "keys": [],
+          "value": "step.4.0"
+        },
+        {
+          "write": "sharesOf",
+          "keys": [
+            "caller"
+          ],
+          "value": "step.4.1"
+        },
+        {
+          "read": "tokenX",
+          "keys": []
+        },
+        {
+          "extern": "transferFrom",
+          "target": "step.9.0",
+          "args": [
+            "caller",
+            "this",
+            "arg.0"
+          ]
+        },
+        {
+          "require": {
+            "eq": [
+              "step.10.0",
+              "const.bool.1"
+            ]
+          }
+        },
+        {
+          "read": "tokenY",
+          "keys": []
+        },
+        {
+          "extern": "transferFrom",
+          "target": "step.12.0",
+          "args": [
+            "caller",
+            "this",
+            "arg.1"
+          ]
+        },
+        {
+          "require": {
+            "eq": [
+              "step.13.0",
+              "const.bool.1"
+            ]
+          }
+        },
+        {
+          "emit": "Deposit",
+          "args": [
+            "caller",
+            "step.2.0",
+            "arg.0",
+            "arg.1"
+          ]
+        }
+      ],
+      "returns": [
+        "step.2.0"
+      ]
+    },
+    {
+      "name": "swapYForX",
+      "mutability": "nonpayable",
+      "inputs": [
+        "uint256",
+        "uint256"
+      ],
+      "steps": [
+        {
+          "read": "reserveY",
+          "keys": []
+        },
+        {
+          "read": "reserveX",
+          "keys": []
+        },
+        {
+          "call": "swap_quote",
+          "args": [
+            "step.0.0",
+            "step.1.0",
+            "arg.0"
+          ]
+        },
+        {
+          "divmod": [
+            "step.2.0",
+            "step.2.1"
+          ]
+        },
+        {
+          "call": "swap_settle",
+          "args": [
+            "step.0.0",
+            "step.1.0",
+            "arg.0",
+            "arg.1",
+            "step.3.0",
+            "step.3.1"
+          ]
+        },
+        {
+          "write": "reserveY",
+          "keys": [],
+          "value": "step.4.1"
+        },
+        {
+          "write": "reserveX",
+          "keys": [],
+          "value": "step.4.2"
+        },
+        {
+          "read": "tokenY",
+          "keys": []
+        },
+        {
+          "extern": "transferFrom",
+          "target": "step.7.0",
+          "args": [
+            "caller",
+            "this",
+            "arg.0"
+          ]
+        },
+        {
+          "require": {
+            "eq": [
+              "step.8.0",
+              "const.bool.1"
+            ]
+          }
+        },
+        {
+          "read": "tokenX",
+          "keys": []
+        },
+        {
+          "extern": "transfer",
+          "target": "step.10.0",
+          "args": [
+            "caller",
+            "step.4.0"
+          ]
+        },
+        {
+          "require": {
+            "eq": [
+              "step.11.0",
+              "const.bool.1"
+            ]
+          }
+        },
+        {
+          "emit": "Swap",
+          "args": [
+            "caller",
+            "arg.0",
+            "step.4.0",
+            "const.bool.0"
+          ]
+        }
+      ],
+      "returns": [
+        "step.4.0"
+      ]
+    },
+    {
+      "name": "swapXForY",
+      "mutability": "nonpayable",
+      "inputs": [
+        "uint256",
+        "uint256"
+      ],
+      "steps": [
+        {
+          "read": "reserveX",
+          "keys": []
+        },
+        {
+          "read": "reserveY",
+          "keys": []
+        },
+        {
+          "call": "swap_quote",
+          "args": [
+            "step.0.0",
+            "step.1.0",
+            "arg.0"
+          ]
+        },
+        {
+          "divmod": [
+            "step.2.0",
+            "step.2.1"
+          ]
+        },
+        {
+          "call": "swap_settle",
+          "args": [
+            "step.0.0",
+            "step.1.0",
+            "arg.0",
+            "arg.1",
+            "step.3.0",
+            "step.3.1"
+          ]
+        },
+        {
+          "write": "reserveX",
+          "keys": [],
+          "value": "step.4.1"
+        },
+        {
+          "write": "reserveY",
+          "keys": [],
+          "value": "step.4.2"
+        },
+        {
+          "read": "tokenX",
+          "keys": []
+        },
+        {
+          "extern": "transferFrom",
+          "target": "step.7.0",
+          "args": [
+            "caller",
+            "this",
+            "arg.0"
+          ]
+        },
+        {
+          "require": {
+            "eq": [
+              "step.8.0",
+              "const.bool.1"
+            ]
+          }
+        },
+        {
+          "read": "tokenY",
+          "keys": []
+        },
+        {
+          "extern": "transfer",
+          "target": "step.10.0",
+          "args": [
+            "caller",
+            "step.4.0"
+          ]
+        },
+        {
+          "require": {
+            "eq": [
+              "step.11.0",
+              "const.bool.1"
+            ]
+          }
+        },
+        {
+          "emit": "Swap",
+          "args": [
+            "caller",
+            "arg.0",
+            "step.4.0",
+            "const.bool.1"
+          ]
+        }
+      ],
+      "returns": [
+        "step.4.0"
+      ]
+    }
+  ]
+}

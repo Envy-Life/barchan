@@ -1,0 +1,7 @@
+# RFC 0018: where `rattle-evm test` finds each artifact set that SCENARIOS deploys. The tokens are RFC 0007's two
+# layouts, built and proved from their own crates into the same output root; the double is a hand-written token
+# that misbehaves on a chosen call (src/oracle/double.rs), and is not proved.
+set pool this
+set token crate ../token
+set token_alt crate ../token_alt
+set double solidity ../../../tests/fixtures/pool/TokenDouble.sol ../../../tests/fixtures/pool/double.ORACLE

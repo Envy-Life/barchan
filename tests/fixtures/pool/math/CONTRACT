@@ -1,0 +1,66 @@
+# RFC 0018's pool arithmetic as pure endpoints: the pool's first phase, before it had storage, token calls or the
+# `divmod` builtin, kept as a test fixture for the items alone (tests/pool_math.rs). It lowers over the real export
+# `real-pool.txt` of rattle/examples/pool, whose own CONTRACT is now the stateful pool. Each quotient arrives as a
+# certificate `(q, r)` among the arguments, where the pool computes it with `divmod`; the items accept exactly a
+# certificate with `q·den + r = num` and `r < den`. Every uint256 is two u128 limbs, low limb first, and every
+# amount, reserve and share total is at most CAP = 2^112 - 1, so its high limb must be zero.
+item swap_quote(uint256, uint256, uint256) -> (uint256, uint256)
+item swap_settle(uint256, uint256, uint256, uint256, uint256, uint256) -> (uint256, uint256, uint256)
+item seed(uint256, uint256) -> (uint256)
+item join_terms(uint256, uint256, uint256) -> (uint256, uint256)
+item join_cost(uint256, uint256, uint256, uint256, uint256, uint256) -> (uint256, uint256)
+item exit_terms(uint256, uint256, uint256) -> (uint256, uint256)
+item exit_payout(uint256, uint256, uint256, uint256, uint256, uint256) -> (uint256, uint256)
+item credit_shares(uint256, uint256, uint256) -> (uint256, uint256)
+item debit_shares(uint256, uint256, uint256) -> (uint256, uint256)
+
+# The swap's numerator `997·d·y` and denominator `1000·x + 997·d`, for input reserve x and output reserve y.
+pure quote(x: uint256, y: uint256, d: uint256) -> (uint256, uint256) {
+    let (num, den) = swap_quote(x, y, d)
+    return num, den
+}
+
+# Exchanges d for `out = ⌊num / den⌋` given that quotient's certificate, and returns the new reserves.
+pure swap(x: uint256, y: uint256, d: uint256, minOut: uint256, q: uint256, r: uint256) -> (uint256, uint256, uint256) {
+    let (_, _) = swap_quote(x, y, d)
+    let (out, x_after, y_after) = swap_settle(x, y, d, minOut, q, r)
+    return out, x_after, y_after
+}
+
+# The first deposit's shares.
+pure seed(amountX: uint256, amountY: uint256) -> (uint256) {
+    let shares = seed(amountX, amountY)
+    return shares
+}
+
+# The terms of `⌈s·r / S⌉` for `s` shares added to `S` outstanding.
+pure joinTerms(total: uint256, shares: uint256, reserve: uint256) -> (uint256, uint256) {
+    let (num, den) = join_terms(total, shares, reserve)
+    return num, den
+}
+
+# A provider owning `owned` of `total` shares adds `shares`, paying each reserve's cost given its certificate.
+pure addLiquidity(total: uint256, owned: uint256, shares: uint256, reserveX: uint256, reserveY: uint256, maxX: uint256, maxY: uint256, qx: uint256, rx: uint256, qy: uint256, ry: uint256) -> (uint256, uint256, uint256, uint256, uint256, uint256) {
+    let (_, _) = join_terms(total, shares, reserveX)
+    let (cx, x_after) = join_cost(total, shares, reserveX, maxX, qx, rx)
+    let (_, _) = join_terms(total, shares, reserveY)
+    let (cy, y_after) = join_cost(total, shares, reserveY, maxY, qy, ry)
+    let (total_after, owned_after) = credit_shares(total, owned, shares)
+    return cx, cy, x_after, y_after, total_after, owned_after
+}
+
+# The terms of `⌊s·r / S⌋` for `s` of `S` shares burned.
+pure exitTerms(total: uint256, shares: uint256, reserve: uint256) -> (uint256, uint256) {
+    let (num, den) = exit_terms(total, shares, reserve)
+    return num, den
+}
+
+# A provider owning `owned` of `total` shares burns `shares`, receiving each reserve's payout given its certificate.
+pure removeLiquidity(total: uint256, owned: uint256, shares: uint256, reserveX: uint256, reserveY: uint256, minX: uint256, minY: uint256, qx: uint256, rx: uint256, qy: uint256, ry: uint256) -> (uint256, uint256, uint256, uint256, uint256, uint256) {
+    let (_, _) = exit_terms(total, shares, reserveX)
+    let (px, x_after) = exit_payout(total, shares, reserveX, minX, qx, rx)
+    let (_, _) = exit_terms(total, shares, reserveY)
+    let (py, y_after) = exit_payout(total, shares, reserveY, minY, qy, ry)
+    let (total_after, owned_after) = debit_shares(total, owned, shares)
+    return px, py, x_after, y_after, total_after, owned_after
+}

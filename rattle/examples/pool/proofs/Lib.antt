@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget, ◌+◌, ◌*◌
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Certificates
+
+from Rattle.pool.crate.needs use swap_settle-prove-4-goal, swap_settle-prove-7-goal
+from native.Nat use div-eq_of_lt-le, mul-sub
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- The certificate fixes the quotient: `q·den ≤ num < (q + 1)·den`.
+pub swap_settle-prove-4 {𝓁} : swap_settle-prove-4-goal {𝓁}
+swap_settle-prove-4 known =
+  omega (div-eq_of_lt-le {k = known.args.ql} (1000 * known.args.xl + 997 * known.args.dl) {m = 997 * known.args.dl * known.args.yl})
+
+-- `(x + d)·(y − q) = (x + d)·y − (x + d)·q`, after which the product rule is linear in `x·q`, `d·q` and `d·y`.
+pub swap_settle-prove-7 {𝓁} : swap_settle-prove-7-goal {𝓁}
+swap_settle-prove-7 known = omega (mul-sub (known.args.xl + known.args.dl) known.args.yl known.args.ql)

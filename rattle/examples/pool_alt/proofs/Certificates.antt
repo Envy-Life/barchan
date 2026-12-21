@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Certificates ⦃this_target : ThisTarget⦄ where
+
+-- The converse of the items' certificate checks: a valid certificate meets their preconditions. Each item's
+-- `ensures` restates its certificate over the naturals; with these, its precondition is exactly the RFC 0018
+-- conditions together with `q·den + r = num` and `r < den`.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌≤◌, ◌^◌
+from std.Path use ◌≡◌
+from Rattle.pool_alt.specs use low, high
+from native.Nat use le_of_mul-le-mul_right, lt_of_mul-lt-mul_right, mul-le-mul_right, mul-pos
+
+-- `mul_add`'s limbs form `a·b + c` for every `a`, `b` and `c`, and the low one is below 2¹²⁸.
+pub limbs-value : (a b c : ℕ) → low a b c + 2 ^ 128 * high a b c ≡ a * b + c
+limbs-value a b c = grind
+
+pub low-small : (a b c : ℕ) → low a b c < 2 ^ 128
+low-small a b c = omega
+
+-- So two such limb pairs agree when the values that they form do.
+pub limbs-agree : (a b c a' b' c' : ℕ) → a * b + c ≡ a' * b' + c' → (low a b c ≡ low a' b' c') × (high a b c ≡ high a' b' c')
+limbs-agree a b c a' b' c' e = omega (limbs-value a b c, limbs-value a' b' c', low-small a b c, low-small a' b' c')
+
+-- A swap's quotient is below the output reserve, so it is at most CAP whenever `y` is.
+pub swap-below : (x y d q r : ℕ) → 0 < x → 0 < y → q * (1000 * x + 997 * d) + r ≡ 997 * d * y → q < y
+swap-below x y d q r hx hy e = lt_of_mul-lt-mul_right (1000 * x + 997 * d) (omega (mul-pos hx hy))
+
+-- A payout's quotient is at most the reserve when at most every share is burned.
+pub exit-below : (t s r q e : ℕ) → 0 < t → s ≤ t → q * t + e ≡ s * r → q ≤ r
+exit-below t s r q e ht hs eq = le_of_mul-le-mul_right (omega (mul-le-mul_right r hs)) ht
