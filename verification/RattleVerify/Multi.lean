@@ -883,4 +883,104 @@ theorem runMTx_eq_runXTx {d : Nat} {code : Addr → List UInt8} {call : Call}
   cases (xrunFrom (code call.address) (jumpdests (code call.address)) call
       (worldEnv d code call gas calleeFuel world₀) fuel (XState.init (world₀ call.address))).halt <;> rfl
 
+/-! ## Multi-contract deployment and transaction sequences (RFC 0024) -/
+
+/-- Code map `code` with account `a`'s deployed runtime replaced by `c`. -/
+def updCode (code : Addr → List UInt8) (a : Addr) (c : List UInt8) : Addr → List UInt8 :=
+  fun b => if b = a then c else code b
+
+@[simp] theorem updCode_eq (code : Addr → List UInt8) (a : Addr) (c : List UInt8) :
+    updCode code a c a = c := by
+  simp [updCode]
+
+@[simp] theorem updCode_ne (code : Addr → List UInt8) {a b : Addr} (c : List UInt8) (h : b ≠ a) :
+    updCode code a c b = code b := by
+  simp [updCode, h]
+
+/-- Observable result of deploying a contract into `(code, world)`. Only `ok` installs the runtime
+bytes, commits storage and keeps logs. -/
+inductive MCreateTx where
+  | ok (runtime : List UInt8) (code : Addr → List UInt8) (world : Addr → Storage) (logs : List Log)
+  | revert (data : List UInt8)
+  | failed (halt : Halt)
+
+/-- Code map after a deployment transaction: updated on `ok`, unchanged otherwise. -/
+def MCreateTx.postCode (code₀ : Addr → List UInt8) : MCreateTx → (Addr → List UInt8)
+  | .ok _ code' _ _ => code'
+  | _ => code₀
+
+/-- World storage after a deployment transaction: updated on `ok`, unchanged otherwise. -/
+def MCreateTx.postWorld (world₀ : Addr → Storage) : MCreateTx → (Addr → Storage)
+  | .ok _ _ world' _ => world'
+  | _ => world₀
+
+/-- Deploy `initCode` at `call.address` using single-frame constructor execution `Evm.create`.
+On `.ok runtime σ' logs`, `runtime` is installed at `call.address` and `σ'` is committed at
+`call.address`; all other accounts' code and storage remain untouched. On revert or failure,
+both `code` and `world` stay unchanged and no logs survive. -/
+def mcreate (fuel : Nat) (initCode : List UInt8) (call : Call)
+    (code : Addr → List UInt8) (world : Addr → Storage) : MCreateTx :=
+  match create fuel initCode call (world call.address) with
+  | .ok runtime σ' logs =>
+    .ok runtime (updCode code call.address runtime) (updWorld world call.address σ') logs
+  | .revert d => .revert d
+  | .failed h => .failed h
+
+/-- Run a finite list of multi-contract transactions sequentially from `world₀`. Each transaction
+commits its updated world storage on `.ok` and rolls back to the pre-transaction world on `.revert`
+or `.failed`. -/
+def runMTxs (depth : Nat) (code : Addr → List UInt8) (gas : List CallRecord → Nat → Word)
+    (fuel calleeFuel : Nat) (world₀ : Addr → Storage) : List Call → (Addr → Storage)
+  | [] => world₀
+  | c :: rest =>
+    let w₁ := (runMTx depth code c gas fuel calleeFuel world₀).post world₀
+    runMTxs depth code gas fuel calleeFuel w₁ rest
+
+@[simp] theorem runMTxs_nil (depth : Nat) (code : Addr → List UInt8) (gas : List CallRecord → Nat → Word)
+    (fuel calleeFuel : Nat) (world₀ : Addr → Storage) :
+    runMTxs depth code gas fuel calleeFuel world₀ [] = world₀ := rfl
+
+@[simp] theorem runMTxs_cons (depth : Nat) (code : Addr → List UInt8) (gas : List CallRecord → Nat → Word)
+    (fuel calleeFuel : Nat) (world₀ : Addr → Storage) (c : Call) (rest : List Call) :
+    runMTxs depth code gas fuel calleeFuel world₀ (c :: rest) =
+      runMTxs depth code gas fuel calleeFuel
+        ((runMTx depth code c gas fuel calleeFuel world₀).post world₀) rest := rfl
+
+theorem runMTxs_append (depth : Nat) (code : Addr → List UInt8) (gas : List CallRecord → Nat → Word)
+    (fuel calleeFuel : Nat) (world₀ : Addr → Storage) (cs₁ cs₂ : List Call) :
+    runMTxs depth code gas fuel calleeFuel world₀ (cs₁ ++ cs₂) =
+      runMTxs depth code gas fuel calleeFuel
+        (runMTxs depth code gas fuel calleeFuel world₀ cs₁) cs₂ := by
+  induction cs₁ generalizing world₀ with
+  | nil => rfl
+  | cons c cs₁ ih => exact ih _
+
+/-- A `runXTx` run that issues no external calls agrees directly with `runMTx (d + 1)`. -/
+theorem runMTx_eq_runXTx_no_calls {d : Nat} {code : Addr → List UInt8} {call : Call}
+    {gas : List CallRecord → Nat → Word} {fuel calleeFuel : Nat} {world₀ : Addr → Storage}
+    (hcalls : (xrun fuel (code call.address) call (worldEnv d code call gas calleeFuel world₀)
+      (world₀ call.address)).calls = []) :
+    let env := worldEnv d code call gas calleeFuel world₀
+    runMTx (d + 1) code call gas fuel calleeFuel world₀ =
+      match runXTx fuel (code call.address) call env (world₀ call.address) with
+      | .ok data σ' logs _ => .ok data (updWorld world₀ call.address σ') logs
+      | .revert data => .revert data
+      | .failed h => .failed h := by
+  have hindep : ∀ p r suf,
+      (xrun fuel (code call.address) call (worldEnv d code call gas calleeFuel world₀)
+        (world₀ call.address)).calls = p ++ r :: suf →
+      CallIndep d code call gas calleeFuel (replayWorld d code call gas calleeFuel world₀ p) r := by
+    intro p r suf heq
+    rw [hcalls] at heq
+    cases p <;> simp at heq
+  have h := runMTx_eq_runXTx (d := d) (code := code) (call := call) (gas := gas)
+    (fuel := fuel) (calleeFuel := calleeFuel) (world₀ := world₀) hindep
+  dsimp only at h ⊢
+  rw [h]
+  unfold runXTx
+  dsimp only
+  rw [hcalls]
+  cases (xrun fuel (code call.address) call (worldEnv d code call gas calleeFuel world₀)
+      (world₀ call.address)).halt <;> rfl
+
 end RattleVerify.Evm

@@ -5,13 +5,16 @@ import RattleVerify.Keccak
 import RattleVerify.Conformance
 import RattleVerify.TokenBytes
 import RattleVerify.TokenAltBytes
+import RattleVerify.TokenAltCreateBytes
 import RattleVerify.PoolBytes
+import RattleVerify.PoolCreateBytes
 import RattleVerify.TokenManifest
 import RattleVerify.Spec.Token
 import RattleVerify.Replay
 import RattleVerify.Proof.Exec
 import RattleVerify.Proof.TokenCreate
 import RattleVerify.Proof.TokenAltCorrect
+import RattleVerify.Proof.TokenAltCreate
 import RattleVerify.Spec
 import RattleVerify.Mir
 import RattleVerify.Runtimes
@@ -32,5 +35,6 @@ import RattleVerify.Proof.XExec
 import RattleVerify.Proof.DivMod
 import RattleVerify.Spec.Pool
 import RattleVerify.Proof.Pool
+import RattleVerify.Proof.PoolCreate
 import RattleVerify.Proof.PoolCorrect
 import RattleVerify.Proof.SwapSettlement

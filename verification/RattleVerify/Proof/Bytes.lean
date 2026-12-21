@@ -86,4 +86,86 @@ theorem return_word (w : Word) (m : Memory) :
   simp only [List.mem_range] at hi
   simp [hi, byteOf_eq]
 
+/-! ## Word encoding and calldata windows -/
+
+theorem toNat_zero_word : (0 : Word).toNat = 0 := rfl
+
+theorem toBytes_length (w : Word) : (toBytes w).length = 32 := by
+  simp [toBytes]
+
+theorem beNat_bytes_aux (n : Nat) : ∀ k,
+    beNat ((List.range k).map fun i => UInt8.ofNat (n / 256 ^ (k - 1 - i) % 256)) = n % 256 ^ k
+  | 0 => by simp [beNat, Nat.mod_one]
+  | k + 1 => by
+    rw [List.range_succ, List.map_append, beNat_append]
+    have hmap : ((List.range k).map fun i => UInt8.ofNat (n / 256 ^ (k - i) % 256)) =
+        (List.range k).map fun i => UInt8.ofNat ((n / 256) / 256 ^ (k - 1 - i) % 256) := by
+      apply List.map_congr_left
+      intro i hi
+      simp only [List.mem_range] at hi
+      rw [Nat.div_div_eq_div_mul, ← Nat.pow_succ', Nat.succ_eq_add_one,
+        show k - 1 - i + 1 = k - i by omega]
+    have htail : beNat [UInt8.ofNat (n % 256)] = n % 256 := by
+      simp only [beNat, List.foldl_cons, List.foldl_nil, Nat.zero_mul, Nat.zero_add,
+        UInt8.toNat_ofNat']
+      exact Nat.mod_eq_of_lt (Nat.mod_lt n (show 0 < 256 by decide))
+    simp only [Nat.add_sub_cancel, Nat.sub_self, Nat.pow_zero, Nat.div_one, List.map_cons,
+      List.map_nil, List.length_cons, List.length_nil]
+    rw [hmap, beNat_bytes_aux (n / 256) k, htail]
+    have hpow : 256 ^ (k + 1) = 256 * 256 ^ k := by rw [Nat.pow_succ, Nat.mul_comm]
+    rw [hpow]
+    have h1 := Nat.div_add_mod n 256
+    have h2 := Nat.div_add_mod (n / 256) (256 ^ k)
+    have hlt1 : n % 256 < 256 := Nat.mod_lt n (by decide)
+    have hlt2 : (n / 256) % 256 ^ k < 256 ^ k := Nat.mod_lt _ (Nat.pow_pos (by decide))
+    have hdecomp : n = (256 * 256 ^ k) * ((n / 256) / 256 ^ k) +
+        ((n / 256) % 256 ^ k * 256 + n % 256) := by
+      have : 256 * (n / 256) = 256 * (256 ^ k * ((n / 256) / 256 ^ k) + (n / 256) % 256 ^ k) := by
+        rw [h2]
+      conv => lhs; rw [← h1]
+      rw [this, Nat.mul_add, Nat.mul_assoc, Nat.mul_comm 256 ((n / 256) % 256 ^ k), Nat.add_assoc]
+    have hrem_lt : (n / 256) % 256 ^ k * 256 + n % 256 < 256 * 256 ^ k := by
+      have : ((n / 256) % 256 ^ k + 1) * 256 ≤ 256 ^ k * 256 := Nat.mul_le_mul_right 256 hlt2
+      rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm (256 ^ k) 256] at this
+      omega
+    conv => rhs; rw [hdecomp]
+    rw [Nat.mul_add_mod, Nat.mod_eq_of_lt hrem_lt]
+
+theorem beNat_toBytes (w : Word) : beNat (toBytes w) = w.toNat := by
+  have h : toBytes w = (List.range 32).map fun i => UInt8.ofNat (w.toNat / 256 ^ (31 - i) % 256) := by
+    unfold toBytes
+    apply List.map_congr_left
+    intro i _
+    exact byteOf_eq w i
+  rw [h, beNat_bytes_aux w.toNat 32, show (256 ^ 32 : Nat) = 2 ^ 256 from rfl, Nat.mod_eq_of_lt w.isLt]
+
+private theorem window_zero_split (cd : List UInt8) :
+    window cd 0 = (List.range 4).map (byteAt cd) ++ (List.range 28).map (fun i => byteAt cd (4 + i)) := by
+  unfold window
+  rw [show (32 : Nat) = 4 + 28 from rfl, List.range_add, List.map_append, List.map_map]
+  simp [Function.comp]
+
+theorem sel_of_prefix (b0 b1 b2 b3 : UInt8) (rest : List UInt8) :
+    beNat (window (b0 :: b1 :: b2 :: b3 :: rest) 0) / 2 ^ 224 = beNat [b0, b1, b2, b3] := by
+  rw [window_zero_split, beNat_append]
+  have hlt := beNat_lt ((List.range 28).map fun i => byteAt (b0 :: b1 :: b2 :: b3 :: rest) (4 + i))
+  simp only [List.length_map, List.length_range] at hlt ⊢
+  rw [show (2 ^ 224 : Nat) = 256 ^ 28 from rfl, Nat.add_comm,
+    Nat.add_mul_div_right _ _ (by decide), Nat.div_eq_of_lt hlt, Nat.zero_add]
+  rfl
+
+theorem window_append_word {pre mid post : List UInt8} {off : Nat}
+    (hpre : pre.length = off) (hmid : mid.length = 32) :
+    window (pre ++ mid ++ post) off = mid := by
+  apply List.ext_getElem
+  · simp [window, hmid]
+  · intro i h1 h2
+    simp only [window, List.length_map, List.length_range] at h1
+    simp only [window, List.getElem_map, List.getElem_range, byteAt, List.getD]
+    have hi : off + i < (pre ++ mid ++ post).length := by simp [hpre, hmid]; omega
+    rw [List.getElem?_eq_getElem hi, Option.getD_some,
+      List.getElem_append_left (by simp [hpre, hmid]; omega),
+      List.getElem_append_right (by omega)]
+    simp [hpre]
+
 end RattleVerify.Proof
