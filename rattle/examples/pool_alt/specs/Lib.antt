@@ -1,0 +1,24 @@
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+
+-- A 256-bit word from its two `u128` limbs, low limb first.
+abbrev pub word : ℕ → ℕ → ℕ
+word lo hi = lo + 340282366920938463463374607431768211456 * hi
+
+-- The limbs of `a·b + c` as `mul_add` forms them from 64-bit digits: `t0` is the digit product of the low
+-- digits plus `c`'s low digit, `t1` the middle digit products plus `c`'s high digit and `t0`'s carry. A
+-- certificate's precondition compares these limbs, which are exactly the terms the EVM's guard computes.
+abbrev pub t0 : ℕ → ℕ → ℕ → ℕ
+t0 a b c = ((a % 18446744073709551616) * (b % 18446744073709551616)) + (c % 18446744073709551616)
+
+abbrev pub t1 : ℕ → ℕ → ℕ → ℕ
+t1 a b c =
+  ((((a % 18446744073709551616) * (b / 18446744073709551616))
+    + ((a / 18446744073709551616) * (b % 18446744073709551616)))
+    + (c / 18446744073709551616))
+    + (t0 a b c / 18446744073709551616)
+
+abbrev pub low : ℕ → ℕ → ℕ → ℕ
+low a b c = (t0 a b c % 18446744073709551616) + ((t1 a b c % 18446744073709551616) * 18446744073709551616)
+
+abbrev pub high : ℕ → ℕ → ℕ → ℕ
+high a b c = ((a / 18446744073709551616) * (b / 18446744073709551616)) + (t1 a b c / 18446744073709551616)
