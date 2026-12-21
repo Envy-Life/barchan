@@ -1,0 +1,1542 @@
+{
+  "schema": "rattle-evm.evidence/1",
+  "verdict": "fail",
+  "counts": {
+    "total": 68,
+    "passed": 67,
+    "failed": 1,
+    "skipped": 0,
+    "skipped_required": 0
+  },
+  "revision": {
+    "commit": "ac39372e96ec8555bd04f28118e08aa3325cb16d",
+    "dirty_paths": 0,
+    "rattle": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "compiler_hash": "178810e5606b0129",
+    "lean_toolchain": "leanprover/lean4:v4.33.1",
+    "date": "2026-12-21T12:47:34Z"
+  },
+  "tools": {
+    "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
+    "cargo": "cargo 1.98.0 (797e8a9bc 2026-08-05)",
+    "solc": "Version: 0.8.30+commit.73712a01.Linux.g++",
+    "anvil": "anvil Version: 1.5.1-v1.5.1",
+    "bazel": "bazel 9.3.1",
+    "lean": "Lean (version 4.33.1, x86_64-unknown-linux-gnu, commit 819816b2e0a3bf405af45ae5c7af2491d8f5bee6, Release)",
+    "lake": "Lake version 5.0.0-src+819816b (Lean version 4.33.1)",
+    "shellcheck": "version: 0.11.0",
+    "python3": "Python 3.14.4",
+    "jq": "jq-1.8.1",
+    "rattle": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "compiler_hash": "178810e5606b0129"
+  },
+  "hardware": {
+    "os_kernel": "Linux 7.0.0-48-generic x86_64",
+    "cpu_model": "Intel(R) Core(TM) i7-14700KF",
+    "cpu_cores": 28,
+    "mem_total_kib": 129363364,
+    "mem_available_kib": 121013360,
+    "lean_num_threads": "1"
+  },
+  "cache_state": {
+    "lake_build_existed": true,
+    "rattle_compiler_cache_existed": true,
+    "rattle_compiler_cache_path": "/home/click/.cache/rattle-evm/rattle-3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "rattle_gen_existed": true
+  },
+  "results": [
+    {
+      "check": "doctor",
+      "category": "translator",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.02,
+      "peak_rss_kib": 8640,
+      "detail": "ok   bazel is 9.3.1",
+      "log": "logs/doctor.txt"
+    },
+    {
+      "check": "test-add_two",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.91,
+      "peak_rss_kib": 26560,
+      "detail": "EVM tests: 13 passed, 0 failed",
+      "log": "logs/test-add_two.txt"
+    },
+    {
+      "check": "test-balance_math",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 1.26,
+      "peak_rss_kib": 80932,
+      "detail": "EVM tests: 16 passed, 0 failed",
+      "log": "logs/test-balance_math.txt"
+    },
+    {
+      "check": "test-balance_math_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 1.23,
+      "peak_rss_kib": 86816,
+      "detail": "EVM tests: 16 passed, 0 failed",
+      "log": "logs/test-balance_math_alt.txt"
+    },
+    {
+      "check": "test-caller_a",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.99,
+      "peak_rss_kib": 22648,
+      "detail": "EVM tests: 33 passed, 0 failed",
+      "log": "logs/test-caller_a.txt"
+    },
+    {
+      "check": "test-caller_b",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.96,
+      "peak_rss_kib": 23068,
+      "detail": "EVM tests: 33 passed, 0 failed",
+      "log": "logs/test-caller_b.txt"
+    },
+    {
+      "check": "test-counter",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.89,
+      "peak_rss_kib": 27456,
+      "detail": "EVM tests: 13 passed, 0 failed",
+      "log": "logs/test-counter.txt"
+    },
+    {
+      "check": "test-ledger",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.80,
+      "peak_rss_kib": 30224,
+      "detail": "EVM tests: 384 passed, 0 failed",
+      "log": "logs/test-ledger.txt"
+    },
+    {
+      "check": "test-ledger_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.86,
+      "peak_rss_kib": 29412,
+      "detail": "EVM tests: 384 passed, 0 failed",
+      "log": "logs/test-ledger_alt.txt"
+    },
+    {
+      "check": "test-managed_token",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 3.17,
+      "peak_rss_kib": 125012,
+      "detail": "EVM tests: 46884 passed, 0 failed",
+      "log": "logs/test-managed_token.txt"
+    },
+    {
+      "check": "test-managed_token_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 3.10,
+      "peak_rss_kib": 121568,
+      "detail": "EVM tests: 46884 passed, 0 failed",
+      "log": "logs/test-managed_token_alt.txt"
+    },
+    {
+      "check": "test-pool",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 30.48,
+      "peak_rss_kib": 704920,
+      "detail": "EVM tests: 460869 passed, 0 failed",
+      "log": "logs/test-pool.txt"
+    },
+    {
+      "check": "test-pool_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 30.31,
+      "peak_rss_kib": 723292,
+      "detail": "EVM tests: 460869 passed, 0 failed",
+      "log": "logs/test-pool_alt.txt"
+    },
+    {
+      "check": "test-quote",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 2.10,
+      "peak_rss_kib": 220380,
+      "detail": "EVM tests: 13 passed, 0 failed",
+      "log": "logs/test-quote.txt"
+    },
+    {
+      "check": "test-quote_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 2.00,
+      "peak_rss_kib": 245148,
+      "detail": "EVM tests: 13 passed, 0 failed",
+      "log": "logs/test-quote_alt.txt"
+    },
+    {
+      "check": "test-steps",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.93,
+      "peak_rss_kib": 30448,
+      "detail": "EVM tests: 22 passed, 0 failed",
+      "log": "logs/test-steps.txt"
+    },
+    {
+      "check": "test-stored_add_two",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 1.57,
+      "peak_rss_kib": 37648,
+      "detail": "EVM tests: 14 passed, 0 failed",
+      "log": "logs/test-stored_add_two.txt"
+    },
+    {
+      "check": "test-stored_counter",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 1.88,
+      "peak_rss_kib": 58008,
+      "detail": "EVM tests: 13 passed, 0 failed",
+      "log": "logs/test-stored_counter.txt"
+    },
+    {
+      "check": "test-token",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 3.47,
+      "peak_rss_kib": 113792,
+      "detail": "EVM tests: 36969 passed, 0 failed",
+      "log": "logs/test-token.txt"
+    },
+    {
+      "check": "test-token_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 3.76,
+      "peak_rss_kib": 116472,
+      "detail": "EVM tests: 36969 passed, 0 failed",
+      "log": "logs/test-token_alt.txt"
+    },
+    {
+      "check": "test-word_div",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 1.05,
+      "peak_rss_kib": 58028,
+      "detail": "EVM tests: 10 passed, 0 failed",
+      "log": "logs/test-word_div.txt"
+    },
+    {
+      "check": "test-word_div_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 1.00,
+      "peak_rss_kib": 52840,
+      "detail": "EVM tests: 10 passed, 0 failed",
+      "log": "logs/test-word_div_alt.txt"
+    },
+    {
+      "check": "test-word_math",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 1.13,
+      "peak_rss_kib": 106428,
+      "detail": "EVM tests: 28 passed, 0 failed",
+      "log": "logs/test-word_math.txt"
+    },
+    {
+      "check": "test-word_math_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 1.25,
+      "peak_rss_kib": 98720,
+      "detail": "EVM tests: 28 passed, 0 failed",
+      "log": "logs/test-word_math_alt.txt"
+    },
+    {
+      "check": "build-json-binding",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "23 of 23 build.json files record the binding",
+      "log": "logs/build-json-binding.txt"
+    },
+    {
+      "check": "deployments-pool",
+      "category": "evm",
+      "required": true,
+      "status": "pass",
+      "wall_s": 29.59,
+      "peak_rss_kib": 701828,
+      "detail": "EVM tests: 460869 passed, 0 failed",
+      "log": "logs/deployments-pool.txt"
+    },
+    {
+      "check": "deployments-pool_alt",
+      "category": "evm",
+      "required": true,
+      "status": "pass",
+      "wall_s": 28.55,
+      "peak_rss_kib": 713852,
+      "detail": "EVM tests: 460869 passed, 0 failed",
+      "log": "logs/deployments-pool_alt.txt"
+    },
+    {
+      "check": "deployments-reference-pool",
+      "category": "evm",
+      "required": true,
+      "status": "pass",
+      "wall_s": 28.99,
+      "peak_rss_kib": 724664,
+      "detail": "EVM tests: 460829 passed, 0 failed",
+      "log": "logs/deployments-reference-pool.txt"
+    },
+    {
+      "check": "deployments-reference-full",
+      "category": "evm",
+      "required": true,
+      "status": "pass",
+      "wall_s": 33.49,
+      "peak_rss_kib": 888264,
+      "detail": "EVM tests: 460763 passed, 0 failed",
+      "log": "logs/deployments-reference-full.txt"
+    },
+    {
+      "check": "benchmark-run-1",
+      "category": "evm",
+      "required": true,
+      "status": "pass",
+      "wall_s": 5.05,
+      "peak_rss_kib": 131928,
+      "detail": "benchmark MD:   $OUT/benchmarks/run1.md",
+      "log": "logs/benchmark-run-1.txt"
+    },
+    {
+      "check": "benchmark-run-2",
+      "category": "evm",
+      "required": true,
+      "status": "pass",
+      "wall_s": 5.02,
+      "peak_rss_kib": 134980,
+      "detail": "benchmark JSON: $OUT/benchmarks/run2.json",
+      "log": "logs/benchmark-run-2.txt"
+    },
+    {
+      "check": "benchmark-reproducibility",
+      "category": "evm",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "reproduced: 5 contracts and 20 operations per comparison match in digests, lengths and gasUsed",
+      "log": "logs/benchmark-reproducibility.txt"
+    },
+    {
+      "check": "cargo-fmt",
+      "category": "translator",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.21,
+      "peak_rss_kib": 59360,
+      "detail": "no output",
+      "log": "logs/cargo-fmt.txt"
+    },
+    {
+      "check": "cargo-clippy",
+      "category": "translator",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.20,
+      "peak_rss_kib": 46024,
+      "detail": "0 warnings or errors",
+      "log": "logs/cargo-clippy.txt"
+    },
+    {
+      "check": "cargo-test",
+      "category": "translator",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.95,
+      "peak_rss_kib": 811992,
+      "detail": "207 passed, 43 ignored",
+      "log": "logs/cargo-test.txt"
+    },
+    {
+      "check": "cargo-test-ignored",
+      "category": "evm",
+      "required": true,
+      "status": "pass",
+      "wall_s": 198.17,
+      "peak_rss_kib": 861764,
+      "detail": "43 passed, 0 ignored",
+      "log": "logs/cargo-test-ignored.txt"
+    },
+    {
+      "check": "shellcheck",
+      "category": "translator",
+      "required": true,
+      "status": "pass",
+      "wall_s": 1.66,
+      "peak_rss_kib": 174488,
+      "detail": "no output",
+      "log": "logs/shellcheck.txt"
+    },
+    {
+      "check": "rustdoc",
+      "category": "translator",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.92,
+      "peak_rss_kib": 399212,
+      "detail": "0 warnings or errors",
+      "log": "logs/rustdoc.txt"
+    },
+    {
+      "check": "check-docs",
+      "category": "translator",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.03,
+      "peak_rss_kib": 12396,
+      "detail": "check-docs: ok, 51 Markdown files",
+      "log": "logs/check-docs.txt"
+    },
+    {
+      "check": "translate-counter",
+      "category": "translator",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.01,
+      "peak_rss_kib": 11564,
+      "detail": "output:       $OUT/translated/counter",
+      "log": "logs/translate-counter.txt"
+    },
+    {
+      "check": "translate-add_two",
+      "category": "translator",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.02,
+      "peak_rss_kib": 11300,
+      "detail": "output:       $OUT/translated/add_two",
+      "log": "logs/translate-add_two.txt"
+    },
+    {
+      "check": "lean-translated-counter",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 166.50,
+      "peak_rss_kib": 2482540,
+      "detail": "proved: RattleVerify.Proof.counter_correct (k=1; source proof claimed unchecked by build.json, not re-checked)",
+      "log": "logs/lean-translated-counter.txt"
+    },
+    {
+      "check": "lean-translated-add_two",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.63,
+      "peak_rss_kib": 112140,
+      "detail": "proved: RattleVerify.Proof.addTwo_correct (k=2; source proof claimed unchecked by build.json, not re-checked)",
+      "log": "logs/lean-translated-add_two.txt"
+    },
+    {
+      "check": "lean-proved-counter",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.58,
+      "peak_rss_kib": 112620,
+      "detail": "proved: RattleVerify.Proof.counter_correct (k=1; source proof claimed proved by build.json, not re-checked)",
+      "log": "logs/lean-proved-counter.txt"
+    },
+    {
+      "check": "lean-proved-add_two",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.60,
+      "peak_rss_kib": 112948,
+      "detail": "proved: RattleVerify.Proof.addTwo_correct (k=2; source proof claimed proved by build.json, not re-checked)",
+      "log": "logs/lean-proved-add_two.txt"
+    },
+    {
+      "check": "lean-proved-stored_counter",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.54,
+      "peak_rss_kib": 112680,
+      "detail": "proved: RattleVerify.Proof.storedCounter_correct and RattleVerify.Proof.create_installs (k=1; source proof claimed proved by build.json, not re-checked)",
+      "log": "logs/lean-proved-stored_counter.txt"
+    },
+    {
+      "check": "lean-proved-stored_add_two",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.61,
+      "peak_rss_kib": 112632,
+      "detail": "proved: RattleVerify.Proof.storedAddTwo_correct and RattleVerify.Proof.create_installs (k=2; source proof claimed proved by build.json, not re-checked)",
+      "log": "logs/lean-proved-stored_add_two.txt"
+    },
+    {
+      "check": "lean-proved-caller_a",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.53,
+      "peak_rss_kib": 112624,
+      "detail": "proved: RattleVerify.Proof.callerA_correct and RattleVerify.Proof.create_installs (k=1; source proof claimed proved by build.json, not re-checked)",
+      "log": "logs/lean-proved-caller_a.txt"
+    },
+    {
+      "check": "lean-proved-caller_b",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.59,
+      "peak_rss_kib": 112748,
+      "detail": "proved: RattleVerify.Proof.callerB_correct and RattleVerify.Proof.create_installs (k=1; source proof claimed proved by build.json, not re-checked)",
+      "log": "logs/lean-proved-caller_b.txt"
+    },
+    {
+      "check": "lean-mutants",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 67.12,
+      "peak_rss_kib": 1987140,
+      "detail": "50 ok, 0 FAIL",
+      "log": "logs/lean-mutants.txt"
+    },
+    {
+      "check": "anvil-counter",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.55,
+      "peak_rss_kib": 114572,
+      "detail": "results: $OUT/evidence/anvil-counter",
+      "log": "logs/anvil-counter.txt"
+    },
+    {
+      "check": "anvil-add_two",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.52,
+      "peak_rss_kib": 114276,
+      "detail": "results: $OUT/evidence/anvil-add_two",
+      "log": "logs/anvil-add_two.txt"
+    },
+    {
+      "check": "anvil-stored_counter",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.67,
+      "peak_rss_kib": 115028,
+      "detail": "results: $OUT/evidence/anvil-stored_counter",
+      "log": "logs/anvil-stored_counter.txt"
+    },
+    {
+      "check": "anvil-stored_add_two",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 1.02,
+      "peak_rss_kib": 116860,
+      "detail": "results: $OUT/evidence/anvil-stored_add_two",
+      "log": "logs/anvil-stored_add_two.txt"
+    },
+    {
+      "check": "anvil-caller_a",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.71,
+      "peak_rss_kib": 114924,
+      "detail": "results: $OUT/evidence/anvil-caller_a",
+      "log": "logs/anvil-caller_a.txt"
+    },
+    {
+      "check": "anvil-caller_b",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.77,
+      "peak_rss_kib": 114820,
+      "detail": "results: $OUT/evidence/anvil-caller_b",
+      "log": "logs/anvil-caller_b.txt"
+    },
+    {
+      "check": "opcodes",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.97,
+      "peak_rss_kib": 114856,
+      "detail": "agree: 159 programs, model = Anvil",
+      "log": "logs/opcodes.txt"
+    },
+    {
+      "check": "replay-token",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 41.62,
+      "peak_rss_kib": 114548,
+      "detail": "results: $OUT/evidence/replay-token",
+      "log": "logs/replay-token.txt"
+    },
+    {
+      "check": "replay-token_alt",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 41.28,
+      "peak_rss_kib": 115072,
+      "detail": "results: $OUT/evidence/replay-token_alt",
+      "log": "logs/replay-token_alt.txt"
+    },
+    {
+      "check": "lean-proved-token",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 41.81,
+      "peak_rss_kib": 114624,
+      "detail": "proved: RattleVerify.Proof.TokenStep.token_step and RattleVerify.Proof.TokenCreate.token_create (k=0; source proof claimed proved by build.json, not re-checked)",
+      "log": "logs/lean-proved-token.txt"
+    },
+    {
+      "check": "compare-evidence",
+      "category": "proof",
+      "required": true,
+      "status": "fail",
+      "wall_s": 0.14,
+      "peak_rss_kib": 7652,
+      "detail": "exit 2: MISMATCH EVIDENCE_DIFFERS: replay-token_alt summary.json",
+      "log": "logs/compare-evidence.txt"
+    },
+    {
+      "check": "token-mutants",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 406.17,
+      "peak_rss_kib": 2310228,
+      "detail": "20 ok, 0 FAIL",
+      "log": "logs/token-mutants.txt"
+    },
+    {
+      "check": "lean-proved-pool",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.52,
+      "peak_rss_kib": 112680,
+      "detail": "proved: RattleVerify.Proof.PoolCorrect.swapXForY_correct (k=0; source proof claimed proved by build.json, not re-checked)",
+      "log": "logs/lean-proved-pool.txt"
+    },
+    {
+      "check": "pool-mutants",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 129.78,
+      "peak_rss_kib": 2513648,
+      "detail": "7 ok, 0 FAIL",
+      "log": "logs/pool-mutants.txt"
+    },
+    {
+      "check": "lean-proved-swap",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.51,
+      "peak_rss_kib": 112932,
+      "detail": "proved: RattleVerify.Proof.SwapSettlement.swapXForY_settlement_token_tokenAlt (3-contract swap; source proofs claimed pool=proved, token_x=proved, token_y=proved by build.json, not re-checked)",
+      "log": "logs/lean-proved-swap.txt"
+    },
+    {
+      "check": "lean-proved-swap-swapped",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 0.51,
+      "peak_rss_kib": 112684,
+      "detail": "proved: RattleVerify.Proof.SwapSettlement.swapXForY_settlement_tokenAlt_token (3-contract swap; source proofs claimed pool=proved, token_x=proved, token_y=proved by build.json, not re-checked)",
+      "log": "logs/lean-proved-swap-swapped.txt"
+    },
+    {
+      "check": "swap-mutants",
+      "category": "proof",
+      "required": true,
+      "status": "pass",
+      "wall_s": 46.06,
+      "peak_rss_kib": 2290848,
+      "detail": "24 ok, 0 FAIL",
+      "log": "logs/swap-mutants.txt"
+    },
+    {
+      "check": "failure-cases",
+      "category": "compiler",
+      "required": true,
+      "status": "pass",
+      "wall_s": 15.39,
+      "peak_rss_kib": 43628,
+      "detail": "48 PASS, 0 FAIL",
+      "log": "logs/failure-cases.txt"
+    }
+  ],
+  "skips": [],
+  "timing_summary": {
+    "compiler": {
+      "wall_s": 110.49,
+      "max_peak_rss_kib": 723292,
+      "checks": 25
+    },
+    "proof": {
+      "wall_s": 951.31,
+      "max_peak_rss_kib": 2513648,
+      "checks": 26
+    },
+    "evm": {
+      "wall_s": 328.86,
+      "max_peak_rss_kib": 888264,
+      "checks": 8
+    },
+    "translator": {
+      "wall_s": 4.02,
+      "max_peak_rss_kib": 811992,
+      "checks": 9
+    }
+  },
+  "artifacts": [
+    {
+      "example": "add_two",
+      "file": "abi.json",
+      "sha256": "280f620637448f9a0ccfbc754ff236741cdd932ca6c39cdb13a69ab783600157"
+    },
+    {
+      "example": "add_two",
+      "file": "add_two.yul",
+      "sha256": "a1cc0b495def612289d8e9f8faedad909d4fe5625d6cd88b279623500f45352c"
+    },
+    {
+      "example": "add_two",
+      "file": "build.json",
+      "sha256": "67bc72af770f2017aa2da3a7a6e86d4d4f720a3adaf2805198fe0f102c19a828"
+    },
+    {
+      "example": "add_two",
+      "file": "creation.hex",
+      "sha256": "77dc6b6ec6d82ec82c8a986b5dbd3511c9de549a4dc2ccf8522c82668a707304"
+    },
+    {
+      "example": "add_two",
+      "file": "mir.txt",
+      "sha256": "0cb468a5ba8047be3ad534140a5d74bc9659145ee8467fea79135f77f83a1267"
+    },
+    {
+      "example": "add_two",
+      "file": "runtime.hex",
+      "sha256": "d6689d3cf29bb4225d42c2ef0a7eb648d29ccd33f22f954bad68b90ca2826ccf"
+    },
+    {
+      "example": "balance_math",
+      "file": "abi.json",
+      "sha256": "390f666cb3d7513a0b7fd78e069307ac41ee9301874059ea832112a2be6908ea"
+    },
+    {
+      "example": "balance_math",
+      "file": "balance_math.yul",
+      "sha256": "07d05c5cb92a33fa53ec6f95fc083c3d28191a9ecdbc12d59fe2623d20505613"
+    },
+    {
+      "example": "balance_math",
+      "file": "build.json",
+      "sha256": "9a6c1383908229b1563e6cacc503fcb714eda70d3ce84df66dc09f783346988f"
+    },
+    {
+      "example": "balance_math",
+      "file": "creation.hex",
+      "sha256": "fe14c4cb889b473179ebf3104c569d3c9a40616b05d4bd0872d8faae899a4968"
+    },
+    {
+      "example": "balance_math",
+      "file": "EVM.json",
+      "sha256": "4a693bd173ba49e4db809e12811f6e60f4a9efc8c6680422903dfe25da2838f8"
+    },
+    {
+      "example": "balance_math",
+      "file": "mir.txt",
+      "sha256": "369b39187430117ad7abfaf33b5c8a17aec7d39879bd74ba703d463c5a8a6ce8"
+    },
+    {
+      "example": "balance_math",
+      "file": "runtime.hex",
+      "sha256": "4dc011bf4f13496e08a177d3c4175bf4b624a927995f39da7e717e9fcc68319e"
+    },
+    {
+      "example": "balance_math_alt",
+      "file": "abi.json",
+      "sha256": "390f666cb3d7513a0b7fd78e069307ac41ee9301874059ea832112a2be6908ea"
+    },
+    {
+      "example": "balance_math_alt",
+      "file": "balance_math_alt.yul",
+      "sha256": "c0986768eb875815a2390ad4e2555c73147880d46e927bb7391ce1a67cf50f2c"
+    },
+    {
+      "example": "balance_math_alt",
+      "file": "build.json",
+      "sha256": "d479cb5d8f48f312b76e95dd5d5533060054d6c6d21ce5c386688d4b53cfef4f"
+    },
+    {
+      "example": "balance_math_alt",
+      "file": "creation.hex",
+      "sha256": "703594ffc1383d0a0ee696e6f53f6ce877e826ce3bf7758059d257f59293de94"
+    },
+    {
+      "example": "balance_math_alt",
+      "file": "EVM.json",
+      "sha256": "4a693bd173ba49e4db809e12811f6e60f4a9efc8c6680422903dfe25da2838f8"
+    },
+    {
+      "example": "balance_math_alt",
+      "file": "mir.txt",
+      "sha256": "e5e1b48120445c9832d5161ea252e453f528db671a5ef5e53edb730d11a87ea6"
+    },
+    {
+      "example": "balance_math_alt",
+      "file": "runtime.hex",
+      "sha256": "3a0b80e0bd8a568f87bd2b348075589b31a8e877b3baac82fc0decfe9351615f"
+    },
+    {
+      "example": "caller_a",
+      "file": "abi.json",
+      "sha256": "fb51d77979fbe3704b92ebd2926c5ff81d667cab0c5e507803b26985056c8627"
+    },
+    {
+      "example": "caller_a",
+      "file": "build.json",
+      "sha256": "32b29707e822754ff325b43dc59808419518fd8ce325a5710173045348494f3e"
+    },
+    {
+      "example": "caller_a",
+      "file": "caller_a.yul",
+      "sha256": "45e48925c4b494519e0af9818113c3c7364f32522b5f303b9fb31149373e33c9"
+    },
+    {
+      "example": "caller_a",
+      "file": "creation.hex",
+      "sha256": "4886c6d47f741a8545f350d61211c6b427704ef62cf3af71447d37c761b09d46"
+    },
+    {
+      "example": "caller_a",
+      "file": "EVM.json",
+      "sha256": "19d4a46e37ef073a2cff083565c7d004610de2107c8eb8d064d7ecdf47f5b1f2"
+    },
+    {
+      "example": "caller_a",
+      "file": "mir.txt",
+      "sha256": "6ec1a937164102a83dfb3917649f43dc8769b8283630c8c04025796834efbc72"
+    },
+    {
+      "example": "caller_a",
+      "file": "runtime.hex",
+      "sha256": "a40241ac25a921afa4281b4272ee71627fd8c38fa303fb51c5ec4a15a8b5e671"
+    },
+    {
+      "example": "caller_b",
+      "file": "abi.json",
+      "sha256": "fb51d77979fbe3704b92ebd2926c5ff81d667cab0c5e507803b26985056c8627"
+    },
+    {
+      "example": "caller_b",
+      "file": "build.json",
+      "sha256": "3147f5aebb93c6b8a8e051c10ef4ee9bf81cc4321288f0ee31ac164f4d3e3587"
+    },
+    {
+      "example": "caller_b",
+      "file": "caller_b.yul",
+      "sha256": "f0d31cdd4e98d58909b92480a2ee5243b5e6f7a4011097ad3fd99e9c2ed4fca0"
+    },
+    {
+      "example": "caller_b",
+      "file": "creation.hex",
+      "sha256": "0fd1d1a579bd2890826040f21669e3b48896910664bb21267e128885705797cf"
+    },
+    {
+      "example": "caller_b",
+      "file": "EVM.json",
+      "sha256": "c377cf8777e60408a6e12881eab6b998d2800ada8cd51325ac90636b07d35064"
+    },
+    {
+      "example": "caller_b",
+      "file": "mir.txt",
+      "sha256": "6473b41ad0f2c5a67f5c6902b9b5a3cd728257c1f1f3c923916ba8d977c03ab3"
+    },
+    {
+      "example": "caller_b",
+      "file": "runtime.hex",
+      "sha256": "e94cefd6f2cc66d9fdaf9f06b8d1ff4b04cb265a20d8dd0f2e60324b101fef89"
+    },
+    {
+      "example": "counter",
+      "file": "abi.json",
+      "sha256": "280f620637448f9a0ccfbc754ff236741cdd932ca6c39cdb13a69ab783600157"
+    },
+    {
+      "example": "counter",
+      "file": "build.json",
+      "sha256": "13de543e364d72414f83ca4629e0de3d3818084467fe67d0328c76cecc85b81a"
+    },
+    {
+      "example": "counter",
+      "file": "counter.yul",
+      "sha256": "16c12cc480735d1d55135b7626a732d4fa00396fb2ab0cc95569ed7b736b765c"
+    },
+    {
+      "example": "counter",
+      "file": "creation.hex",
+      "sha256": "0c5e489c7c36f62c2b134b179efcfa4a8b08ac159ace365f6f57a4a295879041"
+    },
+    {
+      "example": "counter",
+      "file": "mir.txt",
+      "sha256": "6741b2f032191debc9f445ab53edf285a30522d5a2750dddd86af323063b8eaf"
+    },
+    {
+      "example": "counter",
+      "file": "runtime.hex",
+      "sha256": "72049856d636bd631912eabc5410903850eebb3783a43362cf5b1027de48880a"
+    },
+    {
+      "example": "ledger",
+      "file": "abi.json",
+      "sha256": "e5cb76ea3f0861bfd12b0c5d9e7fbf31c7eb2a8a34ca4859374e6ecba1b78cc2"
+    },
+    {
+      "example": "ledger",
+      "file": "build.json",
+      "sha256": "ed57f6049eca05df6b071360bdc6ba45363a8085b5e1dc23ada47ac94ece7745"
+    },
+    {
+      "example": "ledger",
+      "file": "creation.hex",
+      "sha256": "b5c7868b8ef4a6f2b752f672ef1fbce9153a09ad520966590260b3e07ebf6235"
+    },
+    {
+      "example": "ledger",
+      "file": "EVM.json",
+      "sha256": "c001816c8a46a80f1bab1b9d7e364b750b63c5bd09e1e68116b05df529441607"
+    },
+    {
+      "example": "ledger",
+      "file": "ledger.yul",
+      "sha256": "2c29b2dcbf68a1410aaf0ce8538d5b7540efbd49af07e3e79744eb7dd8cb09a1"
+    },
+    {
+      "example": "ledger",
+      "file": "mir.txt",
+      "sha256": "e16b18aaabcd365db2b4815fcec03879da0140cb7d559b06cb3565d07aa03b45"
+    },
+    {
+      "example": "ledger",
+      "file": "runtime.hex",
+      "sha256": "a76923ad4d5c8479d171227923c1d4e42cc1cf21795b86d81a96e2109496051b"
+    },
+    {
+      "example": "ledger_alt",
+      "file": "abi.json",
+      "sha256": "e5cb76ea3f0861bfd12b0c5d9e7fbf31c7eb2a8a34ca4859374e6ecba1b78cc2"
+    },
+    {
+      "example": "ledger_alt",
+      "file": "build.json",
+      "sha256": "b002b7b53d5394e6b90f5cf2b67f06ecac4af81ab2ad47c9a8950616ad6709dd"
+    },
+    {
+      "example": "ledger_alt",
+      "file": "creation.hex",
+      "sha256": "c392b7d760db7115fb4b2b4829d74153800394f0ffe82798f472dd32264327f5"
+    },
+    {
+      "example": "ledger_alt",
+      "file": "EVM.json",
+      "sha256": "40522153ce0a693d22d80ccaeca4b9239db39272559dfc1f690c064016dde23c"
+    },
+    {
+      "example": "ledger_alt",
+      "file": "ledger_alt.yul",
+      "sha256": "7d63a4850815e2d1bbfc2b63b5027cbcc92397adde836bf39abfd7f692ebc989"
+    },
+    {
+      "example": "ledger_alt",
+      "file": "mir.txt",
+      "sha256": "b45e9615d5f204e1cee278a23957904d3d2646ad07055f9d1d480ae67d9f1c0f"
+    },
+    {
+      "example": "ledger_alt",
+      "file": "runtime.hex",
+      "sha256": "7cabcd9fd28c7d72f8e77ce23c3c4424f14e2f77126517a7f0bd2fdcbc2f1bbc"
+    },
+    {
+      "example": "managed_token",
+      "file": "abi.json",
+      "sha256": "fc262732ad221ae49e51713b76df0b234a9e4519b7309ee9218edf05de9d8bf2"
+    },
+    {
+      "example": "managed_token",
+      "file": "build.json",
+      "sha256": "b808fd3c594bf4d519fb42e64e300597ec0bcc076c85c34db8ab4a3887a71b81"
+    },
+    {
+      "example": "managed_token",
+      "file": "creation.hex",
+      "sha256": "6fce9bea3ab885c8d814b3e68f33f702969a873956b204f3e45d0ebd90e3e8af"
+    },
+    {
+      "example": "managed_token",
+      "file": "EVM.json",
+      "sha256": "2923da5ac3ce945dbefa5465999d1988621c4f530fac23c75ac9a45ac7d3e8a1"
+    },
+    {
+      "example": "managed_token",
+      "file": "managed_token.yul",
+      "sha256": "a8b336640fa9adb99aba9116a0d51c3eb5cf39c8c28866321a3b9031feab968c"
+    },
+    {
+      "example": "managed_token",
+      "file": "mir.txt",
+      "sha256": "d4e0cb75a7458b4d07cca3fd9ff2acb4c0bcde762ede4389dc07b7f819b1f3f6"
+    },
+    {
+      "example": "managed_token",
+      "file": "runtime.hex",
+      "sha256": "ec23139d67a41c8eb243d18aaa10de72744fa0522ca4ff1f6fdb0e53cc10ccfb"
+    },
+    {
+      "example": "managed_token_alt",
+      "file": "abi.json",
+      "sha256": "fc262732ad221ae49e51713b76df0b234a9e4519b7309ee9218edf05de9d8bf2"
+    },
+    {
+      "example": "managed_token_alt",
+      "file": "build.json",
+      "sha256": "fa184e7e56bb3ce77edc8d52077e9bbc6b739ad9b54ad6bf655d0c5fd222c599"
+    },
+    {
+      "example": "managed_token_alt",
+      "file": "creation.hex",
+      "sha256": "83da7e5e2ef6832f83e642b72fee8f29dbda0bcedb8f34bf9d45794f9e9cf58d"
+    },
+    {
+      "example": "managed_token_alt",
+      "file": "EVM.json",
+      "sha256": "4dc8fe1cbd6b664918cc18b132297d4cd00d1af8e34d77e28ced073e4a3e1b72"
+    },
+    {
+      "example": "managed_token_alt",
+      "file": "managed_token_alt.yul",
+      "sha256": "259662ea5180555561f8bb9397109318d02b72830a2ddcb2f8942c6b14428350"
+    },
+    {
+      "example": "managed_token_alt",
+      "file": "mir.txt",
+      "sha256": "b6436605728be73d4c2b57f91507348664089eb6f558aa3fd10b2309a68a471e"
+    },
+    {
+      "example": "managed_token_alt",
+      "file": "runtime.hex",
+      "sha256": "52dfb3a916ae67b048363cb3110d3cb2a963a7c729f2e78a1b906ceef68b54f8"
+    },
+    {
+      "example": "pool",
+      "file": "abi.json",
+      "sha256": "f821a36dc44967fdf6b0c6bbcb7067848efd9b48f29493208b0be918fb1a86a6"
+    },
+    {
+      "example": "pool",
+      "file": "build.json",
+      "sha256": "4df4407e267513c4d986871f6a9700201150641cff5b3e249ee150700811f5d5"
+    },
+    {
+      "example": "pool",
+      "file": "creation.hex",
+      "sha256": "6837e6d289f1a176cc66da404f082cbb6f08e5bdff1be146a6ad97d4d27c899b"
+    },
+    {
+      "example": "pool",
+      "file": "EVM.json",
+      "sha256": "bd7b6666203ed6e63672e4142d519b7102f1403749d410a6607c8c483ed3d9a3"
+    },
+    {
+      "example": "pool",
+      "file": "mir.txt",
+      "sha256": "20e4391824e6b361cf14f13602cc19e76f755ab4058a6f130fe7aee61af2851e"
+    },
+    {
+      "example": "pool",
+      "file": "pool.yul",
+      "sha256": "a1141f52b397086f261a2ce77be6f12b5b771ac8b3207273db5a16be2e1df403"
+    },
+    {
+      "example": "pool",
+      "file": "runtime.hex",
+      "sha256": "b110cb9603ab08d3b82b48e92fd16d2b2117ac09b59443fdda169b8235123b30"
+    },
+    {
+      "example": "pool_alt",
+      "file": "abi.json",
+      "sha256": "88f1d6fc86906f61f7ef7391a9bd6941fc737e42f1c387157851d83f5bf41de4"
+    },
+    {
+      "example": "pool_alt",
+      "file": "build.json",
+      "sha256": "1af11f1d2a8490d2fc352555bc719de94dd0fb32b3f6bef48f37b1a9e605b077"
+    },
+    {
+      "example": "pool_alt",
+      "file": "creation.hex",
+      "sha256": "ec9a044b70e6956fbd68ce1da42bd324eb588fc89b22db7cbd88783708e7f56c"
+    },
+    {
+      "example": "pool_alt",
+      "file": "EVM.json",
+      "sha256": "5ab8d5bc2c8fbe0b1880e85e0d22e8622551c748f7fa42ab4410204cc28c9e1f"
+    },
+    {
+      "example": "pool_alt",
+      "file": "mir.txt",
+      "sha256": "e31d646092a54c446ab0f7389eb443f023e22d15cd51fdc0a46dea6dc1e7968a"
+    },
+    {
+      "example": "pool_alt",
+      "file": "pool_alt.yul",
+      "sha256": "6922ede558f1a27a54260cc66f08bd1c470dad2b6fdf0a6ecede964c4149185b"
+    },
+    {
+      "example": "pool_alt",
+      "file": "runtime.hex",
+      "sha256": "465a05aa4bac133bfc57ff3b5e61a0a3092600805963d665ec410360ee40da9e"
+    },
+    {
+      "example": "quote",
+      "file": "abi.json",
+      "sha256": "f9584c7c804f36655965411a652f9b6d8e37ceb4881a18e05be1d7623c9e91b4"
+    },
+    {
+      "example": "quote",
+      "file": "build.json",
+      "sha256": "d9e825d43d4870387e47772fb3bce99fc4ddd6167e510d3f7f3434f1f6b97806"
+    },
+    {
+      "example": "quote",
+      "file": "creation.hex",
+      "sha256": "a19fceb0f93a1f17f9a76dc178bf32b2bc290c5ef6b316df44fc65af3ae302c3"
+    },
+    {
+      "example": "quote",
+      "file": "mir.txt",
+      "sha256": "2880caa5a68607f0701d0729ffdc818502fa730c63752019820ce5542c7d8e15"
+    },
+    {
+      "example": "quote",
+      "file": "quote.yul",
+      "sha256": "568c21f2446111504909639d7b9c717f65631298f8c84fd46f15049446b32e79"
+    },
+    {
+      "example": "quote",
+      "file": "runtime.hex",
+      "sha256": "cafc0fd4cda11858ac7134154a5db9f2fa9fceea10435f0fee852ef9791cdcb9"
+    },
+    {
+      "example": "quote_alt",
+      "file": "abi.json",
+      "sha256": "f9584c7c804f36655965411a652f9b6d8e37ceb4881a18e05be1d7623c9e91b4"
+    },
+    {
+      "example": "quote_alt",
+      "file": "build.json",
+      "sha256": "865b4f14b728a798a85f264e1b1722abf9ef8e2211a6fe686bc9215f1d121666"
+    },
+    {
+      "example": "quote_alt",
+      "file": "creation.hex",
+      "sha256": "953d451caae3f9b0295c44e3c60cdc9668ddc1a967e07f5a47fc1f5033ad6d65"
+    },
+    {
+      "example": "quote_alt",
+      "file": "mir.txt",
+      "sha256": "db3d2bd1af1c3a79d0b9fdb88e1bbd4f29a9c598aa1bcf7941a2496de5ef3237"
+    },
+    {
+      "example": "quote_alt",
+      "file": "quote_alt.yul",
+      "sha256": "78da31803c88a8f3eac3431d00c912a12a1a3f7f2dbeba8ab65d637160404c59"
+    },
+    {
+      "example": "quote_alt",
+      "file": "runtime.hex",
+      "sha256": "be641bedf028a8d1ed190ef0ca4246586a407169e3f2de16c8afe4ab0536633a"
+    },
+    {
+      "example": "steps",
+      "file": "abi.json",
+      "sha256": "272eb9137682847729a7d90c0c2a4f4b924bd5802326a80c73174f762335a8a0"
+    },
+    {
+      "example": "steps",
+      "file": "build.json",
+      "sha256": "a0445021ed3cf31fe82330d5c5995e59d587bf01af5b7de57e6d222e7d56bddd"
+    },
+    {
+      "example": "steps",
+      "file": "creation.hex",
+      "sha256": "fab817ba6ecf5b4d0b120284a75d4b11174d8fc04a7180e1961d36154c5f50f9"
+    },
+    {
+      "example": "steps",
+      "file": "mir.txt",
+      "sha256": "224a1707d7b1c62d5cb7c3d338439979d8efb3a042138d043a0e74d27171ea62"
+    },
+    {
+      "example": "steps",
+      "file": "runtime.hex",
+      "sha256": "a0e8dbf9de189e95e42ee86936bcc549274865d93468dbe7b977689e39602d26"
+    },
+    {
+      "example": "steps",
+      "file": "steps.yul",
+      "sha256": "5a6670a3a7bae4622b7ec6668d4f0848cf582b93d878915a53838b6a7d7111ac"
+    },
+    {
+      "example": "stored_add_two",
+      "file": "abi.json",
+      "sha256": "6f9c2681bd8db82e1e29f0b2b5eb22778715dca6acc56fc0cc714b432a16452f"
+    },
+    {
+      "example": "stored_add_two",
+      "file": "build.json",
+      "sha256": "8e955269ffd55d26fe58221eb72a9b4702e09c06cd508f163e2fdd19bc0d9ce9"
+    },
+    {
+      "example": "stored_add_two",
+      "file": "creation.hex",
+      "sha256": "5018c7050a6e2a937ac4a51e50133e483c79b9224ff78f7e86f851f19f6625ce"
+    },
+    {
+      "example": "stored_add_two",
+      "file": "EVM.json",
+      "sha256": "95362a780bbd7195e7c47968c24511d85096c179f0066bdeebbd371d2f2e2791"
+    },
+    {
+      "example": "stored_add_two",
+      "file": "mir.txt",
+      "sha256": "58df3624c745f9c233140f14e738bfef628022c45764f1c871c37dd5b8ac27ed"
+    },
+    {
+      "example": "stored_add_two",
+      "file": "runtime.hex",
+      "sha256": "3180a2f7746c21cefeed711525f490ce45ab3d3ffdeba56bbb69e7bc15ef95ac"
+    },
+    {
+      "example": "stored_add_two",
+      "file": "stored_add_two.yul",
+      "sha256": "5d7fb45f9480a2a7259c668e6f51d1c572a8a2bc8e4a5723c7f73c795f89ecc3"
+    },
+    {
+      "example": "stored_counter",
+      "file": "abi.json",
+      "sha256": "6f9c2681bd8db82e1e29f0b2b5eb22778715dca6acc56fc0cc714b432a16452f"
+    },
+    {
+      "example": "stored_counter",
+      "file": "build.json",
+      "sha256": "7a60cc1ce27ca0da64e775170a91f5b1e57d13cdf1473c39f9d38791d9f3d233"
+    },
+    {
+      "example": "stored_counter",
+      "file": "creation.hex",
+      "sha256": "c794eb83e4f3637018711ec7e301565efcd06823f659f12ada1309d5eeeb10be"
+    },
+    {
+      "example": "stored_counter",
+      "file": "EVM.json",
+      "sha256": "95362a780bbd7195e7c47968c24511d85096c179f0066bdeebbd371d2f2e2791"
+    },
+    {
+      "example": "stored_counter",
+      "file": "mir.txt",
+      "sha256": "e7ef1549a25a717a9f4e1bd8c23bc0c3d0e68668f4a9bd95d86f0a184c8d5066"
+    },
+    {
+      "example": "stored_counter",
+      "file": "runtime.hex",
+      "sha256": "c459ad7b3fc7490342bd400157e7658c712d3125d738aca38b4632fc39faa39a"
+    },
+    {
+      "example": "stored_counter",
+      "file": "stored_counter.yul",
+      "sha256": "cc69d4f2784ce68a43bdbbd9ec5b4b2ee0deb6f7fcdd07dfaccc792731054a72"
+    },
+    {
+      "example": "token",
+      "file": "abi.json",
+      "sha256": "20b213cf7a28dba17f4d579171986ea715f1ee49bc512bbbb093f0a50a3cb03a"
+    },
+    {
+      "example": "token",
+      "file": "build.json",
+      "sha256": "be4b27aa814a852398673180c1079177ceb71792793977fb95563b3ebbacd168"
+    },
+    {
+      "example": "token",
+      "file": "creation.hex",
+      "sha256": "178d30a0ef911f00bb2aac937df833224bf80e4662de6f6953446c43050e739a"
+    },
+    {
+      "example": "token",
+      "file": "EVM.json",
+      "sha256": "2f01d04379229b4bcefa306313e4ce87a9f27e1c6cecd609fb1a0e5370b60052"
+    },
+    {
+      "example": "token",
+      "file": "mir.txt",
+      "sha256": "7d936b838021b95e74f894eb76a681cf496b4e5f868a493834af913ec9b11a06"
+    },
+    {
+      "example": "token",
+      "file": "runtime.hex",
+      "sha256": "f30440a792b8f990166407a4233d2a2f02bb1eeefd723174d725621914d8f736"
+    },
+    {
+      "example": "token",
+      "file": "token.yul",
+      "sha256": "cad28119b40005e77bb8f6d82e45fd9f547f7d8c2823b05197787efb8232d127"
+    },
+    {
+      "example": "token_alt",
+      "file": "abi.json",
+      "sha256": "20b213cf7a28dba17f4d579171986ea715f1ee49bc512bbbb093f0a50a3cb03a"
+    },
+    {
+      "example": "token_alt",
+      "file": "build.json",
+      "sha256": "a9d6207183f6e5433f0e4f493e81a21f7df85d9c0530b1f7b1cd652762b0dcc0"
+    },
+    {
+      "example": "token_alt",
+      "file": "creation.hex",
+      "sha256": "66c72cffe1948e00eaacb0506bc1baa70de6e23ea1a1a01d99cb093239ce1828"
+    },
+    {
+      "example": "token_alt",
+      "file": "EVM.json",
+      "sha256": "04288192ad25f38cc19cea8547773b618b4eed18010188646266af8f2622e15e"
+    },
+    {
+      "example": "token_alt",
+      "file": "mir.txt",
+      "sha256": "d61f4aeeff1e0e0158657a83ca7da38973541e4d6fda7178841d3cfbe37227a0"
+    },
+    {
+      "example": "token_alt",
+      "file": "runtime.hex",
+      "sha256": "3618eed47960e45c928fadec584c25d640553ca7437c1a09fe46792ce8aff791"
+    },
+    {
+      "example": "token_alt",
+      "file": "token_alt.yul",
+      "sha256": "c98b4a16df17ba1e9ec6336b4f6b72d987c37ce420ee46a1cda188b871df9057"
+    },
+    {
+      "example": "word_div",
+      "file": "abi.json",
+      "sha256": "1a0761c44b4aafb54d7fe22790b8c1854065a96b2187d488db160ccfed74085f"
+    },
+    {
+      "example": "word_div",
+      "file": "build.json",
+      "sha256": "cc3e24be5b0a6c45616ee0fce3843585fabc8fdd2cad9df18acf7d36e34c2f06"
+    },
+    {
+      "example": "word_div",
+      "file": "creation.hex",
+      "sha256": "7fdfd125a246b97c7c0aea38e08cbb0682fcacf8e3614ae0e37aafefc9ffc613"
+    },
+    {
+      "example": "word_div",
+      "file": "EVM.json",
+      "sha256": "033d8117f8ed43a2afc411bc7d1b856024d354e2f1996dddc79c09a310f867b8"
+    },
+    {
+      "example": "word_div",
+      "file": "mir.txt",
+      "sha256": "6c364b2e96101d8757fc8ccb020cadaa8718dff850f8bc645a820c5cb2b4ed51"
+    },
+    {
+      "example": "word_div",
+      "file": "runtime.hex",
+      "sha256": "58111d0c531649fb7901da36b1e40a91a6d306291cf243a3eaba39091aeafc74"
+    },
+    {
+      "example": "word_div",
+      "file": "word_div.yul",
+      "sha256": "c4226030c59abfb99316cc5b3daf7c6155f1d0756d179c68a4e7d51b8529c7f2"
+    },
+    {
+      "example": "word_div_alt",
+      "file": "abi.json",
+      "sha256": "1a0761c44b4aafb54d7fe22790b8c1854065a96b2187d488db160ccfed74085f"
+    },
+    {
+      "example": "word_div_alt",
+      "file": "build.json",
+      "sha256": "91ee0645f6722d8133d3b124763394383e11ea9cf51d8584ef48d0a2e78285bd"
+    },
+    {
+      "example": "word_div_alt",
+      "file": "creation.hex",
+      "sha256": "15ff8e36f9cc1c760b4b6f84fabde2c8c243d40b19b4b671d9f5a09d06ee5e40"
+    },
+    {
+      "example": "word_div_alt",
+      "file": "EVM.json",
+      "sha256": "e5dea8c485b2fb53b61159defe96951f0b2cce8d20ae95ca040fbc40de5cfe87"
+    },
+    {
+      "example": "word_div_alt",
+      "file": "mir.txt",
+      "sha256": "ae6ce23f70cdc14e99d8017a8c30510e0c0388cbb7355464e2025a936f2b8451"
+    },
+    {
+      "example": "word_div_alt",
+      "file": "runtime.hex",
+      "sha256": "24aafc4cb01440ff5ce5651a5f23d19134f6cc2d07cde2d5de4a3979fc689aa3"
+    },
+    {
+      "example": "word_div_alt",
+      "file": "word_div_alt.yul",
+      "sha256": "ad9a694115d179415d672ece3480b43db295c09a64a926abd206918c32bf8ffa"
+    },
+    {
+      "example": "word_math",
+      "file": "abi.json",
+      "sha256": "9d6200507851d978e4fb95b67ba8c4ce35853f3506438997f041bf27abfa6be7"
+    },
+    {
+      "example": "word_math",
+      "file": "build.json",
+      "sha256": "ab0c7b6ed0580c2c4c42e30c55392cf2a6a6bfa2c1ea2f22d55e51eb8127b74c"
+    },
+    {
+      "example": "word_math",
+      "file": "creation.hex",
+      "sha256": "d1b8ae43b9280571de97342b6b39b1d4f37c95ee03db4cd54b7e9c4ef00ba6a4"
+    },
+    {
+      "example": "word_math",
+      "file": "EVM.json",
+      "sha256": "6eb40053cb95349aa69e4a7c5eeb1daef80c1a63bff3998d6314e2bc39b25091"
+    },
+    {
+      "example": "word_math",
+      "file": "mir.txt",
+      "sha256": "471885ffff6e3e60740b85ce8f17e5b5b76196b93dd5ee37d6f353738d4dbff5"
+    },
+    {
+      "example": "word_math",
+      "file": "runtime.hex",
+      "sha256": "7fb4194a8aeca7ef145cf3f028e6a508f7fb9ec1806ee0cfa2e6364f04b0bcd3"
+    },
+    {
+      "example": "word_math",
+      "file": "word_math.yul",
+      "sha256": "c51a5db2f1004092145653f6561ca1357b6613dd600b50f21dc5d642e3acf0c7"
+    },
+    {
+      "example": "word_math_alt",
+      "file": "abi.json",
+      "sha256": "9d6200507851d978e4fb95b67ba8c4ce35853f3506438997f041bf27abfa6be7"
+    },
+    {
+      "example": "word_math_alt",
+      "file": "build.json",
+      "sha256": "cb2ce0302e06e6adb28c582d068b08676f569dc9d668395f7699de36afa8a715"
+    },
+    {
+      "example": "word_math_alt",
+      "file": "creation.hex",
+      "sha256": "ff593f975a7bbc9cb652c35a50263844ce107e5eae503117a3bff837dc4f30a3"
+    },
+    {
+      "example": "word_math_alt",
+      "file": "EVM.json",
+      "sha256": "6eb40053cb95349aa69e4a7c5eeb1daef80c1a63bff3998d6314e2bc39b25091"
+    },
+    {
+      "example": "word_math_alt",
+      "file": "mir.txt",
+      "sha256": "a819e35ddcff0d5d77a1f935097fdc6deb46a0f585e699906fd3ba0bad228d0e"
+    },
+    {
+      "example": "word_math_alt",
+      "file": "runtime.hex",
+      "sha256": "43cdf35365d70fa59dd0fb109479602c9c16571c48956261ae8ed9dc00323903"
+    },
+    {
+      "example": "word_math_alt",
+      "file": "word_math_alt.yul",
+      "sha256": "a6e8a13c71b3b0224f5170cb30508a31f7cb6dea967901bd42051870cf8d0e90"
+    }
+  ],
+  "benchmarks": {
+    "run1_json": "benchmarks/run1.json",
+    "run1_markdown": "benchmarks/run1.md",
+    "run2_json": "benchmarks/run2.json",
+    "run1_present": true,
+    "run1_markdown_present": true,
+    "run2_present": true
+  }
+}
