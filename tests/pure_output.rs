@@ -19,7 +19,10 @@ fn pure_output_is_unchanged() {
         }
         // The path `build` and `translate` take for a crate without EVM.json.
         let (abi, yul) = codegen::contract(&e, None).unwrap();
-        snapshot(&format!("pure/{name}.yul"), &yul);
-        snapshot(&format!("pure/{name}.abi.json"), &(serde_json::to_string_pretty(&abi.json()).unwrap() + "\n"));
+        snapshot(&format!("tests/fixtures/pure/{name}.yul"), &yul);
+        snapshot(
+            &format!("tests/fixtures/pure/{name}.abi.json"),
+            &(serde_json::to_string_pretty(&abi.json()).unwrap() + "\n"),
+        );
     }
 }

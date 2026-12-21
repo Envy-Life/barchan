@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use num_bigint::BigUint;
 use serde_json::json;
 
-use common::{declared, publish, swap_bytecode, text, tools, wrapper};
+use common::{declared, example, publish, swap_bytecode, text, tools, wrapper};
 use rattle_evm::artifacts;
 use rattle_evm::codegen;
 use rattle_evm::evmtest;
@@ -29,11 +29,6 @@ const MATH: &str = "word_math/real-word_math";
 const ALT: &str = "word_math/real-word_math_alt";
 const T: u128 = u128::MAX;
 const D: u128 = u64::MAX as u128;
-
-fn example(name: &str, file: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name).join(file);
-    std::fs::read_to_string(path).unwrap()
-}
 
 /// Replaces exactly one occurrence of `from`.
 fn edit(text: &str, from: &str, to: &str) -> String {

@@ -6,9 +6,7 @@
 
 mod common;
 
-use std::path::Path;
-
-use common::{generate, load, text, wrapper};
+use common::{example, generate, load, text, wrapper};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
 use rattle_evm::guard::{guard_crate, manifest_entry, table_crate};
@@ -25,9 +23,8 @@ fn real(name: &str) -> String {
     text(&format!("arithmetic/real-{name}"))
 }
 
-fn oracle(example: &str) -> Oracle {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("rattle/examples/{example}/ORACLE"));
-    Oracle::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+fn oracle(example_name: &str) -> Oracle {
+    Oracle::parse(&example(example_name, "ORACLE")).unwrap()
 }
 
 /// A synthetic edit: replaces the first `from` with `to`, which must be present, so a typo cannot silently test

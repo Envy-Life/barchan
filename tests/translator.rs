@@ -383,7 +383,7 @@ fn a_failed_rebuild_keeps_the_previous_artifacts() {
         }
 
         if config.is_none() {
-            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/counter.txt");
+            let fixture = common::fixture("counter.txt");
             let run = std::process::Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
                 .arg("translate")
                 .arg(&fixture)
