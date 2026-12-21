@@ -9,6 +9,7 @@ use clap::{ArgGroup, Args, Parser, Subcommand};
 use serde_json::json;
 
 use rattle_evm::artifacts::{self, Built, sha256_hex};
+use rattle_evm::benchmark;
 use rattle_evm::codegen;
 use rattle_evm::contract::{Plan, Runner};
 use rattle_evm::evmtest::ArtifactSet;
@@ -131,6 +132,34 @@ enum Cmd {
         /// Write the record of every transaction here, outside every DIR, if every check passes.
         #[arg(long)]
         record: Option<PathBuf>,
+        #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
+        solc: PathBuf,
+        #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
+        anvil: PathBuf,
+    },
+    /// RFC 0020: benchmark the Rattle pool and tokens against Solidity reference contracts on fresh Anvil nodes.
+    Benchmark {
+        /// Published artifact directory for the Rattle `pool` contract.
+        #[arg(long)]
+        pool: PathBuf,
+        /// Published artifact directory for the Rattle `token` contract (`X`).
+        #[arg(long)]
+        token: PathBuf,
+        /// Published artifact directory for the alternate-layout Rattle `token_alt` contract (`Y`).
+        #[arg(long)]
+        token_alt: PathBuf,
+        /// Hand-written Solidity reference pool (`ReferencePool.sol`).
+        #[arg(long)]
+        reference_pool: PathBuf,
+        /// Hand-written Solidity reference token (`ReferenceToken.sol`).
+        #[arg(long)]
+        reference_token: PathBuf,
+        /// Write the structured JSON benchmark report here, outside every artifact directory, if all checks pass.
+        #[arg(long)]
+        out: PathBuf,
+        /// Optionally write the Markdown comparison tables here, outside every artifact directory.
+        #[arg(long)]
+        markdown: Option<PathBuf>,
         #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
         solc: PathBuf,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
@@ -293,6 +322,21 @@ fn run(cli: Cli) -> Result<()> {
                 }
                 None => report(evmtest::run_deployments_report(&artifact_sets, &anvil, &d)?),
             }
+        }
+        Cmd::Benchmark { pool, token, token_alt, reference_pool, reference_token, out, markdown, solc, anvil } => {
+            run_benchmark(
+                &benchmark::Config {
+                    pool: &pool,
+                    token: &token,
+                    token_alt: &token_alt,
+                    reference_pool: &reference_pool,
+                    reference_token: &reference_token,
+                    solc: &solc,
+                    anvil: &anvil,
+                },
+                &out,
+                markdown.as_deref(),
+            )
         }
         Cmd::Doctor { module, tools } => doctor(&module, &tools),
     }
@@ -647,6 +691,34 @@ fn report(report: evmtest::Report) -> Result<()> {
     out.flush()?;
     if !report.failed.is_empty() {
         bail!("{} EVM checks failed", report.failed.len());
+    }
+    Ok(())
+}
+
+/// RFC 0020: validates benchmark output paths before starting Anvil, runs both equivalent-work comparisons,
+/// and writes JSON (and optional Markdown) only when every model and equivalence check passes.
+fn run_benchmark(cfg: &benchmark::Config<'_>, out: &Path, markdown: Option<&Path>) -> Result<()> {
+    let dirs = [cfg.pool, cfg.token, cfg.token_alt];
+    let out_path = record_path(&dirs, out)?;
+    if out_path.is_dir() {
+        bail!("{} is a directory; pass a file path for --out", out.display());
+    }
+    let md_path = markdown.map(|p| record_path(&dirs, p)).transpose()?;
+    if let Some(p) = &md_path
+        && p.is_dir()
+    {
+        bail!("{} is a directory; pass a file path for --markdown", p.display());
+    }
+    if md_path.as_ref() == Some(&out_path) {
+        bail!("--out and --markdown must name different files");
+    }
+    let report = benchmark::run(cfg)?;
+    fs::write(&out_path, artifacts::pretty(&report.json()))
+        .with_context(|| format!("could not write {}", out_path.display()))?;
+    println!("benchmark JSON: {}", out_path.display());
+    if let Some(md_path) = md_path {
+        fs::write(&md_path, report.markdown()).with_context(|| format!("could not write {}", md_path.display()))?;
+        println!("benchmark MD:   {}", md_path.display());
     }
     Ok(())
 }

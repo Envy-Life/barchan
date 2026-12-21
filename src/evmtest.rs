@@ -28,7 +28,7 @@ use crate::wrapper::Wrapper;
 
 use crate::artifacts::{Published, published};
 pub use caller::forwarder_creation;
-pub use deployments::{ArtifactSet, run_deployments, run_deployments_report};
+pub use deployments::{ArtifactSet, DEPLOYMENTS_SCHEMA, run_deployments, run_deployments_report};
 
 /// Parameter types at most this wide are tested on every value.
 const EXHAUSTIVE_BITS: u16 = 16;

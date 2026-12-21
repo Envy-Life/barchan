@@ -185,8 +185,12 @@ fn run_deployments_inner(
         let digests: Map<String, Value> = sets
             .iter()
             .map(|(name, s)| {
-                let digest =
-                    json!({ "creation_sha256": sha256_hex(&s.creation), "runtime_sha256": sha256_hex(&s.runtime) });
+                let digest = json!({
+                    "creation_bytes": s.creation.len(),
+                    "runtime_bytes": s.runtime.len(),
+                    "creation_sha256": sha256_hex(&s.creation),
+                    "runtime_sha256": sha256_hex(&s.runtime),
+                });
                 (name.clone(), digest)
             })
             .collect();
@@ -445,10 +449,12 @@ fn written(trace: &Trace, top: Address) -> BTreeMap<Address, Vec<[u8; 32]>> {
     out
 }
 
-/// Records what a mined transaction did: its hash, status, return data, logs and committed writes by account.
+/// Records what a mined transaction did: its hash, status, gas used, return data, logs and committed writes by
+/// account.
 fn record_tx(mined: &Mined, trace: &Trace, top: Address, entry: &mut Value) {
     entry["hash"] = mined.hash.clone().into();
     entry["status"] = u8::from(mined.success).into();
+    entry["gas_used"] = mined.gas_used.into();
     entry["output"] = hex_of(&trace.output).into();
     entry["logs"] = mined
         .logs
