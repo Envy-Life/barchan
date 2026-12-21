@@ -128,6 +128,11 @@ theorem x_iszero {a : Word} {r : List Word} (hd : decode code pc = .iszero) (hpc
     XP code dests call env (k + 1) ⟨⟨pc, a :: r, m, σ, l⟩, c, rd⟩ p :=
   XP.base (by subst hpc; rw [step, hd]; rfl) h
 
+theorem x_keccak256 {a b : Word} {r : List Word} (hd : decode code pc = .keccak256) (hpc : pc + 1 = pc')
+    (h : XP code dests call env k ⟨⟨pc', call.keccak (readMemory m a.toNat b.toNat) :: r, m, σ, l⟩, c, rd⟩ p) :
+    XP code dests call env (k + 1) ⟨⟨pc, a :: b :: r, m, σ, l⟩, c, rd⟩ p :=
+  XP.base (by subst hpc; rw [step, hd]; rfl) h
+
 theorem x_address {r : List Word} (hd : decode code pc = .address) (hpc : pc + 1 = pc') (hl : r.length < 1024)
     (h : XP code dests call env k ⟨⟨pc', call.address.setWidth 256 :: r, m, σ, l⟩, c, rd⟩ p) :
     XP code dests call env (k + 1) ⟨⟨pc, r, m, σ, l⟩, c, rd⟩ p :=
