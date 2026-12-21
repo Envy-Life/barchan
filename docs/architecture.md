@@ -40,6 +40,7 @@ A failed build never replaces the last good `out/<crate>`: publication happens o
 | A plan rule (any spelling) | `contract` | `tests/contract.rs` | a changed `EVM.json` in the test |
 | A MIR construct | `mir::export`, `mir::validate` | `tests/translator.rs`, `tests/arithmetic.rs`, `tests/word_math.rs` | a **real** export under `tests/fixtures/`, with provenance in its README |
 | Generated code | `codegen` | the crate's `tests/*.rs`, then the ignored Anvil test | an example crate and its alternate in `rattle/examples/` |
+| An example | `rattle/examples/<name>/`, with a `<name>_alt` that changes the expected result | `rattle-evm test` | a line in `scripts/evidence-report.sh` |
 | An oracle model | `oracle` | the crate's tests | the example's `ORACLE` |
 | A build failure diagnostic | where the input is read | `scripts/failure-cases.sh` | a scratch crate in the script |
 | A runtime theorem | `verification/RattleVerify/` | `verification/mutants.sh` or `token-mutants.sh` | committed evidence in `verification/evidence/` |

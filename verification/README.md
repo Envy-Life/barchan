@@ -8,7 +8,7 @@ This is a standalone Lean 4 project. It reads compiler artifacts but changes non
 
 ## Setup
 
-Lean is pinned in [`lean-toolchain`](lean-toolchain) to `leanprover/lean4:v4.33.1`. The project uses core Lean only and has no Lake dependencies. The scripts use `.toolchain/elan` in the checkout when it exists, then `.toolchain/lean`, and otherwise `lake` from `PATH`.
+Lean is pinned in [`lean-toolchain`](lean-toolchain) to `leanprover/lean4:v4.33.1`. The project uses core Lean only and has no Lake dependencies.
 
 `scripts/setup-toolchain.sh --lean` installs that release into `.toolchain/lean` without elan, checking the archive against the digest Lean publishes. Keep it off your `PATH` when you run Bazel: it ships `clang` and `ld.lld`, which Bazel's C++ toolchain detection would pick up. Add `--solc-only` to skip Bazel and Anvil. If you already use [elan](https://github.com/leanprover/elan), install it into `.toolchain/elan` (set `ELAN_HOME`) and it reads `lean-toolchain` itself; review its installer before you run it, since its download is not checked against a pinned digest.
 
@@ -103,7 +103,7 @@ verification/compare-evidence.sh "$scratch" anvil-counter anvil-add_two anvil-st
   anvil-caller_a anvil-caller_b opcodes replay-token replay-token_alt
 ```
 
-`results.tsv` must be identical, and so must every `summary.json` field that both copies have, apart from `revision`, `verification_clean` and `invocation`. The `anvil-*` files predate the `source`, `build_json_sha256`, `revision` and `verification_clean` fields; the script lists such one-sided fields without comparing them. Any other difference means the model, the runtime or the node changed. The script exits 2 with `MISMATCH EVIDENCE_DIFFERS` and prints the difference.
+The script's header states what must match. It exits 2 with `MISMATCH EVIDENCE_DIFFERS` and prints the difference.
 
 ## What is proved
 

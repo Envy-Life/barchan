@@ -19,7 +19,7 @@ cargo test --locked                # translator tests; 27 tests that need solc a
 python3 -I scripts/check-docs.py   # documentation links and agent entry points
 ```
 
-Neither command changes a tracked file: Cargo writes only to its target directory, so `git status` stays clean. CI also runs formatting, clippy, rustdoc, the minimum Rust version and shellcheck, which need rustup's `rustfmt` and `clippy` components, a 1.89 toolchain and [shellcheck](https://www.shellcheck.net/). The [checks table](CONTRIBUTING.md#checks) lists all of them; the ones marked "no toolchain" are the fast checks.
+Neither command changes a tracked file: Cargo writes only to its target directory, so `git status` stays clean. CI also runs formatting, clippy, rustdoc, the minimum Rust version and shellcheck, which need rustup's `rustfmt` and `clippy` components, a 1.89 toolchain and [shellcheck](https://www.shellcheck.net/). The [checks table](CONTRIBUTING.md#checks) lists them.
 
 ## What each level of checking needs
 

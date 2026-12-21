@@ -8,7 +8,7 @@ Regenerate a directory into a fresh location, then compare it with the committed
 verification/compare-evidence.sh "$new_root" anvil-counter opcodes   # one or more names below
 ```
 
-`results.tsv` must be identical, and so must every `summary.json` field both copies have, except `revision`, `verification_clean` and `invocation`. A difference means the model, the runtime, the node or the case list changed. Investigate it, and explain it in the PR, before replacing the committed files. Replace a directory only with a complete new run, and update its row below. `scripts/evidence-report.sh` regenerates and compares all of them at once, and CI does so for `anvil-counter`, `anvil-add_two` and `opcodes`.
+[`compare-evidence.sh`](../compare-evidence.sh) checks a new run against these files; its header states what must match. A difference means the model, the runtime, the node or the case list changed. Investigate it, and explain it in the PR, before replacing the committed files. Replace a directory only with a complete new run, and update its row below. `scripts/evidence-report.sh` regenerates and compares all of them at once. CI does not run it.
 
 | Directory | What it shows | Produced by | Committed in | Inputs |
 | --- | --- | --- | --- | --- |
