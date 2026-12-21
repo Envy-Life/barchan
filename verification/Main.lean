@@ -1,4 +1,5 @@
 import RattleVerify
+import RattleVerify.TokenAltBytes
 
 /-!
 `rattle-verify bind <artifact-dir> <sha256sum-file>` decides which theorem covers an artifact set
@@ -73,6 +74,131 @@ def readArtifact (dir : System.FilePath) (name code : String) : IO (Except (Stri
   | .ok bytes => match String.fromUTF8? bytes with
     | some text => pure (.ok text)
     | none => pure (.error (code, s!"{name} is not UTF-8"))
+
+/-- Pure FIPS 180-4 SHA-256 over raw bytes, for reporting `runtime_bytes_sha256` and
+`creation_bytes_sha256` directly from `bind-swap`. -/
+private def sha256K : Array UInt32 := #[
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2]
+
+private def rotr32 (x n : UInt32) : UInt32 := (x >>> n) ||| (x <<< (32 - n))
+
+private def sha256Hex (bs : List UInt8) : String :=
+  let bitLen : UInt64 := UInt64.ofNat (bs.length * 8)
+  let rem := (bs.length + 1) % 64
+  let padZeros := if rem <= 56 then 56 - rem else 120 - rem
+  let lenBytes : List UInt8 := (List.range 8).map fun i =>
+    UInt8.ofNat ((bitLen >>> UInt64.ofNat ((7 - i) * 8)).toNat % 256)
+  let msg : Array UInt8 := (bs ++ [0x80] ++ List.replicate padZeros 0 ++ lenBytes).toArray
+  let blocks := msg.size / 64
+  Id.run do
+    let mut h : Array UInt32 := #[
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+    for blk in [0:blocks] do
+      let base := blk * 64
+      let mut w : Array UInt32 := Array.replicate 64 0
+      for i in [0:16] do
+        let o := base + i * 4
+        let v : UInt32 :=
+          (msg[o]!.toUInt32 <<< 24) ||| (msg[o + 1]!.toUInt32 <<< 16) |||
+          (msg[o + 2]!.toUInt32 <<< 8) ||| msg[o + 3]!.toUInt32
+        w := w.set! i v
+      for i in [16:64] do
+        let w15 := w[i - 15]!
+        let w2 := w[i - 2]!
+        let s0 := rotr32 w15 7 ^^^ rotr32 w15 18 ^^^ (w15 >>> 3)
+        let s1 := rotr32 w2 17 ^^^ rotr32 w2 19 ^^^ (w2 >>> 10)
+        w := w.set! i (w[i - 16]! + s0 + w[i - 7]! + s1)
+      let mut a := h[0]!; let mut b := h[1]!; let mut c := h[2]!; let mut d := h[3]!
+      let mut e := h[4]!; let mut f := h[5]!; let mut g := h[6]!; let mut hh := h[7]!
+      for i in [0:64] do
+        let s1 := rotr32 e 6 ^^^ rotr32 e 11 ^^^ rotr32 e 25
+        let ch := (e &&& f) ^^^ ((~~~e) &&& g)
+        let t1 := hh + s1 + ch + sha256K[i]! + w[i]!
+        let s0 := rotr32 a 2 ^^^ rotr32 a 13 ^^^ rotr32 a 22
+        let maj := (a &&& b) ^^^ (a &&& c) ^^^ (b &&& c)
+        let t2 := s0 + maj
+        hh := g; g := f; f := e; e := d + t1; d := c; c := b; b := a; a := t1 + t2
+      h := #[h[0]! + a, h[1]! + b, h[2]! + c, h[3]! + d,
+             h[4]! + e, h[5]! + f, h[6]! + g, h[7]! + hh]
+    let outBytes : List UInt8 := h.toList.flatMap fun (x : UInt32) =>
+      [UInt8.ofNat ((x >>> 24).toNat % 256), UInt8.ofNat ((x >>> 16).toNat % 256),
+       UInt8.ofNat ((x >>> 8).toNat % 256), UInt8.ofNat (x.toNat % 256)]
+    pure (hexOf outBytes)
+
+private def readDirInputs (role : String) (dir : System.FilePath) (digestFile : System.FilePath) :
+    IO (Except (String × String) Binder.Inputs) := do
+  let some digests := parseDigests (← IO.FS.readFile digestFile)
+    | return .error ("DIGEST_MISMATCH", s!"{role}: the directory holds a file whose name cannot be digested plainly")
+  let mut texts : Array String := #[]
+  for (name, code) in [("build.json", "MANIFEST_FIELD"), ("abi.json", "ABI_MISMATCH"),
+                       ("mir.txt", "MIR_HEADER"), ("runtime.hex", "RUNTIME_FORMAT")] do
+    match ← readArtifact dir name code with
+    | .ok text => texts := texts.push text
+    | .error (code, detail) => return .error (code, s!"{role}: {detail}")
+  let mut optional : Array (Option String) := #[]
+  for (name, code) in [("creation.hex", "CREATION_MISMATCH"), ("EVM.json", "WRAPPER_MISMATCH")] do
+    if digests.any (·.1 == name) then
+      match ← readArtifact dir name code with
+      | .ok text => optional := optional.push (some text)
+      | .error (code, detail) => return .error (code, s!"{role}: {detail}")
+    else optional := optional.push none
+  pure (.ok {
+    buildJson := texts[0]!, abiJson := texts[1]!, mirTxt := texts[2]!, runtimeHex := texts[3]!,
+    creationHex := optional[0]!, evmJson := optional[1]!, digests })
+
+private def sourceProofJson (sp : Json) : Json :=
+  Json.mkObj [
+    ("status", sp.getObjValD "status"),
+    ("verified_here", false),
+    ("basis", "claimed by build.json; this checker does not re-run the Rattle source or guard proofs"),
+    ("manifest", sp)]
+
+private def swapContractJson (c : Binder.SwapContractBinding) : Json :=
+  Json.mkObj [
+    ("crate", toJson c.crate),
+    ("target", toJson c.target),
+    ("compiler", toJson c.compiler),
+    ("address", toJson c.address),
+    ("roots", c.roots),
+    ("build_json_sha256", toJson c.buildJsonSha256),
+    ("runtime_bytes_sha256", toJson (sha256Hex c.runtimeBytes)),
+    ("creation_bytes_sha256", toJson (sha256Hex c.creationBytes)),
+    ("runtime_bytes", toJson c.runtimeBytes.length),
+    ("creation_bytes", toJson c.creationBytes.length),
+    ("source_proof", sourceProofJson c.sourceProof)]
+
+def bindSwapCmd (poolDir poolSums xDir xSums yDir ySums : System.FilePath)
+    (poolAddr xAddr yAddr : String) : IO UInt32 := do
+  let poolInputs ← match ← readDirInputs "pool" poolDir poolSums with
+    | .ok v => pure v
+    | .error (code, detail) => return ← mismatch code detail
+  let xInputs ← match ← readDirInputs "token_x" xDir xSums with
+    | .ok v => pure v
+    | .error (code, detail) => return ← mismatch code detail
+  let yInputs ← match ← readDirInputs "token_y" yDir ySums with
+    | .ok v => pure v
+    | .error (code, detail) => return ← mismatch code detail
+  match Binder.bindSwap poolInputs xInputs yInputs poolAddr xAddr yAddr with
+  | .error m => mismatch m.code m.detail
+  | .ok b =>
+    IO.println (Json.compress (Json.mkObj [
+      ("theorem", toJson b.theorem_),
+      ("theorems", toJson b.theorems),
+      ("hypotheses", toJson b.hypotheses),
+      ("scope", toJson b.scope),
+      ("contracts", Json.mkObj [
+        ("pool", swapContractJson b.pool),
+        ("token_x", swapContractJson b.tokenX),
+        ("token_y", swapContractJson b.tokenY)])]))
+    pure 0
 
 def bindCmd (dir : System.FilePath) (digestFile : System.FilePath) : IO UInt32 := do
   let some digests := parseDigests (← IO.FS.readFile digestFile)
@@ -238,7 +364,7 @@ def opcodeAccountsCmd : IO UInt32 := do
 /-- `rattle-verify replay <creation-hex-file> <record.json> <supply-root> <balance-root> <allowance-root>`:
 one `line text model recorded spec storage` row per recorded step, then exit 2 if any disagree, if the record deploys or calls nothing, or (`RECORD_MALFORMED`) if it does not parse. -/
 def replayCmd (creationFile recordFile : String) (roots : List Nat) : IO UInt32 := do
-  let some creation := Binder.decodeHex ((← IO.FS.readFile creationFile).trim.dropPrefix? "0x" |>.map (·.toString) |>.getD "")
+  let some creation := Binder.decodeHex (((← IO.FS.readFile creationFile).trimAscii.toString).dropPrefix? "0x" |>.map (·.toString) |>.getD "")
     | do IO.eprintln s!"error: {creationFile} is not hex"; pure 1
   let record ← match Lean.Json.parse (← IO.FS.readFile recordFile) with
     | .ok j => pure j
@@ -334,6 +460,16 @@ def poolFacts : FactsTarget :=
     simpModule := "RattleVerify.Proof.PoolSimp", simpSet := "pool_decode", ns := "PoolDecode",
     title := "pool", code := Runtimes.pool }
 
+def tokenAltFacts : FactsTarget :=
+  { literal := "Runtimes.tokenAlt", bytesModule := "RattleVerify.TokenAltBytes",
+    simpModule := "RattleVerify.Proof.TokenAltSimp", simpSet := "token_alt_decode", ns := "TokenAltDecode",
+    title := "token_alt", code := Runtimes.tokenAlt }
+
+def decodeFactsCmdName (title : String) : String :=
+  if title == "token" then "decode-facts"
+  else if title == "token_alt" then "token-alt-decode-facts"
+  else s!"{title}-decode-facts"
+
 /-- Renders a sorted array of `(pc, term)` pairs as a balanced `DecodeTree.InstrTree` literal. -/
 partial def renderInstrTree (arr : Array (Nat × String)) (lo hi : Nat) : String :=
   if lo >= hi then
@@ -366,7 +502,7 @@ import RattleVerify.Proof.DecodeTree
 Balanced lookup trees of every instruction boundary and `JUMPDEST` of `{t.literal}`, checked in one
 linear kernel pass (`DecodeTree.checkDecode` via `decide +kernel`, which adds no axiom), so any
 changed byte breaks `valid` rather than the proof that uses it.
-Generated by `rattle-verify {if t.title == "token" then "" else "pool-"}decode-facts`; the generator is not trusted.
+Generated by `rattle-verify {decodeFactsCmdName t.title}`; the generator is not trusted.
 -/
 
 namespace RattleVerify.Proof.{t.ns}
@@ -421,11 +557,15 @@ def main : List String → IO UInt32
   | ["decode-facts", file] => decodeFactsCmd tokenFacts (some file)
   | ["pool-decode-facts"] => decodeFactsCmd poolFacts none
   | ["pool-decode-facts", file] => decodeFactsCmd poolFacts (some file)
+  | ["token-alt-decode-facts"] => decodeFactsCmd tokenAltFacts none
+  | ["token-alt-decode-facts", file] => decodeFactsCmd tokenAltFacts (some file)
   | ["replay", creation, record, s, b, a] =>
     match s.toNat?, b.toNat?, a.toNat? with
     | some s, some b, some a => replayCmd creation record [s, b, a]
     | _, _, _ => do IO.eprintln "usage: replay <creation-hex-file> <record.json> <supply-root> <balance-root> <allowance-root>"; pure 1
   | ["bind", dir, digests] => bindCmd dir digests
+  | ["bind-swap", poolDir, poolSums, xDir, xSums, yDir, ySums, poolAddr, xAddr, yAddr] =>
+    bindSwapCmd poolDir poolSums xDir xSums yDir ySums poolAddr xAddr yAddr
   | ["run", code, value, cd] =>
     match Binder.decodeHex ((code.dropPrefix? "0x").map (·.toString) |>.getD code), parseCall value cd with
     | some code, some (v, bytes) => do
