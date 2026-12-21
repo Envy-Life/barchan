@@ -23,6 +23,8 @@
 //! RFC 0018's `divmod` reverts on a zero divisor and binds `div(a, b)` and `mod(a, b)`. No proof covers those
 //! words, so a value from it may only be an item call's argument; any other use fails the lowering.
 
+use std::collections::{HashMap, HashSet};
+
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::codegen::abi::{self, AbiFunction, AbiType, keccak256};
@@ -36,15 +38,21 @@ use crate::wrapper::FILE;
 
 const LIMB_MASK: u128 = u128::MAX;
 
-/// A plan lowered to Yul pieces for `yul::assemble_contract`.
+/// A plan lowered to Yul pieces for `yul::assemble_contract_with_helpers`.
 #[derive(Debug, Clone)]
 pub struct Lowered {
     /// The endpoints, in plan order.
     pub entries: Vec<Entry>,
     /// The constructor's decoding and steps, if the plan declares one.
     pub creation: Option<Creation>,
-    /// Whether any step computes a mapping position, so the object needs `layout::MAP_SLOT_YUL`.
-    pub mappings: bool,
+    /// Whether any runtime endpoint computes a mapping position, so the runtime needs `layout::MAP_SLOT_YUL`.
+    pub runtime_mappings: bool,
+    /// Whether the constructor computes a mapping position, so creation code needs `layout::MAP_SLOT_YUL`.
+    pub creation_mappings: bool,
+    /// Factored Yul helpers for externs called more than once in runtime endpoints.
+    pub runtime_helpers: Vec<String>,
+    /// Factored Yul helpers for externs called more than once in the constructor.
+    pub creation_helpers: Vec<String>,
 }
 
 /// The plan's endpoints and constructor. Fails, naming the field, if a layout does not fit its item or a step
@@ -54,24 +62,81 @@ pub fn lower(plan: &Plan, export: &Export) -> Result<Lowered> {
     for (i, layout) in plan.items.iter().enumerate() {
         check_layout(layout, export).with_context(|| format!("{}: field `items[{i}]`", at()))?;
     }
-    let mut mappings = false;
+    let mut runtime_ext_counts: HashMap<&str, usize> = HashMap::new();
+    for e in &plan.endpoints {
+        count_externs(&e.steps, &mut runtime_ext_counts);
+    }
+    let factored_runtime: HashSet<String> =
+        runtime_ext_counts.into_iter().filter(|(_, n)| *n >= 2).map(|(k, _)| k.to_owned()).collect();
+    let mut runtime_mappings = false;
     let mut entries = vec![];
     for (i, e) in plan.endpoints.iter().enumerate() {
-        let (entry, maps) =
-            entry(plan, e, export).with_context(|| format!("{}: field `endpoints[{i}]` ({})", at(), e.name))?;
-        mappings |= maps;
+        let (entry, maps) = entry(plan, e, export, &factored_runtime)
+            .with_context(|| format!("{}: field `endpoints[{i}]` ({})", at(), e.name))?;
+        runtime_mappings |= maps;
         entries.push(entry);
     }
+    let mut creation_mappings = false;
+    let mut factored_creation: HashSet<String> = HashSet::new();
     let creation = match &plan.constructor {
         Some(c) => {
-            let (creation, maps) =
-                creation(plan, c, export).with_context(|| format!("{}: field `constructor`", at()))?;
-            mappings |= maps;
+            let mut counts: HashMap<&str, usize> = HashMap::new();
+            count_externs(&c.steps, &mut counts);
+            factored_creation = counts.into_iter().filter(|(_, n)| *n >= 2).map(|(k, _)| k.to_owned()).collect();
+            let (creation, maps) = creation(plan, c, export, &factored_creation)
+                .with_context(|| format!("{}: field `constructor`", at()))?;
+            creation_mappings |= maps;
             Some(creation)
         }
         None => None,
     };
-    Ok(Lowered { entries, creation, mappings })
+    let runtime_helpers =
+        plan.externs.iter().filter(|x| factored_runtime.contains(&x.name)).map(extern_helper).collect();
+    let creation_helpers =
+        plan.externs.iter().filter(|x| factored_creation.contains(&x.name)).map(extern_helper).collect();
+    Ok(Lowered { entries, creation, runtime_mappings, creation_mappings, runtime_helpers, creation_helpers })
+}
+
+fn count_externs<'a>(steps: &'a [Step], counts: &mut HashMap<&'a str, usize>) {
+    for step in steps {
+        match step {
+            Step::Extern { name, .. } => *counts.entry(name.as_str()).or_insert(0) += 1,
+            Step::Branch { then_steps, else_steps, .. } => {
+                count_externs(then_steps, counts);
+                count_externs(else_steps, counts);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A reusable Yul helper for an external call declared in `externs` and called more than once.
+fn extern_helper(x: &Extern) -> String {
+    let mut params = vec!["t".to_owned()];
+    params.extend((0..x.params.len()).map(|j| format!("a{j}")));
+    let returns: Vec<String> = (0..x.results.len()).map(|k| format!("r{k}")).collect();
+    let ret_sig = if returns.is_empty() { String::new() } else { format!(" -> {}", returns.join(", ")) };
+    let mut lines = vec![format!("function ext_{}({}){ret_sig} {{", x.name, params.join(", "))];
+    lines.push(format!("    if iszero(extcodesize(t)) {REVERT}"));
+    let selector = hex::encode(abi::selector(&x.signature()));
+    lines.push(format!("    mstore(0, shl(224, 0x{selector}))"));
+    for j in 0..x.params.len() {
+        lines.push(format!("    mstore({}, a{j})", 4 + 32 * j));
+    }
+    let (sent, returned) = (4 + 32 * x.params.len(), 32 * x.results.len());
+    lines.push(format!("    if iszero(call(gas(), t, 0, 0, {sent}, 0, 0)) {REVERT}"));
+    lines.push(format!("    if iszero(eq(returndatasize(), {returned})) {REVERT}"));
+    if returned > 0 {
+        lines.push(format!("    returndatacopy(0, 0, {returned})"));
+    }
+    for (k, (r, ty)) in returns.iter().zip(&x.results).enumerate() {
+        lines.push(format!("    {r} := mload({})", 32 * k));
+        if let Some(invalid) = ty.invalid_encoding(r) {
+            lines.push(format!("    if {invalid} {REVERT}"));
+        }
+    }
+    lines.push("}".to_owned());
+    lines.join("\n")
 }
 
 /// The exported function an item layout names.
@@ -121,8 +186,8 @@ fn check_layout(layout: &ItemLayout, export: &Export) -> Result<()> {
     Ok(())
 }
 
-fn entry(plan: &Plan, e: &Endpoint, export: &Export) -> Result<(Entry, bool)> {
-    let mut l = Lowering::new(plan, export, &e.inputs);
+fn entry(plan: &Plan, e: &Endpoint, export: &Export, factored: &HashSet<String>) -> Result<(Entry, bool)> {
+    let mut l = Lowering::new(plan, export, &e.inputs, factored);
     l.steps(&e.steps, 0)?;
     let mut outputs = vec![];
     for (k, v) in e.returns.iter().enumerate() {
@@ -143,10 +208,21 @@ fn entry(plan: &Plan, e: &Endpoint, export: &Export) -> Result<(Entry, bool)> {
     Ok((Entry { abi, body: l.body, calls: l.items }, l.mappings))
 }
 
-fn creation(plan: &Plan, c: &Constructor, export: &Export) -> Result<(Creation, bool)> {
-    let mut l = Lowering::new(plan, export, &c.inputs);
+fn creation(plan: &Plan, c: &Constructor, export: &Export, factored: &HashSet<String>) -> Result<(Creation, bool)> {
+    let mut l = Lowering::new(plan, export, &c.inputs, factored);
     l.steps(&c.steps, 0)?;
     Ok((Creation { params: c.inputs.clone(), body: l.body, calls: l.items }, l.mappings))
+}
+
+/// Whether the mapping access `(field, keys)` appears in `steps` (including nested branch arms).
+fn uses_slot(steps: &[Step], field: &str, keys: &[PlanValue]) -> bool {
+    steps.iter().any(|s| match s {
+        Step::Read { field: f, keys: k } | Step::Write { field: f, keys: k, .. } => f == field && k == keys,
+        Step::Branch { then_steps, else_steps, .. } => {
+            uses_slot(then_steps, field, keys) || uses_slot(else_steps, field, keys)
+        }
+        _ => false,
+    })
 }
 
 /// A value a step produced: the Yul names of its scalars and its result values' types.
@@ -175,11 +251,14 @@ struct Lowering<'a> {
     plan: &'a Plan,
     export: &'a Export,
     inputs: &'a [AbiType],
+    factored_externs: &'a HashSet<String>,
     body: Vec<String>,
     /// The next step number, in document order across arms.
     next: usize,
     /// The bindings visible here, by step number.
     scope: Vec<(usize, Binding)>,
+    /// Mapping slots cached in locals in the current scope: `(root, key_yul) -> local_name`.
+    slots: Vec<((u64, Vec<String>), String)>,
     /// The distinct items called, in first-call order.
     items: Vec<u64>,
     /// Some field is a mapping, so the body needs the slot helper.
@@ -187,8 +266,19 @@ struct Lowering<'a> {
 }
 
 impl<'a> Lowering<'a> {
-    fn new(plan: &'a Plan, export: &'a Export, inputs: &'a [AbiType]) -> Lowering<'a> {
-        Lowering { plan, export, inputs, body: vec![], next: 0, scope: vec![], items: vec![], mappings: false }
+    fn new(plan: &'a Plan, export: &'a Export, inputs: &'a [AbiType], factored_externs: &'a HashSet<String>) -> Self {
+        Lowering {
+            plan,
+            export,
+            inputs,
+            factored_externs,
+            body: vec![],
+            next: 0,
+            scope: vec![],
+            slots: vec![],
+            items: vec![],
+            mappings: false,
+        }
     }
 
     fn line(&mut self, depth: usize, s: String) {
@@ -196,15 +286,15 @@ impl<'a> Lowering<'a> {
     }
 
     fn steps(&mut self, steps: &[Step], depth: usize) -> Result<()> {
-        for step in steps {
+        for (i, step) in steps.iter().enumerate() {
             let s = self.next;
             self.next += 1;
-            self.step(s, step, depth).with_context(|| format!("step {s}"))?;
+            self.step(s, step, &steps[i + 1..], depth).with_context(|| format!("step {s}"))?;
         }
         Ok(())
     }
 
-    fn step(&mut self, s: usize, step: &Step, depth: usize) -> Result<()> {
+    fn step(&mut self, s: usize, step: &Step, rest: &[Step], depth: usize) -> Result<()> {
         match step {
             Step::Call { item, args } => {
                 let layout = self.plan.item(item).ok_or_else(|| anyhow!("item `{item}` has no layout in `items`"))?;
@@ -214,6 +304,13 @@ impl<'a> Lowering<'a> {
                 }
                 let mut limbs = vec![];
                 for (a, (arg, want)) in args.iter().zip(&layout.params).enumerate() {
+                    if *want == AbiType::Uint256
+                        && let Some((lo, hi)) = self.call_u256_limbs(arg)
+                    {
+                        limbs.push(lo);
+                        limbs.push(hi);
+                        continue;
+                    }
                     let (yul, ty) = self.argument(arg).with_context(|| format!("argument {a}"))?;
                     if ty != *want {
                         bail!("argument {a} is {}, but `{item}` takes {}", ty.abi_name(), want.abi_name());
@@ -249,7 +346,8 @@ impl<'a> Lowering<'a> {
                 self.line(depth, "}".to_owned());
             }
             Step::Read { field, keys } => {
-                let (slot, ty) = self.slot(field, keys)?;
+                let cache = !keys.is_empty() && uses_slot(rest, field, keys);
+                let (slot, ty) = self.slot(s, field, keys, cache, depth)?;
                 let name = format!("r{s}");
                 self.line(depth, format!("let {name} := sload({slot})"));
                 if let Some(invalid) = ty.invalid_encoding(&name) {
@@ -258,7 +356,8 @@ impl<'a> Lowering<'a> {
                 self.scope.push((s, Binding::Read { ty, name }));
             }
             Step::Write { field, keys, value } => {
-                let (slot, ty) = self.slot(field, keys)?;
+                let cache = !keys.is_empty() && uses_slot(rest, field, keys);
+                let (slot, ty) = self.slot(s, field, keys, cache, depth)?;
                 let (yul, got) = self.value(value).context("field `value`")?;
                 if got != ty {
                     bail!("field `value`: {} is written to `{field}`, which holds {}", got.abi_name(), ty.abi_name());
@@ -303,18 +402,46 @@ impl<'a> Lowering<'a> {
                     }
                     words.push(yul);
                 }
+                // Bind compound expressions (e.g. packed u128 limbs) once instead of evaluating them up to 5 times.
+                let a = if words[0].contains('(') {
+                    let v = format!("d{s}_a");
+                    self.line(depth, format!("let {v} := {}", words[0]));
+                    v
+                } else {
+                    words[0].clone()
+                };
+                let b = if words[1].contains('(') {
+                    let v = format!("d{s}_b");
+                    self.line(depth, format!("let {v} := {}", words[1]));
+                    v
+                } else {
+                    words[1].clone()
+                };
                 let names = [format!("d{s}_0"), format!("d{s}_1")];
-                self.line(depth, format!("if iszero({}) {REVERT}", words[1]));
-                self.line(depth, format!("let {} := div({}, {})", names[0], words[0], words[1]));
-                self.line(depth, format!("let {} := mod({}, {})", names[1], words[0], words[1]));
+                self.line(depth, format!("if iszero({b}) {REVERT}"));
+                self.line(depth, format!("let {} := div({a}, {b})", names[0]));
+                self.line(depth, format!("let {} := mod({a}, {b})", names[1]));
                 self.scope.push((s, Binding::DivMod { names }));
             }
         }
         Ok(())
     }
 
-    /// RFC 0018: one external call. The operands become locals before the call data overwrites memory, which
-    /// a mapping position and an event also use from offset 0.
+    /// If `v` refers directly to a `uint256` result of an earlier `Step::Call`, returns its two already-bounded
+    /// `u128` limb locals so a subsequent `Step::Call` does not pack and immediately unpack them.
+    fn call_u256_limbs(&self, v: &PlanValue) -> Option<(String, String)> {
+        let PlanValue::Result { step, index } = v else { return None };
+        let (_, Binding::Call { layout, names }) = self.scope.iter().find(|(s, _)| s == step)? else { return None };
+        if layout.results.get(*index) != Some(&AbiType::Uint256) {
+            return None;
+        }
+        let first = layout.result_offset(*index);
+        Some((names[first].clone(), names[first + 1].clone()))
+    }
+
+    /// RFC 0018: one external call. When an extern is called more than once in the code block, it calls the
+    /// shared `ext_<name>` helper; otherwise it emits inline. The operands are evaluated before call data
+    /// overwrites memory from offset 0.
     fn external_call(
         &mut self,
         s: usize,
@@ -340,6 +467,18 @@ impl<'a> Lowering<'a> {
             words.push(yul);
         }
         let names: Vec<String> = (0..x.results.len()).map(|k| format!("x{s}_{k}")).collect();
+        if self.factored_externs.contains(name) {
+            let mut call_args = vec![target];
+            call_args.extend(words);
+            let call = format!("ext_{name}({})", call_args.join(", "));
+            if names.is_empty() {
+                self.line(depth, call);
+            } else {
+                self.line(depth, format!("let {} := {call}", names.join(", ")));
+            }
+            self.scope.push((s, Binding::Extern { results: x.results.clone(), names }));
+            return Ok(());
+        }
         if !names.is_empty() {
             self.line(depth, format!("let {}", names.join(", ")));
         }
@@ -376,17 +515,27 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Lowers one arm of a branch into its own lines. Its bindings end with it; its step numbers do not.
+    /// Lowers one arm of a branch into its own lines. Its bindings and cached slots end with it; its step
+    /// numbers do not.
     fn arm(&mut self, steps: &[Step], depth: usize) -> Result<Vec<String>> {
-        let (outer, visible) = (std::mem::take(&mut self.body), self.scope.len());
+        let (outer, visible, saved_slots) = (std::mem::take(&mut self.body), self.scope.len(), self.slots.len());
         let result = self.steps(steps, depth);
         self.scope.truncate(visible);
+        self.slots.truncate(saved_slots);
         let arm = std::mem::replace(&mut self.body, outer);
         result.map(|()| arm)
     }
 
-    /// The Yul position of the declared field at `keys`, and its value type.
-    fn slot(&mut self, field: &str, keys: &[PlanValue]) -> Result<(String, AbiType)> {
+    /// The Yul position of the declared field at `keys`, and its value type. When a mapping position is used
+    /// again later in the same scope, binds it once to a local `sl<s>` to avoid recomputing `KECCAK256`.
+    fn slot(
+        &mut self,
+        s: usize,
+        field: &str,
+        keys: &[PlanValue],
+        cache: bool,
+        depth: usize,
+    ) -> Result<(String, AbiType)> {
         let plan = self.plan;
         let declared = plan.field(field).ok_or_else(|| anyhow!("field `{field}` is not declared in `state`"))?;
         if keys.len() != declared.keys.len() {
@@ -400,9 +549,24 @@ impl<'a> Lowering<'a> {
             }
             yul.push(k);
         }
-        self.mappings |= !yul.is_empty();
-        let refs: Vec<&str> = yul.iter().map(String::as_str).collect();
-        Ok((layout::map_slot_call(declared.root, &refs), declared.ty))
+        if yul.is_empty() {
+            return Ok((declared.root.to_string(), declared.ty));
+        }
+        self.mappings = true;
+        let cache_key = (declared.root, yul);
+        if let Some((_, var)) = self.slots.iter().find(|(k, _)| *k == cache_key) {
+            return Ok((var.clone(), declared.ty));
+        }
+        let refs: Vec<&str> = cache_key.1.iter().map(String::as_str).collect();
+        let expr = layout::map_slot_call(declared.root, &refs);
+        if cache {
+            let var = format!("sl{s}");
+            self.line(depth, format!("let {var} := {expr}"));
+            self.slots.push((cache_key, var.clone()));
+            Ok((var, declared.ty))
+        } else {
+            Ok((expr, declared.ty))
+        }
     }
 
     fn condition(&mut self, c: &Condition) -> Result<String> {

@@ -381,7 +381,22 @@ fn the_token_plans_lower_to_the_recorded_abi() {
     assert_eq!(got, want);
     assert_eq!(abi.json(), alt_abi.json(), "the same ABI");
     assert_ne!(yul, alt_yul, "other roots");
-    assert!(yul.contains("sload(map_slot(caller(), map_slot(a_0, 2)))"), "transferFrom reads allowance(from, caller)");
+    assert!(
+        yul.contains("let sl2 := map_slot(caller(), map_slot(a_0, 2))\n                let r2 := sload(sl2)"),
+        "transferFrom reads allowance(from, caller)"
+    );
+    // RFC 0021 regression check: read-modify-write mapping slots are hashed once per endpoint path.
+    assert_eq!(yul.matches("map_slot(caller(), map_slot(a_0, 2))").count(), 1, "transferFrom caches allowance slot");
+    assert_eq!(
+        yul.matches("let sl5 := map_slot(caller(), 1)").count(),
+        1,
+        "transfer caches sender balance slot in the two-slot branch"
+    );
+    assert_eq!(
+        yul.matches("let sl6 := map_slot(a_0, 1)").count(),
+        1,
+        "transfer caches recipient balance slot in the two-slot branch"
+    );
 }
 
 /// The line number of the first step `text` after the comment that starts with `# {section}`.
@@ -512,17 +527,14 @@ fn the_runner_catches_token_mutants() {
     let tmp = tempfile::tempdir().unwrap();
     let transfer = hex::encode(keccak256(b"Transfer(address,address,uint256)"));
     let approval = hex::encode(keccak256(b"Approval(address,address,uint256)"));
-    let spend_write = "sstore(map_slot(caller(), map_slot(a_0, 2)), or(s3_0, shl(128, s3_1)))";
+    let spend_write = "sstore(sl2, or(s3_0, shl(128, s3_1)))";
     let mutants: Vec<(&str, Vec<Edit>, String)> = vec![
         (
             "allowance keys exchanged",
-            vec![
-                (
-                    "sload(map_slot(caller(), map_slot(a_0, 2)))".into(),
-                    "sload(map_slot(a_0, map_slot(caller(), 2)))".into(),
-                ),
-                (spend_write.into(), "sstore(map_slot(a_0, map_slot(caller(), 2)), or(s3_0, shl(128, s3_1)))".into()),
-            ],
+            vec![(
+                "let sl2 := map_slot(caller(), map_slot(a_0, 2))".into(),
+                "let sl2 := map_slot(a_0, map_slot(caller(), 2))".into(),
+            )],
             line_of("issuance", "transfer-from s a b 7"),
         ),
         (

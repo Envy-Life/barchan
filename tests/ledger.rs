@@ -52,9 +52,10 @@ fn the_ledger_lowers_to_the_rfc_abi() {
         "sstore(0, a_1)",
         "sstore(map_slot(a_0, 1), a_1)",
         "switch eq(caller(), a_0)",
-        "let r6 := sload(map_slot(caller(), 1))",
+        "let sl6 := map_slot(caller(), 1)",
+        "let r6 := sload(sl6)",
         "let s8_0, s8_1, s8_2, s8_3 := fn_move_balance(",
-        "sstore(map_slot(caller(), 1), or(s8_0, shl(128, s8_1)))",
+        "sstore(sl6, or(s8_0, shl(128, s8_1)))",
         "function map_slot(key, parent) -> s {",
     ] {
         assert!(yul.contains(needle), "missing `{needle}` in\n{yul}");
@@ -151,13 +152,13 @@ fn the_runner_catches_mutant_runtimes() {
     let mutants = [
         (
             "the balances use another root",
-            "let r6 := sload(map_slot(caller(), 1))".to_owned(),
-            "let r6 := sload(map_slot(caller(), 2))".to_owned(),
+            "let sl6 := map_slot(caller(), 1)".to_owned(),
+            "let sl6 := map_slot(caller(), 2)".to_owned(),
             "line 16 `move alice bob 4`",
         ),
         (
             "the credit is never written",
-            "sstore(map_slot(a_0, 1), or(s8_2, shl(128, s8_3)))".to_owned(),
+            "sstore(sl7, or(s8_2, shl(128, s8_3)))".to_owned(),
             String::new(),
             "line 16 `move alice bob 4`",
         ),
