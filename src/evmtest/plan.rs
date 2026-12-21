@@ -189,8 +189,9 @@ pub(super) fn testable(plan: &Plan) -> Result<()> {
 }
 
 /// The endpoint's returned words by the translator's interpreter, run through the plan: `None` where an
-/// argument is not a valid encoding of its type, which the dispatcher rejects, where a `require` fails, or where
-/// a call leaves its item's domain. `admitted` sees each call the interpreter admits, with its limb arguments.
+/// argument is not a valid encoding of its type, which the dispatcher rejects, where a `require` fails, where
+/// a call leaves its item's domain, or where RFC 0018's `divmod` has a zero divisor. `admitted` sees each call
+/// the interpreter admits, with its limb arguments.
 ///
 /// The plan was lowered when the artifacts were read, so its items exist, and `testable` admitted it, so it has
 /// no state, events, externs or `caller`.
@@ -215,8 +216,8 @@ struct Evaluation<'a, 'e> {
     export: &'e Export,
     plan: &'a Plan,
     args: &'a [BigUint],
-    /// Each call's item layout and result scalars, by step number.
-    results: HashMap<usize, (&'a ItemLayout, Vec<u128>)>,
+    /// Each call's or `divmod`'s result values, as words, by step number.
+    results: HashMap<usize, Vec<BigUint>>,
     next: usize,
     admitted: &'a mut dyn FnMut(&'e Function, &[u128]),
 }
@@ -242,7 +243,14 @@ impl<'a> Evaluation<'a, '_> {
                         .collect();
                     let out = interpret_all(f, &self.export.functions, &limbs)?;
                     (self.admitted)(f, &limbs);
-                    self.results.insert(s, (layout, out));
+                    self.results.insert(s, item_words(layout, &out));
+                }
+                Step::DivMod { dividend, divisor } => {
+                    let (a, b) = (self.value(dividend), self.value(divisor));
+                    if b == BigUint::ZERO {
+                        return None;
+                    }
+                    self.results.insert(s, vec![&a / &b, &a % &b]);
                 }
                 Step::Require(c) => {
                     if !self.holds(c) {
@@ -277,14 +285,7 @@ impl<'a> Evaluation<'a, '_> {
     fn value(&self, v: &PlanValue) -> BigUint {
         match v {
             PlanValue::Arg(i) => self.args[*i].clone(),
-            PlanValue::Result { step, index } => {
-                let (layout, scalars) = &self.results[step];
-                let first = layout.result_offset(*index);
-                match layout.results[*index] {
-                    AbiType::Uint256 => from_limbs(scalars[first], scalars[first + 1]),
-                    _ => BigUint::from(scalars[first]),
-                }
-            }
+            PlanValue::Result { step, index } => self.results[step][*index].clone(),
             PlanValue::Const { value, .. } => value.parse().expect("checked when parsed"),
             PlanValue::Caller | PlanValue::This => unreachable!("refused by `testable` or the lowering"),
         }
@@ -300,6 +301,19 @@ fn count(steps: &[Step]) -> usize {
             _ => 1,
         })
         .sum()
+}
+
+/// An item's result scalars grouped into its result values: a `uint256` from two limbs, low first.
+fn item_words(layout: &ItemLayout, scalars: &[u128]) -> Vec<BigUint> {
+    (0..layout.results.len())
+        .map(|index| {
+            let first = layout.result_offset(index);
+            match layout.results[index] {
+                AbiType::Uint256 => from_limbs(scalars[first], scalars[first + 1]),
+                _ => BigUint::from(scalars[first]),
+            }
+        })
+        .collect()
 }
 
 /// One 32-byte big-endian ABI word.
