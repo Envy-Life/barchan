@@ -1,5 +1,5 @@
 {
-  "schema": "rattle-evm.replay/1",
+  "schema": "rattle-evm.replay/2",
   "result": "agree",
   "crate": "token_alt",
   "steps": 561,
@@ -8,7 +8,6 @@
     "balances": 3,
     "allowances": 5
   },
-  "build_json_sha256": "d45356eebb9d8663c7f700fad3117509d209a4a8682ddef717199763b080c955",
   "creation_sha256": "92309ea4d12323ce7bfe63bd70785e7c25a710960aabca3c7eeef44ace4c7f90",
   "runtime_sha256": "24a0f3524a4443b441857b558fa8e1d2da9da2694648a0082bcd205e1da54487",
   "chain": {
@@ -16,9 +15,12 @@
     "hardfork": "cancun",
     "anvil": "1.5.1"
   },
-  "revision": "16c47108e855947b0a6f5e41fb23822ddb3ee2d4",
-  "verification_clean": true,
   "method": "every recorded step through RattleVerify.Evm (create, then runTx on the installed runtime) and Spec.Token, with Keccak.keccak256 as the hash",
-  "invocation": "verification/replay.sh <artifact-dir> --record <deployment.json> --out <new-dir>",
-  "columns": "line, text, model, recorded (status output logs), spec, storage words listed after the step"
+  "columns": "line, text, model, recorded (status output logs), spec, storage words listed after the step",
+  "provenance": {
+    "revision": "fb4cb6333314f576cd37c0c4a24e896d6a5aaee9",
+    "verification_clean": true,
+    "build_json_sha256": "5c035ca1604d7757da0ae679f0cb7990bb32e791d33d99523a8f8033f7878b7a",
+    "invocation": "verification/replay.sh <artifact-dir> --record <deployment.json> --out <new-dir>"
+  }
 }
