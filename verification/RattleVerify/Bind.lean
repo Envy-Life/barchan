@@ -3,7 +3,9 @@ import RattleVerify.Mir
 import RattleVerify.Runtimes
 import RattleVerify.TokenBytes
 import RattleVerify.TokenAltBytes
+import RattleVerify.TokenAltCreateBytes
 import RattleVerify.PoolBytes
+import RattleVerify.PoolCreateBytes
 import RattleVerify.TokenManifest
 import RattleVerify.Proof.Create
 
@@ -407,15 +409,23 @@ def checkTarget (build : Json) : B Profile := do
 def needDefaultProfile (p : Profile) (what : String) : B Unit :=
   need (p == .default) "PROFILE_NOT_PROVED" s!"no theorem covers the {p.name} profile of {what}; only the default build is proved"
 
-/-! ## Schema 4: RFC 0007's token -/
+/-! ## Schema 4: RFC 0007's token and RFC 0018's pool -/
 
-/-- The storage plan `token_step` assumes: supply at root 0, balances keyed by one address at
-root 1, allowances keyed by owner then spender at root 2. -/
-def tokenState : Json :=
+def abiEventParam (ty : String) (indexed : Bool) : Json :=
+  Json.mkObj [("name", ""), ("type", ty), ("internalType", ty), ("indexed", indexed)]
+
+def abiEvent (name : String) (fields : List (String × Bool)) : Json :=
+  Json.mkObj [("type", "event"), ("name", name),
+    ("inputs", Json.arr (fields.map fun (t, i) => abiEventParam t i).toArray),
+    ("anonymous", false)]
+
+/-- Storage plan for a token contract with the given supply, balance and allowance roots. -/
+def tokenStateOf (supplyRoot balRoot allowRoot : Nat) : Json :=
   let field (name : String) (root : Nat) (keys : List String) : Json :=
     Json.mkObj [("name", name), ("root", root), ("keys", Json.arr (keys.map Json.str).toArray),
       ("type", "uint256")]
-  Json.arr #[field "supply" 0 [], field "balances" 1 ["address"], field "allowances" 2 ["address", "address"]]
+  Json.arr #[field "supply" supplyRoot [], field "balances" balRoot ["address"],
+    field "allowances" allowRoot ["address", "address"]]
 
 /-- The six methods `token_correct` covers, as `build.json` lists them. -/
 def tokenSelectors : List (String × String) :=
@@ -439,55 +449,42 @@ def poolSelectors : List (String × String) :=
    ("tokenY()", "0xb7d19fc4"), ("reserves()", "0x75172a8b"), ("totalShares()", "0x3a98ef39"),
    ("sharesOf(address)", "0xf5eb42dc")]
 
+def expectedPoolEndpoints : Json :=
+  Json.arr #[
+    endpoint "swapXForY" "swapXForY(uint256,uint256)" "0xc7f8a78d" ["uint256", "uint256"] ["uint256"] "nonpayable" none,
+    endpoint "swapYForX" "swapYForX(uint256,uint256)" "0x31018339" ["uint256", "uint256"] ["uint256"] "nonpayable" none,
+    endpoint "seed" "seed(uint256,uint256)" "0x166a00e4" ["uint256", "uint256"] ["uint256"] "nonpayable" none,
+    endpoint "addLiquidity" "addLiquidity(uint256,uint256,uint256)" "0x422f1043" ["uint256", "uint256", "uint256"] ["uint256", "uint256"] "nonpayable" none,
+    endpoint "removeLiquidity" "removeLiquidity(uint256,uint256,uint256)" "0x857620e1" ["uint256", "uint256", "uint256"] ["uint256", "uint256"] "nonpayable" none,
+    endpoint "tokenX" "tokenX()" "0x16dc165b" [] ["address"] "view" none,
+    endpoint "tokenY" "tokenY()" "0xb7d19fc4" [] ["address"] "view" none,
+    endpoint "reserves" "reserves()" "0x75172a8b" [] ["uint256", "uint256"] "view" none,
+    endpoint "totalShares" "totalShares()" "0x3a98ef39" [] ["uint256"] "view" none,
+    endpoint "sharesOf" "sharesOf(address)" "0xf5eb42dc" ["address"] ["uint256"] "view" none]
+
+def expectedPoolAbi : Json :=
+  Json.arr #[
+    abiFn "swapXForY" "nonpayable" ["uint256", "uint256"] ["uint256"],
+    abiFn "swapYForX" "nonpayable" ["uint256", "uint256"] ["uint256"],
+    abiFn "seed" "nonpayable" ["uint256", "uint256"] ["uint256"],
+    abiFn "addLiquidity" "nonpayable" ["uint256", "uint256", "uint256"] ["uint256", "uint256"],
+    abiFn "removeLiquidity" "nonpayable" ["uint256", "uint256", "uint256"] ["uint256", "uint256"],
+    abiFn "tokenX" "view" [] ["address"],
+    abiFn "tokenY" "view" [] ["address"],
+    abiFn "reserves" "view" [] ["uint256", "uint256"],
+    abiFn "totalShares" "view" [] ["uint256"],
+    abiFn "sharesOf" "view" ["address"] ["uint256"],
+    Json.mkObj [("type", "constructor"), ("stateMutability", "nonpayable"),
+      ("inputs", Json.arr (#["address", "address"].map abiParam))],
+    abiEvent "Swap" [("address", true), ("uint256", false), ("uint256", false), ("bool", false)],
+    abiEvent "Deposit" [("address", true), ("uint256", false), ("uint256", false), ("uint256", false)],
+    abiEvent "Withdraw" [("address", true), ("uint256", false), ("uint256", false), ("uint256", false)]]
+
 /-- One of the `TokenManifest` texts, parsed. They are fixed, so a parse error is a bug here. -/
 def manifestJson (text : String) : Json := (Json.parse text).toOption.getD Json.null
 
-/-- Binds a schema 4 set to the token theorems: the interface and the configuration are the proved
-token's, and the runtime and creation code equal the proved literals byte for byte. `mir.txt` and
-`token.yul` are covered only by their digests: the MIR items are not tied to the runtime, which is
-outside RFC 0008. -/
-def bindToken (i : Inputs) (build : Json) (sourceProof : Json) (eps : List Json) (wrapper : Json) :
-    B Binding := do
-  need (Json.arr eps.toArray == manifestJson TokenManifest.endpoints) "ABI_MISMATCH"
-    "endpoints differ from the proved token's in inputs, outputs, mutability or source"
-  match Json.parse i.abiJson with
-  | .ok j => need (j == manifestJson TokenManifest.abi) "ABI_MISMATCH" "abi.json is not the proved token ABI"
-  | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
-  let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
-  need (runtime == Runtimes.token) "RUNTIME_NOT_PROVED"
-    s!"runtime.hex ({runtime.length} bytes) is not the proved token runtime"
-  let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
-  let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
-  need (creation == Runtimes.tokenCreation) "CREATION_MISMATCH"
-    "creation.hex is not the proved token creation code"
-  need ((← field build ["wrapper", "state"]) == tokenState) "PLAN_MISMATCH"
-    "the storage plan is not supply, balances and allowances at roots 0, 1 and 2"
-  need (wrapper == manifestJson TokenManifest.plan) "PLAN_MISMATCH"
-    "the plan's items, endpoints, events or constructor are not the proved token's"
-  need ((← str build ["contract", "crate"]) == "token") "MANIFEST_FIELD" "contract.crate is not token"
-  pure { k := 0, kind := "token", profile := "default", evm := Json.null, theorem_ := "RattleVerify.Proof.TokenStep.token_step",
-         creationTheorem := some "RattleVerify.Proof.TokenCreate.token_create",
-         crate := ← str build ["contract", "crate"], target := ← str build ["contract", "target"],
-         compiler := ← str build ["rattle", "compiler_source_hash"], sourceProof }
-
-/-- Binds a schema 4 pool set (RFC 0018): the runtime equals the proved literal byte for byte and
-the configuration names the plan the swap theorems read. The creation code is not proved; it is
-recorded by digest only. -/
-def bindPool (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
-  let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
-  if runtime != Runtimes.pool then
-    if runtime == Runtimes.token then
-      fail "RUNTIME_NOT_PROVED" "runtime.hex is the token runtime, not the proved pool runtime"
-    fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({runtime.length} bytes) is not the proved pool runtime"
-  need ((← field build ["wrapper", "state"]) == poolState) "PLAN_MISMATCH"
-    "the storage plan is not tokenX, tokenY, reserveX, reserveY, totalShares and sharesOf at roots 0 to 5"
-  pure { k := 0, kind := "pool", profile := "default", evm := Json.null, theorem_ := "RattleVerify.Proof.PoolCorrect.swapXForY_correct",
-         crate := ← str build ["contract", "crate"], target := ← str build ["contract", "target"],
-         compiler := ← str build ["rattle", "compiler_source_hash"], sourceProof }
-
-/-- Binds a schema 4 set: the configuration is a version 2 contract plan, and the endpoint list
-selects the token or the pool theorems. -/
-def bindContract (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
+/-- Check `EVM.json`, its input digest, the version 2 contract wrapper, and parse `endpoints`. -/
+private def checkContractWrapper (i : Inputs) (build : Json) : B (Json × List Json) := do
   let some evmText := i.evmJson | fail "DIGEST_MISMATCH" "EVM.json is missing"
   let wrapper ← field build ["wrapper"]
   match Json.parse evmText with
@@ -501,9 +498,132 @@ def bindContract (i : Inputs) (build : Json) (sourceProof : Json) : B Binding :=
   let eps ← match (← field build ["endpoints"]).getArr? with
     | .ok a => pure a.toList
     | .error _ => fail "MANIFEST_FIELD" "endpoints"
+  pure (wrapper, eps)
+
+/-- Verified schema-4 contract metadata and decoded bytes, shared by single- and multi-contract binders. -/
+private structure VerifiedContract where
+  crate : String
+  target : String
+  compiler : String
+  roots : Json
+  runtimeBytes : List UInt8
+  creationBytes : List UInt8
+  theorem_ : String
+  creationTheorem : String
+
+/-- Check a schema-4 token build (`token` or `token_alt`): endpoints, ABI, crate, runtime,
+optional creation code, and storage plan. -/
+private def checkTokenContract (i : Inputs) (build wrapper : Json) (eps : List Json)
+    (checkCreation : Bool) : B VerifiedContract := do
+  need (Json.arr eps.toArray == manifestJson TokenManifest.endpoints) "ABI_MISMATCH"
+    "endpoints differ from the proved token's in inputs, outputs, mutability or source"
+  match Json.parse i.abiJson with
+  | .ok j => need (j == manifestJson TokenManifest.abi) "ABI_MISMATCH" "abi.json is not the proved token ABI"
+  | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
+  let crate ← str build ["contract", "crate"]
+  let (expectedRuntime, expectedCreation, expectedState, expectedPlan, roots, thm, createThm) ←
+    match crate with
+    | "token" =>
+      pure (Runtimes.token, Runtimes.tokenCreation, tokenStateOf 0 1 2,
+        manifestJson TokenManifest.plan,
+        Json.mkObj [("supply", 0), ("balances", 1), ("allowances", 2)],
+        "RattleVerify.Proof.TokenStep.token_step",
+        "RattleVerify.Proof.TokenCreate.token_create")
+    | "token_alt" =>
+      pure (Runtimes.tokenAlt, Runtimes.tokenAltCreation, tokenStateOf 7 3 5,
+        manifestJson TokenManifest.planAlt,
+        Json.mkObj [("supply", 7), ("balances", 3), ("allowances", 5)],
+        "RattleVerify.Proof.TokenAltCorrect.tokenAlt_step",
+        "RattleVerify.Proof.TokenAltCreate.tokenAlt_create")
+    | other =>
+      fail "MANIFEST_FIELD" s!"contract.crate `{other}` is neither token nor token_alt"
+  let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
+  if runtime != expectedRuntime then
+    if crate == "token" && runtime == Runtimes.tokenAlt then
+      fail "RUNTIME_NOT_PROVED" "crate is token but runtime.hex is the token_alt runtime"
+    if crate == "token_alt" && runtime == Runtimes.token then
+      fail "RUNTIME_NOT_PROVED" "crate is token_alt but runtime.hex is the token runtime"
+    fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({runtime.length} bytes) is not the proved {crate} runtime"
+  let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
+  let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
+  if checkCreation then
+    need (creation == expectedCreation) "CREATION_MISMATCH"
+      s!"creation.hex ({creation.length} bytes) is not the proved {crate} creation code"
+  need ((← field build ["wrapper", "state"]) == expectedState) "PLAN_MISMATCH"
+    s!"the storage plan does not match the proved {crate} storage roots"
+  need (wrapper == expectedPlan) "PLAN_MISMATCH"
+    s!"the plan's items, endpoints, events or constructor are not the proved {crate}'s"
+  pure { crate, target := ← str build ["contract", "target"],
+         compiler := ← str build ["rattle", "compiler_source_hash"],
+         roots, runtimeBytes := runtime, creationBytes := creation,
+         theorem_ := thm, creationTheorem := createThm }
+
+/-- Check a schema-4 pool build: endpoints, ABI, crate, runtime, optional creation code,
+and storage plan. -/
+private def checkPoolContract (i : Inputs) (build wrapper : Json) (eps : List Json)
+    (checkCreation : Bool) : B VerifiedContract := do
+  let listed ← eps.mapM fun e => do pure ((← str e ["signature"]), (← str e ["selector"]))
+  need (listed == poolSelectors) "ABI_MISMATCH"
+    "endpoints are not the ten proved pool endpoints in canonical order"
+  need (Json.arr eps.toArray == expectedPoolEndpoints) "ABI_MISMATCH"
+    "endpoints differ from the proved pool's in inputs, outputs, mutability or source"
+  match Json.parse i.abiJson with
+  | .ok j => need (j == expectedPoolAbi) "ABI_MISMATCH" "abi.json is not the proved pool ABI"
+  | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
+  let crate ← str build ["contract", "crate"]
+  need (crate == "pool") "MANIFEST_FIELD" s!"contract.crate `{crate}` is not pool"
+  let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
+  if runtime != Runtimes.pool then
+    if runtime == Runtimes.token then
+      fail "RUNTIME_NOT_PROVED" "runtime.hex is the token runtime, not the proved pool runtime"
+    if runtime == Runtimes.tokenAlt then
+      fail "RUNTIME_NOT_PROVED" "runtime.hex is the token_alt runtime, not the proved pool runtime"
+    fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({runtime.length} bytes) is not the proved pool runtime"
+  let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
+  let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
+  if checkCreation then
+    need (creation == Runtimes.poolCreation) "CREATION_MISMATCH"
+      s!"creation.hex ({creation.length} bytes) is not the proved pool creation code"
+  need ((← field build ["wrapper", "state"]) == poolState) "PLAN_MISMATCH"
+    "the storage plan is not tokenX, tokenY, reserveX, reserveY, totalShares and sharesOf at roots 0 to 5"
+  need (wrapper == manifestJson TokenManifest.poolPlan) "PLAN_MISMATCH"
+    "EVM.json plan differs from the proved pool"
+  let roots := Json.mkObj [
+    ("tokenX", 0), ("tokenY", 1), ("reserveX", 2),
+    ("reserveY", 3), ("totalShares", 4), ("sharesOf", 5)]
+  pure { crate, target := ← str build ["contract", "target"],
+         compiler := ← str build ["rattle", "compiler_source_hash"],
+         roots, runtimeBytes := runtime, creationBytes := creation,
+         theorem_ := "RattleVerify.Proof.PoolCorrect.swapXForY_correct",
+         creationTheorem := "RattleVerify.Proof.PoolCreate.pool_create" }
+
+/-- Binds a schema 4 set to the token theorems (`token` or `token_alt`): the interface and the
+configuration are the proved token's, and the runtime and creation code equal the proved literals
+byte for byte. `mir.txt` and `token.yul` are covered only by their digests: the MIR items are not
+tied to the runtime, which is outside RFC 0008. -/
+def bindToken (i : Inputs) (build : Json) (sourceProof : Json) (eps : List Json) (wrapper : Json) :
+    B Binding := do
+  let c ← checkTokenContract i build wrapper eps (checkCreation := true)
+  pure { k := 0, kind := "token", profile := "default", evm := Json.null, theorem_ := c.theorem_,
+         creationTheorem := some c.creationTheorem,
+         crate := c.crate, target := c.target, compiler := c.compiler, sourceProof }
+
+/-- Binds a schema 4 pool set (RFC 0018 / RFC 0024): the interface, configuration, runtime and
+creation code equal the proved pool's. -/
+def bindPool (i : Inputs) (build : Json) (sourceProof : Json) (eps : List Json) (wrapper : Json) :
+    B Binding := do
+  let c ← checkPoolContract i build wrapper eps (checkCreation := true)
+  pure { k := 0, kind := "pool", profile := "default", evm := Json.null, theorem_ := c.theorem_,
+         creationTheorem := some c.creationTheorem,
+         crate := c.crate, target := c.target, compiler := c.compiler, sourceProof }
+
+/-- Binds a schema 4 set: the configuration is a version 2 contract plan, and the endpoint list
+selects the token or the pool theorems. -/
+def bindContract (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
+  let (wrapper, eps) ← checkContractWrapper i build
   let listed ← eps.mapM fun e => do pure ((← str e ["signature"]), (← str e ["selector"]))
   if listed == tokenSelectors then bindToken i build sourceProof eps wrapper
-  else if listed == poolSelectors then bindPool i build sourceProof
+  else if listed == poolSelectors then bindPool i build sourceProof eps wrapper
   else fail "ABI_MISMATCH" "endpoints are neither the six proved token methods nor the ten pool endpoints"
 
 def bindArtifacts (i : Inputs) : B Binding := do
@@ -558,52 +678,6 @@ def bindArtifacts (i : Inputs) : B Binding := do
 
 /-! ## Three-contract swap binding (RFC 0020) -/
 
-/-- The storage plan `tokenAlt_correct` assumes: supply at root 7, balances at root 3, allowances at root 5. -/
-def tokenAltState : Json :=
-  let field (name : String) (root : Nat) (keys : List String) : Json :=
-    Json.mkObj [("name", name), ("root", root), ("keys", Json.arr (keys.map Json.str).toArray),
-      ("type", "uint256")]
-  Json.arr #[field "supply" 7 [], field "balances" 3 ["address"], field "allowances" 5 ["address", "address"]]
-
-def abiEventParam (ty : String) (indexed : Bool) : Json :=
-  Json.mkObj [("name", ""), ("type", ty), ("internalType", ty), ("indexed", indexed)]
-
-def abiEvent (name : String) (fields : List (String × Bool)) : Json :=
-  Json.mkObj [("type", "event"), ("name", name),
-    ("inputs", Json.arr (fields.map fun (t, i) => abiEventParam t i).toArray),
-    ("anonymous", false)]
-
-def expectedPoolEndpoints : Json :=
-  Json.arr #[
-    endpoint "swapXForY" "swapXForY(uint256,uint256)" "0xc7f8a78d" ["uint256", "uint256"] ["uint256"] "nonpayable" none,
-    endpoint "swapYForX" "swapYForX(uint256,uint256)" "0x31018339" ["uint256", "uint256"] ["uint256"] "nonpayable" none,
-    endpoint "seed" "seed(uint256,uint256)" "0x166a00e4" ["uint256", "uint256"] ["uint256"] "nonpayable" none,
-    endpoint "addLiquidity" "addLiquidity(uint256,uint256,uint256)" "0x422f1043" ["uint256", "uint256", "uint256"] ["uint256", "uint256"] "nonpayable" none,
-    endpoint "removeLiquidity" "removeLiquidity(uint256,uint256,uint256)" "0x857620e1" ["uint256", "uint256", "uint256"] ["uint256", "uint256"] "nonpayable" none,
-    endpoint "tokenX" "tokenX()" "0x16dc165b" [] ["address"] "view" none,
-    endpoint "tokenY" "tokenY()" "0xb7d19fc4" [] ["address"] "view" none,
-    endpoint "reserves" "reserves()" "0x75172a8b" [] ["uint256", "uint256"] "view" none,
-    endpoint "totalShares" "totalShares()" "0x3a98ef39" [] ["uint256"] "view" none,
-    endpoint "sharesOf" "sharesOf(address)" "0xf5eb42dc" ["address"] ["uint256"] "view" none]
-
-def expectedPoolAbi : Json :=
-  Json.arr #[
-    abiFn "swapXForY" "nonpayable" ["uint256", "uint256"] ["uint256"],
-    abiFn "swapYForX" "nonpayable" ["uint256", "uint256"] ["uint256"],
-    abiFn "seed" "nonpayable" ["uint256", "uint256"] ["uint256"],
-    abiFn "addLiquidity" "nonpayable" ["uint256", "uint256", "uint256"] ["uint256", "uint256"],
-    abiFn "removeLiquidity" "nonpayable" ["uint256", "uint256", "uint256"] ["uint256", "uint256"],
-    abiFn "tokenX" "view" [] ["address"],
-    abiFn "tokenY" "view" [] ["address"],
-    abiFn "reserves" "view" [] ["uint256", "uint256"],
-    abiFn "totalShares" "view" [] ["uint256"],
-    abiFn "sharesOf" "view" ["address"] ["uint256"],
-    Json.mkObj [("type", "constructor"), ("stateMutability", "nonpayable"),
-      ("inputs", Json.arr (#["address", "address"].map abiParam))],
-    abiEvent "Swap" [("address", true), ("uint256", false), ("uint256", false), ("bool", false)],
-    abiEvent "Deposit" [("address", true), ("uint256", false), ("uint256", false), ("uint256", false)],
-    abiEvent "Withdraw" [("address", true), ("uint256", false), ("uint256", false), ("uint256", false)]]
-
 def zeroAddress : String := "0x0000000000000000000000000000000000000000"
 
 def withRole (role : String) (act : B α) : B α :=
@@ -655,9 +729,9 @@ structure SwapBinding where
   tokenX : SwapContractBinding
   tokenY : SwapContractBinding
 
-/-- Common schema-4 integrity and contract-wrapper checks for one directory in a swap. -/
+/-- Common schema-4 integrity and contract-wrapper checks for one directory in a three-contract binding. -/
 private def checkSwapSchema4 (role : String) (i : Inputs) :
-    B (Json × Json × List Json × Json × String × List UInt8 × List UInt8) :=
+    B (Json × Json × List Json × Json × String) :=
   withRole role do
     let build ← match Json.parse i.buildJson with
       | .ok j => pure j
@@ -668,88 +742,24 @@ private def checkSwapSchema4 (role : String) (i : Inputs) :
     let some buildDigest := i.digests.lookup "build.json"
       | fail "DIGEST_MISMATCH" "build.json is missing from sha256sums"
     let sourceProof ← checkSourceProof build
-    needDefaultProfile (← checkTarget build) "a swap contract (pool, token, token_alt)"
-    let some evmText := i.evmJson | fail "DIGEST_MISMATCH" "EVM.json is missing"
-    let wrapper ← field build ["wrapper"]
-    match Json.parse evmText with
-    | .ok j => need (j == wrapper) "WRAPPER_MISMATCH" "EVM.json differs from build.json's wrapper"
-    | .error e => fail "WRAPPER_MISMATCH" s!"EVM.json: {e}"
-    let some evmDigest := i.digests.lookup "EVM.json" | fail "DIGEST_MISMATCH" "EVM.json is missing"
-    need ((← str build ["inputs", "EVM.json", "sha256"]) == evmDigest) "DIGEST_MISMATCH"
-      "inputs.EVM.json is not the published EVM.json"
-    need ((← str build ["wrapper", "kind"]) == "contract" && (← field build ["wrapper", "version"]) == Json.num 2)
-      "WRAPPER_MISMATCH" "only a version 2 contract plan is proved"
-    let eps ← match (← field build ["endpoints"]).getArr? with
-      | .ok a => pure a.toList
-      | .error _ => fail "MANIFEST_FIELD" "endpoints"
-    let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
-    let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
-    let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
-    pure (build, sourceProof, eps, wrapper, buildDigest, runtime, creation)
+    needDefaultProfile (← checkTarget build) "a swap or exchange contract (pool, token, token_alt)"
+    let (wrapper, eps) ← checkContractWrapper i build
+    pure (build, sourceProof, eps, wrapper, buildDigest)
 
-private def checkSwapPool (i : Inputs) (address : String) : B SwapContractBinding := do
-  let (build, sourceProof, eps, wrapper, buildDigest, runtime, creation) ← checkSwapSchema4 "pool" i
-  withRole "pool" do
-    let listed ← eps.mapM fun e => do pure ((← str e ["signature"]), (← str e ["selector"]))
-    need (listed == poolSelectors) "ABI_MISMATCH"
-      "endpoints are not the ten proved pool endpoints in canonical order"
-    need (Json.arr eps.toArray == expectedPoolEndpoints) "ABI_MISMATCH"
-      "endpoints differ from the proved pool's in inputs, outputs, mutability or source"
-    match Json.parse i.abiJson with
-    | .ok j => need (j == expectedPoolAbi) "ABI_MISMATCH" "abi.json is not the proved pool ABI"
-    | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
-    if runtime != Runtimes.pool then
-      if runtime == Runtimes.token then
-        fail "RUNTIME_NOT_PROVED" "runtime.hex is the token runtime, not the proved pool runtime"
-      if runtime == Runtimes.tokenAlt then
-        fail "RUNTIME_NOT_PROVED" "runtime.hex is the token_alt runtime, not the proved pool runtime"
-      fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({runtime.length} bytes) is not the proved pool runtime"
-    need ((← field build ["wrapper", "state"]) == poolState) "PLAN_MISMATCH"
-      "the storage plan is not tokenX, tokenY, reserveX, reserveY, totalShares and sharesOf at roots 0 to 5"
-    need (wrapper == manifestJson TokenManifest.poolPlan) "PLAN_MISMATCH"
-      "EVM.json plan differs from the proved pool"
-    let crate ← str build ["contract", "crate"]
-    need (crate == "pool") "MANIFEST_FIELD" s!"contract.crate `{crate}` is not pool"
-    let roots := Json.mkObj [
-      ("tokenX", 0), ("tokenY", 1), ("reserveX", 2),
-      ("reserveY", 3), ("totalShares", 4), ("sharesOf", 5)]
-    pure { crate, target := ← str build ["contract", "target"],
-           compiler := ← str build ["rattle", "compiler_source_hash"],
-           address, roots, buildJsonSha256 := buildDigest,
-           runtimeBytes := runtime, creationBytes := creation, sourceProof }
+private def checkSwapContract (role : String) (i : Inputs) (address : String)
+    (check : Inputs → Json → Json → List Json → B VerifiedContract) : B SwapContractBinding := do
+  let (build, sourceProof, eps, wrapper, buildDigest) ← checkSwapSchema4 role i
+  let c ← withRole role (check i build wrapper eps)
+  pure { crate := c.crate, target := c.target, compiler := c.compiler,
+         address, roots := c.roots, buildJsonSha256 := buildDigest,
+         runtimeBytes := c.runtimeBytes, creationBytes := c.creationBytes, sourceProof }
 
-private def checkSwapToken (role : String) (i : Inputs) (address : String) : B SwapContractBinding := do
-  let (build, sourceProof, eps, wrapper, buildDigest, runtime, creation) ← checkSwapSchema4 role i
-  withRole role do
-    need (Json.arr eps.toArray == manifestJson TokenManifest.endpoints) "ABI_MISMATCH"
-      "endpoints differ from the proved token's in inputs, outputs, mutability or source"
-    match Json.parse i.abiJson with
-    | .ok j => need (j == manifestJson TokenManifest.abi) "ABI_MISMATCH" "abi.json is not the proved token ABI"
-    | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
-    let crate ← str build ["contract", "crate"]
-    let (expectedRuntime, expectedState, expectedPlan, rootsJson) ← match crate with
-      | "token" =>
-        pure (Runtimes.token, tokenState, manifestJson TokenManifest.plan,
-          Json.mkObj [("supply", 0), ("balances", 1), ("allowances", 2)])
-      | "token_alt" =>
-        pure (Runtimes.tokenAlt, tokenAltState, manifestJson TokenManifest.planAlt,
-          Json.mkObj [("supply", 7), ("balances", 3), ("allowances", 5)])
-      | other =>
-        fail "MANIFEST_FIELD" s!"contract.crate `{other}` is neither token nor token_alt"
-    if runtime != expectedRuntime then
-      if crate == "token" && runtime == Runtimes.tokenAlt then
-        fail "RUNTIME_NOT_PROVED" "crate is token but runtime.hex is the token_alt runtime"
-      if crate == "token_alt" && runtime == Runtimes.token then
-        fail "RUNTIME_NOT_PROVED" "crate is token_alt but runtime.hex is the token runtime"
-      fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({runtime.length} bytes) is not the proved {crate} runtime"
-    need ((← field build ["wrapper", "state"]) == expectedState) "PLAN_MISMATCH"
-      s!"the storage plan does not match the proved {crate} storage roots"
-    need (wrapper == expectedPlan) "PLAN_MISMATCH"
-      s!"the plan's items, endpoints, events or constructor are not the proved {crate}'s"
-    pure { crate, target := ← str build ["contract", "target"],
-           compiler := ← str build ["rattle", "compiler_source_hash"],
-           address, roots := rootsJson, buildJsonSha256 := buildDigest,
-           runtimeBytes := runtime, creationBytes := creation, sourceProof }
+private def checkSwapPool (i : Inputs) (address : String) (checkCreation : Bool) : B SwapContractBinding :=
+  checkSwapContract "pool" i address (fun i b w e => checkPoolContract i b w e checkCreation)
+
+private def checkSwapToken (role : String) (i : Inputs) (address : String) (checkCreation : Bool) :
+    B SwapContractBinding :=
+  checkSwapContract role i address (fun i b w e => checkTokenContract i b w e checkCreation)
 
 private def swapHypotheses (poolAddr tokenXAddr tokenYAddr crateX crateY : String) : List String :=
   let rootsDesc (c : String) : String :=
@@ -772,59 +782,108 @@ private def swapScope : String :=
 to RFC 0020's multi-contract settlement theorems. -/
 def bindSwap (pool tokenX tokenY : Inputs) (poolAddr tokenXAddr tokenYAddr : String) : B SwapBinding := do
   checkSwapAddresses poolAddr tokenXAddr tokenYAddr
-  let poolB ← checkSwapPool pool poolAddr
-  let xB ← checkSwapToken "token_x" tokenX tokenXAddr
-  let yB ← checkSwapToken "token_y" tokenY tokenYAddr
-  let (primary, theorems) := match xB.crate, yB.crate with
+  let poolB ← checkSwapPool pool poolAddr (checkCreation := false)
+  let xB ← checkSwapToken "token_x" tokenX tokenXAddr (checkCreation := false)
+  let yB ← checkSwapToken "token_y" tokenY tokenYAddr (checkCreation := false)
+  let (primary, swapPair) := match xB.crate, yB.crate with
     | "token", "token_alt" =>
       ("RattleVerify.Proof.SwapSettlement.swapXForY_settlement_token_tokenAlt",
        ["RattleVerify.Proof.SwapSettlement.swapXForY_settlement_token_tokenAlt",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement_token_tokenAlt",
-        "RattleVerify.Proof.SwapSettlement.swapXForY_settlement_inv",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement_inv",
-        "RattleVerify.Proof.SwapSettlement.swapXForY_rollback_after_pull",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_rollback_after_pull",
-        "RattleVerify.Proof.TokenCorrect.token_correct",
-        "RattleVerify.Proof.TokenAltCorrect.tokenAlt_correct",
-        "RattleVerify.Proof.PoolCorrect.swapXForY_correct",
-        "RattleVerify.Proof.PoolCorrect.swapYForX_correct"])
+        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement_token_tokenAlt"])
     | "token_alt", "token" =>
       ("RattleVerify.Proof.SwapSettlement.swapXForY_settlement_tokenAlt_token",
        ["RattleVerify.Proof.SwapSettlement.swapXForY_settlement_tokenAlt_token",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement_tokenAlt_token",
-        "RattleVerify.Proof.SwapSettlement.swapXForY_settlement_inv",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement_inv",
-        "RattleVerify.Proof.SwapSettlement.swapXForY_rollback_after_pull",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_rollback_after_pull",
-        "RattleVerify.Proof.TokenCorrect.token_correct",
-        "RattleVerify.Proof.TokenAltCorrect.tokenAlt_correct",
-        "RattleVerify.Proof.PoolCorrect.swapXForY_correct",
-        "RattleVerify.Proof.PoolCorrect.swapYForX_correct"])
-    | "token", "token" =>
-      ("RattleVerify.Proof.SwapSettlement.swapXForY_settlement",
-       ["RattleVerify.Proof.SwapSettlement.swapXForY_settlement",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement",
-        "RattleVerify.Proof.SwapSettlement.swapXForY_settlement_inv",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement_inv",
-        "RattleVerify.Proof.SwapSettlement.swapXForY_rollback_after_pull",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_rollback_after_pull",
-        "RattleVerify.Proof.TokenCorrect.token_correct",
-        "RattleVerify.Proof.PoolCorrect.swapXForY_correct",
-        "RattleVerify.Proof.PoolCorrect.swapYForX_correct"])
+        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement_tokenAlt_token"])
     | _, _ =>
       ("RattleVerify.Proof.SwapSettlement.swapXForY_settlement",
        ["RattleVerify.Proof.SwapSettlement.swapXForY_settlement",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement",
-        "RattleVerify.Proof.SwapSettlement.swapXForY_settlement_inv",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement_inv",
-        "RattleVerify.Proof.SwapSettlement.swapXForY_rollback_after_pull",
-        "RattleVerify.Proof.SwapSettlement.swapYForX_rollback_after_pull",
-        "RattleVerify.Proof.TokenAltCorrect.tokenAlt_correct",
-        "RattleVerify.Proof.PoolCorrect.swapXForY_correct",
-        "RattleVerify.Proof.PoolCorrect.swapYForX_correct"])
+        "RattleVerify.Proof.SwapSettlement.swapYForX_settlement"])
+  let tokenTheorems := match xB.crate, yB.crate with
+    | "token", "token_alt" | "token_alt", "token" =>
+      ["RattleVerify.Proof.TokenCorrect.token_correct",
+       "RattleVerify.Proof.TokenAltCorrect.tokenAlt_correct"]
+    | "token", "token" =>
+      ["RattleVerify.Proof.TokenCorrect.token_correct"]
+    | _, _ =>
+      ["RattleVerify.Proof.TokenAltCorrect.tokenAlt_correct"]
+  let theorems :=
+    swapPair ++
+    ["RattleVerify.Proof.SwapSettlement.swapXForY_settlement_inv",
+     "RattleVerify.Proof.SwapSettlement.swapYForX_settlement_inv",
+     "RattleVerify.Proof.SwapSettlement.swapXForY_rollback_after_pull",
+     "RattleVerify.Proof.SwapSettlement.swapYForX_rollback_after_pull"] ++
+    tokenTheorems ++
+    ["RattleVerify.Proof.PoolCorrect.swapXForY_correct",
+     "RattleVerify.Proof.PoolCorrect.swapYForX_correct"]
   pure { theorem_ := primary, theorems,
          hypotheses := swapHypotheses poolAddr tokenXAddr tokenYAddr xB.crate yB.crate,
          scope := swapScope,
+         pool := poolB, tokenX := xB, tokenY := yB }
+
+/-! ## Three-contract exchange lifecycle binding (RFC 0024) -/
+
+private def exchangeHypotheses (poolAddr tokenXAddr tokenYAddr crateX crateY : String) : List String :=
+  let rootsDesc (c : String) : String :=
+    if c == "token" then "(supply=0, balances=1, allowances=2)" else "(supply=7, balances=3, allowances=5)"
+  [
+    s!"addresses: pool={poolAddr}, token_x={tokenXAddr}, token_y={tokenYAddr} are nonzero, below 2^160, and pairwise distinct",
+    s!"creation & runtime code: exact creation and installed runtime bytes for pool (5212B/5101B), token_x ({crateX}) and token_y ({crateY}); other accounts start empty with code length < 2^256",
+    s!"deployment & initial funding: zero-value deployment from fresh storage with holderX, holderY nonzero and distinct from pool, supplyX, supplyY < 2^256, and holderX, holderY, pool ∈ K (K.Nodup); pool constructor reverts on zero or duplicate token addresses",
+    s!"storage separation: Distinct H rX K at {rootsDesc crateX}, Distinct H rY K at {rootsDesc crateY}, and PoolDistinct H K (sharesOf slots at root 5 disjoint from pool scalar slots 0–4 and pairwise distinct on K)",
+    "admitted ABI calls (AdmittedCall): same hash H, calldata.length < 2^256; pool mutators (swapXForY, swapYForX, seed, addLiquidity, removeLiquidity) from callers in K \\ {pool}; pool views (tokenX, tokenY, reserves, totalShares, sharesOf) and reverting/malformed pool calls from any caller; direct token X/Y calls covered by K whose decoded method does not move pool funds (pool ∉ moves caller m — admits approve(pool, v), user transfers, queries and reverts; excludes unsolicited transfers affecting pool balances)",
+    "execution bounds: multi-frame depth = d + 1 ≥ 1, creation fuel ≥ 200, pool frame fuel ≥ 5000, token callee fuel ≥ 2000 (tokenFuel ≤ poolFuel, tokenFuel ≤ calleeFuel), arbitrary gas forwarding oracle gas : List CallRecord → Nat → Word"
+  ]
+
+private def exchangeScope : String :=
+  "These exact three creation and runtime byte strings (pool, token_x, token_y) deployed from fresh empty accounts via mcreate and executing any finite sequence of admitted ABI transactions (runMTxs) in RattleVerify.Evm and RattleVerify.Multi. Proves deployment establishes installed runtimes, initial storage, token issuance logs, and ExchangeState (and reverts pool creation on zero or duplicate token addresses); proves all ten pool endpoints (swapXForY, swapYForX, seed, addLiquidity, removeLiquidity, tokenX, tokenY, reserves, totalShares, sharesOf) and dispatch reverts against the actual bound token runtimes; proves step-by-step agreement on return/revert data, ordered logs, balances, allowances, shares, reserves, and untouched storage (with zero writes/logs on views and nondecreasing reserve product on successful swaps); derives rollback after a successful first pull in addLiquidity/seed/swap directly from multi-contract execution; and proves token supply conservation, reserve equality with pool balances, totalShares equal to sum of provider shares, CAP bounds (2^112 - 1), and final withdrawal to zero allowing re-seeding. Excludes unsolicited token transfers affecting pool balances, callbacks/reentrancy, arbitrary unproved token code, formal gas accounting and out-of-gas behavior, Keccak collision resistance (assumed only via Distinct/PoolDistinct), compiler-wide correctness, and MIR-to-runtime correspondence."
+
+/-- Binds a three-contract exchange deployment `(pool, token_x, token_y)` — checking exact creation
+AND runtime bytes, addresses, ABI, and storage plans — to RFC 0024's full lifecycle theorems. -/
+def bindExchange (pool tokenX tokenY : Inputs) (poolAddr tokenXAddr tokenYAddr : String) : B SwapBinding := do
+  checkSwapAddresses poolAddr tokenXAddr tokenYAddr
+  let poolB ← checkSwapPool pool poolAddr (checkCreation := true)
+  let xB ← checkSwapToken "token_x" tokenX tokenXAddr (checkCreation := true)
+  let yB ← checkSwapToken "token_y" tokenY tokenYAddr (checkCreation := true)
+  let tokenCreateTheorems := match xB.crate, yB.crate with
+    | "token", "token_alt" | "token_alt", "token" =>
+      ["RattleVerify.Proof.TokenCreate.token_create", "RattleVerify.Proof.TokenAltCreate.tokenAlt_create"]
+    | "token", "token" => ["RattleVerify.Proof.TokenCreate.token_create"]
+    | _, _ => ["RattleVerify.Proof.TokenAltCreate.tokenAlt_create"]
+  let (primary, deployThm) := match xB.crate, yB.crate with
+    | "token", "token_alt" =>
+      ("RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle_token_tokenAlt",
+       "RattleVerify.Proof.ExchangeLifecycle.deployExchange_token_tokenAlt")
+    | "token_alt", "token" =>
+      ("RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle_tokenAlt_token",
+       "RattleVerify.Proof.ExchangeLifecycle.deployExchange_tokenAlt_token")
+    | _, _ =>
+      ("RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle",
+       "RattleVerify.Proof.ExchangeLifecycle.deployExchange_establishes")
+  let theorems :=
+    [primary, deployThm,
+     "RattleVerify.Proof.ExchangeLifecycle.exchange_step",
+     "RattleVerify.Proof.ExchangeLifecycle.exchange_history",
+     "RattleVerify.Proof.PoolCreate.pool_create",
+     "RattleVerify.Proof.PoolCreate.pool_create_zero_x_reverts",
+     "RattleVerify.Proof.PoolCreate.pool_create_zero_y_reverts",
+     "RattleVerify.Proof.PoolCreate.pool_create_dup_reverts"] ++
+    tokenCreateTheorems ++
+    ["RattleVerify.Proof.LiquiditySettlement.seed_settlement",
+     "RattleVerify.Proof.LiquiditySettlement.addLiquidity_settlement",
+     "RattleVerify.Proof.LiquiditySettlement.removeLiquidity_settlement",
+     "RattleVerify.Proof.LiquiditySettlement.swapXForY_exchange",
+     "RattleVerify.Proof.LiquiditySettlement.swapYForX_exchange",
+     "RattleVerify.Proof.LiquiditySettlement.addLiquidity_rollback_after_pull",
+     "RattleVerify.Proof.LiquiditySettlement.seed_rollback_after_pull",
+     "RattleVerify.Proof.LiquiditySettlement.final_withdrawal",
+     "RattleVerify.Proof.PoolViews.tokenX_mtx",
+     "RattleVerify.Proof.PoolViews.tokenY_mtx",
+     "RattleVerify.Proof.PoolViews.reserves_mtx",
+     "RattleVerify.Proof.PoolViews.totalShares_mtx",
+     "RattleVerify.Proof.PoolViews.sharesOf_mtx"]
+  pure { theorem_ := primary, theorems,
+         hypotheses := exchangeHypotheses poolAddr tokenXAddr tokenYAddr xB.crate yB.crate,
+         scope := exchangeScope,
          pool := poolB, tokenX := xB, tokenY := yB }
 
 end RattleVerify.Binder

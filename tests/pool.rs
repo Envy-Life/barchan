@@ -6,8 +6,8 @@
 //! sources. The ignored tests need the pinned solc and Anvil: they run the whole file on the hand-written
 //! `ReferencePool.sol` with the reference token, then with the Rattle token plans, and show that a fee-less
 //! pool and a pool that ignores a token's return data are rejected. Then they run it on the Rattle `pool` and
-//! `pool_alt` plans over the real pool export with the Rattle token plans, and show that four mutants of the
-//! generated pool runtime are rejected at the step that exposes each. Those runs are not proved: use
+//! `pool_alt` plans over the real pool export with the Rattle token plans, and show that six mutants covering
+//! creation and runtime are rejected at the step that exposes each. Those runs are not proved: use
 //! `rattle-evm test rattle/examples/pool`, which builds and proves the pool and both tokens.
 
 mod common;
@@ -15,6 +15,7 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::OnceLock;
 
 use num_bigint::BigUint;
 use serde_json::Value;
@@ -339,10 +340,88 @@ fn line(step: &pool::Step, tx: &str, ty: &str) -> String {
     if step.value == 0 { text } else { format!("{text} value {}", step.value) }
 }
 
+/// RFC 0024's halfway-failing deposit exercise, varied-provider opposite-swap exercise, and empty-pool
+/// `seed(CAP, 1)` boundary, over the pool's tokens `tx` and `ty`, created in that order unless `swapped`.
+fn lifecycle(tx: &str, ty: &str, swapped: bool) -> Vec<Section> {
+    let variant = if swapped { SWAPPED } else { IN_ORDER };
+    let c = cap();
+    let over_cap = (&*CAP + 1u8).to_string();
+    vec![
+        (
+            format!(
+                "RFC 0024 halfway-failing deposit ({variant}): X pull succeeds, Y pull fails, retry, drain, re-seed"
+            ),
+            {
+                let mut lines = deploy_pool(tx, ty, swapped);
+                lines.extend([
+                    format!("transfer {tx} a b 10000"),
+                    format!("transfer {ty} a b 10000"),
+                    format!("approve {tx} a P {c}"),
+                    format!("approve {ty} a P {c}"),
+                    "seed P a 1000 10000".into(),
+                    "swap-x-for-y P a 100 906".into(),
+                    format!("approve {tx} b P 11"),
+                    format!("approve {ty} b P 90"),
+                    "add-liquidity P b 10 11 91".into(),
+                    format!("approve {ty} b P 91"),
+                    "add-liquidity P b 10 11 91".into(),
+                    "remove-liquidity P b 10 11 91".into(),
+                    "remove-liquidity P b 10 11 90".into(),
+                    "remove-liquidity P a 1000 1100 9095".into(),
+                    format!("approve {tx} b P {c}"),
+                    format!("approve {ty} b P {c}"),
+                    "seed P b 1 1".into(),
+                ]);
+                lines
+            },
+        ),
+        (
+            format!(
+                "RFC 0024 varied-provider Y-for-X lifecycle ({variant}): Bob seeds and swaps Y for X, Alice hits halfway-failing add, drain, re-seed"
+            ),
+            {
+                let mut lines = deploy_pool(tx, ty, swapped);
+                lines.extend([
+                    format!("transfer {tx} a b 100000"),
+                    format!("transfer {ty} a b 100000"),
+                    format!("approve {tx} b P {c}"),
+                    format!("approve {ty} b P {c}"),
+                    "seed P b 10000 1000".into(),
+                    "swap-y-for-x P b 100 906".into(),
+                    format!("approve {tx} a P 91"),
+                    format!("approve {ty} a P 10"),
+                    "add-liquidity P a 100 91 11".into(),
+                    format!("approve {ty} a P 11"),
+                    "add-liquidity P a 100 91 11".into(),
+                    "remove-liquidity P a 100 91 11".into(),
+                    "remove-liquidity P a 100 90 11".into(),
+                    "remove-liquidity P b 10000 9095 1100".into(),
+                    format!("approve {tx} a P {c}"),
+                    format!("approve {ty} a P {c}"),
+                    "seed P a 1 1".into(),
+                ]);
+                lines
+            },
+        ),
+        (format!("RFC 0024 empty-pool CAP seed boundary ({variant}): CAP + 1 X reverts, CAP X and 1 Y succeeds"), {
+            let mut lines = deploy_pool(tx, ty, swapped);
+            lines.extend([
+                format!("approve {tx} a P {SUPPLY}"),
+                format!("approve {ty} a P {SUPPLY}"),
+                format!("seed P a {over_cap} 1"),
+                format!("seed P a {c} 1"),
+            ]);
+            lines
+        }),
+    ]
+}
+
 /// Every section of the file, in order.
 fn sections() -> Vec<Section> {
     let mut out = examples("X", "Y", false);
     out.extend(examples("Y", "X", true));
+    out.extend(lifecycle("X", "Y", false));
+    out.extend(lifecycle("Y", "X", true));
     out.extend(failures());
     for (seed, tx, ty, swapped, steps) in histories() {
         let supply = if seed == 1 { HISTORY_SUPPLY.to_owned() } else { "1000000000000000000000".to_owned() };
@@ -383,6 +462,30 @@ struct Row {
     outcome: Option<Outcome>,
     world: World,
     current: BTreeMap<String, Address>,
+}
+
+impl Row {
+    fn bal(&self, token: Address, who: Address) -> BigUint {
+        self.world.ledger(&token).unwrap().balance_of(who)
+    }
+
+    fn allow(&self, token: Address, owner: Address, spender: Address) -> BigUint {
+        self.world.ledger(&token).unwrap().allowance(owner, spender)
+    }
+
+    fn total_shares(&self) -> BigUint {
+        self.world.pool(&self.current["P"]).unwrap().total_shares()
+    }
+
+    fn shares(&self, who: Address) -> BigUint {
+        self.world.pool(&self.current["P"]).unwrap().shares_of(who)
+    }
+}
+
+/// Runs the rendered `pool` `SCENARIOS` through the world model once per test binary and caches the rows.
+fn model_rows() -> &'static [Row] {
+    static ROWS: OnceLock<Vec<Row>> = OnceLock::new();
+    ROWS.get_or_init(|| drive(&render("pool")))
 }
 
 /// Runs `text` through the world model alone, placing the k-th successful deployment at an address made of
@@ -438,6 +541,52 @@ fn row<'a>(rows: &'a [Row], title: &str, text: &str) -> &'a Row {
     found[0]
 }
 
+/// Walks a `SCENARIOS` section forward by exact step text, eliminating brittle step indices.
+struct Cursor<'a> {
+    title: String,
+    rows: Vec<&'a Row>,
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(rows: &'a [Row], title: &str) -> Self {
+        Self { title: title.to_owned(), rows: section(rows, title), pos: 0 }
+    }
+
+    fn next_at(&mut self, text: &str) -> (usize, &'a Row) {
+        let offset = self.rows[self.pos..]
+            .iter()
+            .position(|r| r.text == text)
+            .unwrap_or_else(|| panic!("`{text}` not found after step {} in `{}`", self.pos, self.title));
+        let idx = self.pos + offset;
+        self.pos = idx + 1;
+        (idx, self.rows[idx])
+    }
+
+    fn next(&mut self, text: &str) -> &'a Row {
+        self.next_at(text).1
+    }
+
+    fn ok(&mut self, text: &str) -> (&'a Row, &'a Outcome) {
+        let r = self.next(text);
+        let out = r.outcome.as_ref().unwrap_or_else(|| panic!("expected `{text}` to succeed in `{}`", self.title));
+        (r, out)
+    }
+
+    fn revert(&mut self, text: &str) -> &'a Row {
+        let (idx, r) = self.next_at(text);
+        assert!(r.outcome.is_none(), "expected `{text}` to revert in `{}`", self.title);
+        assert!(idx > 0, "revert `{text}` has no preceding step in `{}`", self.title);
+        assert_eq!(
+            r.world,
+            self.rows[idx - 1].world,
+            "revert `{text}` must roll back every state change in `{}`",
+            self.title
+        );
+        r
+    }
+}
+
 fn words(values: &[u64]) -> Vec<u8> {
     values.iter().flat_map(|v| to_word(&BigUint::from(*v))).collect()
 }
@@ -447,9 +596,31 @@ fn reserves(r: &Row) -> (BigUint, BigUint) {
 }
 
 /// A token's `Transfer` log, encoded by hand from the ERC-20 event signature.
-fn transfer(emitter: Address, from: Address, to: Address, value: u64) -> (Address, ExpectedLog) {
+fn transfer(emitter: Address, from: Address, to: Address, value: impl Into<BigUint>) -> (Address, ExpectedLog) {
     let topics = vec![keccak256(b"Transfer(address,address,uint256)"), from.word(), to.word()];
-    (emitter, ExpectedLog { topics, data: to_word(&BigUint::from(value)).to_vec() })
+    (emitter, ExpectedLog { topics, data: to_word(&value.into()).to_vec() })
+}
+
+fn deposit_log(
+    pool: Address,
+    provider: Address,
+    shares: impl Into<BigUint>,
+    amount_x: impl Into<BigUint>,
+    amount_y: impl Into<BigUint>,
+) -> (Address, ExpectedLog) {
+    let topics = vec![keccak256(b"Deposit(address,uint256,uint256,uint256)"), provider.word()];
+    let data = [shares.into(), amount_x.into(), amount_y.into()].iter().flat_map(to_word).collect();
+    (pool, ExpectedLog { topics, data })
+}
+
+fn withdraw_log(pool: Address, provider: Address, shares: u64, amount_x: u64, amount_y: u64) -> (Address, ExpectedLog) {
+    let topics = vec![keccak256(b"Withdraw(address,uint256,uint256,uint256)"), provider.word()];
+    (pool, ExpectedLog { topics, data: words(&[shares, amount_x, amount_y]) })
+}
+
+fn swap_log(pool: Address, trader: Address, amount_in: u64, amount_out: u64, x_for_y: bool) -> (Address, ExpectedLog) {
+    let topics = vec![keccak256(b"Swap(address,uint256,uint256,bool)"), trader.word()];
+    (pool, ExpectedLog { topics, data: words(&[amount_in, amount_out, u64::from(x_for_y)]) })
 }
 
 /// D4 row 1, in both deployment orders and layouts: 906 Y for 100 X, exactly 100 X of allowance spent, reserves
@@ -457,25 +628,23 @@ fn transfer(emitter: Address, from: Address, to: Address, value: u64) -> (Addres
 /// then the pool's `Swap`, each from its own contract.
 #[test]
 fn row_1_pays_906() {
-    let rows = drive(&render("pool"));
+    let rows = model_rows();
     for (variant, tx, ty) in [(IN_ORDER, "X", "Y"), (SWAPPED, "Y", "X")] {
         let title = format!("D4 row 1 ({variant})");
-        let r = row(&rows, &title, "swap-x-for-y P a 100 906");
+        let r = row(rows, &title, "swap-x-for-y P a 100 906");
         let out = r.outcome.as_ref().expect("the swap succeeds");
         assert_eq!(out.output, words(&[906]));
         let (a, p, x, y) = (address("a"), r.current["P"], r.current[tx], r.current[ty]);
-        let swap = ExpectedLog {
-            topics: vec![keccak256(b"Swap(address,uint256,uint256,bool)"), a.word()],
-            data: words(&[100, 906, 1]),
-        };
-        assert_eq!(out.logs, vec![transfer(x, a, p, 100), transfer(y, p, a, 906), (p, swap)]);
+        assert_eq!(
+            out.logs,
+            vec![transfer(x, a, p, 100u64), transfer(y, p, a, 906u64), swap_log(p, a, 100, 906, true)]
+        );
         assert_eq!(reserves(r), (BigUint::from(1100u32), BigUint::from(9094u32)));
         let (rx, ry) = reserves(r);
         assert_eq!(rx * ry, BigUint::from(10_003_400u32));
-        let ledger = r.world.ledger(&x).unwrap();
-        let before = row(&rows, &title, "seed P a 1000 10000").world.ledger(&x).unwrap().allowance(a, p);
-        assert_eq!(ledger.allowance(a, p), before - 100u8, "exactly 100 X of allowance");
-        assert_eq!(ledger.balance_of(p), BigUint::from(1100u32));
+        let before = row(rows, &title, "seed P a 1000 10000").allow(x, a, p);
+        assert_eq!(r.allow(x, a, p), before - 100u8, "exactly 100 X of allowance");
+        assert_eq!(r.bal(x, p), BigUint::from(1100u32));
         assert_eq!(out.writes.len(), 3, "X, Y and the pool write");
     }
 }
@@ -484,30 +653,30 @@ fn row_1_pays_906() {
 /// change nothing; 100 Y pays 9 X.
 #[test]
 fn rows_2_and_3_revert_or_pay_9() {
-    let rows = drive(&render("pool"));
+    let rows = model_rows();
     for variant in [IN_ORDER, SWAPPED] {
         let title = format!("D4 row 2 ({variant})");
         let reverted: Vec<&str> =
-            section(&rows, &title).iter().filter(|r| r.outcome.is_none()).map(|r| r.text.as_str()).collect();
+            section(rows, &title).iter().filter(|r| r.outcome.is_none()).map(|r| r.text.as_str()).collect();
         assert_eq!(reverted, ["swap-x-for-y P a 100 907", "swap-x-for-y P a 100 906"]);
-        let rows2 = section(&rows, &title);
+        let rows2 = section(rows, &title);
         let last = rows2.last().unwrap();
         assert_eq!(reserves(last), (BigUint::from(1000u32), BigUint::from(10_000u32)));
         let title = format!("D4 row 3 ({variant})");
-        assert!(row(&rows, &title, "swap-y-for-x P a 1 0").outcome.is_none());
-        assert_eq!(row(&rows, &title, "swap-y-for-x P a 100 0").outcome.as_ref().unwrap().output, words(&[9]));
+        assert!(row(rows, &title, "swap-y-for-x P a 1 0").outcome.is_none());
+        assert_eq!(row(rows, &title, "swap-y-for-x P a 100 0").outcome.as_ref().unwrap().output, words(&[9]));
     }
 }
 
 /// D4 row 4: with reserves of 2⁸⁰ X and 1,997 Y, 2⁸⁰ X pays 997 Y and one unit less pays 996.
 #[test]
 fn row_4_pays_997_and_996() {
-    let rows = drive(&render("pool"));
+    let rows = model_rows();
     for variant in [IN_ORDER, SWAPPED] {
-        let a = row(&rows, &format!("D4 row 4a ({variant})"), &format!("swap-x-for-y P b {TWO_80} 0"));
+        let a = row(rows, &format!("D4 row 4a ({variant})"), &format!("swap-x-for-y P b {TWO_80} 0"));
         assert_eq!(a.outcome.as_ref().unwrap().output, words(&[997]));
         let less = format!("swap-x-for-y P b {} 0", n(TWO_80) - 1u8);
-        let b = row(&rows, &format!("D4 row 4b ({variant})"), &less);
+        let b = row(rows, &format!("D4 row 4b ({variant})"), &less);
         assert_eq!(b.outcome.as_ref().unwrap().output, words(&[996]));
     }
 }
@@ -517,10 +686,10 @@ fn row_4_pays_997_and_996() {
 /// can seed it again.
 #[test]
 fn row_5_adds_and_burns_10_shares() {
-    let rows = drive(&render("pool"));
+    let rows = model_rows();
     for variant in [IN_ORDER, SWAPPED] {
         let title = format!("D4 row 5 ({variant})");
-        let rows5 = section(&rows, &title);
+        let rows5 = section(rows, &title);
         let got: Vec<(&str, Option<Vec<u8>>)> =
             rows5.iter().skip(SETUP).map(|r| (r.text.as_str(), r.outcome.as_ref().map(|o| o.output.clone()))).collect();
         let want = vec![
@@ -537,8 +706,7 @@ fn row_5_adds_and_burns_10_shares() {
         ];
         assert_eq!(got, want, "{variant}");
         let drained = rows5[rows5.len() - 2];
-        let p = drained.world.pool(&drained.current["P"]).unwrap();
-        assert_eq!((p.reserves(), p.total_shares()), ((BigUint::ZERO, BigUint::ZERO), BigUint::ZERO));
+        assert_eq!((reserves(drained), drained.total_shares()), ((BigUint::ZERO, BigUint::ZERO), BigUint::ZERO));
     }
 }
 
@@ -547,21 +715,21 @@ fn row_5_adds_and_burns_10_shares() {
 /// since the revert also undoes the double's count, until a direct call takes the second count.
 #[test]
 fn row_6_a_false_return_reverts_the_deposit() {
-    let rows = drive(&render("pool"));
-    let first = row(&rows, "D4 row 6", "seed P a 1000 10000");
+    let rows = model_rows();
+    let first = row(rows, "D4 row 6", "seed P a 1000 10000");
     assert!(first.outcome.is_none());
     let (x, p, a) = (first.current["X"], first.current["P"], address("a"));
-    assert_eq!(first.world.ledger(&x).unwrap().allowance(a, p), *CAP, "the allowance debit is undone");
-    assert_eq!(first.world.ledger(&x).unwrap().balance_of(p), BigUint::ZERO);
-    assert_eq!(first.world.pool(&p).unwrap().total_shares(), BigUint::ZERO);
+    assert_eq!(first.allow(x, a, p), *CAP, "the allowance debit is undone");
+    assert_eq!(first.bal(x, p), BigUint::ZERO);
+    assert_eq!(first.total_shares(), BigUint::ZERO);
     let later = "false on a later deposit";
-    let adds: Vec<bool> = section(&rows, later)
+    let adds: Vec<bool> = section(rows, later)
         .iter()
         .filter(|r| r.text.starts_with("add-liquidity"))
         .map(|r| r.outcome.is_some())
         .collect();
     assert_eq!(adds, [false, true]);
-    let direct = row(&rows, later, "transfer D a b 1").outcome.as_ref().unwrap();
+    let direct = row(rows, later, "transfer D a b 1").outcome.as_ref().unwrap();
     assert_eq!((direct.output.clone(), direct.logs.len()), (vec![0; 32], 0), "false, and nothing moves");
 }
 
@@ -569,9 +737,9 @@ fn row_6_a_false_return_reverts_the_deposit() {
 /// call; a reverting double reverts both. A token without code makes every deposit revert.
 #[test]
 fn malformed_returns_and_missing_code_revert_the_pool_call() {
-    let rows = drive(&render("pool"));
+    let rows = model_rows();
     for mode in 2..=6 {
-        let rows_m = section(&rows, &format!("mode {mode}, "));
+        let rows_m = section(rows, &format!("mode {mode}, "));
         let ok = |text: &str| -> Vec<bool> {
             rows_m.iter().filter(|r| r.text == text).map(|r| r.outcome.is_some()).collect()
         };
@@ -582,7 +750,7 @@ fn malformed_returns_and_missing_code_revert_the_pool_call() {
         assert_eq!(ok("transfer D a b 1"), [direct, direct], "mode {mode}: a direct call");
         assert_eq!(ok("swap-x-for-y P b 100 0"), [false, direct], "mode {mode}: after the direct call");
     }
-    let seeds: Vec<bool> = section(&rows, "a token without code")
+    let seeds: Vec<bool> = section(rows, "a token without code")
         .iter()
         .filter(|r| r.text.starts_with("seed"))
         .map(|r| r.outcome.is_some())
@@ -594,20 +762,20 @@ fn malformed_returns_and_missing_code_revert_the_pool_call() {
 /// malformed arguments.
 #[test]
 fn the_caps_and_the_constructor_hold() {
-    let rows = drive(&render("pool"));
+    let rows = model_rows();
     let c = cap();
     for variant in [IN_ORDER, SWAPPED] {
         let ok = |title: &str, setup: usize| -> Vec<bool> {
-            let rows = section(&rows, &format!("{title} ({variant})"));
+            let rows = section(rows, &format!("{title} ({variant})"));
             rows.iter().skip(setup).map(|r| r.outcome.is_some()).collect()
         };
         assert_eq!(ok("cap on deposits", 5), [false, false, true, false, false]);
-        let p = row(&rows, &format!("cap on deposits ({variant})"), &format!("seed P a {c} {c}"));
+        let p = row(rows, &format!("cap on deposits ({variant})"), &format!("seed P a {c} {c}"));
         assert_eq!(reserves(p), (CAP.clone(), CAP.clone()));
         assert_eq!(ok("cap on shares", SETUP), [false, true, false]);
         assert_eq!(ok("cap on swaps", SETUP), [false, true, false, false]);
     }
-    let deploys: Vec<bool> = section(&rows, "constructor").iter().skip(2).map(|r| r.outcome.is_some()).collect();
+    let deploys: Vec<bool> = section(rows, "constructor").iter().skip(2).map(|r| r.outcome.is_some()).collect();
     assert_eq!(deploys, [false, false, false, false, false, false, true]);
 }
 
@@ -618,9 +786,9 @@ fn the_histories_reach_both_outcomes_of_every_method() {
     let all = steps(histories());
     assert_eq!(all, steps(histories()), "the generator is deterministic");
     assert_ne!(all[0], all[1], "the seeds differ");
-    let rows = drive(&render("pool"));
+    let rows = model_rows();
     for (seed, ..) in histories() {
-        let rows_h = section(&rows, &format!("Seeded history: SplitMix64 seed {seed}"));
+        let rows_h = section(rows, &format!("Seeded history: SplitMix64 seed {seed}"));
         let mut outcomes: BTreeMap<&str, [usize; 2]> = BTreeMap::new();
         for r in &rows_h[3..] {
             let method = r.text.split(' ').next().unwrap();
@@ -632,6 +800,294 @@ fn the_histories_reach_both_outcomes_of_every_method() {
             assert!(failed > 0 && succeeded > 0, "seed {seed}: {method} failed {failed} and succeeded {succeeded}");
         }
         assert!(rows_h.len() > 200, "seed {seed}: at least 200 calls");
+    }
+}
+
+/// Hand-derived expectations for an RFC 0024 full-lifecycle scenario (seed, swap, halfway-failing add,
+/// successful retry, tight failing remove, successful remove, full drain, re-seed).
+struct LifecycleExpected {
+    section_prefix: &'static str,
+    seeder: &'static str,
+    joiner: &'static str,
+    seed_cmd: &'static str,
+    seed_shares: u64,
+    seed_x: u64,
+    seed_y: u64,
+    swap_cmd: &'static str,
+    swap_x_for_y: bool,
+    swap_in: u64,
+    swap_out: u64,
+    reserves_after_swap: (u64, u64),
+    add_cmd: &'static str,
+    fail_add_allow: (u64, u64),
+    joiner_bal_before_add: (BigUint, BigUint),
+    add_shares: u64,
+    add_x: u64,
+    add_y: u64,
+    reserves_after_add: (u64, u64),
+    total_shares_after_add: u64,
+    joiner_bal_after_add: (BigUint, BigUint),
+    fail_rem_cmd: &'static str,
+    ok_rem_cmd: &'static str,
+    rem_shares: u64,
+    rem_x: u64,
+    rem_y: u64,
+    reserves_after_rem: (u64, u64),
+    joiner_bal_after_rem: (BigUint, BigUint),
+    drain_cmd: &'static str,
+    drain_shares: u64,
+    drain_x: u64,
+    drain_y: u64,
+    seeder_bal_after_drain: (BigUint, BigUint),
+    reseed_cmd: &'static str,
+}
+
+fn assert_lifecycle(rows: &[Row], case: &LifecycleExpected) {
+    let u = BigUint::from;
+    let pair = |(a, b): (u64, u64)| (u(a), u(b));
+    let (seeder, joiner) = (address(case.seeder), address(case.joiner));
+
+    for (variant, tx, ty) in [(IN_ORDER, "X", "Y"), (SWAPPED, "Y", "X")] {
+        let mut c = Cursor::new(rows, &format!("{} ({variant})", case.section_prefix));
+
+        // Seed and swap.
+        let (seed, out) = c.ok(case.seed_cmd);
+        let (p, x, y) = (seed.current["P"], seed.current[tx], seed.current[ty]);
+        assert_eq!(out.output, words(&[case.seed_shares]));
+        assert_eq!(
+            out.logs,
+            vec![
+                transfer(x, seeder, p, case.seed_x),
+                transfer(y, seeder, p, case.seed_y),
+                deposit_log(p, seeder, case.seed_shares, case.seed_x, case.seed_y),
+            ]
+        );
+
+        let (swap, out) = c.ok(case.swap_cmd);
+        assert_eq!(out.output, words(&[case.swap_out]));
+        let (in_tok, out_tok) = if case.swap_x_for_y { (x, y) } else { (y, x) };
+        assert_eq!(
+            out.logs,
+            vec![
+                transfer(in_tok, seeder, p, case.swap_in),
+                transfer(out_tok, p, seeder, case.swap_out),
+                swap_log(p, seeder, case.swap_in, case.swap_out, case.swap_x_for_y),
+            ]
+        );
+        assert_eq!(reserves(swap), pair(case.reserves_after_swap));
+        assert_eq!((swap.total_shares(), swap.shares(seeder)), (u(case.seed_shares), u(case.seed_shares)));
+        assert_eq!((swap.bal(x, p), swap.bal(y, p)), pair(case.reserves_after_swap));
+
+        // Halfway-failing addLiquidity reverts without effects.
+        let fail_add = c.revert(case.add_cmd);
+        assert_eq!((fail_add.allow(x, joiner, p), fail_add.allow(y, joiner, p)), pair(case.fail_add_allow));
+        assert_eq!((fail_add.bal(x, joiner), fail_add.bal(y, joiner)), case.joiner_bal_before_add);
+        assert_eq!(reserves(fail_add), pair(case.reserves_after_swap));
+        assert_eq!((fail_add.total_shares(), fail_add.shares(joiner)), (u(case.seed_shares), BigUint::ZERO));
+
+        // Retry addLiquidity after raising Y approval succeeds.
+        let (ok_add, out) = c.ok(case.add_cmd);
+        assert_eq!(out.output, words(&[case.add_x, case.add_y]));
+        assert_eq!(
+            out.logs,
+            vec![
+                transfer(x, joiner, p, case.add_x),
+                transfer(y, joiner, p, case.add_y),
+                deposit_log(p, joiner, case.add_shares, case.add_x, case.add_y),
+            ]
+        );
+        assert_eq!(reserves(ok_add), pair(case.reserves_after_add));
+        assert_eq!(
+            (ok_add.total_shares(), ok_add.shares(joiner)),
+            (u(case.total_shares_after_add), u(case.add_shares))
+        );
+        assert_eq!((ok_add.allow(x, joiner, p), ok_add.allow(y, joiner, p)), (BigUint::ZERO, BigUint::ZERO));
+        assert_eq!((ok_add.bal(x, joiner), ok_add.bal(y, joiner)), case.joiner_bal_after_add);
+
+        // Tight removeLiquidity reverts without effects; rounded-down bound succeeds.
+        let _ = c.revert(case.fail_rem_cmd);
+        let (ok_rem, out) = c.ok(case.ok_rem_cmd);
+        assert_eq!(out.output, words(&[case.rem_x, case.rem_y]));
+        assert_eq!(
+            out.logs,
+            vec![
+                transfer(x, p, joiner, case.rem_x),
+                transfer(y, p, joiner, case.rem_y),
+                withdraw_log(p, joiner, case.rem_shares, case.rem_x, case.rem_y),
+            ]
+        );
+        assert_eq!(reserves(ok_rem), pair(case.reserves_after_rem));
+        assert_eq!((ok_rem.total_shares(), ok_rem.shares(joiner)), (u(case.seed_shares), BigUint::ZERO));
+        assert_eq!((ok_rem.bal(x, joiner), ok_rem.bal(y, joiner)), case.joiner_bal_after_rem);
+
+        // Seeder drains all remaining shares to zero.
+        let (drain, out) = c.ok(case.drain_cmd);
+        assert_eq!(out.output, words(&[case.drain_x, case.drain_y]));
+        assert_eq!(
+            out.logs,
+            vec![
+                transfer(x, p, seeder, case.drain_x),
+                transfer(y, p, seeder, case.drain_y),
+                withdraw_log(p, seeder, case.drain_shares, case.drain_x, case.drain_y),
+            ]
+        );
+        assert_eq!(reserves(drain), (BigUint::ZERO, BigUint::ZERO));
+        assert_eq!((drain.bal(x, p), drain.bal(y, p)), (BigUint::ZERO, BigUint::ZERO));
+        assert_eq!(
+            (drain.total_shares(), drain.shares(seeder), drain.shares(joiner)),
+            (BigUint::ZERO, BigUint::ZERO, BigUint::ZERO)
+        );
+        assert_eq!((drain.bal(x, seeder), drain.bal(y, seeder)), case.seeder_bal_after_drain);
+
+        // Joiner re-seeds the emptied pool with 1 X and 1 Y for 1 share.
+        let (reseed, out) = c.ok(case.reseed_cmd);
+        assert_eq!(out.output, words(&[1]));
+        assert_eq!(
+            out.logs,
+            vec![transfer(x, joiner, p, 1u64), transfer(y, joiner, p, 1u64), deposit_log(p, joiner, 1u64, 1u64, 1u64)]
+        );
+        assert_eq!(reserves(reseed), (u(1u64), u(1u64)));
+        assert_eq!((reseed.bal(x, p), reseed.bal(y, p)), (u(1u64), u(1u64)));
+        assert_eq!(
+            (reseed.total_shares(), reseed.shares(joiner), reseed.shares(seeder)),
+            (u(1u64), u(1u64), BigUint::ZERO)
+        );
+    }
+}
+
+/// RFC 0024 halfway-failing deposit and full lifecycle exercise, in both token orders: Alice seeds and swaps,
+/// Bob hits a halfway-failing `addLiquidity` (X pull succeeds inside the call, Y pull fails) and keeps his
+/// approvals, balances, shares and reserves unchanged with no logs; Bob raises Y approval and succeeds, fails
+/// a tight withdrawal and succeeds at the rounded-down payout; Alice burns all remaining shares to zero; Bob
+/// re-seeds 1 X and 1 Y for 1 share.
+#[test]
+fn rfc_0024_halfway_failing_deposit_and_full_lifecycle() {
+    let supply = n(SUPPLY);
+    let u = BigUint::from;
+    assert_lifecycle(
+        model_rows(),
+        &LifecycleExpected {
+            section_prefix: "RFC 0024 halfway-failing deposit",
+            seeder: "a",
+            joiner: "b",
+            seed_cmd: "seed P a 1000 10000",
+            seed_shares: 1000,
+            seed_x: 1000,
+            seed_y: 10_000,
+            swap_cmd: "swap-x-for-y P a 100 906",
+            swap_x_for_y: true,
+            swap_in: 100,
+            swap_out: 906,
+            reserves_after_swap: (1100, 9094),
+            add_cmd: "add-liquidity P b 10 11 91",
+            fail_add_allow: (11, 90),
+            joiner_bal_before_add: (u(10_000u64), u(10_000u64)),
+            add_shares: 10,
+            add_x: 11,
+            add_y: 91,
+            reserves_after_add: (1111, 9185),
+            total_shares_after_add: 1010,
+            joiner_bal_after_add: (u(9989u64), u(9909u64)),
+            fail_rem_cmd: "remove-liquidity P b 10 11 91",
+            ok_rem_cmd: "remove-liquidity P b 10 11 90",
+            rem_shares: 10,
+            rem_x: 11,
+            rem_y: 90,
+            reserves_after_rem: (1100, 9095),
+            joiner_bal_after_rem: (u(10_000u64), u(9999u64)),
+            drain_cmd: "remove-liquidity P a 1000 1100 9095",
+            drain_shares: 1000,
+            drain_x: 1100,
+            drain_y: 9095,
+            seeder_bal_after_drain: (&supply - 10_000u64, &supply - 9999u64),
+            reseed_cmd: "seed P b 1 1",
+        },
+    );
+}
+
+/// RFC 0024 varied-provider and opposite-swap-direction lifecycle, in both token orders: Bob seeds 10,000 X
+/// and 1,000 Y and swaps 100 Y for 906 X; Alice hits a halfway-failing `addLiquidity(100, 91, 11)` with
+/// approvals (91, 10), retries at (91, 11), hits X-side rounding down on removal (90 X, 11 Y); Bob drains
+/// all 10,000 shares to zero; Alice re-seeds 1 X and 1 Y.
+#[test]
+fn rfc_0024_varied_provider_and_swap_direction() {
+    let supply = n(SUPPLY);
+    let u = BigUint::from;
+    assert_lifecycle(
+        model_rows(),
+        &LifecycleExpected {
+            section_prefix: "RFC 0024 varied-provider Y-for-X lifecycle",
+            seeder: "b",
+            joiner: "a",
+            seed_cmd: "seed P b 10000 1000",
+            seed_shares: 10_000,
+            seed_x: 10_000,
+            seed_y: 1000,
+            swap_cmd: "swap-y-for-x P b 100 906",
+            swap_x_for_y: false,
+            swap_in: 100,
+            swap_out: 906,
+            reserves_after_swap: (9094, 1100),
+            add_cmd: "add-liquidity P a 100 91 11",
+            fail_add_allow: (91, 10),
+            joiner_bal_before_add: (&supply - 100_000u64, &supply - 100_000u64),
+            add_shares: 100,
+            add_x: 91,
+            add_y: 11,
+            reserves_after_add: (9185, 1111),
+            total_shares_after_add: 10_100,
+            joiner_bal_after_add: (&supply - 100_091u64, &supply - 100_011u64),
+            fail_rem_cmd: "remove-liquidity P a 100 91 11",
+            ok_rem_cmd: "remove-liquidity P a 100 90 11",
+            rem_shares: 100,
+            rem_x: 90,
+            rem_y: 11,
+            reserves_after_rem: (9095, 1100),
+            joiner_bal_after_rem: (&supply - 100_001u64, &supply - 100_000u64),
+            drain_cmd: "remove-liquidity P b 10000 9095 1100",
+            drain_shares: 10_000,
+            drain_x: 9095,
+            drain_y: 1100,
+            seeder_bal_after_drain: (u(100_001u64), u(100_000u64)),
+            reseed_cmd: "seed P a 1 1",
+        },
+    );
+}
+
+/// RFC 0024 empty-pool seed boundary, in both token orders: with funds and approvals of `2¹¹³ > CAP + 1`,
+/// `seed(CAP + 1, 1)` reverts without effects, then `seed(CAP, 1)` succeeds with reserves `(CAP, 1)`, `CAP`
+/// shares and pool balances `(CAP, 1)`.
+#[test]
+fn rfc_0024_empty_pool_cap_seed_boundary() {
+    let rows = model_rows();
+    let supply = n(SUPPLY);
+    let one = BigUint::from(1u8);
+    let a = address("a");
+    for (variant, tx, ty) in [(IN_ORDER, "X", "Y"), (SWAPPED, "Y", "X")] {
+        let mut c = Cursor::new(rows, &format!("RFC 0024 empty-pool CAP seed boundary ({variant})"));
+        let over = c.revert(&format!("seed P a {} 1", &*CAP + 1u8));
+        let (p, x, y) = (over.current["P"], over.current[tx], over.current[ty]);
+        assert_eq!((over.allow(x, a, p), over.allow(y, a, p)), (supply.clone(), supply.clone()));
+        assert_eq!((over.bal(x, a), over.bal(y, a)), (supply.clone(), supply.clone()));
+        assert_eq!((over.bal(x, p), over.bal(y, p)), (BigUint::ZERO, BigUint::ZERO));
+        assert_eq!(reserves(over), (BigUint::ZERO, BigUint::ZERO));
+        assert_eq!(over.total_shares(), BigUint::ZERO);
+
+        let (exact, out) = c.ok(&format!("seed P a {} 1", *CAP));
+        assert_eq!(out.output, to_word(&CAP).to_vec());
+        assert_eq!(
+            out.logs,
+            vec![
+                transfer(x, a, p, CAP.clone()),
+                transfer(y, a, p, 1u64),
+                deposit_log(p, a, CAP.clone(), CAP.clone(), 1u64),
+            ]
+        );
+        assert_eq!(reserves(exact), (CAP.clone(), one.clone()));
+        assert_eq!((exact.total_shares(), exact.shares(a)), (CAP.clone(), CAP.clone()));
+        assert_eq!((exact.bal(x, p), exact.bal(y, p)), (CAP.clone(), one.clone()));
+        assert_eq!((exact.bal(x, a), exact.bal(y, a)), (&supply - &*CAP, &supply - &one));
+        assert_eq!((exact.allow(x, a, p), exact.allow(y, a, p)), (&supply - &*CAP, &supply - &one));
     }
 }
 
@@ -673,30 +1129,41 @@ fn sets(solc: &Path, pool_source: &Path, tokens: [(&str, ArtifactSet); 2]) -> BT
 /// The Solidity reference token for both token sets, at RFC 0007's `token` roots.
 fn reference_tokens(solc: &Path) -> [(&'static str, ArtifactSet); 2] {
     let o = oracles();
-    let token = || {
-        let (c, r) = solidity(solc, &root().join("tests/fixtures/token/ReferenceToken.sol"));
-        ArtifactSet::bytecode(c, r, &o["token"], Profile::Default).unwrap()
-    };
-    [("token", token()), ("token_alt", token())]
+    let (c, r) = solidity(solc, &root().join("tests/fixtures/token/ReferenceToken.sol"));
+    let token = ArtifactSet::bytecode(c, r, &o["token"], Profile::Default).unwrap();
+    [("token", token.clone()), ("token_alt", token)]
 }
 
 fn run(sets: &BTreeMap<String, ArtifactSet>, anvil: &Path) -> Report {
     run_file("pool", sets, anvil)
 }
 
-/// Runs the `SCENARIOS` of the crate `pool` on `sets`.
-fn run_file(pool: &str, sets: &BTreeMap<String, ArtifactSet>, anvil: &Path) -> Report {
-    let d = Deployments::parse(&std::fs::read_to_string(example_dir(pool).join("SCENARIOS")).unwrap()).unwrap();
-    evmtest::run_deployments_report(sets, anvil, &d).unwrap()
+/// Parses the `SCENARIOS` of the crate `pool`.
+fn parse_scenarios(pool: &str) -> Deployments {
+    Deployments::parse(&std::fs::read_to_string(example_dir(pool).join("SCENARIOS")).unwrap()).unwrap()
 }
 
-/// The line label of the step `text` in the section whose comment starts with `# {title}`.
-fn line_of(title: &str, text: &str) -> String {
+/// Runs the `SCENARIOS` of the crate `pool` on `sets`.
+fn run_file(pool: &str, sets: &BTreeMap<String, ArtifactSet>, anvil: &Path) -> Report {
+    evmtest::run_deployments_report(sets, anvil, &parse_scenarios(pool)).unwrap()
+}
+
+/// Runs `d` up to and including `target_line` on `sets`.
+fn run_until(d: &Deployments, sets: &BTreeMap<String, ArtifactSet>, anvil: &Path, target_line: usize) -> Report {
+    let mut prefix = d.clone();
+    let end = prefix.steps.iter().position(|s| s.line == target_line).expect("target line in SCENARIOS");
+    prefix.steps.truncate(end + 1);
+    evmtest::run_deployments_report(sets, anvil, &prefix).unwrap()
+}
+
+/// The 1-based line number and label of the step `text` in the section whose comment starts with `# {title}`.
+fn line_of(title: &str, text: &str) -> (usize, String) {
     let file = std::fs::read_to_string(example_dir("pool").join("SCENARIOS")).unwrap();
     let lines: Vec<&str> = file.lines().collect();
     let start = lines.iter().position(|l| l.starts_with(&format!("# {title}"))).expect("the section");
-    let i = start + lines[start..].iter().position(|l| *l == text).expect("the step in the section");
-    format!("SCENARIOS line {} `{text}`", i + 1)
+    let end = lines[start + 1..].iter().position(|l| l.starts_with("# ")).map_or(lines.len(), |n| start + 1 + n);
+    let line = start + lines[start..end].iter().position(|l| *l == text).expect("the step in the section") + 1;
+    (line, format!("SCENARIOS line {line} `{text}`"))
 }
 
 /// The hand-written reference pool, the reference token and the doubles pass every step of the file: the D4
@@ -735,6 +1202,14 @@ fn the_runner_rejects_pool_mutants() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
     let source = std::fs::read_to_string(fixture("ReferencePool.sol")).unwrap();
+    let o = oracles();
+    let (dc, dr) = solidity(&solc, &fixture("TokenDouble.sol"));
+    let mut base_sets =
+        BTreeMap::from([("double".to_owned(), ArtifactSet::bytecode(dc, dr, &o["double"], Profile::Default).unwrap())]);
+    for (name, set) in reference_tokens(&solc) {
+        base_sets.insert(name.to_owned(), set);
+    }
+    let scenarios = parse_scenarios("pool");
     let mutants = [
         (
             "fee-less",
@@ -751,11 +1226,13 @@ fn the_runner_rejects_pool_mutants() {
             "reverts with empty data and no logs",
         ),
     ];
-    for (what, from, to, step, needle) in mutants {
+    for (what, from, to, (target_line, step), needle) in mutants {
         assert_eq!(source.matches(from).count(), 1, "{what}: `{from}` must occur once");
         let path = tmp.path().join(format!("{}.sol", what.replace(' ', "_")));
         std::fs::write(&path, source.replacen(from, to, 1)).unwrap();
-        let report = run(&sets(&solc, &path, reference_tokens(&solc)), &anvil);
+        let (pc, pr) = solidity(&solc, &path);
+        base_sets.insert("pool".to_owned(), ArtifactSet::bytecode(pc, pr, &o["pool"], Profile::Default).unwrap());
+        let report = run_until(&scenarios, &base_sets, &anvil, target_line);
         let first = report.failed.first().cloned().unwrap_or_default();
         assert!(first.starts_with(&step), "{what}: the first failure is not at {step}: {first}");
         assert!(
@@ -801,17 +1278,33 @@ fn the_pool_plans_lower_to_d3s_abi() {
     assert_eq!(events, ["Swap", "Deposit", "Withdraw"]);
 }
 
-/// The Rattle pool sets of a run: `pool` (or `pool_alt`) and both tokens published over their real exports,
-/// and the hand-written double. Not proved.
-fn rattle_sets(tmp: &Path, solc: &Path, pool: &str) -> BTreeMap<String, ArtifactSet> {
+/// The sets shared across Rattle pool runs: `double` from `TokenDouble.sol` and both Rattle token plans.
+fn base_rattle_sets(tmp: &Path, solc: &Path) -> BTreeMap<String, ArtifactSet> {
     let o = oracles();
     let (dc, dr) = solidity(solc, &fixture("TokenDouble.sol"));
     let mut out =
         BTreeMap::from([("double".to_owned(), ArtifactSet::bytecode(dc, dr, &o["double"], Profile::Default).unwrap())]);
-    for (name, fixture) in [("token", "token/real-token"), ("token_alt", "token/real-token"), (pool, POOL_EXPORT)] {
-        let dir = publish(&tmp.join(name), solc, fixture, Some(&declared(name)));
+    for name in ["token", "token_alt"] {
+        let dir = publish(&tmp.join(name), solc, "token/real-token", Some(&declared(name)));
         out.insert(name.to_owned(), ArtifactSet::published(&dir, &o[name], Profile::Default).unwrap());
     }
+    out
+}
+
+/// Publishes the Rattle pool plan `name` (`pool` or `pool_alt`) into `tmp` and returns its directory and set.
+fn publish_pool(tmp: &Path, solc: &Path, name: &str) -> (PathBuf, ArtifactSet) {
+    let o = oracles();
+    let dir = publish(&tmp.join(name), solc, POOL_EXPORT, Some(&declared(name)));
+    let set = ArtifactSet::published(&dir, &o[name], Profile::Default).unwrap();
+    (dir, set)
+}
+
+/// The Rattle pool sets of a run: `pool` (or `pool_alt`) and both tokens published over their real exports,
+/// and the hand-written double. Not proved.
+fn rattle_sets(tmp: &Path, solc: &Path, pool: &str) -> BTreeMap<String, ArtifactSet> {
+    let mut out = base_rattle_sets(tmp, solc);
+    let (_, set) = publish_pool(tmp, solc, pool);
+    out.insert(pool.to_owned(), set);
     out
 }
 
@@ -823,14 +1316,19 @@ fn rattle_sets(tmp: &Path, solc: &Path, pool: &str) -> BTreeMap<String, Artifact
 fn the_rattle_pools_agree_with_the_model() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
+    let base_sets = base_rattle_sets(tmp.path(), &solc);
+    let mut pools = BTreeMap::new();
     for pool in POOLS {
-        let sets = rattle_sets(&tmp.path().join(pool), &solc, pool);
+        let (_, set) = publish_pool(tmp.path(), &solc, pool);
+        let mut sets = base_sets.clone();
+        sets.insert(pool.to_owned(), set.clone());
         let report = run_file(pool, &sets, &anvil);
         assert!(report.failed.is_empty(), "{pool}: {:#?}", &report.failed[..report.failed.len().min(20)]);
         println!("{pool}: {} checks passed", report.passed.len());
+        pools.insert(pool, set);
     }
-    let mut cross = rattle_sets(&tmp.path().join("cross"), &solc, "pool_alt");
-    let alt = cross.remove("pool_alt").unwrap();
+    let mut cross = base_sets;
+    let alt = pools.remove("pool_alt").unwrap();
     let kind = Kind::of(&oracles()["pool"]).unwrap();
     cross.insert("pool".to_owned(), ArtifactSet { kind, ..alt });
     let report = run_file("pool", &cross, &anvil);
@@ -1114,17 +1612,38 @@ fn rounds_down(yul: &str) -> String {
     edit_fn(&yul, "fn_join_cost", "fn_mul_add(p_2, p_4, t_23)", "fn_mul_add(p_2, p_4, 0)", 1)
 }
 
-/// RFC 0018's negative controls on the Rattle pool: each mutant of its generated runtime must first fail at the
-/// step that exposes it, with the named check. A fee-less pool pays 909 in D4's first case, a pool that ignores
-/// a token's return accepts the double's `false`, a pool that pays before it pulls emits the token logs in the
-/// wrong order, and a cost that rounds down admits a deposit one unit short.
+/// Constructor's `require x != y` check dropped: deploying a pool with duplicate token addresses succeeds.
+fn allows_duplicate_tokens(yul: &str) -> String {
+    let (ctor, rest) = yul.split_once("object \"Runtime\"").expect("pool has creation and runtime objects");
+    let check = "        if iszero(iszero(eq(a_0, a_1))) { revert(0, 0) }\n";
+    assert_eq!(ctor.matches(check).count(), 1, "constructor must check x != y once");
+    format!("{}object \"Runtime\"{rest}", ctor.replacen(check, "", 1))
+}
+
+/// `removeLiquidity`'s share debit dropped for the provider: `fn_debit_shares` still checks `owned >= shares`
+/// and debits `totalShares`, but leaves `owned` unchanged.
+fn skips_share_debit(yul: &str) -> String {
+    edit_fn(yul, "fn_debit_shares", "let t_13 := sub(p_2, p_4)", "let t_13 := p_2", 1)
+}
+
+/// RFC 0018 and RFC 0024 negative controls on the Rattle pool: each mutant of its generated creation/runtime
+/// Yul (recompiled with refreshed artifact hashes) must first fail at the step that exposes it, with the named
+/// check. A fee-less pool pays 909 in D4's first case, a pool that ignores a token's return accepts the
+/// double's `false`, a pool that pays before it pulls emits the token logs in the wrong order, a cost that
+/// rounds down admits a deposit one unit short, a changed constructor admits duplicate token addresses, and a
+/// changed share debit leaves the provider's shares undebited on withdrawal.
 #[test]
 #[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
 fn the_runner_rejects_rattle_pool_mutants() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
+    let o = oracles();
+    let mut base_sets = base_rattle_sets(tmp.path(), &solc);
+    let (pool_dir, _) = publish_pool(tmp.path(), &solc, "pool");
+    let base_yul = std::fs::read_to_string(pool_dir.join("pool.yul")).unwrap();
+    let scenarios = parse_scenarios("pool");
     type Mutate = fn(&str) -> String;
-    let mutants: [(&str, Mutate, String, &str); 4] = [
+    let mutants: [(&str, Mutate, (usize, String), &str); 6] = [
         (
             "fee-less",
             feeless,
@@ -1149,17 +1668,25 @@ fn the_runner_rejects_rattle_pool_mutants() {
             line_of("D4 row 5 (X then Y)", "add-liquidity P b 10 11 90"),
             "reverts with empty data and no logs",
         ),
+        (
+            "constructor allows duplicate tokens",
+            allows_duplicate_tokens,
+            line_of("constructor: two distinct tokens with code", "deploy P a X X"),
+            "creation status: model expects success false, receipt success true",
+        ),
+        (
+            "removeLiquidity skips share debit",
+            skips_share_debit,
+            line_of("D4 row 5 (X then Y)", "remove-liquidity P b 10 11 90"),
+            "P.shares of b slot: 0x000000000000000000000000000000000000000000000000000000000000000a",
+        ),
     ];
-    for (i, (what, mutate, step, needle)) in mutants.into_iter().enumerate() {
-        let sets = rattle_sets(&tmp.path().join(format!("m{i}")), &solc, "pool");
-        let dir = tmp.path().join(format!("m{i}")).join("pool").join("pool");
-        let yul = std::fs::read_to_string(dir.join("pool.yul")).unwrap();
-        let mutated = mutate(&yul);
-        assert_ne!(mutated, yul, "{what}: the edit changed nothing");
-        swap_bytecode(&dir, &solc, &mutated);
-        let mut sets = sets;
-        sets.insert("pool".to_owned(), ArtifactSet::published(&dir, &oracles()["pool"], Profile::Default).unwrap());
-        let report = run(&sets, &anvil);
+    for (what, mutate, (target_line, step), needle) in mutants {
+        let mutated = mutate(&base_yul);
+        assert_ne!(mutated, base_yul, "{what}: the edit changed nothing");
+        swap_bytecode(&pool_dir, &solc, &mutated);
+        base_sets.insert("pool".to_owned(), ArtifactSet::published(&pool_dir, &o["pool"], Profile::Default).unwrap());
+        let report = run_until(&scenarios, &base_sets, &anvil, target_line);
         let first = report.failed.first().cloned().unwrap_or_default();
         assert!(first.starts_with(&step), "{what}: the first failure is not at {step}: {first}");
         assert!(

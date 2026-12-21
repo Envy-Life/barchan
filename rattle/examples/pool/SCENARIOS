@@ -277,6 +277,112 @@ swap-x-for-y P a 5192296858534827628530496329219095 0
 swap-x-for-y P a 1 0 value 1
 swap-y-for-x P b 1 1 value 1
 
+# RFC 0024 halfway-failing deposit (X then Y): X pull succeeds, Y pull fails, retry, drain, re-seed.
+deploy X a a 10384593717069655257060992658440192
+deploy Y a a 10384593717069655257060992658440192
+deploy P a X Y
+transfer X a b 10000
+transfer Y a b 10000
+approve X a P 5192296858534827628530496329220095
+approve Y a P 5192296858534827628530496329220095
+seed P a 1000 10000
+swap-x-for-y P a 100 906
+approve X b P 11
+approve Y b P 90
+add-liquidity P b 10 11 91
+approve Y b P 91
+add-liquidity P b 10 11 91
+remove-liquidity P b 10 11 91
+remove-liquidity P b 10 11 90
+remove-liquidity P a 1000 1100 9095
+approve X b P 5192296858534827628530496329220095
+approve Y b P 5192296858534827628530496329220095
+seed P b 1 1
+
+# RFC 0024 varied-provider Y-for-X lifecycle (X then Y): Bob seeds and swaps Y for X, Alice hits halfway-failing add, drain, re-seed.
+deploy X a a 10384593717069655257060992658440192
+deploy Y a a 10384593717069655257060992658440192
+deploy P a X Y
+transfer X a b 100000
+transfer Y a b 100000
+approve X b P 5192296858534827628530496329220095
+approve Y b P 5192296858534827628530496329220095
+seed P b 10000 1000
+swap-y-for-x P b 100 906
+approve X a P 91
+approve Y a P 10
+add-liquidity P a 100 91 11
+approve Y a P 11
+add-liquidity P a 100 91 11
+remove-liquidity P a 100 91 11
+remove-liquidity P a 100 90 11
+remove-liquidity P b 10000 9095 1100
+approve X a P 5192296858534827628530496329220095
+approve Y a P 5192296858534827628530496329220095
+seed P a 1 1
+
+# RFC 0024 empty-pool CAP seed boundary (X then Y): CAP + 1 X reverts, CAP X and 1 Y succeeds.
+deploy X a a 10384593717069655257060992658440192
+deploy Y a a 10384593717069655257060992658440192
+deploy P a X Y
+approve X a P 10384593717069655257060992658440192
+approve Y a P 10384593717069655257060992658440192
+seed P a 5192296858534827628530496329220096 1
+seed P a 5192296858534827628530496329220095 1
+
+# RFC 0024 halfway-failing deposit (Y as the pool's X, created second): X pull succeeds, Y pull fails, retry, drain, re-seed.
+deploy X a a 10384593717069655257060992658440192
+deploy Y a a 10384593717069655257060992658440192
+deploy P a Y X
+transfer Y a b 10000
+transfer X a b 10000
+approve Y a P 5192296858534827628530496329220095
+approve X a P 5192296858534827628530496329220095
+seed P a 1000 10000
+swap-x-for-y P a 100 906
+approve Y b P 11
+approve X b P 90
+add-liquidity P b 10 11 91
+approve X b P 91
+add-liquidity P b 10 11 91
+remove-liquidity P b 10 11 91
+remove-liquidity P b 10 11 90
+remove-liquidity P a 1000 1100 9095
+approve Y b P 5192296858534827628530496329220095
+approve X b P 5192296858534827628530496329220095
+seed P b 1 1
+
+# RFC 0024 varied-provider Y-for-X lifecycle (Y as the pool's X, created second): Bob seeds and swaps Y for X, Alice hits halfway-failing add, drain, re-seed.
+deploy X a a 10384593717069655257060992658440192
+deploy Y a a 10384593717069655257060992658440192
+deploy P a Y X
+transfer Y a b 100000
+transfer X a b 100000
+approve Y b P 5192296858534827628530496329220095
+approve X b P 5192296858534827628530496329220095
+seed P b 10000 1000
+swap-y-for-x P b 100 906
+approve Y a P 91
+approve X a P 10
+add-liquidity P a 100 91 11
+approve X a P 11
+add-liquidity P a 100 91 11
+remove-liquidity P a 100 91 11
+remove-liquidity P a 100 90 11
+remove-liquidity P b 10000 9095 1100
+approve Y a P 5192296858534827628530496329220095
+approve X a P 5192296858534827628530496329220095
+seed P a 1 1
+
+# RFC 0024 empty-pool CAP seed boundary (Y as the pool's X, created second): CAP + 1 X reverts, CAP X and 1 Y succeeds.
+deploy X a a 10384593717069655257060992658440192
+deploy Y a a 10384593717069655257060992658440192
+deploy P a Y X
+approve Y a P 10384593717069655257060992658440192
+approve X a P 10384593717069655257060992658440192
+seed P a 5192296858534827628530496329220096 1
+seed P a 5192296858534827628530496329220095 1
+
 # constructor: two distinct tokens with code.
 deploy X a a 10384593717069655257060992658440192
 deploy Y a a 10384593717069655257060992658440192
