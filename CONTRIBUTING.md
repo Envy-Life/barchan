@@ -32,15 +32,7 @@ A PR that changes a shared compiler path (codegen, MIR reading, the plan, public
 
 ## Where things belong
 
-| Adding | Put it in | And test it in |
-| --- | --- | --- |
-| A rule for `CONTRACT` declarations | `src/declare/syntax.rs` (grammar) or `src/declare/resolve.rs` (names) | `src/declare/mod.rs` unit tests, with the expected error text |
-| A rule for contract plans | `src/contract.rs` | `tests/contract.rs` |
-| Support for new MIR | `src/mir/` | `tests/*.rs`, driven by a **real** export in `tests/fixtures/` |
-| Generated code | `src/codegen/` | the matching `tests/*.rs`, plus an ignored Anvil test |
-| An example | `rattle/examples/<name>/` and a `<name>_alt` that changes the expected result | `rattle-evm test`; add it to `scripts/evidence-report.sh` |
-| A build-failure diagnostic | where the input is read | `scripts/failure-cases.sh` |
-| A runtime theorem | `verification/RattleVerify/` | a negative control in `verification/mutants.sh` or `token-mutants.sh` |
+[Where a change belongs](docs/architecture.md#where-a-change-belongs) names the module, test and fixture for each kind of change. A new example needs an alternate `<name>_alt` that changes the expected result, and a line in `scripts/evidence-report.sh`.
 
 **Fixtures.** `tests/fixtures/README.md` gives the provenance of each fixture. A real export came from the pinned Rattle and records its compiler hash and the command that produced it. A hand-written one is labeled synthetic, and it cannot show that the exporter and the translator agree. Regenerate real exports when the format, the exporter or the Rattle pin changes.
 
@@ -48,7 +40,7 @@ A PR that changes a shared compiler path (codegen, MIR reading, the plan, public
 
 ## Checks
 
-The first seven rows are the **fast checks**. They need no toolchain beyond Rust (with the `rustfmt` and `clippy` components and a 1.89 toolchain), `python3` and shellcheck, and run in under a minute. Run them before every PR.
+The rows whose CI column says yes are the **fast checks**. They need no toolchain beyond Rust (with the `rustfmt` and `clippy` components and a 1.89 toolchain), `python3` and shellcheck, and run in under a minute. Run them before every PR.
 
 | Check | Command | Needs | CI |
 | --- | --- | --- | --- |
