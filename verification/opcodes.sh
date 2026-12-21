@@ -13,25 +13,17 @@
 # results. The model runs with Keccak.keccak256, so the KECCAK256 rows also check that implementation.
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd "$here/.." && pwd)
-die() { echo "error: $*" >&2; exit 1; }
+# shellcheck source=verification/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 usage="usage: opcodes.sh --out <dir>"
 [[ $# -eq 2 && $1 == --out && -n $2 ]] || die "$usage"
-out=$(realpath -m -- "$2")
-[[ ! -e $out ]] || { echo "MISMATCH REPORT_EXISTS: $out already exists" >&2; exit 2; }
+out=$(fresh_out "$2")
 
-# shellcheck source=verification/lean-env.sh
-source "$here/lean-env.sh"
 use_pinned_lean
-for tool in anvil curl jq git; do
-  command -v "$tool" >/dev/null || die "$tool is not installed"
-done
-anvil_version=$(anvil --version | head -1)
-[[ $anvil_version == *1.5.1-v1.5.1* ]] || die "anvil is not 1.5.1: $anvil_version"
-revision=$(git -C "$repo" rev-parse HEAD)
-if [[ -z $(git -C "$repo" status --porcelain -- verification) ]]; then model_clean=true; else model_clean=false; fi
+require_tools curl jq git
+require_anvil
+set_provenance
 
 work=$(mktemp -d)
 anvil_pid=""
@@ -90,11 +82,11 @@ stage=$out.tmp.$$
 mkdir "$stage"
 cp "$work/results.tsv" "$stage/"
 jq -n --arg anvil "$anvil_version" --arg cases "$cases" --arg revision "$revision" --argjson model_clean "$model_clean" \
-  '{schema: "rattle-evm.opcodes/1", result: "agree", cases: ($cases | tonumber), anvil: $anvil, hardfork: "cancun",
-    revision: $revision, verification_clean: $model_clean,
+  '{schema: "rattle-evm.opcodes/2", result: "agree", cases: ($cases | tonumber), anvil: $anvil, hardfork: "cancun",
     method: "anvil_setCode of each program at a fixed address, then eth_call and a mined transaction on loopback",
-    invocation: "verification/opcodes.sh --out <new-dir>",
-    columns: "name, code, model (RattleVerify.Evm.runTx with Keccak.keccak256), anvil (eth_call outcome and receipt logs)"}' \
+    columns: "name, code, model (RattleVerify.Evm.runTx with Keccak.keccak256), anvil (eth_call outcome and receipt logs)",
+    provenance: {revision: $revision, verification_clean: $model_clean,
+      invocation: "verification/opcodes.sh --out <new-dir>"}}' \
   >"$stage/summary.json"
 mkdir "$out" 2>/dev/null || { echo "MISMATCH REPORT_EXISTS: $out already exists" >&2; exit 2; }
 mv "$stage/results.tsv" "$out/"

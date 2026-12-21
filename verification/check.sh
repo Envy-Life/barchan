@@ -14,11 +14,8 @@
 # inside the artifact directory. `--clean` rebuilds the proof project from scratch.
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd "$here/.." && pwd)
-
-die() { echo "error: $*" >&2; exit 1; }
-mismatch() { echo "MISMATCH $1: $2" >&2; exit 2; }
+# shellcheck source=verification/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 artifacts=""
 out=""
@@ -37,12 +34,8 @@ done
 [[ -d $artifacts ]] || die "$artifacts is not a directory"
 artifacts=$(cd "$artifacts" && pwd -P)
 
-# shellcheck source=verification/lean-env.sh
-source "$here/lean-env.sh"
 use_pinned_lean
-for tool in sha256sum jq xxd git realpath; do
-  command -v "$tool" >/dev/null || die "$tool is not installed"
-done
+require_tools sha256sum jq xxd git realpath
 # A token build cannot pass without its record, so refuse it before the proof build.
 if [[ -z $deployment && $(jq -r '.schema? // empty' "$artifacts/build.json" 2>/dev/null) == rattle-evm.build/4 ]]; then
   die "a token build needs --deployment <record.json>"
@@ -52,9 +45,7 @@ fi
 if [[ -z $out ]]; then
   out=$here/reports/$(basename "$artifacts")-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
 fi
-out=$(realpath -m -- "$out")   # resolves symlinks and `..` without creating anything
-case "$out/" in "$artifacts"/*) die "the report must not be written inside $artifacts" ;; esac
-[[ ! -e $out ]] || mismatch REPORT_EXISTS "$out already exists"
+out=$(fresh_out "$out" "$artifacts")
 mkdir -p "$(dirname "$out")"
 
 work=$(mktemp -d)
@@ -132,8 +123,8 @@ axioms=$(axioms_of "$theorem")
 creation_axioms=""
 [[ -z $creation_theorem ]] || creation_axioms=$(axioms_of "$creation_theorem")
 creation_sha=""
-[[ -z $creation_theorem ]] || creation_sha=$(sed 's/^0x//' "$artifacts/creation.hex" | tr -d '\n' | xxd -r -p | sha256sum | cut -d' ' -f1)
-runtime_sha=$(sed 's/^0x//' "$artifacts/runtime.hex" | tr -d '\n' | xxd -r -p | sha256sum | cut -d' ' -f1)
+[[ -z $creation_theorem ]] || creation_sha=$(bytes_sha "$artifacts/creation.hex")
+runtime_sha=$(bytes_sha "$artifacts/runtime.hex")
 
 revision=$(git -C "$here" log -1 --format=%H -- . 2>/dev/null || echo unknown)
 [[ -z $(git -C "$here" status --porcelain -- . 2>/dev/null) ]] || revision="$revision+dirty"

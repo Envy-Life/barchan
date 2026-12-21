@@ -12,7 +12,7 @@ Lean is pinned in [`lean-toolchain`](lean-toolchain) to `leanprover/lean4:v4.33.
 
 `scripts/setup-toolchain.sh --lean` installs that release into `.toolchain/lean` without elan, checking the archive against the digest Lean publishes. Keep it off your `PATH` when you run Bazel: it ships `clang` and `ld.lld`, which Bazel's C++ toolchain detection would pick up. Add `--solc-only` to skip Bazel and Anvil. If you already use [elan](https://github.com/leanprover/elan), install it into `.toolchain/elan` (set `ELAN_HOME`) and it reads `lean-toolchain` itself; review its installer before you run it, since its download is not checked against a pinned digest.
 
-Every script sources [`lean-env.sh`](lean-env.sh), which takes Lean from `.toolchain/elan`, then `.toolchain/lean`, then `PATH`, and exits 1 unless `lean --version` is the pinned release.
+Every script sources [`lib.sh`](lib.sh), which holds what they share. Its `use_pinned_lean` takes Lean from `.toolchain/elan`, then `.toolchain/lean`, then `PATH`, and exits 1 unless `lean --version` is the pinned release.
 
 `check.sh` and `mutants.sh` need GNU coreutils and findutils (`sha256sum`, `realpath -m`, `find -printf`), `jq`, `xxd` and `git`. `anvil-compare.sh` also needs Anvil 1.5.1 and `curl` (`eval "$(scripts/setup-toolchain.sh --env)"`). None of the scripts run Bazel.
 
@@ -99,11 +99,10 @@ Record `proof.status` from each `build.json` and the report's `source_proof` bes
 [`evidence/`](evidence/README.md) holds the committed Anvil comparison for all six runtimes, the opcode programs and the replay of both token deployment records; its README gives the provenance of each. To check it, regenerate into a fresh directory with the commands above and compare:
 
 ```sh
-verification/compare-evidence.sh "$scratch" anvil-counter anvil-add_two anvil-stored_counter anvil-stored_add_two \
-  anvil-caller_a anvil-caller_b opcodes replay-token replay-token_alt
+verification/compare-evidence.sh "$scratch"        # every committed directory, or name some
 ```
 
-The script's header states what must match. It exits 2 with `MISMATCH EVIDENCE_DIFFERS` and prints the difference.
+`results.tsv` must be identical, and so must `summary.json` apart from its `provenance` object. A difference exits 2 with `MISMATCH EVIDENCE_DIFFERS` and prints it.
 
 ## What is proved
 

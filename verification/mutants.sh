@@ -11,8 +11,8 @@
 # Exit 0 only when every control behaves as expected.
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd "$here/.." && pwd)
+# shellcheck source=verification/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 usage="usage: mutants.sh <counter-dir> <add_two-dir> [<stored_counter-dir> <stored_add_two-dir> <caller_a-dir> <caller_b-dir>]"
 counter=$(cd "${1:?$usage}" && pwd)
 add_two=$(cd "${2:?$usage}" && pwd)
@@ -21,35 +21,17 @@ if (($# == 6)); then
   stateful=1
   stored=$(cd "$3" && pwd); stored2=$(cd "$4" && pwd); caller_a=$(cd "$5" && pwd); caller_b=$(cd "$6" && pwd)
 elif (($# != 2)); then
-  echo "$usage" >&2; exit 1
+  die "$usage"
 fi
 addr_a=0x1111111111111111111111111111111111111111
 addr_b=0x2222222211111111111111111111111111111111
 
-# shellcheck source=verification/lean-env.sh
-source "$here/lean-env.sh"
 use_pinned_lean
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
 verify=$here/.lake/build/bin/rattle-verify
 failures=0
-
-sha() { sha256sum "$1" | cut -d' ' -f1; }
-
-# Rewrite every output digest, and the MIR input digest, from the files as they now are.
-reseal() {
-  local d=$1 tmp
-  tmp=$(mktemp)
-  jq --arg mir "$(sha "$d/mir.txt")" '.inputs.mir_export.sha256 = $mir' "$d/build.json" >"$tmp"
-  if [[ -f $d/EVM.json ]]; then
-    jq --arg h "$(sha "$d/EVM.json")" '.inputs["EVM.json"].sha256 = $h' "$tmp" >"$tmp.2" && mv "$tmp.2" "$tmp"
-  fi
-  for f in $(jq -r '.outputs | keys[]' "$tmp"); do
-    jq --arg f "$f" --arg h "$(sha "$d/$f")" '.outputs[$f].sha256 = $h' "$tmp" >"$tmp.2" && mv "$tmp.2" "$tmp"
-  done
-  mv "$tmp" "$d/build.json"
-}
 
 # Replace the byte at `offset` (hex) of `file` (default runtime.hex), which must currently be `old`.
 patch_byte() {

@@ -22,38 +22,20 @@
 # four times and takes several minutes each.
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd "$here/.." && pwd)
+# shellcheck source=verification/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 usage="usage: token-mutants.sh <token-dir> <token-deployment.json> <token_alt-dir> <token_alt-deployment.json>"
-(($# == 4)) || { echo "$usage" >&2; exit 1; }
+(($# == 4)) || die "$usage"
 token=$(cd "$1" && pwd); record=$(realpath -- "$2")
 token_alt=$(cd "$3" && pwd); record_alt=$(realpath -- "$4")
 
-# shellcheck source=verification/lean-env.sh
-source "$here/lean-env.sh"
 use_pinned_lean
-for tool in jq python3 sha256sum; do
-  command -v "$tool" >/dev/null || { echo "$tool is not installed" >&2; exit 1; }
-done
+require_tools jq python3 sha256sum
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
 verify=$here/.lake/build/bin/rattle-verify
 failures=0
-
-sha() { sha256sum "$1" | cut -d' ' -f1; }
-
-# Rewrite every output digest, and the input digests, from the files as they now are.
-reseal() {
-  local d=$1 tmp
-  tmp=$(mktemp)
-  jq --arg mir "$(sha "$d/mir.txt")" --arg evm "$(sha "$d/EVM.json")" \
-    '.inputs.mir_export.sha256 = $mir | .inputs["EVM.json"].sha256 = $evm' "$d/build.json" >"$tmp"
-  for f in $(jq -r '.outputs | keys[]' "$tmp"); do
-    jq --arg f "$f" --arg h "$(sha "$d/$f")" '.outputs[$f].sha256 = $h' "$tmp" >"$tmp.2" && mv "$tmp.2" "$tmp"
-  done
-  mv "$tmp" "$d/build.json"
-}
 
 # mutate <dir> <name>: write runtime.hex and creation.hex of mutant <name> into <dir>.
 # The creation code is the 0x8c-byte constructor followed by the runtime; a longer runtime also
