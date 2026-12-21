@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bind an artifact directory to a kernel-checked runtime theorem: the RFC 0001 addition runtimes
-# (RFC 0005), the Wave 1 storage and caller contracts with their creation code, or RFC 0007's token
-# (RFC 0008).
+# (RFC 0005), the Wave 1 storage and caller contracts with their creation code, RFC 0007's token
+# (RFC 0008), or the swaps of RFC 0018's pool runtime.
 #
 #   verification/check.sh <artifact-dir> [--deployment <record.json>] [--out <new-report-dir>] [--clean]
 #
@@ -36,8 +36,11 @@ artifacts=$(cd "$artifacts" && pwd -P)
 
 use_pinned_lean
 require_tools sha256sum jq xxd git realpath
-# A token build cannot pass without its record, so refuse it before the proof build.
-if [[ -z $deployment && $(jq -r '.schema? // empty' "$artifacts/build.json" 2>/dev/null) == rattle-evm.build/4 ]]; then
+# A token build cannot pass without its record, so refuse it before the proof build. A schema 4
+# build is the token's when it lists the token's six selectors; the pool needs no record.
+token_selectors='["0x18160ddd","0x70a08231","0xdd62ed3e","0xa9059cbb","0x095ea7b3","0x23b872dd"]'
+if [[ -z $deployment && $(jq -c 'select(.schema? == "rattle-evm.build/4") | [.endpoints[]?.selector]' \
+  "$artifacts/build.json" 2>/dev/null) == "$token_selectors" ]]; then
   die "a token build needs --deployment <record.json>"
 fi
 
@@ -122,7 +125,18 @@ axioms=$(axioms_of "$theorem")
 creation_axioms=""
 [[ -z $creation_theorem ]] || creation_axioms=$(axioms_of "$creation_theorem")
 creation_sha=""
-[[ -z $creation_theorem ]] || creation_sha=$(bytes_sha "$artifacts/creation.hex")
+# RFC 0018: theorems over the model and Spec.Pool that no artifact binds yet. Each must pass the audit;
+# the report lists them apart from the binding.
+unbound=(RattleVerify.Proof.DivMod.divmod_certificate RattleVerify.Proof.DivMod.certificate_unique
+  RattleVerify.Proof.DivMod.exec_divmod_certificate RattleVerify.Proof.Pool.swap_admitted
+  RattleVerify.Proof.Pool.accounting RattleVerify.Proof.Pool.accounting_fresh RattleVerify.Proof.Pool.final_burn
+  RattleVerify.Proof.Pool.approve_pool_admitted
+  RattleVerify.Evm.xrunFrom_of_runFrom RattleVerify.Proof.XExec.XHalts.ext_call)
+for t in "${unbound[@]}"; do axioms_of "$t" >/dev/null; done
+unbound_json=$(for t in "${unbound[@]}"; do printf '%s\t%s\n' "$t" "$(axioms_of "$t")"; done |
+  jq -R -s 'split("\n") | map(select(length > 0) | split("\t") |
+    {theorem: .[0], axioms: (.[1] | ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0)))})')
+[[ -z $creation_theorem && $kind != pool ]] || creation_sha=$(bytes_sha "$artifacts/creation.hex")
 runtime_sha=$(bytes_sha "$artifacts/runtime.hex")
 
 revision=$(git -C "$here" log -1 --format=%H -- . 2>/dev/null || echo unknown)
@@ -146,6 +160,7 @@ jq -n \
   --arg replay_steps "$replay_steps" \
   --arg leanchecker "$leanchecker_result" \
   --arg environment "$environment" \
+  --argjson unbound "$unbound_json" \
   --rawfile sums "$work/sha256sums" \
   'def list: ltrimstr("[") | rtrimstr("]") | split(", ");
   ($b[0].kind) as $kind |
@@ -169,6 +184,8 @@ jq -n \
     source_proof: $b[0].source_proof,
     scope: (if $kind == "token" then
       "These exact runtime and creation bytes on the RattleVerify.Evm Cancun-subset model, as single-frame transactions (runTx, create), for any hash function keccak, call value, caller, origin and address. token_create: the creation code with any constructor arguments shorter than 2^255 bytes performs Spec.Token.deploy within 200 instructions: it installs exactly the runtime, writes the supply and the holder balance and emits the issuance Transfer log, or reverts with empty data. token_step: for storage that represents a ledger L on the account list K (R keccak roots K σ L), with every account the call names in K, calldata shorter than 2^256 bytes and Distinct keccak roots K, the runtime halts within 2000 instructions with exactly Spec.Token.tx (return or revert data, committed storage, ordered logs); the post-state represents the next ledger on K, and every slot outside the write list of the call is unchanged. token_conservation and token_lifecycle: over any finite sequence of such calls under one hash, after deployment on fresh storage, the balance slots of K sum to the deployed supply. Excludes gas, multi-frame execution, account state beyond one storage map, Keccak collision resistance (assumed only through Distinct), token_alt, the compiler in general, MIR-to-runtime correspondence for the token, and agreement between the model and every EVM implementation beyond the replayed record."
+    elif $kind == "pool" then
+      "These exact pool runtime bytes on the RattleVerify.Evm and RattleVerify.Calls model (one frame that calls out, the environment answering every call), for swapXForY and swapYForX calls with 68 bytes of calldata, any call value, caller, address and environment whose sizes fit a word, from storage that holds token addresses below 2^160 at roots 0 and 1 and reserves at most CAP = 2^112 - 1 at roots 2 and 3. swapXForY_correct and swapYForX_correct: within 2000 instructions the transaction succeeds exactly when SwapOk holds (no value, the amounts Spec.Pool.step admits, both token calls finding code and answering success with exactly the 32-byte word 1), returning the floor quote, writing the reserves (x + d, y - out), keeping the token logs then the Swap log, and issuing exactly transferFrom(caller, pool, d) on the input token then transfer(caller, out) on the output token; otherwise it reverts with empty data. swapOk_iff_step, swapXForY_refines and swapYForX_refines: for a Spec.Pool world with those reserves, whose faults are the refusals of the environment and whose ledgers accept every call the environment accepts, success is the outcome of Spec.Pool.step and a revert is a call with value or a step the specification rejects. Excludes the other eight endpoints (seed, addLiquidity, removeLiquidity and the views), the creation code, gas, the token runtimes (the environment is not proved to be the token bytes; joining token_correct needs a multi-frame model), reentrancy, Keccak, the compiler in general, MIR-to-runtime correspondence, and agreement between the model and every EVM implementation."
     elif $kind == "pure" then
       "These exact runtime bytes on the RattleVerify.Evm Cancun-subset model: for any call value, any calldata shorter than 2^256 bytes, any caller, origin, address and initial storage, execution from pc 0 with an empty stack and zeroed memory halts within 64 instructions with exactly Spec.spec k, the initial storage and no logs. Excludes gas, creation code, deployment, the compiler in general, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
     else
@@ -183,11 +200,14 @@ jq -n \
     ] + (if $kind == "token" then [
       "RattleVerify.Binder.bindToken: unproved comparison of EVM.json, the storage plan and the endpoints with the proved token configuration",
       "replay.sh and rattle-verify replay: compiled comparison of the deployment record with the model and the specification"
+    ] elif $kind == "pool" then [
+      "RattleVerify.Binder.bindPool: unproved comparison of EVM.json, the storage plan and the endpoint list with the configuration the pool theorems read"
     ] elif $kind == "pure" then [] else [
       "RattleVerify.Binder.storedFor and callerFor: the tables tying the MIR constant and the configured address to a runtime theorem",
       "RattleVerify.Binder.bindWrapped: unproved comparison of EVM.json, endpoints and abi.json with the proved configuration"
     ] end))
   }
+  + { unbound_theorems: { scope: "RFC 0018: proved over RattleVerify.Evm, RattleVerify.Calls and Spec.Pool, checked in this run; no artifact binds them yet, so they say nothing about these bytes", theorems: $unbound } }
   + (if $kind == "token" then {
       creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha },
       lifecycle_theorems: ["RattleVerify.Proof.TokenCorrect.token_correct", "RattleVerify.Proof.TokenStep.token_conservation",
@@ -206,6 +226,20 @@ jq -n \
       deployment: { record: $deployment, record_sha256: $deployment_sha, replayed_steps: ($replay_steps | tonumber),
         result: "every step agrees with RattleVerify.Evm and Spec.Token" },
       configuration: { kind: $kind, roots: { supply: 0, balances: 1, allowances: 2 } }
+    } elif $kind == "pool" then {
+      pool_theorems: ["RattleVerify.Proof.PoolCorrect.swapXForY_correct", "RattleVerify.Proof.PoolCorrect.swapYForX_correct",
+        "RattleVerify.Proof.PoolCorrect.swapOk_iff_step", "RattleVerify.Proof.PoolCorrect.swapXForY_refines",
+        "RattleVerify.Proof.PoolCorrect.swapYForX_refines"],
+      hypotheses: [
+        "2000 ≤ fuel",
+        "the calldata selector is 0xc7f8a78d (swapXForY) or 0x31018339 (swapYForX), and call.calldata.length = 68",
+        "EnvWF env: every code size and every return data length the environment reports is below 2^256",
+        "σ(0) = tokenX < 2^160, σ(1) = tokenY < 2^160, σ(2) = rx ≤ CAP, σ(3) = ry ≤ CAP",
+        "refines only: faults 0 and 1 are false exactly when the environment answers the pull and the payment (Answers)",
+        "refines only: a call the environment answers is one the Spec.Ledger of that token accepts"
+      ],
+      creation: { theorem: null, creation_bytes_sha256: $creation_sha, scope: "recorded, not proved" },
+      configuration: { kind: $kind, roots: { tokenX: 0, tokenY: 1, reserveX: 2, reserveY: 3, totalShares: 4, sharesOf: 5 } }
     } elif $kind == "pure" then {} else {
       creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha },
       configuration: { kind: $kind, allowed: $b[0].allowed }

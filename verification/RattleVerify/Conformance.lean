@@ -1,4 +1,4 @@
-import RattleVerify.Evm
+import RattleVerify.Calls
 import RattleVerify.Spec.TokenStorage
 
 /-!
@@ -10,6 +10,14 @@ requires the same return or revert data and the same ordered logs. Each program 
 in memory and returns them, or emits logs and stops, so the comparison observes the instruction's
 effect on the stack, memory and logs. The underflow programs check where each family stops.
 
+RFC 0018 adds `MUL`, `DIV`, `MOD`, `ADDRESS` and the external-call instructions of
+`RattleVerify/Calls.lean`. Every program runs in the frame of that file (`Evm.runXTx`) under
+`env`, the environment of this conformance node: three accounts besides the program, installed
+on Anvil by `opcodes.sh` at the same addresses. `callee` logs, then echoes its first calldata word
+and its calldata size, or reverts with that word when its first byte is `0xff`; `invalidCallee`
+executes `INVALID`; `emptyAccount` has no code. `env` answers a call by running the callee's code in
+the base model, and fails any call with a nonzero value, because the program holds no ether.
+
 These programs test the step rules; they prove nothing. No theorem imports this file.
 -/
 
@@ -19,6 +27,38 @@ open Evm
 
 /-- The address the program runs at, in the model and on Anvil. -/
 def address : Addr := 0x00000000000000000000000000000000c0ffee00#160
+
+/-- The other accounts of the conformance node. -/
+def callee : Addr := 0x00000000000000000000000000000000c0ffee01#160
+def invalidCallee : Addr := 0x00000000000000000000000000000000c0ffee02#160
+def emptyAccount : Addr := 0x00000000000000000000000000000000c0ffee03#160
+
+/-- `PUSH0 CALLDATALOAD DUP1 PUSH0 MSTORE CALLER PUSH1 32 PUSH0 LOG1`, then revert with the word if
+its first byte is `0xff`, else store `CALLDATASIZE` at 32 and return 64 bytes. -/
+def calleeCode : List UInt8 :=
+  [0x5f, 0x35, 0x80, 0x5f, 0x52, 0x33, 0x60, 0x20, 0x5f, 0xa1, 0x60, 0xf8, 0x1c, 0x60, 0xff, 0x14,
+   0x60, 0x1b, 0x57, 0x36, 0x60, 0x20, 0x52, 0x60, 0x40, 0x5f, 0xf3, 0x5b, 0x60, 0x20, 0x5f, 0xfd]
+
+/-- The accounts `opcodes.sh` installs before running the programs. -/
+def accounts : List (Addr × List UInt8) := [(callee, calleeCode), (invalidCallee, [0xfe])]
+
+/-- The code at an address while `program` runs at `address`. -/
+def codeAt (program : List UInt8) (a : Addr) : List UInt8 :=
+  if a = address then program else ((accounts.find? (·.1 = a)).map (·.2)).getD []
+
+/-- The conformance node as an environment. -/
+def env (keccak : List UInt8 → Word) (program : List UInt8) : Env where
+  codeSize _ a := (codeAt program a).length
+  gas _ _ := 0x1000000#256
+  call _ r :=
+    if r.value ≠ 0 then ⟨false, [], []⟩
+    else
+      let c : Call := { value := 0, calldata := r.input, caller := address, origin := 0, address := r.callee,
+                        keccak := keccak }
+      match runTx 2000 (codeAt program r.callee) c (fun _ => 0) with
+      | .ok d _ logs => ⟨true, d, logs⟩
+      | .revert d => ⟨false, d, []⟩
+      | .failed _ => ⟨false, [], []⟩
 
 /-- `PUSH32 w`. -/
 def push32 (w : Nat) : List UInt8 := 0x7f :: toBytes (BitVec.ofNat 256 w)
@@ -59,9 +99,57 @@ def topics : List (String × String × Word) :=
   [("transfer", "Transfer(address,address,uint256)", Spec.TokenStorage.transferTopic),
    ("approval", "Approval(address,address,uint256)", Spec.TokenStorage.approvalTopic)]
 
+/-- `CALL` the address word `to` with `value`, the first `inLen` bytes of memory from 0x200 (holding `input` at
+0x200) as input, and output to 64 for `outLen` bytes. Words 2 to 4 hold patterns first, so bytes
+the call leaves are visible. Then `RETURNDATASIZE`, store it at 0 and the success flag at 32, run
+`after`, and return memory 0 to 160. -/
+def callThen (to : Nat) (value : Nat) (input : Nat) (inLen outLen : Nat) (after : List UInt8) : List UInt8 :=
+  store 64 (pattern 4) ++ store 96 (pattern 5) ++ store 128 (pattern 6) ++ store 0x200 input ++
+  push2 outLen ++ push2 64 ++ push2 inLen ++ push2 0x200 ++ push32 value ++ push32 to ++ [0x5a, 0xf1, 0x3d] ++
+  push2 0 ++ [0x52] ++ push2 32 ++ [0x52] ++ after ++ push2 160 ++ push2 0 ++ [0xf3]
+
+/-- An input word the callee echoes, and one it reverts with. -/
+def echo : Nat := pattern 1
+def refuse : Nat := 0xff * 2 ^ 248 + pattern 2 % 2 ^ 248
+
+/-- After a call that left 64 bytes, `RETURNDATACOPY` `len` bytes from `off` to 0 and return them. -/
+def copyAfterEcho (off len : Nat) : List UInt8 :=
+  store 0x200 echo ++ push2 0 ++ push2 0 ++ push2 32 ++ push2 0x200 ++ push2 0 ++ push32 callee.toNat ++
+    [0x5a, 0xf1, 0x50] ++ push2 len ++ push2 off ++ push2 0 ++ [0x3e] ++ push2 len ++ push2 0 ++ [0xf3]
+
+/-- The external-call programs. -/
+def calls : List (String × List UInt8) :=
+  [("call-echo", callThen callee.toNat 0 echo 32 96 []),
+   ("call-echo-36", callThen callee.toNat 0 echo 36 64 []),
+   ("call-echo-short", callThen callee.toNat 0 echo 32 40 []),
+   ("call-echo-then-log", callThen callee.toNat 0 echo 32 64 (push2 64 ++ push2 64 ++ [0xa0])),
+   ("call-revert", callThen callee.toNat 0 refuse 32 64 []),
+   ("call-invalid", callThen invalidCallee.toNat 0 echo 32 64 []),
+   ("call-empty", callThen emptyAccount.toNat 0 echo 32 64 []),
+   ("call-value", callThen callee.toNat 1 echo 32 64 []),
+   ("call-high-bits", callThen (2 ^ 200 + callee.toNat) 0 echo 32 64 []),
+   ("returndatacopy-0-64", copyAfterEcho 0 64),
+   ("returndatacopy-8-40", copyAfterEcho 8 40),
+   ("returndatacopy-64-0", copyAfterEcho 64 0),
+   ("returndatacopy-40-25", copyAfterEcho 40 25),
+   ("returndatacopy-fresh-0", push2 0 ++ push2 0 ++ push2 0 ++ [0x3e] ++ returnWords 0),
+   ("returndatacopy-fresh-1", push2 1 ++ push2 0 ++ push2 0 ++ [0x3e] ++ returnWords 0),
+   ("returndatasize-fresh", [0x3d] ++ returnWords 1),
+   ("extcodesize", push32 callee.toNat ++ [0x3b] ++ push32 invalidCallee.toNat ++ [0x3b] ++
+      push32 emptyAccount.toNat ++ [0x3b] ++ [0x30, 0x3b] ++ push32 (2 ^ 200 + callee.toNat) ++ [0x3b] ++
+      returnWords 5),
+   ("gas", [0x5a, 0x15] ++ returnWords 1)]
+
 /-- Each program, by name. Every family's boundary is included: `PUSH1` to `PUSH32`, `DUP1` to
 `DUP16`, `SWAP1` to `SWAP16`, `LOG0` to `LOG4`, and an underflow for each of the last three. -/
 def cases : List (String × List UInt8) :=
+  binary "mul" 0x02 [(3, 5), (max, max), (2 ^ 128, 2 ^ 128), (2 ^ 255, 2), (pattern 1, pattern 2), (0, max)] ++
+  binary "div" 0x04 [(7, 2), (max, 2 ^ 255), (max, 0), (0, 5), (max, max), (2 ^ 255, max), (pattern 1, pattern 2),
+    (pattern 3, 7)] ++
+  binary "mod" 0x06 [(7, 2), (max, 2 ^ 255), (max, 0), (0, 5), (max, max), (2 ^ 255, max), (pattern 1, pattern 2),
+    (pattern 3, 7)] ++
+  [("address", [0x30] ++ returnWords 1)] ++
+  calls ++
   binary "lt" 0x10 [(1, 2), (2, 1), (2, 2), (0, max), (max, 0), (2 ^ 255, 2 ^ 255 - 1)] ++
   ([(0 : Nat), 1, 2 ^ 255, max].zipIdx.map fun (a, i) => (s!"iszero-{i}", push32 a ++ [0x15] ++ returnWords 1)) ++
   binary "and" 0x16 [(pattern 1, pattern 2), (max, pattern 3), (0, max)] ++
