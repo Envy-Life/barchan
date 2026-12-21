@@ -15,7 +15,7 @@ use anyhow::{Result, bail};
 use crate::address::Address;
 use crate::codegen::abi::{AbiType, keccak256};
 use crate::layout;
-use crate::oracle::{Effect, ExpectedLog, Stateful, constructor_args, selector, word};
+use crate::oracle::{Effect, ExpectedLog, Stateful, constructor_args, selector, true_word, word};
 use crate::scenarios::Action;
 
 /// The event signature the model expects (D1).
@@ -98,8 +98,7 @@ impl LedgerModel {
             writes = vec![self.balance_slot(sender), self.balance_slot(to)];
             writes.sort();
         }
-        let one = word(&BigUint::from(1u8)).expect("a word");
-        Some(Effect { logs: vec![moved(sender, to, amount)], writes, output: one.to_vec() })
+        Some(Effect { logs: vec![moved(sender, to, amount)], writes, output: true_word() })
     }
 }
 

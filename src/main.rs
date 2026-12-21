@@ -1,14 +1,16 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{ArgGroup, Args, Parser, Subcommand};
 use serde_json::json;
 
 use rattle_evm::artifacts::{self, Built, sha256_hex};
 use rattle_evm::codegen;
 use rattle_evm::contract::{Plan, Runner};
+use rattle_evm::evmtest::ArtifactSet;
 use rattle_evm::evmtest::plan::{self as word_plan, HostRows};
 use rattle_evm::guard;
 use rattle_evm::inputs::{self, digest};
@@ -16,7 +18,7 @@ use rattle_evm::mir::analysis::{self, Model};
 use rattle_evm::mir::export::{self, CompilerHash, Export};
 use rattle_evm::mir::validate::validate_export;
 use rattle_evm::oracle::Oracle;
-use rattle_evm::scenarios::Scenarios;
+use rattle_evm::scenarios::{Deployments, Scenarios, SetSource, Sets, sets};
 use rattle_evm::tools::bazel::{self, Bazel, CrateDir};
 use rattle_evm::tools::{anvil, solc};
 use rattle_evm::vectors::Vectors;
@@ -110,6 +112,29 @@ enum Cmd {
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
         anvil: PathBuf,
     },
+    /// RFC 0018: run a multi-contract SCENARIOS file on several artifact sets, each under its ORACLE.
+    #[command(group(ArgGroup::new("artifact_sets").args(["sets", "solidity_sets"]).required(true).multiple(true)))]
+    TestDeployments {
+        /// A SCENARIOS file that names its contracts and their artifact sets in `contract <name> <set>` lines.
+        scenarios: PathBuf,
+        /// One artifact set: its name in the `contract` lines, a published artifact directory, and the ORACLE
+        /// of what it deploys (a `token`, `pool` or `double` line). Repeat for every set, such as a pool and its
+        /// two tokens: `--set pool out/pool rattle/examples/pool/ORACLE --set token out/token ...`.
+        #[arg(long = "set", num_args = 3, value_names = ["NAME", "DIR", "ORACLE"])]
+        sets: Vec<String>,
+        /// One artifact set compiled from a hand-written Solidity file with one contract, which is not proved,
+        /// such as the pool's misbehaving token: `--solidity-set double tests/fixtures/pool/TokenDouble.sol
+        /// tests/fixtures/pool/double.ORACLE`. Like a `set <name> solidity <file> <ORACLE>` line of `SETS`.
+        #[arg(long = "solidity-set", num_args = 3, value_names = ["NAME", "FILE", "ORACLE"])]
+        solidity_sets: Vec<String>,
+        /// Write the record of every transaction here, outside every DIR, if every check passes.
+        #[arg(long)]
+        record: Option<PathBuf>,
+        #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
+        solc: PathBuf,
+        #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
+        anvil: PathBuf,
+    },
     /// Check the toolchain: the Rattle checkout and compiler, the machine settings, solc, Anvil and Bazel.
     Doctor {
         /// The Rattle Bazel module.
@@ -152,7 +177,13 @@ fn run(cli: Cli) -> Result<()> {
                         scenarios_path.display()
                     );
                 }
-                let record = record.map(|r| record_path(&proved.built.dir, &r)).transpose()?;
+                let text = fs::read_to_string(&scenarios_path)
+                    .with_context(|| format!("could not read {}", scenarios_path.display()))?;
+                if Deployments::is_multi(&text) {
+                    let record = record.as_deref();
+                    return test_deployments(&proved, oracle, &scenarios_path, &text, &target, &tools, record);
+                }
+                let record = record.map(|r| record_path(&[&proved.built.dir], &r)).transpose()?;
                 let scenarios = read_scenarios(&scenarios_path)?;
                 // The items' arithmetic is proved; the host run covers it only for the pure plans that share them.
                 println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
@@ -205,7 +236,7 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::TestArtifacts { dir, oracle, vectors, scenarios, record, anvil } => {
             let oracle = read_oracle(&oracle)?;
             if let Some(s) = scenarios {
-                let record = record.map(|r| record_path(&dir, &r)).transpose()?;
+                let record = record.map(|r| record_path(&[&dir], &r)).transpose()?;
                 let (result, steps) = evmtest::run_scenarios(&dir, &anvil, &oracle, &read_scenarios(&s)?)?;
                 return report_recorded(result, &steps, record.as_deref());
             }
@@ -213,6 +244,35 @@ fn run(cli: Cli) -> Result<()> {
                 Some(v) => evmtest::run_contract(&dir, &anvil, &oracle, &read_vectors(&v)?, None)?,
                 None => evmtest::run(&dir, &anvil, &oracle, None)?,
             })
+        }
+        Cmd::TestDeployments { scenarios, sets, solidity_sets, record, solc, anvil } => {
+            let text =
+                fs::read_to_string(&scenarios).with_context(|| format!("could not read {}", scenarios.display()))?;
+            let d = Deployments::parse(&text).with_context(|| format!("in {}", scenarios.display()))?;
+            let mut artifact_sets = BTreeMap::new();
+            let mut dirs = vec![];
+            let mut add = |name: &String, set: ArtifactSet| -> Result<()> {
+                if artifact_sets.insert(name.clone(), set).is_some() {
+                    bail!("set {name} is given twice");
+                }
+                Ok(())
+            };
+            for set in sets.chunks(3) {
+                let [name, dir, oracle] = set else { bail!("--set takes a name, a directory and an ORACLE") };
+                let dir = PathBuf::from(dir);
+                add(name, ArtifactSet::published(&dir, &read_oracle(Path::new(oracle))?)?)?;
+                dirs.push(dir);
+            }
+            for set in solidity_sets.chunks(3) {
+                let [name, source, oracle] = set else {
+                    bail!("--solidity-set takes a name, a Solidity file and an ORACLE")
+                };
+                add(name, solidity_set(&solc, name, Path::new(source), Path::new(oracle))?)?;
+            }
+            let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+            let record = record.map(|r| record_path(&dirs, &r)).transpose()?;
+            let (result, steps) = evmtest::run_deployments(&artifact_sets, &anvil, &d)?;
+            report_recorded(result, &steps, record.as_deref())
         }
         Cmd::Doctor { module, tools } => doctor(&module, &tools),
     }
@@ -414,8 +474,76 @@ fn read_oracle(path: &Path) -> Result<Oracle> {
     Oracle::parse(&text).with_context(|| format!("in {}", path.display()))
 }
 
+/// RFC 0018: compiles the set `name` from the hand-written Solidity file `path`, under the model of `oracle`.
+fn solidity_set(solc: &Path, name: &str, path: &Path, oracle: &Path) -> Result<ArtifactSet> {
+    let source = path.canonicalize().with_context(|| format!("set {name}: no file {}", path.display()))?;
+    println!("set {name}: compiling {} (hand-written Solidity, not proved)", source.display());
+    let compiled = solc::compile_solidity(solc, &source)?;
+    ArtifactSet::bytecode(compiled.creation, compiled.runtime, &read_oracle(oracle)?)
+}
+
+/// RFC 0018: runs a multi-contract `SCENARIOS` file, read from `scenarios_path` as `text`, for the proved crate.
+/// Its `SETS` file says where each set comes from: the crate itself, another crate, built and proved into the
+/// same output root, or a hand-written Solidity file. The record, if asked for, must lie outside every
+/// published directory.
+fn test_deployments(
+    proved: &Proved,
+    oracle: Oracle,
+    scenarios_path: &Path,
+    text: &str,
+    target: &Target,
+    tools: &Tools,
+    record: Option<&Path>,
+) -> Result<()> {
+    let d = Deployments::parse(text).with_context(|| format!("in {}", scenarios_path.display()))?;
+    let sets_path = proved.krate.dir.join(sets::FILE);
+    let sets_text = fs::read_to_string(&sets_path).with_context(|| {
+        format!("could not read {}, which names the artifact set of each contract in SCENARIOS", sets_path.display())
+    })?;
+    let sets = Sets::parse(&sets_text).with_context(|| format!("in {}", sets_path.display()))?;
+    sets.check_named(d.contracts.iter().map(|(_, set)| set.as_str()))
+        .with_context(|| format!("in {}", proved.krate.package))?;
+    let mut artifact_sets = BTreeMap::new();
+    let mut dirs = vec![];
+    // The crate under test is already proved and published; another crate is built and proved here, like it.
+    let mut oracle = Some(oracle);
+    for (name, source) in &sets.0 {
+        let set = match source {
+            SetSource::This => {
+                let oracle = oracle.take().expect("exactly one set is `this`");
+                dirs.push(proved.built.dir.clone());
+                ArtifactSet::published(&proved.built.dir, &oracle)?
+            }
+            SetSource::Crate(dir) => {
+                println!("set {name}: building {}", dir.display());
+                let other = Target { crate_dir: proved.krate.dir.join(dir), out: target.out.clone() };
+                let built = build(&other, tools).with_context(|| format!("set {name} in {}", sets_path.display()))?;
+                let oracle = read_oracle(&built.krate.dir.join("ORACLE"))?;
+                dirs.push(built.built.dir.clone());
+                ArtifactSet::published(&built.built.dir, &oracle)?
+            }
+            SetSource::Solidity { source, oracle } => {
+                let (source, oracle) = (proved.krate.dir.join(source), proved.krate.dir.join(oracle));
+                solidity_set(&tools.solc, name, &source, &oracle)?
+            }
+        };
+        artifact_sets.insert(name.clone(), set);
+    }
+    let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+    let record = record.map(|r| record_path(&dirs, r)).transpose()?;
+    println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
+    let (result, steps) = evmtest::run_deployments(&artifact_sets, &tools.anvil, &d)?;
+    report_recorded(result, &steps, record.as_deref())
+}
+
 fn read_scenarios(path: &Path) -> Result<Scenarios> {
     let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
+    if Deployments::is_multi(&text) {
+        bail!(
+            "{} declares contracts (RFC 0018); run it with `rattle-evm test-deployments` and an artifact set for each",
+            path.display()
+        );
+    }
     Scenarios::parse(&text).with_context(|| format!("in {}", path.display()))
 }
 
@@ -489,9 +617,10 @@ fn report(report: evmtest::Report) -> Result<()> {
     Ok(())
 }
 
-/// Where a deployment record for the artifacts in `dir` will be written, checked before any transaction. The
-/// record never goes inside `dir`, which holds exactly the published files, including through a symbolic link.
-fn record_path(dir: &Path, path: &Path) -> Result<PathBuf> {
+/// Where a deployment record for the artifacts in `dirs` will be written, checked before any transaction. The
+/// record never goes inside any of `dirs`, which hold exactly the published files, including through a symbolic
+/// link.
+fn record_path(dirs: &[&Path], path: &Path) -> Result<PathBuf> {
     let resolved = if path.exists() {
         path.canonicalize().with_context(|| format!("could not resolve {}", path.display()))?
     } else {
@@ -500,9 +629,11 @@ fn record_path(dir: &Path, path: &Path) -> Result<PathBuf> {
         let name = path.file_name().with_context(|| format!("{} names no file", path.display()))?;
         parent.join(name)
     };
-    let dir = dir.canonicalize().with_context(|| format!("could not resolve {}", dir.display()))?;
-    if resolved.starts_with(&dir) {
-        bail!("{} is inside the artifact directory {}; write the record elsewhere", path.display(), dir.display());
+    for dir in dirs {
+        let dir = dir.canonicalize().with_context(|| format!("could not resolve {}", dir.display()))?;
+        if resolved.starts_with(&dir) {
+            bail!("{} is inside the artifact directory {}; write the record elsewhere", path.display(), dir.display());
+        }
     }
     Ok(resolved)
 }

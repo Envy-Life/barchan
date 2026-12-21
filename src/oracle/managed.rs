@@ -218,7 +218,12 @@ impl Stateful for ManagedModel {
             Action::Transfer { .. } | Action::Approve { .. } | Action::TransferFrom { .. } => {
                 return t.apply(&mut m.ledger, sender, action, value);
             }
-            Action::Deploy(_) | Action::Move { .. } => bail!("the managed token model has no {action:?}"),
+            Action::Deploy(_)
+            | Action::Move { .. }
+            | Action::Swap { .. }
+            | Action::Seed { .. }
+            | Action::AddLiquidity { .. }
+            | Action::RemoveLiquidity { .. } => bail!("the managed token model has no {action:?}"),
         };
         if value != 0 {
             return Ok(None);
