@@ -9,7 +9,7 @@
 mod common;
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
@@ -19,6 +19,8 @@ use rattle_evm::codegen::abi::{keccak256, word};
 use rattle_evm::layout;
 use rattle_evm::tools::anvil::Node;
 use rattle_evm::tools::solc;
+
+use common::{fixture, snapshot};
 
 /// Keys that differ only above bit 127 (the two caller examples), only in the low byte, and the extremes.
 const KEYS: [&str; 5] = [
@@ -30,10 +32,6 @@ const KEYS: [&str; 5] = [
 ];
 /// Owner and spender index pairs into `KEYS` for the nested mapping. Each pair also appears swapped.
 const PAIRS: [(usize, usize); 4] = [(2, 3), (3, 2), (0, 4), (4, 0)];
-
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/stateful").join(name)
-}
 
 fn address(s: &str) -> Address {
     Address::parse(s).unwrap()
@@ -54,7 +52,7 @@ fn parse_vectors(text: &str) -> Vec<(u64, Vec<Address>, [u8; 32])> {
 
 #[test]
 fn layout_matches_the_recorded_vectors() {
-    let vectors = parse_vectors(&std::fs::read_to_string(fixture("layout.txt")).unwrap());
+    let vectors = parse_vectors(&std::fs::read_to_string(fixture("stateful/layout.txt")).unwrap());
     assert_eq!(vectors.len(), KEYS.len() + PAIRS.len());
     for (root, keys, slot) in &vectors {
         assert_eq!(layout::nested(*root, keys), *slot, "root {root} keys {keys:?}");
@@ -73,7 +71,7 @@ fn call_data(signature: &str, words: &[[u8; 32]]) -> Vec<u8> {
 /// The creation bytecode of `Layout.sol`, compiled by the pinned solc like the translator's Yul.
 fn compile_layout(solc_path: &Path) -> Vec<u8> {
     solc::check_version(solc_path).unwrap();
-    let source = std::fs::read_to_string(fixture("Layout.sol")).unwrap();
+    let source = std::fs::read_to_string(fixture("stateful/Layout.sol")).unwrap();
     let input = json!({
         "language": "Solidity",
         "sources": { "Layout.sol": { "content": source } },
@@ -119,17 +117,14 @@ fn layout_vectors_come_from_solc() {
         let slot = stored_at(call_data("setTwo(address,address,uint256)", &words));
         text += &format!("7 {} {} 0x{}\n", KEYS[*o], KEYS[*s], hex::encode(slot));
     }
-    let path = fixture("layout.txt");
-    if std::env::var_os("RATTLE_EVM_BLESS").is_some() {
-        std::fs::write(&path, &text).unwrap();
-    }
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "rerun with RATTLE_EVM_BLESS=1 to record");
+    snapshot("tests/fixtures/stateful/layout.txt", &text);
 }
 
 #[test]
 #[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
 fn transactions_from_any_sender() {
-    let yul = std::fs::read_to_string(fixture("Probe.yul")).unwrap().replace("__MAP_SLOT__", layout::MAP_SLOT_YUL);
+    let yul =
+        std::fs::read_to_string(fixture("stateful/Probe.yul")).unwrap().replace("__MAP_SLOT__", layout::MAP_SLOT_YUL);
     let (solc_path, anvil) = common::tools();
     let code = solc::compile(&solc_path, "Probe.yul", "Probe", &yul).unwrap();
     let node = Node::start(&anvil).unwrap();

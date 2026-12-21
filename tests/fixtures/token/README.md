@@ -1,6 +1,6 @@
 # Token fixtures (RFC 0007)
 
-None of these files is compiler output. Each one is an independent expectation for the token.
+Apart from the real export `real-token.txt`, none of these files is compiler output. Each one is an independent expectation for the token.
 
 | File | Provenance |
 |---|---|

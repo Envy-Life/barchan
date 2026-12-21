@@ -118,17 +118,17 @@ fn wrapped_builds_record_schema_3_and_replay() {
     assert_eq!(manifest["inputs"]["EVM.json"]["sha256"], digest);
     assert_eq!(manifest["outputs"]["EVM.json"]["sha256"], digest);
     assert_eq!(std::fs::read_to_string(dir.join("EVM.json")).unwrap(), config);
-    let p = evmtest::published(&dir).unwrap();
+    let p = artifacts::published(&dir).unwrap();
     assert_eq!(p.wrapper, Some(wrapper(CONFIG)));
 
     // The same export without EVM.json is the unchanged pure contract under schema 2.
     let pure = publish(&tmp.path().join("pure"), &solc, "real-counter", None);
     assert_eq!(common::manifest(&pure)["schema"], "rattle-evm.build/2");
     assert!(!pure.join("EVM.json").exists());
-    assert!(evmtest::published(&pure).unwrap().wrapper.is_none());
+    assert!(artifacts::published(&pure).unwrap().wrapper.is_none());
     // A pure directory may not hold an EVM.json, not even a dangling link.
     std::os::unix::fs::symlink(tmp.path().join("nowhere"), pure.join("EVM.json")).unwrap();
-    let err = format!("{:#}", evmtest::published(&pure).err().expect("a pure directory with EVM.json"));
+    let err = format!("{:#}", artifacts::published(&pure).err().expect("a pure directory with EVM.json"));
     assert!(err.contains("has EVM.json but schema"), "{err}");
 }
 

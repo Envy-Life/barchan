@@ -81,6 +81,8 @@
 //! A call of anything else (a method, a generic function, a pointer) stays `unsupported Call`. A schema 5
 //! export must have some function with a nested branch or a call.
 
+use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -115,7 +117,7 @@ pub struct Export {
     pub schema: u32,
     pub adapter_version: String,
     /// The compiler's `SOURCE_HASH`, which the adapter's reader matched against the `.rtm` header.
-    pub compiler: String,
+    pub compiler: CompilerHash,
     pub max_type_depth: u64,
     /// The crate's name, an identifier.
     pub crate_name: String,
@@ -125,7 +127,46 @@ pub struct Export {
     pub functions: Vec<Function>,
 }
 
+/// A Rattle compiler's `SOURCE_HASH`: 16 lowercase hex digits. Exports carry one, and `rattle/COMPILER_HASH`
+/// pins the one every checked build must use.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompilerHash(String);
+
+impl FromStr for CompilerHash {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        if s.len() != 16 || !s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+            bail!("compiler hash `{s}` is not 16 lowercase hex digits");
+        }
+        Ok(Self(s.to_owned()))
+    }
+}
+
+impl fmt::Display for CompilerHash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl CompilerHash {
+    /// The pin in `path` (`rattle/COMPILER_HASH`), surrounding whitespace aside.
+    pub fn read_pin(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("could not read the compiler pin {}", path.display()))?;
+        text.trim().parse().with_context(|| format!("{} is not a compiler pin", path.display()))
+    }
+}
+
 impl Export {
+    /// Refuses an export read by a compiler other than `pin`, which was read from `pin_path`.
+    pub fn require_compiler(&self, pin: &CompilerHash, pin_path: &Path) -> Result<()> {
+        if self.compiler != *pin {
+            bail!("the export was read by compiler {}, but {} pins compiler {pin}", self.compiler, pin_path.display());
+        }
+        Ok(())
+    }
+
     /// The Bazel package of `target`, e.g. `examples/counter`.
     pub fn package(&self) -> &str {
         let (package, _) = self.target[2..].rsplit_once(':').expect("checked when parsed");
@@ -204,10 +245,7 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
     if adapter[0] != ADAPTER || adapter[1] != *version {
         bail!("unsupported adapter `{} {}` for schema {schema}; expected {ADAPTER} {version}", adapter[0], adapter[1]);
     }
-    let compiler = l.exactly("compiler", 1)?[0];
-    if compiler.len() != 16 || !compiler.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        bail!("compiler hash `{compiler}` is not 16 lowercase hex digits");
-    }
+    let compiler: CompilerHash = l.exactly("compiler", 1)?[0].parse()?;
     let limits = l.exactly("limits", 2)?;
     if limits[0] != "max-type-depth" {
         bail!("unknown limit `{}`", limits[0]);
@@ -248,7 +286,7 @@ fn parse_lines(l: &mut Lines) -> Result<Export> {
     Ok(Export {
         schema,
         adapter_version: adapter[1].to_owned(),
-        compiler: compiler.to_owned(),
+        compiler,
         max_type_depth,
         crate_name,
         target,

@@ -8,12 +8,12 @@ use serde_json::json;
 
 use rattle_evm::artifacts::{self, Built, sha256_hex};
 use rattle_evm::codegen;
-use rattle_evm::contract::Plan;
+use rattle_evm::contract::{Plan, Runner};
 use rattle_evm::evmtest::plan::{self as word_plan, HostRows};
 use rattle_evm::guard;
 use rattle_evm::inputs::{self, digest};
 use rattle_evm::mir::analysis::{self, Model};
-use rattle_evm::mir::export::{self, Export};
+use rattle_evm::mir::export::{self, CompilerHash, Export};
 use rattle_evm::mir::validate::validate_export;
 use rattle_evm::oracle::Oracle;
 use rattle_evm::scenarios::Scenarios;
@@ -27,7 +27,10 @@ use rattle_evm::{RATTLE_REVISION, evmtest};
 const EXPORT_TARGET: &str = "evm";
 
 #[derive(Parser)]
-#[command(version, about = "Translate proved Rattle functions to EVM bytecode (RFC 0001)")]
+#[command(
+    version,
+    about = "An experimental compiler from proved Rattle functions and contract plans to EVM bytecode via Yul"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -67,8 +70,8 @@ enum Cmd {
         target: Target,
         #[command(flatten)]
         tools: Tools,
-        /// For a stateful contract plan (RFC 0006): write the deployment record here, outside the artifact
-        /// directory, if every check passes.
+        /// For a stateful contract plan (RFC 0006): write the `rattle-evm.deployment/1` record of every
+        /// transaction here, outside the artifact directory, if every check passes.
         #[arg(long)]
         record: Option<PathBuf>,
     },
@@ -81,11 +84,14 @@ enum Cmd {
         #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
         solc: PathBuf,
     },
-    /// Run the call matrix on an artifact directory, against an independent oracle.
+    /// Run the call matrix on an artifact directory, against an independent oracle. Runs no Rattle: the
+    /// directory's `proof.status` stays whatever `build` or `translate` recorded.
     TestArtifacts {
+        /// An artifact directory written by `build`, `test` or `translate`, e.g. out/counter.
         dir: PathBuf,
         /// An ORACLE file: one `<function> add <K>` or `<function> piecewise <T> <A> <M>` line per exported function,
-        /// for a contract plan one `<endpoint> transfer|transfer_swapped|covers|spend` line per endpoint, or for
+        /// for a contract plan one `<endpoint> <model>` line per endpoint, with a model of `transfer`,
+        /// `transfer_swapped`, `covers`, `spend`, `mul`, `div`, `select` or `select_swapped`, or for
         /// a stateful plan `ledger supply <root> balances <root>`,
         /// `token supply <root> balances <root> allowances <root>` or
         /// `managed owner <root> minters <root> supply <root> balances <root> allowances <root>`.
@@ -97,7 +103,8 @@ enum Cmd {
         /// A SCENARIOS file with the transactions for a stateful contract plan (RFC 0006).
         #[arg(long)]
         scenarios: Option<PathBuf>,
-        /// With `--scenarios`: write the deployment record here, outside DIR, if every check passes.
+        /// With `--scenarios`: write the `rattle-evm.deployment/1` record here, outside DIR, if every check
+        /// passes. `verification/replay.sh` replays a record through the Lean model.
         #[arg(long, requires = "scenarios")]
         record: Option<PathBuf>,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
@@ -137,7 +144,7 @@ fn run(cli: Cli) -> Result<()> {
                 Some(Wrapper::Contract(plan)) => Some(plan),
                 _ => None,
             };
-            if plan.is_some_and(|p| p.is_stateful()) {
+            if plan.is_some_and(|p| p.runner() == Runner::Scenarios) {
                 if vectors_path.exists() || !scenarios_path.exists() {
                     bail!(
                         "{} has a stateful contract plan: it needs {} and no VECTORS",
@@ -180,14 +187,17 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Translate { mir, out, solc } => {
             let bytes = fs::read(&mir).with_context(|| format!("could not read {}", mir.display()))?;
             let export = parse_export(&bytes, &mir)?;
-            let built = artifacts::build(&artifacts::Options {
-                export: &export,
-                export_bytes: &bytes,
-                out_root: &out,
-                solc: &solc,
-                proof: json!({ "status": "unchecked", "note": "translated directly from a MIR export; no Rattle proof was bound" }),
-                inputs: vec![],
-            })?;
+            let built = artifacts::build(
+                &artifacts::Options {
+                    export: &export,
+                    export_bytes: &bytes,
+                    out_root: &out,
+                    solc: &solc,
+                    proof: json!({ "status": "unchecked", "note": "translated directly from a MIR export; no Rattle proof was bound" }),
+                    inputs: vec![],
+                },
+                None,
+            )?;
             println!("Rattle proof: UNCHECKED (translate does not run or bind a Rattle proof)");
             report_built(&built);
             Ok(())
@@ -223,18 +233,6 @@ fn parse_export(bytes: &[u8], path: &Path) -> Result<Export> {
 
 fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-}
-
-/// The compiler `SOURCE_HASH` that every export must carry, from `rattle/COMPILER_HASH`. Required.
-fn compiler_pin(module: &Path) -> Result<String> {
-    let path = module.join("COMPILER_HASH");
-    let text =
-        fs::read_to_string(&path).with_context(|| format!("could not read the compiler pin {}", path.display()))?;
-    let pin = text.trim();
-    if pin.len() != 16 || !pin.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        bail!("{} must hold 16 lowercase hex digits, not `{pin}`", path.display());
-    }
-    Ok(pin.to_owned())
 }
 
 /// A Bazel output of a checked build, hashed when the build read it.
@@ -283,7 +281,8 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let krate = bazel::locate(&target.crate_dir)?;
     let bazel = Bazel { module: krate.module.clone(), program: tools.bazel.clone() };
     bazel.preflight()?;
-    let pin = compiler_pin(&krate.module)?;
+    let pin_path = krate.module.join("COMPILER_HASH");
+    let pin = CompilerHash::read_pin(&pin_path)?;
     let _lock = guard::lock_generated(&krate.module)?;
     let snapshot = inputs::snapshot(&krate)?;
     // An invalid EVM.json or CONTRACT fails here, before any proof, and never falls back to the pure ABI.
@@ -318,13 +317,7 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
 
     // 2. Read and check the export before spending a second proof on it.
     let export = parse_export(&export_bytes, &export_path)?;
-    if export.compiler != pin {
-        bail!(
-            "the export was read by compiler {}, but {} pins compiler {pin}",
-            export.compiler,
-            krate.module.join("COMPILER_HASH").display()
-        );
-    }
+    export.require_compiler(&pin, &pin_path)?;
     if export.package() != krate.package {
         bail!("{export_target} exported {}, which is not in {}", export.target, krate.package);
     }
@@ -401,7 +394,7 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
             "functions": guard_functions,
         },
     });
-    let built = artifacts::build_wrapped(
+    let built = artifacts::build(
         &artifacts::Options {
             export: &export,
             export_bytes: &export_bytes,
@@ -540,7 +533,7 @@ fn doctor(module: &Path, tools: &Tools) -> Result<()> {
             },
         ),
         ("the module can build".to_owned(), bazel.preflight()),
-        ("rattle/COMPILER_HASH is a pin".to_owned(), compiler_pin(module).map(|_| ())),
+        ("rattle/COMPILER_HASH is a pin".to_owned(), CompilerHash::read_pin(&module.join("COMPILER_HASH")).map(|_| ())),
         (format!("solc is {}", solc::VERSION), solc::check_version(&tools.solc)),
         (format!("anvil is {}", anvil::VERSION), anvil::check_version(&tools.anvil)),
         (format!("bazel is {bazel_version}"), bazel::check_version(&tools.bazel, &bazel_version)),

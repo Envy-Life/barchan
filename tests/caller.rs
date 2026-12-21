@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use common::{fake_solc, load, manifest, swap_bytecode, text, tools, wrapper, write_manifest};
+use common::{example_dir, fake_solc, load, manifest, swap_bytecode, text, tools, wrapper, write_manifest};
 use rattle_evm::address::Address;
 use rattle_evm::artifacts;
 use rattle_evm::codegen;
@@ -34,8 +34,7 @@ fn yul(allowed: &str) -> String {
 #[test]
 fn the_example_policies_parse() {
     for (dir, allowed) in [("caller_a", A), ("caller_b", B)] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(dir);
-        let file = Wrapper::load(&path).unwrap().expect("an EVM.json");
+        let file = Wrapper::load(&example_dir(dir)).unwrap().expect("an EVM.json");
         let want = Caller { step: "increment".into(), allowed: Address::parse(allowed).unwrap() };
         assert_eq!(file.wrapper, Wrapper::Caller(want));
         assert_eq!(file.wrapper.json().to_string(), config(allowed));
@@ -176,7 +175,7 @@ fn caller_builds_record_the_policy_and_endpoints() {
         ])
     );
     assert_eq!(std::fs::read_to_string(dir.join("EVM.json")).unwrap(), config(A));
-    assert_eq!(evmtest::published(&dir).unwrap().wrapper, Some(wrapper(&config(A))));
+    assert_eq!(artifacts::published(&dir).unwrap().wrapper, Some(wrapper(&config(A))));
 }
 
 /// Swapping in another valid policy is caught before a node starts, even with its output digest updated.
