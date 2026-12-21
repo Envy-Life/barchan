@@ -1,28 +1,91 @@
 #!/bin/bash
-# RFC 0017, RFC 0018 and RFC 0019: run every check on one revision and record what each layer showed, with artifact
-# digests.
+# RFC 0017, RFC 0018, RFC 0019 and RFC 0020: run every check on one revision and record what each layer
+# showed, with artifact digests, tool versions, hardware/cache state, timings, peak memory and benchmarks.
 #
 #   eval "$(scripts/setup-toolchain.sh --env)"
-#   scripts/evidence-report.sh OUT
+#   scripts/evidence-report.sh OUT [--skip CHECK[:REASON]]... [--only CHECK]...
 #
 # OUT must not exist, and must lie outside the checkout unless Git ignores it. The script builds and tests
-# every example with Rattle into OUT/artifacts, recording the token deployments in OUT/records, and runs the
-# pools' multi-contract SCENARIOS again through test-deployments (RFC 0018). It runs the translator suites, the ignored Anvil suites, the documentation check, every Lean check of
-# verification/README.md#commands including token-mutants.sh (about 30 minutes) and pool-mutants.sh, and scripts/failure-cases.sh,
-# which clears rattle/scratch/ and .toolchain/failure-cases/, so run it alone in its checkout. It compares the
-# regenerated Anvil and replay evidence in OUT/evidence with verification/evidence/. It writes OUT/summary.tsv
-# (one line per check, with the counts its log reports and OUT written as `$OUT`), OUT/digests.tsv (the SHA-256
-# of every published artifact), OUT/revision.txt and OUT/logs/. A rerun on the same revision differs only in
-# the date and in timings, which no file but the logs records. A failed check is recorded and the script
-# continues, then exits nonzero.
+# every example with Rattle into OUT/artifacts, recording the token and pool deployments in OUT/records, runs
+# the pools' multi-contract SCENARIOS through test-deployments (RFC 0018) and the full Solidity reference
+# deployment, and runs two equivalent-work `rattle-evm benchmark` passes to check reproducibility (RFC 0020).
+# It runs the translator suites, the ignored Anvil suites, the documentation check, every Lean check of
+# verification/README.md#commands including token-mutants.sh, pool-mutants.sh, check.sh --swap (both token
+# orders) and swap-mutants.sh, and scripts/failure-cases.sh, which clears rattle/scratch/ and
+# .toolchain/failure-cases/, so run it alone in its checkout. It compares the regenerated Anvil and replay
+# evidence in OUT/evidence with verification/evidence/.
+#
+# Outputs written under OUT:
+#   revision.txt   Git/Rattle/Lean pins and UTC timestamp
+#   tools.txt      Exact versions of rustc, cargo, solc, anvil, bazel, lean, lake, shellcheck, python3, jq
+#   hardware.txt   OS/kernel, CPU, RAM, LEAN_NUM_THREADS and initial cache state
+#   summary.tsv    One line per check (`check`, `status` in {pass, fail, skip}, `detail` with OUT as `$OUT`)
+#   timings.tsv    Wall time (seconds) and peak RSS (KiB) per check, tagged by category and required flag
+#   digests.tsv    SHA-256 of every published artifact file
+#   benchmarks/    `run1.json`, `run1.md`, `run2.json` from `rattle-evm benchmark`
+#   report.json    Structured `rattle-evm.evidence/1` summary with counts, verdict, skips and category rollups
+#   logs/          Full stdout+stderr (or skip note) for every check
+#
+# Every check in the report is required. Passing `--skip CHECK[:REASON]` or `--only CHECK` skips the
+# excluded checks, records them in `summary.tsv`, `timings.tsv` and `report.json`, sets `verdict` to `"fail"`,
+# and exits nonzero. Any failed check or unknown filter name also yields `verdict: "fail"` and a nonzero exit.
 set -uo pipefail
-root=$(cd "$(dirname "$0")/.." && pwd)
+export LC_NUMERIC=C
+root=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$root" || exit 1
 
 # shellcheck source=verification/lib.sh
 source verification/lib.sh
-[ $# -eq 1 ] || die "usage: scripts/evidence-report.sh OUT"
-out=$1
+
+usage="usage: scripts/evidence-report.sh OUT [--skip CHECK[:REASON]]... [--only CHECK]..."
+out=""
+declare -A skip_reasons=()
+declare -A skip_matched=()
+declare -A only_set=()
+declare -A only_matched=()
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --skip)
+      [ $# -ge 2 ] || die "$usage"
+      spec=$2
+      shift 2
+      name=${spec%%:*}
+      [ -n "$name" ] || die "--skip requires a check name"
+      [[ $name =~ ^[A-Za-z0-9_-]+$ ]] || die "invalid check name in --skip: $name"
+      if [[ $spec == *:* ]]; then
+        reason=${spec#*:}
+        [ -n "$reason" ] || reason="skipped by --skip"
+      else
+        reason="skipped by --skip"
+      fi
+      skip_reasons[$name]=$reason
+      ;;
+    --only)
+      [ $# -ge 2 ] || die "$usage"
+      name=$2
+      shift 2
+      [ -n "$name" ] || die "--only requires a check name"
+      [[ $name =~ ^[A-Za-z0-9_-]+$ ]] || die "invalid check name in --only: $name"
+      only_set[$name]=1
+      ;;
+    -h | --help)
+      echo "$usage"
+      exit 0
+      ;;
+    -*)
+      die "unknown option $1 ($usage)"
+      ;;
+    *)
+      [ -z "$out" ] || die "$usage"
+      out=$1
+      shift
+      ;;
+  esac
+done
+
+[ -n "$out" ] || die "$usage"
+require_tools jq awk realpath sha256sum
 out=$(realpath -m -- "$out")
 [ ! -e "$out" ] || die "$out already exists"
 # Output inside the checkout would count as local changes in revision.txt, and a tracked path could be
@@ -30,26 +93,248 @@ out=$(realpath -m -- "$out")
 case $out/ in
   "$root"/*) git check-ignore -q "$out" || die "$out is inside the checkout and not ignored by Git; choose a path outside it" ;;
 esac
-mkdir -p "$out/artifacts" "$out/logs" "$out/lean" "$out/records" || exit 1
-logs=$out/logs
-summary=$out/summary.tsv
-bin=$root/target/debug/rattle-evm
-failed=0
 
 # The token deployments that the Lean replay checks.
 recorded=(token token_alt)
+# Wave 1 stateful/caller examples checked individually in Lean and Anvil.
+wave1=(stored_counter stored_add_two caller_a caller_b)
 # Every crate under rattle/examples/, in name order.
 examples=()
 for dir in rattle/examples/*/; do
   examples+=("$(basename "$dir")")
 done
 
-# record NAME STATUS DETAIL: one line of summary.tsv, with the output root written as `$OUT`.
-record() {
-  local detail=${3//"$out"/\$OUT}
-  printf '%s\t%s\t%s\n' "$1" "$2" "$detail" >> "$summary"
-  [ "$2" = pass ] || failed=$((failed + 1))
-  printf '%-40s %s  %s\n' "$1" "$2" "$detail"
+# Every required check executed by this script, used to validate --skip / --only filters upfront before any
+# build or slow check runs.
+known_checks=(doctor)
+for e in "${examples[@]}"; do
+  known_checks+=("test-$e")
+done
+known_checks+=(
+  build-json-binding
+  deployments-pool
+  deployments-pool_alt
+  deployments-reference-pool
+  deployments-reference-full
+  benchmark-run-1
+  benchmark-run-2
+  benchmark-reproducibility
+  cargo-fmt
+  cargo-clippy
+  cargo-test
+  cargo-test-ignored
+  shellcheck
+  rustdoc
+  check-docs
+  translate-counter
+  translate-add_two
+  lean-translated-counter
+  lean-translated-add_two
+  lean-proved-counter
+  lean-proved-add_two
+)
+for e in "${wave1[@]}"; do
+  known_checks+=("lean-proved-$e")
+done
+known_checks+=(lean-mutants anvil-counter anvil-add_two)
+for e in "${wave1[@]}"; do
+  known_checks+=("anvil-$e")
+done
+known_checks+=(opcodes)
+for e in "${recorded[@]}"; do
+  known_checks+=("replay-$e")
+done
+known_checks+=(
+  lean-proved-token
+  compare-evidence
+  token-mutants
+  lean-proved-pool
+  pool-mutants
+  lean-proved-swap
+  lean-proved-swap-swapped
+  swap-mutants
+  failure-cases
+)
+
+declare -A known_check_set=()
+for name in "${known_checks[@]}"; do
+  known_check_set[$name]=1
+done
+if [ "${#skip_reasons[@]}" -gt 0 ]; then
+  for name in "${!skip_reasons[@]}"; do
+    [ -n "${known_check_set[$name]+x}" ] || die "unknown check in --skip: $name"
+  done
+fi
+if [ "${#only_set[@]}" -gt 0 ]; then
+  for name in "${!only_set[@]}"; do
+    [ -n "${known_check_set[$name]+x}" ] || die "unknown check in --only: $name"
+  done
+fi
+
+# Capture initial cache state and provenance before any build or check runs.
+rev_commit=$(git rev-parse HEAD)
+rev_dirty=$(git status --porcelain | wc -l | tr -d ' ')
+rev_rattle=$(git -C vendor/rattle rev-parse HEAD 2>/dev/null || echo unavailable)
+rev_compiler_hash=$(cat rattle/COMPILER_HASH 2>/dev/null || echo unavailable)
+rev_lean=$(cat verification/lean-toolchain 2>/dev/null || echo unavailable)
+rev_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+cache_rattle_compiler_path="${XDG_CACHE_HOME:-$HOME/.cache}/rattle-evm/rattle-$rev_rattle"
+if [ -d "$root/verification/.lake/build" ]; then cache_lake_build=true; else cache_lake_build=false; fi
+if [ -d "$cache_rattle_compiler_path" ]; then cache_rattle_compiler=true; else cache_rattle_compiler=false; fi
+if [ -d "$root/rattle/gen" ]; then cache_rattle_gen=true; else cache_rattle_gen=false; fi
+
+mkdir -p "$out/artifacts" "$out/logs" "$out/lean" "$out/records" "$out/benchmarks" || exit 1
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+: > "$work/results.jsonl"
+: > "$work/skips.jsonl"
+
+logs=$out/logs
+summary=$out/summary.tsv
+timings=$out/timings.tsv
+bin=$root/target/debug/rattle-evm
+passed=0
+failed=0
+skipped=0
+skipped_required=0
+
+# category_of CHECK: map each check to compiler, proof, evm, or translator.
+category_of() {
+  case $1 in
+    test-* | build-json-binding | failure-cases) echo compiler ;;
+    lean-* | *-mutants | replay-* | opcodes | anvil-* | compare-evidence) echo proof ;;
+    deployments-* | benchmark-* | cargo-test-ignored) echo evm ;;
+    doctor | cargo-* | shellcheck | rustdoc | check-docs | translate-*) echo translator ;;
+    *) die "no category defined for check $1" ;;
+  esac
+}
+
+# check_needs_bin CHECK: whether the check invokes target/debug/rattle-evm.
+check_needs_bin() {
+  case $1 in
+    doctor | test-* | deployments-* | benchmark-run-* | translate-* | failure-cases) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# should_run CHECK: return 0 iff CHECK is selected under --skip / --only.
+should_run() {
+  local name=$1
+  if [ -n "${skip_reasons[$name]+x}" ]; then
+    return 1
+  fi
+  if [ "${#only_set[@]}" -gt 0 ] && [ -z "${only_set[$name]+x}" ]; then
+    return 1
+  fi
+  return 0
+}
+
+# tool_version CMD ARGS...: print the first non-empty version line or `unavailable`.
+tool_version() {
+  local cmd=$1
+  shift
+  if [ -x "$cmd" ] || command -v "$cmd" > /dev/null 2>&1; then
+    local out_v
+    out_v=$("$cmd" "$@" 2>&1 | head -1)
+    if [ -n "$out_v" ]; then echo "$out_v"; else echo "unavailable"; fi
+  else
+    echo "unavailable"
+  fi
+}
+
+# lean_tool_version NAME: resolve pinned Lean/Lake binaries the same way verification/lib.sh does.
+lean_tool_version() {
+  local name=$1
+  if [ -x "$root/.toolchain/elan/bin/$name" ]; then
+    (cd "$root/verification" && ELAN_HOME="$root/.toolchain/elan" "$root/.toolchain/elan/bin/$name" --version 2>&1 | head -1)
+  elif [ -x "$root/.toolchain/lean/bin/$name" ]; then
+    "$root/.toolchain/lean/bin/$name" --version 2>&1 | head -1
+  elif command -v "$name" > /dev/null 2>&1; then
+    (cd "$root/verification" && "$name" --version 2>&1 | head -1)
+  else
+    echo "unavailable"
+  fi
+}
+
+solc_bin=${RATTLE_EVM_SOLC:-solc}
+anvil_bin=${RATTLE_EVM_ANVIL:-anvil}
+bazel_bin=${RATTLE_EVM_BAZEL:-bazel}
+
+tool_rustc=$(tool_version rustc --version)
+tool_cargo=$(tool_version cargo --version)
+if [ -x "$solc_bin" ] || command -v "$solc_bin" > /dev/null 2>&1; then
+  out_v=$("$solc_bin" --version 2>&1 || true)
+  tool_solc=$(printf '%s\n' "$out_v" | grep -m1 '^Version:' || true)
+  [ -n "$tool_solc" ] || tool_solc=$(printf '%s\n' "$out_v" | tail -1)
+  [ -n "$tool_solc" ] || tool_solc="unavailable"
+else
+  tool_solc="unavailable"
+fi
+tool_anvil=$(tool_version "$anvil_bin" --version)
+tool_bazel=$(tool_version "$bazel_bin" --version)
+tool_lean=$(lean_tool_version lean)
+tool_lake=$(lean_tool_version lake)
+if command -v shellcheck > /dev/null 2>&1; then
+  out_v=$(shellcheck --version 2>&1 || true)
+  tool_shellcheck=$(printf '%s\n' "$out_v" | grep -m1 '^version:' || true)
+  [ -n "$tool_shellcheck" ] || tool_shellcheck=$(printf '%s\n' "$out_v" | head -1)
+  [ -n "$tool_shellcheck" ] || tool_shellcheck="unavailable"
+else
+  tool_shellcheck="unavailable"
+fi
+tool_python3=$(tool_version python3 --version)
+tool_jq=$(tool_version jq --version)
+
+hw_os_kernel=$(uname -srm)
+hw_cpu_model=$(awk -F': *' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || echo unknown)
+[ -n "$hw_cpu_model" ] || hw_cpu_model="unknown"
+hw_cpu_cores=$(nproc 2>/dev/null || echo 0)
+[[ $hw_cpu_cores =~ ^[0-9]+$ ]] || hw_cpu_cores=0
+hw_mem_total_kib=$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || echo 0)
+[[ $hw_mem_total_kib =~ ^[0-9]+$ ]] || hw_mem_total_kib=0
+hw_mem_available_kib=$(awk '/^MemAvailable:/ { print $2; exit }' /proc/meminfo 2>/dev/null || echo 0)
+[[ $hw_mem_available_kib =~ ^[0-9]+$ ]] || hw_mem_available_kib=0
+hw_lean_num_threads=${LEAN_NUM_THREADS:-unset}
+
+# record_result NAME CATEGORY REQUIRED STATUS WALL_S PEAK_RSS_KIB DETAIL:
+# appends one row to summary.tsv, timings.tsv and results.jsonl (and skips.jsonl when STATUS=skip).
+record_result() {
+  local name=$1 category=$2 required=$3 status=$4 wall_s=$5 peak_rss_kib=$6 detail=$7
+  detail=${detail//"$out"/\$OUT}
+  detail=${detail//$'\t'/ }
+  detail=${detail//$'\r'/ }
+  detail=${detail//$'\n'/ }
+  wall_s=$(awk -v v="$wall_s" 'BEGIN { printf "%.2f", v + 0 }')
+  peak_rss_kib=$(awk -v v="$peak_rss_kib" 'BEGIN { printf "%d", v + 0 }')
+  printf '%s\t%s\t%s\n' "$name" "$status" "$detail" >> "$summary"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$category" "$required" "$status" "$wall_s" "$peak_rss_kib" >> "$timings"
+  jq -cn \
+    --arg check "$name" \
+    --arg category "$category" \
+    --argjson required "$required" \
+    --arg status "$status" \
+    --argjson wall_s "$wall_s" \
+    --argjson peak_rss_kib "$peak_rss_kib" \
+    --arg detail "$detail" \
+    --arg log "logs/$name.txt" \
+    '{check: $check, category: $category, required: $required, status: $status, wall_s: $wall_s, peak_rss_kib: $peak_rss_kib, detail: $detail, log: $log}' \
+    >> "$work/results.jsonl" || die "failed to record result for $name"
+  case $status in
+    pass) passed=$((passed + 1)) ;;
+    fail) failed=$((failed + 1)) ;;
+    skip)
+      skipped=$((skipped + 1))
+      if [ "$required" = true ]; then skipped_required=$((skipped_required + 1)); fi
+      jq -cn \
+        --arg check "$name" \
+        --argjson required "$required" \
+        --arg reason "$detail" \
+        '{check: $check, required: $required, reason: $reason}' \
+        >> "$work/skips.jsonl" || die "failed to record result for $name"
+      ;;
+  esac
+  printf '%-40s %-4s [%s %ss %sKiB]  %s\n' "$name" "$status" "$category" "$wall_s" "$peak_rss_kib" "$detail"
 }
 
 # cargo_totals LOG: the passed and ignored tests over every `test result:` line of a cargo test log.
@@ -70,7 +355,7 @@ detail() {
     failure-cases) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
     lean-translated-* | lean-proved-*) last_line '^proved:' "$2" ;;
     opcodes) last_line '^agree:' "$2" ;;
-    lean-mutants | token-mutants | pool-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
+    lean-mutants | token-mutants | pool-mutants | swap-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
     # Cargo's own summary lines (could not compile, build failed, N warnings generated) are not lints.
     cargo-clippy)
       echo "$(grep -E '^(warning|error)(\[|: )' "$2" |
@@ -83,15 +368,52 @@ detail() {
   esac
 }
 
-# check NAME COMMAND...: runs the command with its output in logs/NAME.txt and records its exit status.
+# check NAME COMMAND...: runs COMMAND with its output in logs/NAME.txt, measures wall time & peak RSS, and
+# records pass/fail/skip. Every check is required.
 check() {
-  local name=$1 status=0
+  local name=$1 category required=true status=0 wall_s="0.00" peak_rss_kib="0"
   shift
-  "$@" > "$logs/$name.txt" 2>&1 || status=$?
-  if [ $status -eq 0 ]; then
-    record "$name" pass "$(detail "$name" "$logs/$name.txt")"
+  category=$(category_of "$name")
+
+  if [ -n "${skip_reasons[$name]+x}" ]; then skip_matched[$name]=1; fi
+  if [ -n "${only_set[$name]+x}" ]; then only_matched[$name]=1; fi
+
+  if [ -n "${skip_reasons[$name]+x}" ]; then
+    local reason=${skip_reasons[$name]}
+    printf 'SKIPPED: %s\n' "$reason" > "$logs/$name.txt"
+    record_result "$name" "$category" "$required" skip "0.00" "0" "$reason"
+    return 0
+  fi
+  if [ "${#only_set[@]}" -gt 0 ] && [ -z "${only_set[$name]+x}" ]; then
+    local reason="omitted by --only"
+    printf 'SKIPPED: %s\n' "$reason" > "$logs/$name.txt"
+    record_result "$name" "$category" "$required" skip "0.00" "0" "$reason"
+    return 0
+  fi
+
+  local time_file=$work/time-$name.txt
+  local cmd_type
+  cmd_type=$(type -t "$1" 2>/dev/null || true)
+  if [ -x /usr/bin/time ] && [ "$cmd_type" != function ] && [ "$cmd_type" != builtin ]; then
+    /usr/bin/time -q -f '%e %M' -o "$time_file" "$@" > "$logs/$name.txt" 2>&1 || status=$?
+    if [ -s "$time_file" ]; then
+      local line w m
+      line=$(tail -1 "$time_file")
+      read -r w m <<< "$line"
+      if [[ $w =~ ^[0-9]+(\.[0-9]+)?$ ]]; then wall_s=$w; fi
+      if [[ $m =~ ^[0-9]+$ ]]; then peak_rss_kib=$m; fi
+    fi
   else
-    record "$name" fail "exit $status: $(detail "$name" "$logs/$name.txt")"
+    local start_s=$SECONDS
+    "$@" > "$logs/$name.txt" 2>&1 || status=$?
+    wall_s=$((SECONDS - start_s))
+    peak_rss_kib=0
+  fi
+
+  if [ $status -eq 0 ]; then
+    record_result "$name" "$category" "$required" pass "$wall_s" "$peak_rss_kib" "$(detail "$name" "$logs/$name.txt")"
+  else
+    record_result "$name" "$category" "$required" fail "$wall_s" "$peak_rss_kib" "exit $status: $(detail "$name" "$logs/$name.txt")"
   fi
 }
 
@@ -110,17 +432,90 @@ build_json_binding() {
   [ "$missing" -eq 0 ]
 }
 
+# benchmark_reproducibility: assert run1.json and run2.json have identical contract digests, byte lengths,
+# deployment gasUsed, and per-operation gasUsed across both comparisons.
+# shellcheck disable=SC2329 # run through check
+benchmark_reproducibility() {
+  local r1=$out/benchmarks/run1.json r2=$out/benchmarks/run2.json
+  [ -f "$r1" ] || { echo "missing $r1"; return 1; }
+  [ -f "$r2" ] || { echo "missing $r2"; return 1; }
+  jq -e -n --slurpfile a "$r1" --slurpfile b "$r2" '
+    ($a[0]) as $x | ($b[0]) as $y |
+    $x == $y and
+    $x.schema == "rattle-evm.benchmark/1" and
+    $y.schema == "rattle-evm.benchmark/1" and
+    $x.toolchain == $y.toolchain and
+    ($x.contracts | length) > 0 and
+    $x.contracts == $y.contracts and
+    ($x.comparisons.pool_over_rattle_tokens.equivalence |
+      .addresses_matched and .calldata_matched and .outcomes_matched and .model_failures == 0) and
+    ($x.comparisons.full_deployment.equivalence |
+      .addresses_matched and .calldata_matched and .outcomes_matched and .model_failures == 0) and
+    ($x.comparisons.pool_over_rattle_tokens.operations | length) > 0 and
+    ($x.comparisons.full_deployment.operations | length) > 0 and
+    $x.comparisons.pool_over_rattle_tokens.operations == $y.comparisons.pool_over_rattle_tokens.operations and
+    $x.comparisons.full_deployment.operations == $y.comparisons.full_deployment.operations
+  ' > /dev/null || {
+    echo "run1.json and run2.json differed in schema, toolchain, equivalence, contract digests/lengths/deploy_gas, or operation gasUsed"
+    diff -u "$r1" "$r2" | head -80 || true
+    return 1
+  }
+  local n_contracts n_ops
+  n_contracts=$(jq '.contracts | length' "$r1")
+  n_ops=$(jq '.comparisons.full_deployment.operations | length' "$r1")
+  echo "reproduced: $n_contracts contracts and $n_ops operations per comparison match in digests, lengths and gasUsed"
+}
+
 printf 'check\tstatus\tdetail\n' > "$summary"
+printf 'check\tcategory\trequired\tstatus\twall_s\tpeak_rss_kib\n' > "$timings"
 {
-  echo "revision $(git rev-parse HEAD)"
-  echo "dirty $(git status --porcelain | wc -l) paths"
-  echo "rattle $(git -C vendor/rattle rev-parse HEAD)"
-  echo "compiler_hash $(cat rattle/COMPILER_HASH)"
-  echo "lean $(cat verification/lean-toolchain)"
-  echo "date $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  echo "revision $rev_commit"
+  echo "dirty $rev_dirty paths"
+  echo "rattle $rev_rattle"
+  echo "compiler_hash $rev_compiler_hash"
+  echo "lean $rev_lean"
+  echo "date $rev_date"
 } > "$out/revision.txt"
 
-cargo build --locked --quiet || die "cargo build failed"
+{
+  echo "rustc $tool_rustc"
+  echo "cargo $tool_cargo"
+  echo "solc $tool_solc"
+  echo "anvil $tool_anvil"
+  echo "bazel $tool_bazel"
+  echo "lean $tool_lean"
+  echo "lake $tool_lake"
+  echo "shellcheck $tool_shellcheck"
+  echo "python3 $tool_python3"
+  echo "jq $tool_jq"
+  echo "rattle $rev_rattle"
+  echo "compiler_hash $rev_compiler_hash"
+} > "$out/tools.txt"
+
+{
+  echo "os_kernel $hw_os_kernel"
+  echo "cpu_model $hw_cpu_model"
+  echo "cpu_cores $hw_cpu_cores"
+  echo "mem_total_kib $hw_mem_total_kib"
+  echo "mem_available_kib $hw_mem_available_kib"
+  echo "lean_num_threads $hw_lean_num_threads"
+  echo "cache_lake_build $cache_lake_build"
+  echo "cache_rattle_compiler $cache_rattle_compiler"
+  echo "cache_rattle_compiler_path $cache_rattle_compiler_path"
+  echo "cache_rattle_gen $cache_rattle_gen"
+} > "$out/hardware.txt"
+
+needs_bin=0
+for name in "${known_checks[@]}"; do
+  if should_run "$name" && check_needs_bin "$name"; then
+    needs_bin=1
+    break
+  fi
+done
+if [ "$needs_bin" -eq 1 ]; then
+  cargo build --locked --quiet || die "cargo build failed"
+fi
+
 check doctor "$bin" doctor
 
 # 1. Rattle source and guard proofs, the host run where one exists, and the EVM matrix on Anvil. `test pool`
@@ -133,17 +528,41 @@ for e in "${examples[@]}"; do
 done
 check build-json-binding build_json_binding
 
-# RFC 0018: the same multi-contract SCENARIOS through test-deployments, from the published pool and token
-# directories and the double's Solidity, and once more with the hand-written reference pool in the pool's place.
+# 1b. RFC 0018 & RFC 0020: multi-contract SCENARIOS through test-deployments (recording the pool deployment
+# addresses for Stage 5b), the hand-written Solidity references (pool-only and full deployment), and two
+# equivalent-work benchmark runs checked for exact digest and gas reproducibility.
 art=$out/artifacts
 tokens=(--set token "$art/token" rattle/examples/token/ORACLE --set token_alt "$art/token_alt" rattle/examples/token_alt/ORACLE
   --solidity-set double tests/fixtures/pool/TokenDouble.sol tests/fixtures/pool/double.ORACLE)
-for e in pool pool_alt; do
-  check "deployments-$e" "$bin" test-deployments --set "$e" "$art/$e" "rattle/examples/$e/ORACLE" "${tokens[@]}" \
-    "rattle/examples/$e/SCENARIOS"
-done
+check deployments-pool "$bin" test-deployments --set pool "$art/pool" rattle/examples/pool/ORACLE "${tokens[@]}" \
+  --record "$out/records/pool-deployment.json" rattle/examples/pool/SCENARIOS
+check deployments-pool_alt "$bin" test-deployments --set pool_alt "$art/pool_alt" rattle/examples/pool_alt/ORACLE "${tokens[@]}" \
+  rattle/examples/pool_alt/SCENARIOS
 check deployments-reference-pool "$bin" test-deployments \
   --solidity-set pool tests/fixtures/pool/ReferencePool.sol rattle/examples/pool/ORACLE "${tokens[@]}" rattle/examples/pool/SCENARIOS
+check deployments-reference-full "$bin" test-deployments \
+  --solidity-set pool tests/fixtures/pool/ReferencePool.sol rattle/examples/pool/ORACLE \
+  --solidity-set token tests/fixtures/token/ReferenceToken.sol rattle/examples/token/ORACLE \
+  --solidity-set token_alt tests/fixtures/token/ReferenceToken.sol rattle/examples/token/ORACLE \
+  --solidity-set double tests/fixtures/pool/TokenDouble.sol tests/fixtures/pool/double.ORACLE \
+  rattle/examples/pool/SCENARIOS
+
+check benchmark-run-1 "$bin" benchmark \
+  --pool "$art/pool" \
+  --token "$art/token" \
+  --token-alt "$art/token_alt" \
+  --reference-pool tests/fixtures/pool/ReferencePool.sol \
+  --reference-token tests/fixtures/token/ReferenceToken.sol \
+  --out "$out/benchmarks/run1.json" \
+  --markdown "$out/benchmarks/run1.md"
+check benchmark-run-2 "$bin" benchmark \
+  --pool "$art/pool" \
+  --token "$art/token" \
+  --token-alt "$art/token_alt" \
+  --reference-pool tests/fixtures/pool/ReferencePool.sol \
+  --reference-token tests/fixtures/token/ReferenceToken.sol \
+  --out "$out/benchmarks/run2.json"
+check benchmark-reproducibility benchmark_reproducibility
 
 # 2. The translator without Rattle, and the ignored suites with solc and Anvil.
 check cargo-fmt cargo fmt --all -- --check
@@ -165,9 +584,8 @@ check lean-proved-counter verification/check.sh "$out/artifacts/counter" --out "
 check lean-proved-add_two verification/check.sh "$out/artifacts/add_two" --out "$out/lean/proved-add_two"
 
 # 4. Lean, RFC 0008: the Wave 1 runtimes and the token on proved builds, the negative controls for RFC 0005 and
-# Wave 1 together, the model against Anvil, the token
-# deployments replayed, and the regenerated evidence compared with verification/evidence/.
-wave1=(stored_counter stored_add_two caller_a caller_b)
+# Wave 1 together, the model against Anvil, the token deployments replayed, and the regenerated evidence
+# compared with verification/evidence/.
 for e in "${wave1[@]}"; do
   check "lean-proved-$e" verification/check.sh "$out/artifacts/$e" --out "$out/lean/proved-$e"
 done
@@ -197,6 +615,40 @@ check token-mutants verification/token-mutants.sh "$out/artifacts/token" "$out/r
 check lean-proved-pool verification/check.sh "$art/pool" --out "$out/lean/proved-pool"
 check pool-mutants verification/pool-mutants.sh "$art/pool" "$art/pool_alt" "$art/token"
 
+# 5b. Lean, RFC 0020: three-contract swap settlement on the proved pool and tokens, in both token orders,
+# bound to the measured deployment addresses from the benchmark / pool deployment record (falling back to
+# distinct synthetic addresses if those earlier checks were skipped or failed), plus the swap negative controls.
+pool_addr=""
+token_x_addr=""
+token_y_addr=""
+if [ -f "$out/benchmarks/run1.json" ]; then
+  pool_addr=$(jq -r '(.contracts[]? | select(.name == "pool") | .address) // empty' "$out/benchmarks/run1.json" 2>/dev/null || true)
+  token_x_addr=$(jq -r '(.contracts[]? | select(.name == "token") | .address) // empty' "$out/benchmarks/run1.json" 2>/dev/null || true)
+  token_y_addr=$(jq -r '(.contracts[]? | select(.name == "token_alt") | .address) // empty' "$out/benchmarks/run1.json" 2>/dev/null || true)
+fi
+if [ -f "$out/records/pool-deployment.json" ]; then
+  if [ -z "$pool_addr" ]; then
+    pool_addr=$(jq -r '[.steps[] | select(.kind == "deploy" and .contract == "P" and .address != null)][0].address // empty' "$out/records/pool-deployment.json" 2>/dev/null || true)
+  fi
+  if [ -z "$token_x_addr" ]; then
+    token_x_addr=$(jq -r '[.steps[] | select(.kind == "deploy" and .contract == "X" and .address != null)][0].address // empty' "$out/records/pool-deployment.json" 2>/dev/null || true)
+  fi
+  if [ -z "$token_y_addr" ]; then
+    token_y_addr=$(jq -r '[.steps[] | select(.kind == "deploy" and .contract == "Y" and .address != null)][0].address // empty' "$out/records/pool-deployment.json" 2>/dev/null || true)
+  fi
+fi
+: "${pool_addr:=0x1111111111111111111111111111111111111111}"
+: "${token_x_addr:=0x2222222222222222222222222222222222222222}"
+: "${token_y_addr:=0x3333333333333333333333333333333333333333}"
+
+check lean-proved-swap verification/check.sh --swap "$art/pool" "$art/token" "$art/token_alt" \
+  --pool-addr "$pool_addr" --token-x-addr "$token_x_addr" --token-y-addr "$token_y_addr" \
+  --out "$out/lean/proved-swap"
+check lean-proved-swap-swapped verification/check.sh --swap "$art/pool" "$art/token_alt" "$art/token" \
+  --pool-addr "$pool_addr" --token-x-addr "$token_y_addr" --token-y-addr "$token_x_addr" \
+  --out "$out/lean/proved-swap-swapped"
+check swap-mutants verification/swap-mutants.sh "$art/pool" "$art/token" "$art/token_alt" "$art/pool_alt"
+
 # 6. Rejections: broken inputs, substituted MIR and declarations.
 check failure-cases scripts/failure-cases.sh
 
@@ -206,10 +658,160 @@ for e in "${examples[@]}"; do
   dir=$out/artifacts/$e
   [ -d "$dir" ] || continue
   for f in "$dir"/*; do
+    [ -f "$f" ] || continue
     printf '%s\t%s\t%s\n' "$e" "$(basename "$f")" "$(sha256sum < "$f" | cut -d' ' -f1)"
   done >> "$out/digests.tsv"
 done
 
+# Verify every --skip / --only filter matched a check that actually ran or skipped.
+unknown_filters=0
+if [ "${#skip_reasons[@]}" -gt 0 ]; then
+  for name in "${!skip_reasons[@]}"; do
+    if [ -z "${skip_matched[$name]+x}" ]; then
+      echo "error: --skip filter never matched a check: $name" >&2
+      unknown_filters=$((unknown_filters + 1))
+    fi
+  done
+fi
+if [ "${#only_set[@]}" -gt 0 ]; then
+  for name in "${!only_set[@]}"; do
+    if [ -z "${only_matched[$name]+x}" ]; then
+      echo "error: --only filter never matched a check: $name" >&2
+      unknown_filters=$((unknown_filters + 1))
+    fi
+  done
+fi
+
+if [ "$failed" -eq 0 ] && [ "$skipped_required" -eq 0 ] && [ "$unknown_filters" -eq 0 ]; then
+  verdict="pass"
+else
+  verdict="fail"
+fi
+
+if [ -f "$out/benchmarks/run1.json" ]; then bench_run1_present=true; else bench_run1_present=false; fi
+if [ -f "$out/benchmarks/run1.md" ]; then bench_run1_md_present=true; else bench_run1_md_present=false; fi
+if [ -f "$out/benchmarks/run2.json" ]; then bench_run2_present=true; else bench_run2_present=false; fi
+
+jq -n \
+  --slurpfile results "$work/results.jsonl" \
+  --slurpfile skips "$work/skips.jsonl" \
+  --rawfile digests "$out/digests.tsv" \
+  --arg verdict "$verdict" \
+  --argjson passed "$passed" \
+  --argjson failed "$failed" \
+  --argjson skipped "$skipped" \
+  --argjson skipped_required "$skipped_required" \
+  --arg rev_commit "$rev_commit" \
+  --argjson rev_dirty "$rev_dirty" \
+  --arg rev_rattle "$rev_rattle" \
+  --arg rev_compiler_hash "$rev_compiler_hash" \
+  --arg rev_lean "$rev_lean" \
+  --arg rev_date "$rev_date" \
+  --arg tool_rustc "$tool_rustc" \
+  --arg tool_cargo "$tool_cargo" \
+  --arg tool_solc "$tool_solc" \
+  --arg tool_anvil "$tool_anvil" \
+  --arg tool_bazel "$tool_bazel" \
+  --arg tool_lean "$tool_lean" \
+  --arg tool_lake "$tool_lake" \
+  --arg tool_shellcheck "$tool_shellcheck" \
+  --arg tool_python3 "$tool_python3" \
+  --arg tool_jq "$tool_jq" \
+  --arg hw_os_kernel "$hw_os_kernel" \
+  --arg hw_cpu_model "$hw_cpu_model" \
+  --argjson hw_cpu_cores "$hw_cpu_cores" \
+  --argjson hw_mem_total_kib "$hw_mem_total_kib" \
+  --argjson hw_mem_available_kib "$hw_mem_available_kib" \
+  --arg hw_lean_num_threads "$hw_lean_num_threads" \
+  --argjson cache_lake_build "$cache_lake_build" \
+  --argjson cache_rattle_compiler "$cache_rattle_compiler" \
+  --arg cache_rattle_compiler_path "$cache_rattle_compiler_path" \
+  --argjson cache_rattle_gen "$cache_rattle_gen" \
+  --argjson bench_run1_present "$bench_run1_present" \
+  --argjson bench_run1_md_present "$bench_run1_md_present" \
+  --argjson bench_run2_present "$bench_run2_present" \
+  '{
+    schema: "rattle-evm.evidence/1",
+    verdict: $verdict,
+    counts: {
+      total: ($results | length),
+      passed: $passed,
+      failed: $failed,
+      skipped: $skipped,
+      skipped_required: $skipped_required
+    },
+    revision: {
+      commit: $rev_commit,
+      dirty_paths: $rev_dirty,
+      rattle: $rev_rattle,
+      compiler_hash: $rev_compiler_hash,
+      lean_toolchain: $rev_lean,
+      date: $rev_date
+    },
+    tools: {
+      rustc: $tool_rustc,
+      cargo: $tool_cargo,
+      solc: $tool_solc,
+      anvil: $tool_anvil,
+      bazel: $tool_bazel,
+      lean: $tool_lean,
+      lake: $tool_lake,
+      shellcheck: $tool_shellcheck,
+      python3: $tool_python3,
+      jq: $tool_jq,
+      rattle: $rev_rattle,
+      compiler_hash: $rev_compiler_hash
+    },
+    hardware: {
+      os_kernel: $hw_os_kernel,
+      cpu_model: $hw_cpu_model,
+      cpu_cores: $hw_cpu_cores,
+      mem_total_kib: $hw_mem_total_kib,
+      mem_available_kib: $hw_mem_available_kib,
+      lean_num_threads: $hw_lean_num_threads
+    },
+    cache_state: {
+      lake_build_existed: $cache_lake_build,
+      rattle_compiler_cache_existed: $cache_rattle_compiler,
+      rattle_compiler_cache_path: $cache_rattle_compiler_path,
+      rattle_gen_existed: $cache_rattle_gen
+    },
+    results: $results,
+    skips: $skips,
+    timing_summary: (
+      ["compiler", "proof", "evm", "translator"]
+      | map(
+          . as $cat
+          | ($results | map(select(.category == $cat))) as $items
+          | {
+              key: $cat,
+              value: {
+                wall_s: ((($items | map(.wall_s) | add // 0) * 100) | round / 100),
+                max_peak_rss_kib: ($items | map(.peak_rss_kib) | max // 0),
+                checks: ($items | length)
+              }
+            }
+        )
+      | from_entries
+    ),
+    artifacts: (
+      $digests
+      | split("\n")
+      | .[1:]
+      | map(select(length > 0) | split("\t") | {example: .[0], file: .[1], sha256: .[2]})
+    ),
+    benchmarks: {
+      run1_json: "benchmarks/run1.json",
+      run1_markdown: "benchmarks/run1.md",
+      run2_json: "benchmarks/run2.json",
+      run1_present: $bench_run1_present,
+      run1_markdown_present: $bench_run1_md_present,
+      run2_present: $bench_run2_present
+    }
+  }' > "$out/report.json" || die "failed to write $out/report.json"
+
 echo "checks failed: $failed"
+echo "required checks skipped: $skipped_required"
+echo "verdict: $verdict"
 echo "report: $out"
-exit $((failed > 0))
+[ "$verdict" = pass ]

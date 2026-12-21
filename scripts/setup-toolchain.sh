@@ -3,6 +3,7 @@
 # prints the environment to use.
 #
 #   scripts/setup-toolchain.sh             # solc, Bazel and Anvil
+#   scripts/setup-toolchain.sh --evm-only  # only pinned solc and Anvil (no Bazel or setup.bazelrc)
 #   scripts/setup-toolchain.sh --rattle    # also bootstrap the pinned Rattle compiler (32 GiB; 84 min on
 #                                          # 28 cores, 4 to 6 hours on 12), or reuse a cached one
 #   scripts/setup-toolchain.sh --lean      # also the Lean release pinned in verification/lean-toolchain
@@ -38,24 +39,33 @@ tac tail tee test timeout touch tr true truncate tsort uname unexpand uniq unlin
 usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; }
 
 env_only=false
+evm_only=false
 with_rattle=false
 with_lean=false
 for arg in "$@"; do
   case $arg in
     --env) env_only=true ;;
+    --evm-only) evm_only=true ;;
     --rattle) with_rattle=true ;;
     --lean) with_lean=true ;;
     -h | --help) usage; exit 0 ;;
     *) echo "unknown option $arg" >&2; usage >&2; exit 2 ;;
   esac
 done
+if $evm_only && { $with_rattle || $with_lean; }; then
+  echo "setup-toolchain: --evm-only cannot be combined with --rattle or --lean" >&2
+  usage >&2
+  exit 2
+fi
 
 lean=$tc/lean
 env_lines() {
   # shellcheck disable=SC2016 # $PATH expands where the output is evaluated.
   printf 'export PATH=%q:"$PATH"\n' "$bin"
   printf 'export RATTLE_EVM_SOLC=%q\n' "$bin/solc-$SOLC_VERSION"
-  printf 'export RATTLE_EVM_BAZEL=%q\n' "$bin/bazel"
+  if [ -x "$bin/bazel" ]; then
+    printf 'export RATTLE_EVM_BAZEL=%q\n' "$bin/bazel"
+  fi
   printf 'export RATTLE_EVM_ANVIL=%q\n' "$bin/anvil"
 }
 if $env_only; then env_lines; exit 0; fi
@@ -85,6 +95,18 @@ fetch "https://github.com/ethereum/solidity/releases/download/v$SOLC_VERSION/sol
 chmod +x "$bin/solc-$SOLC_VERSION"
 "$bin/solc-$SOLC_VERSION" --version | grep -q "Version: $SOLC_VERSION+commit" || die "unexpected solc"
 
+foundry=$tc/dl/foundry-$FOUNDRY_VERSION.tgz
+fetch "https://github.com/foundry-rs/foundry/releases/download/v$FOUNDRY_VERSION/foundry_v${FOUNDRY_VERSION}_linux_amd64.tar.gz" "$foundry" "$FOUNDRY_SHA256"
+tar -xzf "$foundry" -C "$tc/dl" anvil
+mv "$tc/dl/anvil" "$bin/anvil"
+chmod +x "$bin/anvil"
+"$bin/anvil" --version | head -1 | grep -q "$FOUNDRY_VERSION-v$FOUNDRY_VERSION" || die "unexpected anvil"
+
+if $evm_only; then
+  env_lines
+  exit 0
+fi
+
 # Lean, without elan. The release archive is checked against its pinned digest on every run, like the others,
 # and unpacked into .toolchain/lean when that holds a different version. Only the archive is verified: an
 # unpacked tree with the right `lean --version` is reused as it is, so delete .toolchain/lean to unpack again.
@@ -106,12 +128,7 @@ if $with_lean; then
 fi
 
 fetch "https://github.com/bazelbuild/bazel/releases/download/$BAZEL_VERSION/bazel-$BAZEL_VERSION-linux-x86_64" "$bin/bazel" "$BAZEL_SHA256"
-foundry=$tc/dl/foundry-$FOUNDRY_VERSION.tgz
-fetch "https://github.com/foundry-rs/foundry/releases/download/v$FOUNDRY_VERSION/foundry_v${FOUNDRY_VERSION}_linux_amd64.tar.gz" "$foundry" "$FOUNDRY_SHA256"
-tar -xzf "$foundry" -C "$tc/dl" anvil
-mv "$tc/dl/anvil" "$bin/anvil"
-chmod +x "$bin/bazel" "$bin/anvil"
-"$bin/anvil" --version | head -1 | grep -q "$FOUNDRY_VERSION-v$FOUNDRY_VERSION" || die "unexpected anvil"
+chmod +x "$bin/bazel"
 [ "$("$bin/bazel" --version)" = "bazel $BAZEL_VERSION" ] || die "unexpected bazel"
 
 # Rattle needs GNU coreutils 8.31 or later. Some distributions (Ubuntu 26.04) ship uutils as `ls`, `sort`
