@@ -197,15 +197,26 @@ publish_report() {
   mv "$stage/report.json" "$out/"
 }
 
-# RFC 0018/0020/0024: theorems over the model and Spec.Pool that no single artifact binds. Each must
-# pass the audit; the report lists them apart from the binding.
+# RFC 0018/0020/0022/0024: theorems over the model, Spec.Pool, and MIR-to-Yul lowering that no single
+# artifact binds. Each must pass the audit; the report lists them apart from the binding.
 unbound=(RattleVerify.Proof.DivMod.divmod_certificate RattleVerify.Proof.DivMod.certificate_unique
   RattleVerify.Proof.DivMod.exec_divmod_certificate RattleVerify.Proof.Pool.swap_admitted
   RattleVerify.Proof.Pool.accounting RattleVerify.Proof.Pool.accounting_fresh RattleVerify.Proof.Pool.final_burn
   RattleVerify.Proof.Pool.approve_pool_admitted
-  RattleVerify.Evm.xrunFrom_of_runFrom RattleVerify.Proof.XExec.XHalts.ext_call)
+  RattleVerify.Evm.xrunFrom_of_runFrom RattleVerify.Proof.XExec.XHalts.ext_call
+  RattleVerify.Proof.Lowering.add_guard_2var_iff RattleVerify.Proof.Lowering.sub_guard_2var_iff
+  RattleVerify.Proof.Lowering.mul_guard_2var_iff RattleVerify.Proof.Lowering.div_rem_guard_iff
+  RattleVerify.Proof.Lowering.add_guard_const_iff RattleVerify.Proof.Lowering.sub_guard_const_iff
+  RattleVerify.Proof.Lowering.mul_guard_const_iff
+  RattleVerify.Proof.Lowering.lowerFn_eval RattleVerify.Proof.Lowering.lowerFn_correct
+  RattleVerify.Proof.Lowering.admits_iff_eval_some RattleVerify.Proof.Lowering.admits_iff_yul_returns
+  RattleVerify.Proof.Lowering.admitted_path_computes_result
+  RattleVerify.Proof.Lowering.inlineHelper_wf RattleVerify.Proof.Lowering.call_inlining_preserves_mir
+  RattleVerify.Proof.Lowering.call_inlining_preserves
+  RattleVerify.Proof.Lowering.mul_guard_fails_at_256
+  RattleVerify.Proof.Lowering.eager_arm_fails_short_circuit)
 unbound_json=$(axioms_json "${unbound[@]}") || die "missing axiom audit line for an unbound theorem"
-unbound_scope="RFC 0018/0020/0024: proved over RattleVerify.Evm, RattleVerify.Calls and Spec.Pool, checked in this run; listed apart from this binding"
+unbound_scope="RFC 0018/0020/0022/0024: proved over RattleVerify.Evm, RattleVerify.Calls, Spec.Pool, and Proof.Lowering, checked in this run; listed apart from this binding"
 
 # --- Three-contract swap (RFC 0020) and full exchange lifecycle (RFC 0024) modes. ---------------
 if ((multi_mode)); then
