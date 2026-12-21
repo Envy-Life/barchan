@@ -23,14 +23,14 @@ use serde_json::{Map, Value, json};
 
 use super::{Report, malformed, unknown_calls};
 use crate::address::Address;
-use crate::artifacts::{published, sha256_hex};
+use crate::artifacts::{self, Published, published, require_profile, sha256_hex};
 use crate::codegen::abi::{AbiFunction, keccak256};
 use crate::contract::Runner;
 use crate::oracle::world::{Kind, Outcome as Expected, World};
 use crate::oracle::{Oracle, selector, word};
 use crate::scenarios::{Deployments, Line, LineKind};
 use crate::tools::anvil::{self, Log, Mined, Node, Outcome, ReadAnswer, ReadQuery, Trace};
-use crate::tools::solc;
+use crate::tools::solc::{self, Profile};
 use crate::wrapper::Wrapper;
 
 /// The schema of the record `run_deployments` returns.
@@ -50,13 +50,16 @@ pub struct ArtifactSet {
     pub functions: Option<Vec<AbiFunction>>,
     /// The model its `ORACLE` selects.
     pub kind: Kind,
+    /// The solc settings the bytecode was compiled with. Every set of one run must share it (RFC 0025).
+    pub profile: Profile,
 }
 
 impl ArtifactSet {
-    /// A published stateful contract plan in `dir`, under the model `oracle` selects. Its ABI must have every
-    /// function the model needs.
-    pub fn published(dir: &Path, oracle: &Oracle) -> Result<ArtifactSet> {
-        let p = published(dir)?;
+    /// Builds an artifact set from an already verified [`Published`] directory in `dir`, under the model `oracle`
+    /// selects. Its ABI must have every function the model needs, and its `build.json` must record `profile`
+    /// (RFC 0025).
+    pub fn from_published(dir: &Path, p: Published, oracle: &Oracle, profile: Profile) -> Result<ArtifactSet> {
+        require_profile(dir, p.profile, profile)?;
         let Some(Wrapper::Contract(plan)) = &p.wrapper else {
             bail!("{} has no contract plan; SCENARIOS apply only to an EVM.json version 2 contract", dir.display());
         };
@@ -69,12 +72,20 @@ impl ArtifactSet {
                 bail!("{}: the contract has no `{signature}`, which its model needs", dir.display());
             }
         }
-        Ok(ArtifactSet { creation: p.creation, runtime: p.runtime, functions: Some(p.abi.functions), kind })
+        let (creation, runtime, functions, profile) = (p.creation, p.runtime, Some(p.abi.functions), p.profile);
+        Ok(ArtifactSet { creation, runtime, functions, kind, profile })
     }
 
-    /// Bytecode from elsewhere, such as a hand-written Solidity reference, under the model `oracle` selects.
-    pub fn bytecode(creation: Vec<u8>, runtime: Vec<u8>, oracle: &Oracle) -> Result<ArtifactSet> {
-        Ok(ArtifactSet { creation, runtime, functions: None, kind: Kind::of(oracle)? })
+    /// A published stateful contract plan in `dir`, under the model `oracle` selects. Its ABI must have every
+    /// function the model needs, and its `build.json` must record the run's `profile` (RFC 0025).
+    pub fn published(dir: &Path, oracle: &Oracle, profile: Profile) -> Result<ArtifactSet> {
+        Self::from_published(dir, published(dir)?, oracle, profile)
+    }
+
+    /// Bytecode from elsewhere, such as a hand-written Solidity reference compiled under `profile`, under the
+    /// model `oracle` selects.
+    pub fn bytecode(creation: Vec<u8>, runtime: Vec<u8>, oracle: &Oracle, profile: Profile) -> Result<ArtifactSet> {
+        Ok(ArtifactSet { creation, runtime, functions: None, kind: Kind::of(oracle)?, profile })
     }
 }
 
@@ -119,6 +130,7 @@ fn run_deployments_inner(
     d: &Deployments,
     keep_record: bool,
 ) -> Result<(Report, Option<Value>)> {
+    check_one_profile(sets)?;
     for (name, set) in &d.contracts {
         let Some(artifacts) = sets.get(set) else { bail!("contract `{name}` deploys set `{set}`, which is not given") };
         for line in d.steps.iter().filter(|l| l.contract == *name) {
@@ -185,12 +197,15 @@ fn run_deployments_inner(
         let digests: Map<String, Value> = sets
             .iter()
             .map(|(name, s)| {
-                let digest = json!({
+                let mut digest = json!({
                     "creation_bytes": s.creation.len(),
                     "runtime_bytes": s.runtime.len(),
                     "creation_sha256": sha256_hex(&s.creation),
                     "runtime_sha256": sha256_hex(&s.runtime),
                 });
+                if let Some(name) = artifacts::recorded_profile(s.profile) {
+                    digest["profile"] = name.into();
+                }
                 (name.clone(), digest)
             })
             .collect();
@@ -204,6 +219,19 @@ fn run_deployments_inner(
         None
     };
     Ok((report, record))
+}
+
+/// Fails if `sets` mix solc profiles: a run compares contracts built under one set of compiler settings.
+fn check_one_profile(sets: &BTreeMap<String, ArtifactSet>) -> Result<()> {
+    let mut by_profile = BTreeMap::<Profile, Vec<&str>>::new();
+    for (name, set) in sets {
+        by_profile.entry(set.profile).or_default().push(name);
+    }
+    if by_profile.len() > 1 {
+        let groups: Vec<String> = by_profile.iter().map(|(p, names)| format!("{p}: {}", names.join(", "))).collect();
+        bail!("the artifact sets mix solc profiles ({}); build every set with the same --profile", groups.join("; "));
+    }
+    Ok(())
 }
 
 impl Run<'_> {
@@ -512,4 +540,26 @@ fn check_outcome(
 /// Bytes as a `0x`-prefixed hex string.
 fn hex_of(b: &[u8]) -> String {
     format!("0x{}", hex::encode(b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_rejects_sets_that_mix_profiles() {
+        let oracle = Oracle::parse("token supply 0 balances 1 allowances 2").unwrap();
+        let set = |profile| ArtifactSet::bytecode(vec![0], vec![0], &oracle, profile).unwrap();
+        for p in Profile::ALL {
+            let same = BTreeMap::from([("a".to_owned(), set(p)), ("b".to_owned(), set(p))]);
+            check_one_profile(&same).unwrap();
+        }
+        let mixed = BTreeMap::from([
+            ("pool".to_owned(), set(Profile::Optimized)),
+            ("token".to_owned(), set(Profile::Default)),
+            ("token_alt".to_owned(), set(Profile::Optimized)),
+        ]);
+        let err = check_one_profile(&mixed).unwrap_err().to_string();
+        assert!(err.contains("default: token; optimized: pool, token_alt"), "{err}");
+    }
 }

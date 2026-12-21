@@ -14,6 +14,7 @@ use rattle_evm::codegen::abi::Abi;
 use rattle_evm::codegen::yul;
 use rattle_evm::mir::export::{self, Export};
 use rattle_evm::mir::validate::validate;
+use rattle_evm::tools::solc::Profile;
 use rattle_evm::wrapper::{Source, Wrapper, WrapperFile};
 
 /// The path of `<rel>` in the repository.
@@ -101,8 +102,14 @@ pub fn fake_solc(dir: &Path) -> PathBuf {
     path
 }
 
-/// Builds `fixture` into `<out>/<crate>/`, wrapped by `config` if given, and returns that directory.
+/// Builds `fixture` into `<out>/<crate>/` under the default profile, wrapped by `config` if given, and returns
+/// that directory.
 pub fn publish(out: &Path, solc: &Path, fixture: &str, config: Option<&str>) -> PathBuf {
+    publish_with(out, solc, fixture, config, Profile::Default)
+}
+
+/// Like `publish`, under the solc `profile`.
+pub fn publish_with(out: &Path, solc: &Path, fixture: &str, config: Option<&str>, profile: Profile) -> PathBuf {
     let text = text(fixture);
     let export = export::parse(&text).unwrap();
     let opts = Options {
@@ -110,6 +117,7 @@ pub fn publish(out: &Path, solc: &Path, fixture: &str, config: Option<&str>) -> 
         export_bytes: text.as_bytes(),
         out_root: out,
         solc,
+        profile,
         proof: json!({ "status": "unchecked" }),
         inputs: vec![],
     };
@@ -135,12 +143,13 @@ pub fn tools() -> (PathBuf, PathBuf) {
 }
 
 /// Replaces the published bytecode with that of `yul` and records its digests, which replay accepts
-/// because it does not recompile. The crate and object names come from the manifest.
+/// because it does not recompile. The crate and object names and the solc profile come from the manifest.
 pub fn swap_bytecode(dir: &Path, solc: &Path, yul: &str) {
     let mut m = manifest(dir);
     let contract = &m["contract"];
     let (file, object) = (format!("{}.yul", contract["crate"].as_str().unwrap()), contract["object"].as_str().unwrap());
-    let compiled = rattle_evm::tools::solc::compile(solc, &file, object, yul).unwrap();
+    let profile = artifacts::profile_of(&m).unwrap();
+    let compiled = rattle_evm::tools::solc::compile(solc, &file, object, yul, profile).unwrap();
     for (name, code) in [("creation.hex", &compiled.creation), ("runtime.hex", &compiled.runtime)] {
         let text = format!("0x{}\n", hex::encode(code));
         std::fs::write(dir.join(name), &text).unwrap();

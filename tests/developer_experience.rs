@@ -88,6 +88,7 @@ fn publish_proved_counter(proj: &Path, solc_path: &Path) -> PathBuf {
         export_bytes: export_text.as_bytes(),
         out_root: &out_root,
         solc: solc_path,
+        profile: solc::Profile::Default,
         proof: json!({ "status": artifacts::PROVED }),
         inputs,
     };

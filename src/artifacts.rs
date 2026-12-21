@@ -14,7 +14,7 @@ use crate::codegen::{self, yul};
 use crate::mir::export::{self, Export};
 use crate::mir::ir::Function;
 use crate::mir::validate::validate_export;
-use crate::tools::solc;
+use crate::tools::solc::{self, Profile};
 use crate::wrapper::{self, Wrapper, WrapperFile};
 
 /// The manifest schema of a pure contract built from a schema 2 export (RFC 0001).
@@ -72,6 +72,8 @@ pub struct Options<'a> {
     /// Artifacts go to `<out_root>/<crate>/`.
     pub out_root: &'a Path,
     pub solc: &'a Path,
+    /// The solc settings to compile with, recorded in `build.json`'s `evm` (RFC 0025).
+    pub profile: Profile,
     /// What the caller established about the Rattle proof, recorded verbatim in `build.json`. Its `status`
     /// is `proved` only when the proofs were checked.
     pub proof: Value,
@@ -86,6 +88,8 @@ pub struct Built {
     pub functions: Vec<(String, String)>,
     pub creation_len: usize,
     pub runtime_len: usize,
+    /// The solc settings the bytecode was compiled with.
+    pub profile: Profile,
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -108,7 +112,7 @@ pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
     validate_export(export)?;
     let (abi, source) = codegen::contract(export, wrapper.map(|w| &w.wrapper))?;
     let yul_name = format!("{}.yul", export.crate_name);
-    let compiled = solc::compile(opts.solc, &yul_name, &yul::object_name(&export.crate_name), &source)?;
+    let compiled = solc::compile(opts.solc, &yul_name, &yul::object_name(&export.crate_name), &source, opts.profile)?;
 
     let hex_file = |code: &[u8]| format!("0x{}\n", hex::encode(code)).into_bytes();
     let contents = [
@@ -171,7 +175,7 @@ pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
     put("proof", opts.proof.clone());
     put("inputs", inputs.into());
     put("tools", json!({ "rattle_evm": env!("CARGO_PKG_VERSION"), "solc": solc::VERSION }));
-    put("evm", json!({ "target": solc::EVM_VERSION, "optimizer": false }));
+    put("evm", evm(opts.profile));
     put("outputs", outputs.into());
     let manifest = Value::Object(manifest);
     files.push(("build.json".into(), pretty(&manifest)));
@@ -183,7 +187,83 @@ pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
         functions: abi.functions.iter().map(|a| (a.signature(), a.selector_hex())).collect(),
         creation_len: compiled.creation.len(),
         runtime_len: compiled.runtime.len(),
+        profile: opts.profile,
     })
+}
+
+/// The optimizer value recorded in `build.json` and benchmark reports for `profile` (RFC 0025): `false` for the
+/// default so existing outputs stay byte-identical, else solc's exact `optimizer` settings object.
+pub fn recorded_optimizer(profile: Profile) -> Value {
+    match profile {
+        Profile::Default => Value::Bool(false),
+        Profile::Optimized => profile.optimizer(),
+    }
+}
+
+/// The `profile` label recorded in manifests, deployment records and benchmark reports (RFC 0025): absent for
+/// the default so existing outputs stay byte-identical, else the profile's name.
+pub fn recorded_profile(profile: Profile) -> Option<&'static str> {
+    match profile {
+        Profile::Default => None,
+        Profile::Optimized => Some(profile.name()),
+    }
+}
+
+/// `build.json`'s `evm` for a build under `profile` (RFC 0025). The default keeps its original
+/// `{"target":"cancun","optimizer":false}`, so default manifests are unchanged; any other profile records solc's
+/// exact `optimizer` settings object and names itself.
+pub fn evm(profile: Profile) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("target".into(), solc::EVM_VERSION.into());
+    map.insert("optimizer".into(), recorded_optimizer(profile));
+    if let Some(name) = recorded_profile(profile) {
+        map.insert("profile".into(), name.into());
+    }
+    Value::Object(map)
+}
+
+/// The profile that `manifest`'s `evm` records. Fails unless `evm` is exactly what `evm` writes for one profile:
+/// an unknown profile, another target, a missing field or optimizer settings that differ from the named profile's
+/// are all rejected, so provenance is never guessed.
+pub fn profile_of(manifest: &Value) -> Result<Profile> {
+    let recorded = &manifest["evm"];
+    if let Some(p) = Profile::ALL.into_iter().find(|p| *recorded == evm(*p)) {
+        return Ok(p);
+    }
+    match &recorded["profile"] {
+        Value::String(name) if Profile::parse(name).is_none() => {
+            let names = Profile::ALL.map(Profile::name).join(", ");
+            bail!("`evm.profile` is `{name}`, which is not a known profile ({names})")
+        }
+        _ => bail!(
+            "`evm` is {recorded}, which matches no profile; expected exactly one of {}",
+            Profile::ALL.map(|p| evm(p).to_string()).join(" or ")
+        ),
+    }
+}
+
+/// RFC 0025: fails unless `dir`, which `build.json` says was built under `built`, matches the profile a run
+/// `requested`. Every consumer that loads a published directory for a run of one profile reports a mismatch
+/// with this message.
+pub fn require_profile(dir: &Path, built: Profile, requested: Profile) -> Result<()> {
+    ensure!(
+        built == requested,
+        "{}: built with the {} profile, but this run uses the {} profile; rebuild it with --profile {}",
+        dir.display(),
+        built.name(),
+        requested.name(),
+        requested.name()
+    );
+    Ok(())
+}
+
+/// RFC 0025: recompiles `dir`'s published `<crate>.yul` with `solc` under the profile `build.json` records and
+/// fails unless the result is exactly `creation.hex` and `runtime.hex`. A relabelled `evm`, even with every
+/// digest intact, then cannot pass one profile's bytes off as another's. Returns the checked profile.
+pub fn check_reproduced(dir: &Path, solc: &Path) -> Result<Profile> {
+    let p = published(dir)?;
+    p.check_reproduced(dir, solc)?;
+    Ok(p.profile)
 }
 
 fn source_item(f: &Function) -> Value {
@@ -364,25 +444,57 @@ fn published_export(dir: &Path) -> Result<Export> {
 
 /// A verified artifact directory: its decoded export, wrapper and ABI, and the bytecode to deploy.
 pub struct Published {
+    /// The solc settings that `build.json` records for the bytecode.
+    pub profile: Profile,
     pub export: Export,
     pub wrapper: Option<Wrapper>,
     pub abi: Abi,
     pub creation: Vec<u8>,
     pub runtime: Vec<u8>,
+    solc_version: Option<String>,
+    yul: String,
 }
 
-/// Reads `dir` and checks that it is one complete build. Beyond the digests, a schema 3 directory must hold
-/// exactly the expected files, and its configuration, endpoints, Yul and ABI must be what the translator
-/// derives from its `mir.txt` and `EVM.json`. Nothing here starts a node.
+impl Published {
+    /// RFC 0025: checks that `build.json` records the pinned `solc` version and recompiles `<crate>.yul` with
+    /// `solc` under the recorded profile, failing unless the result is exactly `creation.hex` and `runtime.hex`.
+    pub fn check_reproduced(&self, dir: &Path, solc: &Path) -> Result<()> {
+        ensure!(
+            self.solc_version.as_deref() == Some(solc::VERSION),
+            "{}: built with solc {}, requires {}",
+            dir.display(),
+            self.solc_version.as_deref().unwrap_or("unknown"),
+            solc::VERSION
+        );
+        let crate_name = &self.export.crate_name;
+        let yul_name = format!("{crate_name}.yul");
+        let path = dir.join(&yul_name);
+        let compiled = solc::compile(solc, &yul_name, &yul::object_name(crate_name), &self.yul, self.profile)
+            .with_context(|| format!("could not recompile {}", path.display()))?;
+        ensure!(
+            compiled.creation == self.creation && compiled.runtime == self.runtime,
+            "{}: solc {} under the {} profile that build.json records does not reproduce creation.hex and runtime.hex \
+             from {yul_name}; the recorded `evm` does not describe these bytes",
+            dir.display(),
+            solc::VERSION,
+            self.profile.name()
+        );
+        Ok(())
+    }
+}
+
+/// Reads `dir` and checks that it is one complete build. Beyond the digests, the directory must hold exactly
+/// the expected files, its Yul and ABI must match what the translator derives from `mir.txt` and `EVM.json`,
+/// and a layered manifest's recorded configuration, endpoints and MIR items must match too. Nothing here starts
+/// a node.
 pub fn published(dir: &Path) -> Result<Published> {
     let manifest = read_verified(dir)?;
+    let profile = profile_of(&manifest).with_context(|| dir.join("build.json").display().to_string())?;
     let export = published_export(dir)?;
     let wrapper = read_wrapper(dir, &manifest)?;
     let (abi, source) = codegen::contract(&export, wrapper.as_ref())?;
-    if layered(&manifest["schema"]) {
-        check_derived(dir, &manifest, &export, &abi, &source, wrapper.is_some())?;
-    }
-    // The labels must describe mir.txt: a relabelled manifest would have skipped the checks above.
+    check_derived(dir, &manifest, &export, &abi, &source, wrapper.is_some())?;
+    // The labels must describe mir.txt: a relabelled manifest would have skipped layered checks above.
     let at = dir.join("build.json");
     let schema = schema_for(&export, wrapper.as_ref());
     ensure!(
@@ -398,11 +510,14 @@ pub fn published(dir: &Path) -> Result<Published> {
         at.display()
     );
     Ok(Published {
+        profile,
         export,
         wrapper,
         abi,
         creation: read_hex(&dir.join("creation.hex"))?,
         runtime: read_hex(&dir.join("runtime.hex"))?,
+        solc_version: manifest["tools"]["solc"].as_str().map(str::to_owned),
+        yul: source,
     })
 }
 
@@ -430,8 +545,9 @@ fn read_wrapper(dir: &Path, manifest: &Value) -> Result<Option<Wrapper>> {
     Ok(Some(w))
 }
 
-/// Checks a schema 3 directory against what the translator derives from its `mir.txt` and wrapper: exactly
-/// the expected files, the recorded endpoints and MIR items, and the saved Yul and ABI.
+/// Checks a published directory against what the translator derives from its `mir.txt` and wrapper: for every
+/// schema, exactly the expected files and the saved Yul and ABI; for layered schemas, also the recorded
+/// endpoints and MIR items.
 fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: &str, wrapped: bool) -> Result<()> {
     let build_json = dir.join("build.json");
     let at = build_json.display();
@@ -449,14 +565,16 @@ fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: 
         listed == expected && present == expected,
         "{at}: expected exactly the outputs {expected:?}; build.json lists {listed:?} and the directory holds {present:?}"
     );
-    ensure!(
-        manifest["endpoints"] == endpoints(export, abi),
-        "{at}: `endpoints` differ from those the wrapper and MIR define"
-    );
-    ensure!(
-        manifest["mir"] == json!({ "schema": export.schema, "items": source_items(export) }),
-        "{at}: `mir` does not describe mir.txt"
-    );
+    if layered(&manifest["schema"]) {
+        ensure!(
+            manifest["endpoints"] == endpoints(export, abi),
+            "{at}: `endpoints` differ from those the wrapper and MIR define"
+        );
+        ensure!(
+            manifest["mir"] == json!({ "schema": export.schema, "items": source_items(export) }),
+            "{at}: `mir` does not describe mir.txt"
+        );
+    }
     let yul_name = format!("{}.yul", export.crate_name);
     ensure!(
         fs::read_to_string(dir.join(&yul_name))? == yul,
@@ -530,5 +648,64 @@ mod tests {
         assert_eq!(fs::read(dir.join("abi.json")).unwrap(), b"[1]\n");
         let meta4 = fs::metadata(dir.join("build.json")).unwrap();
         assert_ne!(meta4.ino(), meta3.ino());
+    }
+
+    /// The default `evm` is byte-for-byte what every committed manifest records.
+    #[test]
+    fn default_evm_is_unchanged() {
+        assert_eq!(
+            String::from_utf8(pretty(&evm(Profile::Default))).unwrap(),
+            concat!("{\n", "  \"target\": \"cancun\",\n", "  \"optimizer\": false\n", "}\n")
+        );
+        assert_eq!(
+            evm(Profile::Optimized).to_string(),
+            r#"{"target":"cancun","optimizer":{"enabled":true,"runs":200},"profile":"optimized"}"#
+        );
+    }
+
+    #[test]
+    fn every_profile_round_trips_through_the_manifest() {
+        for p in Profile::ALL {
+            assert_eq!(profile_of(&json!({ "evm": evm(p) })).unwrap(), p, "{}", p.name());
+        }
+    }
+
+    #[test]
+    fn manifests_that_name_no_exact_profile_are_rejected() {
+        let optimized = evm(Profile::Optimized);
+        let with = |key: &str, value: Value| {
+            let mut e = optimized.clone();
+            e[key] = value;
+            e
+        };
+        let cases = [
+            ("no evm", Value::Null, "matches no profile"),
+            ("unknown profile", with("profile", json!("fast")), "`fast`, which is not a known profile"),
+            ("profile of the wrong type", with("profile", json!(1)), "matches no profile"),
+            ("other runs", with("optimizer", json!({ "enabled": true, "runs": 1 })), "matches no profile"),
+            ("optimizer off but named optimized", with("optimizer", json!(false)), "matches no profile"),
+            (
+                "optimized without its name",
+                json!({ "target": "cancun", "optimizer": Profile::Optimized.optimizer() }),
+                "matches no profile",
+            ),
+            (
+                "default naming itself",
+                json!({ "target": "cancun", "optimizer": false, "profile": "default" }),
+                "matches no profile",
+            ),
+            (
+                "default with an optimizer object",
+                json!({ "target": "cancun", "optimizer": { "enabled": false } }),
+                "matches no profile",
+            ),
+            ("another target", with("target", json!("paris")), "matches no profile"),
+            ("a missing target", json!({ "optimizer": false }), "matches no profile"),
+            ("an extra field", with("runs", json!(200)), "matches no profile"),
+        ];
+        for (what, recorded, needle) in cases {
+            let err = profile_of(&json!({ "evm": recorded })).expect_err(what).to_string();
+            assert!(err.contains(needle), "{what}: expected `{needle}`, got `{err}`");
+        }
     }
 }

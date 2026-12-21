@@ -14,7 +14,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use crate::artifacts::sha256_hex;
+use crate::artifacts::{self, Published, published, sha256_hex};
 use crate::codegen::abi::{AbiFunction, AbiType, word};
 use crate::contract::Runner;
 use crate::mir::interp::interpret;
@@ -26,7 +26,6 @@ use crate::tools::solc;
 use crate::vectors::Vectors;
 use crate::wrapper::Wrapper;
 
-use crate::artifacts::{Published, published};
 pub use caller::forwarder_creation;
 pub use deployments::{ArtifactSet, DEPLOYMENTS_SCHEMA, run_deployments, run_deployments_report};
 
@@ -129,14 +128,18 @@ fn run_scenarios_inner(
     let record = if keep_record {
         let manifest = dir.join("build.json");
         let build_json = std::fs::read(&manifest).with_context(|| format!("could not read {}", manifest.display()))?;
+        let mut artifacts = json!({
+            "build_json_sha256": sha256_hex(&build_json),
+            "creation_sha256": sha256_hex(&p.creation),
+            "runtime_sha256": sha256_hex(&p.runtime),
+        });
+        if let Some(name) = artifacts::recorded_profile(p.profile) {
+            artifacts["profile"] = name.into();
+        }
         Some(json!({
             "schema": DEPLOYMENT_SCHEMA,
             "chain": { "id": node.chain_id()?, "hardfork": solc::EVM_VERSION, "anvil": anvil::VERSION },
-            "artifacts": {
-                "build_json_sha256": sha256_hex(&build_json),
-                "creation_sha256": sha256_hex(&p.creation),
-                "runtime_sha256": sha256_hex(&p.runtime),
-            },
+            "artifacts": artifacts,
             "steps": steps,
         }))
     } else {

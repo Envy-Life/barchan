@@ -2,7 +2,9 @@
 //! fresh Anvil deployments.
 //!
 //! Two comparisons run on the same multi-contract `SCENARIOS` script (`suite`) under pinned `solc` (`0.8.30`,
-//! `cancun`, `optimizer: false`) and Anvil (`1.5.1`):
+//! `cancun`) and Anvil (`1.5.1`), with one solc profile (RFC 0025) for every contract on both sides: by default
+//! `optimizer: false`, and under `Profile::Optimized` the Solidity references get the same optimizer settings
+//! as the Rattle artifacts:
 //!
 //! 1. `pool_over_rattle_tokens`: Rattle `pool` vs Solidity `ReferencePool` over the same Rattle tokens
 //!    (`token` and `token_alt`).
@@ -28,7 +30,8 @@ use crate::artifacts;
 use crate::evmtest::{self, ArtifactSet, DEPLOYMENTS_SCHEMA};
 use crate::oracle::Oracle;
 use crate::scenarios::Deployments;
-use crate::tools::{anvil, solc};
+use crate::tools::anvil;
+use crate::tools::solc::{self, Profile};
 
 pub use suite::{MeasuredStep, Suite, suite};
 
@@ -66,6 +69,8 @@ pub struct Config<'a> {
     pub solc: &'a Path,
     /// Path to the pinned `anvil` binary.
     pub anvil: &'a Path,
+    /// The solc profile every Rattle artifact must record and the Solidity references are compiled with.
+    pub profile: Profile,
 }
 
 /// Operation grouping for the RFC 0020 benchmark tables.
@@ -218,8 +223,8 @@ pub struct BenchmarkReport {
     pub solc_version: String,
     /// EVM hardfork target (`cancun`).
     pub evm_version: String,
-    /// Whether the `solc` optimizer was enabled (`false`).
-    pub optimizer: bool,
+    /// The solc profile of every compared contract, which fixes the optimizer settings.
+    pub profile: Profile,
     /// Pinned Anvil version.
     pub anvil_version: String,
     /// Anvil chain id observed during the runs.
@@ -238,35 +243,43 @@ pub struct BenchmarkReport {
 pub fn run(cfg: &Config<'_>) -> Result<BenchmarkReport> {
     solc::check_version(cfg.solc)?;
     anvil::check_version(cfg.anvil)?;
+    check_published_settings(&[cfg.pool, cfg.token, cfg.token_alt], cfg.profile)?;
 
-    let (pool_oracle, rattle_pool) = load_rattle_set(cfg.pool, SET_POOL, POOL_ORACLE)?;
-    let (token_oracle, rattle_token) = load_rattle_set(cfg.token, SET_TOKEN, TOKEN_ORACLE)?;
-    let (_, rattle_token_alt) = load_rattle_set(cfg.token_alt, SET_TOKEN_ALT, TOKEN_ALT_ORACLE)?;
-
-    let ref_pool_compiled = solc::compile_solidity(cfg.solc, cfg.reference_pool)
-        .with_context(|| format!("could not compile {}", cfg.reference_pool.display()))?;
-    let ref_token_compiled = solc::compile_solidity(cfg.solc, cfg.reference_token)
-        .with_context(|| format!("could not compile {}", cfg.reference_token.display()))?;
-
-    let sol_pool = ArtifactSet::bytecode(ref_pool_compiled.creation, ref_pool_compiled.runtime, &pool_oracle)?;
-    let sol_token = ArtifactSet::bytecode(ref_token_compiled.creation, ref_token_compiled.runtime, &token_oracle)?;
+    // "Match optimizer settings for any Solidity comparison" (RFC 0025): the references get the Rattle profile.
+    let reference = |path: &Path, oracle_spec: &str| -> Result<ArtifactSet> {
+        let oracle = Oracle::parse(oracle_spec).expect("built-in benchmark oracle is valid");
+        let compiled = solc::compile_solidity(cfg.solc, path, cfg.profile)
+            .with_context(|| format!("could not compile {}", path.display()))?;
+        ArtifactSet::bytecode(compiled.creation, compiled.runtime, &oracle, cfg.profile)
+    };
+    let (rattle_pool, rattle_token, rattle_token_alt, sol_pool, sol_token) =
+        std::thread::scope(|scope| -> Result<_> {
+            let pool = scope.spawn(|| load_rattle_set(cfg, cfg.pool, SET_POOL, POOL_ORACLE));
+            let token = scope.spawn(|| load_rattle_set(cfg, cfg.token, SET_TOKEN, TOKEN_ORACLE));
+            let token_alt = scope.spawn(|| load_rattle_set(cfg, cfg.token_alt, SET_TOKEN_ALT, TOKEN_ALT_ORACLE));
+            let sol_pool = scope.spawn(|| reference(cfg.reference_pool, POOL_ORACLE));
+            let sol_token = scope.spawn(|| reference(cfg.reference_token, TOKEN_ORACLE));
+            Ok((join(pool)?, join(token)?, join(token_alt)?, join(sol_pool)?, join(sol_token)?))
+        })?;
 
     let s = suite();
 
-    // Run 1: full Rattle deployment (pool + token + token_alt) on a fresh Anvil node.
+    // Run all three fresh Anvil comparisons concurrently, unwrapping results in fixed order.
     let rattle_sets = deployment_sets(rattle_pool, rattle_token.clone(), rattle_token_alt.clone());
-    let (rattle_passed, rattle_record) =
-        run_side("rattle (pool + token + token_alt)", &rattle_sets, cfg.anvil, &s.deployments)?;
-
-    // Run 2: Solidity ReferencePool over the same Rattle tokens (token + token_alt) on a fresh Anvil node.
     let mixed_sets = deployment_sets(sol_pool.clone(), rattle_token, rattle_token_alt);
-    let (mixed_passed, mixed_record) =
-        run_side("solidity (ReferencePool over Rattle tokens)", &mixed_sets, cfg.anvil, &s.deployments)?;
-
-    // Run 3: complete Solidity deployment (ReferencePool + ReferenceToken + ReferenceToken) on a fresh Anvil node.
     let sol_full_sets = deployment_sets(sol_pool, sol_token.clone(), sol_token);
-    let (sol_full_passed, sol_full_record) =
-        run_side("solidity (ReferencePool + ReferenceToken)", &sol_full_sets, cfg.anvil, &s.deployments)?;
+    let ((rattle_passed, rattle_record), (mixed_passed, mixed_record), (sol_full_passed, sol_full_record)) =
+        std::thread::scope(|scope| -> Result<_> {
+            let rattle =
+                scope.spawn(|| run_side("rattle (pool + token + token_alt)", &rattle_sets, cfg.anvil, &s.deployments));
+            let mixed = scope.spawn(|| {
+                run_side("solidity (ReferencePool over Rattle tokens)", &mixed_sets, cfg.anvil, &s.deployments)
+            });
+            let sol_full = scope.spawn(|| {
+                run_side("solidity (ReferencePool + ReferenceToken)", &sol_full_sets, cfg.anvil, &s.deployments)
+            });
+            Ok((join(rattle)?, join(mixed)?, join(sol_full)?))
+        })?;
 
     let pool_over_rattle_tokens = compare_records(
         "pool_over_rattle_tokens",
@@ -304,7 +317,7 @@ pub fn run(cfg: &Config<'_>) -> Result<BenchmarkReport> {
         schema: BENCHMARK_SCHEMA.to_owned(),
         solc_version: solc::VERSION.to_owned(),
         evm_version: solc::EVM_VERSION.to_owned(),
-        optimizer: false,
+        profile: cfg.profile,
         anvil_version: anvil::VERSION.to_owned(),
         chain_id,
         contracts,
@@ -333,6 +346,14 @@ pub fn compare_records(
         "{name}: chain metadata differs or is missing (rattle {}, solidity {})",
         rattle_record["chain"],
         solidity_record["chain"]
+    );
+    let r_profile = record_profile(rattle_record, name, "rattle")?;
+    let s_profile = record_profile(solidity_record, name, "solidity")?;
+    ensure!(
+        r_profile == s_profile,
+        "{name}: profile mismatch between records (rattle {}, solidity {})",
+        r_profile.unwrap_or("default"),
+        s_profile.unwrap_or("default")
     );
     ensure!(
         rattle_passed > 0 && solidity_passed > 0,
@@ -363,21 +384,59 @@ pub fn compare_records(
     })
 }
 
-fn load_rattle_set(dir: &Path, label: &str, oracle_spec: &str) -> Result<(Oracle, ArtifactSet)> {
-    check_published_settings(dir)?;
+/// The single `profile` recorded across every set of `record["sets"]`: `None` when absent on every set
+/// (default), or `Some(name)` when every set records that string. Rejects missing `sets`, non-string values
+/// or mixed profiles within a record.
+fn record_profile<'a>(record: &'a Value, name: &str, side: &str) -> Result<Option<&'a str>> {
+    let sets = record["sets"].as_object().with_context(|| format!("{name}: {side} record has no sets"))?;
+    let mut seen: Option<Option<&'a str>> = None;
+    for (set_name, entry) in sets {
+        let profile = match entry.get("profile") {
+            None => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            Some(other) => bail!("{name}: {side} set `{set_name}` has non-string `profile` {other}"),
+        };
+        if let Some(prev) = seen {
+            ensure!(
+                prev == profile,
+                "{name}: {side} record mixes profiles across sets ({} vs {})",
+                prev.unwrap_or("default"),
+                profile.unwrap_or("default")
+            );
+        } else {
+            seen = Some(profile);
+        }
+    }
+    Ok(seen.flatten())
+}
+
+fn join<T>(handle: std::thread::ScopedJoinHandle<'_, Result<T>>) -> Result<T> {
+    handle.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
+}
+
+/// Loads the Rattle set `label` from `dir` under the benchmark's profile. Before any node starts, its published
+/// Yul must recompile to exactly its bytecode under that profile, so the benchmark never trusts `evm` alone.
+fn load_rattle_set(cfg: &Config<'_>, dir: &Path, label: &str, oracle_spec: &str) -> Result<ArtifactSet> {
     let oracle = Oracle::parse(oracle_spec).expect("built-in benchmark oracle is valid");
-    let set = ArtifactSet::published(dir, &oracle)
+    let p = artifacts::published(dir)
         .with_context(|| format!("could not load Rattle {label} artifacts from {}", dir.display()))?;
-    Ok((oracle, set))
+    p.check_reproduced(dir, cfg.solc)?;
+    ArtifactSet::from_published(dir, p, &oracle, cfg.profile)
+        .with_context(|| format!("could not load Rattle {label} artifacts from {}", dir.display()))
 }
 
 fn deployment_sets(pool: ArtifactSet, token: ArtifactSet, token_alt: ArtifactSet) -> BTreeMap<String, ArtifactSet> {
     BTreeMap::from([(SET_POOL.to_owned(), pool), (SET_TOKEN.to_owned(), token), (SET_TOKEN_ALT.to_owned(), token_alt)])
 }
 
-/// Checks that a published Rattle artifact directory was built with the pinned compiler settings so both sides
-/// of the benchmark use matching `solc`, `evmVersion` and optimizer settings.
-fn check_published_settings(dir: &Path) -> Result<()> {
+/// Checks that every published Rattle artifact directory in `dirs` was built with the pinned compiler and the
+/// benchmark's `profile`, so every contract on both sides uses matching `solc`, `evmVersion` and optimizer
+/// settings. Since each directory must record `profile`, a mixed set is rejected.
+fn check_published_settings(dirs: &[&Path], profile: Profile) -> Result<()> {
+    dirs.iter().try_for_each(|dir| check_built_with(dir, profile))
+}
+
+fn check_built_with(dir: &Path, profile: Profile) -> Result<()> {
     let manifest = artifacts::read_verified(dir)?;
     ensure!(
         manifest["tools"]["solc"] == solc::VERSION,
@@ -386,20 +445,8 @@ fn check_published_settings(dir: &Path) -> Result<()> {
         manifest["tools"]["solc"],
         solc::VERSION
     );
-    ensure!(
-        manifest["evm"]["target"] == solc::EVM_VERSION,
-        "{}: built for EVM target {}, benchmark requires {}",
-        dir.display(),
-        manifest["evm"]["target"],
-        solc::EVM_VERSION
-    );
-    ensure!(
-        manifest["evm"]["optimizer"] == false,
-        "{}: built with optimizer {}, benchmark requires optimizer=false",
-        dir.display(),
-        manifest["evm"]["optimizer"]
-    );
-    Ok(())
+    let built = artifacts::profile_of(&manifest).with_context(|| dir.join("build.json").display().to_string())?;
+    artifacts::require_profile(dir, built, profile)
 }
 
 /// Runs `deployments` on a fresh Anvil node against `oracle::world::World` and refuses to continue on any
@@ -599,33 +646,63 @@ mod tests {
         })
     }
 
+    /// A minimal manifest that `check_published_settings` accepts for `profile`.
+    fn settings_manifest(profile: Profile) -> Value {
+        json!({
+            "schema": artifacts::SCHEMA_4,
+            "tools": { "solc": solc::VERSION },
+            "evm": artifacts::evm(profile),
+            "outputs": {},
+        })
+    }
+
+    fn write_manifest(dir: &Path, m: &Value) {
+        std::fs::write(dir.join("build.json"), artifacts::pretty(m)).unwrap();
+    }
+
     #[test]
     fn check_published_settings_rejects_mismatched_compiler_settings() {
         let tmp = tempfile::tempdir().unwrap();
-        let write_manifest = |m: &Value| {
-            std::fs::write(tmp.path().join("build.json"), artifacts::pretty(m)).unwrap();
-        };
-        let valid = json!({
-            "schema": artifacts::SCHEMA_4,
-            "tools": { "solc": solc::VERSION },
-            "evm": { "target": solc::EVM_VERSION, "optimizer": false },
-            "outputs": {},
-        });
-        write_manifest(&valid);
-        check_published_settings(tmp.path()).unwrap();
+        for profile in Profile::ALL {
+            let valid = settings_manifest(profile);
+            write_manifest(tmp.path(), &valid);
+            check_published_settings(&[tmp.path()], profile).unwrap();
 
-        type Mutate = fn(&mut Value);
-        let cases: [(&str, Mutate); 3] = [
-            ("built with solc", |m| m["tools"]["solc"] = json!("0.8.29")),
-            ("built for EVM target", |m| m["evm"]["target"] = json!("paris")),
-            ("optimizer=false", |m| m["evm"]["optimizer"] = json!(true)),
-        ];
-        for (needle, mutate) in cases {
-            let mut bad = valid.clone();
-            mutate(&mut bad);
-            write_manifest(&bad);
-            let err = check_published_settings(tmp.path()).unwrap_err();
-            assert!(err.to_string().contains(needle), "expected `{needle}`, got `{err}`");
+            type Mutate = fn(&mut Value);
+            let cases: [(&str, Mutate); 5] = [
+                ("built with solc", |m| m["tools"]["solc"] = json!("0.8.29")),
+                ("matches no profile", |m| m["evm"]["target"] = json!("paris")),
+                ("matches no profile", |m| m["evm"]["optimizer"] = json!({ "enabled": true, "runs": 1 })),
+                ("matches no profile", |m| m["evm"] = json!({ "target": solc::EVM_VERSION })),
+                ("not a known profile", |m| m["evm"]["profile"] = json!("fast")),
+            ];
+            for (needle, mutate) in cases {
+                let mut bad = valid.clone();
+                mutate(&mut bad);
+                write_manifest(tmp.path(), &bad);
+                let err = format!("{:#}", check_published_settings(&[tmp.path()], profile).unwrap_err());
+                assert!(err.contains(needle), "{}: expected `{needle}`, got `{err}`", profile.name());
+            }
+        }
+    }
+
+    #[test]
+    fn check_published_settings_rejects_mixed_profiles() {
+        let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+        let paths: Vec<&Path> = dirs.iter().map(|d| d.path()).collect();
+        for requested in Profile::ALL {
+            for odd in 0..3 {
+                for (i, dir) in paths.iter().enumerate() {
+                    let built =
+                        if i == odd { Profile::ALL.into_iter().find(|p| *p != requested).unwrap() } else { requested };
+                    write_manifest(dir, &settings_manifest(built));
+                }
+                let err = format!("{:#}", check_published_settings(&paths, requested).unwrap_err());
+                assert!(err.contains(&paths[odd].display().to_string()), "{err}");
+                assert!(err.contains(&format!("this run uses the {} profile", requested.name())), "{err}");
+            }
+            paths.iter().for_each(|dir| write_manifest(dir, &settings_manifest(requested)));
+            check_published_settings(&paths, requested).unwrap();
         }
     }
 
@@ -691,6 +768,23 @@ mod tests {
         let err = compare_records("test", "desc", &measured, 10, &r, 0, &s).unwrap_err();
         assert!(err.to_string().contains("positive model check counts"), "{err}");
 
+        // Mixed profiles between records or within one record's `sets` are rejected; matching profiles pass.
+        let mut r_opt = r.clone();
+        r_opt["sets"]["pool"]["profile"] = json!("optimized");
+        let mut s_opt = s.clone();
+        s_opt["sets"]["pool"]["profile"] = json!("optimized");
+        compare_records("test", "desc", &measured, 10, &r_opt, 10, &s_opt).unwrap();
+        let err = compare_records("test", "desc", &measured, 10, &r, 10, &s_opt).unwrap_err();
+        assert!(err.to_string().contains("profile mismatch between records"), "{err}");
+        let err = compare_records("test", "desc", &measured, 10, &r_opt, 10, &s).unwrap_err();
+        assert!(err.to_string().contains("profile mismatch between records"), "{err}");
+        let mut mixed_sets = r_opt.clone();
+        mixed_sets["sets"]["token"] = json!({
+            "creation_bytes": 50, "runtime_bytes": 40, "creation_sha256": "cc", "runtime_sha256": "dd"
+        });
+        let err = compare_records("test", "desc", &measured, 10, &mixed_sets, 10, &s_opt).unwrap_err();
+        assert!(err.to_string().contains("mixes profiles across sets"), "{err}");
+
         // Null == Null on args, output or logs cannot silently pass.
         type Mutate = fn(&mut Value);
         let null_cases: [(&str, Mutate); 3] = [
@@ -711,7 +805,7 @@ mod tests {
             schema: BENCHMARK_SCHEMA.to_owned(),
             solc_version: solc::VERSION.to_owned(),
             evm_version: solc::EVM_VERSION.to_owned(),
-            optimizer: false,
+            profile: Profile::Default,
             anvil_version: anvil::VERSION.to_owned(),
             chain_id: 31337,
             contracts: vec![ContractMetrics {
@@ -729,7 +823,23 @@ mod tests {
         };
         let json = report.json();
         assert_eq!(json["schema"], BENCHMARK_SCHEMA);
-        assert_eq!(json["toolchain"]["optimizer"], false);
+        // The default toolchain keeps RFC 0020's shape exactly; the optimized one records solc's settings object.
+        assert_eq!(
+            json["toolchain"],
+            json!({ "solc": solc::VERSION, "evm_version": "cancun", "optimizer": false, "anvil": anvil::VERSION, "chain_id": 31337 })
+        );
+        assert!(report.markdown().contains("(`evmVersion: cancun`, `optimizer: false`)\n"));
+        let optimized = BenchmarkReport { profile: Profile::Optimized, ..report.clone() };
+        let toolchain = &optimized.json()["toolchain"];
+        assert_eq!(toolchain["optimizer"], json!({ "enabled": true, "runs": 200 }));
+        assert_eq!(toolchain["profile"], "optimized");
+        let keys: Vec<&String> = toolchain.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["solc", "evm_version", "optimizer", "profile", "anvil", "chain_id"]);
+        assert!(
+            optimized.markdown().contains(
+                "(`evmVersion: cancun`, `optimizer: {\"enabled\":true,\"runs\":200}`, `profile: optimized`)\n"
+            )
+        );
         let md = report.markdown();
         assert!(md.contains("## Contract Bytecode and Deployment Gas"));
         assert!(md.contains("swapXForY(100, 906)"));
