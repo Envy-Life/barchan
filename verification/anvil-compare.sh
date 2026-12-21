@@ -22,9 +22,8 @@
 # prints the rows and exits 2 without results.
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd "$here/.." && pwd)
-die() { echo "error: $*" >&2; exit 1; }
+# shellcheck source=verification/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 usage="usage: anvil-compare.sh <artifact-dir> --out <dir> [--source <mir-export>]"
 artifacts=${1:?$usage}
@@ -36,24 +35,16 @@ if [[ $# -gt 3 ]]; then
   source_path=$(realpath -- "$5")
 fi
 artifacts=$(cd "$artifacts" && pwd -P)
-out=$(realpath -m -- "$3")   # resolved now, before the script changes directory
-case "$out/" in "$artifacts"/*) die "the results must not be written inside $artifacts" ;; esac
-[[ ! -e $out ]] || { echo "MISMATCH REPORT_EXISTS: $out already exists" >&2; exit 2; }
+out=$(fresh_out "$3" "$artifacts")   # resolved now, before the script changes directory
 
-# shellcheck source=verification/lean-env.sh
-source "$here/lean-env.sh"
 use_pinned_lean
-for tool in anvil curl jq sha256sum realpath xxd git; do
-  command -v "$tool" >/dev/null || die "$tool is not installed"
-done
-# The pin that src/tools/anvil.rs requires; the evidence is about this node.
-anvil_version=$(anvil --version | head -1)
-[[ $anvil_version == *1.5.1-v1.5.1* ]] || die "anvil is not 1.5.1: $anvil_version"
+require_tools curl jq sha256sum realpath xxd git
+require_anvil
 
-build_sha=$(sha256sum <"$artifacts/build.json" | cut -d' ' -f1)
+build_sha=$(sha "$artifacts/build.json")
 source_rel=null
 if [[ -n $source_path ]]; then
-  source_sha=$(sha256sum <"$source_path" | cut -d' ' -f1)
+  source_sha=$(sha "$source_path")
   recorded=$(jq -r '.inputs.mir_export.sha256 // empty' "$artifacts/build.json")
   [[ $source_sha == "$recorded" ]] \
     || die "$source_path (sha256 $source_sha) is not the export build.json records (${recorded:-none})"
@@ -62,9 +53,7 @@ if [[ -n $source_path ]]; then
     *) source_rel=$(jq -n --arg p "$source_path" '$p') ;;
   esac
 fi
-revision=$(git -C "$repo" rev-parse HEAD)
-# Whether the model sources differ from that revision, which would make the revision misleading.
-if [[ -z $(git -C "$repo" status --porcelain -- verification) ]]; then model_clean=true; else model_clean=false; fi
+set_provenance
 
 work=$(mktemp -d)
 anvil_pid=""
@@ -199,15 +188,16 @@ stage=$out.tmp.$$
 mkdir "$stage"
 cp "$work/results.tsv" "$stage/"
 jq -n --slurpfile b "$work/binding.json" --arg anvil "$anvil_version" \
-  --arg cases "$cases" --arg runtime_sha "$(printf '%s' "${runtime#0x}" | xxd -r -p | sha256sum | cut -d' ' -f1)" \
+  --arg cases "$cases" --arg runtime_sha "$(bytes_sha "$artifacts/runtime.hex")" \
   --argjson source "$source_rel" --arg build_sha "$build_sha" --arg revision "$revision" \
   --argjson model_clean "$model_clean" --arg method "$method" --arg columns "$columns" \
-  '{schema: "rattle-evm.anvil-compare/1", result: "agree", k: $b[0].k, kind: $b[0].kind, crate: $b[0].crate,
-    source: $source, build_json_sha256: $build_sha, revision: $revision, verification_clean: $model_clean,
+  '{schema: "rattle-evm.anvil-compare/2", result: "agree", k: $b[0].k, kind: $b[0].kind, crate: $b[0].crate,
     runtime_bytes_sha256: $runtime_sha, cases: ($cases | tonumber), anvil: $anvil, hardfork: "cancun",
-    method: $method,
-    invocation: "verification/anvil-compare.sh <artifact-dir> --out <new-dir> [--source <mir-export>]",
-    columns: $columns}' >"$stage/summary.json"
+    method: $method, columns: $columns,
+    provenance: {revision: $revision, verification_clean: $model_clean, source: $source,
+      build_json_sha256: $build_sha,
+      invocation: "verification/anvil-compare.sh <artifact-dir> --out <new-dir> [--source <mir-export>]"}}' \
+  >"$stage/summary.json"
 # Claim the directory atomically, then publish summary.json last: it is the success marker.
 mkdir "$out" 2>/dev/null || { echo "MISMATCH REPORT_EXISTS: $out already exists" >&2; exit 2; }
 mv "$stage/results.tsv" "$out/"

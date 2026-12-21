@@ -19,7 +19,7 @@ The repository is private, so the clone URL in the README works only for people 
 | Bazel | 9.3.1 | `rattle/.bazelversion`, digest in `setup-toolchain.sh` | `rattle-evm doctor` |
 | Bazel modules | Exact versions | `rattle/MODULE.bazel.lock` | `--lockfile_mode=error` in `rattle/.bazelrc` |
 | Anvil (Foundry) | 1.5.1 | `setup-toolchain.sh` (digest of the first verified download, since Foundry publishes attestations rather than digests) | `rattle-evm doctor`, `anvil-compare.sh` |
-| Lean | 4.33.1 | `verification/lean-toolchain`, digest in `setup-toolchain.sh` | `verification/lean-env.sh` refuses any other version |
+| Lean | 4.33.1 | `verification/lean-toolchain`, digest in `setup-toolchain.sh` | `verification/lib.sh` refuses any other version |
 | GitHub Actions | Commit SHAs, with the release tag in a comment | `.github/workflows/ci.yml` | — |
 
 ## Updating a pin
@@ -38,19 +38,19 @@ Nothing is stable yet, but these interfaces change only deliberately and visibly
 
 | Interface | Versioned by | Expectation |
 | --- | --- | --- |
-| CLI subcommands and flags | — | A change updates the README, the scripts and the skills in the same PR. A documented command keeps working, or the PR says why it can't. |
+| CLI subcommands and flags | — | A change may break a command or flag when that improves the design. The same PR updates the README, the scripts and the skills; no alias keeps the old form. |
 | MIR export format | `rattle-evm-mir N` (2 to 5) | The reader accepts every listed version. A new construct gets a new version, which the exporter writes only when a function needs it. |
 | `build.json` | `rattle-evm.build/2`, `/3`, `/4` | A field change gets a new schema number. `verification/` binds only the schemas it knows, and rejects an unknown one with `SCHEMA_UNKNOWN`. |
 | `EVM.json` and `CONTRACT` | `version` 1 or 2; `CONTRACT` lowers to version 2 | A declared crate's published plan is pinned byte for byte by `tests/declare.rs`. |
 | Deployment records | `rattle-evm.deployment/1` | `replay.sh` requires this schema. |
-| Evidence files | `rattle-evm.anvil-compare/1`, `rattle-evm.opcodes/1`, `rattle-evm.replay/1` | Committed evidence changes only as [its README](../verification/evidence/README.md) describes. |
-| Library API (`rattle_evm::…`) | — | Internal to this repository's CLI and tests. Keep existing public paths compiling when moving code, and re-export or deprecate a moved path rather than removing it. |
+| Evidence files | `rattle-evm.anvil-compare/2`, `rattle-evm.opcodes/2`, `rattle-evm.replay/2` | Each `summary.json` keeps the run's revision, inputs and invocation under `provenance` and its result outside it. Committed evidence changes only as [its README](../verification/evidence/README.md) describes. |
+| Library API (`rattle_evm::…`) | — | Serves only this repository's CLI and tests, so it exposes what they use and nothing more. A change may move or remove a path; the same PR updates every caller, with no re-export or deprecated alias for the old one. |
 
 ## Build integrity
 
 - **Workflows** get read-only repository access (`permissions: contents: read`), check out without persisting credentials, and use no secrets. The one job runs only the quick checks, so a fork can run it as it is. Because the repository is private, workflows on pull requests from forks run only if the owner allows them.
 - **Downloads.** Every tool is checked against its pinned SHA-256 before it takes its final name, and again on each run. Lean's unpacked tree is reused while `lean --version` matches.
-- **The Rattle compiler cache** (`~/.cache/rattle-evm/rattle-<revision>`) is trusted on first build. It records the compiler's SHA-256 and checks it on each reuse; a cache made before this check records its digest on first reuse instead. Builds also compare the compiler's source hash with `rattle/COMPILER_HASH`.
+- **The Rattle compiler cache** (`~/.cache/rattle-evm/rattle-<revision>`) is trusted on first build. It records the compiler's SHA-256 when it stores it and checks it on each reuse; a cache entry without a digest is refused. Builds also compare the compiler's source hash with `rattle/COMPILER_HASH`.
 - **Steps outside these digests:** `rustup target add` and Rattle's own bootstrap fetch from the network.
 
 ## Owner-only actions

@@ -14,31 +14,21 @@
 # a record for other artifacts exits 2 with `MISMATCH DEPLOYMENT_MISMATCH`. Neither writes results.
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd "$here/.." && pwd)
-die() { echo "error: $*" >&2; exit 1; }
-mismatch() { echo "MISMATCH $1: $2" >&2; exit 2; }
+# shellcheck source=verification/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 usage="usage: replay.sh <artifact-dir> --record <deployment.json> --out <dir>"
 [[ $# -eq 5 && $2 == --record && $4 == --out && -n $5 ]] || die "$usage"
 artifacts=$(cd "$1" && pwd -P)
 record=$(realpath -- "$3")
-out=$(realpath -m -- "$5")
-case "$out/" in "$artifacts"/*) die "the results must not be written inside $artifacts" ;; esac
-[[ ! -e $out ]] || { echo "MISMATCH REPORT_EXISTS: $out already exists" >&2; exit 2; }
+out=$(fresh_out "$5" "$artifacts")
 for f in build.json creation.hex runtime.hex; do [[ -f $artifacts/$f ]] || die "no $f in $artifacts"; done
 
-# shellcheck source=verification/lean-env.sh
-source "$here/lean-env.sh"
 use_pinned_lean
-for tool in jq sha256sum xxd git; do
-  command -v "$tool" >/dev/null || die "$tool is not installed"
-done
-revision=$(git -C "$repo" rev-parse HEAD)
-if [[ -z $(git -C "$repo" status --porcelain -- verification) ]]; then model_clean=true; else model_clean=false; fi
+require_tools jq sha256sum xxd git
+set_provenance
 
-bytes_sha() { tr -d '\n' <"$1" | sed 's/^0x//' | xxd -r -p | sha256sum | cut -d' ' -f1; }
-build_sha=$(sha256sum <"$artifacts/build.json" | cut -d' ' -f1)
+build_sha=$(sha "$artifacts/build.json")
 creation_sha=$(bytes_sha "$artifacts/creation.hex")
 runtime_sha=$(bytes_sha "$artifacts/runtime.hex")
 
@@ -82,17 +72,19 @@ mkdir -p "$(dirname "$out")"
 stage=$out.tmp.$$
 mkdir "$stage"
 cp "$work/results.tsv" "$stage/"
-jq -n --arg crate "$(jq -r '.contract.crate // .contract.name // empty' "$artifacts/build.json")" \
+crate=$(jq -r '.contract.crate // empty' "$artifacts/build.json")
+[[ -n $crate ]] || die "$artifacts/build.json names no contract.crate"
+jq -n --arg crate "$crate" \
   --arg steps "$steps" --arg build_sha "$build_sha" --arg creation_sha "$creation_sha" --arg runtime_sha "$runtime_sha" \
   --argjson roots "[$supply,$balances,$allowances]" --arg revision "$revision" --argjson model_clean "$model_clean" \
   --slurpfile rec "$record" \
-  '{schema: "rattle-evm.replay/1", result: "agree", crate: $crate, steps: ($steps | tonumber),
+  '{schema: "rattle-evm.replay/2", result: "agree", crate: $crate, steps: ($steps | tonumber),
     roots: {supply: $roots[0], balances: $roots[1], allowances: $roots[2]},
-    build_json_sha256: $build_sha, creation_sha256: $creation_sha, runtime_sha256: $runtime_sha,
-    chain: $rec[0].chain, revision: $revision, verification_clean: $model_clean,
+    creation_sha256: $creation_sha, runtime_sha256: $runtime_sha, chain: $rec[0].chain,
     method: "every recorded step through RattleVerify.Evm (create, then runTx on the installed runtime) and Spec.Token, with Keccak.keccak256 as the hash",
-    invocation: "verification/replay.sh <artifact-dir> --record <deployment.json> --out <new-dir>",
-    columns: "line, text, model, recorded (status output logs), spec, storage words listed after the step"}' \
+    columns: "line, text, model, recorded (status output logs), spec, storage words listed after the step",
+    provenance: {revision: $revision, verification_clean: $model_clean, build_json_sha256: $build_sha,
+      invocation: "verification/replay.sh <artifact-dir> --record <deployment.json> --out <new-dir>"}}' \
   >"$stage/summary.json"
 mkdir "$out" 2>/dev/null || { echo "MISMATCH REPORT_EXISTS: $out already exists" >&2; exit 2; }
 mv "$stage/results.tsv" "$out/"
