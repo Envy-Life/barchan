@@ -1,11 +1,11 @@
 //! Name resolution: declarations to a `contract::Plan`, with each statement numbered as one plan step.
 //!
-//! This module owns the naming rules of the module documentation: the shared namespace of items, fields and
-//! events, duplicate and unknown names (each error names the other declaration's line and column), the scopes
-//! of locals, and the check that an endpoint's mutability covers its effects. It numbers steps in document
-//! order across arms, which `codegen::plan` and `evmtest::plan` assume when they resolve `step.N.k`; the
-//! published-plan snapshots in `tests/declare.rs` catch a numbering change. `contract.rs` re-checks the
-//! generated plan, so a rule enforced here for a positioned diagnostic is also enforced there.
+//! This module owns the naming rules of the module documentation: the shared namespace of items, externs,
+//! fields and events, duplicate and unknown names (each error names the other declaration's line and column),
+//! the scopes of locals, and the check that an endpoint's mutability covers its effects. It numbers steps in document order across arms, which `codegen::plan` and `evmtest::plan` assume
+//! when they resolve `step.N.k`; the published-plan snapshots in `tests/declare.rs` catch a numbering change.
+//! `contract.rs` re-checks the generated plan, so a rule enforced here for a positioned diagnostic is also
+//! enforced there.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +16,8 @@ use super::Pos;
 use super::syntax::{Cond, Decl, Name, Param, Stmt, Value};
 use crate::codegen::abi::{AbiType, Mutability};
 use crate::contract::{
-    Condition, Constructor, Endpoint, Event, EventField, Field, ItemLayout, MAX_INDEXED, Plan, PlanValue, Step,
+    Condition, Constructor, EXTERN_TYPES, Endpoint, Event, EventField, Extern, Field, ItemLayout, MAX_INDEXED, Plan,
+    PlanValue, Step,
 };
 use crate::word;
 
@@ -26,6 +27,7 @@ enum Kind {
     Item,
     Field,
     Event,
+    Extern,
 }
 
 impl Kind {
@@ -34,12 +36,13 @@ impl Kind {
             Kind::Item => "item",
             Kind::Field => "storage field",
             Kind::Event => "event",
+            Kind::Extern => "extern",
         }
     }
 
     fn noun(self) -> String {
         let article = match self {
-            Kind::Item | Kind::Event => "an",
+            Kind::Item | Kind::Event | Kind::Extern => "an",
             Kind::Field => "a",
         };
         format!("{article} {}", self.word())
@@ -67,7 +70,8 @@ pub(super) fn resolve(decls: Vec<Decl>) -> Result<Plan> {
     };
     // Only the ABI names an endpoint, so endpoints are distinct from each other alone.
     let mut endpoints: BTreeMap<String, Pos> = BTreeMap::new();
-    let mut plan = Plan { items: vec![], endpoints: vec![], state: vec![], events: vec![], constructor: None };
+    let mut plan =
+        Plan { items: vec![], endpoints: vec![], state: vec![], events: vec![], constructor: None, externs: vec![] };
     let mut roots: BTreeMap<u64, Name> = BTreeMap::new();
     let mut constructor_at: Option<Pos> = None;
     let mut bodies = vec![];
@@ -76,6 +80,30 @@ pub(super) fn resolve(decls: Vec<Decl>) -> Result<Plan> {
             Decl::Item { name, params, results } => {
                 declare(&name, Kind::Item)?;
                 plan.items.push(ItemLayout { item: name.text, params, results });
+            }
+            Decl::Extern { name, params, results } => {
+                declare(&name, Kind::Extern)?;
+                for (j, p) in params.iter().enumerate() {
+                    if let Some(q) = params[..j].iter().find(|q| q.name.text == p.name.text) {
+                        bail!(
+                            "{}: duplicate parameter `{}` of extern `{}`: already at {}",
+                            p.name.pos,
+                            p.name.text,
+                            name.text,
+                            q.name.pos
+                        );
+                    }
+                }
+                let params: Vec<AbiType> = params.into_iter().map(|p| p.ty).collect();
+                if let Some(t) = params.iter().chain(&results).find(|t| !EXTERN_TYPES.contains(t)) {
+                    bail!(
+                        "{}: extern `{}` uses {}; an extern takes and returns address, uint256 or bool",
+                        name.pos,
+                        name.text,
+                        t.abi_name()
+                    );
+                }
+                plan.externs.push(Extern { name: name.text, params, results });
             }
             Decl::Storage { name, keys, ty, root } => {
                 declare(&name, Kind::Field)?;
@@ -130,11 +158,18 @@ pub(super) fn resolve(decls: Vec<Decl>) -> Result<Plan> {
             }
         }
     }
+    // An extern and an endpoint of the same name would read as one function; report the later one.
+    for (name, &at) in &endpoints {
+        if let Some(&(Kind::Extern, x)) = globals.get(name) {
+            let (later, earlier, what) =
+                if (at.line, at.col) > (x.line, x.col) { (at, x, "an extern") } else { (x, at, "an endpoint") };
+            bail!("{later}: duplicate name `{name}`: already declared at {earlier} as {what}");
+        }
+    }
     // Bodies resolve after every declaration, so an endpoint may use a field declared below it.
     for b in bodies {
-        let is_endpoint = b.head.is_some();
-        let mut scope =
-            Scope { plan: &plan, globals: &globals, params: &b.params, locals: vec![], next: 0, is_endpoint };
+        let endpoint = b.head.as_ref().map(|(name, m)| (name.text.as_str(), *m));
+        let mut scope = Scope { plan: &plan, globals: &globals, params: &b.params, locals: vec![], next: 0, endpoint };
         scope.check_params()?;
         let (steps, returns) = scope.body(&b.stmts, &b.outputs, b.pos)?;
         let inputs = b.params.iter().map(|p| p.ty).collect();
@@ -177,11 +212,15 @@ struct Scope<'a> {
     locals: Vec<Local>,
     /// The next step's number.
     next: usize,
-    /// Whether this is an endpoint's body, which may end with `return`, or the constructor's.
-    is_endpoint: bool,
+    /// The endpoint's name and mutability, or `None` in the constructor, which may not `return`.
+    endpoint: Option<(&'a str, Mutability)>,
 }
 
 impl Scope<'_> {
+    fn is_endpoint(&self) -> bool {
+        self.endpoint.is_some()
+    }
+
     fn check_params(&self) -> Result<()> {
         for (i, p) in self.params.iter().enumerate() {
             self.check_fresh(&p.name, &self.params[..i])?;
@@ -203,9 +242,9 @@ impl Scope<'_> {
         Ok(())
     }
 
-    fn bind(&mut self, name: Name, value: PlanValue, ty: AbiType) -> Result<()> {
-        self.check_fresh(&name, self.params)?;
-        self.locals.push(Local { name, value, ty });
+    fn bind(&mut self, local: Local) -> Result<()> {
+        self.check_fresh(&local.name, self.params)?;
+        self.locals.push(local);
         Ok(())
     }
 
@@ -216,7 +255,7 @@ impl Scope<'_> {
         };
         let steps = self.stmts(init)?;
         let returns = match last {
-            Some((_, at)) if !self.is_endpoint => bail!("{at}: a constructor returns nothing"),
+            Some((_, at)) if !self.is_endpoint() => bail!("{at}: a constructor returns nothing"),
             Some((values, at)) => {
                 if values.len() != outputs.len() {
                     bail!(
@@ -248,7 +287,8 @@ impl Scope<'_> {
                 let keys = self.keys(field, f, keys)?;
                 let ty = f.ty;
                 let step = Step::Read { field: field.text.clone(), keys };
-                self.bind(bind.clone(), PlanValue::Result { step: number, index: 0 }, ty)?;
+                let value = PlanValue::Result { step: number, index: 0 };
+                self.bind(Local { name: bind.clone(), value, ty })?;
                 step
             }
             Stmt::Call { binds, item, args } => {
@@ -275,11 +315,7 @@ impl Scope<'_> {
                             binds.len()
                         );
                     }
-                    for (index, (b, ty)) in binds.iter().zip(&results).enumerate() {
-                        if let Some(b) = b {
-                            self.bind(b.clone(), PlanValue::Result { step: number, index }, *ty)?;
-                        }
-                    }
+                    self.bind_results(number, binds, &results)?;
                 }
                 Step::Call { item: item.text.clone(), args }
             }
@@ -310,9 +346,107 @@ impl Scope<'_> {
                 let args = args.iter().zip(&e.fields).map(|(a, f)| self.value(a, Some(f.ty))).collect::<Result<_>>()?;
                 Step::Emit { event: event.text.clone(), args }
             }
-            Stmt::Return { pos, .. } if !self.is_endpoint => bail!("{pos}: a constructor returns nothing"),
+            Stmt::Extern { binds, target, name, args } => {
+                self.external_call(number, binds.as_deref(), target, name, args)?
+            }
+            Stmt::Return { pos, .. } if !self.is_endpoint() => bail!("{pos}: a constructor returns nothing"),
             Stmt::Return { pos, .. } => bail!("{pos}: `return` must be the endpoint's last statement"),
         })
+    }
+
+    /// RFC 0018: `target.name(args)` as step `number`, binding its results. Only a nonpayable endpoint or the
+    /// constructor may call another contract.
+    fn external_call(
+        &mut self,
+        number: usize,
+        binds: Option<&[Option<Name>]>,
+        target_value: &Value,
+        name: &Name,
+        args: &[Value],
+    ) -> Result<Step> {
+        let x = self.plan.extern_fn(&name.text).ok_or_else(|| self.unknown(name, Kind::Extern))?;
+        let (_, at) = *self.globals.get(&name.text).expect("every declared extern is in the namespace");
+        if let Some((endpoint, m)) = &self.endpoint
+            && *m != Mutability::Nonpayable
+        {
+            bail!(
+                "{}: `{endpoint}` is {} but calls extern `{}`, which may change state; declare it nonpayable",
+                name.pos,
+                m.spelling(),
+                name.text
+            );
+        }
+        if let Some(ty) = self.type_of(target_value)?.filter(|t| *t != AbiType::Address) {
+            bail!(
+                "{}: the target of `.{}` must be an address, found {} `{}`",
+                target_value.pos(),
+                name.text,
+                ty.abi_name(),
+                spelling(target_value)
+            );
+        }
+        let target = self.value(target_value, Some(AbiType::Address))?;
+        if args.len() != x.params.len() {
+            bail!(
+                "{}: extern `{}` (declared at {at}) takes {}, found {}",
+                name.pos,
+                name.text,
+                count(x.params.len(), "argument"),
+                args.len()
+            );
+        }
+        let args = args
+            .iter()
+            .zip(&x.params)
+            .enumerate()
+            .map(|(j, (a, t))| {
+                self.value(a, Some(*t))
+                    .map_err(|e| anyhow!("{e}, as argument {} of extern `{}` (declared at {at})", j + 1, name.text))
+            })
+            .collect::<Result<_>>()?;
+        let results = x.results.clone();
+        // A dropped result could be a `false` that nothing checks, so every declared result must be bound.
+        let discards = |how: &str| {
+            anyhow!(
+                "{}: {how} discards what extern `{}` (declared at {at}) returns; bind every result and check it, \
+                 as in `let ok = {}.{}(…)` then `require ok == true`",
+                name.pos,
+                name.text,
+                spelling(target_value),
+                name.text
+            )
+        };
+        match binds {
+            None if !results.is_empty() => return Err(discards("a bare call")),
+            None => {}
+            Some(binds) => {
+                if binds.len() != results.len() {
+                    bail!(
+                        "{}: extern `{}` (declared at {at}) returns {}, but the `let` binds {}",
+                        name.pos,
+                        name.text,
+                        count(results.len(), "value"),
+                        binds.len()
+                    );
+                }
+                if binds.iter().any(Option::is_none) {
+                    return Err(discards("`_`"));
+                }
+                self.bind_results(number, binds, &results)?;
+            }
+        }
+        Ok(Step::Extern { name: name.text.clone(), target, args })
+    }
+
+    /// Binds each named result of step `number`, of the types `results`; `_` binds nothing.
+    fn bind_results(&mut self, number: usize, binds: &[Option<Name>], results: &[AbiType]) -> Result<()> {
+        for (index, (b, ty)) in binds.iter().zip(results).enumerate() {
+            if let Some(b) = b {
+                let value = PlanValue::Result { step: number, index };
+                self.bind(Local { name: b.clone(), value, ty: *ty })?;
+            }
+        }
+        Ok(())
     }
 
     /// An arm's steps; its bindings end with it.
@@ -383,7 +517,7 @@ impl Scope<'_> {
     fn type_of(&self, v: &Value) -> Result<Option<AbiType>> {
         Ok(match v {
             Value::Name(n) => Some(self.lookup(n)?.1),
-            Value::Caller(_) => Some(AbiType::Address),
+            Value::Caller(_) | Value::This(_) => Some(AbiType::Address),
             Value::Int(..) | Value::Hex(..) | Value::Bool(..) => None,
         })
     }
@@ -409,6 +543,12 @@ impl Scope<'_> {
         let (value, ty) = match v {
             Value::Name(n) => self.lookup(n)?,
             Value::Caller(_) => (PlanValue::Caller, AbiType::Address),
+            Value::This(pos) => {
+                if let Some((endpoint, Mutability::Pure)) = &self.endpoint {
+                    bail!("{pos}: `{endpoint}` is pure but reads `this`; declare it view or nonpayable");
+                }
+                (PlanValue::This, AbiType::Address)
+            }
             Value::Int(d, pos) => {
                 let ty = want.ok_or_else(|| anyhow!("{pos}: the type of `{d}` is ambiguous"))?;
                 if ty == AbiType::Bool {
@@ -442,6 +582,7 @@ fn spelling(v: &Value) -> String {
     match v {
         Value::Name(n) => n.text.clone(),
         Value::Caller(_) => "caller".into(),
+        Value::This(_) => "this".into(),
         Value::Int(d, _) => d.clone(),
         Value::Hex(h, _) => format!("0x{h}"),
         Value::Bool(b, _) => b.to_string(),

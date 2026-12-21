@@ -13,12 +13,18 @@
 //! it. The constructor's steps run in creation code after its appended arguments are decoded. Every revert is
 //! empty. An endpoint's mutability bounds its effects: `pure` reads no state and no caller, `view` writes
 //! nothing and emits nothing.
+//!
+//! RFC 0018 adds external calls. An `extern` step binds its operands first, then reverts unless the target
+//! has code, writes the selector and argument words to memory from offset 0, calls with no value and all
+//! remaining gas, and reverts if the call fails, if the return data is not exactly one word per declared
+//! result, or if a result word is not canonical for its type. Only a call makes an endpoint nonpayable;
+//! `pure` and `view` endpoints may not call. `this` is `address()`.
 
 use anyhow::{Context, Result, anyhow, bail};
 
-use crate::codegen::abi::{AbiFunction, AbiType, keccak256};
+use crate::codegen::abi::{self, AbiFunction, AbiType, keccak256};
 use crate::codegen::yul::{Creation, Entry, REVERT, function_name};
-use crate::contract::{Condition, Constructor, Endpoint, ItemLayout, Plan, PlanValue, Step};
+use crate::contract::{Condition, Constructor, Endpoint, Extern, ItemLayout, Plan, PlanValue, Step};
 use crate::layout;
 use crate::mir::export::Export;
 use crate::mir::ir::{Function, IntTy, Ty};
@@ -143,8 +149,19 @@ fn creation(plan: &Plan, c: &Constructor, export: &Export) -> Result<(Creation, 
 /// A value a step produced: the Yul names of its scalars and its result values' types.
 #[derive(Debug, Clone)]
 enum Binding {
-    Call { layout: ItemLayout, names: Vec<String> },
-    Read { ty: AbiType, name: String },
+    Call {
+        layout: ItemLayout,
+        names: Vec<String>,
+    },
+    Read {
+        ty: AbiType,
+        name: String,
+    },
+    /// RFC 0018: an external call's result words, already checked canonical.
+    Extern {
+        results: Vec<AbiType>,
+        names: Vec<String>,
+    },
 }
 
 struct Lowering<'a> {
@@ -265,7 +282,75 @@ impl<'a> Lowering<'a> {
                 }
                 self.line(depth, format!("log{}(0, {}, {})", topics.len(), 32 * data.len(), topics.join(", ")));
             }
+            Step::Extern { name, target, args } => {
+                let plan = self.plan;
+                let x = plan.extern_fn(name).ok_or_else(|| anyhow!("extern `{name}` is not declared in `externs`"))?;
+                self.external_call(s, x, target, args, depth)?;
+            }
         }
+        Ok(())
+    }
+
+    /// RFC 0018: one external call. The operands become locals before the call data overwrites memory, which
+    /// a mapping position and an event also use from offset 0.
+    fn external_call(
+        &mut self,
+        s: usize,
+        x: &Extern,
+        target: &PlanValue,
+        args: &[PlanValue],
+        depth: usize,
+    ) -> Result<()> {
+        let name = &x.name;
+        if args.len() != x.params.len() {
+            bail!("`{name}` takes {} values, given {}", x.params.len(), args.len());
+        }
+        let (target, ty) = self.value(target).context("field `target`")?;
+        if ty != AbiType::Address {
+            bail!("field `target`: {} is not an address", ty.abi_name());
+        }
+        let mut words = vec![];
+        for (j, (arg, want)) in args.iter().zip(&x.params).enumerate() {
+            let (yul, ty) = self.value(arg).with_context(|| format!("field `args[{j}]`"))?;
+            if ty != *want {
+                bail!("field `args[{j}]`: {} given for a {} parameter of `{name}`", ty.abi_name(), want.abi_name());
+            }
+            words.push(yul);
+        }
+        let names: Vec<String> = (0..x.results.len()).map(|k| format!("x{s}_{k}")).collect();
+        if !names.is_empty() {
+            self.line(depth, format!("let {}", names.join(", ")));
+        }
+        self.line(depth, "{".to_owned());
+        let inner = depth + 1;
+        let t = format!("x{s}_target");
+        self.line(inner, format!("let {t} := {target}"));
+        let vars: Vec<String> = (0..words.len()).map(|j| format!("x{s}_arg{j}")).collect();
+        for (v, w) in vars.iter().zip(&words) {
+            self.line(inner, format!("let {v} := {w}"));
+        }
+        self.line(inner, format!("if iszero(extcodesize({t})) {REVERT}"));
+        let selector = hex::encode(abi::selector(&x.signature()));
+        self.line(inner, format!("mstore(0, shl(224, 0x{selector}))"));
+        for (j, v) in vars.iter().enumerate() {
+            self.line(inner, format!("mstore({}, {v})", 4 + 32 * j));
+        }
+        let (sent, returned) = (4 + 32 * vars.len(), 32 * names.len());
+        self.line(inner, format!("if iszero(call(gas(), {t}, 0, 0, {sent}, 0, 0)) {REVERT}"));
+        self.line(inner, format!("if iszero(eq(returndatasize(), {returned})) {REVERT}"));
+        if returned > 0 {
+            self.line(inner, format!("returndatacopy(0, 0, {returned})"));
+        }
+        for (k, n) in names.iter().enumerate() {
+            self.line(inner, format!("{n} := mload({})", 32 * k));
+        }
+        self.line(depth, "}".to_owned());
+        for (n, ty) in names.iter().zip(&x.results) {
+            if let Some(invalid) = ty.invalid_encoding(n) {
+                self.line(depth, format!("if {invalid} {REVERT}"));
+            }
+        }
+        self.scope.push((s, Binding::Extern { results: x.results.clone(), names }));
         Ok(())
     }
 
@@ -339,11 +424,18 @@ impl<'a> Lowering<'a> {
                     }
                     Binding::Read { ty, name } if *index == 0 => (name.clone(), *ty),
                     Binding::Read { .. } => bail!("`step.{step}.{index}`: a read has one result"),
+                    Binding::Extern { results, names } => {
+                        let ty = *results.get(*index).ok_or_else(|| {
+                            anyhow!("`step.{step}.{index}`: the external call has {} results", results.len())
+                        })?;
+                        (names[*index].clone(), ty)
+                    }
                 }
             }
             // Parsing checked that the constant fits its type, so it is already a canonical ABI word.
             PlanValue::Const { ty, value } => (value.clone(), *ty),
             PlanValue::Caller => ("caller()".to_owned(), AbiType::Address),
+            PlanValue::This => ("address()".to_owned(), AbiType::Address),
         })
     }
 }

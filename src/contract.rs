@@ -38,13 +38,22 @@
 //!
 //! A field with keys is a Solidity mapping from addresses, nested outermost first (`layout`). Roots are
 //! distinct. The constructor's steps see its inputs as `arg.<i>` and return nothing.
+//!
+//! RFC 0018 adds typed external calls. `externs` declares each callable signature once, and an `extern` step
+//! calls one at an address-typed `target`. Its results are `step.<s>.<k>` like an item's. The value `this` is
+//! the contract's own address.
+//!
+//! ```json
+//! "externs": [ { "name": "transfer", "params": ["address", "uint256"], "results": ["bool"] } ],
+//! "steps": [ { "extern": "transfer", "target": "arg.0", "args": ["caller", "arg.1"] } ]
+//! ```
 
 use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::codegen::abi::{AbiType, Mutability};
+use crate::codegen::abi::{self, AbiType, Mutability};
 use crate::mir::export::decimal;
 use crate::mir::ir::is_identifier;
 use crate::wrapper::take;
@@ -69,7 +78,30 @@ pub struct Plan {
     pub events: Vec<Event>,
     /// RFC 0006: what creation runs before it installs the runtime, if anything.
     pub constructor: Option<Constructor>,
+    /// RFC 0018: the external functions that `extern` steps call, each name once.
+    pub externs: Vec<Extern>,
 }
+
+/// RFC 0018: the signature of an external function, which `Step::Extern` calls on another contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Extern {
+    /// An identifier; the selector is the first four bytes of the hash of `name(params)`.
+    pub name: String,
+    /// The argument types, one ABI word each: `address`, `uint256` or `bool`.
+    pub params: Vec<AbiType>,
+    /// The result types, one ABI word each. The callee must return exactly these words, each canonical.
+    pub results: Vec<AbiType>,
+}
+
+impl Extern {
+    /// The canonical ABI signature, e.g. `transfer(address,uint256)`.
+    pub fn signature(&self) -> String {
+        abi::signature(&self.name, &self.params)
+    }
+}
+
+/// The types an extern's parameters and results may have.
+pub const EXTERN_TYPES: [AbiType; 3] = [AbiType::Address, AbiType::Uint256, AbiType::Bool];
 
 /// RFC 0006: one declared storage field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -155,24 +187,19 @@ impl Endpoint {
     /// What the steps and returned values do, which the mutability must admit.
     pub fn effects(&self) -> Effects {
         fn walk(steps: &[Step], e: &mut Effects) {
-            let caller = |values: &[PlanValue]| values.contains(&PlanValue::Caller);
             for s in steps {
-                e.reads_caller |= match s {
-                    Step::Call { args, .. } | Step::Emit { args, .. } => caller(args),
-                    Step::Require(c) => c.reads_caller(),
-                    Step::Branch { condition, then_steps, else_steps } => {
-                        walk(then_steps, e);
-                        walk(else_steps, e);
-                        condition.reads_caller()
-                    }
-                    Step::Read { keys, .. } => caller(keys),
-                    Step::Write { keys, value, .. } => caller(keys) || *value == PlanValue::Caller,
-                };
+                e.uses(s.values());
+                if let Step::Branch { then_steps, else_steps, .. } = s {
+                    walk(then_steps, e);
+                    walk(else_steps, e);
+                }
                 e.reads_state |= matches!(s, Step::Read { .. });
                 e.writes |= matches!(s, Step::Write { .. } | Step::Emit { .. });
+                e.calls |= matches!(s, Step::Extern { .. });
             }
         }
-        let mut e = Effects { reads_caller: self.returns.contains(&PlanValue::Caller), ..Effects::default() };
+        let mut e = Effects::default();
+        e.uses(&self.returns);
         walk(&self.steps, &mut e);
         e
     }
@@ -196,15 +223,28 @@ pub struct Effects {
     pub reads_caller: bool,
     /// Some step writes a storage field or emits an event.
     pub writes: bool,
+    /// RFC 0018: some value is the contract's own address.
+    pub reads_this: bool,
+    /// RFC 0018: some step calls another contract, which may change state, so it counts as a write.
+    pub calls: bool,
 }
 
 impl Effects {
+    fn uses<'v>(&mut self, values: impl IntoIterator<Item = &'v PlanValue>) {
+        for v in values {
+            self.reads_caller |= *v == PlanValue::Caller;
+            self.reads_this |= *v == PlanValue::This;
+        }
+    }
+
     /// Why an endpoint declared `mutability` may not have these effects, completing "a pure endpoint …".
     pub fn excess(self, mutability: Mutability) -> Option<&'static str> {
         match mutability {
             Mutability::Pure if self.reads_state || self.reads_caller || self.writes => {
                 Some("reads or changes state or the caller; declare it view or nonpayable")
             }
+            Mutability::Pure | Mutability::View if self.calls => Some("calls another contract; declare it nonpayable"),
+            Mutability::Pure if self.reads_this => Some("reads `this`; declare it view or nonpayable"),
             Mutability::View if self.writes => Some("writes state or emits; declare it nonpayable"),
             Mutability::Pure | Mutability::View | Mutability::Nonpayable => None,
         }
@@ -225,6 +265,22 @@ pub enum Step {
     Write { field: String, keys: Vec<PlanValue>, value: PlanValue },
     /// RFC 0006: emits the declared event with one value per field.
     Emit { event: String, args: Vec<PlanValue> },
+    /// RFC 0018: calls the declared extern at the address `target` with one value per parameter. Its results
+    /// are this step's values. Any failure, missing code or noncanonical return reverts.
+    Extern { name: String, target: PlanValue, args: Vec<PlanValue> },
+}
+
+impl Step {
+    /// The values this step itself uses, not those of a branch's arms.
+    fn values(&self) -> Vec<&PlanValue> {
+        match self {
+            Step::Call { args, .. } | Step::Emit { args, .. } => args.iter().collect(),
+            Step::Require(c) | Step::Branch { condition: c, .. } => c.values(),
+            Step::Read { keys, .. } => keys.iter().collect(),
+            Step::Write { keys, value, .. } => keys.iter().chain([value]).collect(),
+            Step::Extern { target, args, .. } => [target].into_iter().chain(args).collect(),
+        }
+    }
 }
 
 /// A plan condition. Arithmetic comparisons belong in proved MIR; a plan compares words only.
@@ -236,10 +292,10 @@ pub enum Condition {
 }
 
 impl Condition {
-    fn reads_caller(&self) -> bool {
+    fn values(&self) -> Vec<&PlanValue> {
         match self {
-            Condition::Eq(a, b) | Condition::Ne(a, b) => [a, b].contains(&&PlanValue::Caller),
-            Condition::IsZero(a) => *a == PlanValue::Caller,
+            Condition::Eq(a, b) | Condition::Ne(a, b) => vec![a, b],
+            Condition::IsZero(a) => vec![a],
         }
     }
 }
@@ -253,6 +309,8 @@ pub enum PlanValue {
     Result { step: usize, index: usize },
     /// The immediate caller.
     Caller,
+    /// RFC 0018: the contract's own address.
+    This,
     /// A typed constant, as its canonical decimal spelling, which fits the type.
     Const { ty: AbiType, value: String },
 }
@@ -264,12 +322,13 @@ impl PlanValue {
             ["arg", i] => PlanValue::Arg(decimal(i)?),
             ["step", s, k] => PlanValue::Result { step: decimal(s)?, index: decimal(k)? },
             ["caller"] => PlanValue::Caller,
+            ["this"] => PlanValue::This,
             ["const", ty, value] => {
                 let ty = AbiType::parse_plan(ty).map_err(|e| anyhow!("`{text}`: {e}"))?;
                 crate::word::parse_value(value, ty).with_context(|| format!("`{text}`"))?;
                 PlanValue::Const { ty, value: (*value).to_owned() }
             }
-            _ => bail!("`{text}` is not `arg.<i>`, `step.<s>.<k>`, `caller` or `const.<type>.<decimal>`"),
+            _ => bail!("`{text}` is not `arg.<i>`, `step.<s>.<k>`, `caller`, `this` or `const.<type>.<decimal>`"),
         })
     }
 
@@ -278,6 +337,7 @@ impl PlanValue {
             PlanValue::Arg(i) => format!("arg.{i}"),
             PlanValue::Result { step, index } => format!("step.{step}.{index}"),
             PlanValue::Caller => "caller".to_owned(),
+            PlanValue::This => "this".to_owned(),
             PlanValue::Const { ty, value } => format!("const.{}.{value}", ty.abi_name()),
         }
     }
@@ -313,10 +373,19 @@ impl Plan {
             None => vec![],
         };
         let constructor = fields.remove("constructor").map(constructor).transpose().context("field `constructor`")?;
+        let externs = match fields.remove("externs") {
+            Some(v) => externs(v)?,
+            None => vec![],
+        };
         if let Some(extra) = fields.keys().next() {
             bail!("field `{extra}`: not a field of a {KIND} plan");
         }
-        Ok(Plan { items: layouts, endpoints, state, events, constructor })
+        Ok(Plan { items: layouts, endpoints, state, events, constructor, externs })
+    }
+
+    /// RFC 0018: the declared extern named `name`.
+    pub fn extern_fn(&self, name: &str) -> Option<&Extern> {
+        self.externs.iter().find(|x| x.name == name)
     }
 
     /// The declared field named `name`.
@@ -329,9 +398,10 @@ impl Plan {
         self.events.iter().find(|e| e.name == name)
     }
 
-    /// The runner that tests the plan: `SCENARIOS` if it declares state, events or a constructor, else `VECTORS`.
+    /// The runner that tests the plan: `SCENARIOS` if it declares state, events, a constructor or (RFC 0018)
+    /// externs, whose calls change state; else `VECTORS`.
     pub fn runner(&self) -> Runner {
-        if self.state.is_empty() && self.events.is_empty() && self.constructor.is_none() {
+        if self.state.is_empty() && self.events.is_empty() && self.constructor.is_none() && self.externs.is_empty() {
             Runner::Vectors
         } else {
             Runner::Scenarios
@@ -398,6 +468,14 @@ impl Plan {
                 .collect();
             out["events"] = events.into();
         }
+        if !self.externs.is_empty() {
+            let externs: Vec<Value> = self
+                .externs
+                .iter()
+                .map(|x| json!({ "name": x.name, "params": types(&x.params), "results": types(&x.results) }))
+                .collect();
+            out["externs"] = externs.into();
+        }
         if let Some(c) = &self.constructor {
             out["constructor"] =
                 json!({ "inputs": types(&c.inputs), "steps": c.steps.iter().map(step_json).collect::<Vec<_>>() });
@@ -422,6 +500,9 @@ fn step_json(s: &Step) -> Value {
             json!({ "write": field, "keys": spellings(keys), "value": value.spelling() })
         }
         Step::Emit { event, args } => json!({ "emit": event, "args": spellings(args) }),
+        Step::Extern { name, target, args } => {
+            json!({ "extern": name, "target": target.spelling(), "args": spellings(args) })
+        }
     }
 }
 
@@ -579,6 +660,37 @@ fn event(v: Value) -> Result<Event> {
     Ok(Event { name, fields })
 }
 
+fn externs(v: Value) -> Result<Vec<Extern>> {
+    let mut out: Vec<Extern> = vec![];
+    for (i, v) in array(v, "externs")?.into_iter().enumerate() {
+        let x = extern_fn(v).with_context(|| format!("field `externs[{i}]`"))?;
+        if out.iter().any(|y| y.name == x.name) {
+            bail!("field `externs[{i}]`: extern `{}` is declared twice", x.name);
+        }
+        out.push(x);
+    }
+    Ok(out)
+}
+
+fn extern_fn(v: Value) -> Result<Extern> {
+    let mut f = object(v, "an extern")?;
+    let name = identifier(&take(&mut f, "name")?, "name")?;
+    let params = types(take(&mut f, "params")?, "params")?;
+    let results = types(take(&mut f, "results")?, "results")?;
+    for (what, ts) in [("params", &params), ("results", &results)] {
+        if let Some(t) = ts.iter().find(|t| !EXTERN_TYPES.contains(t)) {
+            bail!(
+                "field `{what}`: {} is unsupported; an extern takes and returns address, uint256 or bool",
+                t.abi_name()
+            );
+        }
+    }
+    if let Some(extra) = f.keys().next() {
+        bail!("field `{extra}`: not a field of an extern");
+    }
+    Ok(Extern { name, params, results })
+}
+
 fn constructor(v: Value) -> Result<Constructor> {
     let mut f = object(v, "the constructor")?;
     let inputs = types(take(&mut f, "inputs")?, "inputs")?;
@@ -613,8 +725,11 @@ fn step(v: Value) -> Result<Step> {
         Step::Write { field: string(&field, "write")?, keys, value }
     } else if let Some(event) = f.remove("emit") {
         Step::Emit { event: string(&event, "emit")?, args: values(take(&mut f, "args")?, "args")? }
+    } else if let Some(name) = f.remove("extern") {
+        let target = PlanValue::parse(&string(&take(&mut f, "target")?, "target")?).context("field `target`")?;
+        Step::Extern { name: string(&name, "extern")?, target, args: values(take(&mut f, "args")?, "args")? }
     } else {
-        bail!("expected a `call`, `require`, `branch`, `read`, `write` or `emit` step");
+        bail!("expected a `call`, `require`, `branch`, `read`, `write`, `emit` or `extern` step");
     };
     if let Some(extra) = f.keys().next() {
         bail!("field `{extra}`: not a field of this step");
@@ -706,6 +821,50 @@ mod tests {
             (GOOD.replace("\"name\":\"moveBalance\"", "\"name\":\"\""), "`name`: `` is not an identifier"),
             (GOOD.replace("\"name\":\"moveBalance\"", "\"name\":\"a(b\""), "`name`: `a(b` is not an identifier"),
             (r#"{"version":2,"kind":"contract","items":[],"endpoints":[]}"#.into(), "`endpoints`"),
+        ];
+        for (text, needle) in cases {
+            let err = format!("{:#}", parse(text.as_bytes()).unwrap_err());
+            assert!(err.contains(needle), "{needle}: {err}");
+        }
+    }
+
+    /// RFC 0018: a plan that calls `transfer` on its first input and passes `this`.
+    const EXTERNAL: &str = r#"{"version":2,"kind":"contract","items":[],
+        "externs":[{"name":"transfer","params":["address","uint256"],"results":["bool"]}],
+        "endpoints":[{"name":"pay","mutability":"nonpayable","inputs":["address","uint256"],
+            "steps":[{"extern":"transfer","target":"arg.0","args":["this","arg.1"]}],"returns":["step.0.0"]}]}"#;
+
+    #[test]
+    fn external_calls_round_trip() {
+        let plan = parse(EXTERNAL.as_bytes()).unwrap();
+        assert_eq!(plan.externs[0].signature(), "transfer(address,uint256)");
+        assert_eq!(
+            plan.endpoints[0].steps,
+            [Step::Extern {
+                name: "transfer".into(),
+                target: PlanValue::Arg(0),
+                args: vec![PlanValue::This, PlanValue::Arg(1)]
+            }]
+        );
+        assert_eq!(plan.runner(), Runner::Scenarios, "a call changes state, so VECTORS cannot test it");
+        assert_eq!(parse(plan.json().to_string().as_bytes()).unwrap(), plan);
+        assert_eq!(parse(plan.file_json().to_string().as_bytes()).unwrap(), plan);
+        // A plan without externs spells none, so existing files keep their bytes.
+        assert!(parse(GOOD.as_bytes()).unwrap().json().get("externs").is_none());
+    }
+
+    #[test]
+    fn malformed_externs_name_the_field() {
+        let cases = [
+            (EXTERNAL.replace(r#""results":["bool"]"#, r#""results":["uint64"]"#), "uint64 is unsupported"),
+            (EXTERNAL.replace(r#""name":"transfer""#, r#""name":"a.b""#), "`a.b` is not an identifier"),
+            (EXTERNAL.replace(r#""results":["bool"]}"#, r#""results":["bool"],"payable":true}"#), "`payable`"),
+            (
+                EXTERNAL.replace(r#""externs":[{"#, r#""externs":[{"name":"transfer","params":[],"results":[]},{"#),
+                "extern `transfer` is declared twice",
+            ),
+            (EXTERNAL.replace(r#""target":"arg.0","#, ""), "field `target`: missing"),
+            (EXTERNAL.replace(r#""target":"arg.0""#, r#""target":"self""#), "`self` is not"),
         ];
         for (text, needle) in cases {
             let err = format!("{:#}", parse(text.as_bytes()).unwrap_err());

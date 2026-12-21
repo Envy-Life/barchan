@@ -20,6 +20,18 @@ pub fn keccak256(data: &[u8]) -> [u8; 32] {
     out
 }
 
+/// The canonical ABI signature of the function `name` over `params`, e.g. `transfer(address,uint256)`.
+pub fn signature(name: &str, params: &[AbiType]) -> String {
+    let types: Vec<String> = params.iter().map(AbiType::abi_name).collect();
+    format!("{name}({})", types.join(","))
+}
+
+/// The selector of a canonical `signature`: the first four bytes of its Keccak-256 hash.
+pub fn selector(signature: &str) -> [u8; 4] {
+    let hash = keccak256(signature.as_bytes());
+    [hash[0], hash[1], hash[2], hash[3]]
+}
+
 /// One 32-byte big-endian ABI word holding `v`.
 pub fn word(v: u128) -> [u8; 32] {
     let mut w = [0u8; 32];
@@ -144,13 +156,11 @@ impl AbiFunction {
     }
 
     pub fn signature(&self) -> String {
-        let types: Vec<String> = self.params.iter().map(AbiType::abi_name).collect();
-        format!("{}({})", self.name, types.join(","))
+        signature(&self.name, &self.params)
     }
 
     pub fn selector(&self) -> [u8; 4] {
-        let hash = keccak256(self.signature().as_bytes());
-        [hash[0], hash[1], hash[2], hash[3]]
+        selector(&self.signature())
     }
 
     pub fn selector_hex(&self) -> String {
