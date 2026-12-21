@@ -123,6 +123,21 @@ impl Bazel {
     /// every requested group directly from Bazel's Build Event Protocol JSON without extra `cquery` or `info`
     /// invocations. Every returned file is checked to exist on disk.
     pub fn build_outputs(&self, target: &str, groups: &[&str]) -> Result<BTreeMap<String, Vec<PathBuf>>> {
+        let mut all = self.build_outputs_many(&[target.to_owned()], groups)?;
+        Ok(all.remove(target).unwrap_or_default())
+    }
+
+    /// Builds every target in `targets` in a single Bazel invocation with its default outputs plus each
+    /// requested output group, returning a map from requested target label to `group -> files`. Every returned
+    /// file is checked to exist on disk.
+    pub fn build_outputs_many(
+        &self,
+        targets: &[String],
+        groups: &[&str],
+    ) -> Result<BTreeMap<String, BTreeMap<String, Vec<PathBuf>>>> {
+        if targets.is_empty() {
+            return Ok(BTreeMap::new());
+        }
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
@@ -138,7 +153,7 @@ impl Bazel {
             let additive = groups.iter().map(|g| format!("+{g}")).collect::<Vec<_>>().join(",");
             cmd.arg(format!("--output_groups={additive}"));
         }
-        cmd.arg(format!("--build_event_json_file={}", bep_path.display())).arg(target);
+        cmd.arg(format!("--build_event_json_file={}", bep_path.display())).args(targets);
         let out = cmd.output().with_context(|| format!("could not run {}", self.program.display()))?;
         if !out.status.success() {
             let mut combined = String::from_utf8_lossy(&out.stderr).into_owned();
@@ -150,15 +165,17 @@ impl Bazel {
                 combined.push_str(&stdout);
             }
             return Err(
-                BuildFailure { target: target.to_owned(), status: out.status.to_string(), output: combined }.into()
+                BuildFailure { target: targets.join(" "), status: out.status.to_string(), output: combined }.into()
             );
         }
         let text = fs::read_to_string(&bep_path)
             .with_context(|| format!("could not read Bazel build event file {}", bep_path.display()))?;
-        let parsed = parse_bep_outputs(&text, target, groups)?;
-        for files in parsed.values() {
-            if let Some(missing) = files.iter().find(|f| !f.is_file()) {
-                bail!("{target} did not build {}", missing.display());
+        let parsed = parse_bep_outputs_many(&text, targets, groups)?;
+        for (target, target_groups) in &parsed {
+            for files in target_groups.values() {
+                if let Some(missing) = files.iter().find(|f| !f.is_file()) {
+                    bail!("{target} did not build {}", missing.display());
+                }
             }
         }
         Ok(parsed)
@@ -270,14 +287,21 @@ struct FileSet {
     children: Vec<String>,
 }
 
-/// Parses a Bazel Build Event Protocol NDJSON stream for `target` and collects the file paths of each
-/// requested output group.
-fn parse_bep_outputs(text: &str, target: &str, groups: &[&str]) -> Result<BTreeMap<String, Vec<PathBuf>>> {
+/// Parses a Bazel Build Event Protocol NDJSON stream for every target in `targets` and collects the file
+/// paths of each requested output group per requested target label.
+fn parse_bep_outputs_many(
+    text: &str,
+    targets: &[String],
+    groups: &[&str],
+) -> Result<BTreeMap<String, BTreeMap<String, Vec<PathBuf>>>> {
     let mut sets: HashMap<String, FileSet> = HashMap::new();
-    let mut group_sets: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    let mut saw_target = false;
+    let requested: std::collections::HashSet<&str> = targets.iter().map(|t| normalize_label(t)).collect();
+    let mut completed_groups: HashMap<String, BTreeMap<String, Vec<String>>> = HashMap::new();
 
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        if !line.contains("\"namedSetOfFiles\"") && !line.contains("\"targetCompleted\"") {
+            continue;
+        }
         let ev: Value = serde_json::from_str(line).context("invalid JSON in Bazel build event stream")?;
         if let Some(ns) = ev.get("namedSetOfFiles")
             && let Some(id) = ev.pointer("/id/namedSet/id").and_then(Value::as_str)
@@ -301,9 +325,12 @@ fn parse_bep_outputs(text: &str, target: &str, groups: &[&str]) -> Result<BTreeM
         }
         if let Some(completed) = ev.get("completed")
             && let Some(label) = ev.pointer("/id/targetCompleted/label").and_then(Value::as_str)
-            && labels_match(label, target)
         {
-            saw_target = true;
+            let norm = normalize_label(label);
+            if !requested.contains(norm) {
+                continue;
+            }
+            let group_sets = completed_groups.entry(norm.to_owned()).or_default();
             if let Some(ogs) = completed.get("outputGroup").and_then(Value::as_array) {
                 for og in ogs {
                     let Some(name) = og.get("name").and_then(Value::as_str) else { continue };
@@ -322,34 +349,39 @@ fn parse_bep_outputs(text: &str, target: &str, groups: &[&str]) -> Result<BTreeM
             }
         }
     }
-    if !saw_target {
-        bail!("Bazel build event stream did not report completion for {target}");
-    }
-    let mut out = BTreeMap::new();
-    for group in groups {
-        let mut files = vec![];
-        if let Some(root_ids) = group_sets.get(*group) {
-            let mut seen = HashSet::new();
-            let mut stack: Vec<&str> = root_ids.iter().rev().map(String::as_str).collect();
-            while let Some(id) = stack.pop() {
-                if !seen.insert(id) {
-                    continue;
-                }
-                if let Some(fs) = sets.get(id) {
-                    files.extend(fs.files.iter().cloned());
-                    for child in fs.children.iter().rev() {
-                        stack.push(child.as_str());
+    let mut all_out = BTreeMap::new();
+    for target in targets {
+        let norm = normalize_label(target);
+        let Some(group_sets) = completed_groups.get(norm) else {
+            bail!("Bazel build event stream did not report completion for {target}");
+        };
+        let mut out = BTreeMap::new();
+        for group in groups {
+            let mut files = vec![];
+            if let Some(root_ids) = group_sets.get(*group) {
+                let mut seen = HashSet::new();
+                let mut stack: Vec<&str> = root_ids.iter().rev().map(String::as_str).collect();
+                while let Some(id) = stack.pop() {
+                    if !seen.insert(id) {
+                        continue;
+                    }
+                    if let Some(fs) = sets.get(id) {
+                        files.extend(fs.files.iter().cloned());
+                        for child in fs.children.iter().rev() {
+                            stack.push(child.as_str());
+                        }
                     }
                 }
             }
+            out.insert((*group).to_owned(), files);
         }
-        out.insert((*group).to_owned(), files);
+        all_out.insert(target.clone(), out);
     }
-    Ok(out)
+    Ok(all_out)
 }
 
-fn labels_match(a: &str, b: &str) -> bool {
-    a.trim_start_matches('@') == b.trim_start_matches('@')
+fn normalize_label(label: &str) -> &str {
+    label.trim_start_matches('@')
 }
 
 /// Decodes a `file:///...` URI from Bazel's BEP into a local `PathBuf`.
@@ -381,13 +413,33 @@ mod tests {
     #[test]
     fn parse_bep_extracts_nested_output_groups() {
         let bep = r#"
+{"id":{"started":{}},"started":{"uuid":"test"}}
+{"id":{"progress":{}},"progress":{"stderr":"building..."}}
 {"id":{"namedSet":{"id":"1"}},"namedSetOfFiles":{"files":[{"uri":"file:///tmp/a%20b/evm.txt"}]}}
 {"id":{"namedSet":{"id":"2"}},"namedSetOfFiles":{"files":[{"uri":"file:///tmp/x/thm"}],"fileSets":[{"id":"1"}]}}
 {"id":{"targetCompleted":{"label":"@@//examples/counter:evm"}},"completed":{"outputGroup":[{"name":"export","fileSets":[{"id":"1"}]},{"name":"theorem","fileSets":[{"id":"2"}]}]}}
 "#;
-        let got = parse_bep_outputs(bep, "//examples/counter:evm", &["export", "theorem"]).unwrap();
-        assert_eq!(got["export"], vec![PathBuf::from("/tmp/a b/evm.txt")]);
-        assert_eq!(got["theorem"], vec![PathBuf::from("/tmp/x/thm"), PathBuf::from("/tmp/a b/evm.txt")]);
+        let targets = vec!["//examples/counter:evm".to_owned()];
+        let got = parse_bep_outputs_many(bep, &targets, &["export", "theorem"]).unwrap();
+        let one = &got["//examples/counter:evm"];
+        assert_eq!(one["export"], vec![PathBuf::from("/tmp/a b/evm.txt")]);
+        assert_eq!(one["theorem"], vec![PathBuf::from("/tmp/x/thm"), PathBuf::from("/tmp/a b/evm.txt")]);
+    }
+
+    #[test]
+    fn parse_bep_many_matches_multiple_targets_and_disjoint_groups() {
+        let bep = r#"
+{"id":{"namedSet":{"id":"1"}},"namedSetOfFiles":{"files":[{"uri":"file:///tmp/g/thm"}]}}
+{"id":{"namedSet":{"id":"2"}},"namedSetOfFiles":{"files":[{"uri":"file:///tmp/t/tbl"}]}}
+{"id":{"targetCompleted":{"label":"@@//gen/a_evm_guard:proved"}},"completed":{"outputGroup":[{"name":"theorem","fileSets":[{"id":"1"}]}]}}
+{"id":{"targetCompleted":{"label":"//gen/a_evm_table:table"}},"completed":{"outputGroup":[{"name":"table","fileSets":[{"id":"2"}]}]}}
+"#;
+        let targets = vec!["//gen/a_evm_guard:proved".to_owned(), "@@//gen/a_evm_table:table".to_owned()];
+        let got = parse_bep_outputs_many(bep, &targets, &["theorem", "table"]).unwrap();
+        assert_eq!(got["//gen/a_evm_guard:proved"]["theorem"], vec![PathBuf::from("/tmp/g/thm")]);
+        assert!(got["//gen/a_evm_guard:proved"]["table"].is_empty());
+        assert_eq!(got["@@//gen/a_evm_table:table"]["table"], vec![PathBuf::from("/tmp/t/tbl")]);
+        assert!(got["@@//gen/a_evm_table:table"]["theorem"].is_empty());
     }
 
     #[test]
