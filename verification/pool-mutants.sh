@@ -14,8 +14,9 @@
 # (a) fail check.sh with RUNTIME_NOT_PROVED and (b) break the kernel proof when its bytes replace
 # the literal in a copy of the proof project. The copy regenerates the decode facts from the new
 # bytes, so the failure is in the path proofs, not in a stale fact. The configuration controls:
-# the pool_alt build (its endpoints are listed in another order: ABI_MISMATCH) and the pool build
-# with reserveX and reserveY at swapped roots (PLAN_MISMATCH). Exit 0 only when every control
+# the pool_alt build (its endpoints are listed in another order: ABI_MISMATCH), a resealed abi.json
+# change on the proved pool (ABI_MISMATCH), and the pool build with reserveX and reserveY at swapped
+# roots (PLAN_MISMATCH). Exit 0 only when every control
 # behaves as expected. Each kernel control rebuilds the pool decode facts and swap proofs, about
 # five minutes.
 set -euo pipefail
@@ -102,8 +103,9 @@ kernel_rejects() {
 
 # check_code <dir>: the MISMATCH code check.sh exits 2 with, or `exit N`.
 check_code() {
-  local status=0 err
-  err=$("$here/check.sh" "$1" --out "$work/report-$RANDOM" 2>&1 >/dev/null) || status=$?
+  local status=0 err out
+  out=$(mktemp -u "$work/report-XXXXXX")
+  err=$("$here/check.sh" "$1" --out "$out" 2>&1 >/dev/null) || status=$?
   if ((status == 2)); then grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2
   else echo "exit $status"; fi
 }
@@ -136,6 +138,15 @@ done
 
 got=$(check_code "$pool_alt")
 report "$([[ $got == ABI_MISMATCH ]] && echo 1 || echo 0)" "pool_alt: check.sh $got (expected ABI_MISMATCH)"
+
+# A resealed ABI change on the proved pool (swapXForY marked payable) must fail ABI_MISMATCH.
+d=$work/abi-payable
+cp -r "$pool" "$d"
+jq '(.[] | select(.name == "swapXForY") | .stateMutability) = "payable"' \
+  "$d/abi.json" >"$d/abi.json.tmp" && mv "$d/abi.json.tmp" "$d/abi.json"
+reseal "$d"
+got=$(check_code "$d")
+report "$([[ $got == ABI_MISMATCH ]] && echo 1 || echo 0)" "abi-payable: check.sh $got (expected ABI_MISMATCH)"
 
 # The plan with the reserve roots exchanged, in EVM.json and build.json alike.
 d=$work/swapped-plan

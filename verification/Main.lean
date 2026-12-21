@@ -175,7 +175,10 @@ private def swapContractJson (c : Binder.SwapContractBinding) : Json :=
     ("creation_bytes", toJson c.creationBytes.length),
     ("source_proof", sourceProofJson c.sourceProof)]
 
-def bindSwapCmd (poolDir poolSums xDir xSums yDir ySums : System.FilePath)
+private def bindThreeContractCmd
+    (bind : Binder.Inputs → Binder.Inputs → Binder.Inputs → String → String → String →
+      Binder.B Binder.SwapBinding)
+    (poolDir poolSums xDir xSums yDir ySums : System.FilePath)
     (poolAddr xAddr yAddr : String) : IO UInt32 := do
   let poolInputs ← match ← readDirInputs "pool" poolDir poolSums with
     | .ok v => pure v
@@ -186,7 +189,7 @@ def bindSwapCmd (poolDir poolSums xDir xSums yDir ySums : System.FilePath)
   let yInputs ← match ← readDirInputs "token_y" yDir ySums with
     | .ok v => pure v
     | .error (code, detail) => return ← mismatch code detail
-  match Binder.bindSwap poolInputs xInputs yInputs poolAddr xAddr yAddr with
+  match bind poolInputs xInputs yInputs poolAddr xAddr yAddr with
   | .error m => mismatch m.code m.detail
   | .ok b =>
     IO.println (Json.compress (Json.mkObj [
@@ -199,6 +202,14 @@ def bindSwapCmd (poolDir poolSums xDir xSums yDir ySums : System.FilePath)
         ("token_x", swapContractJson b.tokenX),
         ("token_y", swapContractJson b.tokenY)])]))
     pure 0
+
+def bindSwapCmd (poolDir poolSums xDir xSums yDir ySums : System.FilePath)
+    (poolAddr xAddr yAddr : String) : IO UInt32 :=
+  bindThreeContractCmd Binder.bindSwap poolDir poolSums xDir xSums yDir ySums poolAddr xAddr yAddr
+
+def bindExchangeCmd (poolDir poolSums xDir xSums yDir ySums : System.FilePath)
+    (poolAddr xAddr yAddr : String) : IO UInt32 :=
+  bindThreeContractCmd Binder.bindExchange poolDir poolSums xDir xSums yDir ySums poolAddr xAddr yAddr
 
 def bindCmd (dir : System.FilePath) (digestFile : System.FilePath) : IO UInt32 := do
   let some digests := parseDigests (← IO.FS.readFile digestFile)
@@ -567,6 +578,8 @@ def main : List String → IO UInt32
   | ["bind", dir, digests] => bindCmd dir digests
   | ["bind-swap", poolDir, poolSums, xDir, xSums, yDir, ySums, poolAddr, xAddr, yAddr] =>
     bindSwapCmd poolDir poolSums xDir xSums yDir ySums poolAddr xAddr yAddr
+  | ["bind-exchange", poolDir, poolSums, xDir, xSums, yDir, ySums, poolAddr, xAddr, yAddr] =>
+    bindExchangeCmd poolDir poolSums xDir xSums yDir ySums poolAddr xAddr yAddr
   | ["run", code, value, cd] =>
     match Binder.decodeHex ((code.dropPrefix? "0x").map (·.toString) |>.getD code), parseCall value cd with
     | some code, some (v, bytes) => do

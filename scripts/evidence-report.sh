@@ -1,5 +1,5 @@
 #!/bin/bash
-# RFC 0017, RFC 0018, RFC 0019, RFC 0020, RFC 0023 and RFC 0025: run every check on one revision and record what each layer
+# RFC 0017, RFC 0018, RFC 0019, RFC 0020, RFC 0023, RFC 0024 and RFC 0025: run every check on one revision and record what each layer
 # showed, with artifact digests, tool versions, hardware/cache state, timings, peak memory and benchmarks.
 #
 #   eval "$(scripts/setup-toolchain.sh --env)"
@@ -7,13 +7,13 @@
 #
 # OUT must not exist, and must lie outside the checkout unless Git ignores it. The script builds and tests
 # every example with Rattle into OUT/artifacts, recording the token and pool deployments in OUT/records, runs
-# the pools' multi-contract SCENARIOS through test-deployments (RFC 0018) and the full Solidity reference
+# the pools' multi-contract SCENARIOS through test-deployments (RFC 0018/0024) and the full Solidity reference
 # deployment, and runs two equivalent-work `rattle-evm benchmark` passes to check reproducibility (RFC 0020).
 # It runs the translator suites, the ignored Anvil suites, the documentation check, every Lean check of
 # verification/README.md#commands including token-mutants.sh, pool-mutants.sh, check.sh --swap (both token
-# orders) and swap-mutants.sh, and scripts/failure-cases.sh, which clears rattle/scratch/ and
-# .toolchain/failure-cases/, so run it alone in its checkout. It compares the regenerated Anvil and replay
-# evidence in OUT/evidence with verification/evidence/.
+# orders), swap-mutants.sh, check.sh --exchange (both token orders) and exchange-mutants.sh, and
+# scripts/failure-cases.sh, which clears rattle/scratch/ and .toolchain/failure-cases/, so run it alone in its
+# checkout. It compares the regenerated Anvil and replay evidence in OUT/evidence with verification/evidence/.
 #
 # RFC 0025: it also tests counter, add_two, token, token_alt and pool with `--profile optimized` into
 # OUT/artifacts-optimized, binds counterOpt_correct and addTwoOpt_correct with check.sh, runs opt-mutants.sh,
@@ -169,6 +169,7 @@ for e in "${recorded[@]}"; do
 done
 known_checks+=(
   lean-proved-token
+  lean-proved-token_alt
   compare-evidence
   token-mutants
   lean-proved-pool
@@ -176,6 +177,9 @@ known_checks+=(
   lean-proved-swap
   lean-proved-swap-swapped
   swap-mutants
+  lean-proved-exchange
+  lean-proved-exchange-swapped
+  exchange-mutants
   failure-cases
   first-contract
 )
@@ -379,7 +383,7 @@ detail() {
     failure-cases | first-contract) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
     lean-translated-* | lean-proved-*) last_line '^proved:' "$2" ;;
     opcodes) last_line '^agree:' "$2" ;;
-    lean-mutants | token-mutants | pool-mutants | swap-mutants | opt-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
+    lean-mutants | token-mutants | pool-mutants | swap-mutants | exchange-mutants | opt-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
     # Cargo's own summary lines (could not compile, build failed, N warnings generated) are not lints.
     cargo-clippy)
       echo "$(grep -E '^(warning|error)(\[|: )' "$2" |
@@ -665,6 +669,8 @@ for e in "${recorded[@]}"; do
 done
 check lean-proved-token verification/check.sh "$out/artifacts/token" \
   --deployment "$out/records/token-deployment.json" --out "$out/lean/proved-token"
+check lean-proved-token_alt verification/check.sh "$out/artifacts/token_alt" \
+  --deployment "$out/records/token_alt-deployment.json" --out "$out/lean/proved-token_alt"
 check compare-evidence verification/compare-evidence.sh "$evidence"
 check token-mutants verification/token-mutants.sh "$out/artifacts/token" "$out/records/token-deployment.json" \
   "$out/artifacts/token_alt" "$out/records/token_alt-deployment.json"
@@ -706,6 +712,16 @@ check lean-proved-swap-swapped verification/check.sh --swap "$art/pool" "$art/to
   --pool-addr "$pool_addr" --token-x-addr "$token_y_addr" --token-y-addr "$token_x_addr" \
   --out "$out/lean/proved-swap-swapped"
 check swap-mutants verification/swap-mutants.sh "$art/pool" "$art/token" "$art/token_alt" "$art/pool_alt"
+
+# 5c. Lean, RFC 0024: full three-contract exchange lifecycle from deployment through every endpoint and
+# finite history, in both token orders, plus constructor/rounding/share-debit negative controls.
+check lean-proved-exchange verification/check.sh --exchange "$art/pool" "$art/token" "$art/token_alt" \
+  --pool-addr "$pool_addr" --token-x-addr "$token_x_addr" --token-y-addr "$token_y_addr" \
+  --out "$out/lean/proved-exchange"
+check lean-proved-exchange-swapped verification/check.sh --exchange "$art/pool" "$art/token_alt" "$art/token" \
+  --pool-addr "$pool_addr" --token-x-addr "$token_y_addr" --token-y-addr "$token_x_addr" \
+  --out "$out/lean/proved-exchange-swapped"
+check exchange-mutants verification/exchange-mutants.sh "$art/pool" "$art/token" "$art/token_alt" "$art/pool_alt"
 
 # 6. Rejections: broken inputs, substituted MIR and declarations, plus RFC 0023 standalone workflow.
 check failure-cases scripts/failure-cases.sh
