@@ -25,15 +25,18 @@ pub mod benchmark;
 pub mod codegen;
 pub mod contract;
 pub(crate) mod declare;
+pub mod diagnostics;
 pub mod evmtest;
 pub mod guard;
 pub mod inputs;
 pub mod layout;
 pub mod mir;
 pub mod oracle;
+pub mod project;
 pub mod scenarios;
 pub mod tools;
 pub mod vectors;
+pub mod watch;
 pub mod word;
 pub mod wrapper;
 
