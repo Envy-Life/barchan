@@ -17,7 +17,7 @@ The fast check needs only Rust 1.89 or later, `git` and `python3`. It runs the t
 ```sh
 git clone https://github.com/Envy-Life/rattle-evm.git
 cd rattle-evm
-cargo test --locked                # translator tests; 43 tests that need solc and Anvil are ignored
+cargo test --locked                # translator tests; 49 tests that need solc and Anvil are ignored
 python3 -I scripts/check-docs.py   # documentation links and agent entry points
 ```
 
@@ -28,7 +28,7 @@ Neither command changes a tracked file: Cargo writes only to its target director
 | Level | Adds | Platform | Time | Memory and disk | Submodule |
 | --- | --- | --- | --- | --- | --- |
 | Fast check | Translator tests, docs check ([`ci.yml`](.github/workflows/ci.yml)) | x86-64 Linux in CI; other platforms are untested | Seconds | Under 1 GiB | Not needed |
-| Local EVM runs | `cargo test --locked -- --ignored` (43 tests; also in [`anvil.yml`](.github/workflows/anvil.yml) on PRs), `translate`, `test-artifacts` and `benchmark` on loopback Anvil | x86-64 Linux | Minutes | Under 1 GiB | Not needed |
+| Local EVM runs | `cargo test --locked -- --ignored` (49 tests; also in [`anvil.yml`](.github/workflows/anvil.yml) on PRs), `translate`, `test-artifacts` and `benchmark` on loopback Anvil | x86-64 Linux | Minutes | Under 1 GiB | Not needed |
 | Runtime proofs | Lean theorems, binding (including `--swap`) and negative controls ([verification README](verification/README.md#commands)) | x86-64 Linux | Tens of minutes for a clean proof build; reruns reuse it | About 16 GiB with `LEAN_NUM_THREADS=1` ([measured](verification/README.md#resources)) | Not needed |
 | Full checked build | Rattle source and guard proofs for every example; `scripts/evidence-report.sh` (also scheduled on `main` in [`full-verification.yml`](.github/workflows/full-verification.yml)) | x86-64 Linux with GNU coreutils 8.31 or later | 84 minutes to bootstrap Rattle on 28 cores (upstream budgets 4 to 6 hours on 12), then minutes per example | About 32 GiB of memory; about 6 GiB for the compiler and 5 GiB of Bazel output per checkout (`>= 50 GiB` disk for full verification) | `vendor/rattle` |
 
@@ -65,7 +65,7 @@ scripts/failure-cases.sh
 
 The first `test` also proves Rattle's `core` library and builds the exporter, which takes a few minutes. Each run prints the Rattle proof result, the host run and the EVM results separately. `cargo test --locked` covers the translator without Rattle. The runtime proofs need Lean instead of Rattle; see the [verification README](verification/README.md).
 
-[The examples' README](rattle/examples/README.md) explains what a crate holds and how to add one. `test --record <file>` writes a `rattle-evm.deployment/1` record of every transaction, which `verification/replay.sh` replays through the Lean model. `test-artifacts --scenarios <file>` runs a `SCENARIOS` file against an existing artifact directory without Rattle, and `test-deployments` runs a multi-contract one against several ([RFC 0018](docs/rfcs/0018-wave-4-amm.md)). `rattle-evm benchmark` measures equivalent-work gas costs of Rattle `pool`, `token` and `token_alt` against `ReferencePool.sol` and `ReferenceToken.sol` on fresh Anvil deployments gated on the independent world model ([RFC 0020](docs/rfcs/0020-wave-5-swap-verification.md)). `translate` builds only the pure contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
+[The examples' README](rattle/examples/README.md) explains what a crate holds and how to add one. `test --record <file>` writes a `rattle-evm.deployment/1` record of every transaction, which `verification/replay.sh` replays through the Lean model. `test-artifacts --scenarios <file>` runs a `SCENARIOS` file against an existing artifact directory without Rattle, and `test-deployments` runs a multi-contract one against several ([RFC 0018](docs/rfcs/0018-wave-4-amm.md)). `rattle-evm benchmark` measures equivalent-work gas costs of Rattle `pool`, `token` and `token_alt` against `ReferencePool.sol` and `ReferenceToken.sol` on fresh Anvil deployments gated on the independent world model ([RFC 0020](docs/rfcs/0020-wave-5-swap-verification.md)). `--profile optimized` on `build`, `test`, `translate`, `test-artifacts`, `test-deployments` and `benchmark` enables solc's optimizer (or enforces it on loaded artifacts) and records it in `build.json`; only the optimized `counter` and `add_two` runtimes have Lean proofs ([RFC 0025 findings](docs/rfc-0025-findings.md)). `translate` builds only the pure contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
 
 ## Contributing, security and license
 
