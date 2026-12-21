@@ -16,20 +16,21 @@ Lean is pinned in [`lean-toolchain`](lean-toolchain) to `leanprover/lean4:v4.33.
 
 Every script sources [`lib.sh`](lib.sh), which holds what they share. Its `use_pinned_lean` takes Lean from `.toolchain/elan`, then `.toolchain/lean`, then `PATH`, and exits 1 unless `lean --version` is the pinned release.
 
-`check.sh` and `mutants.sh` need GNU coreutils and findutils (`sha256sum`, `realpath -m`, `find -printf`), `jq`, `xxd` and `git`. `anvil-compare.sh` also needs Anvil 1.5.1 and `curl` (`eval "$(scripts/setup-toolchain.sh --env)"`). None of the scripts run Bazel.
+`check.sh` and `mutants.sh` need GNU coreutils and findutils (`sha256sum`, `realpath -m`, `find -printf`), `jq`, `xxd` and `git`. `opcodes.sh` and `anvil-compare.sh` also need Anvil 1.5.1 and `python3` (`eval "$(scripts/setup-toolchain.sh --env)"`). None of the scripts run Bazel.
 
 ### Resources
 
-Measured on 2026-12-21 on one x86-64 Linux machine (28 cores, 123 GiB RAM, other jobs running) at the Lean pin:
+Measured on 2026-12-21 on one x86-64 Linux machine (28 cores, 123 GiB RAM) at the Lean pin after RFC 0021's `DecodeTree` and unification-stepping (`HStep`/`HGo`) optimizations (baseline in parentheses):
 
 | Step | Wall time | Peak memory |
 | --- | --- | --- |
-| Clean `lake build` (`check.sh --clean`) | 39 minutes | 14.5 GiB; building `Proof/TokenCreate.lean` alone takes 12 GiB |
-| `leanchecker RattleVerify`, default threads | 2 minutes | 41 GiB |
-| The same with `LEAN_NUM_THREADS=1` | 2.5 minutes | 14.6 GiB, set by `Proof/TokenDecode` |
-| Each later `check.sh` on the same build | About 1 second | Small: the replay is reused |
+| Clean `lake build` (`check.sh --clean`) | 72 seconds (was ~6m critical path / 9m 40s seq.) | 2.4 GiB (was 21.7 GiB in `Proof/TokenDecode.lean`) |
+| `leanchecker RattleVerify`, default in `check.sh` (`LEAN_NUM_THREADS=4`) | 10 seconds | 9.4 GiB |
+| `leanchecker RattleVerify`, unbounded 28 threads | 9 seconds (was 77s) | 29.4 GiB (was 53.8 GiB) |
+| The same with `LEAN_NUM_THREADS=1` | 29 seconds (was 211s) | 2.2 GiB (was 14.7 GiB) |
+| Each later `check.sh` on the same build | Under 1 second | Small: both the axiom audit and kernel replay are reused |
 
-`leanchecker` replays every module in parallel, one Lean worker per core, so set `LEAN_NUM_THREADS` to bound its memory. Lean itself takes about 3 GiB of disk and the build about 260 MiB. The token proofs added by RFC 0008 stage 3 set these peaks. A standard GitHub-hosted runner has 7 to 16 GiB, so CI does not run the proofs.
+`leanchecker` replays every module in parallel; `check.sh` defaults `LEAN_NUM_THREADS` to `4` (override with `LEAN_NUM_THREADS=1` for 2.2 GiB peak memory). Lean itself takes about 3 GiB of disk and `.lake/build/lib` about 108 MiB (down from 209 MiB). With `LEAN_NUM_THREADS=1` or `2`, the full clean proof build and kernel replay now fit comfortably within 7 GiB.
 
 ## Commands
 
@@ -173,8 +174,9 @@ theorem token_lifecycle … :   -- deploy on fresh storage, then any admitted ca
 | [`Calls.lean`](RattleVerify/Calls.lean) | RFC 0018's frame that calls out: the base frame plus the calls issued so far and the return data buffer, with `EXTCODESIZE`, `GAS`, `CALL`, `RETURNDATASIZE` and `RETURNDATACOPY` answered by an `Env`. `xstep` runs every other opcode with the base `exec`. `runXTx` commits storage, logs and the ordered call list only on success. |
 | [`Keccak.lean`](RattleVerify/Keccak.lean) | Keccak-256 for execution only. `rattle-verify` passes it as `call.keccak` when it runs the model; no theorem uses it. |
 | [`Spec/Token.lean`](RattleVerify/Spec/Token.lean) | The token's specified transactions: ABI decoding (exact length, clean addresses), the ledger step, the storage `commit` and the logs, and deployment with its argument checks. |
-| [`TokenBytes.lean`](RattleVerify/TokenBytes.lean) | RFC 0007's 1512-byte `token` runtime and 1652-byte creation code as literals. |
-| [`Proof/TokenDecode.lean`](RattleVerify/Proof/TokenDecode.lean), [`Proof/Token.lean`](RattleVerify/Proof/Token.lean), [`Proof/TokenMethods.lean`](RattleVerify/Proof/TokenMethods.lean), [`Proof/TokenPaths.lean`](RattleVerify/Proof/TokenPaths.lean) | Generated decode facts, the stepping tactics and limb helpers, and one lemma per outcome of each method. |
+| [`TokenBytes.lean`](RattleVerify/TokenBytes.lean) | RFC 0007's 1462-byte `token` runtime and 1602-byte creation code as literals (updated by RFC 0021's `map_slot` caching). |
+| [`Proof/DecodeTree.lean`](RattleVerify/Proof/DecodeTree.lean), [`Proof/HStep.lean`](RattleVerify/Proof/HStep.lean), [`Proof/HGo.lean`](RattleVerify/Proof/HGo.lean) | Linear `checkDecode` over balanced instruction/jumpdest lookup trees, and unification-based single-frame stepping for `Halts`. |
+| [`Proof/TokenDecode.lean`](RattleVerify/Proof/TokenDecode.lean), [`Proof/Token.lean`](RattleVerify/Proof/Token.lean), [`Proof/TokenMethods.lean`](RattleVerify/Proof/TokenMethods.lean), [`Proof/TokenPaths.lean`](RattleVerify/Proof/TokenPaths.lean) | Generated decode trees, the stepping tactics and limb helpers, and one lemma per outcome of each method. |
 | [`Proof/TokenCorrect.lean`](RattleVerify/Proof/TokenCorrect.lean), [`Proof/TokenStep.lean`](RattleVerify/Proof/TokenStep.lean), [`Proof/TokenCreate.lean`](RattleVerify/Proof/TokenCreate.lean) | The token theorems above. |
 | [`Replay.lean`](RattleVerify/Replay.lean) | `rattle-verify replay`, which `replay.sh` runs. |
 | [`Conformance.lean`](RattleVerify/Conformance.lean) | The 159 programs `opcodes.sh` runs: each stage 3 opcode at its boundaries, every `PUSHn`, `DUPn`, `SWAPn` and `LOGn`, an underflow for the last three families, the hash of each token event signature, and RFC 0018's 41: `MUL`, `DIV`, `MOD` at zero and maximal operands, `ADDRESS`, and calls to a callee that logs and echoes or reverts, to `INVALID`, to an empty account, with unaffordable value, with short output and with dirty address bits, then `RETURNDATACOPY` inside and past the buffer and `EXTCODESIZE`. The model runs them under `Conformance.env`, which runs each callee in the base model. |
@@ -259,7 +261,7 @@ theorem final_burn (hI : Inv self K w) (hc : caller ≠ self) (hK : caller ∈ K
 
 ### RFC 0018: the deployed pool's swaps
 
-**The bound artifact.** [`PoolBytes.lean`](RattleVerify/PoolBytes.lean) holds `Runtimes.pool`, the 5791-byte runtime `rattle-evm build rattle/examples/pool` writes (SHA-256 `7e3f9ce251e77cc865e82c7cf46e6be92553ef68e628081734c051c2f47566b6`), as twelve 512-byte chunks. `check.sh` binds a pool build only when its whole `runtime.hex` equals it.
+**The bound artifact.** [`PoolBytes.lean`](RattleVerify/PoolBytes.lean) holds `Runtimes.pool`, the 5101-byte runtime `rattle-evm build rattle/examples/pool` writes (SHA-256 `49fc8681a129f1c1d541c2d432df8d35b4f4ef63934d8d3531709bbc601e11d3`), as ten 512-byte chunks. `check.sh` binds a pool build only when its whole `runtime.hex` equals it.
 
 **The theorems.** [`Proof/PoolCorrect.lean`](RattleVerify/Proof/PoolCorrect.lean), with `A0`, `A1` the calldata words at 4 and 36:
 

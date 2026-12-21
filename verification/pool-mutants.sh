@@ -6,9 +6,9 @@
 # Two runtime mutants of the pool, each a bug the swap theorems exclude:
 #
 #   fee-less        swap_quote and swap_settle multiply by 1000 where they multiply by 997
-#                   (the four PUSH2 0x03e5 at 0x1026, 0x102f, 0x112a and 0x1133 → 0x03e8)
+#                   (the four PUSH2 0x03e5 at 0x0cc8, 0x0cd1, 0x0dcc and 0x0dd5 → 0x03e8)
 #   swapped-slots   swapXForY writes x + d to reserveY and y − out to reserveX
-#                   (0x0c7a PUSH1 0x02 ↔ 0x0c81 PUSH1 0x03)
+#                   (0x09ab PUSH1 0x02 ↔ 0x09b2 PUSH1 0x03)
 #
 # and two substituted runtimes: pool_alt's bytes and the token's bytes in the pool build. Each must
 # (a) fail check.sh with RUNTIME_NOT_PROVED and (b) break the kernel proof when its bytes replace
@@ -45,10 +45,10 @@ def patch(off, old, new):
     assert rt[off:off + len(old)] == bytes(old), f"{name}: byte 0x{off:x} is {rt[off:off+len(old)].hex()}"
     rt[off:off + len(old)] = bytes(new)
 if name == "fee-less":
-    for off in (0x1026, 0x102f, 0x112a, 0x1133):
+    for off in (0x0cc8, 0x0cd1, 0x0dcc, 0x0dd5):
         patch(off, [0x61, 0x03, 0xe5], [0x61, 0x03, 0xe8])
 elif name == "swapped-slots":
-    patch(0x0c7a, [0x60, 0x02], [0x60, 0x03]); patch(0x0c81, [0x60, 0x03], [0x60, 0x02])
+    patch(0x09ab, [0x60, 0x02], [0x60, 0x03]); patch(0x09b2, [0x60, 0x03], [0x60, 0x02])
 else:
     sys.exit(f"unknown mutant {name}")
 open(f"{d}/runtime.hex", "w").write("0x" + rt.hex() + "\n")

@@ -977,3 +977,32 @@ fn the_runner_rejects_rattle_pool_mutants() {
         println!("{what}: first rejected at {step}; {} failures", report.failed.len());
     }
 }
+
+/// RFC 0021 regression check: the pool plan's Yul keeps factored external-call helpers, direct uint256 limb
+/// forwarding, single-evaluated divmod operands, cached sharesOf slots, and a constructor free of dead helpers.
+#[test]
+fn pool_yul_keeps_rfc_0021_codegen_optimizations() {
+    let (_, yul) = codegen::contract(&load(POOL_EXPORT), Some(&wrapper(&declared("pool")))).unwrap();
+    let (ctor, runtime) = yul.split_once("object \"Runtime\"").expect("pool has creation and runtime objects");
+    assert!(!ctor.contains("function map_slot("), "pool constructor must not emit dead map_slot");
+    assert_eq!(runtime.matches("function ext_transferFrom(").count(), 1);
+    assert_eq!(runtime.matches("function ext_transfer(").count(), 1);
+    assert_eq!(
+        runtime.matches("extcodesize(").count(),
+        2,
+        "external calls share helpers rather than inlining 10 copies"
+    );
+    assert!(
+        !runtime.contains("and(or("),
+        "chained uint256 item calls must forward limbs directly without pack-then-unpack"
+    );
+    assert!(
+        runtime.contains("let d3_a := or(") && runtime.contains("let d3_b := or("),
+        "divmod binds compound operands once"
+    );
+    assert_eq!(
+        runtime.matches("map_slot(caller(), 5)").count(),
+        3,
+        "seed, addLiquidity and removeLiquidity each compute sharesOf[caller] once"
+    );
+}

@@ -20,7 +20,7 @@ abbrev P : List UInt8 := Runtimes.pool
 abbrev PD : List Nat := jumpdests Runtimes.pool
 
 /-- Entries of `mul_add`, `swap_quote` and `swap_settle`. -/
-def stops : List Nat := [0x0db2, 0x0fc3, 0x109e]
+def stops : List Nat := [0x0a54, 0x0c65, 0x0d40]
 
 /-- Step the pool runtime until every path halts or reaches a function entry or a call. Facts in
 brackets join the rewrites that normalise branch conditions; a tactic after `using` closes the
@@ -48,7 +48,7 @@ set_option maxRecDepth 100000
 -- The limb bounds are used by `omega` inside the tactics, which the linter does not see.
 set_option linter.unusedVariables false
 
-/-! ## `mul_add` (0x0db2)
+/-! ## `mul_add` (0x0a54)
 
 `fn_mul_add(a, b, c)` returns `a·b + c` as its high limb above its low limb, for operands below
 `2^123`. -/
@@ -60,7 +60,7 @@ theorem mul_add_ok {call : Call} {env : Env} {mem : Memory} {st : Storage} {logs
     {ret : Word} {rest : List Word} (hlen : rest.length < 1000) (hret : ret.toNat ∈ PD)
     (k : XP P PD call env M ⟨⟨ret.toNat, W ((a * b + c) / 2 ^ 128) :: W ((a * b + c) % 2 ^ 128) :: rest,
       mem, st, logs⟩, cs, rd⟩ p) :
-    XP P PD call env (M + 300) ⟨⟨0x0db2, W a :: W b :: W c :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
+    XP P PD call env (M + 300) ⟨⟨0x0a54, W a :: W b :: W c :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
   have h00 : a % 18446744073709551616 * (b % 18446744073709551616) ≤ 18446744073709551615 * 18446744073709551615 :=
     Nat.mul_le_mul (by omega) (by omega)
   have h01 : a % 18446744073709551616 * (b / 18446744073709551616) ≤ 18446744073709551615 * 576460752303423487 :=
@@ -75,7 +75,7 @@ theorem mul_add_ok {call : Call} {env : Env} {mem : Memory} {st : Storage} {logs
   pgo
   all_goals xhand
 
-/-! ## `swap_quote` (0x0fc3)
+/-! ## `swap_quote` (0x0c65)
 
 `fn_swap_quote(xl, xh, yl, yh, dl, dh)` checks the reserves `x`, `y` and the input `d` and returns
 the numerator `997·d·y` as two limbs and the denominator `1000·x + 997·d`. -/
@@ -93,7 +93,7 @@ theorem quote_ok {call : Call} {env : Env} {mem : Memory} {st : Storage} {logs :
     (k : XP P PD call env M ⟨⟨ret.toNat, W 0 :: W (1000 * xl + 997 * dl) :: W (997 * dl * yl / 2 ^ 128) ::
       W (997 * dl * yl % 2 ^ 128) :: rest, mem, st, logs⟩, cs, rd⟩ p) :
     XP P PD call env (M + 500)
-      ⟨⟨0x0fc3, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
+      ⟨⟨0x0c65, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
   unfold QuotePre CAP at hpre
   pgo
   all_goals try xcall mul_add_ok
@@ -108,7 +108,7 @@ theorem quote_revert {call : Call} {env : Env} {mem : Memory} {st : Storage} {lo
     {ret : Word} {rest : List Word} (hlen : rest.length < 900)
     (hp : p ⟨.revert [], st, logs, cs⟩) :
     XP P PD call env 500
-      ⟨⟨0x0fc3, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
+      ⟨⟨0x0c65, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
   unfold QuotePre CAP at hpre
   pgo
   all_goals exfalso; omega
@@ -123,12 +123,12 @@ theorem quote_call {call : Call} {env : Env} {mem : Memory} {st : Storage} {logs
       W (997 * dl * yl / 2 ^ 128) :: W (997 * dl * yl % 2 ^ 128) :: rest, mem, st, logs⟩, cs, rd⟩ p)
     (k_rev : ¬ QuotePre xl xh yl yh dl dh → p ⟨.revert [], st, logs, cs⟩) :
     XP P PD call env (M + 500)
-      ⟨⟨0x0fc3, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
+      ⟨⟨0x0c65, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
   by_cases h : QuotePre xl xh yl yh dl dh
   · exact quote_ok hxl hxh hyl hyh hdl hdh h hlen hret (k_ok h)
   · exact (quote_revert hxl hxh hyl hyh hdl hdh h hlen (k_rev h)).mono (by omega)
 
-/-! ## `swap_settle` (0x109e)
+/-! ## `swap_settle` (0x0d40)
 
 `fn_swap_settle(xl, xh, yl, yh, dl, dh, ml, mh, ql, qh, rl, rh)` checks the certificate `(q, r)` of
 `997·d·y / (1000·x + 997·d)` and the minimum `m`, and returns the output `q` and the new reserves
@@ -150,7 +150,7 @@ theorem settle_ok {call : Call} {env : Env} {mem : Memory} {st : Storage} {logs 
     {ret : Word} {rest : List Word} (hlen : rest.length < 900) (hret : ret.toNat ∈ PD)
     (k : XP P PD call env M ⟨⟨ret.toNat, W 0 :: W (yl - ql) :: W 0 :: W (xl + dl) :: W 0 :: W ql :: rest,
       mem, st, logs⟩, cs, rd⟩ p) :
-    XP P PD call env (M + 1000) ⟨⟨0x109e, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: W ml :: W mh ::
+    XP P PD call env (M + 1000) ⟨⟨0x0d40, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: W ml :: W mh ::
       W ql :: W qh :: W rl :: W rh :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
   unfold SettlePre CAP at hpre
   have hq1 : ql * (997 * dl + 1000 * xl) ≤ 340282366920938463463374607431768211455 * (997 * dl + 1000 * xl) :=
@@ -174,7 +174,7 @@ theorem settle_revert {call : Call} {env : Env} {mem : Memory} {st : Storage} {l
     (hrl : rl < 2 ^ 128) (hrh : rh < 2 ^ 128) (hpre : ¬ SettlePre xl xh yl yh dl dh ml mh ql qh rl rh)
     {ret : Word} {rest : List Word} (hlen : rest.length < 900) (hret : ret.toNat ∈ PD)
     (hp : p ⟨.revert [], st, logs, cs⟩) :
-    XP P PD call env 1000 ⟨⟨0x109e, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: W ml :: W mh ::
+    XP P PD call env 1000 ⟨⟨0x0d40, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: W ml :: W mh ::
       W ql :: W qh :: W rl :: W rh :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
   unfold SettlePre CAP at hpre
   have hq1 : ql * (997 * dl + 1000 * xl) ≤ 340282366920938463463374607431768211455 * (997 * dl + 1000 * xl) :=
@@ -200,7 +200,7 @@ theorem settle_call {call : Call} {env : Env} {mem : Memory} {st : Storage} {log
     (k_ok : SettlePre xl xh yl yh dl dh ml mh ql qh rl rh → XP P PD call env M ⟨⟨ret.toNat,
       W 0 :: W (yl - ql) :: W 0 :: W (xl + dl) :: W 0 :: W ql :: rest, mem, st, logs⟩, cs, rd⟩ p)
     (k_rev : ¬ SettlePre xl xh yl yh dl dh ml mh ql qh rl rh → p ⟨.revert [], st, logs, cs⟩) :
-    XP P PD call env (M + 1000) ⟨⟨0x109e, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: W ml :: W mh ::
+    XP P PD call env (M + 1000) ⟨⟨0x0d40, W xl :: W xh :: W yl :: W yh :: W dl :: W dh :: W ml :: W mh ::
       W ql :: W qh :: W rl :: W rh :: ret :: rest, mem, st, logs⟩, cs, rd⟩ p := by
   by_cases h : SettlePre xl xh yl yh dl dh ml mh ql qh rl rh
   · exact settle_ok hxl hxh hyl hyh hdl hdh hml hmh hql hqh hrl hrh h hlen hret (k_ok h)

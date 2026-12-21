@@ -25,10 +25,10 @@ set_option maxRecDepth 100000
 
 /-! ## The creation code, decoded -/
 
-theorem creation_length : Runtimes.tokenCreation.length = 1652 := by decide +kernel
+theorem creation_length : Runtimes.tokenCreation.length = 1602 := by decide +kernel
 
 def instrTree : InstrTree :=
-  (.node 0x0038 (.jumpdest) (.node 0x001c (.dup 1) (.node 0x0010 (.push 1 0x77#256) (.node 0x0009 (.push 2 0x008c#256) (.node 0x0003 (.jumpi) (.node 0x0001 (.push 1 0x7b#256) (.node 0x0000 (.callvalue) .leaf .leaf) .leaf) (.node 0x0006 (.push 2 0x05e8#256) (.node 0x0004 (.push 1 0x40#256) .leaf .leaf) .leaf)) (.node 0x000e (.codesize) (.node 0x000d (.add) (.node 0x000c (.add) .leaf .leaf) .leaf) (.node 0x000f (.sub) .leaf .leaf))) (.node 0x0017 (.sub) (.node 0x0015 (.dup 1) (.node 0x0013 (.push 1 0x40#256) (.node 0x0012 (.jumpi) .leaf .leaf) .leaf) (.node 0x0016 (.codesize) .leaf .leaf)) (.node 0x001a (.push 0 0) (.node 0x0019 (.codecopy) (.node 0x0018 (.push 0 0) .leaf .leaf) .leaf) (.node 0x001b (.mload) .leaf .leaf)))) (.node 0x002b (.jumpi) (.node 0x0025 (.mload) (.node 0x0020 (.push 1 0x73#256) (.node 0x001f (.shr) (.node 0x001d (.push 1 0xa0#256) .leaf .leaf) .leaf) (.node 0x0023 (.push 1 0x20#256) (.node 0x0022 (.jumpi) .leaf .leaf) .leaf)) (.node 0x0028 (.eq) (.node 0x0027 (.dup 3) (.node 0x0026 (.push 0 0) .leaf .leaf) .leaf) (.node 0x0029 (.push 1 0x6f#256) .leaf .leaf))) (.node 0x0030 (.push 1 0x38#256) (.node 0x002e (.sstore) (.node 0x002d (.push 0 0) (.node 0x002c (.dup 1) .leaf .leaf) .leaf) (.node 0x002f (.dup 1) .leaf .leaf)) (.node 0x0035 (.push 1 0x7f#256) (.node 0x0034 (.dup 5) (.node 0x0032 (.push 1 0x01#256) .leaf .leaf) .leaf) (.node 0x0037 (.jump) .leaf .leaf))))) (.node 0x0074 (.push 0 0) (.node 0x0068 (.push 0 0) (.node 0x005e (.push 1 0x20#256) (.node 0x003b (.mstore) (.node 0x003a (.push 0 0) (.node 0x0039 (.sstore) .leaf .leaf) .leaf) (.node 0x003d (.push 32 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef#256) (.node 0x003c (.push 0 0) .leaf .leaf) .leaf)) (.node 0x0062 (.push 2 0x05e8#256) (.node 0x0061 (.log 3) (.node 0x0060 (.dup 3) .leaf .leaf) .leaf) (.node 0x0065 (.push 2 0x008c#256) .leaf .leaf))) (.node 0x006f (.jumpdest) (.node 0x006d (.push 0 0) (.node 0x006a (.push 2 0x05e8#256) (.node 0x0069 (.codecopy) .leaf .leaf) .leaf) (.node 0x006e (.return_) .leaf .leaf)) (.node 0x0072 (.revert) (.node 0x0071 (.dup 1) (.node 0x0070 (.push 0 0) .leaf .leaf) .leaf) (.node 0x0073 (.jumpdest) .leaf .leaf)))) (.node 0x007f (.jumpdest) (.node 0x007a (.revert) (.node 0x0077 (.jumpdest) (.node 0x0076 (.revert) (.node 0x0075 (.dup 1) .leaf .leaf) .leaf) (.node 0x0079 (.dup 1) (.node 0x0078 (.push 0 0) .leaf .leaf) .leaf)) (.node 0x007d (.dup 1) (.node 0x007c (.push 0 0) (.node 0x007b (.jumpdest) .leaf .leaf) .leaf) (.node 0x007e (.revert) .leaf .leaf))) (.node 0x0085 (.push 1 0x40#256) (.node 0x0082 (.push 1 0x20#256) (.node 0x0081 (.mstore) (.node 0x0080 (.push 0 0) .leaf .leaf) .leaf) (.node 0x0084 (.mstore) .leaf .leaf)) (.node 0x0089 (.swap 1) (.node 0x0088 (.keccak256) (.node 0x0087 (.push 0 0) .leaf .leaf) .leaf) (.node 0x008a (.jump) .leaf .leaf))))))
+  (.node 0x0038 (.jumpdest) (.node 0x001c (.dup 1) (.node 0x0010 (.push 1 0x77#256) (.node 0x0009 (.push 2 0x008c#256) (.node 0x0003 (.jumpi) (.node 0x0001 (.push 1 0x7b#256) (.node 0x0000 (.callvalue) .leaf .leaf) .leaf) (.node 0x0006 (.push 2 0x05b6#256) (.node 0x0004 (.push 1 0x40#256) .leaf .leaf) .leaf)) (.node 0x000e (.codesize) (.node 0x000d (.add) (.node 0x000c (.add) .leaf .leaf) .leaf) (.node 0x000f (.sub) .leaf .leaf))) (.node 0x0017 (.sub) (.node 0x0015 (.dup 1) (.node 0x0013 (.push 1 0x40#256) (.node 0x0012 (.jumpi) .leaf .leaf) .leaf) (.node 0x0016 (.codesize) .leaf .leaf)) (.node 0x001a (.push 0 0) (.node 0x0019 (.codecopy) (.node 0x0018 (.push 0 0) .leaf .leaf) .leaf) (.node 0x001b (.mload) .leaf .leaf)))) (.node 0x002b (.jumpi) (.node 0x0025 (.mload) (.node 0x0020 (.push 1 0x73#256) (.node 0x001f (.shr) (.node 0x001d (.push 1 0xa0#256) .leaf .leaf) .leaf) (.node 0x0023 (.push 1 0x20#256) (.node 0x0022 (.jumpi) .leaf .leaf) .leaf)) (.node 0x0028 (.eq) (.node 0x0027 (.dup 3) (.node 0x0026 (.push 0 0) .leaf .leaf) .leaf) (.node 0x0029 (.push 1 0x6f#256) .leaf .leaf))) (.node 0x0030 (.push 1 0x38#256) (.node 0x002e (.sstore) (.node 0x002d (.push 0 0) (.node 0x002c (.dup 1) .leaf .leaf) .leaf) (.node 0x002f (.dup 1) .leaf .leaf)) (.node 0x0035 (.push 1 0x7f#256) (.node 0x0034 (.dup 5) (.node 0x0032 (.push 1 0x01#256) .leaf .leaf) .leaf) (.node 0x0037 (.jump) .leaf .leaf))))) (.node 0x0074 (.push 0 0) (.node 0x0068 (.push 0 0) (.node 0x005e (.push 1 0x20#256) (.node 0x003b (.mstore) (.node 0x003a (.push 0 0) (.node 0x0039 (.sstore) .leaf .leaf) .leaf) (.node 0x003d (.push 32 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef#256) (.node 0x003c (.push 0 0) .leaf .leaf) .leaf)) (.node 0x0062 (.push 2 0x05b6#256) (.node 0x0061 (.log 3) (.node 0x0060 (.dup 3) .leaf .leaf) .leaf) (.node 0x0065 (.push 2 0x008c#256) .leaf .leaf))) (.node 0x006f (.jumpdest) (.node 0x006d (.push 0 0) (.node 0x006a (.push 2 0x05b6#256) (.node 0x0069 (.codecopy) .leaf .leaf) .leaf) (.node 0x006e (.return_) .leaf .leaf)) (.node 0x0072 (.revert) (.node 0x0071 (.dup 1) (.node 0x0070 (.push 0 0) .leaf .leaf) .leaf) (.node 0x0073 (.jumpdest) .leaf .leaf)))) (.node 0x007f (.jumpdest) (.node 0x007a (.revert) (.node 0x0077 (.jumpdest) (.node 0x0076 (.revert) (.node 0x0075 (.dup 1) .leaf .leaf) .leaf) (.node 0x0079 (.dup 1) (.node 0x0078 (.push 0 0) .leaf .leaf) .leaf)) (.node 0x007d (.dup 1) (.node 0x007c (.push 0 0) (.node 0x007b (.jumpdest) .leaf .leaf) .leaf) (.node 0x007e (.revert) .leaf .leaf))) (.node 0x0085 (.push 1 0x40#256) (.node 0x0082 (.push 1 0x20#256) (.node 0x0081 (.mstore) (.node 0x0080 (.push 0 0) .leaf .leaf) .leaf) (.node 0x0084 (.mstore) .leaf .leaf)) (.node 0x0089 (.swap 1) (.node 0x0088 (.keccak256) (.node 0x0087 (.push 0 0) .leaf .leaf) .leaf) (.node 0x008a (.jump) .leaf .leaf))))))
 
 def destTree : DestTree :=
   (.node 0x0077 (.node 0x006f (.node 0x0038 .leaf .leaf) (.node 0x0073 .leaf .leaf)) (.node 0x007f (.node 0x007b .leaf .leaf) .leaf))
@@ -37,7 +37,7 @@ theorem valid : checkDecode Runtimes.tokenCreation 0 0 instrTree.toList destTree
   decide +kernel
 
 theorem decode_at {a : List UInt8} {pc : Nat} {ins : Instr}
-    (h : instrTree.lookup pc = some ins) (hb : pc + 33 ≤ 1652 := by decide) :
+    (h : instrTree.lookup pc = some ins) (hb : pc + 33 ≤ 1602 := by decide) :
     decode (Runtimes.tokenCreation ++ a) pc = ins :=
   decode_of_tree_append valid h (by rw [creation_length]; exact hb)
 
@@ -48,7 +48,7 @@ theorem dest_at {a : List UInt8} {pc : Nat} (h : destTree.mem pc = true) :
 /-! ## Memory -/
 
 theorem read_arg (m : Memory) (a : List UInt8) (ha : a.length = 64) (off : Nat) (hoff : off + 32 ≤ 64) :
-    readMemory (codecopy m (Runtimes.tokenCreation ++ a) 0 1652 64) off 32 = (a.drop off).take 32 := by
+    readMemory (codecopy m (Runtimes.tokenCreation ++ a) 0 1602 64) off 32 = (a.drop off).take 32 := by
   apply List.ext_getElem
   · simp [readMemory]; omega
   · intro i h1 h2
@@ -57,16 +57,16 @@ theorem read_arg (m : Memory) (a : List UInt8) (ha : a.length = 64) (off : Nat) 
       List.getElem_drop]
     rw [if_pos (by omega)]
     simp only [byteAt, List.getD]
-    rw [show 1652 + (off + i - 0) = Runtimes.tokenCreation.length + (off + i) by rw [creation_length]; omega,
+    rw [show 1602 + (off + i - 0) = Runtimes.tokenCreation.length + (off + i) by rw [creation_length]; omega,
       List.getElem?_append_right (by omega)]
     simp [List.getElem?_eq_getElem (show off + i < a.length by omega)]
 
 theorem creation_drop : Runtimes.tokenCreation.drop 140 = Runtimes.token := by
   decide +kernel
 
-theorem runtime_slice : (List.range 1512).map (fun i => byteAt Runtimes.tokenCreation (140 + i)) =
+theorem runtime_slice : (List.range 1462).map (fun i => byteAt Runtimes.tokenCreation (140 + i)) =
     Runtimes.token := by
-  have hlen : Runtimes.token.length = 1512 := by
+  have hlen : Runtimes.token.length = 1462 := by
     rw [← creation_drop, List.length_drop, creation_length]
   apply List.ext_getElem
   · simp [hlen]
@@ -82,7 +82,7 @@ theorem runtime_slice : (List.range 1512).map (fun i => byteAt Runtimes.tokenCre
     congr 1
 
 theorem read_runtime (m : Memory) (a : List UInt8) :
-    readMemory (codecopy m (Runtimes.tokenCreation ++ a) 0 140 1512) 0 1512 = Runtimes.token := by
+    readMemory (codecopy m (Runtimes.tokenCreation ++ a) 0 140 1462) 0 1462 = Runtimes.token := by
   rw [← runtime_slice]
   simp only [readMemory, codecopy]
   apply List.map_congr_left
