@@ -31,7 +31,7 @@ for f in build.json creation.hex runtime.hex; do [[ -f $artifacts/$f ]] || die "
 # shellcheck source=verification/lean-env.sh
 source "$here/lean-env.sh"
 use_pinned_lean
-for tool in lake jq sha256sum xxd git; do
+for tool in jq sha256sum xxd git; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 revision=$(git -C "$repo" rev-parse HEAD)

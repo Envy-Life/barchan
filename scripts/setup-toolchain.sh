@@ -79,8 +79,9 @@ fetch() {
     curl -fsSL --retry 3 -o "$part" "$url" || { rm -f "$part"; die "could not download $url"; }
     echo "$sha  $part" | sha256sum --check --quiet - || { rm -f "$part"; die "$url does not match its pinned digest"; }
     mv "$part" "$file"
+  else
+    echo "$sha  $file" | sha256sum --check --quiet - || die "$file does not match its pinned digest; delete it and run again"
   fi
-  echo "$sha  $file" | sha256sum --check --quiet - || die "$file does not match its pinned digest; delete it and run again"
 }
 
 mkdir -p "$bin" "$tc/dl"
@@ -179,10 +180,10 @@ if $with_rattle; then
     part=$(mktemp "$cache/rattle.XXXXXX")
     cp "$rattle/build/rattle" "$part"
     chmod +x "$part"
-    (cd "$cache" && sha256sum < "$part" | sed 's/-$/rattle/' > "rattle.sha256")
     mv "$part" "$cache/rattle"
+    rm -f "$cache/rattle.sha256"
   fi
-  if [ ! -f "$cache/rattle.sha256" ]; then # a cache stored before digests were recorded
+  if [ ! -f "$cache/rattle.sha256" ]; then # just stored, or stored before digests were recorded
     (cd "$cache" && sha256sum rattle > rattle.sha256)
   fi
 fi

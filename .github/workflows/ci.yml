@@ -33,7 +33,11 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
       # Cargo.toml's rust-version. Clippy and the tests follow the latest stable release.
-      - run: rustup toolchain install 1.89 --profile minimal && cargo +1.89 check --locked --all-targets
+      - name: Minimum Rust version
+        run: |
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --locked --all-targets
       - run: cargo doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
