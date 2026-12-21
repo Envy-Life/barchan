@@ -68,7 +68,15 @@ theorem read_call2 (m : Memory) (s a b : Word) :
   simp only [Nat.zero_add, Nat.reduceAdd]
   simp (disch := omega) only [read_mstore_ne, read_mstore_take, take_toBytes]
 
-/-- The `Swap` log's data: three words. -/
+/-- Two words stored at offsets 0 and 32 (return data of `reserves`/`addLiquidity`/`removeLiquidity`,
+and the 64-byte preimage of a Solidity mapping slot). -/
+theorem read_words2 (m : Memory) (a b : Word) :
+    readMemory (mstore (mstore m 0 a) 32 b) 0 64 = toBytes a ++ toBytes b := by
+  rw [show 64 = 32 + 32 from rfl, read_split]
+  simp only [Nat.zero_add]
+  simp (disch := omega) only [read_mstore_ne, read_mstore]
+
+/-- The `Swap` / `Deposit` / `Withdraw` log's data: three words. -/
 theorem read_words3 (m : Memory) (a b c : Word) :
     readMemory (mstore (mstore (mstore m 0 a) 32 b) 64 c) 0 96 = toBytes a ++ (toBytes b ++ toBytes c) := by
   rw [show 96 = 32 + 64 from rfl, read_split, show 64 = 32 + 32 from rfl, read_split]

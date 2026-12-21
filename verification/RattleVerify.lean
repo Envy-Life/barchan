@@ -36,5 +36,10 @@ import RattleVerify.Proof.DivMod
 import RattleVerify.Spec.Pool
 import RattleVerify.Proof.Pool
 import RattleVerify.Proof.PoolCreate
+import RattleVerify.Proof.PoolLiqFns
+import RattleVerify.Proof.PoolViews
+import RattleVerify.Proof.PoolSeed
+import RattleVerify.Proof.PoolAdd
+import RattleVerify.Proof.PoolRemove
 import RattleVerify.Proof.PoolCorrect
 import RattleVerify.Proof.SwapSettlement
