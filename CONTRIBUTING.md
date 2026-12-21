@@ -32,7 +32,7 @@ A PR that changes a shared compiler path (codegen, MIR reading, the plan, public
 
 ## Where things belong
 
-[Where a change belongs](docs/architecture.md#where-a-change-belongs) names the module, test and fixture for each kind of change. A new example needs an alternate `<name>_alt` that changes the expected result, and a line in `scripts/evidence-report.sh`.
+[Where a change belongs](docs/architecture.md#where-a-change-belongs) names the module, test and fixture for each kind of change. A new example needs an alternate `<name>_alt` that changes the expected result; `scripts/evidence-report.sh` picks up every directory under `rattle/examples/`.
 
 **Fixtures.** `tests/fixtures/README.md` gives the provenance of each fixture. A real export came from the pinned Rattle and records its compiler hash and the command that produced it. A hand-written one is labeled synthetic, and it cannot show that the exporter and the translator agree. Regenerate real exports when the format, the exporter or the Rattle pin changes.
 

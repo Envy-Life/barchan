@@ -38,14 +38,14 @@ for arg in "$@"; do
     *) die "unknown option ${arg}; $usage" ;;
   esac
 done
+out=$(realpath -m -- "$out")
 [ ! -e "$out" ] || die "$out already exists"
-mkdir -p "$out/artifacts" "$out/logs" "$out/lean" "$out/records" || exit 1
-out=$(cd "$out" && pwd)
 # Output inside the checkout would count as local changes in revision.txt, and a tracked path could be
 # overwritten by a later run.
 case $out/ in
-  "$root"/*) git check-ignore -q "$out" || { rmdir "$out/artifacts" "$out/logs" "$out/lean" "$out"; die "$out is inside the checkout and not ignored by Git; choose a path outside it"; } ;;
+  "$root"/*) git check-ignore -q "$out" || die "$out is inside the checkout and not ignored by Git; choose a path outside it" ;;
 esac
+mkdir -p "$out/artifacts" "$out/logs" "$out/lean" "$out/records" || exit 1
 logs=$out/logs
 summary=$out/summary.tsv
 bin=$root/target/debug/rattle-evm
@@ -53,9 +53,11 @@ failed=0
 
 # The token deployments that the Lean replay checks.
 recorded=(token token_alt)
-examples=(counter add_two steps stored_counter stored_add_two caller_a caller_b quote quote_alt
-  balance_math balance_math_alt ledger ledger_alt token token_alt word_math word_math_alt
-  managed_token managed_token_alt)
+# Every crate under rattle/examples/, in name order.
+examples=()
+for dir in rattle/examples/*/; do
+  examples+=("$(basename "$dir")")
+done
 
 # record NAME STATUS DETAIL: one line of summary.tsv, with the output root written as `$OUT`.
 record() {
@@ -180,8 +182,7 @@ for e in "${recorded[@]}"; do
 done
 check lean-proved-token verification/check.sh "$out/artifacts/token" \
   --deployment "$out/records/token-deployment.json" --out "$out/lean/proved-token"
-check compare-evidence verification/compare-evidence.sh "$evidence" anvil-counter anvil-add_two \
-  "${wave1[@]/#/anvil-}" opcodes "${recorded[@]/#/replay-}"
+check compare-evidence verification/compare-evidence.sh "$evidence"
 if $token_mutants; then
   check token-mutants verification/token-mutants.sh "$out/artifacts/token" "$out/records/token-deployment.json" \
     "$out/artifacts/token_alt" "$out/records/token_alt-deployment.json"

@@ -139,10 +139,6 @@ build --action_env=PATH=$gnupath"
 if [ "$(cat "$root/rattle/setup.bazelrc" 2> /dev/null)" != "$settings" ]; then
   printf '%s\n' "$settings" > "$root/rattle/setup.bazelrc"
 fi
-# Earlier versions of this script wrote the same settings to user.bazelrc.
-if head -1 "$root/rattle/user.bazelrc" 2> /dev/null | grep -q '^# Written by scripts/setup-toolchain.sh'; then
-  rm "$root/rattle/user.bazelrc"
-fi
 
 if $with_rattle; then
   rattle=$root/vendor/rattle/rattle
@@ -158,13 +154,9 @@ if $with_rattle; then
   stamp=$rattle/build/rattle-evm-revision
   if [ -x "$rattle/build/rattle" ] && [ "$(cat "$stamp" 2> /dev/null)" = "$RATTLE_REVISION" ]; then
     echo "Rattle is already built: $rattle/build/rattle" >&2
-  elif [ -x "$rattle/build/rattle" ] && [ ! -e "$stamp" ]; then
-    echo "Adopting $rattle/build/rattle, built before revision stamps; delete build/ to bootstrap again." >&2
-    echo "$RATTLE_REVISION" > "$stamp"
   elif [ -x "$cache/rattle" ]; then
-    if [ -f "$cache/rattle.sha256" ]; then
-      (cd "$cache" && sha256sum --check --quiet rattle.sha256) ||
-        die "$cache/rattle does not match its recorded digest; delete $cache and run again"
+    if ! (cd "$cache" && [ -f rattle.sha256 ] && sha256sum --check --quiet rattle.sha256); then
+      die "$cache/rattle does not match a recorded digest; delete $cache and run again"
     fi
     echo "Reusing the Rattle compiler from $cache" >&2
     mkdir -p "$rattle/build"
@@ -180,11 +172,9 @@ if $with_rattle; then
     part=$(mktemp "$cache/rattle.XXXXXX")
     cp "$rattle/build/rattle" "$part"
     chmod +x "$part"
+    # The digest goes first, so the compiler never sits in the cache without one.
+    printf '%s  rattle\n' "$(sha256sum < "$part" | cut -d' ' -f1)" > "$cache/rattle.sha256"
     mv "$part" "$cache/rattle"
-    rm -f "$cache/rattle.sha256"
-  fi
-  if [ ! -f "$cache/rattle.sha256" ]; then # just stored, or stored before digests were recorded
-    (cd "$cache" && sha256sum rattle > rattle.sha256)
   fi
 fi
 env_lines

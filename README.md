@@ -10,7 +10,7 @@ rattle-evm is an **experimental compiler**, built for local research. It transla
 
 ## Quick start
 
-The fast check needs only Rust 1.89 or later, `git` and `python3`. It runs the translator's 144 tests on checked-in MIR exports, without Rattle, solc or Anvil, and takes seconds after Cargo has fetched its dependencies.
+The fast check needs only Rust 1.89 or later, `git` and `python3`. It runs the translator's tests on checked-in MIR exports, without Rattle, solc or Anvil, and takes seconds after Cargo has fetched its dependencies.
 
 ```sh
 git clone https://github.com/Envy-Life/rattle-evm.git
