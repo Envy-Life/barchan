@@ -1,6 +1,6 @@
 # RFC 0008 · Prove stateful execution and the token invariants
 
-**Status** Proposed; stages 1–2 implemented; stage 3 specification, trace replay and token theorems implemented; rebased onto `3a8d8e7`; in review as draft PR #18 · **Milestone** Wave 2 D · **Date** 2026-12-20
+**Status** Stages 1–3 implemented and merged in [#18](https://github.com/Envy-Life/rattle-evm/pull/18) as `bfc76d8`; the stage 4 recheck and evidence summary were completed under [RFC 0019](0019-repository-quality.md) · **Milestone** Wave 2 D · **Date** 2026-12-20
 
 **One PR** that extends [RFC 0005](0005-runtime-proof.md) to storage, caller identity, creation and token behavior. It absorbs proposed RFC 0014 and the final [Wave 2 review](wave-2.md). This row owns `verification/` and the evidence summary. Stages 1 and 2 use Wave 1 artifacts and can begin now. Stage 3 binds only to the frozen artifacts from [C](0007-erc20.md).
 
@@ -249,10 +249,10 @@ Stage 3–4
   - Hypotheses: `R` and `Distinct` over the call's hash, every named account in `K`, calldata shorter than 2²⁵⁶ bytes, and fuel of 2000 per call and 200 for creation. The axioms are `propext`, `Classical.choice` and `Quot.sound`.
   - `check.sh` binds schema 4 token builds with `--deployment`, replays the record, and writes these hypotheses into the report.
 - [x] Run the token negative controls from the fixture table. A wrong deployment record and a `token_alt` substitution are rejected. After review, `token-mutants.sh` runs 20 controls, adding incomplete records and one binding control for each schema 4 code, and all behave as expected.
-  - `verification/token-mutants.sh` ran all 9 controls as expected, in 33 minutes.
+  - Before review added the rest, `verification/token-mutants.sh` ran its first 9 controls as expected, in 33 minutes.
   - Each of the four runtime mutants (swapped allowance keys, omitted debit, duplicate self-credit, dropped zero-value log) gives `RUNTIME_NOT_PROVED` and disagrees with the token record in the model. With its decode facts regenerated, it fails the kernel in `TokenPaths.lean`: at `approve_ok`, `transfer_move`, `transfer_self` and `transfer_self` respectively. Self-transfers and moves share the log site the zero-log mutant patches, and `transfer_self` is the first lemma in the file to reach it.
   - A changed constructor argument and `token_alt`'s record give `DEPLOYMENT_MISMATCH`, `token_alt` gives `RUNTIME_NOT_PROVED`, a token build without a record is refused, and a reused report directory gives `REPORT_EXISTS`.
-- [ ] After C merges, rebuild, rebind and recheck. Compare the original nine examples' ABI, Yul, creation and runtime bytes with the baseline from the same pins. Replay old and new manifests. Run the isolated failure suite and all Lean controls. Explain every discrepancy in the PR.
-- [ ] Publish the evidence summary. It gives the revision, tool versions, artifact digests, theorem names, assumptions, missing obligations and which claims come from Rattle, Lean or Anvil.
+- [x] After C merges, rebuild, rebind and recheck. Compare the original nine examples' ABI, Yul, creation and runtime bytes with the baseline from the same pins. Replay old and new manifests. Run the isolated failure suite and all Lean controls. Explain every discrepancy in the PR. *[`verification/evidence/rfc-0019/`](../../verification/evidence/rfc-0019/README.md): all 129 artifact digests of the 19 examples match the baseline and the Wave 3 report; every Lean binding passes and the three control sets report 96 `ok` lines; 39 failure cases pass; the one failed check was a provenance field, explained there.*
+- [x] Publish the evidence summary. It gives the revision, tool versions, artifact digests, theorem names, assumptions, missing obligations and which claims come from Rattle, Lean or Anvil. *The same report, with [`docs/verification-claims.md`](../verification-claims.md) for theorems, assumptions and sources.*
 
 The conclusion covers only the named bytes under the stated model and assumptions. No claim follows about general compiler correctness, `token_alt`, gas, multi-frame execution, Keccak security or production readiness.

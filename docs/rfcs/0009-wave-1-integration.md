@@ -1,6 +1,6 @@
 # RFC 0009 · Review Wave 1 after integration
 
-**Status** Proposed · **Milestone** Wave 1 closeout · **Date** 2026-12-20
+**Status** Merged in [#9](https://github.com/Envy-Life/rattle-evm/pull/9), [#10](https://github.com/Envy-Life/rattle-evm/pull/10) and [#11](https://github.com/Envy-Life/rattle-evm/pull/11); the acceptance list below was not updated, and the [Wave 3 evidence report](../../verification/evidence/wave-3/README.md) later ran its test, failure-case and verification commands · **Milestone** Wave 1 closeout · **Date** 2026-12-20
 
 ## Decision
 
