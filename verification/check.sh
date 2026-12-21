@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Bind an artifact directory to a kernel-checked runtime theorem: the RFC 0001 addition runtimes
 # (RFC 0005), the Wave 1 storage and caller contracts with their creation code, RFC 0007's token
-# (RFC 0008), or the swaps of RFC 0018's pool runtime.
+# (RFC 0008), the swaps of RFC 0018's pool runtime, or RFC 0020's three-contract swap settlement:
 #
 #   verification/check.sh <artifact-dir> [--deployment <record.json>] [--out <new-report-dir>] [--clean]
+#   verification/check.sh --swap POOL_DIR TOKEN_X_DIR TOKEN_Y_DIR \
+#     --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR [--clean] [--out DIR]
 #
 # A token build needs `--deployment`: the record `rattle-evm test --record` wrote for these exact
 # artifacts. Every step of it must agree with the model and the specification (replay.sh), or the
@@ -11,44 +13,86 @@
 #
 # Exit 0 writes a report. Exit 2 is a named mismatch (`MISMATCH <CODE>: ...` on stderr) and
 # exit 1 a usage or environment error; neither leaves a new report. Never runs Bazel and never writes
-# inside the artifact directory. `--clean` rebuilds the proof project from scratch.
+# inside any artifact directory. `--clean` rebuilds the proof project from scratch.
 set -euo pipefail
 
 # shellcheck source=verification/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-artifacts=""
+swap_mode=0
+pool_addr=""
+token_x_addr=""
+token_y_addr=""
 out=""
 deployment=""
 clean=0
+pos_args=()
 while (($#)); do
   case "$1" in
+    --swap) swap_mode=1; shift ;;
+    --pool-addr) pool_addr=${2:?--pool-addr needs an address}; shift 2 ;;
+    --token-x-addr) token_x_addr=${2:?--token-x-addr needs an address}; shift 2 ;;
+    --token-y-addr) token_y_addr=${2:?--token-y-addr needs an address}; shift 2 ;;
     --out) out=${2:?--out needs a directory}; shift 2 ;;
     --deployment) deployment=$(realpath -- "${2:?--deployment needs a record}"); shift 2 ;;
     --clean) clean=1; shift ;;
     -*) die "unknown option $1" ;;
-    *) [[ -z $artifacts ]] || die "one artifact directory only"; artifacts=$1; shift ;;
+    *) pos_args+=("$1"); shift ;;
   esac
 done
-[[ -n $artifacts ]] || die "usage: verification/check.sh <artifact-dir> [--deployment <record.json>] [--out <dir>] [--clean]"
-[[ -d $artifacts ]] || die "$artifacts is not a directory"
-artifacts=$(cd "$artifacts" && pwd -P)
+
+artifacts=""
+pool_dir=""
+token_x_dir=""
+token_y_dir=""
+if ((swap_mode)); then
+  [[ -z $deployment ]] || die "--deployment does not apply to --swap"
+  ((${#pos_args[@]} == 3)) ||
+    die "usage: verification/check.sh --swap POOL_DIR TOKEN_X_DIR TOKEN_Y_DIR --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR [--clean] [--out DIR]"
+  [[ -n $pool_addr && -n $token_x_addr && -n $token_y_addr ]] ||
+    die "--swap needs --pool-addr, --token-x-addr and --token-y-addr"
+  for d in "${pos_args[@]}"; do
+    [[ -d $d ]] || die "$d is not a directory"
+  done
+  pool_dir=$(cd "${pos_args[0]}" && pwd -P)
+  token_x_dir=$(cd "${pos_args[1]}" && pwd -P)
+  token_y_dir=$(cd "${pos_args[2]}" && pwd -P)
+else
+  [[ -z $pool_addr && -z $token_x_addr && -z $token_y_addr ]] ||
+    die "--pool-addr, --token-x-addr and --token-y-addr require --swap"
+  ((${#pos_args[@]} == 1)) ||
+    die "usage: verification/check.sh <artifact-dir> [--deployment <record.json>] [--out <dir>] [--clean]"
+  artifacts=${pos_args[0]}
+  [[ -d $artifacts ]] || die "$artifacts is not a directory"
+  artifacts=$(cd "$artifacts" && pwd -P)
+fi
 
 use_pinned_lean
 require_tools sha256sum jq xxd git realpath
-# A token build cannot pass without its record, so refuse it before the proof build. A schema 4
-# build is the token's when it lists the token's six selectors; the pool needs no record.
-token_selectors='["0x18160ddd","0x70a08231","0xdd62ed3e","0xa9059cbb","0x095ea7b3","0x23b872dd"]'
-if [[ -z $deployment && $(jq -c 'select(.schema? == "rattle-evm.build/4") | [.endpoints[]?.selector]' \
-  "$artifacts/build.json" 2>/dev/null) == "$token_selectors" ]]; then
-  die "a token build needs --deployment <record.json>"
+if ((!swap_mode)); then
+  # A token build cannot pass without its record, so refuse it before the proof build. A schema 4
+  # build is the token's when it lists the token's six selectors; the pool needs no record.
+  token_selectors='["0x18160ddd","0x70a08231","0xdd62ed3e","0xa9059cbb","0x095ea7b3","0x23b872dd"]'
+  if [[ -z $deployment && $(jq -c 'select(.schema? == "rattle-evm.build/4") | [.endpoints[]?.selector]' \
+    "$artifacts/build.json" 2>/dev/null) == "$token_selectors" ]]; then
+    die "a token build needs --deployment <record.json>"
+  fi
 fi
 
-# --- Report location: fresh, and never inside the build. ---------------------------------------
-if [[ -z $out ]]; then
-  out=$here/reports/$(basename "$artifacts")-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
+# --- Report location: fresh, and never inside any build directory. ------------------------------
+if ((swap_mode)); then
+  if [[ -z $out ]]; then
+    out=$here/reports/swap-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
+  fi
+  out=$(fresh_out "$out" "$pool_dir")
+  out=$(fresh_out "$out" "$token_x_dir")
+  out=$(fresh_out "$out" "$token_y_dir")
+else
+  if [[ -z $out ]]; then
+    out=$here/reports/$(basename "$artifacts")-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
+  fi
+  out=$(fresh_out "$out" "$artifacts")
 fi
-out=$(fresh_out "$out" "$artifacts")
 mkdir -p "$(dirname "$out")"
 
 work=$(mktemp -d)
@@ -96,12 +140,130 @@ else
   leanchecker_result="ok: every RattleVerify module"
 fi
 
+# --- Helpers shared by single-directory and --swap binding. -------------------------------------
+digest_dir() {
+  local d=$1 dst=$2 entry
+  while IFS= read -r -d '' entry; do
+    [[ -f $entry && ! -L $entry ]] || mismatch DIGEST_MISMATCH "$(basename "$entry") is not a regular file"
+  done < <(find "$d" -mindepth 1 -maxdepth 1 -print0)
+  (cd "$d" && find . -mindepth 1 -maxdepth 1 -type f -printf '%f\0' | sort -z | xargs -0 sha256sum --) >"$dst"
+}
+
+axioms_of() {
+  grep -q "^AXIOMS $1 " "$work/axioms.txt" || die "no axiom audit line for $1"
+  grep "^AXIOMS $1 " "$work/axioms.txt" | sed -E 's/^AXIOMS [^ ]+ //'
+}
+
+# RFC 0018: theorems over the model and Spec.Pool that no single artifact binds. Each must pass the
+# audit; the report lists them apart from the binding.
+unbound=(RattleVerify.Proof.DivMod.divmod_certificate RattleVerify.Proof.DivMod.certificate_unique
+  RattleVerify.Proof.DivMod.exec_divmod_certificate RattleVerify.Proof.Pool.swap_admitted
+  RattleVerify.Proof.Pool.accounting RattleVerify.Proof.Pool.accounting_fresh RattleVerify.Proof.Pool.final_burn
+  RattleVerify.Proof.Pool.approve_pool_admitted
+  RattleVerify.Evm.xrunFrom_of_runFrom RattleVerify.Proof.XExec.XHalts.ext_call)
+for t in "${unbound[@]}"; do axioms_of "$t" >/dev/null; done
+unbound_json=$(for t in "${unbound[@]}"; do printf '%s\t%s\n' "$t" "$(axioms_of "$t")"; done |
+  jq -R -s 'split("\n") | map(select(length > 0) | split("\t") |
+    {theorem: .[0], axioms: (.[1] | ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0)))})')
+
+revision=$(git -C "$here" log -1 --format=%H -- . 2>/dev/null || echo unknown)
+[[ -z $(git -C "$here" status --porcelain -- . 2>/dev/null) ]] || revision="$revision+dirty"
+
+# --- Three-contract swap mode (RFC 0020). -------------------------------------------------------
+if ((swap_mode)); then
+  digest_dir "$pool_dir" "$work/pool.sums"
+  digest_dir "$token_x_dir" "$work/token_x.sums"
+  digest_dir "$token_y_dir" "$work/token_y.sums"
+  .lake/build/bin/rattle-verify bind-swap \
+    "$pool_dir" "$work/pool.sums" \
+    "$token_x_dir" "$work/token_x.sums" \
+    "$token_y_dir" "$work/token_y.sums" \
+    "$pool_addr" "$token_x_addr" "$token_y_addr" >"$work/binding.json"
+
+  theorem=$(jq -r .theorem "$work/binding.json")
+  mapfile -t bound_theorems < <(jq -r '.theorems[]' "$work/binding.json")
+  ((${#bound_theorems[@]} > 0)) || die "bind-swap returned no theorems"
+  axioms=$(axioms_of "$theorem")
+  for t in "${bound_theorems[@]}"; do axioms_of "$t" >/dev/null; done
+  bound_axioms_json=$(for t in "${bound_theorems[@]}"; do printf '%s\t%s\n' "$t" "$(axioms_of "$t")"; done |
+    jq -R -s 'split("\n") | map(select(length > 0) | split("\t") |
+      {theorem: .[0], axioms: (.[1] | ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0)))})')
+
+  stage=$out.tmp.$$
+  mkdir "$stage"
+  jq -n \
+    --slurpfile b "$work/binding.json" \
+    --arg toolchain "$(cat lean-toolchain)" \
+    --arg lean "$(lean --version)" \
+    --arg revision "$revision" \
+    --arg axioms "$axioms" \
+    --arg leanchecker "$leanchecker_result" \
+    --arg environment "$environment" \
+    --arg pool_dir "$pool_dir" \
+    --arg token_x_dir "$token_x_dir" \
+    --arg token_y_dir "$token_y_dir" \
+    --rawfile pool_sums "$work/pool.sums" \
+    --rawfile token_x_sums "$work/token_x.sums" \
+    --rawfile token_y_sums "$work/token_y.sums" \
+    --argjson theorem_axioms "$bound_axioms_json" \
+    --argjson unbound "$unbound_json" \
+    'def list: ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0));
+    def files_map($s): ($s | split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add);
+    {
+      schema: "rattle-evm.swap-proof/1",
+      result: "proved",
+      kind: "swap",
+      theorem: $b[0].theorem,
+      theorems: $b[0].theorems,
+      axioms: ($axioms | list),
+      theorem_axioms: $theorem_axioms,
+      kernel_check: {
+        lake_build: "ok",
+        leanchecker: $leanchecker,
+        environment_sha256: $environment,
+        axioms: ($axioms | list)
+      },
+      leanchecker: $leanchecker,
+      provenance: {
+        toolchain: $toolchain,
+        lean: $lean,
+        model_revision: $revision,
+        environment_sha256: $environment
+      },
+      toolchain: $toolchain,
+      lean: $lean,
+      model_revision: $revision,
+      contracts: {
+        pool: ($b[0].contracts.pool + { dir: $pool_dir, files: files_map($pool_sums) }),
+        token_x: ($b[0].contracts.token_x + { dir: $token_x_dir, files: files_map($token_x_sums) }),
+        token_y: ($b[0].contracts.token_y + { dir: $token_y_dir, files: files_map($token_y_sums) })
+      },
+      hypotheses: $b[0].hypotheses,
+      scope: $b[0].scope,
+      trust_boundary: [
+        "RattleVerify.Binder.bindSwap: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans and runtime bytes across all three artifact directories",
+        "compiled execution of rattle-verify bind-swap",
+        "sha256sum for artifact file integrity digests",
+        "the RattleVerify.Evm and RattleVerify.Multi Cancun-subset multi-contract model as a description of Cancun for these opcodes",
+        "source proofs are claimed by each build.json and are not re-checked here"
+      ],
+      unbound_theorems: {
+        scope: "RFC 0018/0020: proved over RattleVerify.Evm, RattleVerify.Calls and Spec.Pool, checked in this run; not directly bound by this swap report",
+        theorems: $unbound
+      }
+    }' >"$stage/report.json"
+  cp "$work/axioms.txt" "$stage/axioms.txt"
+  mkdir "$out" 2>/dev/null || mismatch REPORT_EXISTS "$out already exists"
+  mv "$stage/axioms.txt" "$out/"
+  mv "$stage/report.json" "$out/"
+  statuses="pool=$(jq -r .contracts.pool.source_proof.status "$work/binding.json"), token_x=$(jq -r .contracts.token_x.source_proof.status "$work/binding.json"), token_y=$(jq -r .contracts.token_y.source_proof.status "$work/binding.json")"
+  echo "proved: $theorem (3-contract swap; source proofs claimed $statuses by build.json, not re-checked)"
+  echo "report: $out/report.json"
+  exit 0
+fi
+
 # --- Bind the artifacts. Digests are integrity checks; the binder compares the whole runtime. ---
-while IFS= read -r -d '' entry; do
-  [[ -f $entry && ! -L $entry ]] || mismatch DIGEST_MISMATCH "$(basename "$entry") is not a regular file"
-done < <(find "$artifacts" -mindepth 1 -maxdepth 1 -print0)
-(cd "$artifacts" && find . -mindepth 1 -maxdepth 1 -type f -printf '%f\0' | sort -z | xargs -0 sha256sum --) \
-  >"$work/sha256sums"
+digest_dir "$artifacts" "$work/sha256sums"
 .lake/build/bin/rattle-verify bind "$artifacts" "$work/sha256sums" >"$work/binding.json"
 
 theorem=$(jq -r .theorem "$work/binding.json")
@@ -127,30 +289,12 @@ elif [[ -n $deployment ]]; then
   die "--deployment applies only to a token build"
 fi
 creation_theorem=$(jq -r '.creation_theorem // empty' "$work/binding.json")
-axioms_of() {
-  grep -q "^AXIOMS $1 " "$work/axioms.txt" || die "no axiom audit line for $1"
-  grep "^AXIOMS $1 " "$work/axioms.txt" | sed -E 's/^AXIOMS [^ ]+ //'
-}
 axioms=$(axioms_of "$theorem")
 creation_axioms=""
 [[ -z $creation_theorem ]] || creation_axioms=$(axioms_of "$creation_theorem")
 creation_sha=""
-# RFC 0018: theorems over the model and Spec.Pool that no artifact binds yet. Each must pass the audit;
-# the report lists them apart from the binding.
-unbound=(RattleVerify.Proof.DivMod.divmod_certificate RattleVerify.Proof.DivMod.certificate_unique
-  RattleVerify.Proof.DivMod.exec_divmod_certificate RattleVerify.Proof.Pool.swap_admitted
-  RattleVerify.Proof.Pool.accounting RattleVerify.Proof.Pool.accounting_fresh RattleVerify.Proof.Pool.final_burn
-  RattleVerify.Proof.Pool.approve_pool_admitted
-  RattleVerify.Evm.xrunFrom_of_runFrom RattleVerify.Proof.XExec.XHalts.ext_call)
-for t in "${unbound[@]}"; do axioms_of "$t" >/dev/null; done
-unbound_json=$(for t in "${unbound[@]}"; do printf '%s\t%s\n' "$t" "$(axioms_of "$t")"; done |
-  jq -R -s 'split("\n") | map(select(length > 0) | split("\t") |
-    {theorem: .[0], axioms: (.[1] | ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0)))})')
 [[ -z $creation_theorem && $kind != pool ]] || creation_sha=$(bytes_sha "$artifacts/creation.hex")
 runtime_sha=$(bytes_sha "$artifacts/runtime.hex")
-
-revision=$(git -C "$here" log -1 --format=%H -- . 2>/dev/null || echo unknown)
-[[ -z $(git -C "$here" status --porcelain -- . 2>/dev/null) ]] || revision="$revision+dirty"
 
 # --- Report: staged, then renamed into place only after every check passed. ---------------------
 stage=$out.tmp.$$
