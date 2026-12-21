@@ -1,0 +1,50 @@
+{
+  "version": 2,
+  "kind": "contract",
+  "items": [
+    {
+      "item": "div_check",
+      "params": [
+        "uint256",
+        "uint256",
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256",
+        "uint256"
+      ]
+    }
+  ],
+  "endpoints": [
+    {
+      "name": "divmod",
+      "mutability": "pure",
+      "inputs": [
+        "uint256",
+        "uint256"
+      ],
+      "steps": [
+        {
+          "divmod": [
+            "arg.0",
+            "arg.1"
+          ]
+        },
+        {
+          "call": "div_check",
+          "args": [
+            "arg.0",
+            "arg.1",
+            "step.0.0",
+            "step.0.1"
+          ]
+        }
+      ],
+      "returns": [
+        "step.1.1",
+        "step.1.0"
+      ]
+    }
+  ]
+}

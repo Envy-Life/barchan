@@ -1,0 +1,70 @@
+//! RFC 0018: division of a 256-bit word by any nonzero 256-bit word, checked from a certificate.
+//!
+//! A 256-bit word is two `u128` limbs, low limb first: `v = lo + 2¹²⁸·hi`. Long division by a full word needs
+//! more branches than a guard predicate covers, so the contract computes the quotient `q` and remainder `r`
+//! with the EVM's `div` and `mod` and passes them here. `div_check` recomputes `q·b + r` with strict operations
+//! and compares it with `a`, and checks `r < b`, so the EVM code admits exactly the certificates that satisfy
+//! the precondition, and the precondition makes `q` and `r` the quotient and remainder. A zero divisor has no
+//! certificate, since no `r` is below it. `wide_mul` is `word_math`'s, copied because a call must stay inside
+//! one export; `mul_words` drops `word_math`'s branch so that `div_check` has 16 paths.
+
+/// The full product of two limbs, low half first.
+#[total]
+pub fn wide_mul(a: u128, b: u128) -> (u128, u128)
+    ensures { result.0 + 2 ^ 128 * result.1 ≡ a * b }
+{
+    let a0 = a % 18446744073709551616;
+    let a1 = a / 18446744073709551616;
+    let b0 = b % 18446744073709551616;
+    let b1 = b / 18446744073709551616;
+    let p00 = a0 * b0;
+    let p01 = a0 * b1;
+    let p10 = a1 * b0;
+    let p11 = a1 * b1;
+    let c1 = p01 > 340282366920938463463374607431768211455 - p10;
+    let mid = if c1 { p01 - (340282366920938463463374607431768211455 - p10) - 1 } else { p01 + p10 };
+    let mid_lo = (mid % 18446744073709551616) * 18446744073709551616;
+    let c0 = p00 > 340282366920938463463374607431768211455 - mid_lo;
+    let lo = if c0 { p00 - (340282366920938463463374607431768211455 - mid_lo) - 1 } else { p00 + mid_lo };
+    let h1 = p11 + mid / 18446744073709551616;
+    let h2 = if c1 { h1 + 18446744073709551616 } else { h1 };
+    let hi = if c0 { h2 + 1 } else { h2 };
+    (lo, hi)
+}
+
+/// The product of the words `a` and `b`, defined only where it fits a word. Unlike `word_math`'s, it does not
+/// branch: a product with both high limbs nonzero is at least 2²⁵⁶, so `0 - ah * bh` fails there, and otherwise
+/// the cross products and the carry must fit the high limb.
+#[total]
+pub fn mul_words(al: u128, ah: u128, bl: u128, bh: u128) -> (u128, u128)
+    requires { (al + 2 ^ 128 * ah) * (bl + 2 ^ 128 * bh) < 2 ^ 256 }
+    ensures { result.0 + 2 ^ 128 * result.1 ≡ (al + 2 ^ 128 * ah) * (bl + 2 ^ 128 * bh) }
+{
+    let (lo, hi) = wide_mul(al, bl);
+    let _zero = 0 - ah * bh;
+    (lo, hi + al * bh + ah * bl)
+}
+
+/// The quotient and remainder of the word `a` by the word `b`, given the certificate `q`, `r` with
+/// `a = q·b + r` and `r < b`. The body checks both with strict operations: `q·b` must fit a word, the sum
+/// `q·b + r` must too, each of its limbs must equal `a`'s in both orders, and `b − r − 1` must not underflow in
+/// the limb that decides `r < b`.
+#[total]
+pub fn div_check(al: u128, ah: u128, bl: u128, bh: u128, ql: u128, qh: u128, rl: u128, rh: u128)
+    -> (u128, u128, u128, u128)
+    requires { al + 2 ^ 128 * ah ≡ (ql + 2 ^ 128 * qh) * (bl + 2 ^ 128 * bh) + (rl + 2 ^ 128 * rh) }
+    requires { rl + 2 ^ 128 * rh < bl + 2 ^ 128 * bh }
+    ensures { result.0 + 2 ^ 128 * result.1 ≡ (al + 2 ^ 128 * ah) / (bl + 2 ^ 128 * bh) }
+    ensures { result.2 + 2 ^ 128 * result.3 ≡ (al + 2 ^ 128 * ah) % (bl + 2 ^ 128 * bh) }
+{
+    let (pl, ph) = mul_words(ql, qh, bl, bh);
+    let c = rl > 340282366920938463463374607431768211455 - pl;
+    let sl = if c { rl - (340282366920938463463374607431768211455 - pl) - 1 } else { pl + rl };
+    let sh = if c { ph + rh + 1 } else { ph + rh };
+    let _low_le = al - sl;
+    let _low_ge = sl - al;
+    let _high_le = ah - sh;
+    let _high_ge = sh - ah;
+    let _below = if rh == bh { bl - rl - 1 } else { bh - rh - 1 };
+    (ql, qh, rl, rh)
+}

@@ -1,0 +1,11 @@
+# RFC 0018's full-width division, declared by name. `word_div_alt` returns the two results in the other order.
+# `divmod` is the builtin: it reverts on a zero divisor and computes the EVM's quotient and remainder, which are
+# not proved. `div_check` is the proved item in src/lib.rt that admits them only if `a = q·b + r` and `r < b`, so
+# the endpoint returns the quotient and remainder or reverts. A uint256 is two u128 limbs, low limb first.
+item div_check(uint256, uint256, uint256, uint256) -> (uint256, uint256)
+
+pure divmod(a: uint256, b: uint256) -> (uint256, uint256) {
+    let (q, r) = divmod(a, b)
+    let (quotient, remainder) = div_check(a, b, q, r)
+    return quotient, remainder
+}

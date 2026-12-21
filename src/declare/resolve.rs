@@ -2,7 +2,8 @@
 //!
 //! This module owns the naming rules of the module documentation: the shared namespace of items, externs,
 //! fields and events, duplicate and unknown names (each error names the other declaration's line and column),
-//! the scopes of locals, and the check that an endpoint's mutability covers its effects. It numbers steps in document order across arms, which `codegen::plan` and `evmtest::plan` assume
+//! the scopes of locals, where a `divmod` result may go, and the check that an endpoint's mutability covers its
+//! effects. It numbers steps in document order across arms, which `codegen::plan` and `evmtest::plan` assume
 //! when they resolve `step.N.k`; the published-plan snapshots in `tests/declare.rs` catch a numbering change.
 //! `contract.rs` re-checks the generated plan, so a rule enforced here for a positioned diagnostic is also
 //! enforced there.
@@ -13,11 +14,11 @@ use anyhow::{Result, anyhow, bail};
 use num_bigint::BigUint;
 
 use super::Pos;
-use super::syntax::{Cond, Decl, Name, Param, Stmt, Value};
+use super::syntax::{Cond, DIVMOD, Decl, Name, Param, Stmt, Value};
 use crate::codegen::abi::{AbiType, Mutability};
 use crate::contract::{
     Condition, Constructor, EXTERN_TYPES, Endpoint, Event, EventField, Extern, Field, ItemLayout, MAX_INDEXED, Plan,
-    PlanValue, Step,
+    PlanValue, Step, UNCHECKED_DIVMOD,
 };
 use crate::word;
 
@@ -62,6 +63,9 @@ struct Body {
 pub(super) fn resolve(decls: Vec<Decl>) -> Result<Plan> {
     let mut globals: BTreeMap<String, (Kind, Pos)> = BTreeMap::new();
     let mut declare = |name: &Name, kind: Kind| -> Result<()> {
+        if name.text == DIVMOD {
+            bail!("{}: `{DIVMOD}` is a builtin, not {}", name.pos, kind.noun());
+        }
         if let Some((other, at)) = globals.get(&name.text) {
             bail!("{}: duplicate name `{}`: already declared at {at} as {}", name.pos, name.text, other.noun());
         }
@@ -202,6 +206,8 @@ struct Local {
     name: Name,
     value: PlanValue,
     ty: AbiType,
+    /// RFC 0018: where the `divmod` that bound it is, if one did; only an item call may use it.
+    divmod: Option<Pos>,
 }
 
 struct Scope<'a> {
@@ -228,8 +234,11 @@ impl Scope<'_> {
         Ok(())
     }
 
-    /// A new name must not hide any visible name.
+    /// A new name must not hide any visible name or the builtin.
     fn check_fresh(&self, name: &Name, params: &[Param]) -> Result<()> {
+        if name.text == DIVMOD {
+            bail!("{}: `{DIVMOD}` is a builtin, not a value's name", name.pos);
+        }
         if let Some((kind, at)) = self.globals.get(&name.text) {
             bail!("{}: duplicate name `{}`: already declared at {at} as {}", name.pos, name.text, kind.noun());
         }
@@ -288,7 +297,7 @@ impl Scope<'_> {
                 let ty = f.ty;
                 let step = Step::Read { field: field.text.clone(), keys };
                 let value = PlanValue::Result { step: number, index: 0 };
-                self.bind(Local { name: bind.clone(), value, ty })?;
+                self.bind(Local { name: bind.clone(), value, ty, divmod: None })?;
                 step
             }
             Stmt::Call { binds, item, args } => {
@@ -302,8 +311,7 @@ impl Scope<'_> {
                         args.len()
                     );
                 }
-                let args =
-                    args.iter().zip(&layout.params).map(|(a, t)| self.value(a, Some(*t))).collect::<Result<_>>()?;
+                let args = args.iter().zip(&layout.params).map(|(a, t)| self.argument(a, *t)).collect::<Result<_>>()?;
                 let results = layout.results.clone();
                 if let Some(binds) = binds {
                     if binds.len() != results.len() {
@@ -315,9 +323,26 @@ impl Scope<'_> {
                             binds.len()
                         );
                     }
-                    self.bind_results(number, binds, &results)?;
+                    self.bind_results(number, binds, &results, None)?;
                 }
                 Step::Call { item: item.text.clone(), args }
+            }
+            Stmt::DivMod { binds, pos, args } => {
+                let [dividend, divisor] = args.as_slice() else {
+                    bail!("{pos}: `{DIVMOD}` takes 2 arguments, found {}", args.len());
+                };
+                if binds.len() != 2 {
+                    bail!(
+                        "{pos}: `{DIVMOD}` returns 2 values, the quotient and the remainder, but the `let` binds {}",
+                        binds.len()
+                    );
+                }
+                let step = Step::DivMod {
+                    dividend: self.value(dividend, Some(AbiType::Uint256))?,
+                    divisor: self.value(divisor, Some(AbiType::Uint256))?,
+                };
+                self.bind_results(number, binds, &[AbiType::Uint256; 2], Some(*pos))?;
+                step
             }
             Stmt::Write { field, keys, value } => {
                 let f = self.field(field)?;
@@ -432,18 +457,25 @@ impl Scope<'_> {
                 if binds.iter().any(Option::is_none) {
                     return Err(discards("`_`"));
                 }
-                self.bind_results(number, binds, &results)?;
+                self.bind_results(number, binds, &results, None)?;
             }
         }
         Ok(Step::Extern { name: name.text.clone(), target, args })
     }
 
-    /// Binds each named result of step `number`, of the types `results`; `_` binds nothing.
-    fn bind_results(&mut self, number: usize, binds: &[Option<Name>], results: &[AbiType]) -> Result<()> {
+    /// Binds each named result of step `number`, of the types `results`; `_` binds nothing. Results of a
+    /// `divmod` record where it is.
+    fn bind_results(
+        &mut self,
+        number: usize,
+        binds: &[Option<Name>],
+        results: &[AbiType],
+        divmod: Option<Pos>,
+    ) -> Result<()> {
         for (index, (b, ty)) in binds.iter().zip(results).enumerate() {
             if let Some(b) = b {
                 let value = PlanValue::Result { step: number, index };
-                self.bind(Local { name: b.clone(), value, ty: *ty })?;
+                self.bind(Local { name: b.clone(), value, ty: *ty, divmod })?;
             }
         }
         Ok(())
@@ -522,12 +554,13 @@ impl Scope<'_> {
         })
     }
 
-    fn lookup(&self, n: &Name) -> Result<(PlanValue, AbiType)> {
+    /// The plan value, type and `divmod` position, if any, of the local or parameter `n`.
+    fn lookup(&self, n: &Name) -> Result<(PlanValue, AbiType, Option<Pos>)> {
         if let Some(l) = self.locals.iter().rev().find(|l| l.name.text == n.text) {
-            return Ok((l.value.clone(), l.ty));
+            return Ok((l.value.clone(), l.ty, l.divmod));
         }
         if let Some(i) = self.params.iter().position(|p| p.name.text == n.text) {
-            return Ok((PlanValue::Arg(i), self.params[i].ty));
+            return Ok((PlanValue::Arg(i), self.params[i].ty, None));
         }
         match self.globals.get(&n.text) {
             Some((Kind::Field, _)) => {
@@ -538,10 +571,25 @@ impl Scope<'_> {
         }
     }
 
-    /// The plan value for `v` where a value of type `want` is expected, if any is.
+    /// The plan value for an item call's argument of type `want`, which may be a `divmod` result.
+    fn argument(&self, v: &Value, want: AbiType) -> Result<PlanValue> {
+        self.typed(v, Some(want), true)
+    }
+
+    /// The plan value for `v` where a value of type `want` is expected, if any is. A `divmod` result is refused.
     fn value(&self, v: &Value, want: Option<AbiType>) -> Result<PlanValue> {
+        self.typed(v, want, false)
+    }
+
+    fn typed(&self, v: &Value, want: Option<AbiType>, in_call: bool) -> Result<PlanValue> {
         let (value, ty) = match v {
-            Value::Name(n) => self.lookup(n)?,
+            Value::Name(n) => {
+                let (value, ty, divmod) = self.lookup(n)?;
+                if let Some(at) = divmod.filter(|_| !in_call) {
+                    bail!("{}: `{}` is a result of `{DIVMOD}` at {at}; {UNCHECKED_DIVMOD}", n.pos, n.text);
+                }
+                (value, ty)
+            }
             Value::Caller(_) => (PlanValue::Caller, AbiType::Address),
             Value::This(pos) => {
                 if let Some((endpoint, Mutability::Pure)) = &self.endpoint {

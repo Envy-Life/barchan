@@ -56,6 +56,13 @@
 //!     require ok == true
 //! }
 //! ```
+//!
+//! RFC 0018 adds the builtin `let (q, r) = divmod(a, b)` on two `uint256` values: it reverts if `b` is zero and
+//! otherwise binds the EVM's quotient and remainder. They are not proved, so each may only be an argument of an
+//! item call; any other use is an error. The compiler restricts only where they go: the item's proved contract
+//! decides what is checked, so pass them to an item that checks the certificate, such as `word_div`'s
+//! `div_check`. `divmod` names nothing else: no item, field, event, parameter or local may take it, though an
+//! endpoint may.
 
 mod resolve;
 mod syntax;
@@ -363,6 +370,17 @@ view me() -> (address) {
 }
 ";
 
+    /// RFC 0018: `divmod` is a step whose two results only an item call may take.
+    const DIVMOD_GOOD: &str = "\
+item check(uint256, uint256, uint256, uint256) -> (uint256, uint256)
+event Divided(q: uint256)
+pure divmod(a: uint256, b: uint256) -> (uint256, uint256) {
+    let (q, r) = divmod(a, b)
+    let (x, y) = check(a, b, q, r)
+    return x, y
+}
+";
+
     #[test]
     fn external_calls_lower_to_steps() {
         let plan = parse(EXTERNAL).unwrap();
@@ -482,6 +500,82 @@ view me() -> (address) {
             ("    t.ping()", "    t.ping", "13:5: expected `(`"),
         ];
         assert_edits_fail(EXTERNAL, &cases);
+    }
+
+    #[test]
+    fn divmod_lowers_to_a_step() {
+        let plan = parse(DIVMOD_GOOD).unwrap();
+        let e = &plan.endpoints[0];
+        assert_eq!(e.name, "divmod", "an endpoint may share the builtin's name");
+        assert_eq!(
+            e.steps,
+            [
+                Step::DivMod { dividend: value("arg.0"), divisor: value("arg.1") },
+                Step::Call {
+                    item: "check".into(),
+                    args: ["arg.0", "arg.1", "step.0.0", "step.0.1"].map(value).to_vec()
+                },
+            ]
+        );
+        assert_eq!(e.returns, [value("step.1.0"), value("step.1.1")]);
+        // A dropped result is allowed, and a literal operand takes the uint256 type.
+        let dropped = DIVMOD_GOOD
+            .replace("let (q, r) = divmod(a, b)", "let (q, _) = divmod(a, 7)")
+            .replace("check(a, b, q, r)", "check(a, b, q, q)");
+        let plan = parse(&dropped).unwrap();
+        assert_eq!(
+            plan.endpoints[0].steps[0],
+            Step::DivMod { dividend: value("arg.0"), divisor: value("const.uint256.7") }
+        );
+    }
+
+    /// Each edit of `DIVMOD_GOOD` must fail, naming the position and why.
+    #[test]
+    fn divmod_results_must_be_checked_by_an_item() {
+        let unchecked = "divmod results must be checked by an item";
+        let cases = [
+            ("return x, y", "return q, y", &format!("6:12: `q` is a result of `divmod` at 4:18; {unchecked}")[..]),
+            ("    return x, y", "    emit Divided(r)\n    return x, y", "6:18: `r` is a result of `divmod`"),
+            ("    return x, y", "    require q == a\n    return x, y", "6:13: `q` is a result of `divmod`"),
+            ("    return x, y", "    require iszero(r)\n    return x, y", "6:20: `r` is a result of `divmod`"),
+            ("    return x, y", "    let (s, t) = divmod(q, b)\n    return x, y", "6:25: `q` is a result of `divmod`"),
+            ("let (q, r) = divmod(a, b)", "let q = divmod(a, b)", "4:13: `divmod` returns 2 values"),
+            ("let (q, r) = divmod(a, b)", "let (q, r, s) = divmod(a, b)", "4:21: `divmod` returns 2 values"),
+            ("let (q, r) = divmod(a, b)", "let (q, r) = divmod(a)", "4:18: `divmod` takes 2 arguments, found 1"),
+            ("let (q, r) = divmod(a, b)", "let (q, r) = divmod(a, true)", "4:28: expected uint256, found a bool"),
+            ("let (q, r) = divmod(a, b)", "let (q, r) = divmod(caller, b)", "expected uint256, found address"),
+            ("let (q, r) = divmod(a, b)", "let (q, divmod) = divmod(a, b)", "4:13: `divmod` is a builtin"),
+            ("let (q, r) = divmod(a, b)", "let (q, a) = divmod(a, b)", "4:13: duplicate name `a`"),
+            ("item check", "item divmod(uint256) -> (uint256)\nitem check", "1:6: `divmod` is a builtin, not an item"),
+            ("event Divided", "event divmod", "2:7: `divmod` is a builtin, not an event"),
+            ("(a: uint256, b: uint256)", "(a: uint256, divmod: uint256)", "3:25: `divmod` is a builtin"),
+            ("    let (x, y)", "    divmod(a, b)\n    let (x, y)", "5:5: `divmod` must bind its results"),
+        ];
+        assert_edits_fail(DIVMOD_GOOD, &cases);
+    }
+
+    /// An external call's result is a checked word, so `divmod` may take it; a `divmod` result is not checked,
+    /// so only an item call, not an external call, may take it.
+    #[test]
+    fn divmod_and_external_calls_meet_only_through_items() {
+        let text = "\
+item check(uint256, uint256, uint256, uint256) -> (uint256, uint256)
+extern balance() -> (uint256)
+extern pay(value: uint256)
+
+nonpayable split(t: address, b: uint256) -> (uint256) {
+    let n = t.balance()
+    let (q, r) = divmod(n, b)
+    let (x, _) = check(n, b, q, r)
+    t.pay(x)
+    return x
+}
+";
+        let plan = parse(text).unwrap();
+        assert_eq!(plan.endpoints[0].steps[1], Step::DivMod { dividend: value("step.0.0"), divisor: value("arg.1") });
+        let err = format!("{:#}", parse(&text.replace("t.pay(x)", "t.pay(q)")).unwrap_err());
+        assert!(err.contains("9:11: `q` is a result of `divmod` at 7:18; divmod results must be checked"), "{err}");
+        assert!(err.contains("as argument 1 of extern `pay`"), "{err}");
     }
 
     /// The constructor may call another contract and read `this`; it has no mutability to exceed.

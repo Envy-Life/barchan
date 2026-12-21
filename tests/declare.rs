@@ -18,8 +18,9 @@ use common::{declared, fixture, load, snapshot, wrapper};
 
 const EXAMPLES: [&str; 4] = ["ledger", "ledger_alt", "token", "token_alt"];
 
-/// The crates declared in `CONTRACT` from the start. Each has an `_alt` crate, pinned against it below.
-const DECLARED: [&str; 2] = ["managed_token", "word_math"];
+/// The crates declared in `CONTRACT` from the start. Each has an `_alt` crate, pinned against it below or, for
+/// RFC 0018's, by its own snapshot.
+const DECLARED: [&str; 4] = ["managed_token", "word_math", "word_div", "word_div_alt"];
 
 fn legacy(name: &str) -> String {
     std::fs::read_to_string(fixture(&format!("declare/{name}.json"))).unwrap()

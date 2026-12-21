@@ -50,6 +50,9 @@ const SYMBOLS: &[&str] = &["->", "=>", "==", "!=", "(", ")", "[", "]", "{", "}",
 
 const DECLARATIONS: &str = "a declaration (item, extern, storage, event, constructor, pure, view or nonpayable)";
 
+/// RFC 0018's builtin, which a `let` calls like an item.
+pub(super) const DIVMOD: &str = "divmod";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
     Ident(String),
@@ -169,6 +172,12 @@ pub(super) enum Stmt {
     Call {
         binds: Option<Vec<Option<Name>>>,
         item: Name,
+        args: Vec<Value>,
+    },
+    /// RFC 0018: `let (q, r) = divmod(a, b)`; `pos` is the builtin's.
+    DivMod {
+        binds: Vec<Option<Name>>,
+        pos: Pos,
         args: Vec<Value>,
     },
     Write {
@@ -436,6 +445,10 @@ impl Parser {
                 let (target, name, args) = self.external_call()?;
                 return Ok(Stmt::Extern { binds: Some(binds), target, name, args });
             }
+            if self.is_word(DIVMOD) {
+                let (_, at) = self.next();
+                return Ok(Stmt::DivMod { binds, pos: at, args: self.args("(", ")")? });
+            }
             let target = self.name("a field or item name")?;
             if self.is_sym("(") {
                 let args = self.args("(", ")")?;
@@ -486,6 +499,9 @@ impl Parser {
         if self.is_external_call() {
             let (target, name, args) = self.external_call()?;
             return Ok(Stmt::Extern { binds: None, target, name, args });
+        }
+        if self.is_word(DIVMOD) {
+            bail!("{pos}: `{DIVMOD}` must bind its results: `let (q, r) = {DIVMOD}(a, b)`");
         }
         let target = self.name("a statement")?;
         if self.is_sym("(") {
