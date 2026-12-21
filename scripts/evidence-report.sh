@@ -1,5 +1,5 @@
 #!/bin/bash
-# RFC 0017, RFC 0018, RFC 0019, RFC 0020 and RFC 0023: run every check on one revision and record what each layer
+# RFC 0017, RFC 0018, RFC 0019, RFC 0020, RFC 0023 and RFC 0025: run every check on one revision and record what each layer
 # showed, with artifact digests, tool versions, hardware/cache state, timings, peak memory and benchmarks.
 #
 #   eval "$(scripts/setup-toolchain.sh --env)"
@@ -15,6 +15,11 @@
 # .toolchain/failure-cases/, so run it alone in its checkout. It compares the regenerated Anvil and replay
 # evidence in OUT/evidence with verification/evidence/.
 #
+# RFC 0025: it also tests counter, add_two, token, token_alt and pool with `--profile optimized` into
+# OUT/artifacts-optimized, binds counterOpt_correct and addTwoOpt_correct with check.sh, runs opt-mutants.sh,
+# and runs the optimized benchmark twice. The default artifacts, digests.tsv and benchmarks/run*.json keep their
+# meaning, so they stay comparable with earlier reports.
+#
 # Outputs written under OUT:
 #   revision.txt   Git/Rattle/Lean pins and UTC timestamp
 #   tools.txt      Exact versions of rustc, cargo, solc, anvil, bazel, lean, lake, shellcheck, python3, jq
@@ -22,7 +27,10 @@
 #   summary.tsv    One line per check (`check`, `status` in {pass, fail, skip}, `detail` with OUT as `$OUT`)
 #   timings.tsv    Wall time (seconds) and peak RSS (KiB) per check, tagged by category and required flag
 #   digests.tsv    SHA-256 of every published artifact file
-#   benchmarks/    `run1.json`, `run1.md`, `run2.json` from `rattle-evm benchmark`
+#   digests-optimized.tsv  The same for OUT/artifacts-optimized
+#   bytes-optimized.tsv    SHA-256 and length of the decoded creation and runtime bytes of each optimized build
+#   benchmarks/    `run1.json`, `run1.md`, `run2.json` from `rattle-evm benchmark`, and `optimized-run1.json`,
+#                  `optimized-run1.md`, `optimized-run2.json` from `rattle-evm benchmark --profile optimized`
 #   report.json    Structured `rattle-evm.evidence/1` summary with counts, verdict, skips and category rollups
 #   logs/          Full stdout+stderr (or skip note) for every check
 #
@@ -85,7 +93,7 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$out" ] || die "$usage"
-require_tools jq awk realpath sha256sum
+require_tools jq awk realpath sha256sum xxd
 out=$(realpath -m -- "$out")
 [ ! -e "$out" ] || die "$out already exists"
 # Output inside the checkout would count as local changes in revision.txt, and a tracked path could be
@@ -98,6 +106,10 @@ esac
 recorded=(token token_alt)
 # Wave 1 stateful/caller examples checked individually in Lean and Anvil.
 wave1=(stored_counter stored_add_two caller_a caller_b)
+# RFC 0025: the crates built with `--profile optimized`. counter and add_two have optimized theorems; the
+# other three are what the optimized benchmark deploys.
+optimized=(counter add_two token token_alt pool)
+declare -A optimized_theorem=([counter]=counterOpt_correct [add_two]=addTwoOpt_correct)
 # Every crate under rattle/examples/, in name order.
 examples=()
 for dir in rattle/examples/*/; do
@@ -119,6 +131,14 @@ known_checks+=(
   benchmark-run-1
   benchmark-run-2
   benchmark-reproducibility
+)
+for e in "${optimized[@]}"; do
+  known_checks+=("test-optimized-$e")
+done
+known_checks+=(
+  benchmark-optimized-run-1
+  benchmark-optimized-run-2
+  benchmark-optimized-reproducibility
   cargo-fmt
   cargo-clippy
   cargo-test
@@ -132,6 +152,9 @@ known_checks+=(
   lean-translated-add_two
   lean-proved-counter
   lean-proved-add_two
+  lean-proved-counter-optimized
+  lean-proved-add_two-optimized
+  opt-mutants
 )
 for e in "${wave1[@]}"; do
   known_checks+=("lean-proved-$e")
@@ -185,7 +208,7 @@ if [ -d "$root/verification/.lake/build" ]; then cache_lake_build=true; else cac
 if [ -d "$cache_rattle_compiler_path" ]; then cache_rattle_compiler=true; else cache_rattle_compiler=false; fi
 if [ -d "$root/rattle/gen" ]; then cache_rattle_gen=true; else cache_rattle_gen=false; fi
 
-mkdir -p "$out/artifacts" "$out/logs" "$out/lean" "$out/records" "$out/benchmarks" || exit 1
+mkdir -p "$out/artifacts" "$out/artifacts-optimized" "$out/logs" "$out/lean" "$out/records" "$out/benchmarks" || exit 1
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 : > "$work/results.jsonl"
@@ -214,7 +237,7 @@ category_of() {
 # check_needs_bin CHECK: whether the check invokes target/debug/rattle-evm.
 check_needs_bin() {
   case $1 in
-    doctor | test-* | deployments-* | benchmark-run-* | translate-* | failure-cases | first-contract) return 0 ;;
+    doctor | test-* | deployments-* | benchmark-run-* | benchmark-optimized-run-* | translate-* | failure-cases | first-contract) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -356,7 +379,7 @@ detail() {
     failure-cases | first-contract) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
     lean-translated-* | lean-proved-*) last_line '^proved:' "$2" ;;
     opcodes) last_line '^agree:' "$2" ;;
-    lean-mutants | token-mutants | pool-mutants | swap-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
+    lean-mutants | token-mutants | pool-mutants | swap-mutants | opt-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
     # Cargo's own summary lines (could not compile, build failed, N warnings generated) are not lints.
     cargo-clippy)
       echo "$(grep -E '^(warning|error)(\[|: )' "$2" |
@@ -433,17 +456,19 @@ build_json_binding() {
   [ "$missing" -eq 0 ]
 }
 
-# benchmark_reproducibility: assert run1.json and run2.json have identical contract digests, byte lengths,
-# deployment gasUsed, and per-operation gasUsed across both comparisons.
+# benchmark_reproducibility PREFIX PROFILE: assert benchmarks/PREFIXrun1.json and PREFIXrun2.json are equal,
+# record PROFILE, and have identical contract digests, byte lengths, deployment gasUsed, and per-operation
+# gasUsed across both comparisons.
 # shellcheck disable=SC2329 # run through check
 benchmark_reproducibility() {
-  local r1=$out/benchmarks/run1.json r2=$out/benchmarks/run2.json
+  local r1=$out/benchmarks/${1}run1.json r2=$out/benchmarks/${1}run2.json profile=$2
   [ -f "$r1" ] || { echo "missing $r1"; return 1; }
   [ -f "$r2" ] || { echo "missing $r2"; return 1; }
-  jq -e -n --slurpfile a "$r1" --slurpfile b "$r2" '
+  jq -e -n --slurpfile a "$r1" --slurpfile b "$r2" --arg profile "$profile" '
     ($a[0]) as $x | ($b[0]) as $y |
     $x == $y and
     $x.schema == "rattle-evm.benchmark/1" and
+    ($x.toolchain.profile // "default") == $profile and
     $y.schema == "rattle-evm.benchmark/1" and
     $x.toolchain == $y.toolchain and
     ($x.contracts | length) > 0 and
@@ -457,14 +482,14 @@ benchmark_reproducibility() {
     $x.comparisons.pool_over_rattle_tokens.operations == $y.comparisons.pool_over_rattle_tokens.operations and
     $x.comparisons.full_deployment.operations == $y.comparisons.full_deployment.operations
   ' > /dev/null || {
-    echo "run1.json and run2.json differed in schema, toolchain, equivalence, contract digests/lengths/deploy_gas, or operation gasUsed"
+    echo "${1}run1.json and ${1}run2.json differed, or failed the schema, $profile profile, equivalence, contract or operation checks"
     diff -u "$r1" "$r2" | head -80 || true
     return 1
   }
   local n_contracts n_ops
   n_contracts=$(jq '.contracts | length' "$r1")
   n_ops=$(jq '.comparisons.full_deployment.operations | length' "$r1")
-  echo "reproduced: $n_contracts contracts and $n_ops operations per comparison match in digests, lengths and gasUsed"
+  echo "reproduced ($profile): $n_contracts contracts and $n_ops operations per comparison match in digests, lengths and gasUsed"
 }
 
 printf 'check\tstatus\tdetail\n' > "$summary"
@@ -563,14 +588,34 @@ check benchmark-run-2 "$bin" benchmark \
   --reference-pool tests/fixtures/pool/ReferencePool.sol \
   --reference-token tests/fixtures/token/ReferenceToken.sol \
   --out "$out/benchmarks/run2.json"
-check benchmark-reproducibility benchmark_reproducibility
+check benchmark-reproducibility benchmark_reproducibility "" default
+
+# 1c. RFC 0025: the optimized profile. The same Anvil call matrices and scenarios as the default builds, into a
+# separate root so the default digests stay comparable, and the optimized benchmark twice.
+opt=$out/artifacts-optimized
+for e in "${optimized[@]}"; do
+  check "test-optimized-$e" "$bin" test "rattle/examples/$e" --profile optimized --out "$opt"
+done
+for run in 1 2; do
+  markdown=()
+  if [ "$run" = 1 ]; then markdown=(--markdown "$out/benchmarks/optimized-run1.md"); fi
+  check "benchmark-optimized-run-$run" "$bin" benchmark --profile optimized \
+    --pool "$opt/pool" \
+    --token "$opt/token" \
+    --token-alt "$opt/token_alt" \
+    --reference-pool tests/fixtures/pool/ReferencePool.sol \
+    --reference-token tests/fixtures/token/ReferenceToken.sol \
+    --out "$out/benchmarks/optimized-run$run.json" "${markdown[@]}"
+done
+check benchmark-optimized-reproducibility benchmark_reproducibility optimized- optimized
 
 # 2. The translator without Rattle, and the ignored suites with solc and Anvil.
 check cargo-fmt cargo fmt --all -- --check
 check cargo-clippy cargo clippy --locked --all-targets -- -D warnings
 check cargo-test cargo test --locked
 check cargo-test-ignored cargo test --locked -- --ignored
-check shellcheck shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh
+check shellcheck shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh \
+  verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh
 check rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 check check-docs python3 -I scripts/check-docs.py
 
@@ -583,6 +628,18 @@ check lean-translated-counter verification/check.sh "$translated/counter" --clea
 check lean-translated-add_two verification/check.sh "$translated/add_two" --out "$out/lean/translated-add_two"
 check lean-proved-counter verification/check.sh "$out/artifacts/counter" --out "$out/lean/proved-counter"
 check lean-proved-add_two verification/check.sh "$out/artifacts/add_two" --out "$out/lean/proved-add_two"
+
+# 3b. Lean, RFC 0025: the optimized runtimes bind only their own theorems, and the profile's negative controls
+# (stale and swapped bytes, mutated constants, relabelled profiles) on these builds and the default schema 4 ones.
+for e in counter add_two; do
+  # shellcheck disable=SC2016 # the inner shell expands them
+  check "lean-proved-$e-optimized" bash -c 'r=$(verification/check.sh "$1" --out "$2") || exit
+    printf "%s\n" "$r"
+    grep -q "^proved: RattleVerify.Proof.$3 " <<< "$r" || { echo "expected proved: RattleVerify.Proof.$3"; exit 1; }' \
+    _ "$opt/$e" "$out/lean/proved-$e-optimized" "${optimized_theorem[$e]}"
+done
+check opt-mutants verification/opt-mutants.sh "$opt/counter" "$opt/add_two" "$out/artifacts/counter" \
+  "$out/artifacts/add_two" "$art/pool" "$art/token" "$art/token_alt"
 
 # 4. Lean, RFC 0008: the Wave 1 runtimes and the token on proved builds, the negative controls for RFC 0005 and
 # Wave 1 together, the model against Anvil, the token deployments replayed, and the regenerated evidence
@@ -665,6 +722,26 @@ for e in "${examples[@]}"; do
   done >> "$out/digests.tsv"
 done
 
+# RFC 0025: the same for the optimized builds, and the decoded creation and runtime bytes of each.
+printf 'example\tfile\tsha256\n' > "$out/digests-optimized.tsv"
+printf 'example\tprofile\tcreation_sha256\tcreation_bytes\truntime_sha256\truntime_bytes\n' > "$out/bytes-optimized.tsv"
+for e in "${optimized[@]}"; do
+  dir=$opt/$e
+  [ -d "$dir" ] || continue
+  for f in "$dir"/*; do
+    [ -f "$f" ] || continue
+    printf '%s\t%s\t%s\n' "$e" "$(basename "$f")" "$(sha256sum < "$f" | cut -d' ' -f1)"
+  done >> "$out/digests-optimized.tsv"
+  [ -f "$dir/creation.hex" ] && [ -f "$dir/runtime.hex" ] || continue
+  row=$e$'\t'$(jq -r '.evm.profile // "default"' "$dir/build.json" 2>/dev/null || echo unknown)
+  for f in creation runtime; do
+    hex=$(tr -d '\n' < "$dir/$f.hex")
+    hex=${hex#0x}
+    row+=$'\t'$(xxd -r -p <<< "$hex" | sha256sum | cut -d' ' -f1)$'\t'$((${#hex} / 2))
+  done
+  printf '%s\n' "$row" >> "$out/bytes-optimized.tsv"
+done
+
 # Verify every --skip / --only filter matched a check that actually ran or skipped.
 unknown_filters=0
 if [ "${#skip_reasons[@]}" -gt 0 ]; then
@@ -693,11 +770,16 @@ fi
 if [ -f "$out/benchmarks/run1.json" ]; then bench_run1_present=true; else bench_run1_present=false; fi
 if [ -f "$out/benchmarks/run1.md" ]; then bench_run1_md_present=true; else bench_run1_md_present=false; fi
 if [ -f "$out/benchmarks/run2.json" ]; then bench_run2_present=true; else bench_run2_present=false; fi
+if [ -f "$out/benchmarks/optimized-run1.json" ]; then bench_opt_run1_present=true; else bench_opt_run1_present=false; fi
+if [ -f "$out/benchmarks/optimized-run1.md" ]; then bench_opt_run1_md_present=true; else bench_opt_run1_md_present=false; fi
+if [ -f "$out/benchmarks/optimized-run2.json" ]; then bench_opt_run2_present=true; else bench_opt_run2_present=false; fi
 
 jq -n \
   --slurpfile results "$work/results.jsonl" \
   --slurpfile skips "$work/skips.jsonl" \
   --rawfile digests "$out/digests.tsv" \
+  --rawfile digests_optimized "$out/digests-optimized.tsv" \
+  --rawfile bytes_optimized "$out/bytes-optimized.tsv" \
   --arg verdict "$verdict" \
   --argjson passed "$passed" \
   --argjson failed "$failed" \
@@ -732,6 +814,9 @@ jq -n \
   --argjson bench_run1_present "$bench_run1_present" \
   --argjson bench_run1_md_present "$bench_run1_md_present" \
   --argjson bench_run2_present "$bench_run2_present" \
+  --argjson bench_opt_run1_present "$bench_opt_run1_present" \
+  --argjson bench_opt_run1_md_present "$bench_opt_run1_md_present" \
+  --argjson bench_opt_run2_present "$bench_opt_run2_present" \
   '{
     schema: "rattle-evm.evidence/1",
     verdict: $verdict,
@@ -802,13 +887,33 @@ jq -n \
       | .[1:]
       | map(select(length > 0) | split("\t") | {example: .[0], file: .[1], sha256: .[2]})
     ),
+    artifacts_optimized: (
+      $digests_optimized
+      | split("\n")
+      | .[1:]
+      | map(select(length > 0) | split("\t") | {example: .[0], file: .[1], sha256: .[2]})
+    ),
+    bytes_optimized: (
+      $bytes_optimized
+      | split("\n")
+      | .[1:]
+      | map(select(length > 0) | split("\t")
+          | {example: .[0], profile: .[1], creation_sha256: .[2], creation_bytes: (.[3] | tonumber),
+             runtime_sha256: .[4], runtime_bytes: (.[5] | tonumber)})
+    ),
     benchmarks: {
       run1_json: "benchmarks/run1.json",
       run1_markdown: "benchmarks/run1.md",
       run2_json: "benchmarks/run2.json",
       run1_present: $bench_run1_present,
       run1_markdown_present: $bench_run1_md_present,
-      run2_present: $bench_run2_present
+      run2_present: $bench_run2_present,
+      optimized_run1_json: "benchmarks/optimized-run1.json",
+      optimized_run1_markdown: "benchmarks/optimized-run1.md",
+      optimized_run2_json: "benchmarks/optimized-run2.json",
+      optimized_run1_present: $bench_opt_run1_present,
+      optimized_run1_markdown_present: $bench_opt_run1_md_present,
+      optimized_run2_present: $bench_opt_run2_present
     }
   }' > "$out/report.json" || die "failed to write $out/report.json"
 

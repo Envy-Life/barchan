@@ -1,0 +1,18 @@
+revision 67b313dd48e9fec95b5b3510add63b5fb4292ce5
+dirty 3 paths
+date 2026-12-21T14:13:24Z
+sections bench warm clean tests lean proofs runs 3
+base /var/tmp/rfc0025-base 6471b1a754c3aa0c990567d918224b04c9582b54
+rattle-evm rattle-evm 0.1.0 (debug build)
+rustc rustc 1.98.0 (88d9e12ae 2026-08-18)
+anvil anvil Version: 1.5.1-v1.5.1
+bazel bazel 9.3.1
+lean Lean (version 4.33.1, x86_64-unknown-linux-gnu, commit 819816b2e0a3bf405af45ae5c7af2491d8f5bee6, Release)
+kernel Linux 7.0.0-48-generic x86_64
+cpu Intel(R) Core(TM) i7-14700KF (28 threads)
+mem_total_kib 129363364
+mem_available_kib_start 113082620
+load_start 1.49 5.46 5.91
+lean_num_threads unset
+rattle_compiler_cache /home/click/.cache/rattle-evm/rattle-3237c1496bb7566637d2bacf51c67d8c984d4e56
+load_end 1.76 3.90 5.30
