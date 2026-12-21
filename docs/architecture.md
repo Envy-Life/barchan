@@ -28,7 +28,7 @@ This guide follows one crate from its declarations to a published, tested and re
 3. **Re-check.** `contract::Plan::parse` reads the generated JSON again, and `wrapper::Wrapper::load` requires it to equal the resolved plan. `build` publishes this JSON as `EVM.json`. [`tests/declare.rs`](../tests/declare.rs) pins the published bytes of every declared example.
 4. **Lower.** `codegen::plan` turns the read into `sload(map_slot(a_0, 1))` and adds the `map_slot` helper. It also checks that `view balanceOf` writes nothing.
 5. **Test.** The `ORACLE` line `token supply 0 balances 1 allowances 2` gives the independent model, `oracle::token`, the same roots. It computes each slot with `layout::nested`. After each `SCENARIOS` step the runner compares every listed storage word, the writes and the logs with the model.
-6. **Prove.** `verification/check.sh` binds the token's exact runtime and creation bytes to `token_correct` and `token_create` only if the whole plan, including `balances` at root 1, is the proved token's. `token_alt` keeps `balances` at root 3, so it is not bound. Only the replay of its deployment record covers it.
+6. **Prove.** `verification/check.sh` binds `token`'s exact runtime and creation bytes to `token_step` and `token_create` only if the whole plan, including `balances` at root 1, is the proved token's. `token_alt` keeps `balances` at root 3 (with `supply` at 7 and `allowances` at 5) and binds to `tokenAlt_step` and `tokenAlt_create` under RFCs 0020 and 0024, both standalone with `--deployment` and inside the three-contract exchange (`--exchange`).
 
 A failed build never replaces the last good `out/<crate>`: publication happens only after every stage passes. Use a fresh `--out` when you need to be sure a directory came from this run.
 
@@ -45,6 +45,6 @@ A failed build never replaces the last good `out/<crate>`: publication happens o
 | An oracle model | `oracle` | the crate's tests | the example's `ORACLE` |
 | A build failure diagnostic | where the input is read, [`diagnostics`](../src/diagnostics.rs) | `tests/developer_experience.rs`, `scripts/failure-cases.sh` | a scratch crate in the script |
 | Standalone project workflow, watch mode, or Foundry interop | [`project`](../src/project.rs), [`watch`](../src/watch.rs), [`examples/foundry-first-contract/`](../examples/foundry-first-contract/README.md) | `tests/developer_experience.rs`, `scripts/first-contract-check.sh` | a temp project outside the checkout |
-| A runtime theorem | `verification/RattleVerify/` | `verification/mutants.sh`, `token-mutants.sh` or `pool-mutants.sh` | committed evidence in `verification/evidence/` |
+| A runtime theorem | `verification/RattleVerify/` | `verification/mutants.sh`, `token-mutants.sh`, `pool-mutants.sh`, `swap-mutants.sh`, `exchange-mutants.sh` or `opt-mutants.sh` | committed evidence in `verification/evidence/` |
 
 Keep the oracle, the translator's interpreter (`mir::interp`) and the Lean specification independent. The oracle shares only type names, decimal parsing and the Keccak wrapper with the implementation. Each of these is pinned by a check that does not use it; see [`src/oracle/mod.rs`](../src/oracle/mod.rs).
