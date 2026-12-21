@@ -10,11 +10,13 @@ one outcome line: `return <hex>`, `revert <hex>`, `invalid <fault>`, `unsupporte
 `rattle-verify table <runtime-hex> <k>` prints model and reference outcomes for the whole
 comparison matrix as tab-separated `value calldata model spec` lines. `table-stored <hex> <k>` and
 `table-caller <hex> <allowed>` do the same for the RFC 0008 storage and caller runtimes, across
-initial slot values or across callers and origins. `rattle-verify opcodes` runs the stage 3
-conformance programs of `RattleVerify/Conformance.lean` as `name code model` lines.
+initial slot values or across callers and origins. `rattle-verify opcodes` runs the conformance
+programs of `RattleVerify/Conformance.lean` as `name code model` lines, in the frame that can call
+out, and `opcode-accounts` prints the `address code` lines of the accounts those programs call.
 `rattle-verify decode-facts` prints `RattleVerify/Proof/TokenDecode.lean`, the decode facts the
 token theorems step through; the file is regenerated with it, and the kernel checks each fact.
 `decode-facts <hex-file>` prints the same facts for other bytes, for the token negative controls.
+`pool-decode-facts [<hex-file>]` does the same for RFC 0018's pool runtime (`Proof/PoolDecode.lean`).
 -/
 
 open RattleVerify
@@ -208,8 +210,8 @@ def wordHex (w : Evm.Word) : String := "0x" ++ hexOf (Evm.toBytes w)
 /-- A transaction's result in the form `opcodes.sh` builds from `eth_call` and the receipt: the
 return data followed by each log as ` log <address> <topics…> data=0x…`, a revert with its data, or
 `failed` for any other halt. -/
-def showLogged : Evm.Tx → String
-  | .ok d _ logs => s!"return 0x{hexOf d}" ++ String.join (logs.map fun l =>
+def showLogged : Evm.XTx → String
+  | .ok d _ logs _ => s!"return 0x{hexOf d}" ++ String.join (logs.map fun l =>
       s!" log {addrHex l.address.toNat}" ++ String.join (l.topics.map fun t => s!" {wordHex t}") ++ s!" data=0x{hexOf l.data}")
   | .revert d => s!"revert 0x{hexOf d}"
   | .failed _ => "failed"
@@ -223,7 +225,14 @@ def opcodesCmd : IO UInt32 := do
   for (name, code) in Conformance.cases do
     let call : Evm.Call := { value := 0, calldata := [], caller := 0, origin := 0,
                              address := Conformance.address, keccak := keccakWord }
-    IO.println s!"{name}\t0x{hexOf code}\t{showLogged (Evm.runTx 2000 code call (fun _ => 0))}"
+    IO.println s!"{name}\t0x{hexOf code}\t{showLogged (Evm.runXTx 2000 code call (Conformance.env keccakWord code) (fun _ => 0))}"
+  pure 0
+
+/-- `rattle-verify opcode-accounts`: the `address code` lines of the accounts `opcodes.sh` installs
+before the conformance programs. -/
+def opcodeAccountsCmd : IO UInt32 := do
+  for (a, code) in Conformance.accounts do
+    IO.println s!"{addrHex a.toNat}\t0x{hexOf code}"
   pure 0
 
 /-- `rattle-verify replay <creation-hex-file> <record.json> <supply-root> <balance-root> <allowance-root>`:
@@ -264,7 +273,11 @@ def instrTerm (code : List UInt8) (pc : Nat) : Evm.Instr → String
   | .unsupported op => s!".unsupported {op}"
   | .stop => ".stop"
   | .add => ".add"
+  | .mul => ".mul"
   | .sub => ".sub"
+  | .div => ".div"
+  | .mod => ".mod"
+  | .address => ".address"
   | .lt => ".lt"
   | .gt => ".gt"
   | .eq => ".eq"
@@ -291,51 +304,97 @@ def instrTerm (code : List UInt8) (pc : Nat) : Evm.Instr → String
   | .jumpdest => ".jumpdest"
   | .revert => ".revert"
 
-def decodeFactsHeader : String := "import RattleVerify.Evm
-import RattleVerify.TokenBytes
-import RattleVerify.Proof.TokenSimp
+/-- A runtime literal whose decode facts the generator prints. -/
+structure FactsTarget where
+  /-- The Lean name of the literal, under `RattleVerify`. -/
+  literal : String
+  /-- The module that defines it. -/
+  bytesModule : String
+  /-- The module that registers the simp set, and the simp set's name. -/
+  simpModule : String
+  simpSet : String
+  /-- The namespace of the generated file, under `RattleVerify.Proof`. -/
+  ns : String
+  title : String
+  code : List UInt8
+  /-- Extra imports, and the proof of the jump destination fact. -/
+  imports : String := ""
+  destsProof : String := "decide +kernel"
+  /-- The literal is the concatenation of chunks of this many bytes, named `<literal>Chunk<k>`;
+  each fact skips the chunks before its offset (`Dests.decode_append`). Zero: one list. -/
+  chunk : Nat := 0
 
+def tokenFacts : FactsTarget :=
+  { literal := "Runtimes.token", bytesModule := "RattleVerify.TokenBytes",
+    simpModule := "RattleVerify.Proof.TokenSimp", simpSet := "token_decode", ns := "TokenDecode",
+    title := "token", code := Runtimes.token }
+
+def poolFacts : FactsTarget :=
+  { literal := "Runtimes.pool", bytesModule := "RattleVerify.PoolBytes",
+    simpModule := "RattleVerify.Proof.PoolSimp", simpSet := "pool_decode", ns := "PoolDecode",
+    title := "pool", code := Runtimes.pool, imports := "import RattleVerify.Proof.Dests\n",
+    destsProof := "rw [Dests.jumpdests_eq]; decide +kernel", chunk := 512 }
+
+def decodeFactsHeader (t : FactsTarget) : String := s!"import RattleVerify.Evm
+import {t.bytesModule}
+import {t.simpModule}
+{t.imports}
 /-!
-# The token runtime, decoded
+# The {t.title} runtime, decoded
 
-One fact per instruction boundary of `Runtimes.token`: the instruction `decode` finds there, and the
+One fact per instruction boundary of `{t.literal}`: the instruction `decode` finds there, and the
 jump destinations. Each is checked by evaluating the literal bytes in the kernel (`decide +kernel`,
 which adds no axiom), so a changed byte breaks the fact rather than the proof that uses it.
-Generated by `rattle-verify decode-facts`; the generator is not trusted.
+Generated by `rattle-verify {if t.title == "token" then "" else "pool-"}decode-facts`; the generator is not trusted.
 -/
 
-namespace RattleVerify.Proof.TokenDecode
+namespace RattleVerify.Proof.{t.ns}
 
 open Evm
 
 set_option maxRecDepth 100000
 "
 
-/-- The facts for `Runtimes.token`, or for the bytes of a hex file when a negative control
+/-- The facts for a proved literal, or for the bytes of a hex file when a negative control
 substitutes them for the literal. -/
-def decodeFactsCmd (file : Option String) : IO UInt32 := do
+def decodeFactsCmd (t : FactsTarget) (file : Option String) : IO UInt32 := do
   let code ← match file with
-    | none => pure Runtimes.token
+    | none => pure t.code
     | some f =>
       let text := (← IO.FS.readFile f).trimAscii.toString
       match Binder.decodeHex ((text.dropPrefix? "0x").map (·.toString) |>.getD text) with
       | some bytes => pure bytes
       | none => do IO.eprintln s!"{f} is not hex"; return 1
-  IO.print decodeFactsHeader
+  IO.print (decodeFactsHeader t)
   let dests := ", ".intercalate ((Evm.jumpdests code).map hex4)
-  IO.println s!"set_option maxHeartbeats 0 in\n@[token_decode] theorem dests : jumpdests Runtimes.token = [{dests}] := by\n  decide +kernel\n"
+  IO.println s!"set_option maxHeartbeats 0 in\n@[{t.simpSet}] theorem dests : jumpdests {t.literal} = [{dests}] := by\n  {t.destsProof}\n"
+  let chunks := if t.chunk == 0 then 0 else (code.length + t.chunk - 1) / t.chunk
+  for k in [0:chunks] do
+    IO.println s!"theorem len{k} : {t.literal}Chunk{k}.length = {min t.chunk (code.length - k * t.chunk)} := by decide +kernel"
+  if chunks > 0 then
+    IO.println ""
+    for d in Evm.jumpdests code do
+      IO.println s!"@[{t.simpSet.replace "decode" "dests"}] theorem j{(hex4 d).drop 2} : {hex4 d} ∈ jumpdests {t.literal} := by rw [dests]; decide +kernel"
+    IO.println ""
   let mut pc := 0
   while pc < code.length do
     let op := code[pc]!
-    IO.println s!"@[token_decode] theorem d{(hex4 pc).drop 2} : decode Runtimes.token {hex4 pc} = {instrTerm code pc (Evm.decode code pc)} := by decide +kernel"
+    let skip := if t.chunk == 0 then 0 else pc / t.chunk
+    let proof := if skip == 0 && t.chunk == 0 then "decide +kernel" else
+      let rws := ", ".intercalate ((List.range skip).map fun k => s!"Dests.decode_append len{k} (by decide)")
+      s!"rw [{t.literal}{if skip == 0 then "" else ", " ++ rws}]; decide +kernel"
+    IO.println s!"@[{t.simpSet}] theorem d{(hex4 pc).drop 2} : decode {t.literal} {hex4 pc} = {instrTerm code pc (Evm.decode code pc)} := by {proof}"
     pc := pc + 1 + Evm.immediates op
-  IO.println "\nend RattleVerify.Proof.TokenDecode"
+  IO.println s!"\nend RattleVerify.Proof.{t.ns}"
   pure 0
 
 def main : List String → IO UInt32
   | ["opcodes"] => opcodesCmd
-  | ["decode-facts"] => decodeFactsCmd none
-  | ["decode-facts", file] => decodeFactsCmd (some file)
+  | ["opcode-accounts"] => opcodeAccountsCmd
+  | ["decode-facts"] => decodeFactsCmd tokenFacts none
+  | ["decode-facts", file] => decodeFactsCmd tokenFacts (some file)
+  | ["pool-decode-facts"] => decodeFactsCmd poolFacts none
+  | ["pool-decode-facts", file] => decodeFactsCmd poolFacts (some file)
   | ["replay", creation, record, s, b, a] =>
     match s.toNat?, b.toNat?, a.toNat? with
     | some s, some b, some a => replayCmd creation record [s, b, a]

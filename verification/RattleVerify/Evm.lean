@@ -5,7 +5,9 @@ Executable step rules for the instructions the proved runtimes and their creatio
 RFC 0001 addition runtimes (RFC 0005) and the Wave 1 storage and caller contracts (RFC 0008). RFC 0008
 stage 3 adds the instructions that contract plans (RFC 0010) and mappings and events (RFC 0006) emit:
 `LT`, `ISZERO`, `AND`, `OR`, `SHL`, `KECCAK256`, `CODESIZE`, `POP`, `MLOAD`, every `PUSHn`, `DUPn` and
-`SWAPn`, and `LOG0` to `LOG4`. `verification/opcodes.sh` compares each with Anvil. Any other opcode,
+`SWAPn`, and `LOG0` to `LOG4`. RFC 0018 adds `MUL`, `DIV`, `MOD` and `ADDRESS` here, and the
+external-call instructions in `RattleVerify/Calls.lean`. `verification/opcodes.sh` compares each with
+Anvil. Any other opcode,
 including the designated `INVALID`, halts with `Halt.unsupported`, which is distinct from a revert. There
 is no gas model: the theorems assume enough gas, and `run` takes proof fuel instead, whose
 exhaustion is its own outcome.
@@ -64,6 +66,8 @@ inductive Fault where
   | stackUnderflow
   | stackOverflow
   | badJump (dest : Nat)
+  /-- `RETURNDATACOPY` past the end of the return data buffer (EIP-211). -/
+  | returnDataOutOfBounds
   deriving Repr, DecidableEq
 
 inductive Halt where
@@ -140,8 +144,8 @@ def immediate (code : List UInt8) (pc n : Nat) : Word :=
 
 /-- A decoded instruction. Push data is resolved at decode time. -/
 inductive Instr where
-  | stop | add | sub | lt | gt | eq | iszero | and | or | shl | shr | keccak256
-  | callvalue | calldataload | calldatasize
+  | stop | add | mul | sub | div | mod | lt | gt | eq | iszero | and | or | shl | shr | keccak256
+  | address | callvalue | calldataload | calldatasize
   | caller | origin | codesize | codecopy | pop | mload | sload | sstore
   | mstore | jump | jumpi | jumpdest
   | push (width : Nat) (value : Word)
@@ -163,7 +167,10 @@ def decode (code : List UInt8) (pc : Nat) : Instr :=
     match op with
     | 0x00 => .stop
     | 0x01 => .add
+    | 0x02 => .mul
     | 0x03 => .sub
+    | 0x04 => .div
+    | 0x06 => .mod
     | 0x10 => .lt
     | 0x11 => .gt
     | 0x14 => .eq
@@ -173,6 +180,7 @@ def decode (code : List UInt8) (pc : Nat) : Instr :=
     | 0x1b => .shl
     | 0x1c => .shr
     | 0x20 => .keccak256
+    | 0x30 => .address
     | 0x34 => .callvalue
     | 0x35 => .calldataload
     | 0x36 => .calldatasize
@@ -198,6 +206,12 @@ def decode (code : List UInt8) (pc : Nat) : Instr :=
       else if 0xa0 ≤ op ∧ op ≤ 0xa4 then .log (op - 0xa0).toNat
       else .unsupported op
 
+/-- `DIV`: the quotient rounded down, and zero for a zero divisor. -/
+def wdiv (a b : Word) : Word := if b = 0 then 0 else BitVec.ofNat 256 (a.toNat / b.toNat)
+
+/-- `MOD`: the remainder, and zero for a zero divisor (`BitVec`'s `%` would return `a`). -/
+def wmod (a b : Word) : Word := if b = 0 then 0 else BitVec.ofNat 256 (a.toNat % b.toNat)
+
 /-- `CODECOPY`: `len` bytes of code from `off` into memory at `dst`, zero past the end of code. -/
 def codecopy (m : Memory) (code : List UInt8) (dst off len : Nat) : Memory :=
   fun a => if dst ≤ a ∧ a < dst + len then byteAt code (off + (a - dst)) else m a
@@ -206,7 +220,10 @@ def codecopy (m : Memory) (code : List UInt8) (dst off len : Nat) : Memory :=
 def exec (code : List UInt8) (dests : List Nat) (call : Call) (s : State) : Instr → State ⊕ Halt
   | .stop => .inr (.ret [])
   | .add => binary fun a b => a + b
+  | .mul => binary fun a b => a * b
   | .sub => binary fun a b => a - b
+  | .div => binary wdiv
+  | .mod => binary wmod
   | .lt => binary fun a b => if a < b then 1 else 0
   | .gt => binary fun a b => if b < a then 1 else 0
   | .eq => binary fun a b => if a = b then 1 else 0
@@ -224,6 +241,7 @@ def exec (code : List UInt8) (dests : List Nat) (call : Call) (s : State) : Inst
     | off :: len :: r =>
       .inl { s with pc := s.pc + 1, stack := call.keccak (readMemory s.memory off.toNat len.toNat) :: r }
     | _ => underflow
+  | .address => pushed (call.address.setWidth 256)
   | .callvalue => pushed call.value
   | .calldataload =>
     match s.stack with
