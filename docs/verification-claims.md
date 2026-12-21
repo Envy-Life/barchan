@@ -20,6 +20,7 @@ Three workflows divide automation by cost and trust:
 | The pure contracts' Yul and ABI stay byte-identical to the snapshots whose runtimes RFC 0005 proves | `tests/fixtures/pure/` | — | `cargo test --locked --test pure_output` | `ci.yml` |
 | Each declared crate publishes exactly its pinned plan | `tests/fixtures/declare/` | — | `cargo test --locked --test declare` | `ci.yml` |
 | Broken inputs fail with a diagnostic and publish nothing | Scratch crates | — | `scripts/failure-cases.sh` | local, scheduled |
+| Standalone author project scaffolding, checked build, edit/fail/repair, stale artifact detection, watch mode, structured diagnostics, selective toolchain recovery and Foundry deployment on Anvil (RFC 0023) | External temp projects outside the checkout | Same Rattle, solc, Anvil and Forge pins; no Lean runtime theorem for custom projects | `scripts/first-contract-check.sh` | local, scheduled |
 | The evidence report records revision, tools, hardware, timings, digests and benchmarks, and refuses a pass when any required check is skipped or fails | `scripts/evidence-report.sh` (`rattle-evm.evidence/1`) | — | `scripts/test-evidence-report.sh` | `ci.yml` |
 
 ## The deployed contract, on a sampled set of inputs
