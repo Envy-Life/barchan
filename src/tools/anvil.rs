@@ -1,6 +1,7 @@
 //! A disposable, loopback-only Anvil node.
 
 use std::fmt::Write as _;
+use std::marker::PhantomData;
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -31,6 +32,9 @@ const CREATE_GAS: u64 = 10_000_000;
 const RECEIPT_WAIT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const RPC_BATCH_LIMIT: usize = 512;
+/// Number of contract deployments grouped per JSON-RPC batch; any transactions that spill past one
+/// block's gas limit are mined in subsequent blocks by `deploy_batch`.
+const DEPLOY_BATCH_LIMIT: usize = 64;
 
 static VERSION_CACHE: VersionCache = VersionCache::new();
 
@@ -236,21 +240,25 @@ impl Node {
         })
     }
 
-    /// Sends a batch of JSON-RPC requests in bounded chunks and returns each raw result in request order.
-    fn rpc_batch_strings(&self, body: &str, count: usize) -> Result<Vec<std::result::Result<String, Value>>> {
+    /// Sends a batch of JSON-RPC requests and returns each decoded `result` (or raw `error`) in request order.
+    fn rpc_batch<T: for<'de> Deserialize<'de>>(
+        &self,
+        body: &str,
+        count: usize,
+    ) -> Result<Vec<std::result::Result<Option<T>, Value>>> {
         let resp = self.agent.post(&self.url).set("Content-Type", "application/json").send_string(body)?;
-        let items: Vec<BatchItem> = resp.into_json().context("JSON-RPC batch returned invalid JSON")?;
+        let items: Vec<BatchItem<T>> = resp.into_json().context("JSON-RPC batch returned invalid JSON")?;
         if items.len() != count {
             bail!("JSON-RPC batch returned {} responses for {} requests", items.len(), count);
         }
-        let mut ordered: Vec<Option<std::result::Result<String, Value>>> = (0..count).map(|_| None).collect();
+        let mut ordered: Vec<Option<std::result::Result<Option<T>, Value>>> = (0..count).map(|_| None).collect();
         for item in items {
             if item.id >= count {
                 bail!("invalid JSON-RPC batch response id {}", item.id);
             }
             let parsed = match item.error {
-                Some(e) => Err(e),
-                None => Ok(item.result.unwrap_or_default()),
+                Some(e) if !e.is_null() => Err(e),
+                _ => Ok(item.result),
             };
             if ordered[item.id].replace(parsed).is_some() {
                 bail!("duplicate JSON-RPC batch response id {}", item.id);
@@ -301,18 +309,21 @@ impl Node {
                 }
             }
             body.push(']');
-            let responses = self.rpc_batch_strings(&body, chunk.len())?;
+            let responses = self.rpc_batch::<String>(&body, chunk.len())?;
             for (q, resp) in chunk.iter().zip(responses) {
                 match q {
                     ReadQuery::Call { .. } => {
                         let outcome = match resp {
-                            Ok(s) => Outcome::Returned(parse_bytes_str(&s).context("eth_call returned no data")?),
+                            Ok(Some(s)) => Outcome::Returned(parse_bytes_str(&s).context("eth_call returned no data")?),
+                            Ok(None) => bail!("eth_call returned no data"),
                             Err(e) => parse_call_error(e)?,
                         };
                         out.push(ReadAnswer::Call(outcome));
                     }
                     ReadQuery::Storage { .. } => {
-                        let s = resp.map_err(|e| anyhow!("eth_getStorageAt failed: {e}"))?;
+                        let s = resp
+                            .map_err(|e| anyhow!("eth_getStorageAt failed: {e}"))?
+                            .context("eth_getStorageAt returned no data")?;
                         out.push(ReadAnswer::Storage(parse_word_str(&s)?));
                     }
                 }
@@ -349,6 +360,125 @@ impl Node {
         let code = self.rpc("eth_getCode", json!([address, "latest"]))?;
         let code = hex::decode(code.as_str().unwrap_or("0x").trim_start_matches("0x"))?;
         Ok((address, code))
+    }
+
+    /// Deploys multiple creation bytecodes in batched JSON-RPC rounds, returning each contract's
+    /// `(address, installed_runtime)` in input order.
+    pub fn deploy_batch(&self, creations: &[&[u8]]) -> Result<Vec<(String, Vec<u8>)>> {
+        if creations.is_empty() {
+            return Ok(vec![]);
+        }
+        if creations.len() == 1 {
+            let (addr, installed) = self.deploy(creations[0])?;
+            if installed.is_empty() {
+                bail!("deployed contract at {addr} has empty runtime code");
+            }
+            return Ok(vec![(addr, installed)]);
+        }
+
+        let mut next_nonce = quantity(&self.rpc("eth_getTransactionCount", json!([self.from, "pending"]))?)?;
+        let mut out = Vec::with_capacity(creations.len());
+        let mut body = String::new();
+
+        for chunk in creations.chunks(DEPLOY_BATCH_LIMIT) {
+            body.clear();
+            body.push('[');
+            for (id, creation) in chunk.iter().enumerate() {
+                if id > 0 {
+                    body.push(',');
+                }
+                let nonce = next_nonce;
+                next_nonce += 1;
+                let _ = write!(
+                    body,
+                    r#"{{"jsonrpc":"2.0","id":{id},"method":"eth_sendTransaction","params":[{{"from":"{}","nonce":"0x{nonce:x}","gas":"0x{CREATE_GAS:x}","data":"0x{}"}}]}}"#,
+                    self.from,
+                    hex::encode(creation)
+                );
+            }
+            body.push(']');
+            let tx_resps = self.rpc_batch::<String>(&body, chunk.len())?;
+            let mut hashes = Vec::with_capacity(chunk.len());
+            for resp in tx_resps {
+                let hash = resp
+                    .map_err(|e| anyhow!("eth_sendTransaction failed: {e}"))?
+                    .context("eth_sendTransaction returned no hash")?;
+                if !is_hex_word(&hash) {
+                    bail!("bad transaction hash {hash}");
+                }
+                hashes.push(hash);
+            }
+
+            self.rpc("evm_mine", json!([]))?;
+
+            let mut addresses: Vec<Option<String>> = vec![None; hashes.len()];
+            for attempt in 0..=hashes.len() {
+                let pending: Vec<usize> =
+                    addresses.iter().enumerate().filter_map(|(i, a)| a.is_none().then_some(i)).collect();
+                if pending.is_empty() {
+                    break;
+                }
+                if attempt > 0 {
+                    self.rpc("evm_mine", json!([]))?;
+                }
+                body.clear();
+                body.push('[');
+                for (req_id, &idx) in pending.iter().enumerate() {
+                    if req_id > 0 {
+                        body.push(',');
+                    }
+                    let _ = write!(
+                        body,
+                        r#"{{"jsonrpc":"2.0","id":{req_id},"method":"eth_getTransactionReceipt","params":["{}"]}}"#,
+                        hashes[idx]
+                    );
+                }
+                body.push(']');
+                let receipt_resps = self.rpc_batch::<Value>(&body, pending.len())?;
+                for (&idx, resp) in pending.iter().zip(receipt_resps) {
+                    let Some(receipt) = resp.map_err(|e| anyhow!("eth_getTransactionReceipt failed: {e}"))? else {
+                        continue;
+                    };
+                    if receipt.is_null() {
+                        continue;
+                    }
+                    if receipt["status"] != "0x1" {
+                        bail!("deployment failed: {receipt}");
+                    }
+                    let addr = receipt["contractAddress"].as_str().context("no contract address")?.to_owned();
+                    addresses[idx] = Some(addr);
+                }
+            }
+            let addresses: Vec<String> = addresses
+                .into_iter()
+                .zip(&hashes)
+                .map(|(a, h)| a.with_context(|| format!("missing deployment receipt for {h}")))
+                .collect::<Result<_>>()?;
+
+            body.clear();
+            body.push('[');
+            for (id, addr) in addresses.iter().enumerate() {
+                if id > 0 {
+                    body.push(',');
+                }
+                let _ = write!(
+                    body,
+                    r#"{{"jsonrpc":"2.0","id":{id},"method":"eth_getCode","params":["{addr}","latest"]}}"#
+                );
+            }
+            body.push(']');
+            let code_resps = self.rpc_batch::<String>(&body, addresses.len())?;
+            for (addr, resp) in addresses.into_iter().zip(code_resps) {
+                let code_hex =
+                    resp.map_err(|e| anyhow!("eth_getCode failed: {e}"))?.context("eth_getCode returned no data")?;
+                let installed = parse_bytes_str(&code_hex).context("eth_getCode returned invalid hex")?;
+                if installed.is_empty() {
+                    bail!("deployed contract at {addr} has empty runtime code");
+                }
+                out.push((addr, installed));
+            }
+        }
+        Ok(out)
     }
 
     pub fn call(&self, to: &str, data: &[u8], value_wei: u64) -> Result<Outcome> {
@@ -487,13 +617,13 @@ enum Owner {
     Created,
 }
 
-struct BatchItem {
+struct BatchItem<T> {
     id: usize,
-    result: Option<String>,
+    result: Option<T>,
     error: Option<Value>,
 }
 
-impl<'de> Deserialize<'de> for BatchItem {
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for BatchItem<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         enum Field {
             Id,
@@ -521,13 +651,13 @@ impl<'de> Deserialize<'de> for BatchItem {
                 d.deserialize_identifier(FV)
             }
         }
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = BatchItem;
+        struct V<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for V<T> {
+            type Value = BatchItem<T>;
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str("a JSON-RPC batch response object")
             }
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<BatchItem, M::Error> {
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<BatchItem<T>, M::Error> {
                 let (mut id, mut result, mut error) = (None, None, None);
                 while let Some(key) = map.next_key::<Field>()? {
                     match key {
@@ -542,7 +672,7 @@ impl<'de> Deserialize<'de> for BatchItem {
                 Ok(BatchItem { id: id.ok_or_else(|| de::Error::missing_field("id"))?, result, error })
             }
         }
-        deserializer.deserialize_map(V)
+        deserializer.deserialize_map(V(PhantomData))
     }
 }
 
@@ -993,5 +1123,29 @@ mod tests {
         assert_eq!(stores.len(), 1);
         assert_eq!(stores[0].store.slot[31], 0x5);
         assert_eq!(stores[0].store.value[31], 0x2a);
+    }
+
+    #[test]
+    fn batch_item_handles_strings_values_and_nulls() {
+        let string_batch = r#"[
+            {"jsonrpc":"2.0","id":0,"result":"0x01","error":null},
+            {"jsonrpc":"2.0","id":1,"result":null},
+            {"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"execution reverted"}}
+        ]"#;
+        let items: Vec<BatchItem<String>> = serde_json::from_str(string_batch).unwrap();
+        assert_eq!(items[0].id, 0);
+        assert_eq!(items[0].result.as_deref(), Some("0x01"));
+        assert!(items[0].error.is_none());
+        assert!(items[1].result.is_none());
+        assert!(items[2].error.is_some());
+
+        let value_batch = r#"[
+            {"jsonrpc":"2.0","id":0,"result":null,"error":null},
+            {"jsonrpc":"2.0","id":1,"result":{"status":"0x1","contractAddress":"0xabc"}}
+        ]"#;
+        let v_items: Vec<BatchItem<Value>> = serde_json::from_str(value_batch).unwrap();
+        assert!(v_items[0].error.is_none());
+        assert!(v_items[0].result.is_none());
+        assert_eq!(v_items[1].result.as_ref().unwrap()["status"], "0x1");
     }
 }

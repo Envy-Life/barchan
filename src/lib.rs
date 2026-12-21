@@ -26,6 +26,7 @@ pub mod codegen;
 pub mod contract;
 pub(crate) mod declare;
 pub mod diagnostics;
+pub mod diff;
 pub mod evmtest;
 pub mod guard;
 pub mod inputs;
