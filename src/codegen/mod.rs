@@ -38,8 +38,21 @@ pub fn contract(export: &Export, wrapper: Option<&Wrapper>) -> Result<(Abi, Stri
             let mut abi = Abi::new(lowered.entries.iter().map(|e| e.abi.clone()).collect())?;
             abi.constructor = p.constructor.as_ref().map(|c| c.inputs.clone());
             abi.events = p.events.clone();
-            let helpers: &[&str] = if lowered.mappings { &[crate::layout::MAP_SLOT_YUL] } else { &[] };
-            let source = yul::assemble_contract(export, &lowered.entries, lowered.creation.as_ref(), helpers)?;
+            let mut runtime_helpers: Vec<&str> = lowered.runtime_helpers.iter().map(String::as_str).collect();
+            if lowered.runtime_mappings {
+                runtime_helpers.push(crate::layout::MAP_SLOT_YUL);
+            }
+            let mut creation_helpers: Vec<&str> = lowered.creation_helpers.iter().map(String::as_str).collect();
+            if lowered.creation_mappings {
+                creation_helpers.push(crate::layout::MAP_SLOT_YUL);
+            }
+            let source = yul::assemble_contract_with_helpers(
+                export,
+                &lowered.entries,
+                lowered.creation.as_ref(),
+                &runtime_helpers,
+                &creation_helpers,
+            )?;
             return Ok((abi, source));
         }
     };

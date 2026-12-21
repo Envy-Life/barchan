@@ -211,8 +211,8 @@ theorem swapX_run (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (hrev : ∀ st l c, ¬ SwapOk call env tin tout x y A0 A1 → p ⟨.revert [], st, l, c⟩)
     (hok : SwapOk call env tin tout x y A0 A1 → p (swapFrame call env σ 2 3 1 tin tout x y A0)) :
     XP P PD call env 2000 (XState.init σ) p := by
-  swap_paths (PoolDecode.decode_at (pc := 0x0cba) rfl) (PoolDecode.decode_at (pc := 0x0d12) rfl)
-    (PoolDecode.decode_at (pc := 0x0d75) rfl)
+  swap_paths (PoolDecode.decode_at (pc := 0x13b2) rfl) (PoolDecode.decode_at (pc := 0x1357) rfl)
+    (PoolDecode.decode_at (pc := 0x0a37) rfl)
 
 set_option maxHeartbeats 0 in
 /-- Every path of `swapYForX`: input reserve slot 3, output slot 2, input token slot 1. -/
@@ -223,8 +223,8 @@ theorem swapY_run (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (hrev : ∀ st l c, ¬ SwapOk call env tin tout x y A0 A1 → p ⟨.revert [], st, l, c⟩)
     (hok : SwapOk call env tin tout x y A0 A1 → p (swapFrame call env σ 3 2 0 tin tout x y A0)) :
     XP P PD call env 2000 (XState.init σ) p := by
-  swap_paths (PoolDecode.decode_at (pc := 0x0ab0) rfl) (PoolDecode.decode_at (pc := 0x0b07) rfl)
-    (PoolDecode.decode_at (pc := 0x0b69) rfl)
+  swap_paths (PoolDecode.decode_at (pc := 0x13b2) rfl) (PoolDecode.decode_at (pc := 0x1357) rfl)
+    (PoolDecode.decode_at (pc := 0x08ca) rfl)
 
 end RattleVerify.Proof.PoolSwap
 

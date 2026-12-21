@@ -26,7 +26,7 @@ theorem spend_call {call : Call} {mem : Memory} {st : Storage} {logs : List Log}
       W (((limbs a0 a1) - (limbs a2 a3)) % 2 ^ 128) :: rest, mem, st, logs⟩ f)
     (k_rev : limbs a0 a1 < limbs a2 a3 → f = ⟨.revert [], st, logs⟩) :
     Halts T D call (M + 100)
-      ⟨0x540, W a0 :: W a1 :: W a2 :: W a3 :: ret :: rest, mem, st, logs⟩ f := by
+      ⟨0x50e, W a0 :: W a1 :: W a2 :: W a3 :: ret :: rest, mem, st, logs⟩ f := by
   by_cases h : limbs a2 a3 ≤ limbs a0 a1
   · exact spend_ok h0 h1 h2 h3 hlen hret h (k_ok h)
   · rw [k_rev (by omega)]
@@ -44,7 +44,7 @@ theorem move_call {call : Call} {mem : Memory} {st : Storage} {logs : List Log} 
     (k_rev : limbs a0 a1 < limbs a4 a5 ∨ 2 ^ 256 ≤ (limbs a2 a3) + (limbs a4 a5) →
       f = ⟨.revert [], st, logs⟩) :
     Halts T D call (M + 200)
-      ⟨0x3e1, W a0 :: W a1 :: W a2 :: W a3 :: W a4 :: W a5 :: ret :: rest, mem, st, logs⟩ f := by
+      ⟨0x3af, W a0 :: W a1 :: W a2 :: W a3 :: W a4 :: W a5 :: ret :: rest, mem, st, logs⟩ f := by
   by_cases h : limbs a4 a5 ≤ limbs a0 a1 ∧ (limbs a2 a3) + (limbs a4 a5) < 2 ^ 256
   · exact move_ok h0 h1 h2 h3 h4 h5 hlen hret h.1 h.2 (k_ok h.1 h.2)
   · rw [k_rev (by omega)]

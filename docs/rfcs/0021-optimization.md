@@ -1,6 +1,6 @@
 # RFC 0021 · Reduce the cost of building, proving and running contracts
 
-**Status** Proposed · **Date** 2026-12-21 · **Baseline** `735e665` · **Related work** [Wave 5](0020-wave-5-swap-verification.md)
+**Status** Implemented · **Date** 2026-12-21 · **Baseline** `735e665` (branch base `946efeb`) · **Related work** [Wave 5](0020-wave-5-swap-verification.md) · **Report** [RFC 0021 findings](../rfc-0021-findings.md)
 
 A developer edits one declaration and waits for a checked result. A reviewer reproduces the proofs. A trader pays for a swap. Where do they spend the most time, memory or gas, and which costs can we remove without weakening what the result means?
 
@@ -20,11 +20,11 @@ For deployed contracts, distinguish deployment cost, bytecode size and recurring
 
 ## What counts as an improvement
 
-- [ ] **Explain the cost.** Measure both development and execution before ranking opportunities. For each major finding, show where the cost comes from, what observation would contradict the explanation, and an experiment that tests it. Estimate how much of the end-to-end cost each candidate could remove. Record surprising results and why you rejected promising alternatives.
-- [ ] **Demonstrate the gain.** Give a reviewer enough information to reproduce the before and after results. Report absolute costs, deltas, variability and resource trade-offs. Distinguish bootstrap, cold and warm work. Match hardware, inputs, tool versions and cache conditions except for the variable under study. Repeat noisy measurements and explain limits on expensive runs. Show whether a local speedup survives a full run or simply moves work elsewhere.
-- [ ] **Test generality.** Check a materially different workload and a failure path. For example, an unchanged build may reuse work, but a changed precondition that invalidates a proof must still fail and preserve the last good output. If reuse changes, compare the incremental result with a clean build after the same edit.
-- [ ] **Measure equivalent transactions.** Use matched initial state, calldata and pinned local EVM settings. Compare receipt gas only after checking return data, balances, allowances, storage and ordered logs against the independent model. In the [pool example](0018-wave-4-amm.md#acceptance-examples), 100 X must still buy 906 Y. A minimum of 907 must revert. Check the reverse direction too. Include a simpler contract to expose pool-specific effects.
-- [ ] **Make the result last.** Keep justified improvements with a regression check that catches lost work savings or added cost. Use stable quantities where timings are noisy. Explain any regression accepted elsewhere. If no candidate survives, publish the measurements, failed experiments and the limiting factor. No percentage target or particular technique is required.
+- [x] **Explain the cost.** Measure both development and execution before ranking opportunities. For each major finding, show where the cost comes from, what observation would contradict the explanation, and an experiment that tests it. Estimate how much of the end-to-end cost each candidate could remove. Record surprising results and why you rejected promising alternatives.
+- [x] **Demonstrate the gain.** Give a reviewer enough information to reproduce the before and after results. Report absolute costs, deltas, variability and resource trade-offs. Distinguish bootstrap, cold and warm work. Match hardware, inputs, tool versions and cache conditions except for the variable under study. Repeat noisy measurements and explain limits on expensive runs. Show whether a local speedup survives a full run or simply moves work elsewhere.
+- [x] **Test generality.** Check a materially different workload and a failure path. For example, an unchanged build may reuse work, but a changed precondition that invalidates a proof must still fail and preserve the last good output. If reuse changes, compare the incremental result with a clean build after the same edit.
+- [x] **Measure equivalent transactions.** Use matched initial state, calldata and pinned local EVM settings. Compare receipt gas only after checking return data, balances, allowances, storage and ordered logs against the independent model. In the [pool example](0018-wave-4-amm.md#acceptance-examples), 100 X must still buy 906 Y. A minimum of 907 must revert. Check the reverse direction too. Include a simpler contract to expose pool-specific effects.
+- [x] **Make the result last.** Keep justified improvements with a regression check that catches lost work savings or added cost. Use stable quantities where timings are noisy. Explain any regression accepted elsewhere. If no candidate survives, publish the measurements, failed experiments and the limiting factor. No percentage target or particular technique is required.
 
 ## Correctness boundary
 
