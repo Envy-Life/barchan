@@ -22,7 +22,7 @@ usage="usage: opcodes.sh --out <dir>"
 out=$(fresh_out "$2")
 
 use_pinned_lean
-require_tools curl jq git
+require_tools python3 jq git
 require_anvil
 set_provenance
 
@@ -47,33 +47,97 @@ from=0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266
 gas=0x1000000
 
 "$here/.lake/build/bin/rattle-verify" opcode-accounts >"$work/accounts.tsv"
-while IFS=$'\t' read -r account code; do
-  rpc anvil_setCode "$(jq -cn --arg a "$account" --arg c "$code" '[$a,$c]')" >/dev/null || die "anvil_setCode failed for $account"
-  installed=$(rpc eth_getCode "$(jq -cn --arg a "$account" '[$a,"latest"]')" | jq -r .result) || die "eth_getCode failed"
-  [[ $installed == "$code" ]] || die "the node did not install the code of $account"
-done <"$work/accounts.tsv"
+python3 - "$url" "$address" "$from" "$gas" "$work/accounts.tsv" "$work/cases.tsv" "$work/results.tsv" <<'PY'
+import http.client
+import json
+import sys
+import time
+import urllib.parse
 
-printf 'name\tcode\tmodel\tanvil\n' >"$work/results.tsv"
-while IFS=$'\t' read -r name code model; do
-  rpc anvil_setCode "$(jq -cn --arg a "$address" --arg c "$code" '[$a,$c]')" >/dev/null || die "anvil_setCode failed"
-  tx=$(jq -cn --arg f "$from" --arg t "$address" --arg g "$gas" '{from:$f,to:$t,data:"0x",gas:$g}')
-  outcome=$(rpc eth_call "[$tx,\"latest\"]" | call_outcome) || die "eth_call failed for $name"
-  hash=$(rpc eth_sendTransaction "[$tx]" | jq -r '.result // empty')
-  [[ -n $hash ]] || die "the transaction for $name was not accepted"
-  receipt=$(rpc eth_getTransactionReceipt "$(jq -cn --arg h "$hash" '[$h]')" | jq -c .result)
-  status=$(jq -r .status <<<"$receipt")
-  case $outcome in
-    return*)
-      [[ $status == 0x1 ]] || outcome="$outcome receipt-status=$status"
-      outcome+=$(jq -r '[.logs[] | " log " + .address + ([.topics[] | " " + .] | join("")) + " data=" + .data] | join("")' \
-        <<<"$receipt") ;;
-    error*)
-      # The model reports every halt other than a return or revert as `failed`.
-      if [[ $status == 0x0 ]]; then outcome=failed; else outcome="$outcome receipt-status=$status"; fi ;;
-    *) [[ $status == 0x0 ]] || outcome="$outcome receipt-status=$status" ;;
-  esac
-  printf '%s\t%s\t%s\t%s\n' "$name" "$code" "$model" "$outcome" >>"$work/results.tsv"
-done <"$work/cases.tsv"
+url, address, sender, gas, accounts_path, cases_path, out_path = sys.argv[1:]
+parsed = urllib.parse.urlparse(url)
+conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=30)
+req_id = 0
+
+def die(msg):
+    sys.stderr.write(f"error: {msg}\n")
+    sys.exit(1)
+
+def rpc(method, params):
+    global req_id
+    req_id += 1
+    body = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+    conn.request("POST", "/", body=body, headers={"Content-Type": "application/json"})
+    resp = conn.getresponse()
+    raw = resp.read()
+    if resp.status != 200:
+        die(f"{method} HTTP {resp.status}")
+    return json.loads(raw)
+
+def call_outcome(resp):
+    if "result" in resp:
+        return "return " + resp["result"]
+    err = resp.get("error") or {}
+    msg = err.get("message") or ""
+    if "revert" in msg:
+        data = err.get("data")
+        return "revert " + (data if isinstance(data, str) else "0x")
+    return "error " + (msg or "unknown")
+
+with open(accounts_path, "r", encoding="utf-8") as f:
+    for line in f:
+        line = line.rstrip("\n")
+        if not line:
+            continue
+        account, code = line.split("\t")
+        if "error" in rpc("anvil_setCode", [account, code]):
+            die(f"anvil_setCode failed for {account}")
+        installed = rpc("eth_getCode", [account, "latest"]).get("result")
+        if installed != code:
+            die(f"the node did not install the code of {account}")
+
+tx = {"from": sender, "to": address, "data": "0x", "gas": gas}
+with open(cases_path, "r", encoding="utf-8") as fin, open(out_path, "w", encoding="utf-8") as fout:
+    fout.write("name\tcode\tmodel\tanvil\n")
+    for line in fin:
+        line = line.rstrip("\n")
+        if not line:
+            continue
+        name, code, model = line.split("\t")
+        if "error" in rpc("anvil_setCode", [address, code]):
+            die(f"anvil_setCode failed for {name}")
+        outcome = call_outcome(rpc("eth_call", [tx, "latest"]))
+        tx_hash = rpc("eth_sendTransaction", [tx]).get("result") or ""
+        if not tx_hash:
+            die(f"the transaction for {name} was not accepted")
+        receipt = None
+        for _ in range(100):
+            receipt = rpc("eth_getTransactionReceipt", [tx_hash]).get("result")
+            if receipt is not None:
+                break
+            time.sleep(0.002)
+        if receipt is None:
+            die(f"receipt for {name} was not mined")
+        status = receipt.get("status", "")
+        if outcome.startswith("return"):
+            if status != "0x1":
+                outcome = f"{outcome} receipt-status={status}"
+            logs = "".join(
+                " log " + log["address"] + "".join(" " + t for t in log["topics"]) + " data=" + log["data"]
+                for log in receipt.get("logs", [])
+            )
+            outcome += logs
+        elif outcome.startswith("error"):
+            # The model reports every halt other than a return or revert as `failed`.
+            if status == "0x0":
+                outcome = "failed"
+            else:
+                outcome = f"{outcome} receipt-status={status}"
+        else:
+            if status != "0x0":
+                outcome = f"{outcome} receipt-status={status}"
+        fout.write(f"{name}\t{code}\t{model}\t{outcome}\n")
+PY
 
 cases=$(($(wc -l <"$work/results.tsv") - 1))
 [[ $cases -gt 0 ]] || die "rattle-verify printed no programs"

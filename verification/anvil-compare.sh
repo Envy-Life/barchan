@@ -38,7 +38,7 @@ artifacts=$(cd "$artifacts" && pwd -P)
 out=$(fresh_out "$3" "$artifacts")   # resolved now, before the script changes directory
 
 use_pinned_lean
-require_tools curl jq sha256sum realpath xxd git
+require_tools python3 jq sha256sum realpath xxd git
 require_anvil
 
 build_sha=$(sha "$artifacts/build.json")
@@ -80,90 +80,191 @@ start_node "$work/anvil.log"
 from=0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266
 if [[ $kind == pure ]]; then
   address=0x00000000000000000000000000000000c0ffee00
-  rpc anvil_setCode "$(jq -cn --arg a "$address" --arg c "$runtime" '[$a,$c]')" >/dev/null \
-    || die "anvil_setCode failed"
-  installed=$(rpc eth_getCode "$(jq -cn --arg a "$address" '[$a,"latest"]')" | jq -r .result) \
-    || die "eth_getCode failed"
-  [[ $installed == "$runtime" ]] || die "the node did not install the runtime bytes"
-
-  # --- The matrix. ---------------------------------------------------------------------------------
   "$verify" table "$runtime" "$k" >"$work/table.tsv"
-  printf 'value\tcalldata\tmodel\tspec\tanvil\n' >"$work/results.tsv"
-  while IFS=$'\t' read -r value calldata model spec; do
-    params=$(jq -cn --arg f "$from" --arg t "$address" --arg d "$calldata" --arg v "$(printf '0x%x' "$value")" \
-      '[{from:$f,to:$t,data:$d,value:$v},"latest"]')
-    response=$(rpc eth_call "$params") || die "eth_call failed for value $value calldata $calldata"
-    anvil_outcome=$(call_outcome <<<"$response")
-    printf '%s\t%s\t%s\t%s\t%s\n' "$value" "$calldata" "$model" "$spec" "$anvil_outcome" >>"$work/results.tsv"
-  done <"$work/table.tsv"
+  python3 - "$url" "$from" "$address" "$runtime" "$work/table.tsv" "$work/results.tsv" <<'PY'
+import http.client
+import json
+import sys
+import urllib.parse
+
+url, sender, address, runtime, table_path, out_path = sys.argv[1:]
+parsed = urllib.parse.urlparse(url)
+conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=30)
+req_id = 0
+
+def die(msg):
+    sys.stderr.write(f"error: {msg}\n")
+    sys.exit(1)
+
+def post(payload):
+    conn.request("POST", "/", body=json.dumps(payload), headers={"Content-Type": "application/json"})
+    resp = conn.getresponse()
+    raw = resp.read()
+    if resp.status != 200:
+        die(f"HTTP {resp.status}")
+    return json.loads(raw)
+
+def rpc(method, params):
+    global req_id
+    req_id += 1
+    return post({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+
+def call_outcome(resp):
+    if "result" in resp:
+        return "return " + resp["result"]
+    err = resp.get("error") or {}
+    msg = err.get("message") or ""
+    if "revert" in msg:
+        data = err.get("data")
+        return "revert " + (data if isinstance(data, str) else "0x")
+    return "error " + (msg or "unknown")
+
+if "error" in rpc("anvil_setCode", [address, runtime]):
+    die("anvil_setCode failed")
+if rpc("eth_getCode", [address, "latest"]).get("result") != runtime:
+    die("the node did not install the runtime bytes")
+
+rows = []
+with open(table_path, "r", encoding="utf-8") as f:
+    for line in f:
+        line = line.rstrip("\n")
+        if line:
+            rows.append(line.split("\t"))
+
+with open(out_path, "w", encoding="utf-8") as fout:
+    fout.write("value\tcalldata\tmodel\tspec\tanvil\n")
+    CHUNK = 128
+    for i in range(0, len(rows), CHUNK):
+        chunk = rows[i:i + CHUNK]
+        batch = []
+        for idx, (value, calldata, _model, _spec) in enumerate(chunk, start=1):
+            batch.append({
+                "jsonrpc": "2.0",
+                "id": idx,
+                "method": "eth_call",
+                "params": [{"from": sender, "to": address, "data": calldata, "value": hex(int(value))}, "latest"],
+            })
+        resps = post(batch)
+        by_id = {r["id"]: r for r in resps}
+        for idx, (value, calldata, model, spec) in enumerate(chunk, start=1):
+            outcome = call_outcome(by_id[idx])
+            fout.write(f"{value}\t{calldata}\t{model}\t{spec}\t{outcome}\n")
+PY
   method="anvil_setCode of runtime.hex at a fixed address, then eth_call per case on loopback"
   columns="value, calldata, model (RattleVerify.Evm.run), spec (Spec.spec k), anvil"
 else
   gas=0x200000
   rich=0x56bc75e2d63100000
   zero=0x0000000000000000000000000000000000000000000000000000000000000000
-  # Mine one transaction and print its receipt.
-  send() {
-    local params hash
-    params=$(jq -cn --arg f "$1" --arg t "$2" --arg d "$3" --arg v "$4" --arg g "$gas" \
-      '[{from:$f,data:$d,value:$v,gas:$g} + (if $t == "" then {} else {to:$t} end)]')
-    hash=$(rpc eth_sendTransaction "$params" | jq -r '.result // empty') || return 1
-    [[ -n $hash ]] || return 1
-    rpc eth_getTransactionReceipt "$(jq -cn --arg h "$hash" '[$h]')" | jq -c .result
-  }
-  storage_at() { rpc eth_getStorageAt "$(jq -cn --arg a "$1" --arg s "$2" '[$a,$s,"latest"]')" | jq -r .result; }
-  # CALLDATACOPY, then CALL the target with all gas, the call value and the calldata, and return
-  # or revert with its return data. The target sees this contract's address as its caller.
-  forwarder() { printf '0x365f5f375f5f365f3473%s5af13d5f5f3e602a573d5ffd5b3d5ff3' "${1#0x}"; }
-
-  receipt=$(send "$from" "" "$(tr -d '\n' <"$artifacts/creation.hex")" 0x0) || die "the deployment transaction failed"
-  [[ $(jq -r .status <<<"$receipt") == 0x1 ]] || die "the deployment transaction reverted"
-  address=$(jq -r .contractAddress <<<"$receipt")
-  installed=$(rpc eth_getCode "$(jq -cn --arg a "$address" '[$a,"latest"]')" | jq -r .result) \
-    || die "eth_getCode failed"
-  if [[ $installed != "$runtime" ]]; then
-    echo "MISMATCH ANVIL_DISAGREES: creation.hex installed code other than runtime.hex" >&2; exit 2
-  fi
-  [[ $(storage_at "$address" 0x0) == "$zero" ]] || die "creation wrote slot 0"
-
+  creation=$(tr -d '\n' <"$artifacts/creation.hex")
   if [[ $kind == stored-counter ]]; then
     "$verify" table-stored "$runtime" "$k" >"$work/table.tsv"
   else
     "$verify" table-caller "$runtime" "$(jq -r .allowed "$work/binding.json")" >"$work/table.tsv"
   fi
-  printf 'slot0\tcaller\torigin\tvalue\tcalldata\tmodel\tspec\tanvil\treceipt\n' >"$work/results.tsv"
-  while IFS=$'\t' read -r slot0 caller origin value calldata model spec; do
-    rpc anvil_setStorageAt "$(jq -cn --arg a "$address" --arg v "$slot0" '[$a,"0x0",$v]')" >/dev/null \
-      || die "anvil_setStorageAt failed"
-    to=$address
-    if [[ $caller != "$origin" ]]; then
-      to=$caller
-      rpc anvil_setCode "$(jq -cn --arg a "$caller" --arg c "$(forwarder "$address")" '[$a,$c]')" >/dev/null \
-        || die "could not install the forwarder"
-    fi
-    rpc anvil_impersonateAccount "$(jq -cn --arg a "$origin" '[$a]')" >/dev/null || die "impersonation failed"
-    rpc anvil_setBalance "$(jq -cn --arg a "$origin" --arg b "$rich" '[$a,$b]')" >/dev/null || die "anvil_setBalance failed"
-    v=$(printf '0x%x' "$value")
-    params=$(jq -cn --arg f "$origin" --arg t "$to" --arg d "$calldata" --arg v "$v" --arg g "$gas" \
-      '[{from:$f,to:$t,data:$d,value:$v,gas:$g},"latest"]')
-    response=$(rpc eth_call "$params") || die "eth_call failed for $calldata"
-    outcome=$(call_outcome <<<"$response")
-    receipt=$(send "$origin" "$to" "$calldata" "$v") || die "the transaction failed to mine for $calldata"
-    after=$(storage_at "$address" 0x0)
-    slot4=$(storage_at "$address" 0x4)
-    if [[ $caller != "$origin" ]]; then
-      rpc anvil_setCode "$(jq -cn --arg a "$caller" '[$a,"0x"]')" >/dev/null || die "could not remove the forwarder"
-    fi
-    # The receipt must agree with eth_call: success exactly for a return, no logs, slot 4 untouched.
-    status=$(jq -r .status <<<"$receipt")
-    logs=$(jq -r '.logs | length' <<<"$receipt")
-    expected_status=0x0
-    [[ $outcome != return* ]] || expected_status=0x1
-    check="ok"
-    [[ $status == "$expected_status" && $logs == 0 && $slot4 == "$zero" ]] || check="status=$status logs=$logs slot4=$slot4"
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$slot0" "$caller" "$origin" "$value" "$calldata" \
-      "$model" "$spec" "$outcome slot0=$after" "$check" >>"$work/results.tsv"
-  done <"$work/table.tsv"
+  python3 - "$url" "$from" "$gas" "$rich" "$zero" "$creation" "$runtime" "$work/table.tsv" "$work/results.tsv" <<'PY'
+import http.client
+import json
+import sys
+import time
+import urllib.parse
+
+url, sender, gas, rich, zero, creation, runtime, table_path, out_path = sys.argv[1:]
+parsed = urllib.parse.urlparse(url)
+conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=30)
+req_id = 0
+
+def die(msg, code=1):
+    sys.stderr.write(f"{msg}\n")
+    sys.exit(code)
+
+def rpc(method, params):
+    global req_id
+    req_id += 1
+    body = json.dumps({"jsonrpc": "2.0", "id": req_id, "method": method, "params": params})
+    conn.request("POST", "/", body=body, headers={"Content-Type": "application/json"})
+    resp = conn.getresponse()
+    raw = resp.read()
+    if resp.status != 200:
+        die(f"error: {method} HTTP {resp.status}")
+    return json.loads(raw)
+
+def call_outcome(resp):
+    if "result" in resp:
+        return "return " + resp["result"]
+    err = resp.get("error") or {}
+    msg = err.get("message") or ""
+    if "revert" in msg:
+        data = err.get("data")
+        return "revert " + (data if isinstance(data, str) else "0x")
+    return "error " + (msg or "unknown")
+
+def send_tx(frm, to, data, val):
+    tx = {"from": frm, "data": data, "value": val, "gas": gas}
+    if to:
+        tx["to"] = to
+    tx_hash = rpc("eth_sendTransaction", [tx]).get("result") or ""
+    if not tx_hash:
+        return None
+    for _ in range(100):
+        receipt = rpc("eth_getTransactionReceipt", [tx_hash]).get("result")
+        if receipt is not None:
+            return receipt
+        time.sleep(0.002)
+    return None
+
+def storage_at(addr, slot):
+    return rpc("eth_getStorageAt", [addr, slot, "latest"]).get("result")
+
+def forwarder(target):
+    return "0x365f5f375f5f365f3473" + target.removeprefix("0x") + "5af13d5f5f3e602a573d5ffd5b3d5ff3"
+
+receipt = send_tx(sender, "", creation, "0x0")
+if not receipt:
+    die("error: the deployment transaction failed")
+if receipt.get("status") != "0x1":
+    die("error: the deployment transaction reverted")
+address = receipt["contractAddress"]
+if rpc("eth_getCode", [address, "latest"]).get("result") != runtime:
+    die("MISMATCH ANVIL_DISAGREES: creation.hex installed code other than runtime.hex", code=2)
+if storage_at(address, "0x0") != zero:
+    die("error: creation wrote slot 0")
+
+fwd_code = forwarder(address)
+with open(table_path, "r", encoding="utf-8") as fin, open(out_path, "w", encoding="utf-8") as fout:
+    fout.write("slot0\tcaller\torigin\tvalue\tcalldata\tmodel\tspec\tanvil\treceipt\n")
+    for line in fin:
+        line = line.rstrip("\n")
+        if not line:
+            continue
+        slot0, caller, origin, value, calldata, model, spec = line.split("\t")
+        if "error" in rpc("anvil_setStorageAt", [address, "0x0", slot0]):
+            die("error: anvil_setStorageAt failed")
+        to = address
+        if caller != origin:
+            to = caller
+            if "error" in rpc("anvil_setCode", [caller, fwd_code]):
+                die("error: could not install the forwarder")
+        if "error" in rpc("anvil_impersonateAccount", [origin]):
+            die("error: impersonation failed")
+        if "error" in rpc("anvil_setBalance", [origin, rich]):
+            die("error: anvil_setBalance failed")
+        v = hex(int(value))
+        outcome = call_outcome(rpc("eth_call", [{"from": origin, "to": to, "data": calldata, "value": v, "gas": gas}, "latest"]))
+        receipt = send_tx(origin, to, calldata, v)
+        if not receipt:
+            die(f"error: the transaction failed to mine for {calldata}")
+        after = storage_at(address, "0x0")
+        slot4 = storage_at(address, "0x4")
+        if caller != origin:
+            if "error" in rpc("anvil_setCode", [caller, "0x"]):
+                die("error: could not remove the forwarder")
+        status = receipt.get("status", "")
+        logs = len(receipt.get("logs", []))
+        expected_status = "0x1" if outcome.startswith("return") else "0x0"
+        check = "ok" if (status == expected_status and logs == 0 and slot4 == zero) else f"status={status} logs={logs} slot4={slot4}"
+        fout.write(f"{slot0}\t{caller}\t{origin}\t{value}\t{calldata}\t{model}\t{spec}\t{outcome} slot0={after}\t{check}\n")
+PY
   method="mined deployment of creation.hex; per case anvil_setStorageAt of slot 0, eth_call and a mined transaction from the case's origin, through a forwarder at the caller's address when they differ; slot 0 and slot 4 read with eth_getStorageAt"
   columns="slot0 before, caller, origin, value, calldata, model (RattleVerify.Evm.runTx), spec, anvil (eth_call outcome and slot 0 after the mined transaction), receipt check"
 fi

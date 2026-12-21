@@ -1,7 +1,5 @@
-import RattleVerify.Proof.Exec
+import RattleVerify.Proof.HGo
 import RattleVerify.Proof.TokenDecode
-import RattleVerify.Proof.Word
-import RattleVerify.Proof.TokenAbi
 
 /-!
 # The token runtime, block by block
@@ -11,104 +9,45 @@ halts as `f` within `M` steps, then from the piece's entry it halts as `f` withi
 bound absorbs branches of different lengths, and a lemma about an internal function holds at every
 call site.
 
-`hstep` executes one instruction by rewriting with the decode facts. `hrun` executes until the next
-halt, splitting on every branch condition it meets.
+`hrun` steps by unification (`Proof/HGo.lean`) using the balanced decode trees of
+`Proof/TokenDecode.lean`, normalising only at `JUMPI` branch conditions and at the hand-off or halt.
 -/
 
 namespace RattleVerify.Proof.Token
 
-open Evm Exec TokenDecode Word
+open Evm Exec HStep HGo TokenDecode Word
 
 abbrev T : List UInt8 := Runtimes.token
 abbrev D : List Nat := jumpdests Runtimes.token
 
-/-- Discharges the side conditions `hstep` meets: stack depth, and bounds and comparisons of the
-numbers inside words. -/
-macro "hdisch" : tactic =>
-  `(tactic| first | assumption | ((try simp only [List.length_cons, List.length_nil]); omega))
-
-/-- Execute one instruction. Extra facts in brackets join the rewrite set: what the caller knows
-about calldata, storage or the call. -/
-syntax "hstep" (" [" term,* "]")? : tactic
-
-macro_rules
-  | `(tactic| hstep $[[$ts,*]]?) => do
-    let extra ← ((ts.map (·.getElems)).getD #[]).mapM fun t => `(Lean.Parser.Tactic.simpLemma| $t:term)
-    `(tactic| (apply Halts.cons; · (simp (disch := hdisch) [if_pos, if_neg, step, token_decode, exec,
-      exec.pushed, exec.binary, exec.jumpTo, exec.underflow, ite_inl, List.getElem?_cons_zero,
-      List.getElem?_cons_succ, List.set_cons_zero, List.set_cons_succ, Nat.mod_eq_of_lt, W_lt, W_eq,
-      W_eq_zero, W_sub_eq_zero, W_sub, W_add, W_lo, W_lo', W_shr, W_shl, W_or_limbs, W_or_limbs', TokenAbi.calldataload_W,
-      TokenAbi.setWidth_W, TokenAbi.read_pair, TokenAbi.read_word, -BitVec.ofNat_toNat, $extra,*]; try rfl); done))
-
 /-- Entries of the internal functions with their own lemmas; `hrun` stops when it reaches one. -/
 def stops : List Nat := [0x540, 0x3e1]
 
-open Lean Meta in
-/-- The program counter of a `Halts` goal whose state is a literal. -/
-def goalPc? (g : MVarId) : MetaM (Option Nat) := do
-  let t ← instantiateMVars (← g.getType)
-  unless t.isAppOfArity ``Halts 6 do return none
-  let s := t.getAppArgs[4]!
-  unless s.isAppOfArity ``Evm.State.mk 5 do return none
-  return (s.getAppArgs[0]!).nat?
-
-open Lean Elab Tactic in
-/-- Execute until every path halts, reaches an entry in `stops`, or leaves the code this tactic can
-step: `hstep` where it can, otherwise `split` on the branch condition. Goals it cannot advance are
-returned. A loop rather than `repeat`, whose nesting grows with the path length and stops silently
-at the recursion limit. -/
+/-- Step `Runtimes.token` by unification until every path halts or reaches an entry in `stops`. -/
 syntax "hrun" (" [" term,* "]")? : tactic
 
 open Lean Elab Tactic in
 elab_rules : tactic
-  | `(tactic| hrun $[[$ts,*]]?) => do
-    let tac ← match ts with
-      | some ts => `(tactic| hstep [$ts,*])
-      | none => `(tactic| hstep)
-    let start := (← getGoals)
-    let mut work := start
-    let mut stuck : List MVarId := []
-    while true do
-      match work with
-      | [] => break
-      | g :: rest =>
-        work := rest
-        if !start.contains g then
-          if let some pc ← g.withContext (goalPc? g) then
-            if stops.contains pc then
-              stuck := stuck ++ [g]
-              continue
-        setGoals [g]
-        let saved ← saveState
-        try
-          withoutRecover <| evalTactic tac
-          work := (← getGoals) ++ work
-        catch _ =>
-          saved.restore
-          try
-            withoutRecover <| evalTactic (← `(tactic| split))
-            work := (← getGoals) ++ work
-          catch _ =>
-            saved.restore
-            stuck := stuck ++ [g]
-    setGoals stuck
+  | `(tactic| hrun $[[$ts,*]]?) =>
+    hgoCore `RattleVerify.Proof.TokenDecode stops ((ts.map (·.getElems)).getD #[])
 
 macro "hfin_core" : tactic =>
   `(tactic| first
     | (exfalso; omega)
-    | (apply Halts.halt
-       · simp [step, token_decode, exec]; try rfl
-       · omega
-       · simp [readMemory])
     | (refine Halts.of_eq_state ‹Halts _ _ _ _ _ _› ?_ (by omega)
        simp only [State.mk.injEq, List.cons.injEq, and_true, true_and]
-       and_intros
-       all_goals first | rfl | (apply congrArg (BitVec.ofNat 256); omega)))
+       try and_intros
+       all_goals first | (with_reducible rfl) | (hnorm <;> omega)))
 
 open Lean Elab Tactic in
 /-- Close a path `hrun` left: an impossible one, a halt, or the hand-off to the continuation `k`.
 Fails rather than recovering, so a path it cannot close stays visible. -/
-elab "hfin" : tactic => do withoutRecover <| evalTactic (← `(tactic| hfin_core))
+elab "hfin" : tactic => do
+  let g ← getMainGoal
+  if ← closeHaltAt `RattleVerify.Proof.TokenDecode #[] g then
+    return
+  setGoals [g]
+  withoutRecover <| evalTactic (← `(tactic| hfin_core))
 
 set_option maxRecDepth 100000
 
