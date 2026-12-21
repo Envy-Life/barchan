@@ -19,6 +19,7 @@ import RattleVerify.Bind
 import RattleVerify.Proof.Layout
 import RattleVerify.Proof.Bytes
 import RattleVerify.Proof.Correct
+import RattleVerify.Proof.OptCorrect
 import RattleVerify.Spec.Stateful
 import RattleVerify.Proof.StatefulLayout
 import RattleVerify.Proof.Stateful

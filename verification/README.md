@@ -1,4 +1,4 @@
-# Runtime proofs (RFC 0005, RFC 0008, RFC 0018, RFC 0020)
+# Runtime proofs (RFC 0005, RFC 0008, RFC 0018, RFC 0020, RFC 0025)
 
 This is a standalone Lean 4 project. It reads compiler artifacts but changes none of them, and it never builds them. It proves four groups of runtimes:
 
@@ -8,6 +8,7 @@ This is a standalone Lean 4 project. It reads compiler artifacts but changes non
 - **[RFC 0018](../docs/rfcs/0018-wave-4-amm.md) phase 1.** The model gains `MUL`, `DIV`, `MOD`, `ADDRESS` and external calls, each compared with Anvil. `DIV` and `MOD` always pass Wave 4's division certificate. An independent pool specification is proved to quote swaps exactly, never lower the reserve product, and keep reserves equal to the pool's token balances and total shares equal to the providers' sum.
 - **RFC 0018 deployed behaviour.** The generated `pool` runtime's `swapXForY` and `swapYForX` perform `Spec.Pool.step`'s swap for every call, every storage that holds the tokens and reserves the plan names, and every environment, with the token calls' answers as explicit hypotheses. The pool's other eight endpoints and its creation code are not proved.
 - **[RFC 0020](../docs/rfcs/0020-wave-5-swap-verification.md).** Proves `token_alt`'s 1463-byte runtime under `rootsAlt = ⟨7, 3, 5⟩`, adds a depth-indexed multi-contract EVM model (`Multi.lean`) with bridge theorems to `Evm.runTx` and `Calls.runXTx`, and proves three-contract swap settlement (`SwapSettlement.lean`) across `(pool, token, token_alt)` in both token orders — deriving both token calls' return values, storage updates, logs and reverts directly from executing the bound token bytecodes with the pool as `CALLER`. Adds three-contract address and byte binding (`check.sh --swap`) and negative controls (`swap-mutants.sh`).
+- **[RFC 0025](../docs/rfcs/0025-verified-optimization.md) (optimized profile).** The solc-optimized (`runs = 200`) 59-byte `counter` and `add_two` runtimes satisfy the same `Spec.spec 1` and `Spec.spec 2` as the default ones, for every call in the same domain (`counterOpt_correct`, `addTwoOpt_correct` in [`Proof/OptCorrect.lean`](RattleVerify/Proof/OptCorrect.lean)). The binder reads the manifest's profile and binds optimized builds of those two crates only; every other optimized build fails with `PROFILE_NOT_PROVED`. Negative controls: `opt-mutants.sh`.
 
 ## Setup
 
@@ -49,6 +50,14 @@ verification/check.sh "$scratch/add_two"
 verification/anvil-compare.sh "$scratch/counter" --out "$scratch/anvil-counter" --source tests/fixtures/real-counter.txt
 verification/anvil-compare.sh "$scratch/add_two" --out "$scratch/anvil-add_two" --source tests/fixtures/add_two.txt
 verification/mutants.sh "$scratch/counter" "$scratch/add_two"
+
+opt=$(mktemp -d)                                      # RFC 0025: the optimized profile
+target/debug/rattle-evm translate tests/fixtures/real-counter.txt --profile optimized --out "$opt"
+target/debug/rattle-evm translate tests/fixtures/add_two.txt --profile optimized --out "$opt"
+verification/check.sh "$opt/counter"                  # binds counterOpt_correct
+verification/check.sh "$opt/add_two"                  # binds addTwoOpt_correct
+verification/opt-mutants.sh "$opt/counter" "$opt/add_two" "$scratch/counter" "$scratch/add_two" \
+  [POOL_DIR TOKEN_DIR TOKEN_ALT_DIR]                  # optional default schema 4 builds: PROFILE_NOT_PROVED controls
 ```
 
 The RFC 0008 contracts need proved builds, which need Rattle and Bazel (see the [README](../README.md#run-the-full-experiment)):
@@ -128,6 +137,15 @@ theorem mir_agrees (k : Nat) (ops : List Mir.Op) (h : Mir.admittedK ops = some k
     Mir.call ops x = checkedAdd k x
 ```
 
+[`Proof/OptCorrect.lean`](RattleVerify/Proof/OptCorrect.lean) (RFC 0025) proves the same statements for the optimized literals, through a separate 43-field `OptLayout` (one shared revert block at `0x37`, inline addition, guard at `0x28`, addend at `0x2f`):
+
+```lean
+theorem counterOpt_correct (call : Call) (σ : Storage) (h : call.Valid) :
+    run 64 Runtimes.counterOpt call σ = ⟨toHalt (spec 1 call.value.toNat call.calldata), σ, []⟩
+theorem addTwoOpt_correct (call : Call) (σ : Storage) (h : call.Valid) :
+    run 64 Runtimes.addTwoOpt call σ = ⟨toHalt (spec 2 call.value.toNat call.calldata), σ, []⟩
+```
+
 [`Proof/Stateful.lean`](RattleVerify/Proof/Stateful.lean) and [`Proof/Create.lean`](RattleVerify/Proof/Create.lean) prove:
 
 ```lean
@@ -202,12 +220,13 @@ theorem token_lifecycle … :   -- deploy on fresh storage, then any admitted ca
 | [`Spec/TokenStorage.lean`](RattleVerify/Spec/TokenStorage.lean), [`Proof/TokenStorage.lean`](RattleVerify/Proof/TokenStorage.lean) | How storage represents the ledger: Solidity mapping slots over a hash `H` and layout roots, the relation `R`, the assumption `Distinct` on `H`, the storage `commit` a successful step leaves, and event logs. `commit_R` carries `R` across every successful step, `commit_frame` bounds the written slots, and `distinct_of_nodup` reduces `Distinct` to a duplicate-free slot list. |
 | [`Spec.lean`](RattleVerify/Spec.lean), [`Spec/Stateful.lean`](RattleVerify/Spec/Stateful.lean) | The reference behaviour, written with `Nat` arithmetic and a separate ABI decoder and encoder. It does not mention the interpreter. |
 | [`Mir.lean`](RattleVerify/Mir.lean) | The admitted MIR fragment: a strict `u8` add of a constant, then copies, then a return. `call_admitted` proves it means `checkedAdd k`. |
-| [`Runtimes.lean`](RattleVerify/Runtimes.lean) | The two 81-byte addition runtimes, the two 131-byte storage runtimes and the two 140-byte caller runtimes as literals. |
+| [`Runtimes.lean`](RattleVerify/Runtimes.lean) | The two 81-byte default addition runtimes, the two 59-byte solc-optimized addition runtimes (`counterOpt`, `addTwoOpt`), the two 131-byte storage runtimes and the two 140-byte caller runtimes as literals. |
+| [`Proof/OptCorrect.lean`](RattleVerify/Proof/OptCorrect.lean) | RFC 0025's 43-field `OptLayout` and proofs `counterOpt_correct` and `addTwoOpt_correct` for the two 59-byte solc-optimized addition runtimes. |
 | [`Bind.lean`](RattleVerify/Bind.lean) | Validates an artifact directory and selects a theorem. |
 | [`Audit.lean`](Audit.lean) | Fails unless each final theorem uses only `propext`, `Classical.choice` and `Quot.sound`. |
 
 At the time of writing:
-- `counter_correct`, `addTwo_correct`, `mir_agrees` and `create_installs` use only `[propext, Quot.sound]`.
+- `counter_correct`, `addTwo_correct`, `counterOpt_correct`, `addTwoOpt_correct`, `mir_agrees` and `create_installs` use only `[propext, Quot.sound]`.
 - `Ledger.conservation`, `Ledger.credit_fits`, `TokenStorage.commit_R` and `TokenStorage.distinct_of_nodup` use `[propext, Quot.sound]`, and `TokenStorage.commit_frame` uses `[propext]`.
 - The four Wave 1 runtime theorems use `[propext, Classical.choice, Quot.sound]`.
 - `token_correct`, `token_step`, `token_conservation`, `token_create` and `token_lifecycle` use `[propext, Classical.choice, Quot.sound]`, and `create_R` uses `[propext, Quot.sound]`.
@@ -351,12 +370,13 @@ An artifact directory binds to a theorem only if all of these hold:
 
 - **Exact file set.** The directory holds exactly `build.json` plus the files its `outputs` lists, and every SHA-256 matches. `inputs.mir_export` must be the digest of `mir.txt`.
 - **Manifest fields.**
-  - The schema is `rattle-evm.build/2`, with Cancun, the optimizer off and solc `0.8.30+commit.73712a01`.
+  - The schema is `rattle-evm.build/2`, with Cancun and solc `0.8.30+commit.73712a01`.
+  - `evm` is exactly `{"target":"cancun","optimizer":false}` (the default profile) or exactly `{"target":"cancun","optimizer":{"enabled":true,"runs":200},"profile":"optimized"}` (RFC 0025). Any other object, including `runs: 1` (which happens to give the same bytes), is `PROFILE_UNKNOWN`: provenance is never inferred from the bytes. Schema 3, schema 4 and `--swap` builds must be default (`PROFILE_NOT_PROVED`). The report records `profile.name` and the exact `profile.evm`.
   - The crate, target, compiler hash, item and item ID agree with `mir.txt`.
   - There is one function, `increment(uint8)` with selector `0xd6b46330`.
   - `abi.json` is exactly the pure `uint8 → uint8` entry.
 - **MIR fragment.** `mir.txt` parses to the admitted fragment, as the next section describes.
-- **Runtime bytes.** The whole of `runtime.hex` equals the proved literal for that constant. A file digest alone binds nothing, and k is never inferred from the crate name.
+- **Runtime bytes.** The whole of `runtime.hex` equals the proved literal for that constant under the manifest's profile (`Runtimes.counter`/`addTwo` or `Runtimes.counterOpt`/`addTwoOpt`). The other k's literal of the same profile is `MIR_RUNTIME_MISMATCH`; any literal of the other profile is `PROFILE_RUNTIME_MISMATCH`. A file digest alone binds nothing, and k is never inferred from the crate name. Schema 2 does not read `creation.hex` under either profile.
 
 `mir.txt` is checked against schema 2 in more detail:
 
@@ -412,12 +432,12 @@ Mismatch codes, in the order they are checked:
 
 | Area | Codes |
 | --- | --- |
-| Manifest and digests | `DIGEST_MISMATCH` (also a missing, unreadable or oddly named file), `SCHEMA_UNKNOWN`, `MANIFEST_FIELD`, `SOURCE_STATUS`, `MANIFEST_IDENTITY`, `ABI_MISMATCH` |
+| Manifest and digests | `DIGEST_MISMATCH` (also a missing, unreadable or oddly named file), `SCHEMA_UNKNOWN`, `SOURCE_STATUS`, `MANIFEST_FIELD`, `PROFILE_UNKNOWN`, `PROFILE_NOT_PROVED` (schema 3/4), `MANIFEST_IDENTITY`, `ABI_MISMATCH` |
 | MIR | `MIR_HEADER`, `MIR_FUNCTION_COUNT`, `MIR_SIGNATURE`, `MIR_LOCALS`, `MIR_OP`, `MIR_MODE`, `MIR_TYPE`, `MIR_SHAPE`, `MIR_CONSTANT` |
 | Schema 3 configuration | `WRAPPER_MISMATCH` (configuration differs, is unproved, or names the other caller runtime) |
 | Schema 4 | `WRAPPER_MISMATCH`, `ABI_MISMATCH`, then `RUNTIME_NOT_PROVED`, `CREATION_MISMATCH`, `PLAN_MISMATCH`, `MANIFEST_FIELD` (crate), then `DEPLOYMENT_MISMATCH` after the proof checks |
 | Three-contract swap (`--swap`) | `ADDRESS_FORMAT`, `ADDRESS_MISMATCH`, then the Schema 4 checks on `pool`, `token_x` and `token_y` |
-| Runtime | `RUNTIME_FORMAT`, `RUNTIME_NOT_PROVED`, `MIR_RUNTIME_MISMATCH` |
+| Runtime | `RUNTIME_FORMAT`, `MIR_RUNTIME_MISMATCH`, `PROFILE_RUNTIME_MISMATCH`, `RUNTIME_NOT_PROVED` |
 | Creation | `CREATION_MISMATCH` |
 | Proof and report | `KERNEL_CHECK`, `AXIOM_FORBIDDEN`, `REPORT_EXISTS` |
 
@@ -428,7 +448,7 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
 **Trusted, and not proved:**
 
 - **`Binder.parseMir`.** It maps `mir.txt` text to a `Mir.Op` term; from that term on, everything is kernel-checked. The binder's other comparisons run as compiled Lean.
-- **`Binder.literalFor` and `theoremFor`, `storedFor` and `callerFor`.** These tables tie the MIR constant k, and for callers the configured address, to a runtime literal and its theorem. `mir_agrees` and the runtime theorems share `checkedAdd`, but no single Lean theorem connects a parsed MIR term to the runtime.
+- **`Binder.Profile.evm`, `Binder.literalFor` and `theoremFor`, `storedFor` and `callerFor`.** These tables tie the manifest's solc profile, the MIR constant k, and for callers the configured address, to a runtime literal and its theorem. `mir_agrees` and the runtime theorems share `checkedAdd`, but no single Lean theorem connects a parsed MIR term to the runtime.
 - **`Binder.bindWrapped`, `Binder.bindToken`, `Binder.bindPool` and `Binder.bindSwap`.** They compare addresses, `EVM.json`, `endpoints`, `abi.json` and the token's or the pool's storage plan with the proved configuration. That comparison runs as compiled Lean.
 - **`replay.sh` and `rattle-verify replay`.** They compare a deployment record with the model and the specification as compiled Lean. The theorems do not depend on them.
 - **`sha256sum`.** It produces the integrity digests. A wrong digest can cause a false failure but cannot bind the wrong bytes, because binding compares the whole runtime.
@@ -479,6 +499,22 @@ Any new runtime needs its own evidence.
 | Report path into the artifact directory through a symlink | refused, exit 1, nothing written | — |
 
 The unknown-schema control uses `rattle-evm.build/9`, now that schema 3 is supported.
+
+`opt-mutants.sh` (RFC 0025) does the same for the optimized profile with the `OptLayout` template, after checking that `OptLayout` accepts only the optimized runtimes and `Layout` only the default ones, that the model gives the RFC's small test (counter 254 → 255, 255 reverts; add_two 254 reverts, 253 → 255) on both profiles, and that `rattle-verify table` finds no disagreement for the unmodified optimized runtimes. Offsets are those of [`Proof/OptCorrect.lean`](RattleVerify/Proof/OptCorrect.lean).
+
+| Control | Expected | Kernel / model counterexample |
+| --- | --- | --- |
+| Guard `0xfe → 0xfd`, `0xfe → 0xff` (0x28); add_two guard `0xfd → 0xfe` | `RUNTIME_NOT_PROVED` | rejects `OptLayout`; x = 254 reverts, x = 255 returns 256, add_two x = 254 returns 256 |
+| Addend `1 → 2`, add_two `2 → 1` (0x2f) | `RUNTIME_NOT_PROVED` | rejects; x = 0 returns the other k |
+| Selector `0x30 → 0x31` (0x0d); range limit `0xff → 0x7f` (0x21) | `RUNTIME_NOT_PROVED` | rejects; a valid call reverts, x = 128 reverts |
+| Shared revert target `0x37 → 0x15` (0x25) | `RUNTIME_NOT_PROVED` | rejects; x = 256 runs out of fuel |
+| Optimized manifest with default bytes (same k, other k); default manifest with optimized bytes; default bytes relabelled optimized | `PROFILE_RUNTIME_MISMATCH` | rejects `OptLayout` / `Layout`; no counterexample is required, the stale bytes are correct but not the proved ones |
+| Optimized counter bytes under the add_two MIR, and back | `MIR_RUNTIME_MISMATCH` | rejects; x = 0 returns the other k |
+| Byte patched without resealing | `DIGEST_MISMATCH` | — |
+| `runs: 1`; unknown or missing `profile` name; `optimizer: true`; default with an extra `profile` field | `PROFILE_UNKNOWN` | — |
+| Optimized `pool`, `token`, `token_alt`, and `--swap` with all three, only the pool, or only a token optimized | `PROFILE_NOT_PROVED` | — |
+
+Copied data does not apply: the optimized runtimes have no data section. `OptLayout` decodes all 59 bytes as code ending at the `REVERT` at `0x3a`, with no `CODECOPY`; the script prints this as `n/a`. Shared helpers of `mutants.sh` and `opt-mutants.sh` live in [`controls.sh`](controls.sh).
 
 Given the four Wave 1 directories, `mutants.sh` adds these controls. Runtime byte mutants use the `StoredLayout` and `CallerLayout` templates and the stateful tables.
 
