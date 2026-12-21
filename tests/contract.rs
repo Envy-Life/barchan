@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use common::{publish, swap_bytecode, text, tools, wrapper};
+use common::{example, publish, swap_bytecode, text, tools, wrapper};
 use rattle_evm::artifacts;
 use rattle_evm::codegen;
 use rattle_evm::codegen::abi::AbiType;
@@ -30,11 +30,6 @@ use rattle_evm::wrapper::Wrapper;
 
 const MATH: &str = "contract/real-balance_math";
 const ALT: &str = "contract/real-balance_math_alt";
-
-fn example(name: &str, file: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name).join(file);
-    std::fs::read_to_string(path).unwrap()
-}
 
 fn plan_text() -> String {
     example("balance_math", "EVM.json")

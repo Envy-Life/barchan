@@ -36,7 +36,7 @@ fn declarations_publish_the_hand_written_plans() {
 #[test]
 fn declared_plans_are_pinned() {
     for name in DECLARED {
-        snapshot(&format!("declare/published/{name}.json"), &declared(name));
+        snapshot(&format!("tests/fixtures/declare/published/{name}.json"), &declared(name));
     }
 }
 
