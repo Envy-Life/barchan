@@ -236,8 +236,11 @@ impl Stateful for ManagedModel {
     fn getters(&self, m: &Managed, accounts: &[(String, Address)]) -> Vec<(String, Vec<u8>, BigUint)> {
         let mut out = self.token.getters(&m.ledger, accounts);
         out.push((OWNER.to_owned(), selector(OWNER), BigUint::from_bytes_be(&m.owner.0)));
+        let is_minter = selector(IS_MINTER);
         for (n, a) in accounts {
-            let data = [selector(IS_MINTER), a.word().to_vec()].concat();
+            let mut data = Vec::with_capacity(36);
+            data.extend_from_slice(&is_minter);
+            data.extend_from_slice(&a.word());
             out.push((format!("isMinter({n})"), data, BigUint::from(u8::from(m.is_minter(*a)))));
         }
         out

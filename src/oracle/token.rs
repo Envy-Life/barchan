@@ -291,14 +291,22 @@ impl Stateful for TokenModel {
     }
 
     fn getters(&self, t: &Token, accounts: &[(String, Address)]) -> Vec<(String, Vec<u8>, BigUint)> {
+        let balance_of = selector(BALANCE_OF);
+        let allowance = selector(ALLOWANCE);
         let mut out = vec![(TOTAL_SUPPLY.to_owned(), selector(TOTAL_SUPPLY), t.total_supply())];
         for (n, a) in accounts {
-            let data = [selector(BALANCE_OF), a.word().to_vec()].concat();
+            let mut data = Vec::with_capacity(36);
+            data.extend_from_slice(&balance_of);
+            data.extend_from_slice(&a.word());
             out.push((format!("balanceOf({n})"), data, t.balance_of(*a)));
         }
         for (n, o) in accounts {
+            let ow = o.word();
             for (m, s) in accounts {
-                let data = [selector(ALLOWANCE), o.word().to_vec(), s.word().to_vec()].concat();
+                let mut data = Vec::with_capacity(68);
+                data.extend_from_slice(&allowance);
+                data.extend_from_slice(&ow);
+                data.extend_from_slice(&s.word());
                 out.push((format!("allowance({n}, {m})"), data, t.allowance(*o, *s)));
             }
         }

@@ -1,20 +1,32 @@
 //! Runs Bazel in the `rattle/` module, which builds and proves the Rattle crates against vendor/rattle.
 
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, bail};
+use serde_json::Value;
 
 /// The pinned Rattle module, relative to our module root (`rattle/MODULE.bazel` overrides it to this path).
 const RATTLE_MODULE: &str = "../vendor/rattle/rattle";
+
+static BEP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub struct Bazel {
     /// The module root, holding MODULE.bazel.
     pub module: PathBuf,
     pub program: PathBuf,
+    exec_root: OnceCell<PathBuf>,
 }
 
 impl Bazel {
+    pub fn new(module: PathBuf, program: PathBuf) -> Self {
+        Self { module, program, exec_root: OnceCell::new() }
+    }
+
     fn command(&self, verb: &str) -> Command {
         let mut c = Command::new(&self.program);
         c.current_dir(&self.module).arg(verb).arg("--color=no").arg("--curses=no");
@@ -66,6 +78,52 @@ impl Bazel {
         Ok(())
     }
 
+    /// Builds `target` with its default outputs plus each requested output group, and returns the files in
+    /// every requested group directly from Bazel's Build Event Protocol JSON without extra `cquery` or `info`
+    /// invocations. Every returned file is checked to exist on disk.
+    pub fn build_outputs(&self, target: &str, groups: &[&str]) -> Result<BTreeMap<String, Vec<PathBuf>>> {
+        struct Cleanup(PathBuf);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                let _ = fs::remove_file(&self.0);
+            }
+        }
+        let seq = BEP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let bep_path = std::env::temp_dir().join(format!("rattle-evm-bep-{}-{seq}.json", std::process::id()));
+        let _cleanup = Cleanup(bep_path.clone());
+
+        let mut cmd = self.command("build");
+        if !groups.is_empty() {
+            let additive = groups.iter().map(|g| format!("+{g}")).collect::<Vec<_>>().join(",");
+            cmd.arg(format!("--output_groups={additive}"));
+        }
+        cmd.arg(format!("--build_event_json_file={}", bep_path.display())).arg(target);
+        let status = cmd.status().with_context(|| format!("could not run {}", self.program.display()))?;
+        if !status.success() {
+            bail!("bazel build {target} failed ({status})");
+        }
+        let text = fs::read_to_string(&bep_path)
+            .with_context(|| format!("could not read Bazel build event file {}", bep_path.display()))?;
+        let parsed = parse_bep_outputs(&text, target, groups)?;
+        for files in parsed.values() {
+            if let Some(missing) = files.iter().find(|f| !f.is_file()) {
+                bail!("{target} did not build {}", missing.display());
+            }
+        }
+        Ok(parsed)
+    }
+
+    /// Extracts the single file in `group` from `outputs`, failing if absent or multiple.
+    pub fn single_output(outputs: &BTreeMap<String, Vec<PathBuf>>, target: &str, group: &str) -> Result<PathBuf> {
+        match outputs.get(group).map(Vec::as_slice) {
+            Some([one]) => Ok(one.clone()),
+            Some(files) => {
+                bail!("{target} has {} files in output group `{group}`, expected one: {files:?}", files.len())
+            }
+            None => bail!("{target} produced no output group `{group}`"),
+        }
+    }
+
     /// The files in one of a target's output groups, as absolute paths. Each must exist: run after `build`.
     pub fn files(&self, target: &str, group: &str) -> Result<Vec<PathBuf>> {
         let out = self
@@ -76,13 +134,22 @@ impl Bazel {
         if !out.status.success() {
             bail!("bazel cquery {target} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
         }
-        let exec_root = self.info("execution_root")?;
+        let exec_root = self.execution_root()?;
         let files: Vec<PathBuf> =
             String::from_utf8(out.stdout)?.lines().filter(|l| !l.is_empty()).map(|l| exec_root.join(l)).collect();
         if let Some(missing) = files.iter().find(|f| !f.is_file()) {
             bail!("{target} did not build {}", missing.display());
         }
         Ok(files)
+    }
+
+    fn execution_root(&self) -> Result<&Path> {
+        if let Some(root) = self.exec_root.get() {
+            return Ok(root.as_path());
+        }
+        let root = self.info("execution_root")?;
+        let _ = self.exec_root.set(root);
+        Ok(self.exec_root.get().expect("initialized above").as_path())
     }
 
     /// The single file in a target's output group.
@@ -164,4 +231,130 @@ pub fn locate(crate_dir: &Path) -> Result<CrateDir> {
     let package = dir.strip_prefix(&module)?;
     let package = package.to_str().with_context(|| format!("{} is not a UTF-8 path", package.display()))?.to_owned();
     Ok(CrateDir { dir, module, package })
+}
+
+struct FileSet {
+    files: Vec<PathBuf>,
+    children: Vec<String>,
+}
+
+/// Parses a Bazel Build Event Protocol NDJSON stream for `target` and collects the file paths of each
+/// requested output group.
+fn parse_bep_outputs(text: &str, target: &str, groups: &[&str]) -> Result<BTreeMap<String, Vec<PathBuf>>> {
+    let mut sets: HashMap<String, FileSet> = HashMap::new();
+    let mut group_sets: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut saw_target = false;
+
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        let ev: Value = serde_json::from_str(line).context("invalid JSON in Bazel build event stream")?;
+        if let Some(ns) = ev.get("namedSetOfFiles")
+            && let Some(id) = ev.pointer("/id/namedSet/id").and_then(Value::as_str)
+        {
+            let mut files = vec![];
+            if let Some(list) = ns.get("files").and_then(Value::as_array) {
+                for f in list {
+                    if let Some(uri) = f.get("uri").and_then(Value::as_str) {
+                        files.push(file_uri_to_path(uri)?);
+                    }
+                }
+            }
+            let children = ns
+                .get("fileSets")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|s| s.get("id").and_then(Value::as_str).map(ToOwned::to_owned))
+                .collect();
+            sets.insert(id.to_owned(), FileSet { files, children });
+        }
+        if let Some(completed) = ev.get("completed")
+            && let Some(label) = ev.pointer("/id/targetCompleted/label").and_then(Value::as_str)
+            && labels_match(label, target)
+        {
+            saw_target = true;
+            if let Some(ogs) = completed.get("outputGroup").and_then(Value::as_array) {
+                for og in ogs {
+                    let Some(name) = og.get("name").and_then(Value::as_str) else { continue };
+                    if !groups.contains(&name) {
+                        continue;
+                    }
+                    let ids = og
+                        .get("fileSets")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|s| s.get("id").and_then(Value::as_str).map(ToOwned::to_owned))
+                        .collect();
+                    group_sets.insert(name.to_owned(), ids);
+                }
+            }
+        }
+    }
+    if !saw_target {
+        bail!("Bazel build event stream did not report completion for {target}");
+    }
+    let mut out = BTreeMap::new();
+    for group in groups {
+        let mut files = vec![];
+        if let Some(root_ids) = group_sets.get(*group) {
+            let mut seen = std::collections::HashSet::new();
+            let mut stack: Vec<&str> = root_ids.iter().rev().map(String::as_str).collect();
+            while let Some(id) = stack.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                if let Some(fs) = sets.get(id) {
+                    files.extend(fs.files.iter().cloned());
+                    for child in fs.children.iter().rev() {
+                        stack.push(child.as_str());
+                    }
+                }
+            }
+        }
+        out.insert((*group).to_owned(), files);
+    }
+    Ok(out)
+}
+
+fn labels_match(a: &str, b: &str) -> bool {
+    a.trim_start_matches('@') == b.trim_start_matches('@')
+}
+
+/// Decodes a `file:///...` URI from Bazel's BEP into a local `PathBuf`.
+fn file_uri_to_path(uri: &str) -> Result<PathBuf> {
+    let encoded = uri.strip_prefix("file://").with_context(|| format!("expected file:// URI, got `{uri}`"))?;
+    let bytes = encoded.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex_pair = std::str::from_utf8(&bytes[i + 1..i + 3])?;
+            let b =
+                u8::from_str_radix(hex_pair, 16).with_context(|| format!("invalid percent-encoding in URI `{uri}`"))?;
+            out.push(b);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let decoded = String::from_utf8(out).with_context(|| format!("non-UTF-8 path in URI `{uri}`"))?;
+    Ok(PathBuf::from(decoded))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_bep_extracts_nested_output_groups() {
+        let bep = r#"
+{"id":{"namedSet":{"id":"1"}},"namedSetOfFiles":{"files":[{"uri":"file:///tmp/a%20b/evm.txt"}]}}
+{"id":{"namedSet":{"id":"2"}},"namedSetOfFiles":{"files":[{"uri":"file:///tmp/x/thm"}],"fileSets":[{"id":"1"}]}}
+{"id":{"targetCompleted":{"label":"@@//examples/counter:evm"}},"completed":{"outputGroup":[{"name":"export","fileSets":[{"id":"1"}]},{"name":"theorem","fileSets":[{"id":"2"}]}]}}
+"#;
+        let got = parse_bep_outputs(bep, "//examples/counter:evm", &["export", "theorem"]).unwrap();
+        assert_eq!(got["export"], vec![PathBuf::from("/tmp/a b/evm.txt")]);
+        assert_eq!(got["theorem"], vec![PathBuf::from("/tmp/x/thm"), PathBuf::from("/tmp/a b/evm.txt")]);
+    }
 }
