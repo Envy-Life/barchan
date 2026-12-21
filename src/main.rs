@@ -1,17 +1,20 @@
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{ArgGroup, Args, Parser, Subcommand};
-use serde_json::json;
+use serde_json::{Value, json};
 
 use rattle_evm::artifacts::{self, Built, sha256_hex};
-use rattle_evm::benchmark;
 use rattle_evm::codegen;
 use rattle_evm::contract::{Plan, Runner};
+use rattle_evm::diagnostics::{
+    self, ArtifactReport, Category, Diagnostic, OutputFormat, Report, Stage, ToolVersions, VerificationLayer,
+};
 use rattle_evm::evmtest::ArtifactSet;
 use rattle_evm::evmtest::plan::{self as word_plan, HostRows};
 use rattle_evm::guard;
@@ -20,15 +23,21 @@ use rattle_evm::mir::analysis::{self, Model};
 use rattle_evm::mir::export::{self, CompilerHash, Export};
 use rattle_evm::mir::validate::validate_export;
 use rattle_evm::oracle::Oracle;
+use rattle_evm::project::{self, ArtifactStatus, Freshness, InitConflict, ProjectManifest};
 use rattle_evm::scenarios::{Deployments, Scenarios, SetSource, Sets, sets};
-use rattle_evm::tools::bazel::{self, Bazel, CrateDir};
-use rattle_evm::tools::{anvil, solc};
+use rattle_evm::tools::bazel::{self, Bazel, BuildFailure, CrateDir};
+use rattle_evm::tools::{anvil, forge, solc};
 use rattle_evm::vectors::Vectors;
+use rattle_evm::watch::{self, Snapshot, StatCache, WatchConfig, WatchTarget};
 use rattle_evm::wrapper::{Source, Wrapper, WrapperFile};
-use rattle_evm::{RATTLE_REVISION, evmtest};
+use rattle_evm::{RATTLE_REVISION, benchmark, evmtest};
 
 /// The `rattle_evm_export` target that each crate's BUILD.bazel declares.
 const EXPORT_TARGET: &str = "evm";
+
+/// Error substrings from `project::validate_name` / `derive_name` that indicate invalid CLI usage.
+const INVALID_NAME_HINTS: &[&str] =
+    &["project name", "must start with a lowercase", "may contain only", "reserved suffix", "pass `--name"];
 
 #[derive(Parser)]
 #[command(
@@ -36,11 +45,14 @@ const EXPORT_TARGET: &str = "evm";
     about = "An experimental compiler from proved Rattle functions and contract plans to EVM bytecode via Yul"
 )]
 struct Cli {
+    /// Output format for command results and diagnostics (`human` or `json`).
+    #[arg(long, global = true, value_enum, default_value_t = OutputFormat::Human)]
+    format: OutputFormat,
     #[command(subcommand)]
     command: Cmd,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct Tools {
     #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
     solc: PathBuf,
@@ -48,25 +60,58 @@ struct Tools {
     bazel: PathBuf,
     #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
     anvil: PathBuf,
+    #[arg(long, env = "RATTLE_EVM_FORGE", default_value = "forge")]
+    forge: PathBuf,
+    /// Compiler `rattle/` Bazel module for standalone author projects (auto-discovered when omitted).
+    #[arg(long, env = "RATTLE_EVM_MODULE")]
+    module: Option<PathBuf>,
+    /// Optional isolated Bazel `--output_base` directory (for clean-build checks without touching the warm cache).
+    #[arg(long, env = "RATTLE_EVM_BAZEL_OUTPUT_BASE")]
+    bazel_output_base: Option<PathBuf>,
 }
 
-#[derive(Args)]
+impl Tools {
+    fn bazel_for(&self, module: &Path) -> Bazel {
+        Bazel::new(module.to_path_buf(), self.bazel.clone()).with_output_base(self.bazel_output_base.clone())
+    }
+}
+
+#[derive(Args, Clone)]
 struct Target {
-    /// A Rattle library crate inside the `rattle/` Bazel module, e.g. rattle/examples/counter. Its BUILD.bazel
-    /// declares a `rattle_evm_export` named `evm` that lists the functions to export.
+    /// A standalone project (`rattle-evm.json`) or a Rattle library crate inside `rattle/` (e.g.
+    /// `rattle/examples/counter`). Defaults to the current directory.
+    #[arg(default_value = ".")]
     crate_dir: PathBuf,
-    #[arg(long, default_value = "out")]
-    out: PathBuf,
+    /// Output directory root for `<out>/<crate>/` (defaults to `out` or the project manifest's `out` field).
+    #[arg(long)]
+    out: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Prove the crate, export its MIR, prove the EVM guards, and write out/<crate>/.
+    /// Scaffold a standalone author-owned contract project outside the compiler checkout (RFC 0023).
+    Init {
+        /// Directory to initialize (defaults to the current directory).
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Crate name to write into `rattle-evm.json` (defaults to the directory name).
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Inspect whether published artifacts for a project or crate are current, stale or absent (RFC 0023).
+    Status {
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Prove the project or crate, export its MIR, prove the EVM guards, and write <out>/<crate>/.
     Build {
         #[command(flatten)]
         target: Target,
         #[command(flatten)]
         tools: Tools,
+        /// Remove staged generated packages for this project before rebuilding.
+        #[arg(long)]
+        clean: bool,
     },
     /// `build`, run the functions in Rattle's interpreter, then run the call matrix on a disposable Anvil node.
     Test {
@@ -74,10 +119,32 @@ enum Cmd {
         target: Target,
         #[command(flatten)]
         tools: Tools,
+        /// Remove staged generated packages for this project before rebuilding.
+        #[arg(long)]
+        clean: bool,
         /// For a stateful contract plan (RFC 0006): write the `rattle-evm.deployment/1` record of every
         /// transaction here, outside the artifact directory, if every check passes.
         #[arg(long)]
         record: Option<PathBuf>,
+    },
+    /// Watch source, proof and contract declarations and rebuild on every change (RFC 0023).
+    Watch {
+        #[command(flatten)]
+        target: Target,
+        #[command(flatten)]
+        tools: Tools,
+        /// Run `test` (host interpreter + disposable Anvil matrix) after each successful build.
+        #[arg(long)]
+        test: bool,
+        /// Polling interval in milliseconds while idle.
+        #[arg(long, default_value_t = 200)]
+        interval_ms: u64,
+        /// Quiet debounce window in milliseconds after detecting an edit.
+        #[arg(long, default_value_t = 150)]
+        debounce_ms: u64,
+        /// Optional maximum number of build cycles before exiting (for scripts and tests).
+        #[arg(long)]
+        max_runs: Option<u64>,
     },
     /// Translate a MIR export to out/<crate>/. Does NOT check a Rattle proof: build.json says so.
     Translate {
@@ -165,163 +232,211 @@ enum Cmd {
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
         anvil: PathBuf,
     },
-    /// Check the toolchain: the Rattle checkout and compiler, the machine settings, solc, Anvil and Bazel.
+    /// Check the toolchain: the Rattle checkout and compiler, the machine settings, solc, Anvil, Forge and Bazel.
     Doctor {
-        /// The Rattle Bazel module.
-        #[arg(long, default_value = "rattle")]
-        module: PathBuf,
         #[command(flatten)]
         tools: Tools,
     },
 }
 
-fn main() -> ExitCode {
-    match run(Cli::parse()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("error: {e:#}");
-            ExitCode::FAILURE
-        }
+/// Captures a command error together with its pipeline stage and optional artifact freshness report.
+struct CommandFailure {
+    stage: Stage,
+    error: anyhow::Error,
+    artifacts: Option<ArtifactReport>,
+}
+
+impl CommandFailure {
+    fn new(stage: Stage, error: anyhow::Error, artifacts: Option<ArtifactReport>) -> Self {
+        Self { stage, error, artifacts }
+    }
+
+    fn from_diag(diag: Diagnostic, artifacts: Option<ArtifactReport>) -> Self {
+        Self { stage: diag.stage, error: diag.into(), artifacts }
     }
 }
 
-fn run(cli: Cli) -> Result<()> {
-    match cli.command {
-        Cmd::Build { target, tools } => build(&target, &tools).map(|_| ()),
-        Cmd::Test { target, tools, record } => {
-            let proved = build(&target, &tools)?;
-            let oracle = read_oracle(&proved.krate.dir.join("ORACLE"))?;
-            // Words cannot be enumerated, so a contract plan is tested on listed inputs, and only a plan is: a
-            // stateful plan on listed transactions (RFC 0006), a pure one on listed calls (RFC 0010).
-            let vectors_path = proved.krate.dir.join("VECTORS");
-            let scenarios_path = proved.krate.dir.join("SCENARIOS");
-            let plan = match proved.wrapper.as_ref().map(|w| &w.wrapper) {
-                Some(Wrapper::Contract(plan)) => Some(plan),
-                _ => None,
-            };
-            if plan.is_some_and(|p| p.runner() == Runner::Scenarios) {
-                if vectors_path.exists() || !scenarios_path.exists() {
-                    bail!(
-                        "{} has a stateful contract plan: it needs {} and no VECTORS",
-                        proved.krate.package,
-                        scenarios_path.display()
-                    );
-                }
-                let text = fs::read_to_string(&scenarios_path)
-                    .with_context(|| format!("could not read {}", scenarios_path.display()))?;
-                if Deployments::is_multi(&text) {
-                    let record = record.as_deref();
-                    return test_deployments(&proved, oracle, &scenarios_path, &text, &target, &tools, record);
-                }
-                let record = record.map(|r| record_path(&[&proved.built.dir], &r)).transpose()?;
-                let scenarios = read_scenarios(&scenarios_path)?;
-                // The items' arithmetic is proved; the host run covers it only for the pure plans that share them.
-                println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
-                return match record.as_deref() {
-                    Some(path) => {
-                        let (result, steps) =
-                            evmtest::run_scenarios(&proved.built.dir, &tools.anvil, &oracle, &scenarios)?;
-                        report_recorded(result, &steps, Some(path))
-                    }
-                    None => {
-                        report(evmtest::run_scenarios_report(&proved.built.dir, &tools.anvil, &oracle, &scenarios)?)
-                    }
-                };
+/// Successful payload from a command before rendering in `human` or `json` format.
+struct CommandSuccess {
+    verification_layer: VerificationLayer,
+    artifacts: Option<ArtifactReport>,
+    result: Value,
+}
+
+type CmdResult<T = CommandSuccess> = std::result::Result<T, CommandFailure>;
+
+trait ResultExt<T> {
+    fn at_stage(self, stage: Stage) -> CmdResult<T>;
+    fn at_stage_with(self, stage: Stage, artifacts: impl FnOnce() -> Option<ArtifactReport>) -> CmdResult<T>;
+}
+
+impl<T> ResultExt<T> for Result<T> {
+    fn at_stage(self, stage: Stage) -> CmdResult<T> {
+        self.map_err(|e| CommandFailure::new(stage, e, None))
+    }
+
+    fn at_stage_with(self, stage: Stage, artifacts: impl FnOnce() -> Option<ArtifactReport>) -> CmdResult<T> {
+        self.map_err(|e| CommandFailure::new(stage, e, artifacts()))
+    }
+}
+
+fn main() -> ExitCode {
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) => return handle_cli_parse_error(err),
+    };
+
+    let format = cli.format;
+    let command_name = command_name(&cli.command);
+    let module_hint = module_hint(&cli.command);
+
+    if let Cmd::Watch { target, tools, test, interval_ms, debounce_ms, max_runs } = cli.command {
+        let cfg = WatchConfig {
+            interval: Duration::from_millis(interval_ms),
+            debounce: Duration::from_millis(debounce_ms),
+            max_runs,
+        };
+        return match run_watch(&target, &tools, test, cfg, format) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(fail) => emit_failure(format, command_name, tools.module.as_deref(), fail),
+        };
+    }
+
+    match run(cli.command, format) {
+        Ok(success) => {
+            if format == OutputFormat::Json {
+                let report = Report::success(
+                    command_name,
+                    success.verification_layer,
+                    tool_versions(module_hint.as_deref()),
+                    success.artifacts,
+                    success.result,
+                );
+                print_json(&report.json());
             }
-            if record.is_some() {
-                bail!("--record applies only to a stateful contract plan, which {} is not", proved.krate.package);
-            }
-            if scenarios_path.exists() {
-                bail!("{} applies only to a stateful contract plan", scenarios_path.display());
-            }
-            if let Some(plan) = plan {
-                if !vectors_path.exists() {
-                    bail!("{} has a contract plan but no {}", proved.krate.package, vectors_path.display());
-                }
-                let vectors = read_vectors(&vectors_path)?;
-                let host = word_host_table(&proved, plan, &oracle, &vectors, &tools)?;
-                report(evmtest::run_contract(&proved.built.dir, &tools.anvil, &oracle, &vectors, Some(&host))?)
-            } else {
-                if vectors_path.exists() {
-                    bail!(
-                        "{} applies only to an EVM.json version 2 contract plan; {} tests every admitted input",
-                        vectors_path.display(),
-                        proved.krate.package
-                    );
-                }
-                let host = host_table(&proved, &tools)?;
-                report(evmtest::run(&proved.built.dir, &tools.anvil, &oracle, Some(&host))?)
-            }
+            ExitCode::SUCCESS
         }
-        Cmd::Translate { mir, out, solc } => {
-            let bytes = fs::read(&mir).with_context(|| format!("could not read {}", mir.display()))?;
-            let export = parse_export(&bytes, &mir)?;
-            let built = artifacts::build(
-                &artifacts::Options {
-                    export: &export,
-                    export_bytes: &bytes,
-                    out_root: &out,
-                    solc: &solc,
-                    proof: json!({ "status": "unchecked", "note": "translated directly from a MIR export; no Rattle proof was bound" }),
-                    inputs: vec![],
-                },
-                None,
-            )?;
-            println!("Rattle proof: UNCHECKED (translate does not run or bind a Rattle proof)");
-            report_built(&built);
-            Ok(())
+        Err(fail) => emit_failure(format, command_name, module_hint.as_deref(), fail),
+    }
+}
+
+fn handle_cli_parse_error(err: clap::Error) -> ExitCode {
+    if !err.use_stderr() {
+        err.exit();
+    }
+    if raw_args_want_json() {
+        let diag = Diagnostic::new(
+            Category::Usage,
+            Stage::Config,
+            "invalid command-line arguments",
+            "Run `rattle-evm --help` to see valid commands and options.",
+        )
+        .with_cause(err.to_string().trim());
+        let report = Report::failure("cli", tool_versions(None), None, diag);
+        print_json(&report.json());
+        return ExitCode::from(Category::Usage.exit_code());
+    }
+    err.exit();
+}
+
+fn raw_args_want_json() -> bool {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--format=json" || (arg == "--format" && args.next().as_deref() == Some("json")) {
+            return true;
         }
-        Cmd::TestArtifacts { dir, oracle, vectors, scenarios, record, anvil } => {
-            let oracle = read_oracle(&oracle)?;
-            if let Some(s) = scenarios {
-                let record = record.map(|r| record_path(&[&dir], &r)).transpose()?;
-                let scenarios = read_scenarios(&s)?;
-                return match record.as_deref() {
-                    Some(path) => {
-                        let (result, steps) = evmtest::run_scenarios(&dir, &anvil, &oracle, &scenarios)?;
-                        report_recorded(result, &steps, Some(path))
-                    }
-                    None => report(evmtest::run_scenarios_report(&dir, &anvil, &oracle, &scenarios)?),
-                };
-            }
-            report(match vectors {
-                Some(v) => evmtest::run_contract(&dir, &anvil, &oracle, &read_vectors(&v)?, None)?,
-                None => evmtest::run(&dir, &anvil, &oracle, None)?,
-            })
+    }
+    false
+}
+
+fn command_name(cmd: &Cmd) -> &'static str {
+    match cmd {
+        Cmd::Init { .. } => "init",
+        Cmd::Status { .. } => "status",
+        Cmd::Build { .. } => "build",
+        Cmd::Test { .. } => "test",
+        Cmd::Watch { .. } => "watch",
+        Cmd::Translate { .. } => "translate",
+        Cmd::TestArtifacts { .. } => "test-artifacts",
+        Cmd::TestDeployments { .. } => "test-deployments",
+        Cmd::Benchmark { .. } => "benchmark",
+        Cmd::Doctor { .. } => "doctor",
+    }
+}
+
+fn module_hint(cmd: &Cmd) -> Option<PathBuf> {
+    match cmd {
+        Cmd::Build { tools, .. } | Cmd::Test { tools, .. } | Cmd::Watch { tools, .. } | Cmd::Doctor { tools } => {
+            tools.module.clone()
         }
+        _ => None,
+    }
+}
+
+fn tool_versions(explicit_module: Option<&Path>) -> ToolVersions {
+    let bazel = project::locate_module(explicit_module)
+        .ok()
+        .map(|m| fs::read_to_string(m.join(".bazelversion")).unwrap_or_default().trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| include_str!("../rattle/.bazelversion").trim().to_owned());
+    ToolVersions {
+        rattle_evm: env!("CARGO_PKG_VERSION"),
+        rattle_revision: RATTLE_REVISION,
+        solc: solc::VERSION,
+        anvil: anvil::VERSION,
+        bazel,
+    }
+}
+
+fn print_json(value: &Value) {
+    let text = serde_json::to_string_pretty(value).expect("a JSON report serializes");
+    println!("{text}");
+}
+
+fn emit_failure(format: OutputFormat, command: &str, module_hint: Option<&Path>, fail: CommandFailure) -> ExitCode {
+    let diag = diagnostics::classify_error(fail.stage, &fail.error);
+    let exit_code = diag.category.exit_code();
+    match format {
+        OutputFormat::Human => {
+            eprint!("{}", diagnostics::format_human_error(&diag, fail.artifacts.as_ref()));
+        }
+        OutputFormat::Json => {
+            let report = Report::failure(command, tool_versions(module_hint), fail.artifacts, diag);
+            print_json(&report.json());
+        }
+    }
+    ExitCode::from(exit_code)
+}
+
+fn artifact_report_from_status(status: &ArtifactStatus) -> ArtifactReport {
+    ArtifactReport {
+        status: status.status.as_str(),
+        dir: Some(status.dir.display().to_string()),
+        proof_status: status.proof_status.clone(),
+        changed_inputs: status.changed_inputs.clone(),
+        preserved: status.preserved,
+    }
+}
+
+fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
+    match cmd {
+        Cmd::Init { dir, name } => run_init(&dir, name.as_deref(), format),
+        Cmd::Status { target } => run_status(&target, format),
+        Cmd::Build { target, tools, clean } => Ok(build_success(&build(&target, &tools, clean, format)?)),
+        Cmd::Test { target, tools, clean, record } => run_test(&target, &tools, clean, record, format),
+        Cmd::Watch { .. } => unreachable!("watch is handled in main"),
+        Cmd::Translate { mir, out, solc } => run_translate(&mir, &out, &solc, format),
+        Cmd::TestArtifacts { dir, oracle, vectors, scenarios, record, anvil } => run_test_artifacts(
+            &dir,
+            &oracle,
+            vectors.as_deref(),
+            scenarios.as_deref(),
+            record.as_deref(),
+            &anvil,
+            format,
+        ),
         Cmd::TestDeployments { scenarios, sets, solidity_sets, record, solc, anvil } => {
-            let text =
-                fs::read_to_string(&scenarios).with_context(|| format!("could not read {}", scenarios.display()))?;
-            let d = Deployments::parse(&text).with_context(|| format!("in {}", scenarios.display()))?;
-            let mut artifact_sets = BTreeMap::new();
-            let mut dirs = vec![];
-            let mut add = |name: &String, set: ArtifactSet| -> Result<()> {
-                if artifact_sets.insert(name.clone(), set).is_some() {
-                    bail!("set {name} is given twice");
-                }
-                Ok(())
-            };
-            for set in sets.chunks(3) {
-                let [name, dir, oracle] = set else { bail!("--set takes a name, a directory and an ORACLE") };
-                let dir = PathBuf::from(dir);
-                add(name, ArtifactSet::published(&dir, &read_oracle(Path::new(oracle))?)?)?;
-                dirs.push(dir);
-            }
-            for set in solidity_sets.chunks(3) {
-                let [name, source, oracle] = set else {
-                    bail!("--solidity-set takes a name, a Solidity file and an ORACLE")
-                };
-                add(name, solidity_set(&solc, name, Path::new(source), Path::new(oracle))?)?;
-            }
-            let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
-            let record = record.map(|r| record_path(&dirs, &r)).transpose()?;
-            match record.as_deref() {
-                Some(path) => {
-                    let (result, steps) = evmtest::run_deployments(&artifact_sets, &anvil, &d)?;
-                    report_recorded(result, &steps, Some(path))
-                }
-                None => report(evmtest::run_deployments_report(&artifact_sets, &anvil, &d)?),
-            }
+            run_test_deployments(&scenarios, &sets, &solidity_sets, record.as_deref(), &solc, &anvil, format)
         }
         Cmd::Benchmark { pool, token, token_alt, reference_pool, reference_token, out, markdown, solc, anvil } => {
             run_benchmark(
@@ -336,9 +451,529 @@ fn run(cli: Cli) -> Result<()> {
                 },
                 &out,
                 markdown.as_deref(),
+                format,
             )
         }
-        Cmd::Doctor { module, tools } => doctor(&module, &tools),
+        Cmd::Doctor { tools } => run_doctor(&tools, format),
+    }
+}
+
+fn build_success(proved: &Proved) -> CommandSuccess {
+    CommandSuccess {
+        verification_layer: VerificationLayer::checked_build(),
+        artifacts: Some(ArtifactReport::current(&proved.built.dir, artifacts::PROVED)),
+        result: built_json(&proved.export.crate_name, &proved.export.target, &proved.built),
+    }
+}
+
+fn built_json(crate_name: &str, target: &str, built: &Built) -> Value {
+    let functions: Vec<Value> = built
+        .functions
+        .iter()
+        .map(|(signature, selector)| json!({ "signature": signature, "selector": selector }))
+        .collect();
+    json!({
+        "crate": crate_name,
+        "target": target,
+        "dir": built.dir.display().to_string(),
+        "functions": functions,
+        "creation_len": built.creation_len,
+        "runtime_len": built.runtime_len,
+    })
+}
+
+fn run_init(dir: &Path, name: Option<&str>, format: OutputFormat) -> CmdResult {
+    match project::init(dir, name) {
+        Ok(res) => {
+            if format == OutputFormat::Human {
+                println!("Initialized rattle-evm project `{}` in {}", res.name, res.dir.display());
+                for file in &res.created {
+                    println!("  created {}", file.display());
+                }
+                println!("next: run `rattle-evm build` or `rattle-evm test` in {}", res.dir.display());
+            }
+            let created: Vec<String> = res.created.iter().map(|p| p.display().to_string()).collect();
+            Ok(CommandSuccess {
+                verification_layer: VerificationLayer::none(),
+                artifacts: None,
+                result: json!({
+                    "dir": res.dir.display().to_string(),
+                    "name": res.name,
+                    "created": created,
+                }),
+            })
+        }
+        Err(err) => {
+            if let Some(conflict) = err.downcast_ref::<InitConflict>() {
+                let files: Vec<String> = conflict.conflicting.iter().map(|p| p.display().to_string()).collect();
+                let diag = Diagnostic::new(
+                    Category::InitConflict,
+                    Stage::Init,
+                    format!("refused to overwrite existing files in {}", conflict.dir.display()),
+                    "Choose an empty directory or move the conflicting files before running `rattle-evm init`.",
+                )
+                .with_location(files.first().map(|f| diagnostics::Location {
+                    file: f.clone(),
+                    line: None,
+                    column: None,
+                }))
+                .with_cause(conflict.to_string())
+                .with_details(Some(json!({ "dir": conflict.dir.display().to_string(), "conflicting": files })));
+                return Err(CommandFailure::from_diag(diag, None));
+            }
+            let msg = format!("{err:#}");
+            if INVALID_NAME_HINTS.iter().any(|hint| msg.contains(hint)) {
+                let diag = Diagnostic::new(
+                    Category::Usage,
+                    Stage::Init,
+                    msg,
+                    "Pass a valid lowercase crate name with `--name <name>` (e.g. `my_counter`).",
+                );
+                return Err(CommandFailure::from_diag(diag, None));
+            }
+            Err(CommandFailure::new(Stage::Init, err, None))
+        }
+    }
+}
+
+/// Computes current artifact status for either a standalone project or an in-repo crate, without mutating disk.
+fn inspect_target_status(target: &Target) -> Result<(String, PathBuf, ArtifactStatus)> {
+    if project::ProjectManifest::is_project(&target.crate_dir)? {
+        let project_dir =
+            target.crate_dir.canonicalize().with_context(|| format!("no project at {}", target.crate_dir.display()))?;
+        let manifest = ProjectManifest::load(&project_dir)?;
+        let out_root = target.out.clone().unwrap_or_else(|| project_dir.join(&manifest.out));
+        let artifact_dir = out_root.join(&manifest.name);
+        let current_inputs = project::expected_source_inputs(&project_dir, &manifest)?;
+        let pkg = project::staged_package(&manifest.name);
+        let status = project::inspect_artifacts(&artifact_dir, &current_inputs, &pkg);
+        return Ok((manifest.name, artifact_dir, status));
+    }
+    let krate = bazel::locate(&target.crate_dir)?;
+    let out_root = target.out.clone().unwrap_or_else(|| PathBuf::from("out"));
+    let crate_name =
+        krate.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| krate.package.clone());
+    let artifact_dir = out_root.join(&crate_name);
+    let current_inputs = inputs::snapshot(&krate)?;
+    let status = project::inspect_artifacts(&artifact_dir, &current_inputs, &krate.package);
+    Ok((crate_name, artifact_dir, status))
+}
+
+fn best_effort_failure_artifacts(target: &Target) -> Option<ArtifactReport> {
+    let (_, _, status) = inspect_target_status(target).ok()?;
+    Some(artifact_report_from_status(&status))
+}
+
+fn run_status(target: &Target, format: OutputFormat) -> CmdResult {
+    let (name, _dir, status) = inspect_target_status(target).at_stage(Stage::Status)?;
+    let report = artifact_report_from_status(&status);
+    if format == OutputFormat::Human {
+        println!("project:      {name}");
+        println!("artifacts:    {} ({})", status.status, status.dir.display());
+        if let Some(proof) = &status.proof_status {
+            println!("proof status: {proof}");
+        }
+        if !status.changed_inputs.is_empty() {
+            println!("changed:      {}", status.changed_inputs.join(", "));
+        }
+    }
+    Ok(CommandSuccess {
+        verification_layer: VerificationLayer::none(),
+        artifacts: Some(report),
+        result: json!({
+            "project": name,
+            "status": status.status.as_str(),
+            "dir": status.dir.display().to_string(),
+            "proof_status": status.proof_status,
+            "changed_inputs": status.changed_inputs,
+        }),
+    })
+}
+
+fn run_test(target: &Target, tools: &Tools, clean: bool, record: Option<PathBuf>, format: OutputFormat) -> CmdResult {
+    let proved = build(target, tools, clean, format)?;
+    let artifacts_ok = ArtifactReport::current(&proved.built.dir, artifacts::PROVED);
+    let current = || Some(artifacts_ok.clone());
+
+    let oracle = read_oracle(&proved.oracle_path).at_stage_with(Stage::Config, current)?;
+    let vectors_path = proved.source_dir.join("VECTORS");
+    let scenarios_path = proved.source_dir.join("SCENARIOS");
+    let plan = match proved.wrapper.as_ref().map(|w| &w.wrapper) {
+        Some(Wrapper::Contract(plan)) => Some(plan),
+        _ => None,
+    };
+
+    if plan.is_some_and(|p| p.runner() == Runner::Scenarios) {
+        if vectors_path.exists() || !scenarios_path.exists() {
+            return Err(CommandFailure::new(
+                Stage::Config,
+                anyhow!(
+                    "{} has a stateful contract plan: it needs {} and no VECTORS",
+                    proved.krate.package,
+                    scenarios_path.display()
+                ),
+                current(),
+            ));
+        }
+        let text = fs::read_to_string(&scenarios_path)
+            .with_context(|| format!("could not read {}", scenarios_path.display()))
+            .at_stage_with(Stage::Config, current)?;
+        if Deployments::is_multi(&text) {
+            let evm_res =
+                test_deployments(&proved, oracle, &scenarios_path, &text, target, tools, record.as_deref(), format)?;
+            return Ok(CommandSuccess {
+                verification_layer: VerificationLayer::checked_test(false),
+                artifacts: Some(artifacts_ok),
+                result: evm_res,
+            });
+        }
+        let record = record
+            .map(|r| record_path(&[&proved.built.dir], &r))
+            .transpose()
+            .at_stage_with(Stage::Publication, current)?;
+        let scenarios = read_scenarios(&scenarios_path).at_stage_with(Stage::Config, current)?;
+        if format == OutputFormat::Human {
+            println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
+        }
+        let evm_res =
+            run_and_report_scenarios(&proved.built.dir, &tools.anvil, &oracle, &scenarios, record.as_deref(), format)
+                .at_stage_with(Stage::EvmTest, current)?;
+        return Ok(CommandSuccess {
+            verification_layer: VerificationLayer::checked_test(false),
+            artifacts: Some(artifacts_ok),
+            result: evm_res,
+        });
+    }
+
+    if record.is_some() {
+        return Err(CommandFailure::new(
+            Stage::Config,
+            anyhow!("--record applies only to a stateful contract plan, which {} is not", proved.krate.package),
+            current(),
+        ));
+    }
+    if scenarios_path.exists() {
+        return Err(CommandFailure::new(
+            Stage::Config,
+            anyhow!("{} applies only to a stateful contract plan", scenarios_path.display()),
+            current(),
+        ));
+    }
+
+    let evm_res = if let Some(plan) = plan {
+        if !vectors_path.exists() {
+            return Err(CommandFailure::new(
+                Stage::Config,
+                anyhow!("{} has a contract plan but no {}", proved.krate.package, vectors_path.display()),
+                current(),
+            ));
+        }
+        let vectors = read_vectors(&vectors_path).at_stage_with(Stage::Config, current)?;
+        let host =
+            word_host_table(&proved, plan, &oracle, &vectors, tools, format).at_stage_with(Stage::HostRun, current)?;
+        let result = evmtest::run_contract(&proved.built.dir, &tools.anvil, &oracle, &vectors, Some(&host))
+            .at_stage_with(Stage::EvmTest, current)?;
+        report(result, format).at_stage_with(Stage::EvmTest, current)?
+    } else {
+        if vectors_path.exists() {
+            return Err(CommandFailure::new(
+                Stage::Config,
+                anyhow!(
+                    "{} applies only to an EVM.json version 2 contract plan; {} tests every admitted input",
+                    vectors_path.display(),
+                    proved.krate.package
+                ),
+                current(),
+            ));
+        }
+        let host = host_table(&proved, tools, format).at_stage_with(Stage::HostRun, current)?;
+        let result = evmtest::run(&proved.built.dir, &tools.anvil, &oracle, Some(&host))
+            .at_stage_with(Stage::EvmTest, current)?;
+        report(result, format).at_stage_with(Stage::EvmTest, current)?
+    };
+    Ok(CommandSuccess {
+        verification_layer: VerificationLayer::checked_test(true),
+        artifacts: Some(artifacts_ok),
+        result: evm_res,
+    })
+}
+
+fn run_watch(
+    target: &Target,
+    tools: &Tools,
+    run_tests: bool,
+    config: WatchConfig,
+    format: OutputFormat,
+) -> CmdResult<()> {
+    let standalone = project::ProjectManifest::is_project(&target.crate_dir).at_stage(Stage::Watch)?;
+    let root = target
+        .crate_dir
+        .canonicalize()
+        .with_context(|| format!("no directory at {}", target.crate_dir.display()))
+        .at_stage(Stage::Watch)?;
+    if config.max_runs == Some(0) {
+        return Ok(());
+    }
+    let refresh_oracle = |root: &Path| {
+        if standalone && run_tests { ProjectManifest::load(root).ok().map(|m| m.oracle) } else { None }
+    };
+    let mut watch_target =
+        WatchTarget { oracle_rel: refresh_oracle(&root), root, standalone, include_tests: run_tests };
+    let mut stat_cache = StatCache::default();
+
+    let mut current = Snapshot::capture_cached(&watch_target, &mut stat_cache).at_stage(Stage::Watch)?;
+    let mut seq = 0u64;
+    let watch_cmd = if run_tests { "watch-test" } else { "watch" };
+
+    loop {
+        seq += 1;
+        let started = Instant::now();
+        let outcome = if run_tests {
+            run_test(target, tools, false, None, format)
+        } else {
+            build(target, tools, false, format).map(|proved| build_success(&proved))
+        };
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        watch_target.oracle_rel = refresh_oracle(&watch_target.root);
+        let after = Snapshot::capture_cached(&watch_target, &mut stat_cache).at_stage(Stage::Watch)?;
+        let changed_during = current.diff(&after);
+        let superseded = !changed_during.is_empty();
+
+        let report = match outcome {
+            Ok(mut success) => {
+                if superseded {
+                    mark_superseded(success.artifacts.as_mut(), &changed_during);
+                }
+                Report::success(
+                    watch_cmd,
+                    success.verification_layer,
+                    tool_versions(tools.module.as_deref()),
+                    success.artifacts,
+                    success.result,
+                )
+            }
+            Err(mut fail) => {
+                if superseded {
+                    mark_superseded(fail.artifacts.as_mut(), &changed_during);
+                }
+                let diag = diagnostics::classify_error(fail.stage, &fail.error);
+                Report::failure(watch_cmd, tool_versions(tools.module.as_deref()), fail.artifacts, diag)
+            }
+        };
+        emit_watch_event(&report, seq, &current.digest, elapsed_ms, superseded, format);
+
+        if config.max_runs.is_some_and(|max| seq >= max) {
+            return Ok(());
+        }
+
+        current = if superseded {
+            watch::settle_from_cached(&watch_target, after, config.debounce, &mut stat_cache).at_stage(Stage::Watch)?
+        } else {
+            watch::wait_for_change_cached(&watch_target, &current, &config, &mut stat_cache).at_stage(Stage::Watch)?
+        };
+        watch_target.oracle_rel = refresh_oracle(&watch_target.root);
+    }
+}
+
+/// Never report outdated inputs as `current` when a newer edit arrived during the build or test run.
+fn mark_superseded(artifacts: Option<&mut ArtifactReport>, changed_during: &[String]) {
+    if let Some(art) = artifacts
+        && art.status != Freshness::Absent.as_str()
+    {
+        if art.status == Freshness::Current.as_str() {
+            art.preserved = true;
+        }
+        art.status = Freshness::Stale.as_str();
+        art.changed_inputs = changed_during.to_vec();
+    }
+}
+
+fn emit_watch_event(
+    report: &Report,
+    sequence: u64,
+    input_digest: &str,
+    elapsed_ms: u64,
+    superseded: bool,
+    format: OutputFormat,
+) {
+    match format {
+        OutputFormat::Json => {
+            let line = serde_json::to_string(&report.watch_event_json(sequence, input_digest, elapsed_ms))
+                .expect("a watch event serializes");
+            let mut stdout = io::stdout().lock();
+            let _ = writeln!(stdout, "{line}");
+            let _ = stdout.flush();
+        }
+        OutputFormat::Human => {
+            if report.ok {
+                let status = if superseded { "stale (newer edit pending)" } else { "current" };
+                println!("[watch #{sequence}] ok in {elapsed_ms} ms — artifacts: {status}");
+            } else if let Some(diag) = &report.diagnostic {
+                eprintln!("[watch #{sequence}] failed in {elapsed_ms} ms:");
+                eprint!("{}", diagnostics::format_human_error(diag, report.artifacts.as_ref()));
+            }
+            let _ = io::stdout().flush();
+            let _ = io::stderr().flush();
+        }
+    }
+}
+
+fn preserved_unchecked_artifact(dir: &Path) -> Option<ArtifactReport> {
+    if !dir.join("build.json").is_file() {
+        return None;
+    }
+    let intact = artifacts::read_verified(dir).ok();
+    let proof_status = intact.as_ref().and_then(|v| v["proof"]["status"].as_str().map(ToOwned::to_owned));
+    Some(ArtifactReport {
+        status: Freshness::Stale.as_str(),
+        dir: Some(dir.display().to_string()),
+        proof_status,
+        changed_inputs: vec![],
+        preserved: intact.is_some(),
+    })
+}
+
+fn run_translate(mir: &Path, out: &Path, solc_path: &Path, format: OutputFormat) -> CmdResult {
+    let bytes = fs::read(mir).with_context(|| format!("could not read {}", mir.display())).at_stage(Stage::Config)?;
+    let export = parse_export(&bytes, mir).at_stage(Stage::Config)?;
+    let existing_dir = out.join(&export.crate_name);
+    let preserved = || preserved_unchecked_artifact(&existing_dir);
+    validate_export(&export).at_stage_with(Stage::Validation, preserved)?;
+    let built = artifacts::build(
+        &artifacts::Options {
+            export: &export,
+            export_bytes: &bytes,
+            out_root: out,
+            solc: solc_path,
+            proof: json!({ "status": "unchecked", "note": "translated directly from a MIR export; no Rattle proof was bound" }),
+            inputs: vec![],
+        },
+        None,
+    )
+    .at_stage_with(Stage::Solc, preserved)?;
+    if format == OutputFormat::Human {
+        println!("Rattle proof: UNCHECKED (translate does not run or bind a Rattle proof)");
+        report_built(&built);
+    }
+    Ok(CommandSuccess {
+        verification_layer: VerificationLayer::unchecked_translation(),
+        artifacts: Some(ArtifactReport::current(&built.dir, "unchecked")),
+        result: built_json(&export.crate_name, &export.target, &built),
+    })
+}
+
+fn run_test_artifacts(
+    dir: &Path,
+    oracle_path: &Path,
+    vectors: Option<&Path>,
+    scenarios: Option<&Path>,
+    record: Option<&Path>,
+    anvil_path: &Path,
+    format: OutputFormat,
+) -> CmdResult {
+    let oracle = read_oracle(oracle_path).at_stage(Stage::Config)?;
+    let evm_res = if let Some(s) = scenarios {
+        let record = record.map(|r| record_path(&[dir], r)).transpose().at_stage(Stage::Publication)?;
+        let scenarios = read_scenarios(s).at_stage(Stage::Config)?;
+        run_and_report_scenarios(dir, anvil_path, &oracle, &scenarios, record.as_deref(), format)
+            .at_stage(Stage::EvmTest)?
+    } else {
+        let result = match vectors {
+            Some(v) => {
+                let vecs = read_vectors(v).at_stage(Stage::Config)?;
+                evmtest::run_contract(dir, anvil_path, &oracle, &vecs, None).at_stage(Stage::EvmTest)?
+            }
+            None => evmtest::run(dir, anvil_path, &oracle, None).at_stage(Stage::EvmTest)?,
+        };
+        report(result, format).at_stage(Stage::EvmTest)?
+    };
+    Ok(CommandSuccess { verification_layer: VerificationLayer::evm_only_test(), artifacts: None, result: evm_res })
+}
+
+fn run_test_deployments(
+    scenarios: &Path,
+    sets: &[String],
+    solidity_sets: &[String],
+    record: Option<&Path>,
+    solc_path: &Path,
+    anvil_path: &Path,
+    format: OutputFormat,
+) -> CmdResult {
+    let text = fs::read_to_string(scenarios)
+        .with_context(|| format!("could not read {}", scenarios.display()))
+        .at_stage(Stage::Config)?;
+    let d = Deployments::parse(&text).with_context(|| format!("in {}", scenarios.display())).at_stage(Stage::Config)?;
+    let mut artifact_sets = BTreeMap::new();
+    let mut dirs = vec![];
+    let mut add = |name: &String, set: ArtifactSet| -> Result<()> {
+        if artifact_sets.insert(name.clone(), set).is_some() {
+            bail!("set {name} is given twice");
+        }
+        Ok(())
+    };
+    for set in sets.chunks(3) {
+        let [name, dir, oracle] = set else {
+            return Err(CommandFailure::new(
+                Stage::Config,
+                anyhow!("--set takes a name, a directory and an ORACLE"),
+                None,
+            ));
+        };
+        let dir = PathBuf::from(dir);
+        let parsed_oracle = read_oracle(Path::new(oracle)).at_stage(Stage::Config)?;
+        let published = ArtifactSet::published(&dir, &parsed_oracle).at_stage(Stage::EvmTest)?;
+        add(name, published).at_stage(Stage::Config)?;
+        dirs.push(dir);
+    }
+    for set in solidity_sets.chunks(3) {
+        let [name, source, oracle] = set else {
+            return Err(CommandFailure::new(
+                Stage::Config,
+                anyhow!("--solidity-set takes a name, a Solidity file and an ORACLE"),
+                None,
+            ));
+        };
+        let compiled =
+            solidity_set(solc_path, name, Path::new(source), Path::new(oracle), format).at_stage(Stage::Solc)?;
+        add(name, compiled).at_stage(Stage::Config)?;
+    }
+    let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+    let record = record.map(|r| record_path(&dirs, r)).transpose().at_stage(Stage::Publication)?;
+    let evm_res = run_and_report_deployments(&artifact_sets, anvil_path, &d, record.as_deref(), format)
+        .at_stage(Stage::EvmTest)?;
+    Ok(CommandSuccess { verification_layer: VerificationLayer::evm_only_test(), artifacts: None, result: evm_res })
+}
+
+fn run_and_report_scenarios(
+    dir: &Path,
+    anvil_path: &Path,
+    oracle: &Oracle,
+    scenarios: &Scenarios,
+    record: Option<&Path>,
+    format: OutputFormat,
+) -> Result<Value> {
+    match record {
+        Some(path) => {
+            let (result, steps) = evmtest::run_scenarios(dir, anvil_path, oracle, scenarios)?;
+            report_recorded(result, &steps, path, format)
+        }
+        None => report(evmtest::run_scenarios_report(dir, anvil_path, oracle, scenarios)?, format),
+    }
+}
+
+fn run_and_report_deployments(
+    artifact_sets: &BTreeMap<String, ArtifactSet>,
+    anvil_path: &Path,
+    deployments: &Deployments,
+    record: Option<&Path>,
+    format: OutputFormat,
+) -> Result<Value> {
+    match record {
+        Some(path) => {
+            let (result, steps) = evmtest::run_deployments(artifact_sets, anvil_path, deployments)?;
+            report_recorded(result, &steps, path, format)
+        }
+        None => report(evmtest::run_deployments_report(artifact_sets, anvil_path, deployments)?, format),
     }
 }
 
@@ -397,120 +1032,285 @@ impl Fingerprint {
     }
 }
 
-/// A crate that `build` proved and published, with what `test` needs next.
+/// A crate or standalone project that `build` proved and published, with what `test` needs next.
 struct Proved {
     krate: CrateDir,
+    /// Directory where user-facing test inputs (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`) live.
+    source_dir: PathBuf,
+    oracle_path: PathBuf,
+    out_root: PathBuf,
     export: Export,
     models: Vec<Model>,
     wrapper: Option<WrapperFile>,
     built: Built,
 }
 
-fn build(target: &Target, tools: &Tools) -> Result<Proved> {
-    let krate = bazel::locate(&target.crate_dir)?;
-    let bazel = Bazel::new(krate.module.clone(), tools.bazel.clone());
-    bazel.preflight()?;
+/// Prepared build workspace, lock, snapshot, and parsed configuration before Bazel runs.
+struct BuildContext {
+    krate: CrateDir,
+    source_dir: PathBuf,
+    oracle_path: PathBuf,
+    out_root: PathBuf,
+    remap_prefix: Option<String>,
+    bazel: Bazel,
+    pin_path: PathBuf,
+    pin: CompilerHash,
+    snapshot: Vec<(String, String)>,
+    wrapper: Option<WrapperFile>,
+    _lock: File,
+}
+
+impl BuildContext {
+    fn remap_error(&self, err: anyhow::Error) -> anyhow::Error {
+        let Some(ref prefix) = self.remap_prefix else { return err };
+        if let Some(diag) = err.downcast_ref::<Diagnostic>() {
+            let mut d = diag.clone();
+            d.remap_prefix(prefix);
+            return d.into();
+        }
+        anyhow!(project::remap_staged_path(&format!("{err:#}"), prefix.trim_end_matches('/')))
+    }
+}
+
+/// Verified MIR export, models, and fingerprinted Bazel outputs from step 1–2 of `build`.
+struct CheckedExport {
+    export_target: String,
+    export: Export,
+    export_bytes: Vec<u8>,
+    models: Vec<Model>,
+    theorem: Fingerprint,
+    verified_mir: Fingerprint,
+    harness_theorem: Fingerprint,
+    crate_mir: Fingerprint,
+    harness_label: String,
+}
+
+fn build(target: &Target, tools: &Tools, clean: bool, format: OutputFormat) -> CmdResult<Proved> {
+    let ctx = prepare_build(target, tools, clean)?;
+    let checked = export_and_validate(&ctx, target)?;
+    let (guard_target, guard_theorem) = prove_guards(&ctx, &checked, target)?;
+    publish_proved(ctx, checked, guard_target, guard_theorem, target, tools, format)
+}
+
+fn prepare_build(target: &Target, tools: &Tools, clean: bool) -> CmdResult<BuildContext> {
+    let fail = || best_effort_failure_artifacts(target);
+    let standalone = project::ProjectManifest::is_project(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
+
+    let (krate, source_dir, oracle_path, out_root, remap_prefix, bazel, lock, precomputed_snapshot) = if standalone {
+        let project_dir = target
+            .crate_dir
+            .canonicalize()
+            .with_context(|| format!("no project at {}", target.crate_dir.display()))
+            .at_stage_with(Stage::Config, fail)?;
+        let manifest = ProjectManifest::load(&project_dir).at_stage_with(Stage::Config, fail)?;
+        let module = project::locate_module(tools.module.as_deref()).at_stage_with(Stage::Toolchain, fail)?;
+        let bazel = tools.bazel_for(&module);
+        bazel.preflight().at_stage_with(Stage::Toolchain, fail)?;
+        let lock = guard::lock_generated(&module).at_stage_with(Stage::Toolchain, fail)?;
+        let staged = project::stage(&project_dir, &manifest, &module, clean).at_stage_with(Stage::Config, fail)?;
+        let out_root = target.out.clone().unwrap_or_else(|| project_dir.join(&manifest.out));
+        let oracle_path = project_dir.join(&manifest.oracle);
+        let prefix = format!("{}/", staged.krate.package);
+        (staged.krate, project_dir, oracle_path, out_root, Some(prefix), bazel, lock, Some(staged.inputs))
+    } else {
+        let krate = bazel::locate(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
+        let bazel = tools.bazel_for(&krate.module);
+        bazel.preflight().at_stage_with(Stage::Toolchain, fail)?;
+        let lock = guard::lock_generated(&krate.module).at_stage_with(Stage::Toolchain, fail)?;
+        if clean {
+            let name = krate.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if !name.is_empty() {
+                let _ = fs::remove_dir_all(krate.module.join("gen").join(format!("{name}_evm_guard")));
+                let _ = fs::remove_dir_all(krate.module.join("gen").join(format!("{name}_evm_table")));
+            }
+        }
+        let source_dir = krate.dir.clone();
+        let oracle_path = source_dir.join("ORACLE");
+        let out_root = target.out.clone().unwrap_or_else(|| PathBuf::from("out"));
+        (krate, source_dir, oracle_path, out_root, None, bazel, lock, None)
+    };
+
     let pin_path = krate.module.join("COMPILER_HASH");
-    let pin = CompilerHash::read_pin(&pin_path)?;
-    let _lock = guard::lock_generated(&krate.module)?;
-    let snapshot = inputs::snapshot(&krate)?;
-    // An invalid EVM.json or CONTRACT fails here, before any proof, and never falls back to the pure ABI.
-    let wrapper = Wrapper::load(&krate.dir).with_context(|| format!("in {}", krate.package))?;
-    // The bytes used must be the bytes snapshotted, so the final source check covers them too. A file that
-    // appeared or vanished in between is a change as well.
+    let pin = CompilerHash::read_pin(&pin_path).at_stage_with(Stage::Toolchain, fail)?;
+    let mut ctx = BuildContext {
+        krate,
+        source_dir,
+        oracle_path,
+        out_root,
+        remap_prefix,
+        bazel,
+        pin_path,
+        pin,
+        snapshot: vec![],
+        wrapper: None,
+        _lock: lock,
+    };
+    let snapshot = match precomputed_snapshot {
+        Some(inputs) => inputs,
+        None => inputs::snapshot(&ctx.krate).map_err(|e| ctx.remap_error(e)).at_stage_with(Stage::Config, fail)?,
+    };
+    let wrapper = Wrapper::load(&ctx.krate.dir)
+        .with_context(|| {
+            format!("in {}", if standalone { ctx.source_dir.display().to_string() } else { ctx.krate.package.clone() })
+        })
+        .map_err(|e| ctx.remap_error(e))
+        .at_stage_with(Stage::Config, fail)?;
+
     for source in Source::ALL {
-        let config = format!("{}/{}", krate.package, source.file_name());
+        let config = format!("{}/{}", ctx.krate.package, source.file_name());
         let snapshotted = snapshot.iter().find(|(name, _)| *name == config).map(|(_, sha)| sha.clone());
         let used = wrapper.as_ref().filter(|w| w.source == source).map(|w| sha256_hex(&w.source_bytes));
         if snapshotted != used {
-            bail!("{config} changed while it was read; run it again");
+            return Err(CommandFailure::new(
+                Stage::Config,
+                anyhow!("{config} changed while it was read; run it again"),
+                fail(),
+            ));
         }
     }
+    ctx.snapshot = snapshot;
+    ctx.wrapper = wrapper;
+    Ok(ctx)
+}
 
-    // 1. Prove the crate and export its MIR, in one Bazel build (rattle/defs.bzl ties them together).
-    let export_target = format!("//{}:{EXPORT_TARGET}", krate.package);
-    let export_outputs = bazel
-        .build_outputs(&export_target, &["export", "theorem", "verified", "harness_theorem", "mir", "harness_label"])?;
-    let export_path = Bazel::single_output(&export_outputs, &export_target, "export")?;
-    // Each is hashed now and again after the last proof, so build.json records the files this build used.
-    let theorem = Fingerprint::from_outputs(&export_outputs, &export_target, "theorem", "theorem")?;
-    // The exporter printed the crate from the verdict's MIR, after requiring the .rtm to match it.
-    let verified_mir = Fingerprint::from_outputs(&export_outputs, &export_target, "verified", "verified MIR")?;
+fn export_and_validate(ctx: &BuildContext, target: &Target) -> CmdResult<CheckedExport> {
+    let fail = || best_effort_failure_artifacts(target);
+    let export_target = format!("//{}:{EXPORT_TARGET}", ctx.krate.package);
+    let export_outputs = ctx
+        .bazel
+        .build_outputs(&export_target, &["export", "theorem", "verified", "harness_theorem", "mir", "harness_label"])
+        .map_err(|e| map_bazel_err(e, Stage::SourceProof, ctx.remap_prefix.as_deref(), target))?;
+
+    let export_path =
+        Bazel::single_output(&export_outputs, &export_target, "export").at_stage_with(Stage::MirExport, fail)?;
+    let theorem = Fingerprint::from_outputs(&export_outputs, &export_target, "theorem", "theorem")
+        .at_stage_with(Stage::MirExport, fail)?;
+    let verified_mir = Fingerprint::from_outputs(&export_outputs, &export_target, "verified", "verified MIR")
+        .at_stage_with(Stage::MirExport, fail)?;
     let harness_theorem =
-        Fingerprint::from_outputs(&export_outputs, &export_target, "harness_theorem", "harness theorem")?;
-    let crate_mir = Fingerprint::from_outputs(&export_outputs, &export_target, "mir", ".rtm")?;
-    let harness_path = Bazel::single_output(&export_outputs, &export_target, "harness_label")?;
+        Fingerprint::from_outputs(&export_outputs, &export_target, "harness_theorem", "harness theorem")
+            .at_stage_with(Stage::MirExport, fail)?;
+    let crate_mir = Fingerprint::from_outputs(&export_outputs, &export_target, "mir", ".rtm")
+        .at_stage_with(Stage::MirExport, fail)?;
+    let harness_path =
+        Bazel::single_output(&export_outputs, &export_target, "harness_label").at_stage_with(Stage::MirExport, fail)?;
     let harness_label = fs::read_to_string(&harness_path)
-        .with_context(|| format!("could not read {}", harness_path.display()))?
+        .with_context(|| format!("could not read {}", harness_path.display()))
+        .at_stage_with(Stage::MirExport, fail)?
         .trim()
         .to_owned();
-    let export_bytes = fs::read(&export_path).with_context(|| format!("could not read {}", export_path.display()))?;
+    let export_bytes = fs::read(&export_path)
+        .with_context(|| format!("could not read {}", export_path.display()))
+        .at_stage_with(Stage::MirExport, fail)?;
 
-    // 2. Read and check the export before spending a second proof on it.
-    let export = parse_export(&export_bytes, &export_path)?;
-    export.require_compiler(&pin, &pin_path)?;
-    if export.package() != krate.package {
-        bail!("{export_target} exported {}, which is not in {}", export.target, krate.package);
+    let export = parse_export(&export_bytes, &export_path).at_stage_with(Stage::MirExport, fail)?;
+    export.require_compiler(&ctx.pin, &ctx.pin_path).at_stage_with(Stage::Toolchain, fail)?;
+    if export.package() != ctx.krate.package {
+        return Err(CommandFailure::new(
+            Stage::MirExport,
+            anyhow!("{export_target} exported {}, which is not in {}", export.target, ctx.krate.package),
+            fail(),
+        ));
     }
-    validate_export(&export)?;
+    validate_export(&export).at_stage_with(Stage::Validation, fail)?;
     let mut models = vec![];
     for f in &export.functions {
-        models.push(analysis::model(f, &export.functions)?);
+        models.push(analysis::model(f, &export.functions).at_stage_with(Stage::Validation, fail)?);
     }
     // The contract's endpoints must resolve against the export before a second proof is spent on it.
-    codegen::contract(&export, wrapper.as_ref().map(|w| &w.wrapper)).with_context(|| match &wrapper {
-        // The lowering names fields of the generated EVM.json, which the author never wrote.
-        Some(w) if w.source == Source::Declared => {
-            format!(
-                "in {}: the plan declared in {} does not fit the export",
-                krate.package,
-                Source::Declared.file_name()
-            )
-        }
-        _ => format!("in {}", krate.package),
-    })?;
+    codegen::contract(&export, ctx.wrapper.as_ref().map(|w| &w.wrapper))
+        .with_context(|| match &ctx.wrapper {
+            Some(w) if w.source == Source::Declared => {
+                format!(
+                    "in {}: the plan declared in {} does not fit the export",
+                    ctx.krate.package,
+                    Source::Declared.file_name()
+                )
+            }
+            _ => format!("in {}", ctx.krate.package),
+        })
+        .map_err(|e| ctx.remap_error(e))
+        .at_stage_with(Stage::Codegen, fail)?;
 
-    // 3. Prove that each EVM guard admits only inputs inside its function's precondition.
-    let g = guard::guard_crate(&export, &models);
-    g.write(&krate.module)?;
+    Ok(CheckedExport {
+        export_target,
+        export,
+        export_bytes,
+        models,
+        theorem,
+        verified_mir,
+        harness_theorem,
+        crate_mir,
+        harness_label,
+    })
+}
+
+fn prove_guards(ctx: &BuildContext, checked: &CheckedExport, target: &Target) -> CmdResult<(String, PathBuf)> {
+    let fail = || best_effort_failure_artifacts(target);
+    let g = guard::guard_crate(&checked.export, &checked.models);
+    g.write(&ctx.krate.module).at_stage_with(Stage::GuardProof, fail)?;
     let guard_target = format!("{}:proved", g.package());
-    let guard_outputs = bazel.build_outputs(&guard_target, &["theorem"])?;
-    let guard_theorem = Bazel::single_output(&guard_outputs, &guard_target, "theorem")?;
+    let guard_outputs = ctx
+        .bazel
+        .build_outputs(&guard_target, &["theorem"])
+        .map_err(|e| map_bazel_err(e, Stage::GuardProof, ctx.remap_prefix.as_deref(), target))?;
+    let guard_theorem =
+        Bazel::single_output(&guard_outputs, &guard_target, "theorem").at_stage_with(Stage::GuardProof, fail)?;
+    Ok((guard_target, guard_theorem))
+}
 
-    // 4. The proofs, the export and the fingerprints must all describe one snapshot of the crate.
-    let changed = inputs::changed(&snapshot, &inputs::snapshot(&krate)?);
+fn publish_proved(
+    ctx: BuildContext,
+    checked: CheckedExport,
+    guard_target: String,
+    guard_theorem: PathBuf,
+    target: &Target,
+    tools: &Tools,
+    format: OutputFormat,
+) -> CmdResult<Proved> {
+    let fail = || best_effort_failure_artifacts(target);
+    let after_snapshot = inputs::snapshot(&ctx.krate).at_stage_with(Stage::Publication, fail)?;
+    let changed = inputs::changed(&ctx.snapshot, &after_snapshot);
     if !changed.is_empty() {
-        bail!("the sources of {} changed during the build ({}); run it again", krate.package, changed.join(", "));
-    }
-    for f in [&theorem, &verified_mir, &harness_theorem, &crate_mir] {
-        f.recheck(&export.target)?;
-    }
-    println!("Rattle proof: PASSED for {} and its dependencies", export.target);
-    for (f, m) in export.functions.iter().zip(&models) {
-        match m {
-            Model::Shape(s) => println!(
-                "Rattle proof: PASSED guard x ≤ {} lies inside the precondition of {}",
-                s.max_input(),
-                f.qualified_name()
+        return Err(CommandFailure::new(
+            Stage::Publication,
+            anyhow!(
+                "the sources of {} changed during the build ({}); run it again",
+                ctx.krate.package,
+                changed.join(", ")
             ),
-            Model::Paths(paths) => println!(
-                "Rattle proof: PASSED every admitted path of the EVM code ({}) lies inside the precondition of {}",
-                paths.len(),
-                f.qualified_name()
-            ),
+            fail(),
+        ));
+    }
+    for f in [&checked.theorem, &checked.verified_mir, &checked.harness_theorem, &checked.crate_mir] {
+        f.recheck(&checked.export.target).at_stage_with(Stage::Publication, fail)?;
+    }
+    if format == OutputFormat::Human {
+        println!("Rattle proof: PASSED for {} and its dependencies", checked.export.target);
+        for (f, m) in checked.export.functions.iter().zip(&checked.models) {
+            match m {
+                Model::Shape(s) => println!(
+                    "Rattle proof: PASSED guard x ≤ {} lies inside the precondition of {}",
+                    s.max_input(),
+                    f.qualified_name()
+                ),
+                Model::Paths(paths) => println!(
+                    "Rattle proof: PASSED every admitted path of the EVM code ({}) lies inside the precondition of {}",
+                    paths.len(),
+                    f.qualified_name()
+                ),
+            }
         }
     }
 
-    // 5. Translate, fingerprinting the crate's sources and both theorems.
     let guard_functions: Vec<_> =
-        export.functions.iter().zip(&models).map(|(f, m)| guard::manifest_entry(f, m)).collect();
+        checked.export.functions.iter().zip(&checked.models).map(|(f, m)| guard::manifest_entry(f, m)).collect();
     let crate_proof = artifacts::crate_proof(
-        &theorem.recorded(export_target.clone()),
-        &verified_mir.recorded(export_target.clone()),
-        &harness_theorem.recorded(harness_label),
+        &checked.theorem.recorded(checked.export_target.clone()),
+        &checked.verified_mir.recorded(checked.export_target.clone()),
+        &checked.harness_theorem.recorded(checked.harness_label),
     );
-    // The .rtm, a Bazel output like `mir_export`, precedes the sorted sources (see `Options::inputs`).
-    let inputs = std::iter::once(("crate_mir".to_owned(), crate_mir.sha256)).chain(snapshot).collect();
+    let inputs = std::iter::once(("crate_mir".to_owned(), checked.crate_mir.sha256)).chain(ctx.snapshot).collect();
     let proof = json!({
         "status": artifacts::PROVED,
         "checked": "off",
@@ -518,23 +1318,44 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
         "guard": {
             "target": guard_target,
             "proof_file": file_name(&guard_theorem),
-            "sha256": digest(&guard_theorem)?,
+            "sha256": digest(&guard_theorem).at_stage_with(Stage::Publication, fail)?,
             "functions": guard_functions,
         },
     });
     let built = artifacts::build(
         &artifacts::Options {
-            export: &export,
-            export_bytes: &export_bytes,
-            out_root: &target.out,
+            export: &checked.export,
+            export_bytes: &checked.export_bytes,
+            out_root: &ctx.out_root,
             solc: &tools.solc,
             proof,
             inputs,
         },
-        wrapper.as_ref(),
-    )?;
-    report_built(&built);
-    Ok(Proved { krate, export, models, wrapper, built })
+        ctx.wrapper.as_ref(),
+    )
+    .at_stage_with(Stage::Solc, fail)?;
+    if format == OutputFormat::Human {
+        report_built(&built);
+    }
+    Ok(Proved {
+        krate: ctx.krate,
+        source_dir: ctx.source_dir,
+        oracle_path: ctx.oracle_path,
+        out_root: ctx.out_root,
+        export: checked.export,
+        models: checked.models,
+        wrapper: ctx.wrapper,
+        built,
+    })
+}
+
+fn map_bazel_err(err: anyhow::Error, stage: Stage, remap_prefix: Option<&str>, target: &Target) -> CommandFailure {
+    let artifacts = best_effort_failure_artifacts(target);
+    if let Some(bf) = err.downcast_ref::<BuildFailure>() {
+        let diag = diagnostics::parse_bazel_rattle_failure(&bf.output, stage, &bf.target, remap_prefix);
+        return CommandFailure::from_diag(diag, artifacts);
+    }
+    CommandFailure::new(stage, err, artifacts)
 }
 
 fn read_oracle(path: &Path) -> Result<Oracle> {
@@ -543,17 +1364,17 @@ fn read_oracle(path: &Path) -> Result<Oracle> {
 }
 
 /// RFC 0018: compiles the set `name` from the hand-written Solidity file `path`, under the model of `oracle`.
-fn solidity_set(solc: &Path, name: &str, path: &Path, oracle: &Path) -> Result<ArtifactSet> {
+fn solidity_set(solc: &Path, name: &str, path: &Path, oracle: &Path, format: OutputFormat) -> Result<ArtifactSet> {
     let source = path.canonicalize().with_context(|| format!("set {name}: no file {}", path.display()))?;
-    println!("set {name}: compiling {} (hand-written Solidity, not proved)", source.display());
+    if format == OutputFormat::Human {
+        println!("set {name}: compiling {} (hand-written Solidity, not proved)", source.display());
+    }
     let compiled = solc::compile_solidity(solc, &source)?;
     ArtifactSet::bytecode(compiled.creation, compiled.runtime, &read_oracle(oracle)?)
 }
 
 /// RFC 0018: runs a multi-contract `SCENARIOS` file, read from `scenarios_path` as `text`, for the proved crate.
-/// Its `SETS` file says where each set comes from: the crate itself, another crate, built and proved into the
-/// same output root, or a hand-written Solidity file. The record, if asked for, must lie outside every
-/// published directory.
+#[allow(clippy::too_many_arguments)]
 fn test_deployments(
     proved: &Proved,
     oracle: Oracle,
@@ -562,51 +1383,64 @@ fn test_deployments(
     target: &Target,
     tools: &Tools,
     record: Option<&Path>,
-) -> Result<()> {
-    let d = Deployments::parse(text).with_context(|| format!("in {}", scenarios_path.display()))?;
-    let sets_path = proved.krate.dir.join(sets::FILE);
-    let sets_text = fs::read_to_string(&sets_path).with_context(|| {
-        format!("could not read {}, which names the artifact set of each contract in SCENARIOS", sets_path.display())
-    })?;
-    let sets = Sets::parse(&sets_text).with_context(|| format!("in {}", sets_path.display()))?;
+    format: OutputFormat,
+) -> CmdResult<Value> {
+    let current = || Some(ArtifactReport::current(&proved.built.dir, artifacts::PROVED));
+    let d = Deployments::parse(text)
+        .with_context(|| format!("in {}", scenarios_path.display()))
+        .at_stage_with(Stage::Config, current)?;
+    let sets_path = proved.source_dir.join(sets::FILE);
+    let sets_text = fs::read_to_string(&sets_path)
+        .with_context(|| {
+            format!(
+                "could not read {}, which names the artifact set of each contract in SCENARIOS",
+                sets_path.display()
+            )
+        })
+        .at_stage_with(Stage::Config, current)?;
+    let sets = Sets::parse(&sets_text)
+        .with_context(|| format!("in {}", sets_path.display()))
+        .at_stage_with(Stage::Config, current)?;
     sets.check_named(d.contracts.iter().map(|(_, set)| set.as_str()))
-        .with_context(|| format!("in {}", proved.krate.package))?;
+        .with_context(|| format!("in {}", proved.krate.package))
+        .at_stage_with(Stage::Config, current)?;
     let mut artifact_sets = BTreeMap::new();
     let mut dirs = vec![];
-    // The crate under test is already proved and published; another crate is built and proved here, like it.
     let mut oracle = Some(oracle);
     for (name, source) in &sets.0 {
         let set = match source {
             SetSource::This => {
                 let oracle = oracle.take().expect("exactly one set is `this`");
                 dirs.push(proved.built.dir.clone());
-                ArtifactSet::published(&proved.built.dir, &oracle)?
+                ArtifactSet::published(&proved.built.dir, &oracle).at_stage_with(Stage::EvmTest, current)?
             }
             SetSource::Crate(dir) => {
-                println!("set {name}: building {}", dir.display());
-                let other = Target { crate_dir: proved.krate.dir.join(dir), out: target.out.clone() };
-                let built = build(&other, tools).with_context(|| format!("set {name} in {}", sets_path.display()))?;
-                let oracle = read_oracle(&built.krate.dir.join("ORACLE"))?;
+                if format == OutputFormat::Human {
+                    println!("set {name}: building {}", dir.display());
+                }
+                let other = Target {
+                    crate_dir: proved.source_dir.join(dir),
+                    out: target.out.clone().or_else(|| Some(proved.out_root.clone())),
+                };
+                let built = build(&other, tools, false, format)?;
+                let oracle = read_oracle(&built.oracle_path).at_stage_with(Stage::Config, current)?;
                 dirs.push(built.built.dir.clone());
-                ArtifactSet::published(&built.built.dir, &oracle)?
+                ArtifactSet::published(&built.built.dir, &oracle).at_stage_with(Stage::EvmTest, current)?
             }
             SetSource::Solidity { source, oracle } => {
-                let (source, oracle) = (proved.krate.dir.join(source), proved.krate.dir.join(oracle));
-                solidity_set(&tools.solc, name, &source, &oracle)?
+                let (source, oracle) = (proved.source_dir.join(source), proved.source_dir.join(oracle));
+                solidity_set(&tools.solc, name, &source, &oracle, format).at_stage_with(Stage::Solc, current)?
             }
         };
         artifact_sets.insert(name.clone(), set);
     }
     let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
-    let record = record.map(|r| record_path(&dirs, r)).transpose()?;
-    println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
-    match record.as_deref() {
-        Some(path) => {
-            let (result, steps) = evmtest::run_deployments(&artifact_sets, &tools.anvil, &d)?;
-            report_recorded(result, &steps, Some(path))
-        }
-        None => report(evmtest::run_deployments_report(&artifact_sets, &tools.anvil, &d)?),
+    let record = record.map(|r| record_path(&dirs, r)).transpose().at_stage_with(Stage::Publication, current)?;
+    if format == OutputFormat::Human {
+        println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
     }
+    run_and_report_deployments(&artifact_sets, &tools.anvil, &d, record.as_deref(), format)
+        .at_stage_with(Stage::EvmTest, current)
 }
 
 fn read_scenarios(path: &Path) -> Result<Scenarios> {
@@ -625,6 +1459,17 @@ fn read_vectors(path: &Path) -> Result<Vectors> {
     Vectors::parse(&text).with_context(|| format!("in {}", path.display()))
 }
 
+/// Writes a generated host-table crate, builds its `:table` target in Bazel, and reads its output text.
+fn run_host_table_crate(module: &Path, tools: &Tools, table_crate: &guard::GeneratedCrate) -> Result<String> {
+    let bazel = tools.bazel_for(module);
+    let _lock = guard::lock_generated(module)?;
+    table_crate.write(module)?;
+    let table_target = format!("{}:table", table_crate.package());
+    let table_outputs = bazel.build_outputs(&table_target, &["table"])?;
+    let table = Bazel::single_output(&table_outputs, &table_target, "table")?;
+    fs::read_to_string(&table).with_context(|| format!("could not read {}", table.display()))
+}
+
 /// RFC 0010: runs each item in Rattle's interpreter on the limbs of every vector input the oracle admits.
 fn word_host_table(
     proved: &Proved,
@@ -632,26 +1477,24 @@ fn word_host_table(
     oracle: &Oracle,
     vectors: &Vectors,
     tools: &Tools,
+    format: OutputFormat,
 ) -> Result<Vec<HostRows>> {
     let rows = word_plan::host_inputs(&proved.export, plan, oracle, vectors)?;
-    let bazel = Bazel::new(proved.krate.module.clone(), tools.bazel.clone());
-    let _lock = guard::lock_generated(&proved.krate.module)?;
-    let t = guard::word_table_crate(&proved.export, &rows);
-    t.write(&proved.krate.module)?;
-    let table_target = format!("{}:table", t.package());
-    let table_outputs = bazel.build_outputs(&table_target, &["table"])?;
-    let table = Bazel::single_output(&table_outputs, &table_target, "table")?;
-    let values = guard::parse_word_table(&fs::read_to_string(&table)?, &rows)?;
+    let table_text =
+        run_host_table_crate(&proved.krate.module, tools, &guard::word_table_crate(&proved.export, &rows))?;
+    let values = guard::parse_word_table(&table_text, &rows)?;
     let mut host = vec![];
     for ((f, args), results) in rows.into_iter().zip(values) {
-        println!("Rattle host run: {} on {} admitted inputs in Rattle's interpreter", f.name(), args.len());
+        if format == OutputFormat::Human {
+            println!("Rattle host run: {} on {} admitted inputs in Rattle's interpreter", f.name(), args.len());
+        }
         host.push(HostRows { item: f.name().to_owned(), rows: args.into_iter().zip(results).collect() });
     }
     Ok(host)
 }
 
 /// Runs each exported function in Rattle's interpreter on every input its guard admits.
-fn host_table(proved: &Proved, tools: &Tools) -> Result<Vec<Vec<u128>>> {
+fn host_table(proved: &Proved, tools: &Tools, format: OutputFormat) -> Result<Vec<Vec<u128>>> {
     let shapes: Vec<analysis::Shape> = proved
         .models
         .iter()
@@ -660,69 +1503,92 @@ fn host_table(proved: &Proved, tools: &Tools) -> Result<Vec<Vec<u128>>> {
             Model::Paths(_) => unreachable!("a word function is exported only with a contract plan"),
         })
         .collect();
-    let bazel = Bazel::new(proved.krate.module.clone(), tools.bazel.clone());
-    let _lock = guard::lock_generated(&proved.krate.module)?;
-    let t = guard::table_crate(&proved.export, &shapes);
-    t.write(&proved.krate.module)?;
-    let table_target = format!("{}:table", t.package());
-    let table_outputs = bazel.build_outputs(&table_target, &["table"])?;
-    let table = Bazel::single_output(&table_outputs, &table_target, "table")?;
+    let table_text = run_host_table_crate(&proved.krate.module, tools, &guard::table_crate(&proved.export, &shapes))?;
     let expected: Vec<(&str, u128)> =
         proved.export.functions.iter().zip(&shapes).map(|(f, s)| (f.name(), s.max_input())).collect();
-    let values = guard::parse_table(&fs::read_to_string(&table)?, &expected)?;
-    for (name, max) in &expected {
-        println!("Rattle host run: {name} on {} inputs (0..={max}) in Rattle's interpreter", max + 1);
+    let values = guard::parse_table(&table_text, &expected)?;
+    if format == OutputFormat::Human {
+        for (name, max) in &expected {
+            println!("Rattle host run: {name} on {} inputs (0..={max}) in Rattle's interpreter", max + 1);
+        }
     }
     Ok(values)
 }
 
-fn report(report: evmtest::Report) -> Result<()> {
-    let mut out = BufWriter::new(io::stdout().lock());
-    for p in &report.passed {
-        writeln!(out, "PASS {p}")?;
+fn report(report: evmtest::Report, format: OutputFormat) -> Result<Value> {
+    if format == OutputFormat::Human {
+        let mut out = BufWriter::new(io::stdout().lock());
+        for p in &report.passed {
+            writeln!(out, "PASS {p}")?;
+        }
+        for f in &report.failed {
+            writeln!(out, "FAIL {f}")?;
+        }
+        writeln!(out, "EVM tests: {} passed, {} failed", report.passed.len(), report.failed.len())?;
+        out.flush()?;
     }
-    for f in &report.failed {
-        writeln!(out, "FAIL {f}")?;
-    }
-    writeln!(out, "EVM tests: {} passed, {} failed", report.passed.len(), report.failed.len())?;
-    out.flush()?;
     if !report.failed.is_empty() {
-        bail!("{} EVM checks failed", report.failed.len());
+        let preview = report.failed.iter().take(5).cloned().collect::<Vec<_>>().join("; ");
+        bail!("{} EVM checks failed: {preview}", report.failed.len());
     }
-    Ok(())
+    Ok(json!({ "passed": report.passed.len(), "failed": 0 }))
 }
 
 /// RFC 0020: validates benchmark output paths before starting Anvil, runs both equivalent-work comparisons,
 /// and writes JSON (and optional Markdown) only when every model and equivalence check passes.
-fn run_benchmark(cfg: &benchmark::Config<'_>, out: &Path, markdown: Option<&Path>) -> Result<()> {
+fn run_benchmark(cfg: &benchmark::Config<'_>, out: &Path, markdown: Option<&Path>, format: OutputFormat) -> CmdResult {
     let dirs = [cfg.pool, cfg.token, cfg.token_alt];
-    let out_path = record_path(&dirs, out)?;
+    let out_path = record_path(&dirs, out).at_stage(Stage::Publication)?;
     if out_path.is_dir() {
-        bail!("{} is a directory; pass a file path for --out", out.display());
+        return Err(CommandFailure::new(
+            Stage::Config,
+            anyhow!("{} is a directory; pass a file path for --out", out.display()),
+            None,
+        ));
     }
-    let md_path = markdown.map(|p| record_path(&dirs, p)).transpose()?;
+    let md_path = markdown.map(|p| record_path(&dirs, p)).transpose().at_stage(Stage::Publication)?;
     if let Some(p) = &md_path
         && p.is_dir()
     {
-        bail!("{} is a directory; pass a file path for --markdown", p.display());
+        return Err(CommandFailure::new(
+            Stage::Config,
+            anyhow!("{} is a directory; pass a file path for --markdown", p.display()),
+            None,
+        ));
     }
     if md_path.as_ref() == Some(&out_path) {
-        bail!("--out and --markdown must name different files");
+        return Err(CommandFailure::new(
+            Stage::Config,
+            anyhow!("--out and --markdown must name different files"),
+            None,
+        ));
     }
-    let report = benchmark::run(cfg)?;
+    let report = benchmark::run(cfg).at_stage(Stage::EvmTest)?;
     fs::write(&out_path, artifacts::pretty(&report.json()))
-        .with_context(|| format!("could not write {}", out_path.display()))?;
-    println!("benchmark JSON: {}", out_path.display());
-    if let Some(md_path) = md_path {
-        fs::write(&md_path, report.markdown()).with_context(|| format!("could not write {}", md_path.display()))?;
-        println!("benchmark MD:   {}", md_path.display());
+        .with_context(|| format!("could not write {}", out_path.display()))
+        .at_stage(Stage::Publication)?;
+    if format == OutputFormat::Human {
+        println!("benchmark JSON: {}", out_path.display());
     }
-    Ok(())
+    if let Some(md_path) = &md_path {
+        fs::write(md_path, report.markdown())
+            .with_context(|| format!("could not write {}", md_path.display()))
+            .at_stage(Stage::Publication)?;
+        if format == OutputFormat::Human {
+            println!("benchmark MD:   {}", md_path.display());
+        }
+    }
+    Ok(CommandSuccess {
+        verification_layer: VerificationLayer::evm_only_test(),
+        artifacts: None,
+        result: json!({
+            "out": out_path.display().to_string(),
+            "markdown": md_path.as_ref().map(|p| p.display().to_string()),
+        }),
+    })
 }
 
-/// Where a deployment record for the artifacts in `dirs` will be written, checked before any transaction. The
-/// record never goes inside any of `dirs`, which hold exactly the published files, including through a symbolic
-/// link.
+/// Where a deployment record for the artifacts in `dirs` will be written, checked before any transaction.
 fn record_path(dirs: &[&Path], path: &Path) -> Result<PathBuf> {
     let resolved = if path.exists() {
         path.canonicalize().with_context(|| format!("could not resolve {}", path.display()))?
@@ -741,49 +1607,164 @@ fn record_path(dirs: &[&Path], path: &Path) -> Result<PathBuf> {
     Ok(resolved)
 }
 
-/// Reports a scenario run, then writes its deployment record to `path`, from `record_path`, only if every
-/// check passed.
-fn report_recorded(result: evmtest::Report, record: &serde_json::Value, path: Option<&Path>) -> Result<()> {
-    report(result)?;
-    if let Some(path) = path {
-        fs::write(path, artifacts::pretty(record)).with_context(|| format!("could not write {}", path.display()))?;
+/// Reports a scenario run, then writes its deployment record to `path` only if every check passed.
+fn report_recorded(result: evmtest::Report, record: &Value, path: &Path, format: OutputFormat) -> Result<Value> {
+    let mut summary = report(result, format)?;
+    fs::write(path, artifacts::pretty(record)).with_context(|| format!("could not write {}", path.display()))?;
+    if format == OutputFormat::Human {
         println!("record:       {}", path.display());
     }
-    Ok(())
+    summary["record"] = json!(path.display().to_string());
+    Ok(summary)
 }
 
-/// Prints one line per check and fails if any failed.
-fn doctor(module: &Path, tools: &Tools) -> Result<()> {
-    let bazel = Bazel::new(module.to_path_buf(), tools.bazel.clone());
-    let revision = bazel.rattle_revision();
+/// One doctor check entry with its recovery action and tool-vs-config classification flag.
+struct DoctorCheck {
+    name: String,
+    result: Result<()>,
+    next_action: &'static str,
+    is_tool: bool,
+}
+
+impl DoctorCheck {
+    fn tool(name: impl Into<String>, result: Result<()>, next_action: &'static str) -> Self {
+        Self { name: name.into(), result, next_action, is_tool: true }
+    }
+
+    fn config(name: impl Into<String>, result: Result<()>, next_action: &'static str) -> Self {
+        Self { name: name.into(), result, next_action, is_tool: false }
+    }
+}
+
+fn run_doctor(tools: &Tools, format: OutputFormat) -> CmdResult {
+    let module = project::locate_module(tools.module.as_deref())
+        .unwrap_or_else(|_| tools.module.clone().unwrap_or_else(|| PathBuf::from("rattle")));
+    let bazel = Bazel::new(module.clone(), tools.bazel.clone());
     let bazel_version = bazel.pinned_version();
-    let checks: Vec<(String, Result<()>)> = vec![
+    let rattle_dir = bazel.rattle_module();
+
+    // Run subprocess version/git checks in parallel so doctor latency is max(checks) rather than sum.
+    let (revision, solc_res, anvil_res, forge_res, bazel_res) = std::thread::scope(|s| {
+        let solc_h = s.spawn(|| solc::check_version(&tools.solc));
+        let anvil_h = s.spawn(|| anvil::check_version(&tools.anvil));
+        let forge_h = s.spawn(|| forge::check_version(&tools.forge));
+        let bazel_h = s.spawn(|| bazel::check_version(&tools.bazel, &bazel_version));
+        let revision = bazel.rattle_revision();
         (
+            revision,
+            solc_h.join().expect("solc check thread"),
+            anvil_h.join().expect("anvil check thread"),
+            forge_h.join().expect("forge check thread"),
+            bazel_h.join().expect("bazel check thread"),
+        )
+    });
+
+    let checks = vec![
+        DoctorCheck::config(
             format!("vendor/rattle is at {RATTLE_REVISION}"),
             match revision {
                 Some(r) if r == RATTLE_REVISION => Ok(()),
-                Some(r) => Err(anyhow::anyhow!("it is at {r}; run `git submodule update --init`")),
-                None => Err(anyhow::anyhow!("not checked out; run `git submodule update --init`")),
+                Some(r) => Err(anyhow!("it is at {r}; run `git submodule update --init`")),
+                None => Err(anyhow!("not checked out; run `git submodule update --init`")),
             },
+            "git submodule update --init",
         ),
-        ("the module can build".to_owned(), bazel.preflight()),
-        ("rattle/COMPILER_HASH is a pin".to_owned(), CompilerHash::read_pin(&module.join("COMPILER_HASH")).map(|_| ())),
-        (format!("solc is {}", solc::VERSION), solc::check_version(&tools.solc)),
-        (format!("anvil is {}", anvil::VERSION), anvil::check_version(&tools.anvil)),
-        (format!("bazel is {bazel_version}"), bazel::check_version(&tools.bazel, &bazel_version)),
+        DoctorCheck::tool(
+            "Rattle compiler is bootstrapped",
+            if !rattle_dir.join("MODULE.bazel").is_file() {
+                Err(anyhow!("{} is not checked out", rattle_dir.display()))
+            } else if !rattle_dir.join("build/rattle").is_file() {
+                Err(anyhow!(
+                    "{} is missing; run `scripts/setup-toolchain.sh --only rattle`",
+                    rattle_dir.join("build/rattle").display()
+                ))
+            } else {
+                Ok(())
+            },
+            "scripts/setup-toolchain.sh --only rattle",
+        ),
+        DoctorCheck::config(
+            "rattle/setup.bazelrc is present",
+            if module.join("setup.bazelrc").is_file() {
+                Ok(())
+            } else {
+                Err(anyhow!("{} has no setup.bazelrc", module.display()))
+            },
+            "scripts/setup-toolchain.sh --only bazelrc",
+        ),
+        DoctorCheck::config(
+            "rattle/COMPILER_HASH is a pin",
+            CompilerHash::read_pin(&module.join("COMPILER_HASH")).map(|_| ()),
+            "git checkout -- rattle/COMPILER_HASH",
+        ),
+        DoctorCheck::tool(format!("solc is {}", solc::VERSION), solc_res, "scripts/setup-toolchain.sh --only solc"),
+        DoctorCheck::tool(
+            format!("anvil is {}", anvil::VERSION),
+            anvil_res,
+            "scripts/setup-toolchain.sh --only foundry",
+        ),
+        DoctorCheck::tool(
+            format!("forge is {}", forge::VERSION),
+            forge_res,
+            "scripts/setup-toolchain.sh --only foundry",
+        ),
+        DoctorCheck::tool(format!("bazel is {bazel_version}"), bazel_res, "scripts/setup-toolchain.sh --only bazel"),
     ];
-    let mut failed = 0;
-    for (what, result) in checks {
-        match result {
-            Ok(()) => println!("ok   {what}"),
+
+    let mut failed = 0usize;
+    let mut first_category = Category::ToolchainConfig;
+    let mut actions: Vec<&'static str> = vec![];
+    let mut failed_summary: Vec<String> = vec![];
+    let mut check_json = vec![];
+
+    for c in checks {
+        match c.result {
+            Ok(()) => {
+                if format == OutputFormat::Human {
+                    println!("ok   {}", c.name);
+                }
+                check_json.push(json!({ "check": c.name, "ok": true }));
+            }
             Err(e) => {
+                let err_text = format!("{e:#}");
+                let cat = diagnostics::classify_doctor_check(&err_text, c.is_tool);
+                if failed == 0 {
+                    first_category = cat;
+                }
                 failed += 1;
-                println!("FAIL {what}: {e:#}");
+                if !actions.contains(&c.next_action) {
+                    actions.push(c.next_action);
+                }
+                failed_summary.push(format!("{}: {err_text}", c.name));
+                if format == OutputFormat::Human {
+                    println!("FAIL {}: {err_text} (fix: `{}`)", c.name, c.next_action);
+                }
+                check_json.push(json!({
+                    "check": c.name,
+                    "ok": false,
+                    "category": cat.as_str(),
+                    "error": err_text,
+                    "next_action": c.next_action,
+                }));
             }
         }
     }
+
     if failed > 0 {
-        bail!("{failed} toolchain checks failed");
+        let diag = Diagnostic::new(
+            first_category,
+            Stage::Doctor,
+            format!("{failed} toolchain check(s) failed"),
+            format!("Run `{}` then re-run `rattle-evm doctor`.", actions.join(" && ")),
+        )
+        .with_cause(failed_summary.join("\n"))
+        .with_details(Some(json!({ "module": module.display().to_string(), "checks": check_json })));
+        return Err(CommandFailure::from_diag(diag, None));
     }
-    Ok(())
+
+    Ok(CommandSuccess {
+        verification_layer: VerificationLayer::none(),
+        artifacts: None,
+        result: json!({ "module": module.display().to_string(), "checks": check_json }),
+    })
 }
