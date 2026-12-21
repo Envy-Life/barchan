@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::artifacts::sha256_hex;
 use crate::codegen::abi::{AbiFunction, AbiType, word};
+use crate::contract::Runner;
 use crate::mir::interp::interpret;
 use crate::mir::ir::Function;
 use crate::oracle::Oracle;
@@ -63,6 +64,7 @@ pub fn run_contract(
     let Some(Wrapper::Contract(contract)) = &p.wrapper else {
         bail!("{} has no contract plan; VECTORS apply only to an EVM.json version 2 contract", dir.display());
     };
+    plan::testable(contract).with_context(|| format!("{} cannot be tested with VECTORS", dir.display()))?;
     let node = Node::start(anvil)?;
     let mut report = Report { passed: vec![], failed: vec![] };
     let Some(address) = deploy(&node, &p, &mut report)? else { return Ok(report) };
@@ -89,7 +91,7 @@ pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scen
     let Some(Wrapper::Contract(plan)) = &p.wrapper else {
         bail!("{} has no contract plan; SCENARIOS apply only to an EVM.json version 2 contract", dir.display());
     };
-    if !plan.is_stateful() {
+    if plan.runner() != Runner::Scenarios {
         bail!("{} declares no state, events or constructor; test it with VECTORS", dir.display());
     }
     let node = Node::start(anvil)?;

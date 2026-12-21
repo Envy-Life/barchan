@@ -9,7 +9,9 @@ use anyhow::{Result, anyhow, bail};
 use num_bigint::BigUint;
 
 use crate::codegen::abi::{AbiFunction, AbiType};
-use crate::contract::{Endpoint, ItemLayout, Plan, PlanValue, Step};
+use std::collections::HashMap;
+
+use crate::contract::{Condition, Endpoint, ItemLayout, Plan, PlanValue, Runner, Step};
 use crate::evmtest::{Report, malformed};
 use crate::mir::export::Export;
 use crate::mir::interp::interpret_all;
@@ -38,7 +40,6 @@ pub(super) struct Context<'a> {
 }
 
 pub(super) fn run(c: &Context, host: Option<&[HostRows]>, report: &mut Report) -> Result<()> {
-    only_calls(c.plan)?;
     for name in c.oracle.names() {
         if !c.plan.endpoints.iter().any(|e| e.name == name) {
             bail!("the oracle lists `{name}`, which is not an endpoint of the plan");
@@ -153,7 +154,7 @@ pub fn host_inputs<'e>(
     oracle: &Oracle,
     vectors: &Vectors,
 ) -> Result<Vec<HostInputs<'e>>> {
-    only_calls(plan)?;
+    testable(plan)?;
     let mut out: Vec<HostInputs<'e>> = vec![];
     for e in &plan.endpoints {
         let model = word_model(oracle, e)?;
@@ -175,33 +176,24 @@ pub fn host_inputs<'e>(
     Ok(out)
 }
 
-/// Refuses a plan that `evaluate` cannot run. The lowering accepts `require`, `if` and `caller` in any plan, but
-/// this runner sends calls from no particular account and evaluates each endpoint as a sequence of item calls.
-/// Only `SCENARIOS` can test such an endpoint, and they need a plan with state, events or a constructor.
-fn only_calls(plan: &Plan) -> Result<()> {
-    for e in &plan.endpoints {
-        let what = match e.steps.iter().find(|s| !matches!(s, Step::Call { .. })) {
-            Some(Step::Require(_)) => "uses `require`",
-            Some(Step::Branch { .. }) => "uses `if`",
-            Some(_) => "uses state",
-            None if e.effects().reads_caller => "reads `caller`",
-            None => continue,
-        };
-        bail!(
-            "endpoint `{}` {what}, which the VECTORS runner cannot evaluate; only SCENARIOS can, in a plan with \
-             state, events or a constructor",
-            e.name
-        );
+/// Refuses a plan this runner cannot test: one with state, events or a constructor, which `SCENARIOS` test, or
+/// an endpoint that reads `caller`, which no word model takes.
+pub(super) fn testable(plan: &Plan) -> Result<()> {
+    if plan.runner() != Runner::Vectors {
+        bail!("the plan declares state, events or a constructor; test it with SCENARIOS, not VECTORS");
+    }
+    if let Some(e) = plan.endpoints.iter().find(|e| e.effects().reads_caller) {
+        bail!("endpoint `{}` reads `caller`, which no word model takes, so VECTORS cannot test it", e.name);
     }
     Ok(())
 }
 
 /// The endpoint's returned words by the translator's interpreter, run through the plan: `None` where an
-/// argument is not a valid encoding of its type, which the dispatcher rejects, or where a call leaves its
-/// item's domain. `admitted` sees each call the interpreter admits, with its limb arguments.
+/// argument is not a valid encoding of its type, which the dispatcher rejects, where a `require` fails, or where
+/// a call leaves its item's domain. `admitted` sees each call the interpreter admits, with its limb arguments.
 ///
-/// The plan was lowered when the artifacts were read, so its items exist, and `only_calls` admitted it, so its
-/// steps are calls.
+/// The plan was lowered when the artifacts were read, so its items exist, and `testable` admitted it, so it has
+/// no state, events or `caller`.
 fn evaluate<'e>(
     export: &'e Export,
     plan: &Plan,
@@ -212,12 +204,81 @@ fn evaluate<'e>(
     if args.iter().zip(&e.inputs).any(|(v, ty)| *v > max_of(*ty)) {
         return None;
     }
-    let mut results: Vec<(&ItemLayout, Vec<u128>)> = vec![];
-    let value = |results: &[(&ItemLayout, Vec<u128>)], v: &PlanValue| -> BigUint {
+    let mut run = Evaluation { export, plan, args, results: HashMap::new(), next: 0, admitted };
+    run.steps(&e.steps)?;
+    Some(e.returns.iter().map(|v| run.value(v)).collect())
+}
+
+/// One run of an endpoint's steps, numbered in document order across both arms of a branch, as the lowering
+/// numbers them.
+struct Evaluation<'a, 'e> {
+    export: &'e Export,
+    plan: &'a Plan,
+    args: &'a [BigUint],
+    /// Each call's item layout and result scalars, by step number.
+    results: HashMap<usize, (&'a ItemLayout, Vec<u128>)>,
+    next: usize,
+    admitted: &'a mut dyn FnMut(&'e Function, &[u128]),
+}
+
+impl<'a> Evaluation<'a, '_> {
+    /// Runs `steps`, or `None` where the endpoint reverts.
+    fn steps(&mut self, steps: &[Step]) -> Option<()> {
+        for step in steps {
+            let s = self.next;
+            self.next += 1;
+            match step {
+                Step::Call { item, args } => {
+                    let layout = self.plan.item(item).expect("checked by the lowering");
+                    let f = self.export.function(item).expect("checked by the lowering");
+                    // A `uint256` is two limbs, low first; a narrower integer is one.
+                    let limbs: Vec<u128> = args
+                        .iter()
+                        .zip(&layout.params)
+                        .flat_map(|(a, ty)| {
+                            let [lo, hi] = limbs(&self.value(a));
+                            if *ty == AbiType::Uint256 { vec![lo, hi] } else { vec![lo] }
+                        })
+                        .collect();
+                    let out = interpret_all(f, &self.export.functions, &limbs)?;
+                    (self.admitted)(f, &limbs);
+                    self.results.insert(s, (layout, out));
+                }
+                Step::Require(c) => {
+                    if !self.holds(c) {
+                        return None;
+                    }
+                }
+                Step::Branch { condition, then_steps, else_steps } => {
+                    if self.holds(condition) {
+                        self.steps(then_steps)?;
+                        self.next += count(else_steps);
+                    } else {
+                        self.next += count(then_steps);
+                        self.steps(else_steps)?;
+                    }
+                }
+                Step::Read { .. } | Step::Write { .. } | Step::Emit { .. } => {
+                    unreachable!("a plan with state or events is refused by `testable`")
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn holds(&self, c: &Condition) -> bool {
+        match c {
+            Condition::Eq(a, b) => self.value(a) == self.value(b),
+            Condition::Ne(a, b) => self.value(a) != self.value(b),
+            Condition::IsZero(a) => self.value(a) == BigUint::ZERO,
+        }
+    }
+
+    fn value(&self, v: &PlanValue) -> BigUint {
         match v {
-            PlanValue::Arg(i) => args[*i].clone(),
+            PlanValue::Arg(i) => self.args[*i].clone(),
             PlanValue::Result { step, index } => {
-                let (layout, scalars) = &results[*step];
+                let (layout, scalars) = &self.results[step];
                 let first = layout.result_offset(*index);
                 match layout.results[*index] {
                     AbiType::Uint256 => from_limbs(scalars[first], scalars[first + 1]),
@@ -225,27 +286,20 @@ fn evaluate<'e>(
                 }
             }
             PlanValue::Const { value, .. } => value.parse().expect("checked when parsed"),
-            PlanValue::Caller => unreachable!("refused by only_calls"),
+            PlanValue::Caller => unreachable!("refused by `testable`"),
         }
-    };
-    for step in &e.steps {
-        let Step::Call { item, args: call_args } = step else { unreachable!("refused by only_calls") };
-        let layout = plan.item(item).expect("checked by the lowering");
-        let f = export.function(item).expect("checked by the lowering");
-        // A `uint256` is two limbs, low first; a narrower integer is one.
-        let limbs: Vec<u128> = call_args
-            .iter()
-            .zip(&layout.params)
-            .flat_map(|(a, ty)| {
-                let [lo, hi] = limbs(&value(&results, a));
-                if *ty == AbiType::Uint256 { vec![lo, hi] } else { vec![lo] }
-            })
-            .collect();
-        let out = interpret_all(f, &export.functions, &limbs)?;
-        admitted(f, &limbs);
-        results.push((layout, out));
     }
-    Some(e.returns.iter().map(|v| value(&results, v)).collect())
+}
+
+/// The number of steps in `steps`, counting those inside branches.
+fn count(steps: &[Step]) -> usize {
+    steps
+        .iter()
+        .map(|s| match s {
+            Step::Branch { then_steps, else_steps, .. } => 1 + count(then_steps) + count(else_steps),
+            _ => 1,
+        })
+        .sum()
 }
 
 /// One 32-byte big-endian ABI word.
