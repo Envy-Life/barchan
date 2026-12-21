@@ -74,7 +74,19 @@ open Lean Elab Command in
             ``RattleVerify.Proof.SwapSettlement.example_swapX_allow99_revert,
             ``RattleVerify.Proof.SwapSettlement.example_swapY_100_9,
             ``RattleVerify.Proof.SwapSettlement.example_swapX_pow80_997,
-            ``RattleVerify.Proof.SwapSettlement.example_swapX_pow80_sub1_996] do
+            ``RattleVerify.Proof.SwapSettlement.example_swapX_pow80_sub1_996,
+            -- RFC 0024 (1/5): Multi deployment helpers and token_alt & pool creation proofs.
+            ``RattleVerify.Evm.runMTxs_append,
+            ``RattleVerify.Evm.runMTx_eq_runXTx_no_calls,
+            ``RattleVerify.Proof.TokenAltCreate.tokenAlt_create,
+            ``RattleVerify.Proof.TokenAltCreate.create_R_alt,
+            ``RattleVerify.Proof.TokenAltCreate.tokenAlt_lifecycle,
+            ``RattleVerify.Proof.PoolCreate.pool_create,
+            ``RattleVerify.Proof.PoolCreate.pool_create_zero_x_reverts,
+            ``RattleVerify.Proof.PoolCreate.pool_create_zero_y_reverts,
+            ``RattleVerify.Proof.PoolCreate.pool_create_dup_reverts,
+            ``RattleVerify.Proof.PoolCreate.pool_create_ok,
+            ``RattleVerify.Proof.PoolCreate.pool_create_fresh_slots] do
     let axs ← liftCoreM (collectAxioms n)
     IO.println s!"AXIOMS {n} {axs.toList}"
     for a in axs do
