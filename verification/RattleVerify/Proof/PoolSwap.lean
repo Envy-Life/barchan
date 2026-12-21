@@ -91,6 +91,12 @@ def Admits (x y d m : Nat) : Prop :=
 /-- The `Swap` event's first topic. -/
 def swapTopic : Nat := 0xcc65e4d9060ece2ecf63011ac580550b04c8daeba63fac4dfe8669353cd88859
 
+/-- The `Deposit` event's first topic. -/
+def depositTopic : Nat := 0x36af321ec8d3c75236829c5317affd40ddb308863a1236d2d277a4025cccee1e
+
+/-- The `Withdraw` event's first topic. -/
+def withdrawTopic : Nat := 0x02f25270a4d87bea75db541cdfe559334a275b4a233520ed6c0a2429667cca94
+
 /-- The quote never exceeds the output reserve. -/
 theorem quote_le (x y d : Nat) : Spec.Pool.quote x y d ≤ y := by
   unfold Spec.Pool.quote
