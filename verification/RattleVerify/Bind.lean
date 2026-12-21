@@ -2,14 +2,16 @@ import Lean.Data.Json
 import RattleVerify.Mir
 import RattleVerify.Runtimes
 import RattleVerify.TokenBytes
+import RattleVerify.PoolBytes
 import RattleVerify.TokenManifest
 import RattleVerify.Proof.Create
 
 /-!
 # Binding a build directory to a theorem
 
-Reads an RFC 0001 artifact set (`build.json` schema 2, `abi.json`, `mir.txt`, `runtime.hex`), or a
-Wave 1 storage or caller set (schema 3, which adds `EVM.json` and `creation.hex`), and decides
+Reads an RFC 0001 artifact set (`build.json` schema 2, `abi.json`, `mir.txt`, `runtime.hex`), a
+Wave 1 storage or caller set (schema 3, which adds `EVM.json` and `creation.hex`), or a schema 4
+contract set (RFC 0007's token or RFC 0018's pool), and decides
 which theorem, if any, covers it. A file digest alone binds nothing: the decision is
 the equality of the whole runtime with a proved literal, together with the parsed MIR term's
 admitted constant.
@@ -383,6 +385,22 @@ def tokenSelectors : List (String × String) :=
    ("allowance(address,address)", "0xdd62ed3e"), ("transfer(address,uint256)", "0xa9059cbb"),
    ("approve(address,uint256)", "0x095ea7b3"), ("transferFrom(address,address,uint256)", "0x23b872dd")]
 
+/-- The storage plan the pool theorems assume: the token addresses at roots 0 and 1, the reserves at
+roots 2 and 3, then the shares. -/
+def poolState : Json :=
+  let field (name : String) (root : Nat) (keys : List String) (ty : String) : Json :=
+    Json.mkObj [("name", name), ("root", root), ("keys", Json.arr (keys.map Json.str).toArray), ("type", ty)]
+  Json.arr #[field "tokenX" 0 [] "address", field "tokenY" 1 [] "address", field "reserveX" 2 [] "uint256",
+    field "reserveY" 3 [] "uint256", field "totalShares" 4 [] "uint256", field "sharesOf" 5 ["address"] "uint256"]
+
+/-- The pool's ten endpoints, as `build.json` lists them. The swap theorems cover the first two. -/
+def poolSelectors : List (String × String) :=
+  [("swapXForY(uint256,uint256)", "0xc7f8a78d"), ("swapYForX(uint256,uint256)", "0x31018339"),
+   ("seed(uint256,uint256)", "0x166a00e4"), ("addLiquidity(uint256,uint256,uint256)", "0x422f1043"),
+   ("removeLiquidity(uint256,uint256,uint256)", "0x857620e1"), ("tokenX()", "0x16dc165b"),
+   ("tokenY()", "0xb7d19fc4"), ("reserves()", "0x75172a8b"), ("totalShares()", "0x3a98ef39"),
+   ("sharesOf(address)", "0xf5eb42dc")]
+
 /-- One of the `TokenManifest` texts, parsed. They are fixed, so a parse error is a bug here. -/
 def manifestJson (text : String) : Json := (Json.parse text).toOption.getD Json.null
 
@@ -390,22 +408,8 @@ def manifestJson (text : String) : Json := (Json.parse text).toOption.getD Json.
 token's, and the runtime and creation code equal the proved literals byte for byte. `mir.txt` and
 `token.yul` are covered only by their digests: the MIR items are not tied to the runtime, which is
 outside RFC 0008. -/
-def bindToken (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
-  let some evmText := i.evmJson | fail "DIGEST_MISMATCH" "EVM.json is missing"
-  let wrapper ← field build ["wrapper"]
-  match Json.parse evmText with
-  | .ok j => need (j == wrapper) "WRAPPER_MISMATCH" "EVM.json differs from build.json's wrapper"
-  | .error e => fail "WRAPPER_MISMATCH" s!"EVM.json: {e}"
-  let some evmDigest := i.digests.lookup "EVM.json" | fail "DIGEST_MISMATCH" "EVM.json is missing"
-  need ((← str build ["inputs", "EVM.json", "sha256"]) == evmDigest) "DIGEST_MISMATCH"
-    "inputs.EVM.json is not the published EVM.json"
-  need ((← str build ["wrapper", "kind"]) == "contract" && (← field build ["wrapper", "version"]) == Json.num 2)
-    "WRAPPER_MISMATCH" "only a version 2 contract plan is proved"
-  let eps ← match (← field build ["endpoints"]).getArr? with
-    | .ok a => pure a.toList
-    | .error _ => fail "MANIFEST_FIELD" "endpoints"
-  let listed ← eps.mapM fun e => do pure ((← str e ["signature"]), (← str e ["selector"]))
-  need (listed == tokenSelectors) "ABI_MISMATCH" "endpoints are not the six proved token methods"
+def bindToken (i : Inputs) (build : Json) (sourceProof : Json) (eps : List Json) (wrapper : Json) :
+    B Binding := do
   need (Json.arr eps.toArray == manifestJson TokenManifest.endpoints) "ABI_MISMATCH"
     "endpoints differ from the proved token's in inputs, outputs, mutability or source"
   match Json.parse i.abiJson with
@@ -428,6 +432,42 @@ def bindToken (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
          crate := ← str build ["contract", "crate"], target := ← str build ["contract", "target"],
          compiler := ← str build ["rattle", "compiler_source_hash"], sourceProof }
 
+/-- Binds a schema 4 pool set (RFC 0018): the runtime equals the proved literal byte for byte and
+the configuration names the plan the swap theorems read. The creation code is not proved; it is
+recorded by digest only. -/
+def bindPool (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
+  let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
+  if runtime != Runtimes.pool then
+    if runtime == Runtimes.token then
+      fail "RUNTIME_NOT_PROVED" "runtime.hex is the token runtime, not the proved pool runtime"
+    fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({runtime.length} bytes) is not the proved pool runtime"
+  need ((← field build ["wrapper", "state"]) == poolState) "PLAN_MISMATCH"
+    "the storage plan is not tokenX, tokenY, reserveX, reserveY, totalShares and sharesOf at roots 0 to 5"
+  pure { k := 0, kind := "pool", theorem_ := "RattleVerify.Proof.PoolCorrect.swapXForY_correct",
+         crate := ← str build ["contract", "crate"], target := ← str build ["contract", "target"],
+         compiler := ← str build ["rattle", "compiler_source_hash"], sourceProof }
+
+/-- Binds a schema 4 set: the configuration is a version 2 contract plan, and the endpoint list
+selects the token or the pool theorems. -/
+def bindContract (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
+  let some evmText := i.evmJson | fail "DIGEST_MISMATCH" "EVM.json is missing"
+  let wrapper ← field build ["wrapper"]
+  match Json.parse evmText with
+  | .ok j => need (j == wrapper) "WRAPPER_MISMATCH" "EVM.json differs from build.json's wrapper"
+  | .error e => fail "WRAPPER_MISMATCH" s!"EVM.json: {e}"
+  let some evmDigest := i.digests.lookup "EVM.json" | fail "DIGEST_MISMATCH" "EVM.json is missing"
+  need ((← str build ["inputs", "EVM.json", "sha256"]) == evmDigest) "DIGEST_MISMATCH"
+    "inputs.EVM.json is not the published EVM.json"
+  need ((← str build ["wrapper", "kind"]) == "contract" && (← field build ["wrapper", "version"]) == Json.num 2)
+    "WRAPPER_MISMATCH" "only a version 2 contract plan is proved"
+  let eps ← match (← field build ["endpoints"]).getArr? with
+    | .ok a => pure a.toList
+    | .error _ => fail "MANIFEST_FIELD" "endpoints"
+  let listed ← eps.mapM fun e => do pure ((← str e ["signature"]), (← str e ["selector"]))
+  if listed == tokenSelectors then bindToken i build sourceProof eps wrapper
+  else if listed == poolSelectors then bindPool i build sourceProof
+  else fail "ABI_MISMATCH" "endpoints are neither the six proved token methods nor the ten pool endpoints"
+
 def bindArtifacts (i : Inputs) : B Binding := do
   let build ← match Json.parse i.buildJson with
     | .ok j => pure j
@@ -438,7 +478,7 @@ def bindArtifacts (i : Inputs) : B Binding := do
     (if schema == schema3 || schema == schema4 then ["creation.hex", "EVM.json"] else []))
   let sourceProof ← checkSourceProof build
   checkTarget build
-  if schema == schema4 then bindToken i build sourceProof else
+  if schema == schema4 then bindContract i build sourceProof else
   -- The MIR term, and the manifest's agreement with it.
   let mir ← parseMir i.mirTxt
   need ((← str build ["contract", "crate"]) == mir.crate &&
