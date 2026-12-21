@@ -1,8 +1,10 @@
 //! Runs a published artifact directory on a disposable Anvil node: the pure call matrix (RFC 0001) for every
 //! exported function, a wrapper's matrix (`storage`, RFC 0002; `caller`, RFC 0003), a contract plan's
-//! vectors (`plan`, RFC 0010) or a stateful plan's scenarios (`ledger`, RFC 0006).
+//! vectors (`plan`, RFC 0010), a stateful plan's scenarios (`ledger`, RFC 0006) or the scenarios of several
+//! contracts that call one another (`deployments`, RFC 0018).
 
 mod caller;
+pub mod deployments;
 pub mod plan;
 mod stateful;
 mod storage;
@@ -26,6 +28,7 @@ use crate::wrapper::Wrapper;
 
 use crate::artifacts::{Published, published};
 pub use caller::forwarder_creation;
+pub use deployments::{ArtifactSet, run_deployments};
 
 /// Parameter types at most this wide are tested on every value.
 const EXHAUSTIVE_BITS: u16 = 16;
@@ -78,7 +81,7 @@ pub fn run_contract(
         vectors,
     };
     plan::run(&c, host, &mut report)?;
-    unknown_calls(&node, &address, &p, &mut report)?;
+    unknown_calls(&node, &address, &p.abi.functions, &mut report)?;
     Ok(report)
 }
 
@@ -164,13 +167,13 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
         }
         Some(Wrapper::Contract(_)) => unreachable!("rejected above"),
     }
-    unknown_calls(&node, &address, &p, &mut report)?;
+    unknown_calls(&node, &address, &p.abi.functions, &mut report)?;
     Ok(report)
 }
 
 /// Calls that match no entry must revert with empty data.
-fn unknown_calls(node: &Node, address: &str, p: &Published, report: &mut Report) -> Result<()> {
-    let selectors: Vec<[u8; 4]> = p.abi.functions.iter().map(AbiFunction::selector).collect();
+fn unknown_calls(node: &Node, address: &str, functions: &[AbiFunction], report: &mut Report) -> Result<()> {
+    let selectors: Vec<[u8; 4]> = functions.iter().map(AbiFunction::selector).collect();
     let unknown = (0u32..).map(u32::to_be_bytes).find(|s| !selectors.contains(s)).expect("a free selector");
     let unknown_call = [&unknown[..], &[0u8; 32]].concat();
     for (name, data) in

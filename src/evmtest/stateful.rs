@@ -114,7 +114,7 @@ pub(super) fn run<M: Stateful>(
             });
         }
     }
-    unknown_calls(node, &c.address, p, report)?;
+    unknown_calls(node, &c.address, &p.abi.functions, report)?;
     Ok(record)
 }
 
