@@ -9,15 +9,14 @@ mod common;
 
 use std::path::Path;
 
-use common::{publish, swap_bytecode, tools};
+use common::{example, publish, swap_bytecode, tools};
 use rattle_evm::artifacts;
 use rattle_evm::evmtest;
 use rattle_evm::oracle::Oracle;
 
 /// The independent expectation that `rattle/examples/<example>/ORACLE` records.
-fn oracle(example: &str) -> Oracle {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(example).join("ORACLE");
-    Oracle::parse(&std::fs::read_to_string(path).unwrap()).unwrap()
+fn oracle(example_name: &str) -> Oracle {
+    Oracle::parse(&example(example_name, "ORACLE")).unwrap()
 }
 
 /// The decoded bytes of a published `runtime.hex`.

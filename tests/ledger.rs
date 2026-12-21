@@ -20,15 +20,10 @@ use rattle_evm::scenarios::Scenarios;
 use rattle_evm::tools::anvil::{Node, Outcome};
 use rattle_evm::wrapper::Wrapper;
 
-use common::{declared, load, publish, swap_bytecode, tools, wrapper};
+use common::{declared, example, load, publish, swap_bytecode, tools, wrapper};
 
 /// The real export of `balance_math`, whose items the ledger calls.
 const MATH: &str = "contract/real-balance_math";
-
-fn example(name: &str, file: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name).join(file);
-    std::fs::read_to_string(path).unwrap()
-}
 
 /// Topic 0 of the ledger's event (D1), as hex.
 fn moved_topic() -> String {
@@ -141,7 +136,7 @@ fn the_ledger_scenarios_run_on_anvil() {
     let (_, first) = evmtest::run_scenarios(&dir, &anvil, &oracle, &s).unwrap();
     let (_, second) = evmtest::run_scenarios(&dir, &anvil, &oracle, &s).unwrap();
     assert_eq!(first, second);
-    assert_eq!(first["schema"], evmtest::DEPLOYMENT_SCHEMA);
+    assert_eq!(first["schema"], "rattle-evm.deployment/1");
     assert_eq!(first["steps"].as_array().unwrap().len(), s.steps.len());
 }
 

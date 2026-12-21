@@ -3,7 +3,7 @@ name = "rattle-evm"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
-description = "Experimental translator from one proved Rattle MIR function to EVM bytecode via Yul"
+description = "An experimental compiler from proved Rattle functions and contract plans to EVM bytecode via Yul"
 license = "Apache-2.0"
 publish = false
 

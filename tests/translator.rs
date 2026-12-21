@@ -9,7 +9,7 @@ use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
 use rattle_evm::guard::{guard_crate, parse_table, table_crate};
 use rattle_evm::mir::analysis::{Domain, Model, Shape, domain};
-use rattle_evm::mir::export;
+use rattle_evm::mir::export::{self, CompilerHash};
 use rattle_evm::mir::interp::interpret;
 use rattle_evm::mir::ir::item_id;
 use rattle_evm::mir::validate::validate;
@@ -262,7 +262,7 @@ fn oracles_are_read_strictly() {
 }
 
 fn artifact_files(tag: &str, status: &str) -> Vec<(String, Vec<u8>)> {
-    let manifest = json!({ "schema": artifacts::SCHEMA, "proof": { "status": status }, "tag": tag });
+    let manifest = json!({ "schema": artifacts::SCHEMA_2, "proof": { "status": status }, "tag": tag });
     vec![("build.json".into(), manifest.to_string().into_bytes()), ("runtime.hex".into(), tag.as_bytes().to_vec())]
 }
 
@@ -304,14 +304,17 @@ fn failed_builds_publish_nothing() {
     let try_build = |name: &str, solc: &Path| {
         let bytes = text(name).into_bytes();
         let export = export::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        artifacts::build(&artifacts::Options {
-            export: &export,
-            export_bytes: &bytes,
-            out_root: out.path(),
-            solc,
-            proof: json!({ "status": "unchecked" }),
-            inputs: vec![],
-        })
+        artifacts::build(
+            &artifacts::Options {
+                export: &export,
+                export_bytes: &bytes,
+                out_root: out.path(),
+                solc,
+                proof: json!({ "status": "unchecked" }),
+                inputs: vec![],
+            },
+            None,
+        )
         .map(|_| ())
     };
     let missing_solc = Path::new("/nonexistent/solc");
@@ -374,13 +377,13 @@ fn a_failed_rebuild_keeps_the_previous_artifacts() {
                 inputs: vec![],
             };
             let file = config.map(|c| rattle_evm::wrapper::WrapperFile::from_json(c.into()).unwrap());
-            let err = artifacts::build_wrapped(&opts, file.as_ref()).err().expect("the rebuild fails");
+            let err = artifacts::build(&opts, file.as_ref()).err().expect("the rebuild fails");
             assert!(format!("{err:#}").contains(needle), "{err:#}");
             assert!(tree(&out) == before, "{} changed the artifacts after: {err:#}", solc.display());
         }
 
         if config.is_none() {
-            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/counter.txt");
+            let fixture = common::fixture("counter.txt");
             let run = std::process::Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
                 .arg("translate")
                 .arg(&fixture)
@@ -406,7 +409,7 @@ fn edited_artifacts_fail_verification() {
     let dir = out.path().join("counter");
     let runtime = b"0x00\n".to_vec();
     let manifest = json!({
-        "schema": artifacts::SCHEMA,
+        "schema": artifacts::SCHEMA_2,
         "outputs": { "runtime.hex": { "sha256": artifacts::sha256_hex(&runtime) } },
     });
     let files = vec![("runtime.hex".to_owned(), runtime), ("build.json".to_owned(), manifest.to_string().into_bytes())];
@@ -417,11 +420,34 @@ fn edited_artifacts_fail_verification() {
     assert!(err.contains("runtime.hex"), "{err}");
 }
 
+/// A checked build refuses an export from any compiler but the pinned one, and a pin that is missing or is
+/// not a compiler hash.
+#[test]
+fn the_compiler_pin_admits_only_its_compiler() {
+    let e = load("real-counter");
+    let dir = tempfile::tempdir().unwrap();
+    let pin_path = dir.path().join("COMPILER_HASH");
+    let pin = |text: &str| {
+        std::fs::write(&pin_path, text).unwrap();
+        CompilerHash::read_pin(&pin_path)
+    };
+    e.require_compiler(&pin("178810e5606b0129\n").unwrap(), &pin_path).unwrap();
+    let err = e.require_compiler(&pin("0123456789abcdef").unwrap(), &pin_path).unwrap_err().to_string();
+    assert!(
+        err.contains("read by compiler 178810e5606b0129") && err.contains("pins compiler 0123456789abcdef"),
+        "{err}"
+    );
+    let err = format!("{:#}", pin("0123456789ABCDEF").unwrap_err());
+    assert!(err.contains("is not a compiler pin") && err.contains("16 lowercase hex digits"), "{err}");
+    let err = format!("{:#}", CompilerHash::read_pin(&dir.path().join("missing")).unwrap_err());
+    assert!(err.contains("could not read the compiler pin"), "{err}");
+}
+
 /// A real export of rattle/examples/counter from the pinned compiler (compiler hash 178810e5606b0129).
 #[test]
 fn a_real_export_translates() {
     let e = load("real-counter");
-    assert_eq!(e.compiler, "178810e5606b0129");
+    assert_eq!(e.compiler.to_string(), "178810e5606b0129");
     assert_eq!(e.target, "//examples/counter:counter");
     let f = &e.functions[0];
     validate(f).unwrap();

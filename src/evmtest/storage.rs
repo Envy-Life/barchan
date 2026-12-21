@@ -8,7 +8,8 @@
 
 use anyhow::{Context, Result};
 
-use super::{Malformed, Published, Report, deploy, expected};
+use super::{Malformed, Report, deploy, expected};
+use crate::artifacts::Published;
 use crate::codegen::abi::{AbiFunction, Mutability, word};
 use crate::mir::ir::{Function, IntTy};
 use crate::oracle::Oracle;

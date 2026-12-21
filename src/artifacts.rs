@@ -17,14 +17,12 @@ use crate::mir::validate::validate_export;
 use crate::tools::solc;
 use crate::wrapper::{self, Wrapper, WrapperFile};
 
-/// The manifest schema of a pure contract built from a schema 2 export.
-pub const SCHEMA: &str = "rattle-evm.build/2";
+/// The manifest schema of a pure contract built from a schema 2 export (RFC 0001).
+pub const SCHEMA_2: &str = "rattle-evm.build/2";
 /// The manifest schema of every other build: a contract with a storage (RFC 0002) or caller (RFC 0003) wrapper,
 /// or a pure contract from a schema 3 MIR export (RFC 0004). It records ordered endpoints, source items and the
 /// wrapper, `null` for the pure ABI.
 pub const SCHEMA_3: &str = "rattle-evm.build/3";
-/// The former name of `SCHEMA_3`, which also labels unwrapped builds.
-pub const SCHEMA_WRAPPED: &str = SCHEMA_3;
 /// The manifest schema of a contract plan (RFC 0010): schema 3's layout, with `wrapper` holding the plan.
 pub const SCHEMA_4: &str = "rattle-evm.build/4";
 
@@ -33,19 +31,14 @@ fn layered(schema: &Value) -> bool {
     schema == SCHEMA_3 || schema == SCHEMA_4
 }
 
-/// The manifest schema of a build of `export` with `wrapper`: `build/4` only for a contract plan, so every
-/// earlier build keeps its schema.
+/// The manifest schema of a build of `export` with `wrapper`: `build/4` for a contract plan, `build/2` for a pure
+/// contract from a schema 2 export, and `build/3` otherwise.
 pub fn schema_for(export: &Export, wrapper: Option<&Wrapper>) -> &'static str {
     match wrapper {
         Some(Wrapper::Contract(_)) => SCHEMA_4,
-        w => manifest_schema(export, w.is_some()),
+        None if export.schema == export::SCHEMA => SCHEMA_2,
+        _ => SCHEMA_3,
     }
-}
-
-/// The manifest schema a build of `export` with or without a wrapper records: schema 2 only for a pure contract
-/// from a schema 2 export, so the RFC 0001 manifests are unchanged.
-pub fn manifest_schema(export: &Export, wrapped: bool) -> &'static str {
-    if wrapped || export.schema != export::SCHEMA { SCHEMA_3 } else { SCHEMA }
 }
 /// The `proof.status` of a build whose Rattle proofs were checked.
 pub const PROVED: &str = "proved";
@@ -109,13 +102,8 @@ fn output_names(crate_name: &str, wrapped: bool) -> Vec<String> {
     names
 }
 
-/// Builds the pure contract, under the schema `manifest_schema` picks for `opts.export`.
-pub fn build(opts: &Options) -> Result<Built> {
-    build_wrapped(opts, None)
-}
-
-/// Builds the contract that `wrapper` selects, or the pure one without it, under `manifest_schema`.
-pub fn build_wrapped(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
+/// Builds the contract that `wrapper` selects, or the pure one without it, under the schema `schema_for` picks.
+pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
     let export = opts.export;
     validate_export(export)?;
     let (abi, source) = codegen::contract(export, wrapper.map(|w| &w.wrapper))?;
@@ -156,7 +144,7 @@ pub fn build_wrapped(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Bu
         json!({ "crate": export.crate_name, "target": export.target, "object": yul::object_name(&export.crate_name) }),
     );
     match (schema, wrapper) {
-        (SCHEMA, _) => {
+        (SCHEMA_2, _) => {
             let function = |a: &AbiFunction| {
                 let mut v = source_item(a.backing(export).expect("a pure endpoint has its function"));
                 v["signature"] = a.signature().into();
@@ -175,7 +163,7 @@ pub fn build_wrapped(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Bu
         "rattle",
         json!({
             "revision": crate::RATTLE_REVISION,
-            "compiler_source_hash": export.compiler,
+            "compiler_source_hash": export.compiler.to_string(),
             "max_type_depth": export.max_type_depth,
             "adapter_version": export.adapter_version,
         }),
@@ -301,8 +289,8 @@ pub fn read_verified(dir: &Path) -> Result<Value> {
     let manifest: Value =
         serde_json::from_slice(&fs::read(&path).with_context(|| format!("could not read {}", path.display()))?)
             .with_context(|| format!("{} is not JSON", path.display()))?;
-    if manifest["schema"] != SCHEMA && !layered(&manifest["schema"]) {
-        bail!("{} has schema {}, expected {SCHEMA}, {SCHEMA_3} or {SCHEMA_4}", path.display(), manifest["schema"]);
+    if manifest["schema"] != SCHEMA_2 && !layered(&manifest["schema"]) {
+        bail!("{} has schema {}, expected {SCHEMA_2}, {SCHEMA_3} or {SCHEMA_4}", path.display(), manifest["schema"]);
     }
     let outputs = manifest["outputs"].as_object().with_context(|| format!("{} lists no outputs", path.display()))?;
     for (name, entry) in outputs {

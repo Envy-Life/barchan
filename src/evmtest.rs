@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::artifacts::sha256_hex;
 use crate::codegen::abi::{AbiFunction, AbiType, word};
+use crate::contract::Runner;
 use crate::mir::interp::interpret;
 use crate::mir::ir::Function;
 use crate::oracle::Oracle;
@@ -23,15 +24,14 @@ use crate::tools::solc;
 use crate::vectors::Vectors;
 use crate::wrapper::Wrapper;
 
-/// Reading a published directory moved to `crate::artifacts`; these paths stay for existing callers.
-pub use crate::artifacts::{Published, published};
+use crate::artifacts::{Published, published};
 pub use caller::forwarder_creation;
 
 /// Parameter types at most this wide are tested on every value.
 const EXHAUSTIVE_BITS: u16 = 16;
 
 /// The schema of the deployment record that `test --record` writes (RFC 0006, D9).
-pub const DEPLOYMENT_SCHEMA: &str = "rattle-evm.deployment/1";
+const DEPLOYMENT_SCHEMA: &str = "rattle-evm.deployment/1";
 
 pub struct Report {
     pub passed: Vec<String>,
@@ -64,6 +64,7 @@ pub fn run_contract(
     let Some(Wrapper::Contract(contract)) = &p.wrapper else {
         bail!("{} has no contract plan; VECTORS apply only to an EVM.json version 2 contract", dir.display());
     };
+    plan::testable(contract).with_context(|| format!("{} cannot be tested with VECTORS", dir.display()))?;
     let node = Node::start(anvil)?;
     let mut report = Report { passed: vec![], failed: vec![] };
     let Some(address) = deploy(&node, &p, &mut report)? else { return Ok(report) };
@@ -90,7 +91,7 @@ pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scen
     let Some(Wrapper::Contract(plan)) = &p.wrapper else {
         bail!("{} has no contract plan; SCENARIOS apply only to an EVM.json version 2 contract", dir.display());
     };
-    if !plan.is_stateful() {
+    if plan.runner() != Runner::Scenarios {
         bail!("{} declares no state, events or constructor; test it with VECTORS", dir.display());
     }
     let node = Node::start(anvil)?;

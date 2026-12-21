@@ -13,6 +13,7 @@ use std::path::Path;
 use num_bigint::BigUint;
 
 use rattle_evm::address::Address;
+use rattle_evm::artifacts;
 use rattle_evm::codegen;
 use rattle_evm::codegen::abi::keccak256;
 use rattle_evm::evmtest::{self, Report};
@@ -23,7 +24,7 @@ use rattle_evm::scenarios::{Action, Scenarios};
 use rattle_evm::tools::anvil::{Node, Outcome};
 use rattle_evm::word::to_word;
 
-use common::{declared, load, publish, swap_bytecode, tools, wrapper};
+use common::{declared, example, load, publish, snapshot, swap_bytecode, tools, wrapper};
 
 /// The real export of `rattle/examples/managed_token`, whose items both managed plans call.
 const EXPORT: &str = "managed/real-managed_token";
@@ -108,11 +109,6 @@ fn name(a: &Address) -> &'static str {
 
 fn n(v: &str) -> BigUint {
     v.parse().unwrap()
-}
-
-fn example(name: &str, file: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name).join(file);
-    std::fs::read_to_string(path).unwrap()
 }
 
 /// The managed model at the `managed_token` roots, from its `ORACLE`.
@@ -389,7 +385,7 @@ fn render_scenarios() -> String {
             .to_owned(),
     );
     out.extend(EDGES.iter().map(|l| (*l).to_owned()));
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/token/sequences.json");
+    let path = common::fixture("token/sequences.json");
     let s: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     for seq in s["sequences"].as_array().unwrap() {
         out.push(String::new());
@@ -452,12 +448,7 @@ fn the_managed_scenarios_are_rendered_from_their_sources() {
         s.check_constructor(constructor).unwrap_or_else(|e| panic!("{crate_name}: {e:#}"));
     }
     for example in ["managed_token", "managed_token_alt"] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(example).join("SCENARIOS");
-        if std::env::var_os("RATTLE_EVM_BLESS").is_some() {
-            std::fs::write(&path, &text).unwrap();
-        }
-        let file = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(file == text, "{example}/SCENARIOS is stale; rerun with RATTLE_EVM_BLESS=1 to record");
+        snapshot(&format!("rattle/examples/{example}/SCENARIOS"), &text);
     }
 }
 
@@ -706,7 +697,7 @@ fn the_runner_catches_managed_mutants() {
 /// F by H and by a sender E that holds nothing and has no permission. Every call must act as its immediate
 /// caller, as the model predicts, and never as the transaction's origin. Returns the disagreements.
 fn forwarded_failures(dir: &Path, anvil: &Path) -> Vec<String> {
-    let p = evmtest::published(dir).unwrap();
+    let p = artifacts::published(dir).unwrap();
     let node = Node::start(anvil).unwrap();
     let [h, b, e] = [0x11, 0x22, 0xe0].map(|byte| Address([byte; 20]));
     let supply = BigUint::from(100u8);
