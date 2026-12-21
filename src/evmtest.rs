@@ -28,7 +28,7 @@ use crate::wrapper::Wrapper;
 
 use crate::artifacts::{Published, published};
 pub use caller::forwarder_creation;
-pub use deployments::{ArtifactSet, run_deployments};
+pub use deployments::{ArtifactSet, run_deployments, run_deployments_report};
 
 /// Parameter types at most this wide are tested on every value.
 const EXHAUSTIVE_BITS: u16 = 16;
@@ -68,7 +68,7 @@ pub fn run_contract(
         bail!("{} has no contract plan; VECTORS apply only to an EVM.json version 2 contract", dir.display());
     };
     plan::testable(contract).with_context(|| format!("{} cannot be tested with VECTORS", dir.display()))?;
-    let node = Node::start(anvil)?;
+    let node = Node::start_without_tracing(anvil)?;
     let mut report = Report { passed: vec![], failed: vec![] };
     let Some(address) = deploy(&node, &p, &mut report)? else { return Ok(report) };
     let c = plan::Context {
@@ -90,6 +90,24 @@ pub fn run_contract(
 /// contract from the published creation code. Returns the report and the deployment record (D9), which the
 /// caller keeps only if every check passed.
 pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<(Report, Value)> {
+    let (report, record) = run_scenarios_inner(dir, anvil, oracle, scenarios, true)?;
+    Ok((report, record.expect("record built when requested")))
+}
+
+/// Like [`run_scenarios`], but skips building the JSON deployment record when the caller does not request
+/// `--record`. Every on-chain transaction, trace, getter, supply and storage check still runs identically.
+pub fn run_scenarios_report(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<Report> {
+    let (report, _) = run_scenarios_inner(dir, anvil, oracle, scenarios, false)?;
+    Ok(report)
+}
+
+fn run_scenarios_inner(
+    dir: &Path,
+    anvil: &Path,
+    oracle: &Oracle,
+    scenarios: &Scenarios,
+    keep_record: bool,
+) -> Result<(Report, Option<Value>)> {
     let p = published(dir)?;
     let Some(Wrapper::Contract(plan)) = &p.wrapper else {
         bail!("{} has no contract plan; SCENARIOS apply only to an EVM.json version 2 contract", dir.display());
@@ -100,26 +118,30 @@ pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scen
     let node = Node::start(anvil)?;
     let mut report = Report { passed: vec![], failed: vec![] };
     let steps = match (oracle.ledger(), oracle.token(), oracle.managed()) {
-        (Some(model), None, None) => stateful::run(&node, &p, &model, scenarios, &mut report)?,
-        (None, Some(model), None) => stateful::run(&node, &p, &model, scenarios, &mut report)?,
-        (None, None, Some(model)) => stateful::run(&node, &p, &model, scenarios, &mut report)?,
+        (Some(model), None, None) => stateful::run(&node, &p, &model, scenarios, keep_record, &mut report)?,
+        (None, Some(model), None) => stateful::run(&node, &p, &model, scenarios, keep_record, &mut report)?,
+        (None, None, Some(model)) => stateful::run(&node, &p, &model, scenarios, keep_record, &mut report)?,
         (None, None, None) => {
             bail!("the oracle does not select a stateful model such as `ledger`, `token` or `managed`")
         }
         _ => bail!("the oracle selects more than one of `ledger`, `token` and `managed`; a contract has one model"),
     };
-    let manifest = dir.join("build.json");
-    let build_json = std::fs::read(&manifest).with_context(|| format!("could not read {}", manifest.display()))?;
-    let record = json!({
-        "schema": DEPLOYMENT_SCHEMA,
-        "chain": { "id": node.chain_id()?, "hardfork": solc::EVM_VERSION, "anvil": anvil::VERSION },
-        "artifacts": {
-            "build_json_sha256": sha256_hex(&build_json),
-            "creation_sha256": sha256_hex(&p.creation),
-            "runtime_sha256": sha256_hex(&p.runtime),
-        },
-        "steps": steps,
-    });
+    let record = if keep_record {
+        let manifest = dir.join("build.json");
+        let build_json = std::fs::read(&manifest).with_context(|| format!("could not read {}", manifest.display()))?;
+        Some(json!({
+            "schema": DEPLOYMENT_SCHEMA,
+            "chain": { "id": node.chain_id()?, "hardfork": solc::EVM_VERSION, "anvil": anvil::VERSION },
+            "artifacts": {
+                "build_json_sha256": sha256_hex(&build_json),
+                "creation_sha256": sha256_hex(&p.creation),
+                "runtime_sha256": sha256_hex(&p.runtime),
+            },
+            "steps": steps,
+        }))
+    } else {
+        None
+    };
     Ok((report, record))
 }
 
@@ -144,7 +166,7 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
         bail!("the host run covers a different number of functions than the export");
     }
 
-    let node = Node::start(anvil)?;
+    let node = if p.wrapper.is_none() { Node::start_without_tracing(anvil)? } else { Node::start(anvil)? };
     let mut report = Report { passed: vec![], failed: vec![] };
     let Some(address) = deploy(&node, &p, &mut report)? else { return Ok(report) };
 
@@ -176,10 +198,11 @@ fn unknown_calls(node: &Node, address: &str, functions: &[AbiFunction], report: 
     let selectors: Vec<[u8; 4]> = functions.iter().map(AbiFunction::selector).collect();
     let unknown = (0u32..).map(u32::to_be_bytes).find(|s| !selectors.contains(s)).expect("a free selector");
     let unknown_call = [&unknown[..], &[0u8; 32]].concat();
-    for (name, data) in
-        [("an unknown selector", unknown_call), ("empty calldata", vec![]), ("three bytes of calldata", vec![0xff; 3])]
-    {
-        let got = node.call(address, &data, 0)?;
+    let cases =
+        [("an unknown selector", unknown_call), ("empty calldata", vec![]), ("three bytes of calldata", vec![0xff; 3])];
+    let calls: Vec<(&[u8], u64)> = cases.iter().map(|(_, data)| (data.as_slice(), 0)).collect();
+    let outcomes = node.call_batch(address, &calls)?;
+    for ((name, _), got) in cases.iter().zip(outcomes) {
         report.check(format!("{name} reverts with empty data"), got == Outcome::Reverted(vec![]), || {
             format!("got {got:?}")
         });
@@ -242,6 +265,7 @@ fn function_matrix(
     // Every valid argument: the translator's interpreter, Rattle's interpreter and the independent oracle
     // must agree with each other and with the chain.
     let (mut returns, mut reverts) = (0usize, 0usize);
+    let mut pending = vec![];
     for x in inputs(max, param.bits) {
         let model = match expected(f, oracle, result_max, host, x) {
             Ok(model) => model,
@@ -250,7 +274,11 @@ fn function_matrix(
                 continue;
             }
         };
-        let got = node.call(address, &calldata(word(x)), 0)?;
+        pending.push((x, model, calldata(word(x))));
+    }
+    let calls: Vec<(&[u8], u64)> = pending.iter().map(|(_, _, data)| (data.as_slice(), 0)).collect();
+    let outcomes = node.call_batch(address, &calls)?;
+    for ((x, model, _), got) in pending.into_iter().zip(outcomes) {
         let want = match model {
             Some(y) => Outcome::Returned(word(y).to_vec()),
             None => Outcome::Reverted(vec![]),
@@ -279,8 +307,10 @@ fn function_matrix(
     }
 
     // Calls outside the calling convention.
-    for m in malformed(entry, 0) {
-        let got = node.call(address, &m.data, m.value)?;
+    let cases = malformed(entry, 0);
+    let calls: Vec<(&[u8], u64)> = cases.iter().map(|m| (m.data.as_slice(), m.value)).collect();
+    let outcomes = node.call_batch(address, &calls)?;
+    for (m, got) in cases.iter().zip(outcomes) {
         report.check(format!("{} reverts with empty data", m.what), got == Outcome::Reverted(vec![]), || {
             format!("got {got:?}")
         });

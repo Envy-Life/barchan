@@ -14,7 +14,7 @@
 //! ABI gets the malformed and unknown calls of the single-contract runner. A set without one, such as a
 //! hand-written Solidity reference, skips them: solc's decoder accepts trailing calldata.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
@@ -29,7 +29,7 @@ use crate::contract::Runner;
 use crate::oracle::world::{Kind, Outcome as Expected, World};
 use crate::oracle::{Oracle, selector, word};
 use crate::scenarios::{Deployments, Line, LineKind};
-use crate::tools::anvil::{self, Log, Mined, Node, Outcome, Trace};
+use crate::tools::anvil::{self, Log, Mined, Node, Outcome, ReadAnswer, ReadQuery, Trace};
 use crate::tools::solc;
 use crate::wrapper::Wrapper;
 
@@ -86,6 +86,9 @@ struct Run<'a> {
     world: World,
     current: BTreeMap<String, Address>,
     holders: BTreeMap<Address, BTreeSet<[u8; 32]>>,
+    transfer_topic: [u8; 32],
+    total_supply_sel: Vec<u8>,
+    balance_of_sel: Vec<u8>,
 }
 
 /// Runs `d` on a fresh node against the world model, with `sets` giving every set the file names. Returns
@@ -95,6 +98,27 @@ pub fn run_deployments(
     anvil_path: &Path,
     d: &Deployments,
 ) -> Result<(Report, Value)> {
+    let (report, record) = run_deployments_inner(sets, anvil_path, d, true)?;
+    Ok((report, record.expect("record built when requested")))
+}
+
+/// Like [`run_deployments`], but omits constructing the JSON deployment record when the caller does not
+/// request `--record`. Every on-chain transaction, trace, getter, supply and storage check still runs identically.
+pub fn run_deployments_report(
+    sets: &BTreeMap<String, ArtifactSet>,
+    anvil_path: &Path,
+    d: &Deployments,
+) -> Result<Report> {
+    let (report, _) = run_deployments_inner(sets, anvil_path, d, false)?;
+    Ok(report)
+}
+
+fn run_deployments_inner(
+    sets: &BTreeMap<String, ArtifactSet>,
+    anvil_path: &Path,
+    d: &Deployments,
+    keep_record: bool,
+) -> Result<(Report, Option<Value>)> {
     for (name, set) in &d.contracts {
         let Some(artifacts) = sets.get(set) else { bail!("contract `{name}` deploys set `{set}`, which is not given") };
         for line in d.steps.iter().filter(|l| l.contract == *name) {
@@ -107,56 +131,74 @@ pub fn run_deployments(
     }
     let node = Node::start(anvil_path)?;
     let mut report = Report { passed: vec![], failed: vec![] };
-    let mut r =
-        Run { node: &node, sets, d, world: World::default(), current: BTreeMap::new(), holders: BTreeMap::new() };
-    let mut steps = vec![];
+    let mut r = Run {
+        node: &node,
+        sets,
+        d,
+        world: World::default(),
+        current: BTreeMap::new(),
+        holders: BTreeMap::new(),
+        transfer_topic: keccak256(b"Transfer(address,address,uint256)"),
+        total_supply_sel: selector("totalSupply()"),
+        balance_of_sel: selector("balanceOf(address)"),
+    };
+    let mut steps = if keep_record { Vec::with_capacity(d.steps.len()) } else { vec![] };
     for line in &d.steps {
         let start = report.failed.len();
-        let mut entry = json!({
-            "line": line.line, "text": line.text, "contract": line.contract,
-            "from": line.sender.to_string(), "value": line.value,
+        let mut entry = keep_record.then(|| {
+            json!({
+                "line": line.line, "text": line.text, "contract": line.contract,
+                "from": line.sender.to_string(), "value": line.value,
+            })
         });
         match &line.kind {
-            LineKind::Deploy(creation) => r.deploy(line, creation, &mut entry, &mut report)?,
-            LineKind::Call(words) => r.call(line, words, &mut entry, &mut report)?,
+            LineKind::Deploy(creation) => r.deploy(line, creation, entry.as_mut(), &mut report)?,
+            LineKind::Call(words) => r.call(line, words, entry.as_mut(), &mut report)?,
         }
         if let Err(violation) = r.world.invariant() {
             report.check(format!("{}: the model's invariants hold", label(line)), false, || violation);
         }
-        entry["storage_after"] = r.state(line, &mut report)?;
+        let storage_after = r.state(line, keep_record, &mut report)?;
         report.since(start, format!("{}: agrees with the model", label(line)), true);
-        steps.push(entry);
+        if let (Some(mut entry), Some(after)) = (entry, storage_after) {
+            entry["storage_after"] = after;
+            steps.push(entry);
+        }
     }
     for (name, at) in &r.current {
         if let Some(functions) = &artifacts_of(sets, d, name).functions {
             let address = at.to_string();
-            for entry in functions {
-                for m in malformed(entry, 1) {
-                    let got = node.call(&address, &m.data, m.value)?;
-                    report.check(
-                        format!("{name}: {}: reverts with empty data", m.what),
-                        got == Outcome::Reverted(vec![]),
-                        || format!("{got:?}"),
-                    );
-                }
+            let cases: Vec<_> = functions.iter().flat_map(|entry| malformed(entry, 1)).collect();
+            let calls: Vec<(&[u8], u64)> = cases.iter().map(|m| (m.data.as_slice(), m.value)).collect();
+            let outcomes = node.call_batch(&address, &calls)?;
+            for (m, got) in cases.iter().zip(outcomes) {
+                report.check(
+                    format!("{name}: {}: reverts with empty data", m.what),
+                    got == Outcome::Reverted(vec![]),
+                    || format!("{got:?}"),
+                );
             }
             unknown_calls(&node, &address, functions, &mut report)?;
         }
     }
-    let digests: Map<String, Value> = sets
-        .iter()
-        .map(|(name, s)| {
-            let digest =
-                json!({ "creation_sha256": sha256_hex(&s.creation), "runtime_sha256": sha256_hex(&s.runtime) });
-            (name.clone(), digest)
-        })
-        .collect();
-    let record = json!({
-        "schema": DEPLOYMENTS_SCHEMA,
-        "chain": { "id": node.chain_id()?, "hardfork": solc::EVM_VERSION, "anvil": anvil::VERSION },
-        "sets": digests,
-        "steps": steps,
-    });
+    let record = if keep_record {
+        let digests: Map<String, Value> = sets
+            .iter()
+            .map(|(name, s)| {
+                let digest =
+                    json!({ "creation_sha256": sha256_hex(&s.creation), "runtime_sha256": sha256_hex(&s.runtime) });
+                (name.clone(), digest)
+            })
+            .collect();
+        Some(json!({
+            "schema": DEPLOYMENTS_SCHEMA,
+            "chain": { "id": node.chain_id()?, "hardfork": solc::EVM_VERSION, "anvil": anvil::VERSION },
+            "sets": digests,
+            "steps": steps,
+        }))
+    } else {
+        None
+    };
     Ok((report, record))
 }
 
@@ -171,7 +213,7 @@ impl Run<'_> {
         &mut self,
         line: &Line,
         creation: &crate::scenarios::Creation,
-        entry: &mut Value,
+        entry: Option<&mut Value>,
         report: &mut Report,
     ) -> Result<()> {
         let name = &label(line);
@@ -184,10 +226,12 @@ impl Run<'_> {
         let created = self.node.create_from(&line.sender, &[set.creation.as_slice(), &args].concat(), line.value)?;
         let trace = self.node.trace(&created.mined.hash)?;
         let address = created.address.as_deref().map(Address::parse).transpose()?;
-        entry["kind"] = "deploy".into();
-        entry["args"] = hex_of(&args).into();
-        entry["address"] = created.address.clone().map_or(Value::Null, Value::from);
-        record_tx(&created.mined, &trace, address.unwrap_or(UNCREATED), entry);
+        if let Some(entry) = entry {
+            entry["kind"] = "deploy".into();
+            entry["args"] = hex_of(&args).into();
+            entry["address"] = created.address.clone().map_or(Value::Null, Value::from);
+            record_tx(&created.mined, &trace, address.unwrap_or(UNCREATED), entry);
+        }
         let expected = self.world.deploy(set.kind, address.unwrap_or(UNCREATED), &args, line.value);
         match (expected, address) {
             (Some((next, out)), Some(at)) => {
@@ -212,7 +256,7 @@ impl Run<'_> {
     }
 
     /// Mines one call and checks it against the model, which advances only if the call succeeds.
-    fn call(&mut self, line: &Line, words: &[String], entry: &mut Value, report: &mut Report) -> Result<()> {
+    fn call(&mut self, line: &Line, words: &[String], entry: Option<&mut Value>, report: &mut Report) -> Result<()> {
         let name = &label(line);
         let Some(to) = self.current.get(&line.contract).copied() else {
             bail!("{name}: `{}` is not deployed", line.contract)
@@ -223,10 +267,12 @@ impl Run<'_> {
         let data = action.calldata().expect("a call, not a deployment");
         let mined = self.node.transact_from(&line.sender, &to.to_string(), &data, line.value)?;
         let trace = self.node.trace(&mined.hash)?;
-        entry["kind"] = "call".into();
-        entry["to"] = to.to_string().into();
-        entry["data"] = hex_of(&data).into();
-        record_tx(&mined, &trace, to, entry);
+        if let Some(entry) = entry {
+            entry["kind"] = "call".into();
+            entry["to"] = to.to_string().into();
+            entry["data"] = hex_of(&data).into();
+            record_tx(&mined, &trace, to, entry);
+        }
         match expected {
             Some((next, out)) => {
                 check_outcome(to, &mined, &trace, &out, Some(&out.output), name, report);
@@ -245,8 +291,7 @@ impl Run<'_> {
 
     /// Adds the parties of every `Transfer` in `logs` to its emitter's holders.
     fn note_holders(&mut self, logs: &[Log]) {
-        let transfer = keccak256(b"Transfer(address,address,uint256)");
-        for log in logs.iter().filter(|l| l.topics.len() == 3 && l.topics[0] == transfer) {
+        for log in logs.iter().filter(|l| l.topics.len() == 3 && l.topics[0] == self.transfer_topic) {
             self.holders.entry(log.address).or_default().extend(&log.topics[1..]);
         }
     }
@@ -258,67 +303,125 @@ impl Run<'_> {
         parties
     }
 
-    /// Checks every current deployment's getters and positions against the model, and returns the words at
-    /// those positions for the record.
-    fn state(&self, line: &Line, report: &mut Report) -> Result<Value> {
+    /// Checks every current deployment's getters and positions against the model using a single batched
+    /// JSON-RPC sweep, and returns the words at those positions when `keep_record` is set.
+    fn state(&self, line: &Line, keep_record: bool, report: &mut Report) -> Result<Option<Value>> {
         let name = label(line);
         let parties = self.parties();
-        let mut after = Map::new();
+        struct ContractPlan {
+            contract: String,
+            address: String,
+            getters: Vec<(String, Vec<u8>, Vec<u8>)>,
+            is_token: bool,
+            supply_calls: Vec<Vec<u8>>,
+            positions: Vec<(String, [u8; 32], BigUint)>,
+        }
+        let mut plans = Vec::with_capacity(self.current.len());
         for (contract, at) in &self.current {
             let address = at.to_string();
-            for (what, data, want) in self.world.getters(at, &parties) {
-                let got = self.node.call(&address, &data, 0)?;
-                let want = Outcome::Returned(want);
-                report
-                    .check(format!("{name}: {contract}.{what}"), got == want, || format!("got {got:?}, want {want:?}"));
+            let getters = self.world.getters(at, &parties);
+            let is_token = self.world.kind(at).is_some_and(|k| k.is_token());
+            let mut supply_calls = vec![];
+            if is_token {
+                let mut seen: BTreeSet<&[u8]> = getters.iter().map(|(_, data, _)| data.as_slice()).collect();
+                if seen.insert(self.total_supply_sel.as_slice()) {
+                    supply_calls.push(self.total_supply_sel.clone());
+                }
+                let mut holders = self.holders.get(at).cloned().unwrap_or_default();
+                holders.extend(parties.iter().map(|(_, a)| a.word()));
+                for holder in holders {
+                    let call_data = [self.balance_of_sel.as_slice(), &holder].concat();
+                    if !seen.contains(call_data.as_slice()) {
+                        supply_calls.push(call_data);
+                    }
+                }
             }
-            if self.world.kind(at).is_some_and(|k| k.is_token()) {
-                self.observed_supply(contract, at, &parties, &name, report)?;
-            }
-            let mut words = Map::new();
-            for (what, position, want) in self.world.positions(at, &parties) {
-                let got = self.node.storage_word(&address, &position)?;
-                let want = word(&want).expect("a word");
-                report.check(format!("{name}: {contract}.{what}"), got == want, || hex_of(&got));
-                words.insert(hex_of(&position), hex_of(&got).into());
-            }
-            after.insert(contract.clone(), json!({ "address": address, "words": words }));
+            let positions = self.world.positions(at, &parties);
+            plans.push(ContractPlan {
+                contract: contract.clone(),
+                address,
+                getters,
+                is_token,
+                supply_calls,
+                positions,
+            });
         }
-        Ok(Value::Object(after))
-    }
 
-    /// The token's own `balanceOf` over `parties` and every transfer party must sum to its `totalSupply`.
-    /// Encoded here, not taken from the model, so the check reads the runtime alone.
-    fn observed_supply(
-        &self,
-        contract: &str,
-        at: &Address,
-        parties: &[(String, Address)],
-        name: &str,
-        report: &mut Report,
-    ) -> Result<()> {
-        let address = at.to_string();
-        let read = |data: Vec<u8>| -> Result<Option<BigUint>> {
-            Ok(match self.node.call(&address, &data, 0)? {
-                Outcome::Returned(w) if w.len() == 32 => Some(BigUint::from_bytes_be(&w)),
-                _ => None,
-            })
-        };
-        let supply = read(selector("totalSupply()"))?;
-        let mut holders = self.holders.get(at).cloned().unwrap_or_default();
-        holders.extend(parties.iter().map(|(_, a)| a.word()));
-        let mut sum = Some(BigUint::ZERO);
-        let balance_of = selector("balanceOf(address)");
-        for holder in &holders {
-            let balance = read([balance_of.as_slice(), holder].concat())?;
-            sum = sum.zip(balance).map(|(s, b)| s + b);
+        let mut queries = vec![];
+        for p in &plans {
+            for (_, data, _) in &p.getters {
+                queries.push(ReadQuery::Call { to: &p.address, data, value_wei: 0 });
+            }
+            for data in &p.supply_calls {
+                queries.push(ReadQuery::Call { to: &p.address, data, value_wei: 0 });
+            }
+            for (_, position, _) in &p.positions {
+                queries.push(ReadQuery::Storage { address: &p.address, slot: *position });
+            }
         }
-        report.check(
-            format!("{name}: {contract}: the runtime's balances of the parties sum to its totalSupply"),
-            supply.is_some() && supply == sum,
-            || format!("balanceOf sums to {sum:?}, totalSupply is {supply:?}"),
-        );
-        Ok(())
+        let mut answers = self.node.read_batch(&queries)?.into_iter();
+        let mut after = keep_record.then(Map::new);
+
+        for (p, (_, at)) in plans.iter().zip(&self.current) {
+            let mut observed: HashMap<&[u8], Option<BigUint>> = HashMap::new();
+            for (what, data, want) in &p.getters {
+                let ReadAnswer::Call(got) = answers.next().expect("answer per query") else {
+                    unreachable!("getter query returns call answer");
+                };
+                if p.is_token {
+                    let val = match &got {
+                        Outcome::Returned(w) if w.len() == 32 => Some(BigUint::from_bytes_be(w)),
+                        _ => None,
+                    };
+                    observed.insert(data.as_slice(), val);
+                }
+                let want = Outcome::Returned(want.clone());
+                report.check(format!("{name}: {}.{}", p.contract, what), got == want, || {
+                    format!("got {got:?}, want {want:?}")
+                });
+            }
+            for data in &p.supply_calls {
+                let ReadAnswer::Call(got) = answers.next().expect("answer per query") else {
+                    unreachable!("supply query returns call answer");
+                };
+                let val = match &got {
+                    Outcome::Returned(w) if w.len() == 32 => Some(BigUint::from_bytes_be(w)),
+                    _ => None,
+                };
+                observed.insert(data.as_slice(), val);
+            }
+            if p.is_token {
+                let supply = observed.get(self.total_supply_sel.as_slice()).cloned().flatten();
+                let mut holders = self.holders.get(at).cloned().unwrap_or_default();
+                holders.extend(parties.iter().map(|(_, a)| a.word()));
+                let mut sum = Some(BigUint::ZERO);
+                for holder in &holders {
+                    let call_data = [self.balance_of_sel.as_slice(), holder].concat();
+                    let balance = observed.get(call_data.as_slice()).cloned().flatten();
+                    sum = sum.zip(balance).map(|(s, b)| s + b);
+                }
+                report.check(
+                    format!("{name}: {}: the runtime's balances of the parties sum to its totalSupply", p.contract),
+                    supply.is_some() && supply == sum,
+                    || format!("balanceOf sums to {sum:?}, totalSupply is {supply:?}"),
+                );
+            }
+            let mut words = keep_record.then(Map::new);
+            for (what, position, want) in &p.positions {
+                let ReadAnswer::Storage(got) = answers.next().expect("answer per query") else {
+                    unreachable!("position query returns storage answer");
+                };
+                let want = word(want).expect("a word");
+                report.check(format!("{name}: {}.{}", p.contract, what), got == want, || hex_of(&got));
+                if let Some(words) = words.as_mut() {
+                    words.insert(hex_of(position), hex_of(&got).into());
+                }
+            }
+            if let (Some(after), Some(words)) = (after.as_mut(), words) {
+                after.insert(p.contract.clone(), json!({ "address": p.address, "words": words }));
+            }
+        }
+        Ok(after.map(Value::Object))
     }
 }
 

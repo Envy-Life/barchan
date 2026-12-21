@@ -5,8 +5,15 @@
 //! function and the emitted Yul compute the same positions. Tests compare both with slots that solc's own
 //! layout writes, so neither is trusted alone.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use crate::address::Address;
 use crate::codegen::abi::{keccak256, word};
+
+const ENTRY_CACHE_LIMIT: usize = 4096;
+
+type EntryCache = HashMap<([u8; 32], Address), [u8; 32]>;
 
 /// The Yul function that `map_slot_call` names. A contract that uses mappings declares it once.
 pub const MAP_SLOT_YUL: &str =
@@ -17,12 +24,27 @@ pub fn root(n: u64) -> [u8; 32] {
     word(n.into())
 }
 
-/// The position of `key`'s entry in the mapping at `parent`.
+/// The position of `key`'s entry in the mapping at `parent`. Results are memoized per thread (bounded)
+/// because scenario sweeps query the same party pairs after every step.
 pub fn entry(parent: &[u8; 32], key: &Address) -> [u8; 32] {
-    let mut preimage = [0u8; 64];
-    preimage[..32].copy_from_slice(&key.word());
-    preimage[32..].copy_from_slice(parent);
-    keccak256(&preimage)
+    thread_local! {
+        static CACHE: RefCell<EntryCache> = RefCell::new(HashMap::new());
+    }
+    CACHE.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if let Some(&slot) = map.get(&(*parent, *key)) {
+            return slot;
+        }
+        let mut preimage = [0u8; 64];
+        preimage[..32].copy_from_slice(&key.word());
+        preimage[32..].copy_from_slice(parent);
+        let slot = keccak256(&preimage);
+        if map.len() >= ENTRY_CACHE_LIMIT {
+            map.clear();
+        }
+        map.insert((*parent, *key), slot);
+        slot
+    })
 }
 
 /// The position of the entry for `keys`, outermost first, in the mapping declared at root `n`. With no

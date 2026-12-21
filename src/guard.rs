@@ -38,9 +38,14 @@ impl GeneratedCrate {
         format!("//gen/{}", self.name)
     }
 
-    /// Replaces `<module>/gen/<name>/` with this package. Hold `lock_generated` while writing and building it.
+    /// Replaces `<module>/gen/<name>/` with this package when its on-disk files differ. Leaving an identical
+    /// package untouched preserves Bazel's Skyframe package cache across unchanged and `CONTRACT`-only rebuilds.
+    /// Hold `lock_generated` while writing and building it.
     pub fn write(&self, module: &Path) -> Result<()> {
         let dir = module.join("gen").join(&self.name);
+        if is_up_to_date(&dir, &self.files) {
+            return Ok(());
+        }
         match fs::remove_dir_all(&dir) {
             Err(e) if e.kind() != ErrorKind::NotFound => {
                 return Err(e).with_context(|| format!("could not remove {}", dir.display()));
@@ -54,6 +59,38 @@ impl GeneratedCrate {
         }
         Ok(())
     }
+}
+
+/// Returns `true` iff `dir` already contains exactly the regular files in `expected` with identical bytes
+/// (no missing files, no extra files, no symlinks).
+fn is_up_to_date(dir: &Path, expected: &[(&'static str, String)]) -> bool {
+    let mut actual = std::collections::BTreeMap::new();
+    if !collect_files(dir, dir, &mut actual) || actual.len() != expected.len() {
+        return false;
+    }
+    expected.iter().all(|(rel, text)| actual.get(*rel).is_some_and(|bytes| bytes.as_slice() == text.as_bytes()))
+}
+
+fn collect_files(root: &Path, current: &Path, out: &mut std::collections::BTreeMap<String, Vec<u8>>) -> bool {
+    let Ok(entries) = fs::read_dir(current) else { return false };
+    for entry in entries {
+        let Ok(entry) = entry else { return false };
+        let Ok(ft) = entry.file_type() else { return false };
+        let path = entry.path();
+        if ft.is_dir() {
+            if !collect_files(root, &path, out) {
+                return false;
+            }
+        } else if ft.is_file() {
+            let Ok(rel) = path.strip_prefix(root) else { return false };
+            let Some(rel) = rel.to_str() else { return false };
+            let Ok(bytes) = fs::read(&path) else { return false };
+            out.insert(rel.to_owned(), bytes);
+        } else {
+            return false;
+        }
+    }
+    true
 }
 
 /// Serializes runs that write generated packages under `<module>/gen/`. The lock lasts as long as the file.
@@ -272,4 +309,39 @@ pub fn parse_table(text: &str, expected: &[(&str, u128)]) -> Result<Vec<Vec<u128
         bail!("harness line {}: unexpected `{line}`", i + 1);
     }
     Ok(tables)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_crate_write_skips_identical_and_rewrites_on_change() {
+        let root = std::env::temp_dir().join(format!("rattle-evm-guard-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let crate_a = GeneratedCrate {
+            name: "sample_guard".into(),
+            files: vec![("BUILD.bazel", "a\n".into()), ("src/lib.rt", "b\n".into())],
+        };
+        crate_a.write(&root).unwrap();
+        let build_path = root.join("gen/sample_guard/BUILD.bazel");
+        assert!(is_up_to_date(&root.join("gen/sample_guard"), &crate_a.files));
+
+        // Adding a stray file invalidates up-to-date check and gets cleaned up on rewrite.
+        let stray = root.join("gen/sample_guard/stray.txt");
+        fs::write(&stray, "extra").unwrap();
+        assert!(!is_up_to_date(&root.join("gen/sample_guard"), &crate_a.files));
+        crate_a.write(&root).unwrap();
+        assert!(!stray.exists());
+        assert!(is_up_to_date(&root.join("gen/sample_guard"), &crate_a.files));
+
+        // Changing content rewrites cleanly.
+        let crate_b = GeneratedCrate {
+            name: "sample_guard".into(),
+            files: vec![("BUILD.bazel", "changed\n".into()), ("src/lib.rt", "b\n".into())],
+        };
+        crate_b.write(&root).unwrap();
+        assert_eq!(fs::read_to_string(&build_path).unwrap(), "changed\n");
+        let _ = fs::remove_dir_all(&root);
+    }
 }
