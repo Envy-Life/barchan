@@ -9,6 +9,7 @@ use num_bigint::BigUint;
 
 use crate::codegen::abi::AbiType;
 use crate::mir::ir::IntTy;
+use crate::oracle::pool_math;
 
 /// What an `ORACLE` line expects of a word endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,22 @@ pub enum Words {
     DivMod,
     /// `DivMod` with its two results exchanged: `(a mod b, ⌊a / b⌋)`.
     DivModSwapped,
+    /// RFC 0018's swap terms, `(x, y, d) ↦ (997·d·y, 1000·x + 997·d)` (`pool_math::quote`).
+    PoolQuote,
+    /// RFC 0018's swap with its certificate, `(x, y, d, minOut, q, r) ↦ (out, x + d, y − out)`.
+    PoolSwap,
+    /// `PoolSwap` without the fee, `out = ⌊d·y / (x + d)⌋`: a mutant that the swap's vectors must reject.
+    PoolSwapFeeless,
+    /// RFC 0018's first deposit, `(a, b) ↦ a`.
+    PoolSeed,
+    /// The terms of an added share's cost, `(S, s, r) ↦ (s·r + S − 1, S)`.
+    PoolJoinTerms,
+    /// Adding liquidity with certificates, `pool_math::join`.
+    PoolJoin,
+    /// The terms of a burned share's payout, `(S, s, r) ↦ (s·r, S)`.
+    PoolExitTerms,
+    /// Removing liquidity with certificates, `pool_math::exit`.
+    PoolExit,
 }
 
 impl Words {
@@ -49,6 +66,14 @@ impl Words {
             "select_swapped" => Words::SelectSwapped,
             "divmod" => Words::DivMod,
             "divmod_swapped" => Words::DivModSwapped,
+            "pool_quote" => Words::PoolQuote,
+            "pool_swap" => Words::PoolSwap,
+            "pool_swap_feeless" => Words::PoolSwapFeeless,
+            "pool_seed" => Words::PoolSeed,
+            "pool_join_terms" => Words::PoolJoinTerms,
+            "pool_join" => Words::PoolJoin,
+            "pool_exit_terms" => Words::PoolExitTerms,
+            "pool_exit" => Words::PoolExit,
             _ => return None,
         })
     }
@@ -58,7 +83,12 @@ impl Words {
         const DIVISOR: AbiType = AbiType::Int(IntTy::U64);
         match self {
             Words::Transfer | Words::TransferSwapped => &[AbiType::Uint256; 3],
-            Words::Covers | Words::Spend | Words::Mul | Words::DivMod | Words::DivModSwapped => &[AbiType::Uint256; 2],
+            Words::Covers | Words::Spend | Words::Mul | Words::DivMod | Words::DivModSwapped | Words::PoolSeed => {
+                &[AbiType::Uint256; 2]
+            }
+            Words::PoolQuote | Words::PoolJoinTerms | Words::PoolExitTerms => &[AbiType::Uint256; 3],
+            Words::PoolSwap | Words::PoolSwapFeeless => &[AbiType::Uint256; 6],
+            Words::PoolJoin | Words::PoolExit => &[AbiType::Uint256; 11],
             Words::Div => &[AbiType::Uint256, DIVISOR],
             Words::Select | Words::SelectSwapped => &[DIVISOR, AbiType::Uint256, AbiType::Uint256, DIVISOR],
         }
@@ -114,6 +144,15 @@ impl Words {
                 let r = a % b;
                 Some(if self == Words::DivMod { vec![q, r] } else { vec![r, q] })
             }
+            (Words::PoolQuote, [x, y, d]) => pool_math::quote(x, y, d).map(|(num, den)| vec![num, den]),
+            (Words::PoolSwap | Words::PoolSwapFeeless, _) => {
+                pool_math::swap(args.try_into().expect("six words"), self == Words::PoolSwap)
+            }
+            (Words::PoolSeed, [a, b]) => pool_math::seed(a, b),
+            (Words::PoolJoinTerms, [total, s, r]) => pool_math::join_terms(total, s, r),
+            (Words::PoolJoin, _) => pool_math::join(args.try_into().expect("eleven words")),
+            (Words::PoolExitTerms, [total, s, r]) => pool_math::exit_terms(total, s, r),
+            (Words::PoolExit, _) => pool_math::exit(args.try_into().expect("eleven words")),
             _ => unreachable!("expand gives one word per input"),
         }
     }

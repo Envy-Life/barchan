@@ -19,8 +19,12 @@ pub const VERSION: &str = "1.5.1";
 /// Anvil's default chain id, which tells our node apart from another server on the same port.
 const CHAIN_ID: &str = "0x7a69";
 const START_ATTEMPTS: usize = 3;
-/// Explicit gas for mined transactions, so Anvil never estimates (and rejects) a deliberately reverting one.
+/// Explicit gas for mined calls, so Anvil never estimates (and rejects) a deliberately reverting one. Tests
+/// rely on this exact amount to tell a mined call from an `eth_call`.
 const TX_GAS: u64 = 1_000_000;
+/// Explicit gas for mined creations: enough for RFC 0018's unoptimized Solidity reference pool, whose code
+/// deposit alone exceeds `TX_GAS`.
+const CREATE_GAS: u64 = 10_000_000;
 const RECEIPT_WAIT: Duration = Duration::from_secs(5);
 
 /// A running node. Dropping it kills the process.
@@ -93,11 +97,23 @@ pub struct Store {
     pub value: [u8; 32],
 }
 
+/// One SSTORE that a transaction committed, with the account whose storage it wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Committed {
+    /// The account whose storage the SSTORE wrote, or `None` for the transaction's own target or created
+    /// contract, which the trace does not name.
+    pub owner: Option<Address>,
+    pub store: Store,
+}
+
 /// What a mined transaction executed, from its opcode trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trace {
     /// Every SSTORE in execution order, including any that a revert rolled back.
     pub stores: Vec<Store>,
+    /// Every SSTORE that the transaction committed, in execution order, with the account it wrote (RFC 0018).
+    /// A store in a frame that reverted, or in any frame of a failed transaction, is absent.
+    pub committed: Vec<Committed>,
     /// Whether execution ended in a revert or other failure.
     pub failed: bool,
     /// The return data, or the revert data of a failed transaction.
@@ -246,9 +262,10 @@ impl Node {
     /// holds only it and the transaction left gas unused: an out-of-gas failure is not a revert.
     fn mine(&self, from: &str, to: Option<&str>, data: &[u8], value_wei: u64) -> Result<Value> {
         let block = self.block_number()?;
+        let gas = if to.is_some() { TX_GAS } else { CREATE_GAS };
         let mut tx = json!({
             "from": from, "data": format!("0x{}", hex::encode(data)),
-            "value": format!("0x{value_wei:x}"), "gas": format!("0x{TX_GAS:x}"),
+            "value": format!("0x{value_wei:x}"), "gas": format!("0x{gas:x}"),
         });
         if let Some(to) = to {
             tx["to"] = to.into();
@@ -274,8 +291,8 @@ impl Node {
         if mined["transactions"] != json!([hash]) {
             bail!("block {} holds other transactions than {hash}: {}", block + 1, mined["transactions"]);
         }
-        if quantity(&receipt["gasUsed"])? >= TX_GAS {
-            bail!("{hash} used all {TX_GAS} gas; an out-of-gas failure is not a revert");
+        if quantity(&receipt["gasUsed"])? >= gas {
+            bail!("{hash} used all {gas} gas; an out-of-gas failure is not a revert");
         }
         Ok(receipt)
     }
@@ -296,7 +313,8 @@ impl Node {
             let [.., value, slot] = stack.as_slice() else { bail!("short SSTORE stack in {hash}") };
             stores.push(Store { slot: parse_word(slot)?, value: parse_word(value)? });
         }
-        Ok(Trace { stores, failed, output })
+        let committed = if failed { vec![] } else { committed(steps).with_context(|| format!("trace of {hash}"))? };
+        Ok(Trace { stores, committed, failed, output })
     }
 
     /// The raw word in `slot` of `address` at the latest block.
@@ -329,6 +347,78 @@ impl Node {
     fn block_number(&self) -> Result<u64> {
         quantity(&self.rpc("eth_blockNumber", json!([]))?)
     }
+}
+
+/// A call frame of a trace: whose storage it writes, and the stores it and its returned children made.
+struct Frame {
+    owner: Owner,
+    stores: Vec<Committed>,
+}
+
+/// Whose storage a frame writes.
+#[derive(Clone, Copy)]
+enum Owner {
+    Top,
+    Account(Address),
+    /// A frame that a CREATE or CREATE2 started, whose address the trace does not give.
+    Created,
+}
+
+/// The SSTOREs of a successful transaction's opcode trace that no revert undid, each with the account whose
+/// storage it wrote. Frames are told apart by the `depth` field: a CALL writes its callee's storage, a
+/// CALLCODE or DELEGATECALL the caller's, and a STATICCALL nothing. When a frame returns, the word its call
+/// pushed, on top of the next step's stack, says whether it succeeded; a frame that failed keeps nothing. A
+/// call to an account without code runs no steps and opens no frame. A store inside a creation is an error.
+fn committed(steps: &[Value]) -> Result<Vec<Committed>> {
+    let mut frames = vec![Frame { owner: Owner::Top, stores: vec![] }];
+    let mut pending: Option<Owner> = None;
+    for (i, step) in steps.iter().enumerate() {
+        let depth = step["depth"].as_u64().with_context(|| format!("step {i} has no depth"))? as usize;
+        let stack = step["stack"].as_array().with_context(|| format!("step {i} has no stack"))?;
+        if depth > frames.len() {
+            let owner = pending.take().with_context(|| format!("step {i} enters a frame without a call"))?;
+            if depth != frames.len() + 1 {
+                bail!("step {i} enters depth {depth} from {}", frames.len());
+            }
+            frames.push(Frame { owner, stores: vec![] });
+        } else {
+            pending = None;
+        }
+        while depth < frames.len() {
+            let child = frames.pop().expect("a child frame");
+            let returned =
+                stack.last().map(parse_word).transpose()?.with_context(|| format!("step {i}: no call result"))?;
+            if returned[31] == 1 && returned[..31].iter().all(|b| *b == 0) {
+                frames.last_mut().expect("a parent frame").stores.extend(child.stores);
+            }
+        }
+        let current = frames.last().expect("a frame").owner;
+        let target = |at: usize| -> Result<Owner> {
+            let word = stack.len().checked_sub(at).and_then(|k| stack.get(k)).context("a short call stack")?;
+            Ok(Owner::Account(Address(parse_word(word)?[12..].try_into().expect("20 bytes"))))
+        };
+        match step["op"].as_str().unwrap_or_default() {
+            "SSTORE" => {
+                let [.., value, slot] = stack.as_slice() else { bail!("step {i}: short SSTORE stack") };
+                let owner = match current {
+                    Owner::Top => None,
+                    Owner::Account(a) => Some(a),
+                    Owner::Created => bail!("step {i}: a store inside a creation, whose address the trace omits"),
+                };
+                let store = Store { slot: parse_word(slot)?, value: parse_word(value)? };
+                frames.last_mut().expect("a frame").stores.push(Committed { owner, store });
+            }
+            // The callee is the second word from the top, under the gas.
+            "CALL" => pending = Some(target(2)?),
+            "CALLCODE" | "DELEGATECALL" | "STATICCALL" => pending = Some(current),
+            "CREATE" | "CREATE2" => pending = Some(Owner::Created),
+            _ => {}
+        }
+    }
+    if frames.len() != 1 {
+        bail!("the trace ends inside a call at depth {}", frames.len());
+    }
+    Ok(frames.pop().expect("the top frame").stores)
 }
 
 /// An address as a node reports it, in any letter case.
@@ -365,4 +455,47 @@ fn parse_word(v: &Value) -> Result<[u8; 32]> {
     }
     let bytes = hex::decode(format!("{s:0>64}")).with_context(|| format!("not a hex word: {v}"))?;
     Ok(bytes.try_into().expect("64 hex digits are 32 bytes"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One opcode step at `depth` with `stack`, top last.
+    fn step(depth: u64, op: &str, stack: &[&str]) -> Value {
+        json!({ "depth": depth, "op": op, "stack": stack })
+    }
+
+    /// A store in a reverted child is dropped, a DELEGATECALL writes its caller's storage, a call to an account
+    /// without code opens no frame, and the transaction's own stores have no named owner.
+    #[test]
+    fn committed_stores_follow_the_frames() {
+        const AA: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const BB: &str = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const CC: &str = "0xcccccccccccccccccccccccccccccccccccccccc";
+        // CALL's stack, top last: retLength, retOffset, argsLength, argsOffset, value, address, gas.
+        let call = |to| step(1, "CALL", &["0x0", "0x0", "0x0", "0x0", "0x0", to, "0xffff"]);
+        let steps = vec![
+            step(1, "SSTORE", &["0x5", "0x1"]),
+            call(AA),
+            step(2, "SSTORE", &["0x7", "0x2"]),
+            step(2, "REVERT", &["0x0", "0x0"]),
+            step(1, "POP", &["0x0"]),
+            call(BB),
+            step(2, "DELEGATECALL", &["0x0", "0x0", "0x0", "0x0", "0xdd", "0xffff"]),
+            step(3, "SSTORE", &["0x9", "0x3"]),
+            step(3, "STOP", &[]),
+            step(2, "POP", &["0x1"]),
+            step(2, "STOP", &[]),
+            step(1, "POP", &["0x1"]),
+            call(CC),
+            step(1, "POP", &["0x1"]),
+            step(1, "STOP", &[]),
+        ];
+        let got: Vec<(Option<Address>, u8)> =
+            committed(&steps).unwrap().into_iter().map(|c| (c.owner, c.store.slot[31])).collect();
+        assert_eq!(got, [(None, 1), (Some(Address([0xbb; 20])), 3)]);
+        let created = [step(1, "CREATE", &["0x0", "0x0", "0x0"]), step(2, "SSTORE", &["0x1", "0x1"])];
+        assert!(committed(&created).is_err(), "a store inside a creation has no known owner");
+    }
 }

@@ -1,10 +1,10 @@
-//! Runs a pinned `solc` in standard JSON mode on a Yul object.
+//! Runs a pinned `solc` in standard JSON mode on a Yul object, or on a hand-written Solidity contract (RFC 0018).
 
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 pub const VERSION: &str = "0.8.30+commit.73712a01";
@@ -27,8 +27,8 @@ pub fn check_version(solc: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Compiles the Yul `object` in `yul`, a source named `file_name`, without the optimizer.
 pub fn compile(solc: &Path, file_name: &str, object: &str, yul: &str) -> Result<Compiled> {
-    check_version(solc)?;
     let input = json!({
         "language": "Yul",
         "sources": { file_name: { "content": yul } },
@@ -38,6 +38,34 @@ pub fn compile(solc: &Path, file_name: &str, object: &str, yul: &str) -> Result<
             "outputSelection": { "*": { "*": ["evm.bytecode.object", "evm.deployedBytecode.object"] } },
         },
     });
+    let output = standard_json(solc, &input, "the generated Yul")?;
+    code(&output["contracts"][file_name][object]["evm"], object)
+}
+
+/// RFC 0018: compiles the one contract of a hand-written Solidity file, such as a test double, without the
+/// optimizer. Fails unless the file defines exactly one contract.
+pub fn compile_solidity(solc: &Path, path: &Path) -> Result<Compiled> {
+    let source = std::fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
+    let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let input = json!({
+        "language": "Solidity",
+        "sources": { &file_name: { "content": source } },
+        "settings": {
+            "evmVersion": EVM_VERSION,
+            "optimizer": { "enabled": false },
+            "outputSelection": { "*": { "*": ["evm.bytecode.object", "evm.deployedBytecode.object"] } },
+        },
+    });
+    let output = standard_json(solc, &input, &path.display().to_string())?;
+    let contracts = output["contracts"][&file_name].as_object().cloned().unwrap_or_default();
+    let [(name, contract)] = <[(String, Value); 1]>::try_from(contracts.into_iter().collect::<Vec<_>>())
+        .map_err(|found| anyhow!("{} must define exactly one contract; it defines {}", path.display(), found.len()))?;
+    code(&contract["evm"], &name)
+}
+
+/// Runs `solc --standard-json` on `input` and returns its output, failing on any error it reports about `what`.
+fn standard_json(solc: &Path, input: &Value, what: &str) -> Result<Value> {
+    check_version(solc)?;
     let mut child = Command::new(solc)
         .arg("--standard-json")
         .stdin(Stdio::piped())
@@ -64,10 +92,13 @@ pub fn compile(solc: &Path, file_name: &str, object: &str, yul: &str) -> Result<
         .map(|e| e["formattedMessage"].as_str().or(e["message"].as_str()).unwrap_or("unknown error").trim().to_owned())
         .collect();
     if !errors.is_empty() {
-        bail!("solc rejected the generated Yul:\n{}", errors.join("\n"));
+        bail!("solc rejected {what}:\n{}", errors.join("\n"));
     }
+    Ok(output)
+}
 
-    let evm = &output["contracts"][file_name][object]["evm"];
+/// The creation and runtime code in a contract's `evm` output.
+fn code(evm: &Value, object: &str) -> Result<Compiled> {
     let code = |key: &str| -> Result<Vec<u8>> {
         let hex_text = evm[key]["object"].as_str().unwrap_or_default();
         if hex_text.is_empty() {

@@ -17,11 +17,26 @@
 //! <endpoint> select_swapped          the same with k = 0 and k = 1 exchanged
 //! <endpoint> divmod                  (a, b) ↦ (⌊a / b⌋, a mod b), defined when b ≠ 0   (RFC 0018)
 //! <endpoint> divmod_swapped          the same with the results exchanged
+//! <endpoint> pool_quote              (x, y, d) ↦ (997·d·y, 1000·x + 997·d) for amounts at most 2¹¹² − 1   (RFC 0018)
+//! <endpoint> pool_swap               (x, y, d, minOut, q, r) ↦ (out, x + d, y − out), out = ⌊997·d·y / (1000·x + 997·d)⌋
+//! <endpoint> pool_swap_feeless       the same with out = ⌊d·y / (x + d)⌋, a mutant
+//! <endpoint> pool_seed               (a, b) ↦ a
+//! <endpoint> pool_join_terms         (S, s, r) ↦ (s·r + S − 1, S)
+//! <endpoint> pool_join               (S, o, s, rx, ry, maxX, maxY, qx, ex, qy, ey) ↦ (cx, cy, rx + cx, ry + cy, S + s, o + s)
+//! <endpoint> pool_exit_terms         (S, s, r) ↦ (s·r, S)
+//! <endpoint> pool_exit               (S, o, s, rx, ry, minX, minY, qx, ex, qy, ey) ↦ (px, py, rx − px, ry − py, S − s, o − s)
 //! ledger supply <R> balances <R>     RFC 0006's ledger, with its fields at these roots (`ledger`)
 //! token supply <R> balances <R> allowances <R>   RFC 0007's token, likewise (`token`)
 //! managed owner <R> minters <R> supply <R> balances <R> allowances <R>
 //!                                    RFC 0017's managed token, likewise (`managed`)
+//! pool tokenX <R> tokenY <R> reserveX <R> reserveY <R> totalShares <R> shares <R>
+//!                                    RFC 0018's pool, likewise (`pool`)
+//! double supply <R> balances <R> allowances <R> mode <R> nth <R> calls <R>
+//!                                    RFC 0018's misbehaving token, likewise (`double`)
 //! ```
+//!
+//! A pool or double line describes one artifact set of a multi-contract `SCENARIOS` file, which
+//! `world::World` runs together with the `token` sets it names.
 //!
 //! A word line names a contract plan's ABI endpoint rather than a MIR function, so the binding of words to
 //! limbs and the result order are what the test observes.
@@ -44,13 +59,19 @@ use anyhow::{Result, anyhow, bail};
 
 use crate::mir::export::decimal;
 
+pub(crate) mod double;
 pub(crate) mod ledger;
 pub mod managed;
+pub mod pool;
+pub(crate) mod pool_math;
 pub mod token;
 pub(crate) mod words;
+pub mod world;
 
+pub(crate) use double::DoubleModel;
 pub(crate) use ledger::LedgerModel;
 pub use managed::ManagedModel;
+pub(crate) use pool::PoolModel;
 pub(crate) use token::TokenModel;
 pub(crate) use words::Words;
 
@@ -83,6 +104,11 @@ pub struct Effect {
 /// The 4-byte selector of `signature`.
 pub fn selector(signature: &str) -> Vec<u8> {
     keccak256(signature.as_bytes())[..4].to_vec()
+}
+
+/// The ABI word `true`, which a successful ERC-20 call returns.
+pub fn true_word() -> Vec<u8> {
+    word(&BigUint::from(1u8)).expect("a word").to_vec()
 }
 
 /// The 32-byte big-endian word of `v`, or `None` above `2²⁵⁶ − 1`.
@@ -178,6 +204,10 @@ pub enum Expected {
     Token(TokenModel),
     /// RFC 0017's managed token model, under the name `managed`.
     Managed(ManagedModel),
+    /// RFC 0018's pool model, under the name `pool`.
+    Pool(PoolModel),
+    /// RFC 0018's misbehaving token, under the name `double`.
+    Double(DoubleModel),
 }
 
 impl Expected {
@@ -187,7 +217,12 @@ impl Expected {
             Expected::Add { k } => x.checked_add(k)?,
             Expected::Piecewise { t, a, .. } if x < t => x.checked_add(a)?,
             Expected::Piecewise { t, m, .. } => (x - t).checked_mul(m)?,
-            Expected::Words(_) | Expected::Ledger(_) | Expected::Token(_) | Expected::Managed(_) => return None,
+            Expected::Words(_)
+            | Expected::Ledger(_)
+            | Expected::Token(_)
+            | Expected::Managed(_)
+            | Expected::Pool(_)
+            | Expected::Double(_) => return None,
         };
         (y <= max).then_some(y)
     }
@@ -205,7 +240,7 @@ impl Oracle {
         for (i, line) in text.lines().enumerate() {
             let bad = || {
                 anyhow!(
-                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers|spend|mul|div|select|select_swapped|divmod|divmod_swapped` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>` or `managed owner <R> minters <R> supply <R> balances <R> allowances <R>`, found `{line}`",
+                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers|spend|mul|div|select|select_swapped|divmod|divmod_swapped|pool_quote|pool_swap|pool_swap_feeless|pool_seed|pool_join_terms|pool_join|pool_exit_terms|pool_exit` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>` or `managed owner <R> minters <R> supply <R> balances <R> allowances <R>` or `pool tokenX <R> tokenY <R> reserveX <R> reserveY <R> totalShares <R> shares <R>` or `double supply <R> balances <R> allowances <R> mode <R> nth <R> calls <R>`, found `{line}`",
                     i + 1
                 )
             };
@@ -241,6 +276,30 @@ impl Oracle {
                     let [owner_root, minters_root, supply_root, balances_root, allowances_root] = roots;
                     let token = TokenModel { supply_root, balances_root, allowances_root };
                     ("managed", Expected::Managed(ManagedModel { owner_root, minters_root, token }))
+                }
+                ["pool", "tokenX", x, "tokenY", y, "reserveX", rx, "reserveY", ry, "totalShares", t, "shares", sh] => {
+                    let root = |r: &str| decimal::<u64>(r).map_err(|_| bad());
+                    let roots = [root(x)?, root(y)?, root(rx)?, root(ry)?, root(t)?, root(sh)?];
+                    distinct(&roots, "the pool's", i)?;
+                    let [token_x_root, token_y_root, reserve_x_root, reserve_y_root, total_shares_root, shares_root] =
+                        roots;
+                    let m = PoolModel {
+                        token_x_root,
+                        token_y_root,
+                        reserve_x_root,
+                        reserve_y_root,
+                        total_shares_root,
+                        shares_root,
+                    };
+                    ("pool", Expected::Pool(m))
+                }
+                ["double", "supply", s, "balances", b, "allowances", a, "mode", m, "nth", n, "calls", c] => {
+                    let root = |r: &str| decimal::<u64>(r).map_err(|_| bad());
+                    let roots = [root(s)?, root(b)?, root(a)?, root(m)?, root(n)?, root(c)?];
+                    distinct(&roots, "the double's", i)?;
+                    let [supply_root, balances_root, allowances_root, mode_root, nth_root, calls_root] = roots;
+                    let token = TokenModel { supply_root, balances_root, allowances_root };
+                    ("double", Expected::Double(DoubleModel { token, mode_root, nth_root, calls_root }))
                 }
                 [name, keyword] if Words::parse(keyword).is_some() => {
                     (*name, Expected::Words(Words::parse(keyword).expect("matched")))
@@ -312,9 +371,33 @@ impl Oracle {
         }
     }
 
+    /// RFC 0018's pool model, if the oracle selects it.
+    pub fn pool(&self) -> Option<PoolModel> {
+        match self.expected("pool")? {
+            Expected::Pool(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    /// RFC 0018's misbehaving token, if the oracle selects it.
+    pub fn double(&self) -> Option<DoubleModel> {
+        match self.expected("double")? {
+            Expected::Double(m) => Some(m),
+            _ => None,
+        }
+    }
+
     pub fn lists(&self, function: &str) -> bool {
         self.expected(function).is_some()
     }
+}
+
+/// Fails, naming `ORACLE` line `i + 1` and `whose` roots, unless every root differs.
+fn distinct(roots: &[u64], whose: &str, i: usize) -> Result<()> {
+    if roots.iter().enumerate().any(|(k, r)| roots[..k].contains(r)) {
+        bail!("ORACLE line {}: {whose} roots must differ", i + 1);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -346,6 +429,22 @@ mod tests {
             "managed owner 3 minters 3 supply 0 balances 1 allowances 2",
             "managed owner 3 minters 4 supply 0 balances 1 allowances 0",
             "managed owner 3 minters 4 supply 0 balances 1",
+        ] {
+            assert!(Oracle::parse(bad).is_err(), "`{bad}` was accepted");
+        }
+    }
+
+    #[test]
+    fn the_pool_and_double_lines_name_six_distinct_roots() {
+        let o = Oracle::parse("pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5\n").unwrap();
+        assert_eq!(o.pool().unwrap().roots(), [0, 1, 2, 3, 4, 5]);
+        assert_eq!((o.token(), o.double()), (None, None));
+        let d = Oracle::parse("double supply 0 balances 1 allowances 2 mode 3 nth 4 calls 5").unwrap().double();
+        assert_eq!(d.map(|d| (d.token.allowances_root, d.calls_root)), Some((2, 5)));
+        for bad in [
+            "pool tokenX 0 tokenY 0 reserveX 2 reserveY 3 totalShares 4 shares 5",
+            "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4",
+            "double supply 0 balances 1 allowances 2 mode 3 nth 4 calls 4",
         ] {
             assert!(Oracle::parse(bad).is_err(), "`{bad}` was accepted");
         }

@@ -18,7 +18,7 @@ use num_bigint::BigUint;
 use crate::address::Address;
 use crate::codegen::abi::{AbiType, keccak256};
 use crate::layout;
-use crate::oracle::{Effect, ExpectedLog, Stateful, constructor_args, selector, word};
+use crate::oracle::{Effect, ExpectedLog, Stateful, constructor_args, selector, true_word, word};
 use crate::scenarios::Action;
 use crate::vectors::SplitMix64;
 
@@ -215,7 +215,7 @@ impl TokenModel {
     /// The positions a successful `call` from `caller` writes. Every balance move between distinct accounts
     /// writes both balances, a self-transfer writes none, and `approve` and every `transferFrom` write the
     /// allowance, even when its value does not change.
-    fn writes(&self, caller: Address, call: &Call) -> Vec<[u8; 32]> {
+    pub(crate) fn writes(&self, caller: Address, call: &Call) -> Vec<[u8; 32]> {
         let moved = |from: Address, to: Address| {
             if from == to { vec![] } else { vec![self.balance_slot(&from), self.balance_slot(&to)] }
         };
@@ -277,14 +277,17 @@ impl Stateful for TokenModel {
             | Action::Grant { .. }
             | Action::Revoke { .. }
             | Action::Mint { .. }
-            | Action::Burn { .. } => bail!("the token model has no {action:?}"),
+            | Action::Burn { .. }
+            | Action::Swap { .. }
+            | Action::Seed { .. }
+            | Action::AddLiquidity { .. }
+            | Action::RemoveLiquidity { .. } => bail!("the token model has no {action:?}"),
         };
         if value != 0 {
             return Ok(None);
         }
         let Some(event) = t.apply(*sender, &call) else { return Ok(None) };
-        let one = word(&BigUint::from(1u8)).expect("a word").to_vec();
-        Ok(Some(Effect { logs: vec![log(&event)], writes: self.writes(*sender, &call), output: one }))
+        Ok(Some(Effect { logs: vec![log(&event)], writes: self.writes(*sender, &call), output: true_word() }))
     }
 
     fn getters(&self, t: &Token, accounts: &[(String, Address)]) -> Vec<(String, Vec<u8>, BigUint)> {
