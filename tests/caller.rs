@@ -176,7 +176,7 @@ fn caller_builds_record_the_policy_and_endpoints() {
         ])
     );
     assert_eq!(std::fs::read_to_string(dir.join("EVM.json")).unwrap(), config(A));
-    assert_eq!(evmtest::published(&dir).unwrap().wrapper, Some(wrapper(&config(A))));
+    assert_eq!(artifacts::published(&dir).unwrap().wrapper, Some(wrapper(&config(A))));
 }
 
 /// Swapping in another valid policy is caught before a node starts, even with its output digest updated.

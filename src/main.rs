@@ -187,14 +187,17 @@ fn run(cli: Cli) -> Result<()> {
         Cmd::Translate { mir, out, solc } => {
             let bytes = fs::read(&mir).with_context(|| format!("could not read {}", mir.display()))?;
             let export = parse_export(&bytes, &mir)?;
-            let built = artifacts::build(&artifacts::Options {
-                export: &export,
-                export_bytes: &bytes,
-                out_root: &out,
-                solc: &solc,
-                proof: json!({ "status": "unchecked", "note": "translated directly from a MIR export; no Rattle proof was bound" }),
-                inputs: vec![],
-            })?;
+            let built = artifacts::build(
+                &artifacts::Options {
+                    export: &export,
+                    export_bytes: &bytes,
+                    out_root: &out,
+                    solc: &solc,
+                    proof: json!({ "status": "unchecked", "note": "translated directly from a MIR export; no Rattle proof was bound" }),
+                    inputs: vec![],
+                },
+                None,
+            )?;
             println!("Rattle proof: UNCHECKED (translate does not run or bind a Rattle proof)");
             report_built(&built);
             Ok(())
@@ -408,7 +411,7 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
             "functions": guard_functions,
         },
     });
-    let built = artifacts::build_wrapped(
+    let built = artifacts::build(
         &artifacts::Options {
             export: &export,
             export_bytes: &export_bytes,

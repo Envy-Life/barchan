@@ -13,6 +13,7 @@ use num_bigint::BigUint;
 use serde_json::Value;
 
 use rattle_evm::address::Address;
+use rattle_evm::artifacts;
 use rattle_evm::codegen;
 use rattle_evm::codegen::abi::keccak256;
 use rattle_evm::evmtest::{self, Report};
@@ -448,7 +449,7 @@ fn calldata(call: &Call) -> Vec<u8> {
 /// F by a sender E that holds nothing and is approved for nothing. Every call must act as F, as the model
 /// predicts, and never as E, the transaction's origin. Returns the disagreements.
 fn forwarded_failures(dir: &Path, anvil: &Path) -> Vec<String> {
-    let p = evmtest::published(dir).unwrap();
+    let p = artifacts::published(dir).unwrap();
     let node = Node::start(anvil).unwrap();
     let [h, b, s, e] = [0x11, 0x22, 0x33, 0xe0].map(|byte| Address([byte; 20]));
     let supply = BigUint::from(100u8);

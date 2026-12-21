@@ -88,7 +88,7 @@ pub fn publish(out: &Path, solc: &Path, fixture: &str, config: Option<&str>) -> 
         inputs: vec![],
     };
     let file = config.map(|c| WrapperFile::from_json(c.as_bytes().to_vec()).unwrap());
-    artifacts::build_wrapped(&opts, file.as_ref()).unwrap().dir
+    artifacts::build(&opts, file.as_ref()).unwrap().dir
 }
 
 /// The published `build.json` of `dir`.

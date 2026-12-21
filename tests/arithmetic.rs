@@ -8,7 +8,7 @@ mod common;
 
 use std::path::Path;
 
-use common::{generate, load, text};
+use common::{generate, load, text, wrapper};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
 use rattle_evm::guard::{guard_crate, manifest_entry, table_crate};
@@ -420,7 +420,8 @@ fn an_unused_multiplication_still_bounds_the_input() {
 fn the_manifest_schema_follows_the_export() {
     let quote = export::parse(&real("quote")).unwrap();
     let counter = load("real-counter");
-    assert_eq!(artifacts::manifest_schema(&quote, false), artifacts::SCHEMA_3);
-    assert_eq!(artifacts::manifest_schema(&counter, false), artifacts::SCHEMA);
-    assert_eq!(artifacts::manifest_schema(&counter, true), artifacts::SCHEMA_3);
+    let stored = wrapper(r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0}"#);
+    assert_eq!(artifacts::schema_for(&quote, None), artifacts::SCHEMA_3);
+    assert_eq!(artifacts::schema_for(&counter, None), artifacts::SCHEMA_2);
+    assert_eq!(artifacts::schema_for(&counter, Some(&stored)), artifacts::SCHEMA_3);
 }

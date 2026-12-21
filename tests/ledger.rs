@@ -141,7 +141,7 @@ fn the_ledger_scenarios_run_on_anvil() {
     let (_, first) = evmtest::run_scenarios(&dir, &anvil, &oracle, &s).unwrap();
     let (_, second) = evmtest::run_scenarios(&dir, &anvil, &oracle, &s).unwrap();
     assert_eq!(first, second);
-    assert_eq!(first["schema"], evmtest::DEPLOYMENT_SCHEMA);
+    assert_eq!(first["schema"], "rattle-evm.deployment/1");
     assert_eq!(first["steps"].as_array().unwrap().len(), s.steps.len());
 }
 

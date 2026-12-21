@@ -23,7 +23,7 @@ pub mod address;
 pub mod artifacts;
 pub mod codegen;
 pub mod contract;
-pub mod declare;
+pub(crate) mod declare;
 pub mod evmtest;
 pub mod guard;
 pub mod inputs;

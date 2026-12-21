@@ -262,7 +262,7 @@ fn oracles_are_read_strictly() {
 }
 
 fn artifact_files(tag: &str, status: &str) -> Vec<(String, Vec<u8>)> {
-    let manifest = json!({ "schema": artifacts::SCHEMA, "proof": { "status": status }, "tag": tag });
+    let manifest = json!({ "schema": artifacts::SCHEMA_2, "proof": { "status": status }, "tag": tag });
     vec![("build.json".into(), manifest.to_string().into_bytes()), ("runtime.hex".into(), tag.as_bytes().to_vec())]
 }
 
@@ -304,14 +304,17 @@ fn failed_builds_publish_nothing() {
     let try_build = |name: &str, solc: &Path| {
         let bytes = text(name).into_bytes();
         let export = export::parse(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        artifacts::build(&artifacts::Options {
-            export: &export,
-            export_bytes: &bytes,
-            out_root: out.path(),
-            solc,
-            proof: json!({ "status": "unchecked" }),
-            inputs: vec![],
-        })
+        artifacts::build(
+            &artifacts::Options {
+                export: &export,
+                export_bytes: &bytes,
+                out_root: out.path(),
+                solc,
+                proof: json!({ "status": "unchecked" }),
+                inputs: vec![],
+            },
+            None,
+        )
         .map(|_| ())
     };
     let missing_solc = Path::new("/nonexistent/solc");
@@ -374,7 +377,7 @@ fn a_failed_rebuild_keeps_the_previous_artifacts() {
                 inputs: vec![],
             };
             let file = config.map(|c| rattle_evm::wrapper::WrapperFile::from_json(c.into()).unwrap());
-            let err = artifacts::build_wrapped(&opts, file.as_ref()).err().expect("the rebuild fails");
+            let err = artifacts::build(&opts, file.as_ref()).err().expect("the rebuild fails");
             assert!(format!("{err:#}").contains(needle), "{err:#}");
             assert!(tree(&out) == before, "{} changed the artifacts after: {err:#}", solc.display());
         }
@@ -406,7 +409,7 @@ fn edited_artifacts_fail_verification() {
     let dir = out.path().join("counter");
     let runtime = b"0x00\n".to_vec();
     let manifest = json!({
-        "schema": artifacts::SCHEMA,
+        "schema": artifacts::SCHEMA_2,
         "outputs": { "runtime.hex": { "sha256": artifacts::sha256_hex(&runtime) } },
     });
     let files = vec![("runtime.hex".to_owned(), runtime), ("build.json".to_owned(), manifest.to_string().into_bytes())];
