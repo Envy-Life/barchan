@@ -16,7 +16,17 @@
 //! revoke <sender> <account> [value <wei>]           `revokeMinter(account)`            (RFC 0017)
 //! mint <sender> <to> <amount> [value <wei>]         `mint(to, amount)`                 (RFC 0017)
 //! burn <sender> <amount> [value <wei>]              `burn(amount)`                     (RFC 0017)
+//! swap-x-for-y <sender> <in> <min> [value <wei>]     `swapXForY(amountIn, minOut)`      (RFC 0018)
+//! swap-y-for-x <sender> <in> <min> [value <wei>]     `swapYForX(amountIn, minOut)`      (RFC 0018)
+//! seed <sender> <x> <y> [value <wei>]                `seed(amountX, amountY)`           (RFC 0018)
+//! add-liquidity <sender> <shares> <max x> <max y> [value <wei>]
+//!                                                   `addLiquidity(shares, maxX, maxY)` (RFC 0018)
+//! remove-liquidity <sender> <shares> <min x> <min y> [value <wei>]
+//!                                                   `removeLiquidity(shares, minX, minY)` (RFC 0018)
 //! ```
+//!
+//! A file that declares a `contract` is a multi-contract file instead, read by `Deployments`, and a crate's `SETS`
+//! file says where `rattle-evm test` finds the artifacts of each contract it names (RFC 0018).
 //!
 //! Senders, holders and destinations are account names. Amounts and supplies are canonical decimals below
 //! 2²⁵⁶. Each constructor argument is one word, read as the kind the model's constructor takes at its
@@ -31,6 +41,12 @@ use crate::address::Address;
 use crate::codegen::abi::{AbiType, keccak256};
 use crate::mir::export::decimal;
 use crate::word::{parse_value, to_word};
+
+mod deployments;
+pub mod sets;
+
+pub use deployments::{Deployments, Line, LineKind};
+pub use sets::{SetSource, Sets};
 
 /// One transaction to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +69,14 @@ pub enum Action {
     Mint { to: Address, amount: BigUint },
     /// `burn(amount)` (RFC 0017).
     Burn { amount: BigUint },
+    /// `swapXForY(amountIn, minOut)` when `x_for_y`, else `swapYForX(amountIn, minOut)` (RFC 0018).
+    Swap { x_for_y: bool, amount_in: BigUint, min_out: BigUint },
+    /// `seed(amountX, amountY)` (RFC 0018).
+    Seed { amount_x: BigUint, amount_y: BigUint },
+    /// `addLiquidity(shares, maxX, maxY)` (RFC 0018).
+    AddLiquidity { shares: BigUint, max_x: BigUint, max_y: BigUint },
+    /// `removeLiquidity(shares, minX, minY)` (RFC 0018).
+    RemoveLiquidity { shares: BigUint, min_x: BigUint, min_y: BigUint },
 }
 
 impl Action {
@@ -73,6 +97,19 @@ impl Action {
             Action::Revoke { account } => ("revokeMinter(address)", vec![account.word()]),
             Action::Mint { to, amount } => ("mint(address,uint256)", vec![to.word(), w(amount)]),
             Action::Burn { amount } => ("burn(uint256)", vec![w(amount)]),
+            Action::Swap { x_for_y: true, amount_in, min_out } => {
+                ("swapXForY(uint256,uint256)", vec![w(amount_in), w(min_out)])
+            }
+            Action::Swap { x_for_y: false, amount_in, min_out } => {
+                ("swapYForX(uint256,uint256)", vec![w(amount_in), w(min_out)])
+            }
+            Action::Seed { amount_x, amount_y } => ("seed(uint256,uint256)", vec![w(amount_x), w(amount_y)]),
+            Action::AddLiquidity { shares, max_x, max_y } => {
+                ("addLiquidity(uint256,uint256,uint256)", vec![w(shares), w(max_x), w(max_y)])
+            }
+            Action::RemoveLiquidity { shares, min_x, min_y } => {
+                ("removeLiquidity(uint256,uint256,uint256)", vec![w(shares), w(min_x), w(min_y)])
+            }
         };
         Some([keccak256(signature.as_bytes())[..4].to_vec(), words.concat()].concat())
     }
@@ -162,60 +199,97 @@ impl Scenarios {
     /// The bytes to append to the creation code. A `deploy` line's words read by position as `constructor`'s
     /// kinds: an account name for an `address`, a canonical decimal for a `uint256`.
     pub fn creation_args(&self, creation: &Creation, constructor: &[AbiType]) -> Result<Vec<u8>> {
-        let words = match creation {
-            Creation::Bytes(bytes) => return Ok(bytes.clone()),
-            Creation::Words(words) => words,
-        };
-        if words.len() != constructor.len() {
-            bail!(
-                "lists {} constructor arguments, but the model's constructor takes {}; write malformed arguments with `deploy-args`",
-                words.len(),
-                constructor.len()
-            );
-        }
-        let word = |(text, kind): (&String, &AbiType)| match kind {
-            AbiType::Address => Ok(self.account(text)?.word()),
-            AbiType::Uint256 => Ok(to_word(&parse_value(text, AbiType::Uint256)?)),
-            AbiType::Int(_) | AbiType::Bool => bail!("a constructor takes no {}", kind.abi_name()),
-        };
-        Ok(words.iter().zip(constructor).map(word).collect::<Result<Vec<_>>>()?.concat())
+        creation_bytes(creation, constructor, &|name| self.account(name))
     }
 
     fn step(&self, line: usize, text: &str, words: &[&str]) -> Result<Step> {
-        let word = |s: &str| parse_value(s, AbiType::Uint256);
-        let (head, value) = match words {
-            [head @ .., "value", wei] => (head, decimal::<u64>(wei)?),
-            _ => (words, 0),
-        };
+        let (head, value) = split_value(words)?;
         let (sender, action) = match head {
             ["deploy", sender, args @ ..] if !args.is_empty() => {
-                (sender, Action::Deploy(Creation::Words(args.iter().map(|a| (*a).to_owned()).collect())))
+                (*sender, Action::Deploy(Creation::Words(args.iter().map(|a| (*a).to_owned()).collect())))
             }
-            ["deploy-args", sender, bytes] => {
-                let bytes = hex::decode(bytes.strip_prefix("0x").unwrap_or(bytes)).context("argument bytes")?;
-                (sender, Action::Deploy(Creation::Bytes(bytes)))
-            }
-            ["move", sender, to, amount] => (sender, Action::Move { to: self.account(to)?, amount: word(amount)? }),
-            ["transfer", sender, to, amount] => {
-                (sender, Action::Transfer { to: self.account(to)?, amount: word(amount)? })
-            }
-            ["approve", sender, spender, amount] => {
-                (sender, Action::Approve { spender: self.account(spender)?, amount: word(amount)? })
-            }
-            ["transfer-from", sender, from, to, amount] => {
-                let (from, to) = (self.account(from)?, self.account(to)?);
-                (sender, Action::TransferFrom { from, to, amount: word(amount)? })
-            }
-            ["grant", sender, account] => (sender, Action::Grant { account: self.account(account)? }),
-            ["revoke", sender, account] => (sender, Action::Revoke { account: self.account(account)? }),
-            ["mint", sender, to, amount] => (sender, Action::Mint { to: self.account(to)?, amount: word(amount)? }),
-            ["burn", sender, amount] => (sender, Action::Burn { amount: word(amount)? }),
-            _ => bail!(
-                "expected `account`, `deploy`, `deploy-args`, `move`, `transfer`, `approve`, `transfer-from`, `grant`, `revoke`, `mint` or `burn`, found `{text}`"
-            ),
+            ["deploy-args", sender, bytes] => (*sender, Action::Deploy(Creation::Bytes(hex_bytes(bytes)?))),
+            _ => call(head, &|name| self.account(name))?.ok_or_else(|| {
+                anyhow!(
+                    "expected `account`, `deploy`, `deploy-args`, `move`, `transfer`, `approve`, `transfer-from`, `grant`, `revoke`, `mint`, `burn`, `swap-x-for-y`, `swap-y-for-x`, `seed`, `add-liquidity` or `remove-liquidity`, found `{text}`"
+                )
+            })?,
         };
         Ok(Step { line, text: text.to_owned(), sender: self.account(sender)?, value, action })
     }
+}
+
+/// A line's words without a trailing `value <wei>`, and that value, 0 if absent.
+fn split_value<'a, 'b>(words: &'b [&'a str]) -> Result<(&'b [&'a str], u64)> {
+    Ok(match words {
+        [head @ .., "value", wei] => (head, decimal::<u64>(wei)?),
+        _ => (words, 0),
+    })
+}
+
+/// The exact bytes of a `deploy-args` line, with or without `0x`.
+fn hex_bytes(text: &str) -> Result<Vec<u8>> {
+    hex::decode(text.strip_prefix("0x").unwrap_or(text)).context("argument bytes")
+}
+
+/// Reads a call line's words, without `value`, as the sender's name and the action, each address argument
+/// through `party`. `None` for a line that names no call.
+fn call<'a>(head: &[&'a str], party: &dyn Fn(&str) -> Result<Address>) -> Result<Option<(&'a str, Action)>> {
+    let word = |s: &str| parse_value(s, AbiType::Uint256);
+    let swap = |x_for_y: bool, amount_in: &str, min_out: &str| -> Result<Action> {
+        Ok(Action::Swap { x_for_y, amount_in: word(amount_in)?, min_out: word(min_out)? })
+    };
+    Ok(Some(match head {
+        ["move", sender, to, amount] => (*sender, Action::Move { to: party(to)?, amount: word(amount)? }),
+        ["transfer", sender, to, amount] => (*sender, Action::Transfer { to: party(to)?, amount: word(amount)? }),
+        ["approve", sender, spender, amount] => {
+            (*sender, Action::Approve { spender: party(spender)?, amount: word(amount)? })
+        }
+        ["transfer-from", sender, from, to, amount] => {
+            let (from, to) = (party(from)?, party(to)?);
+            (*sender, Action::TransferFrom { from, to, amount: word(amount)? })
+        }
+        ["grant", sender, account] => (*sender, Action::Grant { account: party(account)? }),
+        ["revoke", sender, account] => (*sender, Action::Revoke { account: party(account)? }),
+        ["mint", sender, to, amount] => (*sender, Action::Mint { to: party(to)?, amount: word(amount)? }),
+        ["burn", sender, amount] => (*sender, Action::Burn { amount: word(amount)? }),
+        ["swap-x-for-y", sender, amount_in, min_out] => (*sender, swap(true, amount_in, min_out)?),
+        ["swap-y-for-x", sender, amount_in, min_out] => (*sender, swap(false, amount_in, min_out)?),
+        ["seed", sender, x, y] => (*sender, Action::Seed { amount_x: word(x)?, amount_y: word(y)? }),
+        ["add-liquidity", sender, shares, x, y] => {
+            (*sender, Action::AddLiquidity { shares: word(shares)?, max_x: word(x)?, max_y: word(y)? })
+        }
+        ["remove-liquidity", sender, shares, x, y] => {
+            (*sender, Action::RemoveLiquidity { shares: word(shares)?, min_x: word(x)?, min_y: word(y)? })
+        }
+        _ => return Ok(None),
+    }))
+}
+
+/// The bytes to append to the creation code: a `deploy-args` line's own, or a `deploy` line's words read by
+/// position as `constructor`'s kinds, an address through `party` and a `uint256` as a canonical decimal.
+fn creation_bytes(
+    creation: &Creation,
+    constructor: &[AbiType],
+    party: &dyn Fn(&str) -> Result<Address>,
+) -> Result<Vec<u8>> {
+    let words = match creation {
+        Creation::Bytes(bytes) => return Ok(bytes.clone()),
+        Creation::Words(words) => words,
+    };
+    if words.len() != constructor.len() {
+        bail!(
+            "lists {} constructor arguments, but the model's constructor takes {}; write malformed arguments with `deploy-args`",
+            words.len(),
+            constructor.len()
+        );
+    }
+    let word = |(text, kind): (&String, &AbiType)| match kind {
+        AbiType::Address => Ok(party(text)?.word()),
+        AbiType::Uint256 => Ok(to_word(&parse_value(text, AbiType::Uint256)?)),
+        AbiType::Int(_) | AbiType::Bool => bail!("a constructor takes no {}", kind.abi_name()),
+    };
+    Ok(words.iter().zip(constructor).map(word).collect::<Result<Vec<_>>>()?.concat())
 }
 
 #[cfg(test)]
