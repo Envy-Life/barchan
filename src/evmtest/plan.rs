@@ -9,7 +9,7 @@ use anyhow::{Result, anyhow, bail};
 use num_bigint::BigUint;
 
 use crate::codegen::abi::{AbiFunction, AbiType};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::contract::{Condition, Endpoint, ItemLayout, Plan, PlanValue, Runner, Step};
 use crate::evmtest::{Report, malformed};
@@ -93,6 +93,7 @@ fn endpoint(c: &Context, e: &Endpoint, report: &mut Report) -> Result<()> {
     let selector = entry.selector();
     let start = report.failed.len();
     let (mut returns, mut reverts) = (0usize, 0usize);
+    let mut pending = Vec::with_capacity(inputs.len());
     for args in &inputs {
         let independent = model.eval(args);
         let interpreted = evaluate(c.export, c.plan, e, args, &mut |_, _| {});
@@ -103,7 +104,11 @@ fn endpoint(c: &Context, e: &Endpoint, report: &mut Report) -> Result<()> {
             continue;
         }
         let data: Vec<u8> = selector.iter().copied().chain(args.iter().flat_map(word)).collect();
-        let got = c.node.call(c.address, &data, 0)?;
+        pending.push((args, independent, data));
+    }
+    let calls: Vec<(&[u8], u64)> = pending.iter().map(|(_, _, data)| (data.as_slice(), 0)).collect();
+    let outcomes = c.node.call_batch(c.address, &calls)?;
+    for ((args, independent, _), got) in pending.into_iter().zip(outcomes) {
         let want = match &independent {
             Some(words) => Outcome::Returned(words.iter().flat_map(word).collect()),
             None => Outcome::Reverted(vec![]),
@@ -123,8 +128,10 @@ fn endpoint(c: &Context, e: &Endpoint, report: &mut Report) -> Result<()> {
         ),
         returns > 0 && (reverts > 0 || !model.partial()),
     );
-    for m in malformed(entry, 1) {
-        let got = c.node.call(c.address, &m.data, m.value)?;
+    let cases = malformed(entry, 1);
+    let calls: Vec<(&[u8], u64)> = cases.iter().map(|m| (m.data.as_slice(), m.value)).collect();
+    let outcomes = c.node.call_batch(c.address, &calls)?;
+    for (m, got) in cases.iter().zip(outcomes) {
         report.check(format!("{} reverts with empty data", m.what), got == Outcome::Reverted(vec![]), || {
             format!("got {got:?}")
         });
@@ -156,6 +163,7 @@ pub fn host_inputs<'e>(
 ) -> Result<Vec<HostInputs<'e>>> {
     testable(plan)?;
     let mut out: Vec<HostInputs<'e>> = vec![];
+    let mut seen: Vec<HashSet<Vec<u128>>> = vec![];
     for e in &plan.endpoints {
         let model = word_model(oracle, e)?;
         for args in vectors.expand(&e.name, model.inputs())? {
@@ -165,10 +173,12 @@ pub fn host_inputs<'e>(
             evaluate(export, plan, e, &args, &mut |f, limbs| {
                 let at = out.iter().position(|(g, _)| g.item_id == f.item_id).unwrap_or_else(|| {
                     out.push((f, vec![]));
+                    seen.push(HashSet::new());
                     out.len() - 1
                 });
-                if !out[at].1.iter().any(|r| r == limbs) {
-                    out[at].1.push(limbs.to_vec());
+                let row = limbs.to_vec();
+                if seen[at].insert(row.clone()) {
+                    out[at].1.push(row);
                 }
             });
         }

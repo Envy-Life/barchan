@@ -683,7 +683,7 @@ fn run(sets: &BTreeMap<String, ArtifactSet>, anvil: &Path) -> Report {
 /// Runs the `SCENARIOS` of the crate `pool` on `sets`.
 fn run_file(pool: &str, sets: &BTreeMap<String, ArtifactSet>, anvil: &Path) -> Report {
     let d = Deployments::parse(&std::fs::read_to_string(example_dir(pool).join("SCENARIOS")).unwrap()).unwrap();
-    evmtest::run_deployments(sets, anvil, &d).unwrap().0
+    evmtest::run_deployments_report(sets, anvil, &d).unwrap()
 }
 
 /// The line label of the step `text` in the section whose comment starts with `# {title}`.

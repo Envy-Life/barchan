@@ -1,11 +1,15 @@
 //! A disposable, loopback-only Anvil node.
 
+use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow, bail};
+use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 
 use crate::address::Address;
@@ -26,6 +30,33 @@ const TX_GAS: u64 = 1_000_000;
 /// deposit alone exceeds `TX_GAS`.
 const CREATE_GAS: u64 = 10_000_000;
 const RECEIPT_WAIT: Duration = Duration::from_secs(5);
+const POLL_INTERVAL: Duration = Duration::from_millis(5);
+const RPC_BATCH_LIMIT: usize = 512;
+
+type VersionKey = (PathBuf, Option<SystemTime>, u64);
+
+fn version_cache() -> &'static Mutex<HashMap<VersionKey, ()>> {
+    static CACHE: OnceLock<Mutex<HashMap<VersionKey, ()>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cache_key(program: &Path) -> Option<VersionKey> {
+    let canonical = program.canonicalize().ok()?;
+    let meta = std::fs::metadata(&canonical).ok()?;
+    Some((canonical, meta.modified().ok(), meta.len()))
+}
+
+/// One read-only query in a JSON-RPC batch (`Node::read_batch`).
+pub enum ReadQuery<'a> {
+    Call { to: &'a str, data: &'a [u8], value_wei: u64 },
+    Storage { address: &'a str, slot: [u8; 32] },
+}
+
+/// The response to one [`ReadQuery`], in the same order.
+pub enum ReadAnswer {
+    Call(Outcome),
+    Storage([u8; 32]),
+}
 
 /// A running node. Dropping it kills the process.
 pub struct Node {
@@ -128,6 +159,12 @@ pub enum Outcome {
 }
 
 pub fn check_version(anvil: &Path) -> Result<()> {
+    let key = cache_key(anvil);
+    if let Some(ref k) = key
+        && version_cache().lock().unwrap_or_else(|e| e.into_inner()).contains_key(k)
+    {
+        return Ok(());
+    }
     let out =
         Command::new(anvil).arg("--version").output().with_context(|| format!("could not run {}", anvil.display()))?;
     let text = String::from_utf8_lossy(&out.stdout);
@@ -135,16 +172,29 @@ pub fn check_version(anvil: &Path) -> Result<()> {
     if !out.status.success() || !first.contains(&format!("{VERSION}-v{VERSION}")) {
         bail!("{} is not Anvil {VERSION}: {first}", anvil.display());
     }
+    if let Some(k) = key {
+        version_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(k, ());
+    }
     Ok(())
 }
 
 impl Node {
     pub fn start(anvil: &Path) -> Result<Node> {
+        Self::start_with_tracing(anvil, true)
+    }
+
+    /// Starts a node without `--steps-tracing` for pure and word-vector call matrices that never request
+    /// opcode traces.
+    pub fn start_without_tracing(anvil: &Path) -> Result<Node> {
+        Self::start_with_tracing(anvil, false)
+    }
+
+    fn start_with_tracing(anvil: &Path, steps_tracing: bool) -> Result<Node> {
         check_version(anvil)?;
         let mut last = anyhow!("anvil did not start");
         // Another process can take the reserved port before Anvil binds it; then try another port.
         for _ in 0..START_ATTEMPTS {
-            match Node::start_once(anvil) {
+            match Node::start_once(anvil, steps_tracing) {
                 Ok(node) => return Ok(node),
                 Err(e) => last = e,
             }
@@ -152,27 +202,23 @@ impl Node {
         Err(last)
     }
 
-    fn start_once(anvil: &Path) -> Result<Node> {
+    fn start_once(anvil: &Path, steps_tracing: bool) -> Result<Node> {
         let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+        let port_str = port.to_string();
+        let mut args =
+            vec!["--host", "127.0.0.1", "--port", &port_str, "--hardfork", "cancun", "--silent", "--no-mining"];
+        if steps_tracing {
+            // Without it, debug_traceTransaction returns no opcode steps and an SSTORE scan sees nothing.
+            args.push("--steps-tracing");
+        }
         let child = Command::new(anvil)
-            .args([
-                "--host",
-                "127.0.0.1",
-                "--port",
-                &port.to_string(),
-                "--hardfork",
-                "cancun",
-                "--silent",
-                "--no-mining",
-                // Without it, debug_traceTransaction returns no opcode steps and an SSTORE scan sees nothing.
-                "--steps-tracing",
-            ])
+            .args(&args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .context("could not start anvil")?;
-        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(10)).build();
+        let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
         let mut node = Node { child, url: format!("http://127.0.0.1:{port}"), agent, from: String::new() };
         let deadline = Instant::now() + Duration::from_secs(20);
         let chain_id = loop {
@@ -185,7 +231,7 @@ impl Node {
             if Instant::now() > deadline {
                 bail!("anvil did not answer on {}", node.url);
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(POLL_INTERVAL);
         };
         // The answer must come from our child, not from another server that won the port.
         if node.child.try_wait()?.is_some() || chain_id != CHAIN_ID {
@@ -205,8 +251,102 @@ impl Node {
         })
     }
 
+    /// Sends a batch of JSON-RPC requests in bounded chunks and returns each raw result in request order.
+    fn rpc_batch_strings(&self, body: &str, count: usize) -> Result<Vec<std::result::Result<String, Value>>> {
+        let resp = self.agent.post(&self.url).set("Content-Type", "application/json").send_string(body)?;
+        let items: Vec<BatchItem> = resp.into_json().context("JSON-RPC batch returned invalid JSON")?;
+        if items.len() != count {
+            bail!("JSON-RPC batch returned {} responses for {} requests", items.len(), count);
+        }
+        let mut ordered: Vec<Option<std::result::Result<String, Value>>> = (0..count).map(|_| None).collect();
+        for item in items {
+            if item.id >= count {
+                bail!("invalid JSON-RPC batch response id {}", item.id);
+            }
+            let parsed = match item.error {
+                Some(e) => Err(e),
+                None => Ok(item.result.unwrap_or_default()),
+            };
+            if ordered[item.id].replace(parsed).is_some() {
+                bail!("duplicate JSON-RPC batch response id {}", item.id);
+            }
+        }
+        ordered
+            .into_iter()
+            .enumerate()
+            .map(|(id, entry)| entry.with_context(|| format!("missing JSON-RPC batch response for id {id}")))
+            .collect()
+    }
+
     fn rpc(&self, method: &str, params: Value) -> Result<Value> {
         self.rpc_raw(method, params)?.map_err(|e| anyhow!("{method} failed: {e}"))
+    }
+
+    /// Executes a batch of read-only `eth_call` and `eth_getStorageAt` queries in order using JSON-RPC batching,
+    /// bypassing intermediate `serde_json::Value` trees for both requests and responses.
+    pub fn read_batch(&self, queries: &[ReadQuery<'_>]) -> Result<Vec<ReadAnswer>> {
+        if queries.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut out = Vec::with_capacity(queries.len());
+        let mut body = String::new();
+        for chunk in queries.chunks(RPC_BATCH_LIMIT) {
+            body.clear();
+            body.push('[');
+            for (id, q) in chunk.iter().enumerate() {
+                if id > 0 {
+                    body.push(',');
+                }
+                match q {
+                    ReadQuery::Call { to, data, value_wei } => {
+                        let _ = write!(
+                            body,
+                            r#"{{"jsonrpc":"2.0","id":{id},"method":"eth_call","params":[{{"from":"{}","to":"{to}","data":"0x{}","value":"0x{value_wei:x}"}},"latest"]}}"#,
+                            self.from,
+                            hex::encode(data)
+                        );
+                    }
+                    ReadQuery::Storage { address, slot } => {
+                        let _ = write!(
+                            body,
+                            r#"{{"jsonrpc":"2.0","id":{id},"method":"eth_getStorageAt","params":["{address}","0x{}","latest"]}}"#,
+                            hex::encode(slot)
+                        );
+                    }
+                }
+            }
+            body.push(']');
+            let responses = self.rpc_batch_strings(&body, chunk.len())?;
+            for (q, resp) in chunk.iter().zip(responses) {
+                match q {
+                    ReadQuery::Call { .. } => {
+                        let outcome = match resp {
+                            Ok(s) => Outcome::Returned(parse_bytes_str(&s).context("eth_call returned no data")?),
+                            Err(e) => parse_call_error(e)?,
+                        };
+                        out.push(ReadAnswer::Call(outcome));
+                    }
+                    ReadQuery::Storage { .. } => {
+                        let s = resp.map_err(|e| anyhow!("eth_getStorageAt failed: {e}"))?;
+                        out.push(ReadAnswer::Storage(parse_word_str(&s)?));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// Executes a batch of `eth_call` queries from the default sender.
+    pub fn call_batch(&self, to: &str, calls: &[(&[u8], u64)]) -> Result<Vec<Outcome>> {
+        let queries: Vec<ReadQuery<'_>> =
+            calls.iter().map(|&(data, value_wei)| ReadQuery::Call { to, data, value_wei }).collect();
+        self.read_batch(&queries)?
+            .into_iter()
+            .map(|a| match a {
+                ReadAnswer::Call(o) => Ok(o),
+                ReadAnswer::Storage(_) => unreachable!("only call queries were sent"),
+            })
+            .collect()
     }
 
     /// Deploys creation code and returns the contract's address and installed runtime.
@@ -233,21 +373,7 @@ impl Node {
     /// Simulates a call from `from`. Any RPC error other than a revert is an error, not an outcome.
     fn eth_call(&self, from: &str, to: &str, data: &[u8], value_wei: u64) -> Result<Outcome> {
         let tx = json!({ "from": from, "to": to, "data": format!("0x{}", hex::encode(data)), "value": format!("0x{value_wei:x}") });
-        Ok(match self.rpc_raw("eth_call", json!([tx, "latest"]))? {
-            Ok(v) => Outcome::Returned(parse_bytes(&v).context("eth_call returned no data")?),
-            Err(e) => {
-                let message = e["message"].as_str().unwrap_or_default();
-                if !message.contains("execution reverted") {
-                    bail!("eth_call failed for a reason other than a revert: {e}");
-                }
-                // Anvil 1.5.1 sends `"data":"0x"` for an empty revert; accept an omitted field as empty too.
-                let data = match &e["data"] {
-                    Value::Null => vec![],
-                    d => parse_bytes(d).with_context(|| format!("eth_call reverted with unreadable data: {e}"))?,
-                };
-                Outcome::Reverted(data)
-            }
-        })
+        parse_call_outcome(self.rpc_raw("eth_call", json!([tx, "latest"]))?)
     }
 
     /// Sends one transaction from the funded account with explicit gas, mines exactly it in a new block and
@@ -282,7 +408,7 @@ impl Node {
             if Instant::now() > deadline {
                 bail!("no receipt for {hash} within {RECEIPT_WAIT:?}");
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(POLL_INTERVAL);
         };
         if receipt["transactionHash"] != hash || quantity(&receipt["blockNumber"])? != block + 1 {
             bail!("receipt for {hash} is not from the next block: {receipt}");
@@ -299,22 +425,34 @@ impl Node {
 
     /// The opcode trace of a mined transaction. Fails on an empty trace, which would hide every SSTORE.
     pub fn trace(&self, hash: &str) -> Result<Trace> {
-        let t = self.rpc("debug_traceTransaction", json!([hash, {}]))?;
-        let steps = t["structLogs"]
-            .as_array()
-            .filter(|s| !s.is_empty())
-            .with_context(|| format!("no opcode trace for {hash}"))?;
-        let failed = t["failed"].as_bool().with_context(|| format!("trace of {hash} has no `failed` flag"))?;
-        let output = parse_bytes(&t["returnValue"]).with_context(|| format!("trace of {hash} has no return value"))?;
-        let mut stores = vec![];
-        for step in steps.iter().filter(|s| s["op"] == "SSTORE") {
-            let stack = step["stack"].as_array().context("SSTORE without a stack")?;
-            // The stack lists the top last: the slot is on top, the value below it.
-            let [.., value, slot] = stack.as_slice() else { bail!("short SSTORE stack in {hash}") };
-            stores.push(Store { slot: parse_word(slot)?, value: parse_word(value)? });
+        let req = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"debug_traceTransaction","params":["{hash}",{{"disableMemory":true,"disableStorage":true}}]}}"#
+        );
+        let env: TraceEnvelope = self
+            .agent
+            .post(&self.url)
+            .set("Content-Type", "application/json")
+            .send_string(&req)?
+            .into_json()
+            .with_context(|| format!("invalid JSON from debug_traceTransaction for {hash}"))?;
+        if let Some(e) = env.error {
+            bail!("debug_traceTransaction failed: {e}");
         }
-        let committed = if failed { vec![] } else { committed(steps).with_context(|| format!("trace of {hash}"))? };
-        Ok(Trace { stores, committed, failed, output })
+        let t = env.result.with_context(|| format!("no trace result for {hash}"))?;
+        if t.struct_logs.is_empty() {
+            bail!("no opcode trace for {hash}");
+        }
+        let output =
+            parse_bytes_str(&t.return_value).with_context(|| format!("trace of {hash} has no return value"))?;
+        let mut stores = vec![];
+        for step in t.struct_logs.iter().filter(|s| s.op == TraceOp::Sstore) {
+            // The stack lists the top last: the slot is on top, the value below it.
+            let [.., value, slot] = step.stack.as_slice() else { bail!("short SSTORE stack in {hash}") };
+            stores.push(Store { slot: *slot, value: *value });
+        }
+        let committed =
+            if t.failed { vec![] } else { committed(&t.struct_logs).with_context(|| format!("trace of {hash}"))? };
+        Ok(Trace { stores, committed, failed: t.failed, output })
     }
 
     /// The raw word in `slot` of `address` at the latest block.
@@ -364,17 +502,332 @@ enum Owner {
     Created,
 }
 
+struct BatchItem {
+    id: usize,
+    result: Option<String>,
+    error: Option<Value>,
+}
+
+impl<'de> Deserialize<'de> for BatchItem {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        enum Field {
+            Id,
+            Result,
+            Error,
+            Ignore,
+        }
+        impl<'de> Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+                struct FV;
+                impl Visitor<'_> for FV {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("a field name")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
+                        Ok(match v {
+                            "id" => Field::Id,
+                            "result" => Field::Result,
+                            "error" => Field::Error,
+                            _ => Field::Ignore,
+                        })
+                    }
+                }
+                d.deserialize_identifier(FV)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = BatchItem;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON-RPC batch response object")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<BatchItem, M::Error> {
+                let (mut id, mut result, mut error) = (None, None, None);
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Id => id = Some(map.next_value()?),
+                        Field::Result => result = map.next_value()?,
+                        Field::Error => error = map.next_value()?,
+                        Field::Ignore => {
+                            let _: IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(BatchItem { id: id.ok_or_else(|| de::Error::missing_field("id"))?, result, error })
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+struct TraceEnvelope {
+    result: Option<RawTrace>,
+    error: Option<Value>,
+}
+
+impl<'de> Deserialize<'de> for TraceEnvelope {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        enum Field {
+            Result,
+            Error,
+            Ignore,
+        }
+        impl<'de> Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+                struct FV;
+                impl Visitor<'_> for FV {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("a field name")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
+                        Ok(match v {
+                            "result" => Field::Result,
+                            "error" => Field::Error,
+                            _ => Field::Ignore,
+                        })
+                    }
+                }
+                d.deserialize_identifier(FV)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = TraceEnvelope;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON-RPC trace response")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<TraceEnvelope, M::Error> {
+                let (mut result, mut error) = (None, None);
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Result => result = map.next_value()?,
+                        Field::Error => error = map.next_value()?,
+                        Field::Ignore => {
+                            let _: IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(TraceEnvelope { result, error })
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+struct RawTrace {
+    failed: bool,
+    return_value: String,
+    struct_logs: Vec<RawStep>,
+}
+
+impl<'de> Deserialize<'de> for RawTrace {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        enum Field {
+            Failed,
+            ReturnValue,
+            StructLogs,
+            Ignore,
+        }
+        impl<'de> Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+                struct FV;
+                impl Visitor<'_> for FV {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("a field name")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
+                        Ok(match v {
+                            "failed" => Field::Failed,
+                            "returnValue" => Field::ReturnValue,
+                            "structLogs" => Field::StructLogs,
+                            _ => Field::Ignore,
+                        })
+                    }
+                }
+                d.deserialize_identifier(FV)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = RawTrace;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a debug_traceTransaction result")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<RawTrace, M::Error> {
+                let (mut failed, mut return_value, mut struct_logs) = (None, None, None);
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Failed => failed = Some(map.next_value()?),
+                        Field::ReturnValue => return_value = Some(map.next_value()?),
+                        Field::StructLogs => struct_logs = Some(map.next_value()?),
+                        Field::Ignore => {
+                            let _: IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(RawTrace {
+                    failed: failed.ok_or_else(|| de::Error::missing_field("failed"))?,
+                    return_value: return_value.ok_or_else(|| de::Error::missing_field("returnValue"))?,
+                    struct_logs: struct_logs.ok_or_else(|| de::Error::missing_field("structLogs"))?,
+                })
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TraceOp {
+    Sstore,
+    Call,
+    KeepFrame,
+    Create,
+    Other,
+}
+
+impl TraceOp {
+    fn parse(s: &str) -> Self {
+        match s {
+            "SSTORE" => Self::Sstore,
+            "CALL" => Self::Call,
+            "CALLCODE" | "DELEGATECALL" | "STATICCALL" => Self::KeepFrame,
+            "CREATE" | "CREATE2" => Self::Create,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TraceOp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl Visitor<'_> for V {
+            type Value = TraceOp;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("an opcode string")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<TraceOp, E> {
+                Ok(TraceOp::parse(v))
+            }
+        }
+        deserializer.deserialize_str(V)
+    }
+}
+
+struct StackWord([u8; 32]);
+
+impl<'de> Deserialize<'de> for StackWord {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct V;
+        impl Visitor<'_> for V {
+            type Value = StackWord;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a hex EVM stack word")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<StackWord, E> {
+                parse_word_str(v).map(StackWord).map_err(de::Error::custom)
+            }
+        }
+        deserializer.deserialize_str(V)
+    }
+}
+
+struct RawStep {
+    op: TraceOp,
+    depth: u64,
+    stack: Vec<[u8; 32]>,
+}
+
+impl<'de> Deserialize<'de> for RawStep {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct StackVec(Vec<[u8; 32]>);
+        impl<'de> Deserialize<'de> for StackVec {
+            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                struct V;
+                impl<'de> Visitor<'de> for V {
+                    type Value = StackVec;
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("an EVM stack array")
+                    }
+                    fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> std::result::Result<StackVec, S::Error> {
+                        let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                        while let Some(StackWord(w)) = seq.next_element()? {
+                            out.push(w);
+                        }
+                        Ok(StackVec(out))
+                    }
+                }
+                deserializer.deserialize_seq(V)
+            }
+        }
+        enum Field {
+            Op,
+            Depth,
+            Stack,
+            Ignore,
+        }
+        impl<'de> Deserialize<'de> for Field {
+            fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+                struct FV;
+                impl Visitor<'_> for FV {
+                    type Value = Field;
+                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                        f.write_str("a field name")
+                    }
+                    fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
+                        Ok(match v {
+                            "op" => Field::Op,
+                            "depth" => Field::Depth,
+                            "stack" => Field::Stack,
+                            _ => Field::Ignore,
+                        })
+                    }
+                }
+                d.deserialize_identifier(FV)
+            }
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = RawStep;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a structLog step")
+            }
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<RawStep, M::Error> {
+                let (mut op, mut depth, mut stack) = (None, None, None);
+                while let Some(key) = map.next_key::<Field>()? {
+                    match key {
+                        Field::Op => op = Some(map.next_value()?),
+                        Field::Depth => depth = Some(map.next_value()?),
+                        Field::Stack => stack = Some(map.next_value::<StackVec>()?.0),
+                        Field::Ignore => {
+                            let _: IgnoredAny = map.next_value()?;
+                        }
+                    }
+                }
+                Ok(RawStep {
+                    op: op.unwrap_or(TraceOp::Other),
+                    depth: depth.ok_or_else(|| de::Error::missing_field("depth"))?,
+                    stack: stack.ok_or_else(|| de::Error::missing_field("stack"))?,
+                })
+            }
+        }
+        deserializer.deserialize_map(V)
+    }
+}
+
 /// The SSTOREs of a successful transaction's opcode trace that no revert undid, each with the account whose
 /// storage it wrote. Frames are told apart by the `depth` field: a CALL writes its callee's storage, a
 /// CALLCODE or DELEGATECALL the caller's, and a STATICCALL nothing. When a frame returns, the word its call
 /// pushed, on top of the next step's stack, says whether it succeeded; a frame that failed keeps nothing. A
 /// call to an account without code runs no steps and opens no frame. A store inside a creation is an error.
-fn committed(steps: &[Value]) -> Result<Vec<Committed>> {
+fn committed(steps: &[RawStep]) -> Result<Vec<Committed>> {
     let mut frames = vec![Frame { owner: Owner::Top, stores: vec![] }];
     let mut pending: Option<Owner> = None;
     for (i, step) in steps.iter().enumerate() {
-        let depth = step["depth"].as_u64().with_context(|| format!("step {i} has no depth"))? as usize;
-        let stack = step["stack"].as_array().with_context(|| format!("step {i} has no stack"))?;
+        let depth = step.depth as usize;
+        let stack = &step.stack;
         if depth > frames.len() {
             let owner = pending.take().with_context(|| format!("step {i} enters a frame without a call"))?;
             if depth != frames.len() + 1 {
@@ -386,8 +839,7 @@ fn committed(steps: &[Value]) -> Result<Vec<Committed>> {
         }
         while depth < frames.len() {
             let child = frames.pop().expect("a child frame");
-            let returned =
-                stack.last().map(parse_word).transpose()?.with_context(|| format!("step {i}: no call result"))?;
+            let returned = stack.last().with_context(|| format!("step {i}: no call result"))?;
             if returned[31] == 1 && returned[..31].iter().all(|b| *b == 0) {
                 frames.last_mut().expect("a parent frame").stores.extend(child.stores);
             }
@@ -395,24 +847,24 @@ fn committed(steps: &[Value]) -> Result<Vec<Committed>> {
         let current = frames.last().expect("a frame").owner;
         let target = |at: usize| -> Result<Owner> {
             let word = stack.len().checked_sub(at).and_then(|k| stack.get(k)).context("a short call stack")?;
-            Ok(Owner::Account(Address(parse_word(word)?[12..].try_into().expect("20 bytes"))))
+            Ok(Owner::Account(Address(word[12..].try_into().expect("20 bytes"))))
         };
-        match step["op"].as_str().unwrap_or_default() {
-            "SSTORE" => {
+        match step.op {
+            TraceOp::Sstore => {
                 let [.., value, slot] = stack.as_slice() else { bail!("step {i}: short SSTORE stack") };
                 let owner = match current {
                     Owner::Top => None,
                     Owner::Account(a) => Some(a),
                     Owner::Created => bail!("step {i}: a store inside a creation, whose address the trace omits"),
                 };
-                let store = Store { slot: parse_word(slot)?, value: parse_word(value)? };
+                let store = Store { slot: *slot, value: *value };
                 frames.last_mut().expect("a frame").stores.push(Committed { owner, store });
             }
             // The callee is the second word from the top, under the gas.
-            "CALL" => pending = Some(target(2)?),
-            "CALLCODE" | "DELEGATECALL" | "STATICCALL" => pending = Some(current),
-            "CREATE" | "CREATE2" => pending = Some(Owner::Created),
-            _ => {}
+            TraceOp::Call => pending = Some(target(2)?),
+            TraceOp::KeepFrame => pending = Some(current),
+            TraceOp::Create => pending = Some(Owner::Created),
+            TraceOp::Other => {}
         }
     }
     if frames.len() != 1 {
@@ -444,17 +896,51 @@ fn quantity(v: &Value) -> Result<u64> {
 /// Hex bytes, with or without a `0x` prefix. Fails on anything but a string.
 fn parse_bytes(v: &Value) -> Result<Vec<u8>> {
     let s = v.as_str().with_context(|| format!("not hex data: {v}"))?;
-    hex::decode(s.strip_prefix("0x").unwrap_or(s)).with_context(|| format!("not hex data: {v}"))
+    parse_bytes_str(s)
+}
+
+fn parse_bytes_str(s: &str) -> Result<Vec<u8>> {
+    hex::decode(s.strip_prefix("0x").unwrap_or(s)).with_context(|| format!("not hex data: {s}"))
+}
+
+/// Interprets one JSON-RPC error from `eth_call` as a revert, or fails for any other error.
+fn parse_call_error(e: Value) -> Result<Outcome> {
+    let message = e["message"].as_str().unwrap_or_default();
+    if !message.contains("execution reverted") {
+        bail!("eth_call failed for a reason other than a revert: {e}");
+    }
+    // Anvil 1.5.1 sends `"data":"0x"` for an empty revert; accept an omitted field as empty too.
+    let data = match &e["data"] {
+        Value::Null => vec![],
+        d => parse_bytes(d).with_context(|| format!("eth_call reverted with unreadable data: {e}"))?,
+    };
+    Ok(Outcome::Reverted(data))
+}
+
+/// Interprets one raw `eth_call` JSON-RPC result as a returned byte string or revert.
+fn parse_call_outcome(resp: std::result::Result<Value, Value>) -> Result<Outcome> {
+    match resp {
+        Ok(v) => Ok(Outcome::Returned(parse_bytes(&v).context("eth_call returned no data")?)),
+        Err(e) => parse_call_error(e),
+    }
 }
 
 /// A word in hex, with or without leading zeros.
 fn parse_word(v: &Value) -> Result<[u8; 32]> {
-    let s = v.as_str().and_then(|s| s.strip_prefix("0x")).with_context(|| format!("not a hex word: {v}"))?;
+    let s = v.as_str().with_context(|| format!("not a hex word: {v}"))?;
+    parse_word_str(s)
+}
+
+fn parse_word_str(s: &str) -> Result<[u8; 32]> {
+    let s = s.strip_prefix("0x").with_context(|| format!("not a hex word: {s}"))?;
     if s.is_empty() || s.len() > 64 {
-        bail!("not a hex word: {v}");
+        bail!("not a hex word: 0x{s}");
     }
-    let bytes = hex::decode(format!("{s:0>64}")).with_context(|| format!("not a hex word: {v}"))?;
-    Ok(bytes.try_into().expect("64 hex digits are 32 bytes"))
+    let mut padded = [b'0'; 64];
+    padded[64 - s.len()..].copy_from_slice(s.as_bytes());
+    let mut out = [0u8; 32];
+    hex::decode_to_slice(padded, &mut out).with_context(|| format!("not a hex word: 0x{s}"))?;
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -462,8 +948,8 @@ mod tests {
     use super::*;
 
     /// One opcode step at `depth` with `stack`, top last.
-    fn step(depth: u64, op: &str, stack: &[&str]) -> Value {
-        json!({ "depth": depth, "op": op, "stack": stack })
+    fn step(depth: u64, op: &str, stack: &[&str]) -> RawStep {
+        RawStep { depth, op: TraceOp::parse(op), stack: stack.iter().map(|s| parse_word_str(s).unwrap()).collect() }
     }
 
     /// A store in a reverted child is dropped, a DELEGATECALL writes its caller's storage, a call to an account
@@ -497,5 +983,30 @@ mod tests {
         assert_eq!(got, [(None, 1), (Some(Address([0xbb; 20])), 3)]);
         let created = [step(1, "CREATE", &["0x0", "0x0", "0x0"]), step(2, "SSTORE", &["0x1", "0x1"])];
         assert!(committed(&created).is_err(), "a store inside a creation has no known owner");
+    }
+
+    #[test]
+    fn trace_envelope_skips_unneeded_fields_and_parses_stack_words() {
+        let json = r#"{
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "gas": 50000,
+                "failed": false,
+                "returnValue": "0x01",
+                "structLogs": [
+                    {"pc": 0, "op": "PUSH1", "gas": 29000, "gasCost": 3, "depth": 1, "stack": ["0x1"], "memory": ["00"]},
+                    {"pc": 4, "op": "SSTORE", "gas": 28000, "gasCost": 20000, "depth": 1, "stack": ["0x2a", "0x5"], "storage": {"0x5": "0x2a"}},
+                    {"pc": 5, "op": "STOP", "gas": 8000, "gasCost": 0, "depth": 1, "stack": []}
+                ]
+            }
+        }"#;
+        let env: TraceEnvelope = serde_json::from_str(json).unwrap();
+        let raw = env.result.unwrap();
+        assert_eq!(raw.struct_logs.len(), 3);
+        let stores = committed(&raw.struct_logs).unwrap();
+        assert_eq!(stores.len(), 1);
+        assert_eq!(stores[0].store.slot[31], 0x5);
+        assert_eq!(stores[0].store.value[31], 0x2a);
     }
 }

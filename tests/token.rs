@@ -396,7 +396,7 @@ fn line_of(section: &str, text: &str) -> String {
 fn run(dir: &Path, anvil: &Path, name: &str) -> Report {
     let oracle = Oracle::parse(&example(name, "ORACLE")).unwrap();
     let scenarios = Scenarios::parse(&example(name, "SCENARIOS")).unwrap();
-    evmtest::run_scenarios(dir, anvil, &oracle, &scenarios).unwrap().0
+    evmtest::run_scenarios_report(dir, anvil, &oracle, &scenarios).unwrap()
 }
 
 /// Both plans over the real export pass every scenario. Not a proved run: use `rattle-evm test`.

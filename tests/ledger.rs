@@ -115,7 +115,7 @@ fn published(tmp: &Path, name: &str, example_name: &str, solc: &Path) -> PathBuf
 fn scenarios(dir: &Path, anvil: &Path, example_name: &str) -> Report {
     let oracle = Oracle::parse(&example(example_name, "ORACLE")).unwrap();
     let scenarios = Scenarios::parse(&example(example_name, "SCENARIOS")).unwrap();
-    evmtest::run_scenarios(dir, anvil, &oracle, &scenarios).unwrap().0
+    evmtest::run_scenarios_report(dir, anvil, &oracle, &scenarios).unwrap()
 }
 
 #[test]

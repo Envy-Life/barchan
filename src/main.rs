@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -187,8 +188,16 @@ fn run(cli: Cli) -> Result<()> {
                 let scenarios = read_scenarios(&scenarios_path)?;
                 // The items' arithmetic is proved; the host run covers it only for the pure plans that share them.
                 println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
-                let (result, steps) = evmtest::run_scenarios(&proved.built.dir, &tools.anvil, &oracle, &scenarios)?;
-                return report_recorded(result, &steps, record.as_deref());
+                return match record.as_deref() {
+                    Some(path) => {
+                        let (result, steps) =
+                            evmtest::run_scenarios(&proved.built.dir, &tools.anvil, &oracle, &scenarios)?;
+                        report_recorded(result, &steps, Some(path))
+                    }
+                    None => {
+                        report(evmtest::run_scenarios_report(&proved.built.dir, &tools.anvil, &oracle, &scenarios)?)
+                    }
+                };
             }
             if record.is_some() {
                 bail!("--record applies only to a stateful contract plan, which {} is not", proved.krate.package);
@@ -237,8 +246,14 @@ fn run(cli: Cli) -> Result<()> {
             let oracle = read_oracle(&oracle)?;
             if let Some(s) = scenarios {
                 let record = record.map(|r| record_path(&[&dir], &r)).transpose()?;
-                let (result, steps) = evmtest::run_scenarios(&dir, &anvil, &oracle, &read_scenarios(&s)?)?;
-                return report_recorded(result, &steps, record.as_deref());
+                let scenarios = read_scenarios(&s)?;
+                return match record.as_deref() {
+                    Some(path) => {
+                        let (result, steps) = evmtest::run_scenarios(&dir, &anvil, &oracle, &scenarios)?;
+                        report_recorded(result, &steps, Some(path))
+                    }
+                    None => report(evmtest::run_scenarios_report(&dir, &anvil, &oracle, &scenarios)?),
+                };
             }
             report(match vectors {
                 Some(v) => evmtest::run_contract(&dir, &anvil, &oracle, &read_vectors(&v)?, None)?,
@@ -271,8 +286,13 @@ fn run(cli: Cli) -> Result<()> {
             }
             let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
             let record = record.map(|r| record_path(&dirs, &r)).transpose()?;
-            let (result, steps) = evmtest::run_deployments(&artifact_sets, &anvil, &d)?;
-            report_recorded(result, &steps, record.as_deref())
+            match record.as_deref() {
+                Some(path) => {
+                    let (result, steps) = evmtest::run_deployments(&artifact_sets, &anvil, &d)?;
+                    report_recorded(result, &steps, Some(path))
+                }
+                None => report(evmtest::run_deployments_report(&artifact_sets, &anvil, &d)?),
+            }
         }
         Cmd::Doctor { module, tools } => doctor(&module, &tools),
     }
@@ -304,9 +324,14 @@ struct Fingerprint {
 }
 
 impl Fingerprint {
-    /// The single file of `target`'s output group `group`, and its digest.
-    fn read(bazel: &Bazel, target: &str, group: &str, what: &'static str) -> Result<Self> {
-        let path = bazel.file(target, group)?;
+    /// The single file of `target`'s output group `group` from `outputs`, and its digest.
+    fn from_outputs(
+        outputs: &BTreeMap<String, Vec<PathBuf>>,
+        target: &str,
+        group: &str,
+        what: &'static str,
+    ) -> Result<Self> {
+        let path = Bazel::single_output(outputs, target, group)?;
         let sha256 = digest(&path)?;
         Ok(Self { what, path, sha256 })
     }
@@ -339,7 +364,7 @@ struct Proved {
 
 fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let krate = bazel::locate(&target.crate_dir)?;
-    let bazel = Bazel { module: krate.module.clone(), program: tools.bazel.clone() };
+    let bazel = Bazel::new(krate.module.clone(), tools.bazel.clone());
     bazel.preflight()?;
     let pin_path = krate.module.join("COMPILER_HASH");
     let pin = CompilerHash::read_pin(&pin_path)?;
@@ -360,15 +385,17 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
 
     // 1. Prove the crate and export its MIR, in one Bazel build (rattle/defs.bzl ties them together).
     let export_target = format!("//{}:{EXPORT_TARGET}", krate.package);
-    bazel.build(std::slice::from_ref(&export_target))?;
-    let export_path = bazel.file(&export_target, "export")?;
+    let export_outputs = bazel
+        .build_outputs(&export_target, &["export", "theorem", "verified", "harness_theorem", "mir", "harness_label"])?;
+    let export_path = Bazel::single_output(&export_outputs, &export_target, "export")?;
     // Each is hashed now and again after the last proof, so build.json records the files this build used.
-    let theorem = Fingerprint::read(&bazel, &export_target, "theorem", "theorem")?;
+    let theorem = Fingerprint::from_outputs(&export_outputs, &export_target, "theorem", "theorem")?;
     // The exporter printed the crate from the verdict's MIR, after requiring the .rtm to match it.
-    let verified_mir = Fingerprint::read(&bazel, &export_target, "verified", "verified MIR")?;
-    let harness_theorem = Fingerprint::read(&bazel, &export_target, "harness_theorem", "harness theorem")?;
-    let crate_mir = Fingerprint::read(&bazel, &export_target, "mir", ".rtm")?;
-    let harness_path = bazel.file(&export_target, "harness_label")?;
+    let verified_mir = Fingerprint::from_outputs(&export_outputs, &export_target, "verified", "verified MIR")?;
+    let harness_theorem =
+        Fingerprint::from_outputs(&export_outputs, &export_target, "harness_theorem", "harness theorem")?;
+    let crate_mir = Fingerprint::from_outputs(&export_outputs, &export_target, "mir", ".rtm")?;
+    let harness_path = Bazel::single_output(&export_outputs, &export_target, "harness_label")?;
     let harness_label = fs::read_to_string(&harness_path)
         .with_context(|| format!("could not read {}", harness_path.display()))?
         .trim()
@@ -406,8 +433,8 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let g = guard::guard_crate(&export, &models);
     g.write(&krate.module)?;
     let guard_target = format!("{}:proved", g.package());
-    bazel.build(std::slice::from_ref(&guard_target))?;
-    let guard_theorem = bazel.file(&guard_target, "theorem")?;
+    let guard_outputs = bazel.build_outputs(&guard_target, &["theorem"])?;
+    let guard_theorem = Bazel::single_output(&guard_outputs, &guard_target, "theorem")?;
 
     // 4. The proofs, the export and the fingerprints must all describe one snapshot of the crate.
     let changed = inputs::changed(&snapshot, &inputs::snapshot(&krate)?);
@@ -532,8 +559,13 @@ fn test_deployments(
     let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
     let record = record.map(|r| record_path(&dirs, r)).transpose()?;
     println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
-    let (result, steps) = evmtest::run_deployments(&artifact_sets, &tools.anvil, &d)?;
-    report_recorded(result, &steps, record.as_deref())
+    match record.as_deref() {
+        Some(path) => {
+            let (result, steps) = evmtest::run_deployments(&artifact_sets, &tools.anvil, &d)?;
+            report_recorded(result, &steps, Some(path))
+        }
+        None => report(evmtest::run_deployments_report(&artifact_sets, &tools.anvil, &d)?),
+    }
 }
 
 fn read_scenarios(path: &Path) -> Result<Scenarios> {
@@ -561,13 +593,13 @@ fn word_host_table(
     tools: &Tools,
 ) -> Result<Vec<HostRows>> {
     let rows = word_plan::host_inputs(&proved.export, plan, oracle, vectors)?;
-    let bazel = Bazel { module: proved.krate.module.clone(), program: tools.bazel.clone() };
+    let bazel = Bazel::new(proved.krate.module.clone(), tools.bazel.clone());
     let _lock = guard::lock_generated(&proved.krate.module)?;
     let t = guard::word_table_crate(&proved.export, &rows);
     t.write(&proved.krate.module)?;
     let table_target = format!("{}:table", t.package());
-    bazel.build(std::slice::from_ref(&table_target))?;
-    let table = bazel.file(&table_target, "table")?;
+    let table_outputs = bazel.build_outputs(&table_target, &["table"])?;
+    let table = Bazel::single_output(&table_outputs, &table_target, "table")?;
     let values = guard::parse_word_table(&fs::read_to_string(&table)?, &rows)?;
     let mut host = vec![];
     for ((f, args), results) in rows.into_iter().zip(values) {
@@ -587,13 +619,13 @@ fn host_table(proved: &Proved, tools: &Tools) -> Result<Vec<Vec<u128>>> {
             Model::Paths(_) => unreachable!("a word function is exported only with a contract plan"),
         })
         .collect();
-    let bazel = Bazel { module: proved.krate.module.clone(), program: tools.bazel.clone() };
+    let bazel = Bazel::new(proved.krate.module.clone(), tools.bazel.clone());
     let _lock = guard::lock_generated(&proved.krate.module)?;
     let t = guard::table_crate(&proved.export, &shapes);
     t.write(&proved.krate.module)?;
     let table_target = format!("{}:table", t.package());
-    bazel.build(std::slice::from_ref(&table_target))?;
-    let table = bazel.file(&table_target, "table")?;
+    let table_outputs = bazel.build_outputs(&table_target, &["table"])?;
+    let table = Bazel::single_output(&table_outputs, &table_target, "table")?;
     let expected: Vec<(&str, u128)> =
         proved.export.functions.iter().zip(&shapes).map(|(f, s)| (f.name(), s.max_input())).collect();
     let values = guard::parse_table(&fs::read_to_string(&table)?, &expected)?;
@@ -604,13 +636,15 @@ fn host_table(proved: &Proved, tools: &Tools) -> Result<Vec<Vec<u128>>> {
 }
 
 fn report(report: evmtest::Report) -> Result<()> {
+    let mut out = BufWriter::new(io::stdout().lock());
     for p in &report.passed {
-        println!("PASS {p}");
+        writeln!(out, "PASS {p}")?;
     }
     for f in &report.failed {
-        println!("FAIL {f}");
+        writeln!(out, "FAIL {f}")?;
     }
-    println!("EVM tests: {} passed, {} failed", report.passed.len(), report.failed.len());
+    writeln!(out, "EVM tests: {} passed, {} failed", report.passed.len(), report.failed.len())?;
+    out.flush()?;
     if !report.failed.is_empty() {
         bail!("{} EVM checks failed", report.failed.len());
     }
@@ -651,7 +685,7 @@ fn report_recorded(result: evmtest::Report, record: &serde_json::Value, path: Op
 
 /// Prints one line per check and fails if any failed.
 fn doctor(module: &Path, tools: &Tools) -> Result<()> {
-    let bazel = Bazel { module: module.to_path_buf(), program: tools.bazel.clone() };
+    let bazel = Bazel::new(module.to_path_buf(), tools.bazel.clone());
     let revision = bazel.rattle_revision();
     let bazel_version = bazel.pinned_version();
     let checks: Vec<(String, Result<()>)> = vec![
