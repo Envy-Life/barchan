@@ -1,14 +1,14 @@
 #!/bin/bash
-# RFC 0017 and RFC 0019: run every check on one revision and record what each layer showed, with artifact
+# RFC 0017, RFC 0018 and RFC 0019: run every check on one revision and record what each layer showed, with artifact
 # digests.
 #
 #   eval "$(scripts/setup-toolchain.sh --env)"
 #   scripts/evidence-report.sh OUT
 #
 # OUT must not exist, and must lie outside the checkout unless Git ignores it. The script builds and tests
-# every example with Rattle into OUT/artifacts, recording the token deployments in OUT/records. It runs the
-# translator suites, the ignored Anvil suites, the documentation check, every Lean check of
-# verification/README.md#commands including token-mutants.sh (about 30 minutes), and scripts/failure-cases.sh,
+# every example with Rattle into OUT/artifacts, recording the token deployments in OUT/records, and runs the
+# pools' multi-contract SCENARIOS again through test-deployments (RFC 0018). It runs the translator suites, the ignored Anvil suites, the documentation check, every Lean check of
+# verification/README.md#commands including token-mutants.sh (about 30 minutes) and pool-mutants.sh, and scripts/failure-cases.sh,
 # which clears rattle/scratch/ and .toolchain/failure-cases/, so run it alone in its checkout. It compares the
 # regenerated Anvil and replay evidence in OUT/evidence with verification/evidence/. It writes OUT/summary.tsv
 # (one line per check, with the counts its log reports and OUT written as `$OUT`), OUT/digests.tsv (the SHA-256
@@ -58,17 +58,25 @@ cargo_totals() {
     END { printf "%d passed, %d ignored", p, g }' "$1"
 }
 
+# last_line PATTERN LOG: the last line of LOG that matches PATTERN, else its last line.
+last_line() {
+  { grep -E "$1" "$2" || tail -1 "$2"; } | tail -1 | cut -c1-200
+}
+
 # detail NAME LOG: what summary.tsv records of a check's log. The counts the evidence README cites come from here.
 detail() {
   case $1 in
     cargo-test | cargo-test-ignored) cargo_totals "$2" ;;
     failure-cases) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
-    lean-mutants | token-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
+    lean-translated-* | lean-proved-*) last_line '^proved:' "$2" ;;
+    opcodes) last_line '^agree:' "$2" ;;
+    lean-mutants | token-mutants | pool-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
     # Cargo's own summary lines (could not compile, build failed, N warnings generated) are not lints.
     cargo-clippy)
       echo "$(grep -E '^(warning|error)(\[|: )' "$2" |
         grep -cvE 'could not compile|build failed|aborting due to|generated [0-9]+ warning') warnings or errors" ;;
-    test-*) grep -m1 'EVM tests:' "$2" || tail -1 "$2" | cut -c1-200 ;;
+    # A pool's test prints one line per artifact set it builds; its own comes last.
+    test-* | deployments-*) last_line '^EVM tests:' "$2" ;;
     rustdoc) echo "$(grep -cE '^(warning|error)' "$2") warnings or errors" ;;
     cargo-fmt | shellcheck) if [ -s "$2" ]; then echo "$(wc -l < "$2") lines of output"; else echo "no output"; fi ;;
     *) tail -1 "$2" | cut -c1-200 ;;
@@ -115,13 +123,27 @@ printf 'check\tstatus\tdetail\n' > "$summary"
 cargo build --locked --quiet || die "cargo build failed"
 check doctor "$bin" doctor
 
-# 1. Rattle source and guard proofs, the host run where one exists, and the EVM matrix on Anvil.
+# 1. Rattle source and guard proofs, the host run where one exists, and the EVM matrix on Anvil. `test pool`
+# builds the tokens it deploys from their own crates into the same root, and deploys the double from Solidity,
+# by its SETS file.
 for e in "${examples[@]}"; do
   record_args=()
   if [[ " ${recorded[*]} " == *" $e "* ]]; then record_args=(--record "$out/records/$e-deployment.json"); fi
   check "test-$e" "$bin" test "rattle/examples/$e" --out "$out/artifacts" "${record_args[@]}"
 done
 check build-json-binding build_json_binding
+
+# RFC 0018: the same multi-contract SCENARIOS through test-deployments, from the published pool and token
+# directories and the double's Solidity, and once more with the hand-written reference pool in the pool's place.
+art=$out/artifacts
+tokens=(--set token "$art/token" rattle/examples/token/ORACLE --set token_alt "$art/token_alt" rattle/examples/token_alt/ORACLE
+  --solidity-set double tests/fixtures/pool/TokenDouble.sol tests/fixtures/pool/double.ORACLE)
+for e in pool pool_alt; do
+  check "deployments-$e" "$bin" test-deployments --set "$e" "$art/$e" "rattle/examples/$e/ORACLE" "${tokens[@]}" \
+    "rattle/examples/$e/SCENARIOS"
+done
+check deployments-reference-pool "$bin" test-deployments \
+  --solidity-set pool tests/fixtures/pool/ReferencePool.sol rattle/examples/pool/ORACLE "${tokens[@]}" rattle/examples/pool/SCENARIOS
 
 # 2. The translator without Rattle, and the ignored suites with solc and Anvil.
 check cargo-fmt cargo fmt --all -- --check
@@ -171,7 +193,11 @@ check compare-evidence verification/compare-evidence.sh "$evidence"
 check token-mutants verification/token-mutants.sh "$out/artifacts/token" "$out/records/token-deployment.json" \
   "$out/artifacts/token_alt" "$out/records/token_alt-deployment.json"
 
-# 5. Rejections: broken inputs, substituted MIR and declarations.
+# 5. Lean, RFC 0018: the swap theorems on the proved pool, and the pool's negative controls.
+check lean-proved-pool verification/check.sh "$art/pool" --out "$out/lean/proved-pool"
+check pool-mutants verification/pool-mutants.sh "$art/pool" "$art/pool_alt" "$art/token"
+
+# 6. Rejections: broken inputs, substituted MIR and declarations.
 check failure-cases scripts/failure-cases.sh
 
 # The digests of everything each build published.
