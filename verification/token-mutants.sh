@@ -26,11 +26,10 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 usage="usage: token-mutants.sh <token-dir> <token-deployment.json> <token_alt-dir> <token_alt-deployment.json>"
 (($# == 4)) || die "$usage"
+use_pinned_lean
+require_tools jq python3 sha256sum realpath
 token=$(cd "$1" && pwd); record=$(realpath -- "$2")
 token_alt=$(cd "$3" && pwd); record_alt=$(realpath -- "$4")
-
-use_pinned_lean
-require_tools jq python3 sha256sum
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
@@ -135,9 +134,10 @@ bind_code() {
 
 # check_code <dir> [check.sh args…]: the MISMATCH code check.sh exits 2 with, or `exit N`.
 check_code() {
-  local d=$1 status=0 err
+  local d=$1 status=0 err out
   shift
-  err=$("$here/check.sh" "$d" "$@" --out "$work/report-$RANDOM" 2>&1 >/dev/null) || status=$?
+  out=$(mktemp -u "$work/report-XXXXXX")
+  err=$("$here/check.sh" "$d" "$@" --out "$out" 2>&1 >/dev/null) || status=$?
   if ((status == 2)); then grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2
   else echo "exit $status"; fi
 }
@@ -198,7 +198,13 @@ json.dump(r, sys.stdout)'
 got=$(check_code "$token" --deployment "$record_alt")
 report "$([[ $got == DEPLOYMENT_MISMATCH ]] && echo 1 || echo 0)" "alt-record: check.sh $got (expected DEPLOYMENT_MISMATCH)"
 got=$(check_code "$token_alt" --deployment "$record_alt")
-report "$([[ $got == RUNTIME_NOT_PROVED ]] && echo 1 || echo 0)" "token_alt: check.sh $got (expected RUNTIME_NOT_PROVED)"
+report "$([[ $got == "exit 0" ]] && echo 1 || echo 0)" "token_alt: check.sh $got (expected exit 0)"
+d=$work/token_alt-wrong-creation
+rm -rf "$d"; cp -r "$token_alt" "$d"
+cp "$token/creation.hex" "$d/creation.hex"
+reseal "$d"
+got=$(bind_code "$d")
+report "$([[ $got == CREATION_MISMATCH ]] && echo 1 || echo 0)" "token_alt-wrong-creation: bind $got (expected CREATION_MISMATCH)"
 got=$(check_code "$token")
 report "$([[ $got == "exit 1" ]] && echo 1 || echo 0)" "no-record: check.sh $got (expected exit 1)"
 
