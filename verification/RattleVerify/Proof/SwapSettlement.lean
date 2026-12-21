@@ -73,12 +73,6 @@ theorem tokenAlt_implements : ImplementsToken Runtimes.tokenAlt TokenAltCorrect.
 
 /-! ## Pool and token event logs -/
 
-/-- Keccak-256 topic hash of `Deposit(address,uint256,uint256,uint256)`. -/
-def depositTopic : Nat := 0x36af321ec8d3c75236829c5317affd40ddb308863a1236d2d277a4025cccee1e
-
-/-- Keccak-256 topic hash of `Withdraw(address,uint256,uint256,uint256)`. -/
-def withdrawTopic : Nat := 0x02f25270a4d87bea75db541cdfe559334a275b4a233520ed6c0a2429667cca94
-
 /-- The EVM log corresponding to a `Spec.Pool.Event` emitted by `pool`, `tokenX`, or `tokenY`.
 RFC 0020 only exercises `.token` and `.swap`; `.deposit` and `.withdraw` carry their real
 Keccak-256 topic hashes for completeness. -/
@@ -95,55 +89,8 @@ def PoolEvent.toLog (pool tokenX tokenY : Addr) : Spec.Pool.Event → Log
 
 /-! ## ABI encoding and decoding roundtrips -/
 
-theorem toBytes_length (w : Word) : (toBytes w).length = 32 := by
-  simp [toBytes]
-
 theorem pad_length (n : Nat) : (pad n).length = 32 :=
   toBytes_length _
-
-theorem beNat_bytes_aux (n : Nat) : ∀ k,
-    beNat ((List.range k).map fun i => UInt8.ofNat (n / 256 ^ (k - 1 - i) % 256)) = n % 256 ^ k
-  | 0 => by simp [beNat, Nat.mod_one]
-  | k + 1 => by
-    rw [List.range_succ, List.map_append, beNat_append]
-    have hmap : ((List.range k).map fun i => UInt8.ofNat (n / 256 ^ (k - i) % 256)) =
-        (List.range k).map fun i => UInt8.ofNat ((n / 256) / 256 ^ (k - 1 - i) % 256) := by
-      apply List.map_congr_left
-      intro i hi
-      simp only [List.mem_range] at hi
-      rw [Nat.div_div_eq_div_mul, ← Nat.pow_succ', Nat.succ_eq_add_one, show k - 1 - i + 1 = k - i by omega]
-    have htail : beNat [UInt8.ofNat (n % 256)] = n % 256 := by
-      simp only [beNat, List.foldl_cons, List.foldl_nil, Nat.zero_mul, Nat.zero_add,
-        UInt8.toNat_ofNat']
-      exact Nat.mod_eq_of_lt (Nat.mod_lt n (show 0 < 256 by decide))
-    simp only [Nat.add_sub_cancel, Nat.sub_self, Nat.pow_zero, Nat.div_one, List.map_cons,
-      List.map_nil, List.length_cons, List.length_nil]
-    rw [hmap, beNat_bytes_aux (n / 256) k, htail]
-    have hpow : 256 ^ (k + 1) = 256 * 256 ^ k := by rw [Nat.pow_succ, Nat.mul_comm]
-    rw [hpow]
-    have h1 := Nat.div_add_mod n 256
-    have h2 := Nat.div_add_mod (n / 256) (256 ^ k)
-    have hlt1 : n % 256 < 256 := Nat.mod_lt n (by decide)
-    have hlt2 : (n / 256) % 256 ^ k < 256 ^ k := Nat.mod_lt _ (Nat.pow_pos (by decide))
-    have hdecomp : n = (256 * 256 ^ k) * ((n / 256) / 256 ^ k) + ((n / 256) % 256 ^ k * 256 + n % 256) := by
-      have : 256 * (n / 256) = 256 * (256 ^ k * ((n / 256) / 256 ^ k) + (n / 256) % 256 ^ k) := by
-        rw [h2]
-      conv => lhs; rw [← h1]
-      rw [this, Nat.mul_add, Nat.mul_assoc, Nat.mul_comm 256 ((n / 256) % 256 ^ k), Nat.add_assoc]
-    have hrem_lt : (n / 256) % 256 ^ k * 256 + n % 256 < 256 * 256 ^ k := by
-      have : ((n / 256) % 256 ^ k + 1) * 256 ≤ 256 ^ k * 256 := Nat.mul_le_mul_right 256 hlt2
-      rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm (256 ^ k) 256] at this
-      omega
-    conv => rhs; rw [hdecomp]
-    rw [Nat.mul_add_mod, Nat.mod_eq_of_lt hrem_lt]
-
-theorem beNat_toBytes (w : Word) : beNat (toBytes w) = w.toNat := by
-  have h : toBytes w = (List.range 32).map fun i => UInt8.ofNat (w.toNat / 256 ^ (31 - i) % 256) := by
-    unfold toBytes
-    apply List.map_congr_left
-    intro i _
-    exact byteOf_eq w i
-  rw [h, beNat_bytes_aux w.toNat 32, show (256 ^ 32 : Nat) = 2 ^ 256 from rfl, Nat.mod_eq_of_lt w.isLt]
 
 theorem ofBytes_toBytes (w : Word) : ofBytes (toBytes w) = w := by
   rw [ofBytes_eq, beNat_toBytes, Word.ofNat_toNat]
@@ -298,7 +245,7 @@ theorem addr_toNat_eq (a : Addr) : addr a.toNat = a := by
 theorem setWidth_W_addr (a : Addr) : (W a.toNat).setWidth 160 = a := by
   rw [PoolSwap.setWidth_W_160, addr_toNat_eq]
 
-private theorem token_tx_no_unsupported (H : List UInt8 → Word) (r : Roots) (tok : Addr)
+theorem token_tx_no_unsupported (H : List UInt8 → Word) (r : Roots) (tok : Addr)
     (L : Ledger) (caller value : Nat) (cd : List UInt8) (σ : Storage) (pc : Nat) (op : UInt8) :
     Spec.Token.tx H r tok L caller value cd σ ≠ .failed (.unsupported pc op) := by
   unfold Spec.Token.tx
@@ -310,7 +257,84 @@ private theorem token_tx_no_unsupported (H : List UInt8 → Word) (r : Roots) (t
     | ok _ _ _ => intro h; cases h
     | revert => intro h; cases h
 
-private theorem eval_pullCall {d : Nat} {code : Addr → List UInt8} {call : Call}
+theorem eval_tokenCall {d : Nat} {code : Addr → List UInt8} {call : Call}
+    {gas : List CallRecord → Nat → Word} {calleeFuel tokenFuel : Nat}
+    {world : Addr → Storage} {pAddr tAddr : Addr} {rT : Roots} {K : List Nat} {L : Ledger}
+    {r : CallRecord} {m : Method}
+    (haddr : call.address = pAddr) (hne : tAddr ≠ pAddr)
+    (himpl : ImplementsToken (code tAddr) rT tokenFuel) (hfuel : tokenFuel ≤ calleeFuel)
+    (hR : R call.keccak rT K (world tAddr) L)
+    (hcallee : r.callee = tAddr) (hrval : r.value = 0#256)
+    (hdec : Spec.Token.decode r.input = some m) (hcdlt : r.input.length < 2 ^ 256)
+    (hacc : ∀ a ∈ accounts pAddr.toNat m, a ∈ K)
+    (hret1 : ∀ ret evs L', Spec.Ledger.step L pAddr.toNat 0 m = .ok ret evs L' → ret = 1) :
+    let tx := runMTx d code (mkSubCall call r) gas calleeFuel calleeFuel world
+    CallIndep d code call gas calleeFuel world r ∧
+    (∀ a, a ≠ tAddr → (tx.post world) a = world a) ∧
+    match Spec.Ledger.step L pAddr.toNat 0 m with
+    | .ok _ evs _ =>
+      tx = .ok (pad 1) (updWorld world tAddr (commit call.keccak rT L pAddr.toNat m (world tAddr)))
+        (evs.map (Spec.TokenStorage.Event.toLog tAddr))
+    | .revert => tx = .revert [] := by
+  intro tx
+  have hsubAddr : (mkSubCall call r).address = tAddr := hcallee
+  have hsubCaller : (mkSubCall call r).caller = pAddr := haddr
+  have hsubVal : (mkSubCall call r).value = 0#256 := hrval
+  have hsubCd : (mkSubCall call r).calldata = r.input := rfl
+  have hsubK : (mkSubCall call r).keccak = call.keccak := rfl
+  have hcov : Covered K (mkSubCall call r) := by
+    intro m' hm' a ha
+    rw [hsubCd, hdec, Option.some.injEq] at hm'
+    subst hm'
+    rw [hsubCaller] at ha
+    exact hacc a ha
+  have hrunTx : runTx calleeFuel (code (mkSubCall call r).address) (mkSubCall call r)
+      (world (mkSubCall call r).address) =
+      Spec.Token.tx call.keccak rT tAddr L pAddr.toNat 0 (mkSubCall call r).calldata (world tAddr) := by
+    rw [hsubAddr]
+    have h := himpl.2.2 (mkSubCall call r) (world tAddr) L K calleeFuel hfuel (hsubCd ▸ hcdlt) hR hcov
+    simpa only [hsubAddr, hsubCaller, hsubVal, hsubK, BitVec.toNat_ofNat, Nat.zero_mod] using h
+  have hnoUnsup : ∀ pc op, runTx calleeFuel (code r.callee) (mkSubCall call r) (world r.callee) =
+      .failed (.unsupported pc op) → xop (.unsupported op) = none := by
+    intro pc op hf
+    have hf' : runTx calleeFuel (code (mkSubCall call r).address) (mkSubCall call r)
+        (world (mkSubCall call r).address) = .failed (.unsupported pc op) := hf
+    rw [hrunTx] at hf'
+    exact absurd hf' (token_tx_no_unsupported call.keccak rT tAddr L pAddr.toNat 0 _ (world tAddr) pc op)
+  have hind : CallIndep d code call gas calleeFuel world r :=
+    callIndep_of_runTx (by rw [hcallee, haddr]; exact hne) hnoUnsup
+  have htxEq : tx = (Spec.Token.tx call.keccak rT tAddr L pAddr.toNat 0
+      (mkSubCall call r).calldata (world tAddr)).toMTx world tAddr := by
+    have h := mrunTx_of_runTx (depth := d) (code := code) (call := mkSubCall call r)
+      (gas := gas) (fuel := calleeFuel) (calleeFuel := calleeFuel) (world := world) hnoUnsup
+    rw [hrunTx, hsubAddr] at h
+    exact h
+  have hmatch : match Spec.Ledger.step L pAddr.toNat 0 m with
+      | .ok _ evs _ =>
+        tx = .ok (pad 1) (updWorld world tAddr (commit call.keccak rT L pAddr.toNat m (world tAddr)))
+          (evs.map (Spec.TokenStorage.Event.toLog tAddr))
+      | .revert => tx = .revert [] := by
+    rw [htxEq]
+    unfold Spec.Token.tx
+    rw [hsubCd, hdec]
+    cases hs : Spec.Ledger.step L pAddr.toNat 0 m with
+    | revert => simp only [hs]; rfl
+    | ok ret evs L' =>
+      have hret : ret = 1 := hret1 ret evs L' hs
+      subst hret
+      simp only [hs]; rfl
+  refine ⟨hind, ?_, hmatch⟩
+  intro a ha
+  cases hs : Spec.Ledger.step L pAddr.toNat 0 m with
+  | revert =>
+    rw [hs] at hmatch
+    rw [hmatch]; rfl
+  | ok ret evs L' =>
+    rw [hs] at hmatch
+    rw [hmatch]
+    exact updWorld_ne world _ ha
+
+theorem eval_pullCall {d : Nat} {code : Addr → List UInt8} {call : Call}
     {gas : List CallRecord → Nat → Word} {calleeFuel tokenFuel : Nat}
     {world : Addr → Storage} {pAddr tAddr : Addr} {rT : Roots} {K : List Nat} {L : Ledger}
     {amount : Nat}
@@ -327,78 +351,22 @@ private theorem eval_pullCall {d : Nat} {code : Addr → List UInt8} {call : Cal
     | .ok _ evs _ =>
       tx = .ok (pad 1) (updWorld world tAddr (commit call.keccak rT L pAddr.toNat m (world tAddr)))
         (evs.map (Spec.TokenStorage.Event.toLog tAddr))
-    | .revert => tx = .revert [] := by
-  intro pull m tx
-  have hcallee : pull.callee = tAddr := setWidth_W_addr tAddr
-  have hsubAddr : (mkSubCall call pull).address = tAddr := hcallee
-  have hsubCaller : (mkSubCall call pull).caller = pAddr := haddr
-  have hsubVal : (mkSubCall call pull).value = 0#256 := rfl
-  have hsubCd : (mkSubCall call pull).calldata = pullInput call.caller pAddr amount := rfl
-  have hdec : Spec.Token.decode (mkSubCall call pull).calldata = some m := decode_pullInput _ _ hamt
-  have hcov : Covered K (mkSubCall call pull) := by
-    intro m' hm' a ha
-    rw [hdec, Option.some.injEq] at hm'
-    subst hm'
-    rw [hsubCaller] at ha
-    simp only [m, accounts, List.mem_cons, List.not_mem_nil, or_false] at ha
-    rcases ha with rfl | rfl | rfl <;> assumption
-  have hcdlt : (mkSubCall call pull).calldata.length < 2 ^ 256 := by
-    rw [hsubCd, pullInput_length]; decide
-  have hsubK : (mkSubCall call pull).keccak = call.keccak := rfl
-  have hrunTx : runTx calleeFuel (code (mkSubCall call pull).address) (mkSubCall call pull)
-      (world (mkSubCall call pull).address) =
-      Spec.Token.tx call.keccak rT tAddr L pAddr.toNat 0 (mkSubCall call pull).calldata (world tAddr) := by
-    rw [hsubAddr]
-    have h := himpl.2.2 (mkSubCall call pull) (world tAddr) L K calleeFuel hfuel hcdlt hR hcov
-    simpa only [hsubAddr, hsubCaller, hsubVal, hsubK, BitVec.toNat_ofNat, Nat.zero_mod] using h
-  have hnoUnsup : ∀ pc op, runTx calleeFuel (code pull.callee) (mkSubCall call pull) (world pull.callee) =
-      .failed (.unsupported pc op) → xop (.unsupported op) = none := by
-    intro pc op hf
-    have hf' : runTx calleeFuel (code (mkSubCall call pull).address) (mkSubCall call pull)
-        (world (mkSubCall call pull).address) = .failed (.unsupported pc op) := hf
-    rw [hrunTx] at hf'
-    exact absurd hf' (token_tx_no_unsupported call.keccak rT tAddr L pAddr.toNat 0 _ (world tAddr) pc op)
-  have hind : CallIndep d code call gas calleeFuel world pull :=
-    callIndep_of_runTx (by rw [hcallee, haddr]; exact hne) hnoUnsup
-  have htxEq : tx = (Spec.Token.tx call.keccak rT tAddr L pAddr.toNat 0
-      (mkSubCall call pull).calldata (world tAddr)).toMTx world tAddr := by
-    have h := mrunTx_of_runTx (depth := d) (code := code) (call := mkSubCall call pull)
-      (gas := gas) (fuel := calleeFuel) (calleeFuel := calleeFuel) (world := world) hnoUnsup
-    rw [hrunTx, hsubAddr] at h
-    exact h
-  have hmatch : match Spec.Ledger.step L pAddr.toNat 0 m with
-      | .ok _ evs _ =>
-        tx = .ok (pad 1) (updWorld world tAddr (commit call.keccak rT L pAddr.toNat m (world tAddr)))
-          (evs.map (Spec.TokenStorage.Event.toLog tAddr))
-      | .revert => tx = .revert [] := by
-    rw [htxEq]
-    unfold Spec.Token.tx
-    rw [hdec]
-    cases hs : Spec.Ledger.step L pAddr.toNat 0 m with
-    | revert => simp only [hs]; rfl
-    | ok ret evs L' =>
-      have hret : ret = 1 := by
-        unfold Spec.Ledger.step at hs
-        simp only [m, ne_eq, not_true_eq_false, if_false] at hs
-        split at hs
-        · cases hs
-        · split at hs
-          · cases hs; rfl
-          · cases hs
-      subst hret
-      simp only [hs]; rfl
-  refine ⟨hind, ?_, hmatch⟩
-  intro a ha
-  cases hs : Spec.Ledger.step L pAddr.toNat 0 m with
-  | revert =>
-    rw [hs] at hmatch
-    rw [hmatch]; rfl
-  | ok ret evs L' =>
-    rw [hs] at hmatch
-    rw [hmatch]
-    exact updWorld_ne world _ ha
+    | .revert => tx = .revert [] :=
+  eval_tokenCall haddr hne himpl hfuel hR (setWidth_W_addr tAddr) rfl
+    (decode_pullInput _ _ hamt) (by rw [pullCall, callRecord]; dsimp only; rw [pullInput_length]; decide)
+    (fun a ha => by
+      simp only [accounts, List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl | rfl <;> assumption)
+    (fun ret evs L' hs => by
+      unfold Spec.Ledger.step at hs
+      simp only [ne_eq, not_true_eq_false, if_false] at hs
+      split at hs
+      · cases hs
+      · split at hs
+        · cases hs; rfl
+        · cases hs)
 
-private theorem eval_payCall {d : Nat} {code : Addr → List UInt8} {call : Call}
+theorem eval_payCall {d : Nat} {code : Addr → List UInt8} {call : Call}
     {gas : List CallRecord → Nat → Word} {calleeFuel tokenFuel : Nat}
     {world : Addr → Storage} {pAddr tAddr : Addr} {rT : Roots} {K : List Nat} {L : Ledger}
     {amount : Nat}
@@ -415,74 +383,47 @@ private theorem eval_payCall {d : Nat} {code : Addr → List UInt8} {call : Call
     | .ok _ evs _ =>
       tx = .ok (pad 1) (updWorld world tAddr (commit call.keccak rT L pAddr.toNat m (world tAddr)))
         (evs.map (Spec.TokenStorage.Event.toLog tAddr))
-    | .revert => tx = .revert [] := by
-  intro pay m tx
-  have hcallee : pay.callee = tAddr := setWidth_W_addr tAddr
-  have hsubAddr : (mkSubCall call pay).address = tAddr := hcallee
-  have hsubCaller : (mkSubCall call pay).caller = pAddr := haddr
-  have hsubVal : (mkSubCall call pay).value = 0#256 := rfl
-  have hsubCd : (mkSubCall call pay).calldata = payInput call.caller amount := rfl
-  have hdec : Spec.Token.decode (mkSubCall call pay).calldata = some m := decode_payInput _ hamt
-  have hcov : Covered K (mkSubCall call pay) := by
-    intro m' hm' a ha
-    rw [hdec, Option.some.injEq] at hm'
-    subst hm'
-    rw [hsubCaller] at ha
-    simp only [m, accounts, List.mem_cons, List.not_mem_nil, or_false] at ha
-    rcases ha with rfl | rfl <;> assumption
-  have hcdlt : (mkSubCall call pay).calldata.length < 2 ^ 256 := by
-    rw [hsubCd, payInput_length]; decide
-  have hsubK : (mkSubCall call pay).keccak = call.keccak := rfl
-  have hrunTx : runTx calleeFuel (code (mkSubCall call pay).address) (mkSubCall call pay)
-      (world (mkSubCall call pay).address) =
-      Spec.Token.tx call.keccak rT tAddr L pAddr.toNat 0 (mkSubCall call pay).calldata (world tAddr) := by
-    rw [hsubAddr]
-    have h := himpl.2.2 (mkSubCall call pay) (world tAddr) L K calleeFuel hfuel hcdlt hR hcov
-    simpa only [hsubAddr, hsubCaller, hsubVal, hsubK, BitVec.toNat_ofNat, Nat.zero_mod] using h
-  have hnoUnsup : ∀ pc op, runTx calleeFuel (code pay.callee) (mkSubCall call pay) (world pay.callee) =
-      .failed (.unsupported pc op) → xop (.unsupported op) = none := by
-    intro pc op hf
-    have hf' : runTx calleeFuel (code (mkSubCall call pay).address) (mkSubCall call pay)
-        (world (mkSubCall call pay).address) = .failed (.unsupported pc op) := hf
-    rw [hrunTx] at hf'
-    exact absurd hf' (token_tx_no_unsupported call.keccak rT tAddr L pAddr.toNat 0 _ (world tAddr) pc op)
-  have hind : CallIndep d code call gas calleeFuel world pay :=
-    callIndep_of_runTx (by rw [hcallee, haddr]; exact hne) hnoUnsup
-  have htxEq : tx = (Spec.Token.tx call.keccak rT tAddr L pAddr.toNat 0
-      (mkSubCall call pay).calldata (world tAddr)).toMTx world tAddr := by
-    have h := mrunTx_of_runTx (depth := d) (code := code) (call := mkSubCall call pay)
-      (gas := gas) (fuel := calleeFuel) (calleeFuel := calleeFuel) (world := world) hnoUnsup
-    rw [hrunTx, hsubAddr] at h
-    exact h
-  have hmatch : match Spec.Ledger.step L pAddr.toNat 0 m with
+    | .revert => tx = .revert [] :=
+  eval_tokenCall haddr hne himpl hfuel hR (setWidth_W_addr tAddr) rfl
+    (decode_payInput _ hamt) (by rw [payCall, callRecord]; dsimp only; rw [payInput_length]; decide)
+    (fun a ha => by
+      simp only [accounts, List.mem_cons, List.not_mem_nil, or_false] at ha
+      rcases ha with rfl | rfl <;> assumption)
+    (fun ret evs L' hs => by
+      unfold Spec.Ledger.step at hs
+      simp only [ne_eq, not_true_eq_false, if_false] at hs
+      split at hs
+      · cases hs; rfl
+      · cases hs)
+
+theorem answers_of_eval {d : Nat} {code : Addr → List UInt8} {call : Call}
+    {gas : List CallRecord → Nat → Word} {calleeFuel : Nat} {world₀ : Addr → Storage}
+    {cs : List CallRecord} {tAddr pAddr : Addr} {rT : Roots} {L : Ledger}
+    {r : CallRecord} {m : Method}
+    (hcode : (code tAddr).length ≠ 0)
+    (hm : match Spec.Ledger.step L pAddr.toNat 0 m with
       | .ok _ evs _ =>
-        tx = .ok (pad 1) (updWorld world tAddr (commit call.keccak rT L pAddr.toNat m (world tAddr)))
-          (evs.map (Spec.TokenStorage.Event.toLog tAddr))
-      | .revert => tx = .revert [] := by
-    rw [htxEq]
-    unfold Spec.Token.tx
-    rw [hdec]
-    cases hs : Spec.Ledger.step L pAddr.toNat 0 m with
-    | revert => simp only [hs]; rfl
-    | ok ret evs L' =>
-      have hret : ret = 1 := by
-        unfold Spec.Ledger.step at hs
-        simp only [m, ne_eq, not_true_eq_false, if_false] at hs
-        split at hs
-        · cases hs; rfl
-        · cases hs
-      subst hret
-      simp only [hs]; rfl
-  refine ⟨hind, ?_, hmatch⟩
-  intro a ha
+        runMTx d code (mkSubCall call r) gas calleeFuel calleeFuel
+            (replayWorld d code call gas calleeFuel world₀ cs) =
+          .ok (pad 1) (updWorld (replayWorld d code call gas calleeFuel world₀ cs) tAddr
+            (commit call.keccak rT L pAddr.toNat m
+              (replayWorld d code call gas calleeFuel world₀ cs tAddr)))
+            (evs.map (Spec.TokenStorage.Event.toLog tAddr))
+      | .revert =>
+        runMTx d code (mkSubCall call r) gas calleeFuel calleeFuel
+            (replayWorld d code call gas calleeFuel world₀ cs) = .revert []) :
+    Answers (worldEnv d code call gas calleeFuel world₀) cs tAddr.toNat r ↔
+      Spec.Ledger.step L pAddr.toNat 0 m ≠ .revert := by
+  unfold Answers
+  simp only [worldEnv, addr_toNat_eq]
   cases hs : Spec.Ledger.step L pAddr.toNat 0 m with
   | revert =>
-    rw [hs] at hmatch
-    rw [hmatch]; rfl
+    rw [hs] at hm
+    rw [hm]; simp [MTx.toCallResult]
   | ok ret evs L' =>
-    rw [hs] at hmatch
-    rw [hmatch]
-    exact updWorld_ne world _ ha
+    rw [hs] at hm
+    rw [hm]
+    simp [MTx.toCallResult, hcode, pad_length, ofBytes_pad_one]
 
 /-! ## Joint state and settlement specification -/
 
@@ -544,26 +485,25 @@ def SwapSettled (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
   | none =>
     t = .revert [] ∧ t.post world₀ = world₀
 
-private theorem supply_not_mem_written_transfer {H : List UInt8 → Word} {r : Roots} {K : List Nat}
+theorem supply_not_mem_written_transfer {H : List UInt8 → Word} {r : Roots} {K : List Nat}
     (hD : Distinct H r K) {caller dst amt : Nat} (hc : caller ∈ K) (hd : dst ∈ K) :
     r.supply ∉ written H r caller (.transfer dst amt) := by
   simp only [written, List.mem_cons, List.not_mem_nil, or_false, not_or]
   exact ⟨hD.supply_bal caller hc, hD.supply_bal dst hd⟩
 
-private theorem supply_not_mem_written_transferFrom {H : List UInt8 → Word} {r : Roots} {K : List Nat}
+theorem supply_not_mem_written_transferFrom {H : List UInt8 → Word} {r : Roots} {K : List Nat}
     (hD : Distinct H r K) {caller src dst amt : Nat} (hc : caller ∈ K) (hs : src ∈ K) (hd : dst ∈ K) :
     r.supply ∉ written H r caller (.transferFrom src dst amt) := by
   simp only [written, List.mem_cons, List.not_mem_nil, or_false, not_or]
   exact ⟨hD.supply_bal src hs, hD.supply_bal dst hd, hD.supply_allow src hs caller hc⟩
 
-private theorem callIndep_of_swapCalls {d : Nat} {code : Addr → List UInt8} {call : Call}
+theorem callIndep_of_twoCalls {d : Nat} {code : Addr → List UInt8} {call : Call}
     {gas : List CallRecord → Nat → Word} {calleeFuel : Nat} {world₀ : Addr → Storage}
-    {tin tout x y amt : Nat} {cs : List CallRecord}
-    (hcs : SwapCalls call tin tout x y amt cs)
-    (hi1 : CallIndep d code call gas calleeFuel world₀ (pullCall tin call.caller call.address amt))
+    {r1 r2 : CallRecord} {cs : List CallRecord}
+    (hcs : cs = [] ∨ cs = [r1] ∨ cs = [r1, r2])
+    (hi1 : CallIndep d code call gas calleeFuel world₀ r1)
     (hi2 : CallIndep d code call gas calleeFuel
-      (applyCall d code call gas calleeFuel world₀ (pullCall tin call.caller call.address amt))
-      (payCall tout call.caller (Spec.Pool.quote x y amt))) :
+      (applyCall d code call gas calleeFuel world₀ r1) r2) :
     ∀ p r suf, cs = p ++ r :: suf →
       CallIndep d code call gas calleeFuel (replayWorld d code call gas calleeFuel world₀ p) r := by
   intro p r suf heq
@@ -641,30 +581,8 @@ theorem swapXForY_settlement (d poolFuel calleeFuel tokenFuel : Nat)
     (pAddr := pAddr) (tAddr := yAddr) (rT := rY) (K := K) (L := w.ly) (amount := q)
     haddr (Ne.symm hJ.distinctPY) hJ.implY htok (hw1Y ▸ hJ.relY) hcaller hJ.poolInK hq
   -- Derive `Answers` equivalence directly from the token runtimes (no abstract faults!).
-  have hAns1 : Answers env [] xAddr.toNat pull ↔
-      Spec.Ledger.step w.lx pAddr.toNat 0 (.transferFrom call.caller.toNat pAddr.toNat amt) ≠ .revert := by
-    unfold Answers
-    simp only [env, worldEnv, replayWorld, addr_toNat_eq]
-    cases hs : Spec.Ledger.step w.lx pAddr.toNat 0 (.transferFrom call.caller.toNat pAddr.toNat amt) with
-    | revert =>
-      rw [hs] at hm1
-      rw [hm1]; simp [MTx.toCallResult]
-    | ok ret evs L' =>
-      rw [hs] at hm1
-      rw [hm1]
-      simp [MTx.toCallResult, hJ.implX.1, pad_length, ofBytes_pad_one]
-  have hAns2 : Answers env [pull] yAddr.toNat pay ↔
-      Spec.Ledger.step w.ly pAddr.toNat 0 (.transfer call.caller.toNat q) ≠ .revert := by
-    unfold Answers
-    simp only [env, worldEnv, replayWorld, addr_toNat_eq]
-    cases hs : Spec.Ledger.step w.ly pAddr.toNat 0 (.transfer call.caller.toNat q) with
-    | revert =>
-      rw [hs] at hm2
-      rw [hm2]; simp [MTx.toCallResult]
-    | ok ret evs L' =>
-      rw [hs] at hm2
-      rw [hm2]
-      simp [MTx.toCallResult, hJ.implY.1, pad_length, ofBytes_pad_one]
+  have hAns1 := answers_of_eval (cs := []) hJ.implX.1 hm1
+  have hAns2 := answers_of_eval (cs := [pull]) hJ.implY.1 hm2
   have hSwapOk : SwapOk call env xAddr.toNat yAddr.toNat w.pool.rx w.pool.ry amt minOut ↔
       call.value = 0 ∧ (Spec.Pool.step pAddr.toNat call.caller.toNat (fun _ => false) w (.swap true amt minOut)).isSome := by
     rw [step_swap_isSome pAddr.toNat call.caller.toNat amt minOut (fun _ => false) w true hJ.ryCap,
@@ -672,7 +590,7 @@ theorem swapXForY_settlement (d poolFuel calleeFuel tokenFuel : Nat)
     unfold SwapOk
     simp only [Pool.input, Pool.output, World.ledger, Bool.not_true, true_and, haddr]
     rw [hAns1, hAns2]
-  -- Bridge `runMTx (d + 1)` to `runXTx` using `SwapCalls` and `callIndep_of_swapCalls`.
+  -- Bridge `runMTx (d + 1)` to `runXTx` using `SwapCalls` and `callIndep_of_twoCalls`.
   have hcodeP : code call.address = Runtimes.pool := by rw [haddr, hJ.codePool]
   have hcalls : SwapCalls call xAddr.toNat yAddr.toNat w.pool.rx w.pool.ry amt
       (xrun poolFuel (code call.address) call env (world₀ call.address)).calls := by
@@ -680,7 +598,7 @@ theorem swapXForY_settlement (d poolFuel calleeFuel tokenFuel : Nat)
     exact swapXForY_calls poolFuel hpool call env (world₀ pAddr) xAddr.toNat yAddr.toNat
       w.pool.rx w.pool.ry hsel hlen hwf hJ.poolSlot0 hJ.poolSlot1 hJ.poolSlot2 hJ.poolSlot3
       xAddr.isLt yAddr.isLt hJ.rxCap hJ.ryCap
-  have hindep := callIndep_of_swapCalls hcalls (by simpa only [haddr] using hi1)
+  have hindep := callIndep_of_twoCalls hcalls (by simpa only [haddr] using hi1)
     (by simpa only [haddr] using hi2)
   have hbridge := runMTx_eq_runXTx (d := d) (code := code) (call := call) (gas := gas)
     (fuel := poolFuel) (calleeFuel := calleeFuel) (world₀ := world₀) hindep
@@ -874,30 +792,8 @@ theorem swapYForX_settlement (d poolFuel calleeFuel tokenFuel : Nat)
     (calleeFuel := calleeFuel) (tokenFuel := tokenFuel) (world := w1)
     (pAddr := pAddr) (tAddr := xAddr) (rT := rX) (K := K) (L := w.lx) (amount := q)
     haddr (Ne.symm hJ.distinctPX) hJ.implX htok (hw1X ▸ hJ.relX) hcaller hJ.poolInK hq
-  have hAns1 : Answers env [] yAddr.toNat pull ↔
-      Spec.Ledger.step w.ly pAddr.toNat 0 (.transferFrom call.caller.toNat pAddr.toNat amt) ≠ .revert := by
-    unfold Answers
-    simp only [env, worldEnv, replayWorld, addr_toNat_eq]
-    cases hs : Spec.Ledger.step w.ly pAddr.toNat 0 (.transferFrom call.caller.toNat pAddr.toNat amt) with
-    | revert =>
-      rw [hs] at hm1
-      rw [hm1]; simp [MTx.toCallResult]
-    | ok ret evs L' =>
-      rw [hs] at hm1
-      rw [hm1]
-      simp [MTx.toCallResult, hJ.implY.1, pad_length, ofBytes_pad_one]
-  have hAns2 : Answers env [pull] xAddr.toNat pay ↔
-      Spec.Ledger.step w.lx pAddr.toNat 0 (.transfer call.caller.toNat q) ≠ .revert := by
-    unfold Answers
-    simp only [env, worldEnv, replayWorld, addr_toNat_eq]
-    cases hs : Spec.Ledger.step w.lx pAddr.toNat 0 (.transfer call.caller.toNat q) with
-    | revert =>
-      rw [hs] at hm2
-      rw [hm2]; simp [MTx.toCallResult]
-    | ok ret evs L' =>
-      rw [hs] at hm2
-      rw [hm2]
-      simp [MTx.toCallResult, hJ.implX.1, pad_length, ofBytes_pad_one]
+  have hAns1 := answers_of_eval (cs := []) hJ.implY.1 hm1
+  have hAns2 := answers_of_eval (cs := [pull]) hJ.implX.1 hm2
   have hSwapOk : SwapOk call env yAddr.toNat xAddr.toNat w.pool.ry w.pool.rx amt minOut ↔
       call.value = 0 ∧ (Spec.Pool.step pAddr.toNat call.caller.toNat (fun _ => false) w (.swap false amt minOut)).isSome := by
     rw [step_swap_isSome pAddr.toNat call.caller.toNat amt minOut (fun _ => false) w false hJ.rxCap,
@@ -912,7 +808,7 @@ theorem swapYForX_settlement (d poolFuel calleeFuel tokenFuel : Nat)
     exact swapYForX_calls poolFuel hpool call env (world₀ pAddr) xAddr.toNat yAddr.toNat
       w.pool.rx w.pool.ry hsel hlen hwf hJ.poolSlot0 hJ.poolSlot1 hJ.poolSlot2 hJ.poolSlot3
       xAddr.isLt yAddr.isLt hJ.rxCap hJ.ryCap
-  have hindep := callIndep_of_swapCalls hcalls (by simpa only [haddr] using hi1)
+  have hindep := callIndep_of_twoCalls hcalls (by simpa only [haddr] using hi1)
     (by simpa only [haddr] using hi2)
   have hbridge := runMTx_eq_runXTx (d := d) (code := code) (call := call) (gas := gas)
     (fuel := poolFuel) (calleeFuel := calleeFuel) (world₀ := world₀) hindep
@@ -1482,7 +1378,7 @@ theorem swapYForX_settlement_tokenAlt_token (d poolFuel calleeFuel : Nat)
 
 /-! ## RFC 0020 table examples over `runMTx` -/
 
-private theorem ledger_transferFrom_ok {L : Ledger} {src dst amt : Nat}
+theorem ledger_transferFrom_ok {L : Ledger} {src dst amt : Nat}
     (hsrc0 : src ≠ 0) (hdst0 : dst ≠ 0) (hne : src ≠ dst)
     (hallow : amt ≤ L.allow src dst) (hbal : amt ≤ L.bal src)
     (hfit : L.bal dst + amt < wordLimit) :
@@ -1495,7 +1391,7 @@ private theorem ledger_transferFrom_ok {L : Ledger} {src dst amt : Nat}
   simp [hsrc0, hdst0, hne, show ¬ L.allow src dst < amt by omega,
     show ¬ L.bal src < amt by omega, show ¬ wordLimit ≤ L.bal dst + amt by omega]
 
-private theorem ledger_transfer_ok {L : Ledger} {src dst amt : Nat}
+theorem ledger_transfer_ok {L : Ledger} {src dst amt : Nat}
     (hsrc0 : src ≠ 0) (hdst0 : dst ≠ 0) (hne : src ≠ dst)
     (hbal : amt ≤ L.bal src) (hfit : L.bal dst + amt < wordLimit) :
     Spec.Ledger.step L src 0 (.transfer dst amt) =
