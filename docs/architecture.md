@@ -8,6 +8,7 @@ This guide follows one crate from its declarations to a published, tested and re
 
 | Stage | Owner | Decides |
 | --- | --- | --- |
+| 0 · Project & watch | [`project`](../src/project.rs), [`watch`](../src/watch.rs), [`diagnostics`](../src/diagnostics.rs) | Standalone author-owned projects (`rattle-evm.json`, `rattle-evm init`, `status`), mtime-preserving staging into `rattle/gen/project/<name>/`, read-only artifact staleness inspection, content-hash watch mode (`watch`), and structured human/JSON diagnostics (`rattle-evm.diagnostic/1`, [diagnostics guide](diagnostics.md)). |
 | 1 · Configuration | [`wrapper`](../src/wrapper.rs), [`declare`](../src/declare/), [`contract`](../src/contract.rs), [`inputs`](../src/inputs.rs) | Which configuration the crate has: none (a pure contract), an `EVM.json` wrapper or plan, or a `CONTRACT` (never both). `declare` parses `CONTRACT` and resolves its names to a `contract::Plan`. `contract` owns the plan's rules and its JSON form, and re-checks every generated plan. `inputs` snapshots the crate's sources so a build cannot mix two versions of them. |
 | 2 · Proof and export | [`tools::bazel`](../src/tools/bazel.rs), [`rattle/defs.bzl`](../rattle/defs.bzl), [`rattle/export`](../rattle/export/), [`mir`](../src/mir/) | Bazel proves the crate with Rattle and exports the MIR that Rattle's verdict checked. `mir::export` reads the text format (`mir 2` to `mir 5`), `mir::validate` admits the supported subset, and `mir::analysis` models each function's domain and paths. |
 | 3 · Guards | [`guard`](../src/guard.rs) | The generated Rattle crates under `rattle/gen/`: the guard proof (every input the EVM guards admit meets the source precondition) and the host table that Rattle's interpreter runs. |
@@ -42,7 +43,8 @@ A failed build never replaces the last good `out/<crate>`: publication happens o
 | Generated code | `codegen` | the crate's `tests/*.rs`, then the ignored Anvil test | an example crate and its alternate in `rattle/examples/` |
 | An example | `rattle/examples/<name>/` and its `<name>_alt`, as [the examples' README](../rattle/examples/README.md) describes | `rattle-evm test` | none: `scripts/evidence-report.sh` runs every example |
 | An oracle model | `oracle` | the crate's tests | the example's `ORACLE` |
-| A build failure diagnostic | where the input is read | `scripts/failure-cases.sh` | a scratch crate in the script |
+| A build failure diagnostic | where the input is read, [`diagnostics`](../src/diagnostics.rs) | `tests/developer_experience.rs`, `scripts/failure-cases.sh` | a scratch crate in the script |
+| Standalone project workflow, watch mode, or Foundry interop | [`project`](../src/project.rs), [`watch`](../src/watch.rs), [`examples/foundry-first-contract/`](../examples/foundry-first-contract/README.md) | `tests/developer_experience.rs`, `scripts/first-contract-check.sh` | a temp project outside the checkout |
 | A runtime theorem | `verification/RattleVerify/` | `verification/mutants.sh`, `token-mutants.sh` or `pool-mutants.sh` | committed evidence in `verification/evidence/` |
 
 Keep the oracle, the translator's interpreter (`mir::interp`) and the Lean specification independent. The oracle shares only type names, decimal parsing and the Keccak wrapper with the implementation. Each of these is pinned by a check that does not use it; see [`src/oracle/mod.rs`](../src/oracle/mod.rs).
