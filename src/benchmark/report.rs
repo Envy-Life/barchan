@@ -2,9 +2,10 @@
 
 use std::fmt::Write as _;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{BenchmarkReport, Category, Comparison};
+use crate::artifacts;
 
 impl BenchmarkReport {
     /// Serializes the benchmark report as structured JSON.
@@ -25,15 +26,20 @@ impl BenchmarkReport {
                 })
             })
             .collect();
+        // `toolchain` names the profile only when it is not the default, so a default report keeps RFC 0020's
+        // shape: `optimizer` is `false` there and solc's exact settings object otherwise (RFC 0025).
+        let mut toolchain = Map::new();
+        toolchain.insert("solc".into(), self.solc_version.clone().into());
+        toolchain.insert("evm_version".into(), self.evm_version.clone().into());
+        toolchain.insert("optimizer".into(), artifacts::recorded_optimizer(self.profile));
+        if let Some(name) = artifacts::recorded_profile(self.profile) {
+            toolchain.insert("profile".into(), name.into());
+        }
+        toolchain.insert("anvil".into(), self.anvil_version.clone().into());
+        toolchain.insert("chain_id".into(), self.chain_id.into());
         json!({
             "schema": self.schema,
-            "toolchain": {
-                "solc": self.solc_version,
-                "evm_version": self.evm_version,
-                "optimizer": self.optimizer,
-                "anvil": self.anvil_version,
-                "chain_id": self.chain_id,
-            },
+            "toolchain": toolchain,
             "contracts": contracts,
             "comparisons": {
                 "pool_over_rattle_tokens": comparison_json(&self.pool_over_rattle_tokens),
@@ -47,10 +53,16 @@ impl BenchmarkReport {
         let mut out = String::new();
         let _ = writeln!(out, "# RFC 0020 Equivalent-Work Gas Benchmark");
         let _ = writeln!(out);
+        let profile = match artifacts::recorded_profile(self.profile) {
+            None => String::new(),
+            Some(name) => format!(", `profile: {name}`"),
+        };
         let _ = writeln!(
             out,
-            "- **solc:** `{}` (`evmVersion: {}`, `optimizer: {}`)",
-            self.solc_version, self.evm_version, self.optimizer
+            "- **solc:** `{}` (`evmVersion: {}`, `optimizer: {}`{profile})",
+            self.solc_version,
+            self.evm_version,
+            artifacts::recorded_optimizer(self.profile)
         );
         let _ = writeln!(out, "- **Anvil:** `{}` (chain id `{}`)", self.anvil_version, self.chain_id);
         let _ = writeln!(out);
