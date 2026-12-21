@@ -17,7 +17,7 @@ This guide follows one crate from its declarations to a published, tested and re
 | 6 · Testing | [`evmtest`](../src/evmtest.rs), [`oracle`](../src/oracle/), [`vectors`](../src/vectors.rs), [`scenarios`](../src/scenarios.rs), [`tools::anvil`](../src/tools/anvil.rs) | `artifacts::published` re-derives the Yul and ABI from `mir.txt` and `EVM.json` and checks every digest. The call matrix then runs on a disposable loopback Anvil node against the independent `oracle`: every `u8` or `u16` input, the `VECTORS` of a stateless plan (which may use `require` and branches but not `caller`), or the `SCENARIOS` transactions of a plan with state, events, externs or a constructor; `Plan::runner` decides which. A crate with a `SETS` file runs a multi-contract `SCENARIOS` file instead (RFC 0018): `scenarios::sets` names where each artifact set comes from, `evmtest::deployments` deploys them together, and `oracle::world` models every contract at once. `--record` writes the deployment record. |
 | 7 · Runtime proofs | [`verification/`](../verification/README.md) | A separate Lean project. It binds an artifact directory to a theorem about its exact bytes, and replays a deployment record through its EVM model. It reads artifacts and never builds them. |
 
-`src/main.rs` orchestrates these stages.
+`src/main.rs` orchestrates these stages. Separately from single-crate builds, [`diff`](../src/diff/) implements RFC 0022's differential testing engine (`rattle-evm diff` and `rattle-evm replay`), generating structurally distinct pure and word-profile programs, evaluating them with an independent spec, checking them across validation, analysis, `mir::interp`, Yul, `solc`, Anvil, and representative Rattle proofs, and shrinking disagreements into standalone `rattle-evm.repro/1` bundles.
 
 ## Trace one field: `balances` in the token
 
@@ -45,6 +45,7 @@ A failed build never replaces the last good `out/<crate>`: publication happens o
 | An oracle model | `oracle` | the crate's tests | the example's `ORACLE` |
 | A build failure diagnostic | where the input is read, [`diagnostics`](../src/diagnostics.rs) | `tests/developer_experience.rs`, `scripts/failure-cases.sh` | a scratch crate in the script |
 | Standalone project workflow, watch mode, or Foundry interop | [`project`](../src/project.rs), [`watch`](../src/watch.rs), [`examples/foundry-first-contract/`](../examples/foundry-first-contract/README.md) | `tests/developer_experience.rs`, `scripts/first-contract-check.sh` | a temp project outside the checkout |
+| Differential testing or reproducer replay | [`diff`](../src/diff/) | `tests/diff.rs` (fast and `--ignored` Anvil), `scripts/diff-campaign.sh` | saved `rattle-evm.repro/1` bundle |
 | A runtime theorem | `verification/RattleVerify/` | `verification/mutants.sh`, `token-mutants.sh`, `pool-mutants.sh`, `swap-mutants.sh`, `exchange-mutants.sh` or `opt-mutants.sh` | committed evidence in `verification/evidence/` |
 
 Keep the oracle, the translator's interpreter (`mir::interp`) and the Lean specification independent. The oracle shares only type names, decimal parsing and the Keccak wrapper with the implementation. Each of these is pinned by a check that does not use it; see [`src/oracle/mod.rs`](../src/oracle/mod.rs).
