@@ -23,6 +23,8 @@ Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) 
 | [0019 · Repository quality](0019-repository-quality.md) | Can a contributor and a fresh agent reproduce and review the same change? | Merged, #26–#28. Private reporting route open | 0008, 0009, 0017 | — | [CONTRIBUTING.md](../../CONTRIBUTING.md), [architecture](../architecture.md), [verification claims](../verification-claims.md), `scripts/check-docs.py` |
 | [0020 · Wave 5](0020-wave-5-swap-verification.md) | Can we prove settlement across all three runtimes and measure the same swap against Solidity? | Proposed | 0008, 0018 | — | Proposed joint proof, benchmarks and automated evidence |
 | [0021 · Optimization](0021-optimization.md) | Where can we reduce build time, verification cost, memory and gas while preserving behavior and proofs? | Implemented | 0018, shares measurements with 0020 | — | [RFC 0021 findings](../rfc-0021-findings.md), `DecodeTree`/`HStep`/`HGo`, BEP outputs, Anvil RPC batching, Yul codegen optimizations, fresh `token` & `pool` proofs, regression checks |
+| [0022 · Compiler correctness](0022-compiler-correctness.md) | Do generated programs agree with independent expectations from source to EVM? | Proposed | 0017, 0021 | — | Seeded comparisons, reduced reproducers and a reusable proof investigation |
+| [0023 · Developer experience](0023-developer-experience.md) | Can a newcomer create, prove and deploy a first contract from their own directory? | Proposed | 0017, 0019, 0021 | — | Clean setup, edit and repair, structured diagnostics and Foundry checks |
 
 The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never reused.
 
@@ -37,6 +39,8 @@ The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never r
 7. **[RFC 0019](0019-repository-quality.md)** reviews shared standards, repository structure and the contribution experience after RFC 0008 and Wave 3. It can run alongside Wave 4.
 8. **[Wave 5](0020-wave-5-swap-verification.md)** proposes deriving token replies from the deployed bytes, benchmarking the same transactions against Solidity and automating the [deferred verification runs](#deferred-work).
 9. **[RFC 0021](0021-optimization.md)** investigates costs across the toolchain and deployed contracts. It can run alongside Wave 5.
+10. **[RFC 0022](0022-compiler-correctness.md)** tests compiler behavior across generated programs and makes disagreements reproducible.
+11. **[RFC 0023](0023-developer-experience.md)** takes a new author from an empty directory through a checked build to a local Foundry deployment.
 
 ## What each layer establishes
 
@@ -94,8 +98,9 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | General AnTT preconditions as runtime guards | 0001 | Open |
 | Runtime theorems for `steps`, wrapped and `u16` contracts, creation code and deployment | 0005 | 0008 proves the wrapped storage and caller runtimes, their creation code, and the token's runtime, creation and deployment lifecycle. `steps`, `u16` and every other contract are open |
 | Correspondence between checked and exported MIR | 0001, 0005 | 0017 exports what `rattle verdict --mir` checked and rejects a `.rtm` that differs |
-| Compiler-wide correctness, gas accounting | 0001, 0005 | Open |
+| Compiler-wide correctness, gas accounting | 0001, 0005 | [0022](0022-compiler-correctness.md) proposes differential testing and a proof for a translation rule. General correctness and formal gas accounting remain open. |
 | Build, proof and execution costs | 0019, 0020 | [0021](0021-optimization.md) proposes measuring and reducing costs. Formal gas accounting remains open. |
+| Standalone contract authoring and tool integration | 0017, 0019 | [0023](0023-developer-experience.md) proposes a first-project workflow with Foundry and machine-readable diagnostics. |
 | Token standards, public deployment | 0001 | 0007, for a fixed-supply ERC-20 on local Anvil. 0017 adds owner-controlled minting and holder burning in `managed_token`, tested on sampled histories. 0018's pool trades two deployed tokens in one transaction. Optional metadata and public deployment are open |
 | A proof that the supply equals the sum of balances over every managed-token history | 0017 | Open: the `credit` and `debit` items prove that the supply and one balance move together, and after each step of the sampled histories the runner checks the sum in the model and, over the named accounts and every transfer party, in the runtime's `balanceOf` and `totalSupply` |
 | Rattle, Anvil or Lean in CI | 0009 | 0017 ran the Lean theorems in CI. After the token proofs outgrew a standard runner, 0019 limited CI to the quick translator and repository checks; Rattle, Anvil and Lean run on contributor machines |
