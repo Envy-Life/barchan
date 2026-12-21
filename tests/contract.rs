@@ -358,17 +358,23 @@ fn the_vector_runner_refuses_steps_it_cannot_evaluate() {
     let vectors = Vectors::parse(&example("balance_math", "VECTORS")).unwrap();
     let oracle = Oracle::parse(&example("balance_math", "ORACLE")).unwrap();
     let call = json!({ "call": "covers", "args": ["arg.0", "arg.1"] });
-    let cases = [
-        (json!([call, { "require": { "iszero": "arg.0" } }]), "`covers` uses `require`"),
-        (json!([call, { "branch": { "iszero": "arg.0" }, "then": [call], "else": [call] }]), "`covers` uses `if`"),
-        (json!([call]), "`covers` reads `caller`"),
+    fn unchanged(_: &mut serde_json::Value) {}
+    fn returns_caller(v: &mut serde_json::Value) {
+        v["endpoints"][1]["mutability"] = json!("view");
+        v["endpoints"][1]["returns"] = json!(["step.0.0", "caller"]);
+    }
+    let cases: [(_, fn(&mut serde_json::Value), _); 3] = [
+        (json!([call, { "require": { "iszero": "arg.0" } }]), unchanged, "`covers` uses `require`"),
+        (
+            json!([call, { "branch": { "iszero": "arg.0" }, "then": [call], "else": [call] }]),
+            unchanged,
+            "`covers` uses `if`",
+        ),
+        (json!([call]), returns_caller, "`covers` reads `caller`"),
     ];
-    for (steps, want) in cases {
+    for (steps, edit, want) in cases {
         let mut v: serde_json::Value = serde_json::from_str(&with_steps(&plan_text(), 1, steps)).unwrap();
-        if want.contains("caller") {
-            v["endpoints"][1]["mutability"] = json!("view");
-            v["endpoints"][1]["returns"] = json!(["step.0.0", "caller"]);
-        }
+        edit(&mut v);
         let Wrapper::Contract(plan) = wrapper(&v.to_string()) else { panic!("a plan") };
         codegen::contract(&e, Some(&Wrapper::Contract(plan.clone()))).expect("the plan lowers");
         let err = host_inputs(&e, &plan, &oracle, &vectors).unwrap_err().to_string();
