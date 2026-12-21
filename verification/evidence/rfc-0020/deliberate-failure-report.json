@@ -1,0 +1,1097 @@
+{
+  "schema": "rattle-evm.evidence/1",
+  "verdict": "fail",
+  "counts": {
+    "total": 68,
+    "passed": 0,
+    "failed": 1,
+    "skipped": 67,
+    "skipped_required": 67
+  },
+  "revision": {
+    "commit": "ac39372e96ec8555bd04f28118e08aa3325cb16d",
+    "dirty_paths": 0,
+    "rattle": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "compiler_hash": "178810e5606b0129",
+    "lean_toolchain": "leanprover/lean4:v4.33.1",
+    "date": "2026-12-21T13:12:07Z"
+  },
+  "tools": {
+    "rustc": "rustc 1.98.0 (88d9e12ae 2026-08-18)",
+    "cargo": "cargo 1.98.0 (797e8a9bc 2026-08-05)",
+    "solc": "Version: 0.8.30+commit.73712a01.Linux.g++",
+    "anvil": "anvil Version: 1.5.1-v1.5.1",
+    "bazel": "bazel 9.3.1",
+    "lean": "Lean (version 4.33.1, x86_64-unknown-linux-gnu, commit 819816b2e0a3bf405af45ae5c7af2491d8f5bee6, Release)",
+    "lake": "Lake version 5.0.0-src+819816b (Lean version 4.33.1)",
+    "shellcheck": "version: 0.11.0",
+    "python3": "Python 3.14.4",
+    "jq": "jq-1.8.1",
+    "rattle": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "compiler_hash": "178810e5606b0129"
+  },
+  "hardware": {
+    "os_kernel": "Linux 7.0.0-48-generic x86_64",
+    "cpu_model": "Intel(R) Core(TM) i7-14700KF",
+    "cpu_cores": 28,
+    "mem_total_kib": 129363364,
+    "mem_available_kib": 117496344,
+    "lean_num_threads": "unset"
+  },
+  "cache_state": {
+    "lake_build_existed": true,
+    "rattle_compiler_cache_existed": true,
+    "rattle_compiler_cache_path": "/home/click/.cache/rattle-evm/rattle-3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "rattle_gen_existed": true
+  },
+  "results": [
+    {
+      "check": "doctor",
+      "category": "translator",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/doctor.txt"
+    },
+    {
+      "check": "test-add_two",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-add_two.txt"
+    },
+    {
+      "check": "test-balance_math",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-balance_math.txt"
+    },
+    {
+      "check": "test-balance_math_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-balance_math_alt.txt"
+    },
+    {
+      "check": "test-caller_a",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-caller_a.txt"
+    },
+    {
+      "check": "test-caller_b",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-caller_b.txt"
+    },
+    {
+      "check": "test-counter",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-counter.txt"
+    },
+    {
+      "check": "test-ledger",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-ledger.txt"
+    },
+    {
+      "check": "test-ledger_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-ledger_alt.txt"
+    },
+    {
+      "check": "test-managed_token",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-managed_token.txt"
+    },
+    {
+      "check": "test-managed_token_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-managed_token_alt.txt"
+    },
+    {
+      "check": "test-pool",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-pool.txt"
+    },
+    {
+      "check": "test-pool_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-pool_alt.txt"
+    },
+    {
+      "check": "test-quote",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-quote.txt"
+    },
+    {
+      "check": "test-quote_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-quote_alt.txt"
+    },
+    {
+      "check": "test-steps",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-steps.txt"
+    },
+    {
+      "check": "test-stored_add_two",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-stored_add_two.txt"
+    },
+    {
+      "check": "test-stored_counter",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-stored_counter.txt"
+    },
+    {
+      "check": "test-token",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-token.txt"
+    },
+    {
+      "check": "test-token_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-token_alt.txt"
+    },
+    {
+      "check": "test-word_div",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-word_div.txt"
+    },
+    {
+      "check": "test-word_div_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-word_div_alt.txt"
+    },
+    {
+      "check": "test-word_math",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-word_math.txt"
+    },
+    {
+      "check": "test-word_math_alt",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/test-word_math_alt.txt"
+    },
+    {
+      "check": "build-json-binding",
+      "category": "compiler",
+      "required": true,
+      "status": "fail",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "exit 1: 0 of 23 build.json files record the binding",
+      "log": "logs/build-json-binding.txt"
+    },
+    {
+      "check": "deployments-pool",
+      "category": "evm",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/deployments-pool.txt"
+    },
+    {
+      "check": "deployments-pool_alt",
+      "category": "evm",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/deployments-pool_alt.txt"
+    },
+    {
+      "check": "deployments-reference-pool",
+      "category": "evm",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/deployments-reference-pool.txt"
+    },
+    {
+      "check": "deployments-reference-full",
+      "category": "evm",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/deployments-reference-full.txt"
+    },
+    {
+      "check": "benchmark-run-1",
+      "category": "evm",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/benchmark-run-1.txt"
+    },
+    {
+      "check": "benchmark-run-2",
+      "category": "evm",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/benchmark-run-2.txt"
+    },
+    {
+      "check": "benchmark-reproducibility",
+      "category": "evm",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/benchmark-reproducibility.txt"
+    },
+    {
+      "check": "cargo-fmt",
+      "category": "translator",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/cargo-fmt.txt"
+    },
+    {
+      "check": "cargo-clippy",
+      "category": "translator",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/cargo-clippy.txt"
+    },
+    {
+      "check": "cargo-test",
+      "category": "translator",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/cargo-test.txt"
+    },
+    {
+      "check": "cargo-test-ignored",
+      "category": "evm",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/cargo-test-ignored.txt"
+    },
+    {
+      "check": "shellcheck",
+      "category": "translator",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/shellcheck.txt"
+    },
+    {
+      "check": "rustdoc",
+      "category": "translator",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/rustdoc.txt"
+    },
+    {
+      "check": "check-docs",
+      "category": "translator",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/check-docs.txt"
+    },
+    {
+      "check": "translate-counter",
+      "category": "translator",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/translate-counter.txt"
+    },
+    {
+      "check": "translate-add_two",
+      "category": "translator",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/translate-add_two.txt"
+    },
+    {
+      "check": "lean-translated-counter",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-translated-counter.txt"
+    },
+    {
+      "check": "lean-translated-add_two",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-translated-add_two.txt"
+    },
+    {
+      "check": "lean-proved-counter",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-proved-counter.txt"
+    },
+    {
+      "check": "lean-proved-add_two",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-proved-add_two.txt"
+    },
+    {
+      "check": "lean-proved-stored_counter",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-proved-stored_counter.txt"
+    },
+    {
+      "check": "lean-proved-stored_add_two",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-proved-stored_add_two.txt"
+    },
+    {
+      "check": "lean-proved-caller_a",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-proved-caller_a.txt"
+    },
+    {
+      "check": "lean-proved-caller_b",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-proved-caller_b.txt"
+    },
+    {
+      "check": "lean-mutants",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-mutants.txt"
+    },
+    {
+      "check": "anvil-counter",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/anvil-counter.txt"
+    },
+    {
+      "check": "anvil-add_two",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/anvil-add_two.txt"
+    },
+    {
+      "check": "anvil-stored_counter",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/anvil-stored_counter.txt"
+    },
+    {
+      "check": "anvil-stored_add_two",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/anvil-stored_add_two.txt"
+    },
+    {
+      "check": "anvil-caller_a",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/anvil-caller_a.txt"
+    },
+    {
+      "check": "anvil-caller_b",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/anvil-caller_b.txt"
+    },
+    {
+      "check": "opcodes",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/opcodes.txt"
+    },
+    {
+      "check": "replay-token",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/replay-token.txt"
+    },
+    {
+      "check": "replay-token_alt",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/replay-token_alt.txt"
+    },
+    {
+      "check": "lean-proved-token",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-proved-token.txt"
+    },
+    {
+      "check": "compare-evidence",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/compare-evidence.txt"
+    },
+    {
+      "check": "token-mutants",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/token-mutants.txt"
+    },
+    {
+      "check": "lean-proved-pool",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-proved-pool.txt"
+    },
+    {
+      "check": "pool-mutants",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/pool-mutants.txt"
+    },
+    {
+      "check": "lean-proved-swap",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-proved-swap.txt"
+    },
+    {
+      "check": "lean-proved-swap-swapped",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/lean-proved-swap-swapped.txt"
+    },
+    {
+      "check": "swap-mutants",
+      "category": "proof",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/swap-mutants.txt"
+    },
+    {
+      "check": "failure-cases",
+      "category": "compiler",
+      "required": true,
+      "status": "skip",
+      "wall_s": 0.00,
+      "peak_rss_kib": 0,
+      "detail": "omitted by --only",
+      "log": "logs/failure-cases.txt"
+    }
+  ],
+  "skips": [
+    {
+      "check": "doctor",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-add_two",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-balance_math",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-balance_math_alt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-caller_a",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-caller_b",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-counter",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-ledger",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-ledger_alt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-managed_token",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-managed_token_alt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-pool",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-pool_alt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-quote",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-quote_alt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-steps",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-stored_add_two",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-stored_counter",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-token",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-token_alt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-word_div",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-word_div_alt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-word_math",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "test-word_math_alt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "deployments-pool",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "deployments-pool_alt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "deployments-reference-pool",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "deployments-reference-full",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "benchmark-run-1",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "benchmark-run-2",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "benchmark-reproducibility",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "cargo-fmt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "cargo-clippy",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "cargo-test",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "cargo-test-ignored",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "shellcheck",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "rustdoc",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "check-docs",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "translate-counter",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "translate-add_two",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-translated-counter",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-translated-add_two",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-proved-counter",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-proved-add_two",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-proved-stored_counter",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-proved-stored_add_two",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-proved-caller_a",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-proved-caller_b",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-mutants",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "anvil-counter",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "anvil-add_two",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "anvil-stored_counter",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "anvil-stored_add_two",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "anvil-caller_a",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "anvil-caller_b",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "opcodes",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "replay-token",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "replay-token_alt",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-proved-token",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "compare-evidence",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "token-mutants",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-proved-pool",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "pool-mutants",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-proved-swap",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "lean-proved-swap-swapped",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "swap-mutants",
+      "required": true,
+      "reason": "omitted by --only"
+    },
+    {
+      "check": "failure-cases",
+      "required": true,
+      "reason": "omitted by --only"
+    }
+  ],
+  "timing_summary": {
+    "compiler": {
+      "wall_s": 0,
+      "max_peak_rss_kib": 0,
+      "checks": 25
+    },
+    "proof": {
+      "wall_s": 0,
+      "max_peak_rss_kib": 0,
+      "checks": 26
+    },
+    "evm": {
+      "wall_s": 0,
+      "max_peak_rss_kib": 0,
+      "checks": 8
+    },
+    "translator": {
+      "wall_s": 0,
+      "max_peak_rss_kib": 0,
+      "checks": 9
+    }
+  },
+  "artifacts": [],
+  "benchmarks": {
+    "run1_json": "benchmarks/run1.json",
+    "run1_markdown": "benchmarks/run1.md",
+    "run2_json": "benchmarks/run2.json",
+    "run1_present": false,
+    "run1_markdown_present": false,
+    "run2_present": false
+  }
+}

@@ -1,0 +1,6 @@
+revision ac39372e96ec8555bd04f28118e08aa3325cb16d
+dirty 0 paths
+rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56
+compiler_hash 178810e5606b0129
+lean leanprover/lean4:v4.33.1
+date 2026-12-21T12:47:34Z
