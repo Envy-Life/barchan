@@ -44,7 +44,7 @@ Keep these separate in every RFC, report and PR. [What each check establishes](.
 | Guard proof | Every input the generated guards admit satisfies the source precondition | Every example |
 | Host run | Rattle's own execution of the source function on every admitted input | Every example except the stateful `ledger`, `ledger_alt`, `token`, `token_alt`, `managed_token` and `managed_token_alt`, under `rattle-evm test` |
 | EVM matrix | The deployed runtime agrees with the oracle, the interpreter and the host run, and rejects malformed calls | Every example, on loopback Anvil |
-| Runtime theorem | The exact runtime bytes behave as specified for every call, under the Lean model of the EVM | `counter`, `add_two`, `stored_counter`, `stored_add_two`, `caller_a`, `caller_b` and `token`, with creation for the Wave 1 contracts and the token. `token_alt` is covered only by replaying its deployment record. CI builds every theorem but binds only the translated `counter` and `add_two` |
+| Runtime theorem | The exact runtime bytes behave as specified for every call, under the Lean model of the EVM | `counter`, `add_two`, `stored_counter`, `stored_add_two`, `caller_a`, `caller_b` and `token`, with creation for the Wave 1 contracts and the token. `token_alt` is covered only by replaying its deployment record. CI runs none of them; they run locally |
 
 Still trusted everywhere: the translator, solc and the EVM implementation. Since RFC 0017 the export is printed from the MIR that `rattle verdict --mir` checked, and the build fails unless the crate's `.rtm` matches it; the verdict, the exporter and the Bazel wiring from sources to theorem remain trusted.
 
@@ -99,7 +99,7 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Compiler-wide correctness, gas accounting | 0001, 0005 | Open |
 | Token standards, public deployment | 0001 | 0007, for a fixed-supply ERC-20 on local Anvil. 0017 adds owner-controlled minting and holder burning in `managed_token`, tested on sampled histories. Optional metadata and public deployment are open |
 | A proof that the supply equals the sum of balances over every managed-token history | 0017 | Open: the `credit` and `debit` items prove that the supply and one balance move together, and after each step of the sampled histories the runner checks the sum in the model and, over the named accounts and every transfer party, in the runtime's `balanceOf` and `totalSupply` |
-| Rattle, Anvil or Lean in CI | 0009 | 0017 builds and audits every Lean theorem in CI, binds the two translated RFC 0005 runtimes and runs their negative controls. 0019 adds their Anvil comparison and the opcode programs. Rattle, the Wave 1 and token bindings and the token controls are open |
+| Rattle, Anvil or Lean in CI | 0009 | 0017 ran the Lean theorems in CI. After the token proofs outgrew a standard runner, 0019 limited CI to the quick translator and repository checks; Rattle, Anvil and Lean run on contributor machines |
 
 ## Writing a new RFC
 

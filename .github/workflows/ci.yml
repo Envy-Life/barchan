@@ -1,19 +1,11 @@
-# What CI checks, and what it leaves to a local run (docs/verification-claims.md lists every claim):
+# CI runs only the quick checks a contributor runs first: formatting, clippy, the translator tests, the minimum
+# supported Rust version, rustdoc, shellcheck and the documentation links and agent entry points. It needs no
+# pinned toolchain and finishes in minutes.
 #
-# - `translator` runs the fast checks a contributor runs first: formatting, clippy, the translator tests, the
-#   minimum supported Rust version, rustdoc, shellcheck and the documentation links and agent entry points.
-# - `runtime-proofs` installs the pinned solc, Lean and Anvil and translates the two RFC 0001 fixtures without
-#   Rattle. `check.sh` then builds every theorem in verification/, audits their axioms and replays the project in
-#   the kernel, but binds only these two runtimes; their manifests stay `unchecked`. It also runs the RFC 0005
-#   negative controls, compares both runtimes and the stage 3 opcode programs with Anvil, and checks the
-#   committed evidence for those comparisons. Since the token proofs merged it needs about 16 GiB with
-#   LEAN_NUM_THREADS=1 (verification/README.md#resources), more than a standard hosted runner has, so it fails
-#   until it runs on a larger runner; docs/maintenance.md lists that as an owner action.
-#
-# Rattle is not run here: a checked build needs a bootstrapped compiler and about 32 GiB. So `rattle-evm test`,
-# scripts/failure-cases.sh, the Wave 1 and token bindings, `replay.sh` and `token-mutants.sh` run locally; see
-# .agents/skills/verify/SKILL.md and verification/README.md#commands. Neither job uses a secret, so a fork can
-# run both.
+# Everything heavy runs on a contributor's machine: Rattle builds, solc and Anvil runs, the ignored tests, the Lean
+# proofs (about 16 GiB) and the evidence report. docs/verification-claims.md says which claims need which local
+# command; .agents/skills/verify/SKILL.md and verification/README.md#commands give the commands. The job uses no
+# secret, so a fork can run it.
 name: ci
 
 on:
@@ -47,55 +39,3 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - run: shellcheck -x scripts/*.sh verification/*.sh
       - run: python3 -I scripts/check-docs.py
-
-  runtime-proofs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      # Only downloads are cached. setup-toolchain.sh checks each against its pinned digest on every run, and
-      # the proofs are rebuilt from scratch.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-        with:
-          path: |
-            .toolchain/bin/solc-*
-            .toolchain/dl/lean-*.tar.zst
-            .toolchain/dl/foundry-*.tgz
-            .toolchain/bin/bazel
-          key: proof-toolchain-${{ hashFiles('scripts/setup-toolchain.sh', 'verification/lean-toolchain') }}
-      # solc, Bazel and Anvil, then Lean. Bazel is installed but not run.
-      - run: scripts/setup-toolchain.sh --lean
-      - run: rustup toolchain install stable --profile minimal
-      - run: cargo build --locked
-      - name: Translate the fixtures
-        run: |
-          eval "$(scripts/setup-toolchain.sh --env)"
-          target/debug/rattle-evm translate tests/fixtures/real-counter.txt --out "$RUNNER_TEMP/artifacts"
-          target/debug/rattle-evm translate tests/fixtures/add_two.txt --out "$RUNNER_TEMP/artifacts"
-      - name: Build and audit every theorem, and bind the two translated runtimes
-        run: |
-          .toolchain/lean/bin/lean --version
-          verification/check.sh "$RUNNER_TEMP/artifacts/counter" --clean --out "$RUNNER_TEMP/reports/counter"
-          verification/check.sh "$RUNNER_TEMP/artifacts/add_two" --out "$RUNNER_TEMP/reports/add_two"
-      - name: Negative controls
-        run: verification/mutants.sh "$RUNNER_TEMP/artifacts/counter" "$RUNNER_TEMP/artifacts/add_two"
-      - name: Compare the model with Anvil and with the committed evidence
-        run: |
-          eval "$(scripts/setup-toolchain.sh --env)"
-          for e in counter add_two; do
-            src=tests/fixtures/add_two.txt
-            if [ "$e" = counter ]; then src=tests/fixtures/real-counter.txt; fi
-            verification/anvil-compare.sh "$RUNNER_TEMP/artifacts/$e" --out "$RUNNER_TEMP/anvil/anvil-$e" --source "$src"
-          done
-          verification/opcodes.sh --out "$RUNNER_TEMP/anvil/opcodes"
-          verification/compare-evidence.sh "$RUNNER_TEMP/anvil" anvil-counter anvil-add_two opcodes
-      - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: runtime-proof-reports
-          path: |
-            ${{ runner.temp }}/artifacts
-            ${{ runner.temp }}/reports
-            ${{ runner.temp }}/anvil

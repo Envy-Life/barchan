@@ -2,9 +2,7 @@
 
 Each row is one claim the repository makes, the artifact it is about, what it assumes, the command that checks it, and whether [CI](../.github/workflows/ci.yml) runs that command. A pass in one row says nothing about another: a Rattle proof, an Anvil run and a Lean theorem answer different questions. [`verification/README.md`](../verification/README.md) has the full theorem statements and binding rules, and the [RFC index](rfcs/README.md#what-each-layer-establishes) summarizes the layers.
 
-CI cannot run Rattle, which needs a bootstrapped compiler and about 32 GiB. Every row marked **local** needs the [full toolchain](../README.md#run-the-full-experiment). `scripts/evidence-report.sh OUT --failure-cases --token-mutants` runs every local row on one revision and records the results.
-
-**CI's `runtime-proofs` job is failing.** Every **yes** in the Lean and real-EVM sections below comes from that job. Since the token proofs merged, it needs more memory than a standard hosted runner has ([resources](../verification/README.md#resources)), so on `main` those rows run only locally until the owner gives the job a larger runner. The `translator` rows are unaffected.
+CI runs only the quick checks marked **yes**: the translator tests and repository hygiene. Everything else runs on a contributor's machine: Rattle needs a bootstrapped compiler and about 32 GiB, and the Lean proofs about 16 GiB ([resources](../verification/README.md#resources)). Every row marked **local** needs the [full toolchain](../README.md#run-the-full-experiment) or the part of it the command names. `scripts/evidence-report.sh OUT --failure-cases --token-mutants` runs every local row on one revision and records the results.
 
 ## Source, guards and the translator
 
@@ -29,23 +27,23 @@ CI cannot run Rattle, which needs a bootstrapped compiler and about 32 GiB. Ever
 
 ## Exact runtime bytes, in Lean
 
-The theorems hold for every call under the Lean model of the EVM in `verification/RattleVerify/Evm.lean`; the trusted parts are listed in [the trust boundary](../verification/README.md#trust-boundary). CI builds and audits **every** theorem (`lake build`, the axiom allowlist and `leanchecker`), but it can bind only runtimes it can translate without Rattle. That job is [currently failing](#what-each-check-establishes).
+The theorems hold for every call under the Lean model of the EVM in `verification/RattleVerify/Evm.lean`; the trusted parts are listed in [the trust boundary](../verification/README.md#trust-boundary). `check.sh` builds and audits **every** theorem (`lake build`, the axiom allowlist and `leanchecker`) before it binds the runtime it was given; translated fixtures need no Rattle and report `unchecked`.
 
 | Claim | Artifact | Assumes | Command | CI |
 | --- | --- | --- | --- | --- |
-| `counter_correct`, `addTwo_correct`, `mir_agrees` | The `counter` and `add_two` runtimes, translated or proved | The binder's MIR parser and literal tables; the manifest's `proof.status` is its claim, not checked here | `verification/check.sh <dir>` | yes, for the translated fixtures (the report says `unchecked`); local for proved builds |
-| `storedCounter_correct`, `storedAddTwo_correct`, `callerA_correct`, `callerB_correct`, `create_installs` | The proved Wave 1 builds | As above | `verification/check.sh <dir>` | theorems yes; binding local |
-| `token_correct`, `token_step`, `token_conservation`, `token_create`, `token_lifecycle` | RFC 0007's `token` runtime and creation bytes, plan and deployment record | `R` and `Distinct` over the hash, every named account in `K`, fuel bounds; no Keccak collision resistance | `verification/check.sh <dir> --deployment <record>` | theorems yes; binding local |
+| `counter_correct`, `addTwo_correct`, `mir_agrees` | The `counter` and `add_two` runtimes, translated or proved | The binder's MIR parser and literal tables; the manifest's `proof.status` is its claim, not checked here | `verification/check.sh <dir>` | local |
+| `storedCounter_correct`, `storedAddTwo_correct`, `callerA_correct`, `callerB_correct`, `create_installs` | The proved Wave 1 builds | As above | `verification/check.sh <dir>` | local |
+| `token_correct`, `token_step`, `token_conservation`, `token_create`, `token_lifecycle` | RFC 0007's `token` runtime and creation bytes, plan and deployment record | `R` and `Distinct` over the hash, every named account in `K`, fuel bounds; no Keccak collision resistance | `verification/check.sh <dir> --deployment <record>` | local |
 | `token_alt` behaves like `token` under its own roots | `token_alt`'s deployment record | **No theorem.** Replay through the model and `Spec.Token` only | `verification/replay.sh` | local |
-| Wrong bytes, MIR, manifests or records are rejected | Mutated copies of the artifacts | — | `verification/mutants.sh` (RFC 0005 set), with the Wave 1 directories, and `token-mutants.sh` | RFC 0005 set yes; Wave 1 and token local |
+| Wrong bytes, MIR, manifests or records are rejected | Mutated copies of the artifacts | — | `verification/mutants.sh` (RFC 0005 set), with the Wave 1 directories, and `token-mutants.sh` | local |
 
 ## The model against a real EVM
 
 | Claim | Artifact | Assumes | Command | CI |
 | --- | --- | --- | --- | --- |
-| The Lean model agrees with Anvil on these runtimes | 267 cases each for `counter` and `add_two`, 90 or 91 for the Wave 1 runtimes | Anvil 1.5.1 | `verification/anvil-compare.sh` | `counter`, `add_two` yes; Wave 1 local |
-| Each stage 3 opcode agrees with Anvil, and `Keccak.lean` gives each event topic | 118 programs in `Conformance.lean` | Anvil 1.5.1 | `verification/opcodes.sh` | yes |
-| The committed evidence is reproducible | [`verification/evidence/`](../verification/evidence/README.md) | Same pins | `verification/compare-evidence.sh` | `anvil-counter`, `anvil-add_two`, `opcodes` yes; the rest local |
+| The Lean model agrees with Anvil on these runtimes | 267 cases each for `counter` and `add_two`, 90 or 91 for the Wave 1 runtimes | Anvil 1.5.1 | `verification/anvil-compare.sh` | local |
+| Each stage 3 opcode agrees with Anvil, and `Keccak.lean` gives each event topic | 118 programs in `Conformance.lean` | Anvil 1.5.1 | `verification/opcodes.sh` | local |
+| The committed evidence is reproducible | [`verification/evidence/`](../verification/evidence/README.md) | Same pins | `verification/compare-evidence.sh` | local |
 
 ## Repository hygiene
 
