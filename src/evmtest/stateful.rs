@@ -15,7 +15,7 @@
 //! status, contract address and installed digest, return data, logs, written positions and the words at the
 //! model's positions afterwards.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use anyhow::{Context, Result, bail};
 use num_bigint::BigUint;
@@ -27,7 +27,7 @@ use crate::artifacts::{Published, sha256_hex};
 use crate::codegen::abi::keccak256;
 use crate::oracle::{Effect, Stateful, selector, word};
 use crate::scenarios::{Action, Scenarios, Step};
-use crate::tools::anvil::{Log, Mined, Node, Outcome, Trace};
+use crate::tools::anvil::{Log, Mined, Node, Outcome, ReadAnswer, ReadQuery, Trace};
 
 /// Events whose two indexed addresses hold balances: the token's and the ledger's. Spelled here, not taken from
 /// the models, so the supply check reads the runtime alone.
@@ -43,8 +43,7 @@ struct Current<S> {
 
 impl<S> Current<S> {
     /// Adds the parties of every transfer event in `logs`.
-    fn note_holders(&mut self, logs: &[Log]) {
-        let moves: Vec<[u8; 32]> = MOVES.iter().map(|e| keccak256(e.as_bytes())).collect();
+    fn note_holders(&mut self, logs: &[Log], moves: &[[u8; 32]]) {
         for log in logs {
             if log.topics.len() == 3 && moves.contains(&log.topics[0]) {
                 self.holders.extend(&log.topics[1..]);
@@ -59,6 +58,9 @@ struct Run<'a, M> {
     p: &'a Published,
     model: &'a M,
     accounts: &'a [(String, Address)],
+    moves: [[u8; 32]; 2],
+    total_supply_sel: Vec<u8>,
+    balance_of_sel: Vec<u8>,
 }
 
 pub(super) fn run<M: Stateful>(
@@ -66,6 +68,7 @@ pub(super) fn run<M: Stateful>(
     p: &Published,
     model: &M,
     scenarios: &Scenarios,
+    keep_record: bool,
     report: &mut Report,
 ) -> Result<Vec<Value>> {
     for signature in model.signatures() {
@@ -74,49 +77,65 @@ pub(super) fn run<M: Stateful>(
         }
     }
     scenarios.check_constructor(model.constructor())?;
-    let r = Run { node, p, model, accounts: &scenarios.accounts };
+    let r = Run {
+        node,
+        p,
+        model,
+        accounts: &scenarios.accounts,
+        moves: [keccak256(MOVES[0].as_bytes()), keccak256(MOVES[1].as_bytes())],
+        total_supply_sel: selector("totalSupply()"),
+        balance_of_sel: selector("balanceOf(address)"),
+    };
     let mut current: Option<Current<M::State>> = None;
-    let mut record = vec![];
+    let mut record = if keep_record { Vec::with_capacity(scenarios.steps.len()) } else { vec![] };
     for step in &scenarios.steps {
         let name = label(step);
         let start = report.failed.len();
-        let mut entry =
-            json!({ "line": step.line, "text": step.text, "from": step.sender.to_string(), "value": step.value });
+        let mut entry = keep_record.then(
+            || json!({ "line": step.line, "text": step.text, "from": step.sender.to_string(), "value": step.value }),
+        );
         match &step.action {
             Action::Deploy(creation) => {
                 let args = scenarios.creation_args(creation, model.constructor()).with_context(|| name.clone())?;
-                if let Some(deployed) = r.deploy(step, &args, &mut entry, report)? {
+                if let Some(deployed) = r.deploy(step, &args, entry.as_mut(), report)? {
                     current = Some(deployed);
                 }
             }
             call => {
                 let Some(c) = current.as_mut() else { bail!("{name}: no contract is deployed yet") };
-                r.call(c, step, call, &mut entry, report)?;
+                r.call(c, step, call, entry.as_mut(), report)?;
             }
         }
         if let Some(c) = &current {
             if let Err(violation) = model.invariant(&c.state, r.accounts) {
                 report.check(format!("{name}: the model's invariant holds"), false, || violation);
             }
-            let words = r.state(c, &name, report)?;
-            let words: Map<String, Value> = words.iter().map(|(at, w)| (hex_of(at), hex_of(w).into())).collect();
-            entry["storage_after"] = json!({ "address": c.address, "words": words });
+            let words = r.state(c, &name, keep_record, report)?;
+            if let (Some(entry), Some(words)) = (entry.as_mut(), words) {
+                let words: Map<String, Value> = words.iter().map(|(at, w)| (hex_of(at), hex_of(w).into())).collect();
+                entry["storage_after"] = json!({ "address": c.address, "words": words });
+            }
         }
         report.since(start, format!("{name}: agrees with the model"), true);
-        record.push(entry);
+        if let Some(entry) = entry {
+            record.push(entry);
+        }
     }
     let Some(c) = current else { bail!("SCENARIOS never deploys the contract") };
-    for entry in &p.abi.functions {
-        for m in malformed(entry, 1) {
-            let got = node.call(&c.address, &m.data, m.value)?;
-            report.check(format!("{}: reverts with empty data", m.what), got == Outcome::Reverted(vec![]), || {
-                format!("{got:?}")
-            });
-        }
+    let cases: Vec<_> = p.abi.functions.iter().flat_map(|entry| malformed(entry, 1)).collect();
+    let calls: Vec<(&[u8], u64)> = cases.iter().map(|m| (m.data.as_slice(), m.value)).collect();
+    let outcomes = node.call_batch(&c.address, &calls)?;
+    for (m, got) in cases.iter().zip(outcomes) {
+        report.check(format!("{}: reverts with empty data", m.what), got == Outcome::Reverted(vec![]), || {
+            format!("{got:?}")
+        });
     }
     unknown_calls(node, &c.address, &p.abi.functions, report)?;
     Ok(record)
 }
+
+/// Raw `(slot, word)` pairs read back from a contract's storage after a step.
+type StorageWords = Vec<([u8; 32], [u8; 32])>;
 
 impl<M: Stateful> Run<'_, M> {
     /// Mines one creation and checks it against the model. Returns the new deployment if it succeeded as
@@ -125,19 +144,22 @@ impl<M: Stateful> Run<'_, M> {
         &self,
         step: &Step,
         args: &[u8],
-        entry: &mut Value,
+        entry: Option<&mut Value>,
         report: &mut Report,
     ) -> Result<Option<Current<M::State>>> {
         let name = &label(step);
         let expected = self.model.deploy(args, step.value);
         let code = [self.p.creation.as_slice(), args].concat();
         let created = self.node.create_from(&step.sender, &code, step.value)?;
-        entry["kind"] = "deploy".into();
-        entry["args"] = hex_of(args).into();
-        entry["address"] = created.address.clone().map_or(Value::Null, Value::from);
-        entry["installed_sha256"] = created.address.as_ref().map_or(Value::Null, |_| sha256_hex(&created.code).into());
         let trace = self.node.trace(&created.mined.hash)?;
-        record_tx(&created.mined, &trace, entry);
+        if let Some(entry) = entry {
+            entry["kind"] = "deploy".into();
+            entry["args"] = hex_of(args).into();
+            entry["address"] = created.address.clone().map_or(Value::Null, Value::from);
+            entry["installed_sha256"] =
+                created.address.as_ref().map_or(Value::Null, |_| sha256_hex(&created.code).into());
+            record_tx(&created.mined, &trace, entry);
+        }
         Ok(match (expected, &created.address) {
             (Some((state, effect)), Some(address)) => {
                 report.check(format!("{name}: installs the expected runtime"), created.code == self.p.runtime, || {
@@ -145,7 +167,7 @@ impl<M: Stateful> Run<'_, M> {
                 });
                 check_effect(address, &created.mined, &trace, &effect, None, name, report)?;
                 let mut current = Current { address: address.clone(), state, holders: BTreeSet::new() };
-                current.note_holders(&created.mined.logs);
+                current.note_holders(&created.mined.logs, &self.moves);
                 Some(current)
             }
             (None, None) => {
@@ -170,7 +192,7 @@ impl<M: Stateful> Run<'_, M> {
         c: &mut Current<M::State>,
         step: &Step,
         action: &Action,
-        entry: &mut Value,
+        entry: Option<&mut Value>,
         report: &mut Report,
     ) -> Result<()> {
         let name = &label(step);
@@ -179,15 +201,17 @@ impl<M: Stateful> Run<'_, M> {
         let data = action.calldata().expect("a call, not a deployment");
         let mined = self.node.transact_from(&step.sender, &c.address, &data, step.value)?;
         let trace = self.node.trace(&mined.hash)?;
-        entry["kind"] = "call".into();
-        entry["to"] = c.address.clone().into();
-        entry["data"] = hex_of(&data).into();
-        record_tx(&mined, &trace, entry);
+        if let Some(entry) = entry {
+            entry["kind"] = "call".into();
+            entry["to"] = c.address.clone().into();
+            entry["data"] = hex_of(&data).into();
+            record_tx(&mined, &trace, entry);
+        }
         match effect {
             Some(effect) => {
                 check_effect(&c.address, &mined, &trace, &effect, Some(&effect.output), name, report)?;
                 c.state = after;
-                c.note_holders(&mined.logs);
+                c.note_holders(&mined.logs, &self.moves);
             }
             None => {
                 let ok = !mined.success && mined.logs.is_empty() && trace.output.is_empty();
@@ -199,52 +223,101 @@ impl<M: Stateful> Run<'_, M> {
         Ok(())
     }
 
-    /// Checks every getter and raw position against the model after a step, and returns the words at those
-    /// positions for the record.
-    fn state(&self, c: &Current<M::State>, name: &str, report: &mut Report) -> Result<Vec<([u8; 32], [u8; 32])>> {
-        for (what, data, want) in self.model.getters(&c.state, self.accounts) {
-            let got = self.node.call(&c.address, &data, 0)?;
-            let want = Outcome::Returned(word(&want).expect("a word").to_vec());
+    /// Checks every getter and raw position against the model after a step in one JSON-RPC batch, and returns
+    /// the words at those positions when `keep_record` is set.
+    fn state(
+        &self,
+        c: &Current<M::State>,
+        name: &str,
+        keep_record: bool,
+        report: &mut Report,
+    ) -> Result<Option<StorageWords>> {
+        let getters = self.model.getters(&c.state, self.accounts);
+        let check_supply = self.model.supply_is_sum_of_balances();
+        let mut supply_calls = vec![];
+        if check_supply {
+            let mut seen: BTreeSet<&[u8]> = getters.iter().map(|(_, data, _)| data.as_slice()).collect();
+            if seen.insert(self.total_supply_sel.as_slice()) {
+                supply_calls.push(self.total_supply_sel.clone());
+            }
+            let mut holders = c.holders.clone();
+            holders.extend(self.accounts.iter().map(|(_, a)| a.word()));
+            for holder in holders {
+                let call_data = [self.balance_of_sel.as_slice(), &holder].concat();
+                if !seen.contains(call_data.as_slice()) {
+                    supply_calls.push(call_data);
+                }
+            }
+        }
+        let positions = self.model.positions(&c.state, self.accounts);
+
+        let mut queries = Vec::with_capacity(getters.len() + supply_calls.len() + positions.len());
+        for (_, data, _) in &getters {
+            queries.push(ReadQuery::Call { to: &c.address, data, value_wei: 0 });
+        }
+        for data in &supply_calls {
+            queries.push(ReadQuery::Call { to: &c.address, data, value_wei: 0 });
+        }
+        for (_, position, _) in &positions {
+            queries.push(ReadQuery::Storage { address: &c.address, slot: *position });
+        }
+        let mut answers = self.node.read_batch(&queries)?.into_iter();
+
+        let mut observed: HashMap<&[u8], Option<BigUint>> = HashMap::new();
+        for (what, data, want) in &getters {
+            let ReadAnswer::Call(got) = answers.next().expect("answer per query") else {
+                unreachable!("getter query returns call answer");
+            };
+            if check_supply {
+                let val = match &got {
+                    Outcome::Returned(w) if w.len() == 32 => Some(BigUint::from_bytes_be(w)),
+                    _ => None,
+                };
+                observed.insert(data.as_slice(), val);
+            }
+            let want = Outcome::Returned(word(want).expect("a word").to_vec());
             report.check(format!("{name}: {what}"), got == want, || format!("got {got:?}, want {want:?}"));
         }
-        if self.model.supply_is_sum_of_balances() {
-            self.observed_supply(c, name, report)?;
+        for data in &supply_calls {
+            let ReadAnswer::Call(got) = answers.next().expect("answer per query") else {
+                unreachable!("supply query returns call answer");
+            };
+            let val = match &got {
+                Outcome::Returned(w) if w.len() == 32 => Some(BigUint::from_bytes_be(w)),
+                _ => None,
+            };
+            observed.insert(data.as_slice(), val);
         }
-        let mut words = vec![];
-        for (what, position, want) in self.model.positions(&c.state, self.accounts) {
-            let got = self.node.storage_word(&c.address, &position)?;
-            let want = word(&want).expect("a word");
+        if check_supply {
+            let supply = observed.get(self.total_supply_sel.as_slice()).cloned().flatten();
+            let mut holders = c.holders.clone();
+            holders.extend(self.accounts.iter().map(|(_, a)| a.word()));
+            let mut sum = Some(BigUint::ZERO);
+            for holder in &holders {
+                let call_data = [self.balance_of_sel.as_slice(), holder].concat();
+                let balance = observed.get(call_data.as_slice()).cloned().flatten();
+                sum = sum.zip(balance).map(|(s, b)| s + b);
+            }
+            report.check(
+                format!(
+                    "{name}: the runtime's balances of the named accounts and transfer parties sum to its totalSupply"
+                ),
+                supply.is_some() && supply == sum,
+                || format!("balanceOf sums to {sum:?}, totalSupply is {supply:?}"),
+            );
+        }
+        let mut words = keep_record.then(|| Vec::with_capacity(positions.len()));
+        for (what, position, want) in &positions {
+            let ReadAnswer::Storage(got) = answers.next().expect("answer per query") else {
+                unreachable!("position query returns storage answer");
+            };
+            let want = word(want).expect("a word");
             report.check(format!("{name}: {what}"), got == want, || hex_of(&got));
-            words.push((position, got));
+            if let Some(words) = words.as_mut() {
+                words.push((*position, got));
+            }
         }
         Ok(words)
-    }
-
-    /// For a model whose supply is the sum of its balances: the runtime's `balanceOf` over the named accounts
-    /// and every transfer party must sum to its `totalSupply`, as the runtime itself reports them. Encoded here,
-    /// not taken from the model's getters, so the check reads the runtime alone. A balance written without a
-    /// transfer event is outside this sum; the exact write-set check rejects that write.
-    fn observed_supply(&self, c: &Current<M::State>, name: &str, report: &mut Report) -> Result<()> {
-        let read = |data: Vec<u8>| -> Result<Option<BigUint>> {
-            Ok(match self.node.call(&c.address, &data, 0)? {
-                Outcome::Returned(w) if w.len() == 32 => Some(BigUint::from_bytes_be(&w)),
-                _ => None,
-            })
-        };
-        let supply = read(selector("totalSupply()"))?;
-        let mut holders = c.holders.clone();
-        holders.extend(self.accounts.iter().map(|(_, a)| a.word()));
-        let mut sum = Some(BigUint::ZERO);
-        for holder in &holders {
-            let balance = read([selector("balanceOf(address)"), holder.to_vec()].concat())?;
-            sum = sum.zip(balance).map(|(s, b)| s + b);
-        }
-        report.check(
-            format!("{name}: the runtime's balances of the named accounts and transfer parties sum to its totalSupply"),
-            supply.is_some() && supply == sum,
-            || format!("balanceOf sums to {sum:?}, totalSupply is {supply:?}"),
-        );
-        Ok(())
     }
 }
 
