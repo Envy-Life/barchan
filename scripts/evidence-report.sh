@@ -1,5 +1,5 @@
 #!/bin/bash
-# RFC 0017, RFC 0018, RFC 0019 and RFC 0020: run every check on one revision and record what each layer
+# RFC 0017, RFC 0018, RFC 0019, RFC 0020 and RFC 0023: run every check on one revision and record what each layer
 # showed, with artifact digests, tool versions, hardware/cache state, timings, peak memory and benchmarks.
 #
 #   eval "$(scripts/setup-toolchain.sh --env)"
@@ -154,6 +154,7 @@ known_checks+=(
   lean-proved-swap-swapped
   swap-mutants
   failure-cases
+  first-contract
 )
 
 declare -A known_check_set=()
@@ -202,7 +203,7 @@ skipped_required=0
 # category_of CHECK: map each check to compiler, proof, evm, or translator.
 category_of() {
   case $1 in
-    test-* | build-json-binding | failure-cases) echo compiler ;;
+    test-* | build-json-binding | failure-cases | first-contract) echo compiler ;;
     lean-* | *-mutants | replay-* | opcodes | anvil-* | compare-evidence) echo proof ;;
     deployments-* | benchmark-* | cargo-test-ignored) echo evm ;;
     doctor | cargo-* | shellcheck | rustdoc | check-docs | translate-*) echo translator ;;
@@ -213,7 +214,7 @@ category_of() {
 # check_needs_bin CHECK: whether the check invokes target/debug/rattle-evm.
 check_needs_bin() {
   case $1 in
-    doctor | test-* | deployments-* | benchmark-run-* | translate-* | failure-cases) return 0 ;;
+    doctor | test-* | deployments-* | benchmark-run-* | translate-* | failure-cases | first-contract) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -352,7 +353,7 @@ last_line() {
 detail() {
   case $1 in
     cargo-test | cargo-test-ignored) cargo_totals "$2" ;;
-    failure-cases) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
+    failure-cases | first-contract) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
     lean-translated-* | lean-proved-*) last_line '^proved:' "$2" ;;
     opcodes) last_line '^agree:' "$2" ;;
     lean-mutants | token-mutants | pool-mutants | swap-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
@@ -569,7 +570,7 @@ check cargo-fmt cargo fmt --all -- --check
 check cargo-clippy cargo clippy --locked --all-targets -- -D warnings
 check cargo-test cargo test --locked
 check cargo-test-ignored cargo test --locked -- --ignored
-check shellcheck shellcheck -x scripts/*.sh verification/*.sh
+check shellcheck shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh
 check rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 check check-docs python3 -I scripts/check-docs.py
 
@@ -649,8 +650,9 @@ check lean-proved-swap-swapped verification/check.sh --swap "$art/pool" "$art/to
   --out "$out/lean/proved-swap-swapped"
 check swap-mutants verification/swap-mutants.sh "$art/pool" "$art/token" "$art/token_alt" "$art/pool_alt"
 
-# 6. Rejections: broken inputs, substituted MIR and declarations.
+# 6. Rejections: broken inputs, substituted MIR and declarations, plus RFC 0023 standalone workflow.
 check failure-cases scripts/failure-cases.sh
+check first-contract scripts/first-contract-check.sh
 
 # The digests of everything each build published.
 printf 'example\tfile\tsha256\n' > "$out/digests.tsv"
