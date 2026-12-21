@@ -66,6 +66,16 @@ pub fn declared(name: &str) -> String {
     String::from_utf8(file.bytes).unwrap()
 }
 
+/// Replaces every occurrence of `from` inside the Yul function `name`, which must hold exactly `count`. The
+/// function's body ends at its first `leave`.
+pub fn edit_fn(yul: &str, name: &str, from: &str, to: &str, count: usize) -> String {
+    let start = yul.find(&format!("function {name}(")).unwrap_or_else(|| panic!("no {name}"));
+    let end = start + yul[start..].find("leave").unwrap();
+    let body = &yul[start..end];
+    assert_eq!(body.matches(from).count(), count, "`{from}` in {name}");
+    format!("{}{}{}", &yul[..start], body.replace(from, to), &yul[end..])
+}
+
 /// A wrapper configuration that must parse.
 pub fn wrapper(config: &str) -> Wrapper {
     Wrapper::parse(config.as_bytes()).unwrap()
