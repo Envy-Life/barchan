@@ -19,12 +19,15 @@
 //! remaining gas, and reverts if the call fails, if the return data is not exactly one word per declared
 //! result, or if a result word is not canonical for its type. Only a call makes an endpoint nonpayable;
 //! `pure` and `view` endpoints may not call. `this` is `address()`.
+//!
+//! RFC 0018's `divmod` reverts on a zero divisor and binds `div(a, b)` and `mod(a, b)`. No proof covers those
+//! words, so a value from it may only be an item call's argument; any other use fails the lowering.
 
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::codegen::abi::{self, AbiFunction, AbiType, keccak256};
 use crate::codegen::yul::{Creation, Entry, REVERT, function_name};
-use crate::contract::{Condition, Constructor, Endpoint, Extern, ItemLayout, Plan, PlanValue, Step};
+use crate::contract::{Condition, Constructor, Endpoint, Extern, ItemLayout, Plan, PlanValue, Step, UNCHECKED_DIVMOD};
 use crate::layout;
 use crate::mir::export::Export;
 use crate::mir::ir::{Function, IntTy, Ty};
@@ -162,6 +165,10 @@ enum Binding {
         results: Vec<AbiType>,
         names: Vec<String>,
     },
+    /// RFC 0018: the unproved quotient and remainder words.
+    DivMod {
+        names: [String; 2],
+    },
 }
 
 struct Lowering<'a> {
@@ -207,7 +214,7 @@ impl<'a> Lowering<'a> {
                 }
                 let mut limbs = vec![];
                 for (a, (arg, want)) in args.iter().zip(&layout.params).enumerate() {
-                    let (yul, ty) = self.value(arg).with_context(|| format!("argument {a}"))?;
+                    let (yul, ty) = self.argument(arg).with_context(|| format!("argument {a}"))?;
                     if ty != *want {
                         bail!("argument {a} is {}, but `{item}` takes {}", ty.abi_name(), want.abi_name());
                     }
@@ -286,6 +293,21 @@ impl<'a> Lowering<'a> {
                 let plan = self.plan;
                 let x = plan.extern_fn(name).ok_or_else(|| anyhow!("extern `{name}` is not declared in `externs`"))?;
                 self.external_call(s, x, target, args, depth)?;
+            }
+            Step::DivMod { dividend, divisor } => {
+                let mut words = vec![];
+                for (what, v) in [("dividend", dividend), ("divisor", divisor)] {
+                    let (yul, ty) = self.value(v).with_context(|| format!("the {what}"))?;
+                    if ty != AbiType::Uint256 {
+                        bail!("the {what} of `divmod` is {}; it takes uint256", ty.abi_name());
+                    }
+                    words.push(yul);
+                }
+                let names = [format!("d{s}_0"), format!("d{s}_1")];
+                self.line(depth, format!("if iszero({}) {REVERT}", words[1]));
+                self.line(depth, format!("let {} := div({}, {})", names[0], words[0], words[1]));
+                self.line(depth, format!("let {} := mod({}, {})", names[1], words[0], words[1]));
+                self.scope.push((s, Binding::DivMod { names }));
             }
         }
         Ok(())
@@ -398,7 +420,19 @@ impl<'a> Lowering<'a> {
         })
     }
 
+    /// An item call's argument: any value, including a `divmod` result, which the item is to check.
+    fn argument(&mut self, v: &PlanValue) -> Result<(String, AbiType)> {
+        if let PlanValue::Result { step, index } = v
+            && let Some((_, Binding::DivMod { names })) = self.scope.iter().find(|(s, _)| s == step)
+        {
+            let name = names.get(*index).ok_or_else(|| anyhow!("`step.{step}.{index}`: `divmod` has 2 results"))?;
+            return Ok((name.clone(), AbiType::Uint256));
+        }
+        self.value(v)
+    }
+
     /// A plan value as a Yul expression over the decoded arguments `a_<i>` and visible bindings, with its type.
+    /// A `divmod` result is refused: only `argument` reads one.
     fn value(&mut self, v: &PlanValue) -> Result<(String, AbiType)> {
         Ok(match v {
             PlanValue::Arg(i) => {
@@ -430,6 +464,7 @@ impl<'a> Lowering<'a> {
                         })?;
                         (names[*index].clone(), ty)
                     }
+                    Binding::DivMod { .. } => bail!("`step.{step}.{index}`: {UNCHECKED_DIVMOD}"),
                 }
             }
             // Parsing checked that the constant fits its type, so it is already a canonical ABI word.
