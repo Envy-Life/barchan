@@ -43,7 +43,7 @@ case "$out/" in "$artifacts"/*) die "the results must not be written inside $art
 # shellcheck source=verification/lean-env.sh
 source "$here/lean-env.sh"
 use_pinned_lean
-for tool in lake anvil curl jq sha256sum realpath xxd git; do
+for tool in anvil curl jq sha256sum realpath xxd git; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 # The pin that src/tools/anvil.rs requires; the evidence is about this node.

@@ -39,7 +39,7 @@ for arg in "$@"; do
   esac
 done
 [ ! -e "$out" ] || die "$out already exists"
-mkdir -p "$out/artifacts" "$out/logs" "$out/lean" || exit 1
+mkdir -p "$out/artifacts" "$out/logs" "$out/lean" "$out/records" || exit 1
 out=$(cd "$out" && pwd)
 # Output inside the checkout would count as local changes in revision.txt, and a tracked path could be
 # overwritten by a later run.
@@ -76,7 +76,7 @@ detail() {
   case $1 in
     cargo-test | cargo-test-ignored) cargo_totals "$2" ;;
     failure-cases) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
-    lean-mutants | lean-mutants-wave1 | token-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
+    lean-mutants | token-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
     # Cargo's own summary lines (could not compile, build failed, N warnings generated) are not lints.
     cargo-clippy)
       echo "$(grep -E '^(warning|error)(\[|: )' "$2" |
@@ -132,7 +132,6 @@ check doctor "$bin" doctor
 for e in "${examples[@]}"; do
   record_args=()
   if [[ " ${recorded[*]} " == *" $e "* ]]; then record_args=(--record "$out/records/$e-deployment.json"); fi
-  mkdir -p "$out/records"
   check "test-$e" "$bin" test "rattle/examples/$e" --out "$out/artifacts" "${record_args[@]}"
 done
 check build-json-binding build_json_binding
@@ -146,7 +145,7 @@ check shellcheck shellcheck -x scripts/*.sh verification/*.sh
 check rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 check check-docs python3 -I scripts/check-docs.py
 
-# 3. Lean: the RFC 0005 theorems on translated and on proved runtimes, and the negative controls.
+# 3. Lean: the RFC 0005 theorems on translated and on proved runtimes.
 translated=$out/translated
 mkdir -p "$translated"
 check translate-counter "$bin" translate tests/fixtures/real-counter.txt --out "$translated"
@@ -155,15 +154,15 @@ check lean-translated-counter verification/check.sh "$translated/counter" --clea
 check lean-translated-add_two verification/check.sh "$translated/add_two" --out "$out/lean/translated-add_two"
 check lean-proved-counter verification/check.sh "$out/artifacts/counter" --out "$out/lean/proved-counter"
 check lean-proved-add_two verification/check.sh "$out/artifacts/add_two" --out "$out/lean/proved-add_two"
-check lean-mutants verification/mutants.sh "$translated/counter" "$translated/add_two"
 
-# 4. Lean, RFC 0008: the Wave 1 runtimes and the token on proved builds, the model against Anvil, the token
+# 4. Lean, RFC 0008: the Wave 1 runtimes and the token on proved builds, the negative controls for RFC 0005 and
+# Wave 1 together, the model against Anvil, the token
 # deployments replayed, and the regenerated evidence compared with verification/evidence/.
 wave1=(stored_counter stored_add_two caller_a caller_b)
 for e in "${wave1[@]}"; do
   check "lean-proved-$e" verification/check.sh "$out/artifacts/$e" --out "$out/lean/proved-$e"
 done
-check lean-mutants-wave1 verification/mutants.sh "$translated/counter" "$translated/add_two" \
+check lean-mutants verification/mutants.sh "$translated/counter" "$translated/add_two" \
   "${wave1[@]/#/$out/artifacts/}"
 evidence=$out/evidence
 mkdir -p "$evidence"

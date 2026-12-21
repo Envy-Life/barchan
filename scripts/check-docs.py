@@ -18,6 +18,7 @@ per failure and exits 1; for example
 points to, and run it again. Uses only the Python standard library and `git`.
 """
 
+import functools
 import os
 import re
 import subprocess
@@ -58,23 +59,19 @@ def slug(heading):
     return text.replace(" ", "-")
 
 
-anchors_cache = {}
-
-
+@functools.cache
 def anchors(path):
-    if path not in anchors_cache:
-        seen = {}
-        found = set()
-        for _, line in lines_outside_code(path):
-            m = HEADING.match(line)
-            if not m:
-                continue
-            base = slug(m.group(1))
-            count = seen.get(base, 0)
-            seen[base] = count + 1
-            found.add(base if count == 0 else f"{base}-{count}")
-        anchors_cache[path] = found
-    return anchors_cache[path]
+    seen = {}
+    found = set()
+    for _, line in lines_outside_code(path):
+        m = HEADING.match(line)
+        if not m:
+            continue
+        base = slug(m.group(1))
+        count = seen.get(base, 0)
+        seen[base] = count + 1
+        found.add(base if count == 0 else f"{base}-{count}")
+    return found
 
 
 def check_links(path):

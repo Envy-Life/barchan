@@ -40,7 +40,7 @@ artifacts=$(cd "$artifacts" && pwd -P)
 # shellcheck source=verification/lean-env.sh
 source "$here/lean-env.sh"
 use_pinned_lean
-for tool in lake sha256sum jq xxd git realpath; do
+for tool in sha256sum jq xxd git realpath; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 # A token build cannot pass without its record, so refuse it before the proof build.

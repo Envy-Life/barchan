@@ -25,7 +25,7 @@ out=$(realpath -m -- "$2")
 # shellcheck source=verification/lean-env.sh
 source "$here/lean-env.sh"
 use_pinned_lean
-for tool in lake anvil curl jq git; do
+for tool in anvil curl jq git; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
 anvil_version=$(anvil --version | head -1)

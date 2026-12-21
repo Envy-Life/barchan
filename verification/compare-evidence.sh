@@ -16,30 +16,30 @@
 # runtime, the node or the case list changed: investigate before replacing the committed files.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-usage="usage: verification/compare-evidence.sh NEW_ROOT NAME..."
-[ $# -ge 2 ] || { echo "$usage" >&2; exit 1; }
-command -v jq > /dev/null || { echo "compare-evidence: missing jq" >&2; exit 1; }
+die() { echo "compare-evidence: $*" >&2; exit 1; }
+[ $# -ge 2 ] || die "usage: verification/compare-evidence.sh NEW_ROOT NAME..."
+command -v jq > /dev/null || die "missing jq"
 new_root=$1
 shift
 provenance='["revision", "verification_clean", "invocation", "build_json_sha256"]'
+# shared FILE OTHER: FILE's summary fields that OTHER also has, without provenance, with sorted keys.
+shared() {
+  jq -S --slurpfile other "$2" --argjson skip "$provenance" \
+    'with_entries(select(.key as $k | ($other[0] | has($k)) and ($skip | index($k) | not)))' "$1"
+}
 status=0
 for name in "$@"; do
   agree=true
   old=$root/verification/evidence/$name
   new=$new_root/$name
   for dir in "$old" "$new"; do
-    [ -f "$dir/results.tsv" ] && [ -f "$dir/summary.json" ] ||
-      { echo "compare-evidence: $dir lacks results.tsv or summary.json" >&2; exit 1; }
+    [ -f "$dir/results.tsv" ] && [ -f "$dir/summary.json" ] || die "$dir lacks results.tsv or summary.json"
   done
   if ! diff -u "$old/results.tsv" "$new/results.tsv"; then
     echo "MISMATCH EVIDENCE_DIFFERS: $name results.tsv" >&2
     agree=false
   fi
-  # The fields both summaries have, without provenance, and the fields only one has.
-  shared=$(jq -n --slurpfile a "$old/summary.json" --slurpfile b "$new/summary.json" --argjson skip "$provenance" \
-    '[$a[0], $b[0]] | (.[0] | keys) - ((.[0] | keys) - (.[1] | keys)) - $skip')
-  if ! diff -u <(jq -S --argjson k "$shared" 'with_entries(select(.key | IN($k[])))' "$old/summary.json") \
-    <(jq -S --argjson k "$shared" 'with_entries(select(.key | IN($k[])))' "$new/summary.json"); then
+  if ! diff -u <(shared "$old/summary.json" "$new/summary.json") <(shared "$new/summary.json" "$old/summary.json"); then
     echo "MISMATCH EVIDENCE_DIFFERS: $name summary.json" >&2
     agree=false
   fi

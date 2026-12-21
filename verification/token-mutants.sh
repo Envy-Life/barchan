@@ -32,7 +32,7 @@ token_alt=$(cd "$3" && pwd); record_alt=$(realpath -- "$4")
 # shellcheck source=verification/lean-env.sh
 source "$here/lean-env.sh"
 use_pinned_lean
-for tool in lake jq python3 sha256sum; do
+for tool in jq python3 sha256sum; do
   command -v "$tool" >/dev/null || { echo "$tool is not installed" >&2; exit 1; }
 done
 work=$(mktemp -d)
