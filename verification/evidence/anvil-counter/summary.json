@@ -1,13 +1,20 @@
 {
-  "schema": "rattle-evm.anvil-compare/1",
+  "schema": "rattle-evm.anvil-compare/2",
   "result": "agree",
   "k": 1,
+  "kind": "pure",
   "crate": "counter",
   "runtime_bytes_sha256": "5672c006032b7c6e0d0e930af3d74a27fbafd01b6b3bf1c0ecec9324503849c2",
   "cases": 267,
   "anvil": "anvil Version: 1.5.1-v1.5.1",
   "hardfork": "cancun",
   "method": "anvil_setCode of runtime.hex at a fixed address, then eth_call per case on loopback",
-  "invocation": "verification/anvil-compare.sh <artifact-dir> --out <new-dir>",
-  "columns": "value, calldata, model (RattleVerify.Evm.run), spec (Spec.spec k), anvil"
+  "columns": "value, calldata, model (RattleVerify.Evm.run), spec (Spec.spec k), anvil",
+  "provenance": {
+    "revision": "fb4cb6333314f576cd37c0c4a24e896d6a5aaee9",
+    "verification_clean": true,
+    "source": "tests/fixtures/real-counter.txt",
+    "build_json_sha256": "ef6ec83de54e845917249fa658bb8849389edae0acff5217a3a540e028abe2d5",
+    "invocation": "verification/anvil-compare.sh <artifact-dir> --out <new-dir> [--source <mir-export>]"
+  }
 }

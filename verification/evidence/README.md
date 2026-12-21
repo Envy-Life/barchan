@@ -5,20 +5,19 @@ These files are reviewed evidence. Each one records a run on a known revision, a
 Regenerate a directory into a fresh location, then compare it with the committed copy:
 
 ```sh
-verification/compare-evidence.sh "$new_root" anvil-counter opcodes   # one or more names below
+verification/compare-evidence.sh "$new_root"                   # every directory below that has results.tsv
+verification/compare-evidence.sh "$new_root" anvil-counter opcodes
 ```
 
-[`compare-evidence.sh`](../compare-evidence.sh) checks a new run against these files; its header states what must match. A difference means the model, the runtime, the node or the case list changed. Investigate it, and explain it in the PR, before replacing the committed files. Replace a directory only with a complete new run, and update its row below. `scripts/evidence-report.sh` regenerates and compares all of them at once. CI does not run it.
+[`compare-evidence.sh`](../compare-evidence.sh) requires `results.tsv` to be identical, and `summary.json` too apart from its `provenance` object, which names the run: the revision, whether `verification/` was clean, the input digests and the invocation. A difference means the model, the runtime, the node or the case list changed. Investigate it, and explain it in the PR, before replacing the committed files. Replace a directory only with a complete new run, and update its row below. `scripts/evidence-report.sh` regenerates and compares all of them at once. CI does not run it.
 
-| Directory | What it shows | Produced by | Committed in | Inputs |
+| Directory | What it shows | Produced by | Revision | Inputs |
 | --- | --- | --- | --- | --- |
-| `anvil-counter`, `anvil-add_two` | The Lean model, the reference spec and Anvil agree on 267 calls to each RFC 0005 runtime | `verification/anvil-compare.sh` | `82d03d0` | The runtimes that `rattle-evm translate` produces from `tests/fixtures/real-counter.txt` and `add_two.txt`, identical to the proved builds' runtimes |
-| `anvil-stored_counter`, `anvil-stored_add_two`, `anvil-caller_a`, `anvil-caller_b` | The same for the Wave 1 runtimes: 90 cases per storage runtime and 91 per caller runtime, with mined transactions | `verification/anvil-compare.sh` | `2f96b6c` | Proved builds of the four examples |
-| `opcodes` | Each of the 118 stage 3 programs returns the same data and logs in the model and on Anvil | `verification/opcodes.sh` | `36a29d5` | None. The recorded revision `9fef730` was rebased away; the programs are those of `RattleVerify/Conformance.lean` |
-| `replay-token`, `replay-token_alt` | All 561 steps of each RFC 0007 deployment record agree with the model and `Spec.Token`, under each crate's own roots. This is the only evidence for `token_alt`, which has no theorem | `verification/replay.sh` | `995e304`, recording revision `16c4710` | `rattle-evm test rattle/examples/token --record …` and the same for `token_alt` |
-| `wave-3` | One run of every check on revision `475d43e`, with the digest of every published artifact | `scripts/evidence-report.sh` | `6e6af2f` | All 19 examples. A dated report: [its README](wave-3/README.md) describes the tree at that revision, before RFC 0008 merged, and is not updated |
-| `rfc-0019` | The same on revision `afabfcf`, adding every Lean binding and control and the Anvil and replay comparisons, with a baseline run of `main` (`8f51d30`) on the same pins | `scripts/evidence-report.sh` | this directory's commit | All 19 examples. A dated report: [its README](rfc-0019/README.md) explains the one failed check and is not updated |
-
-The `anvil-*` directories predate the `source`, `build_json_sha256`, `revision` and `verification_clean` fields, so their provenance is the commit that added them. `compare-evidence.sh` lists the fields that only one copy has.
+| `anvil-counter`, `anvil-add_two` | The Lean model, the reference spec and Anvil agree on 267 calls to each RFC 0005 runtime | `verification/anvil-compare.sh` | Regenerated at `fb4cb63` | The runtimes that `rattle-evm translate` produces from `tests/fixtures/real-counter.txt` and `add_two.txt`, identical to the proved builds' runtimes |
+| `anvil-stored_counter`, `anvil-stored_add_two`, `anvil-caller_a`, `anvil-caller_b` | The same for the Wave 1 runtimes: 90 cases per storage runtime and 91 per caller runtime, with mined transactions | `verification/anvil-compare.sh` | Regenerated at `fb4cb63` | The four examples as built by the `rfc-0019` run |
+| `opcodes` | Each of the 118 stage 3 programs returns the same data and logs in the model and on Anvil | `verification/opcodes.sh` | Regenerated at `fb4cb63` | None; the programs are those of `RattleVerify/Conformance.lean` |
+| `replay-token`, `replay-token_alt` | All 561 steps of each RFC 0007 deployment record agree with the model and `Spec.Token`, under each crate's own roots. This is the only evidence for `token_alt`, which has no theorem | `verification/replay.sh` | Regenerated at `fb4cb63` | The builds and deployment records of the `rfc-0019` run (`rattle-evm test rattle/examples/token --record …` and the same for `token_alt`) |
+| `wave-3` | One run of every check on revision `475d43e`, with the digest of every published artifact | `scripts/evidence-report.sh` | `475d43e` | All 19 examples. A dated report: [its README](wave-3/README.md) describes the tree at that revision, before RFC 0008 merged, and is not updated |
+| `rfc-0019` | The same on revision `afabfcf`, adding every Lean binding and control and the Anvil and replay comparisons, with a baseline run of `main` (`8f51d30`) on the same pins | `scripts/evidence-report.sh` | `afabfcf` | All 19 examples. A dated report: [its README](rfc-0019/README.md) explains the one failed check and is not updated |
 
 Two digest conventions appear here. `runtime_bytes_sha256` in `summary.json`, and the digests in `RattleVerify/Runtimes.lean`, hash the decoded runtime bytes. `digests.tsv` in `wave-3/` and `rfc-0019/`, and `build.json` hash the files, so `runtime.hex` is hashed as hex text. The two never match for the same runtime.
