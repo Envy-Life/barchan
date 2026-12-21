@@ -1,0 +1,16 @@
+crate	profile	creation_bytes	runtime_bytes	deploy_gas	call	expected	status	returned	gas
+counter	default	92	81	70712	increment(253)	254	1	254	21370
+counter	default	92	81	70712	increment(254)	255	1	255	21370
+counter	default	92	81	70712	increment(255)	revert	0	-	21345
+counter	optimized	69	59	65938	increment(253)	254	1	254	21340
+counter	optimized	69	59	65938	increment(254)	255	1	255	21340
+counter	optimized	69	59	65938	increment(255)	revert	0	-	21327
+add_two	default	92	81	70712	increment(252)	254	1	254	21370
+add_two	default	92	81	70712	increment(253)	255	1	255	21370
+add_two	default	92	81	70712	increment(254)	revert	0	-	21345
+add_two	default	92	81	70712	increment(255)	revert	0	-	21345
+add_two	optimized	69	59	65938	increment(252)	254	1	254	21340
+add_two	optimized	69	59	65938	increment(253)	255	1	255	21340
+add_two	optimized	69	59	65938	increment(254)	revert	0	-	21327
+add_two	optimized	69	59	65938	increment(255)	revert	0	-	21327
+ALL AGREE
