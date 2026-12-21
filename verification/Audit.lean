@@ -151,7 +151,25 @@ open Lean Elab Command in
             ``RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle_tokenAlt_token,
             ``RattleVerify.Proof.ExchangeLifecycle.example_rfc0024_halfway_deposit_rollback,
             ``RattleVerify.Proof.ExchangeLifecycle.example_rfc0024_full_lifecycle,
-            ``RattleVerify.Proof.ExchangeLifecycle.example_rfc0024_seed_cap_boundary] do
+            ``RattleVerify.Proof.ExchangeLifecycle.example_rfc0024_seed_cap_boundary,
+            -- RFC 0022: reusable lowering, path-admission, helper-inlining proofs and counterexamples.
+            ``RattleVerify.Proof.Lowering.add_guard_2var_iff,
+            ``RattleVerify.Proof.Lowering.sub_guard_2var_iff,
+            ``RattleVerify.Proof.Lowering.mul_guard_2var_iff,
+            ``RattleVerify.Proof.Lowering.div_rem_guard_iff,
+            ``RattleVerify.Proof.Lowering.add_guard_const_iff,
+            ``RattleVerify.Proof.Lowering.sub_guard_const_iff,
+            ``RattleVerify.Proof.Lowering.mul_guard_const_iff,
+            ``RattleVerify.Proof.Lowering.lowerFn_eval,
+            ``RattleVerify.Proof.Lowering.lowerFn_correct,
+            ``RattleVerify.Proof.Lowering.admits_iff_eval_some,
+            ``RattleVerify.Proof.Lowering.admits_iff_yul_returns,
+            ``RattleVerify.Proof.Lowering.admitted_path_computes_result,
+            ``RattleVerify.Proof.Lowering.inlineHelper_wf,
+            ``RattleVerify.Proof.Lowering.call_inlining_preserves_mir,
+            ``RattleVerify.Proof.Lowering.call_inlining_preserves,
+            ``RattleVerify.Proof.Lowering.mul_guard_fails_at_256,
+            ``RattleVerify.Proof.Lowering.eager_arm_fails_short_circuit] do
     let axs ← liftCoreM (collectAxioms n)
     IO.println s!"AXIOMS {n} {axs.toList}"
     for a in axs do
