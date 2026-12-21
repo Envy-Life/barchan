@@ -16,7 +16,7 @@ use rattle_evm::address::Address;
 use rattle_evm::codegen::{self, abi::Mutability, abi::keccak256, abi::word, yul::object_name};
 use rattle_evm::contract::{Plan, PlanValue, Runner, Step};
 use rattle_evm::tools::anvil::{Mined, Node, Outcome};
-use rattle_evm::tools::solc;
+use rattle_evm::tools::solc::{self, Profile};
 use rattle_evm::wrapper::Wrapper;
 
 use common::{load, tools};
@@ -176,10 +176,15 @@ fn only_canonical_answers_succeed_on_anvil() {
     let export = load(EXPORT);
     let (_, yul) = codegen::contract(&export, Some(&Wrapper::Contract(plan()))).unwrap();
     let object = object_name(&export.crate_name);
-    let code = solc::compile(&solc_path, &format!("{EXPORT}.yul"), &object, &yul).unwrap();
-    let double_code =
-        solc::compile(&solc_path, "Double.yul", "Double", &std::fs::read_to_string(fixture("Double.yul")).unwrap())
-            .unwrap();
+    let code = solc::compile(&solc_path, &format!("{EXPORT}.yul"), &object, &yul, Profile::Default).unwrap();
+    let double_code = solc::compile(
+        &solc_path,
+        "Double.yul",
+        "Double",
+        &std::fs::read_to_string(fixture("Double.yul")).unwrap(),
+        Profile::Default,
+    )
+    .unwrap();
     let node = Node::start(&anvil).unwrap();
     let (caller, _) = node.deploy(&code.creation).unwrap();
     let (double, _) = node.deploy(&double_code.creation).unwrap();

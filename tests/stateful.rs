@@ -8,17 +8,13 @@
 
 mod common;
 
-use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
-
-use serde_json::{Value, json};
 
 use rattle_evm::address::Address;
 use rattle_evm::codegen::abi::{keccak256, word};
 use rattle_evm::layout;
 use rattle_evm::tools::anvil::Node;
-use rattle_evm::tools::solc;
+use rattle_evm::tools::solc::{self, Profile};
 
 use common::{fixture, snapshot};
 
@@ -70,24 +66,7 @@ fn call_data(signature: &str, words: &[[u8; 32]]) -> Vec<u8> {
 
 /// The creation bytecode of `Layout.sol`, compiled by the pinned solc like the translator's Yul.
 fn compile_layout(solc_path: &Path) -> Vec<u8> {
-    solc::check_version(solc_path).unwrap();
-    let source = std::fs::read_to_string(fixture("stateful/Layout.sol")).unwrap();
-    let input = json!({
-        "language": "Solidity",
-        "sources": { "Layout.sol": { "content": source } },
-        "settings": {
-            "evmVersion": solc::EVM_VERSION,
-            "optimizer": { "enabled": false },
-            "outputSelection": { "*": { "Layout": ["evm.bytecode.object"] } },
-        },
-    });
-    let mut child =
-        Command::new(solc_path).arg("--standard-json").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
-    let out: Value = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
-    let errors = out["errors"].as_array().map_or(vec![], |e| e.iter().filter(|e| e["severity"] == "error").collect());
-    assert!(errors.is_empty(), "{errors:?}");
-    hex::decode(out["contracts"]["Layout.sol"]["Layout"]["evm"]["bytecode"]["object"].as_str().unwrap()).unwrap()
+    solc::compile_solidity(solc_path, &fixture("stateful/Layout.sol"), Profile::Default).unwrap().creation
 }
 
 #[test]
@@ -126,7 +105,7 @@ fn transactions_from_any_sender() {
     let yul =
         std::fs::read_to_string(fixture("stateful/Probe.yul")).unwrap().replace("__MAP_SLOT__", layout::MAP_SLOT_YUL);
     let (solc_path, anvil) = common::tools();
-    let code = solc::compile(&solc_path, "Probe.yul", "Probe", &yul).unwrap();
+    let code = solc::compile(&solc_path, "Probe.yul", "Probe", &yul, Profile::Default).unwrap();
     let node = Node::start(&anvil).unwrap();
     let (a, b) = (address(KEYS[2]), address(KEYS[3]));
 

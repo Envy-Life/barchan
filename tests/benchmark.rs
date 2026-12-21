@@ -8,11 +8,13 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
+use rattle_evm::artifacts;
 use rattle_evm::benchmark::{self, BENCHMARK_SCHEMA, Category, Config, MeasuredStep};
 use rattle_evm::evmtest::DEPLOYMENTS_SCHEMA;
-use rattle_evm::tools::{anvil, solc};
+use rattle_evm::tools::anvil;
+use rattle_evm::tools::solc::{self, Profile};
 
-use common::{declared, fixture, publish, tools};
+use common::{declared, fixture, manifest, publish_with, tools, write_manifest};
 
 fn hex_of(b: &[u8]) -> String {
     format!("0x{}", hex::encode(b))
@@ -36,7 +38,8 @@ fn run_benchmark_cli(cfg: &Config<'_>, out: &Path, md: Option<&Path>) -> Output 
         .arg("--solc")
         .arg(cfg.solc)
         .arg("--anvil")
-        .arg(cfg.anvil);
+        .arg(cfg.anvil)
+        .args(["--profile", cfg.profile.name()]);
     if let Some(md) = md {
         cmd.arg("--markdown").arg(md);
     }
@@ -147,6 +150,7 @@ fn benchmark_cli_rejects_invalid_output_paths_before_running_anvil() {
         reference_token: &dummy,
         solc: &dummy,
         anvil: &dummy,
+        profile: Profile::Default,
     };
 
     // --out inside an artifact directory is rejected.
@@ -182,10 +186,178 @@ fn benchmark_cli_rejects_invalid_output_paths_before_running_anvil() {
 
 /// Publishes `pool`, `token` and `token_alt` from their real exports under `tmp` (unchecked; not Rattle-proved).
 fn publish_rattle_artifacts(tmp: &Path, solc: &Path) -> (PathBuf, PathBuf, PathBuf) {
-    let pool = publish(&tmp.join("pool"), solc, "pool/real-pool", Some(&declared("pool")));
-    let token = publish(&tmp.join("token"), solc, "token/real-token", Some(&declared("token")));
-    let token_alt = publish(&tmp.join("token_alt"), solc, "token/real-token", Some(&declared("token_alt")));
-    (pool, token, token_alt)
+    publish_rattle_artifacts_with(tmp, solc, Profile::Default)
+}
+
+/// Like `publish_rattle_artifacts`, under the solc `profile`.
+fn publish_rattle_artifacts_with(tmp: &Path, solc: &Path, profile: Profile) -> (PathBuf, PathBuf, PathBuf) {
+    let publish =
+        |name: &str, fixture: &str| publish_with(&tmp.join(name), solc, fixture, Some(&declared(name)), profile);
+    (publish("pool", "pool/real-pool"), publish("token", "token/real-token"), publish("token_alt", "token/real-token"))
+}
+
+/// RFC 0025: the benchmark under the optimized profile compiles the Solidity references with the same optimizer
+/// settings, still agrees with the independent model on every side, records the exact settings, and measures
+/// different bytes from the default run for every contract. A Rattle set of the other profile is refused.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn benchmark_matches_the_optimizer_settings_of_both_sides() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let (ref_pool, ref_token) = (fixture("pool/ReferencePool.sol"), fixture("token/ReferenceToken.sol"));
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let (tmp_path, solc, anvil, ref_pool, ref_token) = (tmp.path(), &solc, &anvil, &ref_pool, &ref_token);
+        let handles: Vec<_> = Profile::ALL
+            .into_iter()
+            .map(|profile| {
+                scope.spawn(move || {
+                    let (pool, token, token_alt) =
+                        publish_rattle_artifacts_with(&tmp_path.join(profile.name()), solc, profile);
+                    let cfg = Config {
+                        pool: &pool,
+                        token: &token,
+                        token_alt: &token_alt,
+                        reference_pool: ref_pool,
+                        reference_token: ref_token,
+                        solc,
+                        anvil,
+                        profile,
+                    };
+                    let report = benchmark::run(&cfg).unwrap();
+                    assert_eq!(report.profile, profile);
+                    for cmp in [&report.pool_over_rattle_tokens, &report.full_deployment] {
+                        assert_eq!(cmp.equivalence.model_failures, 0);
+                        assert!(cmp.equivalence.rattle_checks_passed > 0 && cmp.equivalence.solidity_checks_passed > 0);
+                    }
+                    (report, (pool, token, token_alt))
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let [(default, (_, default_token, _)), (optimized, (pool, _, token_alt))] = results.try_into().unwrap();
+    assert_eq!(default.json()["toolchain"]["optimizer"], false);
+    assert!(default.json()["toolchain"].get("profile").is_none());
+    assert_eq!(optimized.json()["toolchain"]["optimizer"], json!({ "enabled": true, "runs": 200 }));
+    assert_eq!(optimized.json()["toolchain"]["profile"], "optimized");
+    for (d, o) in default.contracts.iter().zip(&optimized.contracts) {
+        assert_eq!(d.name, o.name);
+        assert_ne!(d.runtime_sha256, o.runtime_sha256, "{}: the optimizer left the runtime unchanged", d.name);
+        println!(
+            "{}: runtime {} -> {} bytes, deploy gas {} -> {}",
+            d.name, d.runtime_bytes, o.runtime_bytes, d.deploy_gas, o.deploy_gas
+        );
+    }
+    // Verify exact SHA-256 parity of the optimized Solidity references against direct solc compilation.
+    for (name, path) in [("ReferencePool", &ref_pool), ("ReferenceToken", &ref_token)] {
+        let compiled = solc::compile_solidity(&solc, path, Profile::Optimized).unwrap();
+        let metrics = optimized.contracts.iter().find(|c| c.name == name).unwrap();
+        assert_eq!(metrics.creation_sha256, artifacts::sha256_hex(&compiled.creation), "{name} creation SHA-256");
+        assert_eq!(metrics.runtime_sha256, artifacts::sha256_hex(&compiled.runtime), "{name} runtime SHA-256");
+    }
+
+    // An optimized benchmark refuses a default token among optimized artifacts, before starting Anvil.
+    let cfg = Config {
+        pool: &pool,
+        token: &default_token,
+        token_alt: &token_alt,
+        reference_pool: &ref_pool,
+        reference_token: &ref_token,
+        solc: &solc,
+        anvil: &anvil,
+        profile: Profile::Optimized,
+    };
+    let output = run_benchmark_cli(&cfg, &tmp.path().join("mixed.json"), None);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success() && stderr.contains("built with the default profile"), "{stderr}");
+    assert!(!tmp.path().join("mixed.json").exists());
+}
+
+/// RFC 0025: the benchmark recompiles each Rattle set's published Yul under the profile it claims. Default
+/// artifacts relabelled as optimized, optimized artifacts relabelled as default, or a single relabelled
+/// token behind a valid optimized pool all keep every output digest, so only recompilation can tell; every
+/// case must fail before Anvil starts and write no report.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let (ref_pool, ref_token) = (fixture("pool/ReferencePool.sol"), fixture("token/ReferenceToken.sol"));
+    let relabel = |dir: &Path, claimed: Profile| {
+        let mut m = manifest(dir);
+        m["evm"] = artifacts::evm(claimed);
+        write_manifest(dir, &m);
+        assert_eq!(artifacts::profile_of(&manifest(dir)).unwrap(), claimed);
+        artifacts::read_verified(dir).expect("every output digest still matches");
+    };
+
+    // Case 1: default bytes relabelled as optimized.
+    let (pool, token, token_alt) = publish_rattle_artifacts(&tmp.path().join("def-as-opt"), &solc);
+    for dir in [&pool, &token, &token_alt] {
+        relabel(dir, Profile::Optimized);
+    }
+    let cfg = Config {
+        pool: &pool,
+        token: &token,
+        token_alt: &token_alt,
+        reference_pool: &ref_pool,
+        reference_token: &ref_token,
+        solc: &solc,
+        anvil: &anvil,
+        profile: Profile::Optimized,
+    };
+    let out = tmp.path().join("relabelled-opt.json");
+    let output = run_benchmark_cli(&cfg, &out, None);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains(&format!("{}: solc", pool.display())), "{stderr}");
+    assert!(stderr.contains("does not reproduce creation.hex and runtime.hex from pool.yul"), "{stderr}");
+    assert!(!out.exists());
+
+    // Case 2: optimized bytes relabelled as default.
+    let (opt_pool, opt_token, opt_token_alt) =
+        publish_rattle_artifacts_with(&tmp.path().join("opt-as-def"), &solc, Profile::Optimized);
+    for dir in [&opt_pool, &opt_token, &opt_token_alt] {
+        relabel(dir, Profile::Default);
+    }
+    let cfg = Config {
+        pool: &opt_pool,
+        token: &opt_token,
+        token_alt: &opt_token_alt,
+        reference_pool: &ref_pool,
+        reference_token: &ref_token,
+        solc: &solc,
+        anvil: &anvil,
+        profile: Profile::Default,
+    };
+    let out = tmp.path().join("relabelled-def.json");
+    let output = run_benchmark_cli(&cfg, &out, None);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains(&format!("{}: solc", opt_pool.display())), "{stderr}");
+    assert!(stderr.contains("does not reproduce creation.hex and runtime.hex from pool.yul"), "{stderr}");
+    assert!(!out.exists());
+
+    // Case 3: a single relabelled default token behind a valid optimized pool and token_alt.
+    let (valid_pool, _, valid_token_alt) =
+        publish_rattle_artifacts_with(&tmp.path().join("valid-opt"), &solc, Profile::Optimized);
+    let cfg = Config {
+        pool: &valid_pool,
+        token: &token,
+        token_alt: &valid_token_alt,
+        reference_pool: &ref_pool,
+        reference_token: &ref_token,
+        solc: &solc,
+        anvil: &anvil,
+        profile: Profile::Optimized,
+    };
+    let out = tmp.path().join("relabelled-token.json");
+    let output = run_benchmark_cli(&cfg, &out, None);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains(&format!("{}: solc", token.display())), "{stderr}");
+    assert!(stderr.contains("does not reproduce creation.hex and runtime.hex from token.yul"), "{stderr}");
+    assert!(!out.exists());
 }
 
 /// RFC 0020: runs both equivalent-work comparisons (Rattle pool vs Solidity ReferencePool over the same Rattle
@@ -209,13 +381,21 @@ fn benchmark_compares_rattle_and_solidity_against_the_model() {
         reference_token: &ref_token,
         solc: &solc,
         anvil: &anvil,
+        profile: Profile::Default,
     };
 
-    let report1 = benchmark::run(&cfg).unwrap();
+    let out_json = tmp.path().join("benchmark.json");
+    let out_md = tmp.path().join("benchmark.md");
+    let (report1, report2, output) = std::thread::scope(|scope| {
+        let r1 = scope.spawn(|| benchmark::run(&cfg).unwrap());
+        let r2 = scope.spawn(|| benchmark::run(&cfg).unwrap());
+        let cli = scope.spawn(|| run_benchmark_cli(&cfg, &out_json, Some(&out_md)));
+        (r1.join().unwrap(), r2.join().unwrap(), cli.join().unwrap())
+    });
     assert_eq!(report1.schema, BENCHMARK_SCHEMA);
     assert_eq!(report1.solc_version, solc::VERSION);
     assert_eq!(report1.evm_version, solc::EVM_VERSION);
-    assert!(!report1.optimizer);
+    assert_eq!(report1.profile, Profile::Default);
     assert_eq!(report1.anvil_version, anvil::VERSION);
 
     // Every contract reports positive sizes, deploy gas and 64-hex SHA-256 digests.
@@ -248,13 +428,9 @@ fn benchmark_compares_rattle_and_solidity_against_the_model() {
     }
 
     // Repeat run on the same pins must reproduce identical digests and identical deployment & transaction gas.
-    let report2 = benchmark::run(&cfg).unwrap();
     assert_eq!(report1, report2, "repeat run must reproduce identical digests and gasUsed");
 
-    // Exercise the `rattle-evm benchmark` CLI subcommand and verify JSON + Markdown publication.
-    let out_json = tmp.path().join("benchmark.json");
-    let out_md = tmp.path().join("benchmark.md");
-    let output = run_benchmark_cli(&cfg, &out_json, Some(&out_md));
+    // Verify `rattle-evm benchmark` CLI JSON + Markdown publication.
     assert!(
         output.status.success(),
         "CLI failed:\nstdout:\n{}\nstderr:\n{}",
@@ -301,6 +477,7 @@ fn benchmark_rejects_fee_free_909_mutant() {
         reference_token: &ref_token,
         solc: &solc,
         anvil: &anvil,
+        profile: Profile::Default,
     };
 
     // Library API refuses to return a report and names the 909 Y mismatch.
