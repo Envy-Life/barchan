@@ -1,0 +1,43 @@
+# Pinned solc and Anvil integration suite (RFC 0020).
+#
+# Runs independently of fast CI (ci.yml) on pull requests and pushes to main. It downloads and SHA-256-verifies
+# only the pinned solc (0.8.30) and Anvil (1.5.1) binaries via `scripts/setup-toolchain.sh --evm-only`, without
+# Bazel, Rattle or Lean, and runs `cargo test --locked -- --ignored`. The job uses no secret, so a fork can run
+# it.
+name: anvil
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: anvil-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evm-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install Rust stable
+        run: rustup toolchain install stable --profile minimal
+      - name: Install pinned solc and Anvil
+        run: |
+          scripts/setup-toolchain.sh --evm-only
+          eval "$(scripts/setup-toolchain.sh --env)"
+          printf '%s\n' "$PWD/.toolchain/bin" >> "$GITHUB_PATH"
+          printf 'RATTLE_EVM_SOLC=%s\n' "$RATTLE_EVM_SOLC" >> "$GITHUB_ENV"
+          printf 'RATTLE_EVM_ANVIL=%s\n' "$RATTLE_EVM_ANVIL" >> "$GITHUB_ENV"
+      - name: Print pinned tool versions
+        run: |
+          "$RATTLE_EVM_SOLC" --version
+          "$RATTLE_EVM_ANVIL" --version
+      - name: Run pinned solc and Anvil integration suite
+        run: cargo test --locked -- --ignored

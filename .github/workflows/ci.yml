@@ -1,11 +1,12 @@
-# CI runs only the quick checks a contributor runs first: formatting, clippy, the translator tests, the minimum
-# supported Rust version, rustdoc, shellcheck and the documentation links and agent entry points. It needs no
-# pinned toolchain and finishes in minutes.
+# Fast CI runs the quick checks a contributor runs first: formatting, clippy, the translator tests, the minimum
+# supported Rust version, rustdoc, shellcheck, the documentation links and agent entry points, and evidence-report
+# gating. It needs no pinned toolchain and finishes in minutes.
 #
-# Everything heavy runs on a contributor's machine: Rattle builds, solc and Anvil runs, the ignored tests, the Lean
-# proofs (about 16 GiB) and the evidence report. docs/verification-claims.md says which claims need which local
-# command; .agents/skills/verify/SKILL.md and verification/README.md#commands give the commands. The job uses no
-# secret, so a fork can run it.
+# Pinned solc and Anvil ignored tests run on pull requests and pushes to main in anvil.yml. Full Rattle, Anvil and
+# Lean verification (`scripts/evidence-report.sh`) runs on trusted main revisions on schedule (and manual dispatch)
+# in full-verification.yml, as well as locally. docs/verification-claims.md says which claims need which command;
+# .agents/skills/verify/SKILL.md and verification/README.md#commands give the commands. The job uses no secret, so
+# a fork can run it.
 name: ci
 
 on:
@@ -43,3 +44,4 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - run: shellcheck -x scripts/*.sh verification/*.sh
       - run: python3 -I scripts/check-docs.py
+      - run: scripts/test-evidence-report.sh
