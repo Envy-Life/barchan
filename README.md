@@ -10,6 +10,8 @@ The [example contracts](rattle/examples/README.md) range from a counter that ret
 
 ## Quick start
 
+For your first standalone contract outside this checkout (scaffolding, checked build, edit/fail/repair, structured diagnostics, watch mode and Foundry on Anvil), follow the [first-contract tutorial](docs/first-contract.md). The [diagnostics guide](docs/diagnostics.md) documents the machine-readable JSON format and exit codes.
+
 The fast check needs only Rust 1.89 or later, `git` and `python3`. It runs the translator's tests on checked-in MIR exports, without Rattle, solc or Anvil, and takes seconds after Cargo has fetched its dependencies.
 
 ```sh
@@ -38,16 +40,17 @@ Neither command changes a tracked file: Cargo writes only to its target director
 |---|---|
 | `src/` | The CLI and the compiler; the [architecture guide](docs/architecture.md) maps each module to the stage it owns |
 | `rattle/` | A Bazel module built against `vendor/rattle`: the MIR exporter (`export/`), the rules (`defs.bzl`) and the [example crates](rattle/examples/README.md) |
-| `scripts/` | Toolchain setup, the failure-case checks, the extended evidence report (`evidence-report.sh`, `test-evidence-report.sh`) and the documentation check |
+| `scripts/` | Toolchain setup, the failure-case checks, the standalone first-contract check (`first-contract-check.sh`), the extended evidence report (`evidence-report.sh`, `test-evidence-report.sh`) and the documentation check |
 | `verification/` | The [Lean project](verification/README.md) for exact bytecode proofs, the EVM model and [committed evidence](verification/evidence/README.md) |
 | `docs/` | The [RFC index](docs/rfcs/README.md), the [architecture guide](docs/architecture.md), [verification claims](docs/verification-claims.md), [maintenance](docs/maintenance.md) and the Rust standard |
 | `.agents/skills/` | Task guides for agents, shared by Claude Code (`.claude/skills` links here) and Codex; `CLAUDE.md` links to `AGENTS.md` |
 | `tests/` | Translator tests and MIR fixtures, which need no Rattle |
+| `examples/` | Standalone interoperability examples, including [Foundry](examples/foundry-first-contract/README.md) |
 | `vendor/rattle` | Rattle, at the [pinned revision](docs/maintenance.md#supported-platforms-and-versions) |
 
 ## Run the full experiment
 
-You need x86-64 Linux, rustup (Rust 1.89 or later), `curl`, `git`, `python3`, GNU coreutils 8.31 or later and about 32 GiB of memory. Fetch the Rattle submodule first: clone with `--recurse-submodules`, or run `git submodule update --init --recursive` in an existing clone. Rattle has no prebuilt releases, so the first step [bootstraps the compiler](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source). The script keeps a copy of the compiler in `~/.cache/rattle-evm/`, so another checkout of the same revision reuses it. Running it again skips a compiler that is already built.
+You need x86-64 Linux, rustup (Rust 1.89 or later), `curl`, `git`, `python3`, GNU coreutils 8.31 or later and about 32 GiB of memory. Run `scripts/setup-toolchain.sh --info` to inspect prerequisites, pinned versions and bootstrap costs before downloading anything. Fetch the Rattle submodule first: clone with `--recurse-submodules`, or run `git submodule update --init --recursive` in an existing clone. Rattle has no prebuilt releases, so the first step [bootstraps the compiler](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source). The script keeps a copy of the compiler in `~/.cache/rattle-evm/`, so another checkout of the same revision reuses it. Running it again skips a compiler that is already built, and `--only <tool>` recovers a single missing or mismatched tool without reinstalling unrelated ones.
 
 ```sh
 git submodule update --init --recursive

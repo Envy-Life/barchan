@@ -1,6 +1,6 @@
 # RFC 0023 · Take a first contract from an empty directory to Anvil
 
-**Status** Proposed · **Date** 2026-12-21 · **Baseline** `a991e7e` · **Builds on** [Wave 3](0017-wave-3-contract-authoring.md), [repository quality](0019-repository-quality.md) and [optimization](0021-optimization.md)
+**Status** Implemented · **Date** 2026-12-21 · **Baseline** `a991e7e` · **Builds on** [Wave 3](0017-wave-3-contract-authoring.md), [repository quality](0019-repository-quality.md) and [optimization](0021-optimization.md) · **Tutorial** [first contract](../first-contract.md) · **Notes** [RFC 0023 notes](../rfc-0023-notes.md)
 
 A developer with access to the project should be able to create a contract in their own directory, change its behavior, prove it and call it from Foundry on local Anvil. A coding agent should be able to diagnose the same failed build without parsing terminal prose. Neither should need knowledge of this repository's Bazel layout.
 
@@ -19,11 +19,11 @@ Start on a [supported machine](../../README.md#what-each-level-of-checking-needs
 
 ## What makes the workflow usable
 
-- [ ] **Setup and recovery.** A newcomer can discover prerequisites, platform support, pinned versions and expensive bootstrap steps before starting. Demonstrate setup, diagnosis of a missing or mismatched tool, and recovery without reinstalling unrelated tools. Show the time and resources needed on the test machine.
-- [ ] **A project the author owns.** Scaffolding produces editable source, a meaningful specification and a runnable test. Explain which files to commit, regenerate and ignore. A second checkout can reproduce the checked build without copying local caches, absolute paths or generated files from the first.
-- [ ] **Actionable diagnostics.** Show the failing stage, relevant source location where available, underlying cause and a useful next action. Provide a documented machine-readable format with stable categories, exit behavior and artifact status. Exercise a syntax error, a proof failure and a missing tool. Preserve the distinction between an unchecked translation, checked build, EVM test and [Lean proof](../verification-claims.md).
-- [ ] **Fast feedback.** Watch mode handles edits to source, specifications and contract declarations. Demonstrate a rapid edit, failure and repair. Only the latest successful inputs may be reported as current. Compare unchanged and one-edit runs with clean builds and explain what work was reused.
-- [ ] **Interoperability.** A repeatable Foundry example deploys the compiler's creation bytes to a disposable loopback node and checks successful calls and reverts using the published ABI. No hand-edited artifacts or parallel Solidity implementation of the contract are needed.
+- [x] **Setup and recovery.** A newcomer can discover prerequisites, platform support, pinned versions and expensive bootstrap steps before starting. Demonstrate setup, diagnosis of a missing or mismatched tool, and recovery without reinstalling unrelated tools. Show the time and resources needed on the test machine.
+- [x] **A project the author owns.** Scaffolding produces editable source, a meaningful specification and a runnable test. Explain which files to commit, regenerate and ignore. A second checkout can reproduce the checked build without copying local caches, absolute paths or generated files from the first.
+- [x] **Actionable diagnostics.** Show the failing stage, relevant source location where available, underlying cause and a useful next action. Provide a documented machine-readable format with stable categories, exit behavior and artifact status. Exercise a syntax error, a proof failure and a missing tool. Preserve the distinction between an unchecked translation, checked build, EVM test and [Lean proof](../verification-claims.md).
+- [x] **Fast feedback.** Watch mode handles edits to source, specifications and contract declarations. Demonstrate a rapid edit, failure and repair. Only the latest successful inputs may be reported as current. Compare unchanged and one-edit runs with clean builds and explain what work was reused.
+- [x] **Interoperability.** A repeatable Foundry example deploys the compiler's creation bytes to a disposable loopback node and checks successful calls and reverts using the published ABI. No hand-edited artifacts or parallel Solidity implementation of the contract are needed.
 
 Publish a short tutorial and an executable check of the same journey alongside the [existing checks](../../.agents/skills/verify/SKILL.md). Record where a fresh contributor or agent needed extra context, what changed and what remains awkward. Keep the workflow usable without an AI client. Public releases, public-chain deployment and an editor extension remain separate decisions.
 
