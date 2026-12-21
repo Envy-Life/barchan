@@ -3,8 +3,9 @@
 # artifacts.
 #
 # Run after `eval "$(scripts/setup-toolchain.sh --env)"`, with no other rattle-evm run in progress. It builds
-# throwaway crates under rattle/scratch/ and works in .toolchain/failure-cases/, deleting both, and replaces
-# rattle/COMPILER_HASH for one case, restoring it on exit.
+# throwaway crates under rattle/scratch/ and works in .toolchain/failure-cases/, deleting both. It changes no
+# tracked file. A wrong compiler pin is covered by `the_compiler_pin_admits_only_its_compiler` in
+# tests/translator.rs.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
@@ -13,29 +14,20 @@ bin=$root/target/debug/rattle-evm
 scratch=$root/rattle/scratch
 work=$root/.toolchain/failure-cases
 out=$work/out # must stay empty: no case may publish artifacts
-pin=rattle/COMPILER_HASH
 
 crates=() # every scratch crate, so cleanup removes the guard packages generated for each one
 
 # shellcheck disable=SC2329 # Called by the EXIT trap.
 cleanup() {
-  [ -f "$work/pin" ] && cp "$work/pin" "$pin"
   rm -rf "$work" "$scratch"
   local name
   for name in "${crates[@]}"; do
     rm -rf "$root/rattle/gen/${name}"_evm_*
   done
 }
-# A run killed before its trap ran leaves the wrong pin behind, and its backup in $work; restore that rather
-# than back up the wrong pin as the original. Any other edit to the pin, such as a Rattle update, is kept.
-if [ -f "$work/pin" ]; then
-  echo "restoring $pin from an interrupted run" >&2
-  cp "$work/pin" "$pin" || exit 1
-fi
 trap cleanup EXIT
 rm -rf "$work" "$scratch"
 mkdir -p "$out"
-cp "$pin" "$work/pin"
 cargo build --locked --quiet || exit 1
 failures=0
 
@@ -355,11 +347,6 @@ else
   head -c "$(($(wc -c < "$verified") / 2))" "$verified" > "$work/truncated.mir"
   expect_failure "truncated verdict MIR" "isn't a file of MIR that a verdict wrote" "$exporter" --crate counter --target //examples/counter:counter --function increment --verified "$work/truncated.mir" --output "$work/x" "$rtm"
 fi
-
-# A different compiler than the one pinned in rattle/COMPILER_HASH. The trap restores the pin.
-echo 0123456789abcdef > "$pin"
-expect_failure "wrong compiler version" 'pins compiler 0123456789abcdef' "$bin" build rattle/examples/counter --out "$out"
-cp "$work/pin" "$pin"
 
 # solc: the wrong release, and a pinned-looking solc whose JSON reports an error.
 printf '#!/bin/sh\necho "Version: 0.8.29+commit.ab55807c.Linux.g++"\n' > "$work/solc-old"
