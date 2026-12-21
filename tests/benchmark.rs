@@ -1,0 +1,326 @@
+//! RFC 0020: equivalent-work gas benchmark integration tests comparing the Rattle pool and tokens against the
+//! Solidity references on fresh Anvil deployments, plus the fee-free 909 Y invalidation negative control.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+use serde_json::{Value, json};
+
+use rattle_evm::benchmark::{self, BENCHMARK_SCHEMA, Category, Config, MeasuredStep};
+use rattle_evm::evmtest::DEPLOYMENTS_SCHEMA;
+use rattle_evm::tools::{anvil, solc};
+
+use common::{declared, fixture, publish, tools};
+
+fn hex_of(b: &[u8]) -> String {
+    format!("0x{}", hex::encode(b))
+}
+
+fn run_benchmark_cli(cfg: &Config<'_>, out: &Path, md: Option<&Path>) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rattle-evm"));
+    cmd.arg("benchmark")
+        .arg("--pool")
+        .arg(cfg.pool)
+        .arg("--token")
+        .arg(cfg.token)
+        .arg("--token-alt")
+        .arg(cfg.token_alt)
+        .arg("--reference-pool")
+        .arg(cfg.reference_pool)
+        .arg("--reference-token")
+        .arg(cfg.reference_token)
+        .arg("--out")
+        .arg(out)
+        .arg("--solc")
+        .arg(cfg.solc)
+        .arg("--anvil")
+        .arg(cfg.anvil);
+    if let Some(md) = md {
+        cmd.arg("--markdown").arg(md);
+    }
+    cmd.output().unwrap()
+}
+
+#[test]
+fn benchmark_suite_covers_all_rfc_0020_categories_and_parses_cleanly() {
+    let s = benchmark::suite();
+    assert_eq!(s.deployments.accounts.len(), 3);
+    assert_eq!(s.deployments.contracts.len(), 3);
+    assert!(!s.measured.is_empty());
+
+    for id in [
+        "deploy_token_x",
+        "deploy_token_y",
+        "deploy_pool",
+        "seed",
+        "swap_x_for_y",
+        "add_liquidity",
+        "remove_liquidity_partial",
+        "remove_liquidity_final",
+        "revert_min_out",
+        "revert_allowance",
+        "swap_y_for_x",
+        "swap_wide_exact",
+        "swap_wide_minus_one",
+        "revert_zero_out",
+        "token_x_transfer",
+        "token_x_approve",
+        "token_x_transfer_from",
+        "token_y_transfer",
+        "token_y_approve",
+        "token_y_transfer_from",
+    ] {
+        assert!(s.measured.iter().any(|m| m.id == id), "missing measured step `{id}`");
+    }
+
+    for category in Category::ALL {
+        assert!(s.measured.iter().any(|m| m.category == category), "missing category {category:?}");
+    }
+}
+
+#[test]
+fn compare_records_rejects_mismatched_args_output_logs_and_missing_gas() {
+    const ADDR: &str = "0x4040404040404040404040404040404040404040";
+    let base = || {
+        json!({
+            "schema": DEPLOYMENTS_SCHEMA,
+            "chain": { "id": 31337, "hardfork": solc::EVM_VERSION, "anvil": anvil::VERSION },
+            "sets": {},
+            "steps": [
+                {
+                    "line": 1, "text": "deploy P a X Y", "kind": "deploy", "contract": "P",
+                    "from": "0x1111111111111111111111111111111111111111", "value": 0,
+                    "args": "0x1234", "address": ADDR,
+                    "status": 1, "gas_used": 300000, "output": "0x", "logs": []
+                },
+                {
+                    "line": 2, "text": "swap-x-for-y P b 100 906", "kind": "call", "contract": "P",
+                    "from": "0x2222222211111111111111111111111111111111", "value": 0,
+                    "to": ADDR, "data": "0xabcdef",
+                    "status": 1, "gas_used": 120000, "output": "0x038a", "logs": []
+                }
+            ]
+        })
+    };
+    let measured = [MeasuredStep {
+        id: "swap_x_for_y",
+        label: "swapXForY",
+        category: Category::Swaps,
+        step_index: 1,
+        expected_success: true,
+    }];
+
+    type Mutate = fn(&mut Value);
+    let r = base();
+    let cases: [(&str, Mutate); 5] = [
+        ("chain metadata", |v| v["chain"]["hardfork"] = json!("paris")),
+        ("constructor args differ", |v| v["steps"][0]["args"] = json!("0x9999")),
+        ("output differs", |v| v["steps"][1]["output"] = json!("0x038d")),
+        ("logs differ", |v| v["steps"][1]["logs"] = json!([{ "address": ADDR, "topics": [], "data": "0x" }])),
+        ("missing integer gas_used", |v| v["steps"][1]["gas_used"] = Value::Null),
+    ];
+    for (needle, mutate) in cases {
+        let mut s = base();
+        mutate(&mut s);
+        let err = benchmark::compare_records("cmp", "desc", &measured, 1, &r, 1, &s).unwrap_err();
+        assert!(err.to_string().contains(needle), "expected `{needle}`, got `{err}`");
+    }
+}
+
+#[test]
+fn benchmark_cli_rejects_invalid_output_paths_before_running_anvil() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pool = tmp.path().join("pool");
+    let token = tmp.path().join("token");
+    let token_alt = tmp.path().join("token_alt");
+    for dir in [&pool, &token, &token_alt] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let dummy = tmp.path().join("unused");
+    let cfg = Config {
+        pool: &pool,
+        token: &token,
+        token_alt: &token_alt,
+        reference_pool: &dummy,
+        reference_token: &dummy,
+        solc: &dummy,
+        anvil: &dummy,
+    };
+
+    // --out inside an artifact directory is rejected.
+    let inside_out = pool.join("bench.json");
+    let out = run_benchmark_cli(&cfg, &inside_out, None);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("is inside the artifact directory"), "{stderr}");
+
+    // --markdown inside an artifact directory is rejected.
+    let valid_out = tmp.path().join("bench.json");
+    let inside_md = token_alt.join("bench.md");
+    let out = run_benchmark_cli(&cfg, &valid_out, Some(&inside_md));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("is inside the artifact directory"), "{stderr}");
+
+    // --out and --markdown colliding on the same file are rejected.
+    let out = run_benchmark_cli(&cfg, &valid_out, Some(&valid_out));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("--out and --markdown must name different files"), "{stderr}");
+
+    // --out pointing to an existing directory is rejected.
+    let existing_dir = tmp.path().join("existing_dir");
+    std::fs::create_dir_all(&existing_dir).unwrap();
+    let out = run_benchmark_cli(&cfg, &existing_dir, None);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("is a directory"), "{stderr}");
+
+    // --markdown pointing to an existing directory is rejected.
+    let out = run_benchmark_cli(&cfg, &valid_out, Some(&existing_dir));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("is a directory"), "{stderr}");
+}
+
+/// Publishes `pool`, `token` and `token_alt` from their real exports under `tmp` (unchecked; not Rattle-proved).
+fn publish_rattle_artifacts(tmp: &Path, solc: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let pool = publish(&tmp.join("pool"), solc, "pool/real-pool", Some(&declared("pool")));
+    let token = publish(&tmp.join("token"), solc, "token/real-token", Some(&declared("token")));
+    let token_alt = publish(&tmp.join("token_alt"), solc, "token/real-token", Some(&declared("token_alt")));
+    (pool, token, token_alt)
+}
+
+/// RFC 0020: runs both equivalent-work comparisons (Rattle pool vs Solidity ReferencePool over the same Rattle
+/// tokens, and full Rattle deployment vs full Solidity deployment) on fresh Anvil deployments, verifies
+/// address/calldata/model equivalence, exercises `rattle-evm benchmark` CLI output, and verifies a repeat run
+/// reproduces identical artifact digests and identical deployment and transaction `gasUsed`.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn benchmark_compares_rattle_and_solidity_against_the_model() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let (pool, token, token_alt) = publish_rattle_artifacts(tmp.path(), &solc);
+    let ref_pool = fixture("pool/ReferencePool.sol");
+    let ref_token = fixture("token/ReferenceToken.sol");
+
+    let cfg = Config {
+        pool: &pool,
+        token: &token,
+        token_alt: &token_alt,
+        reference_pool: &ref_pool,
+        reference_token: &ref_token,
+        solc: &solc,
+        anvil: &anvil,
+    };
+
+    let report1 = benchmark::run(&cfg).unwrap();
+    assert_eq!(report1.schema, BENCHMARK_SCHEMA);
+    assert_eq!(report1.solc_version, solc::VERSION);
+    assert_eq!(report1.evm_version, solc::EVM_VERSION);
+    assert!(!report1.optimizer);
+    assert_eq!(report1.anvil_version, anvil::VERSION);
+
+    // Every contract reports positive sizes, deploy gas and 64-hex SHA-256 digests.
+    let names: Vec<&str> = report1.contracts.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["pool", "token", "token_alt", "ReferencePool", "ReferenceToken"]);
+    for c in &report1.contracts {
+        assert!(c.creation_bytes > 0 && c.runtime_bytes > 0 && c.deploy_gas > 0, "{c:?}");
+        assert_eq!(c.creation_sha256.len(), 64, "{c:?}");
+        assert_eq!(c.runtime_sha256.len(), 64, "{c:?}");
+    }
+
+    // Both comparisons verify addresses, calldata, outcomes and zero model failures across all categories.
+    for cmp in [&report1.pool_over_rattle_tokens, &report1.full_deployment] {
+        assert!(cmp.equivalence.addresses_matched);
+        assert!(cmp.equivalence.calldata_matched);
+        assert!(cmp.equivalence.outcomes_matched);
+        assert_eq!(cmp.equivalence.model_failures, 0);
+        assert!(cmp.equivalence.rattle_checks_passed > 0 && cmp.equivalence.solidity_checks_passed > 0);
+        for category in Category::ALL {
+            assert!(cmp.operations.iter().any(|op| op.category == category), "{}: missing {category:?}", cmp.name);
+        }
+        for op in &cmp.operations {
+            assert!(op.rattle_gas > 0 && op.solidity_gas > 0, "{op:?}");
+        }
+    }
+
+    // In Comparison 1, both sides use the same Rattle tokens, so standalone token transfers have 0 delta.
+    for op in report1.pool_over_rattle_tokens.operations.iter().filter(|op| op.category == Category::Transfers) {
+        assert_eq!(op.delta, 0, "same Rattle tokens must use identical gas: {op:?}");
+    }
+
+    // Repeat run on the same pins must reproduce identical digests and identical deployment & transaction gas.
+    let report2 = benchmark::run(&cfg).unwrap();
+    assert_eq!(report1, report2, "repeat run must reproduce identical digests and gasUsed");
+
+    // Exercise the `rattle-evm benchmark` CLI subcommand and verify JSON + Markdown publication.
+    let out_json = tmp.path().join("benchmark.json");
+    let out_md = tmp.path().join("benchmark.md");
+    let output = run_benchmark_cli(&cfg, &out_json, Some(&out_md));
+    assert!(
+        output.status.success(),
+        "CLI failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let parsed: Value = serde_json::from_slice(&std::fs::read(&out_json).unwrap()).unwrap();
+    assert_eq!(parsed, report1.json());
+    let md = std::fs::read_to_string(&out_md).unwrap();
+    assert_eq!(md, report1.markdown());
+    println!("{md}");
+}
+
+/// RFC 0020 negative control: a fee-free Solidity pool pays 909 Y (`0x...038d`) instead of 906 Y on the
+/// 100 X swap (where the reserve product still rises from 10,000,000 to 10,000,100). Both `benchmark::run` and
+/// `rattle-evm benchmark` must fail, refuse to overwrite or publish any output file, and name the 909 Y mismatch.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn benchmark_rejects_fee_free_909_mutant() {
+    // Paying 909 Y leaves reserves (1100, 9091), whose product still strictly increases over (1000, 10000).
+    let (before_k, after_k) = (1000u64 * 10000, 1100u64 * 9091);
+    assert!(after_k > before_k, "909 Y mutant still increases reserve product ({after_k} > {before_k})");
+
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let (pool, token, token_alt) = publish_rattle_artifacts(tmp.path(), &solc);
+
+    let source = std::fs::read_to_string(fixture("pool/ReferencePool.sol")).unwrap();
+    let original = "out = 997 * d * y / (1000 * x + 997 * d);";
+    let mutant = "out = d * y / (x + d);";
+    assert_eq!(source.matches(original).count(), 1);
+    let mutated_pool = tmp.path().join("FeeFreeReferencePool.sol");
+    std::fs::write(&mutated_pool, source.replacen(original, mutant, 1)).unwrap();
+
+    let ref_token = fixture("token/ReferenceToken.sol");
+    let word_909 = hex_of(&rattle_evm::word::to_word(&909u32.into()));
+    assert_eq!(word_909, "0x000000000000000000000000000000000000000000000000000000000000038d");
+
+    let cfg = Config {
+        pool: &pool,
+        token: &token,
+        token_alt: &token_alt,
+        reference_pool: &mutated_pool,
+        reference_token: &ref_token,
+        solc: &solc,
+        anvil: &anvil,
+    };
+
+    // Library API refuses to return a report and names the 909 Y mismatch.
+    let err = benchmark::run(&cfg).unwrap_err();
+    let msg = format!("{err:#}");
+    assert!(msg.contains("refusing to publish"), "{msg}");
+    assert!(msg.contains(&word_909), "error must name the 909 Y payout ({word_909}): {msg}");
+
+    // CLI exits non-zero, preserves an existing --out file untouched, and does not write --markdown.
+    let out_json = tmp.path().join("mutant.json");
+    let out_md = tmp.path().join("mutant.md");
+    std::fs::write(&out_json, "keep-me").unwrap();
+    let output = run_benchmark_cli(&cfg, &out_json, Some(&out_md));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "CLI must fail on fee-free mutant");
+    assert!(stderr.contains(&word_909), "CLI stderr must name the 909 Y mismatch: {stderr}");
+    assert_eq!(
+        std::fs::read_to_string(&out_json).unwrap(),
+        "keep-me",
+        "CLI must preserve existing --out untouched on model failure"
+    );
+    assert!(!out_md.exists(), "CLI must refuse to publish Markdown on model failure");
+}

@@ -80,6 +80,8 @@ pub struct Mined {
     pub hash: String,
     /// Receipt status 1.
     pub success: bool,
+    /// Gas consumed by the transaction, from the receipt's `gasUsed`.
+    pub gas_used: u64,
     /// The receipt's logs in emission order. A failed transaction has none.
     pub logs: Vec<Log>,
 }
@@ -96,7 +98,7 @@ pub struct Log {
 }
 
 impl Mined {
-    /// Reads the hash, status and logs of a receipt.
+    /// Reads the hash, status, gas used and logs of a receipt.
     fn of(receipt: &Value) -> Result<Mined> {
         let hash = receipt["transactionHash"].as_str().with_context(|| format!("receipt has no hash: {receipt}"))?;
         let success = match receipt["status"].as_str() {
@@ -104,10 +106,12 @@ impl Mined {
             Some("0x0") => false,
             _ => bail!("receipt for {hash} has no status: {receipt}"),
         };
+        let gas_used =
+            quantity(&receipt["gasUsed"]).with_context(|| format!("receipt for {hash} has no gasUsed: {receipt}"))?;
         let logs = receipt["logs"].as_array().with_context(|| format!("receipt for {hash} has no logs array"))?;
         let logs =
             logs.iter().map(Log::of).collect::<Result<Vec<Log>>>().with_context(|| format!("receipt for {hash}"))?;
-        Ok(Mined { hash: hash.to_owned(), success, logs })
+        Ok(Mined { hash: hash.to_owned(), success, gas_used, logs })
     }
 }
 

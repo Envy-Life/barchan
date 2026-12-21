@@ -870,6 +870,13 @@ fn test_deployments_runs_the_pool_scenarios_with_the_double() {
     let record: Value = serde_json::from_slice(&std::fs::read(&record).unwrap()).unwrap();
     let sets = record["sets"].as_object().unwrap();
     assert_eq!(sets.keys().collect::<Vec<_>>(), ["double", "pool", "token", "token_alt"]);
+    for (name, entry) in sets {
+        assert!(entry["creation_bytes"].as_u64().unwrap_or(0) > 0, "{name} missing creation_bytes");
+        assert!(entry["runtime_bytes"].as_u64().unwrap_or(0) > 0, "{name} missing runtime_bytes");
+    }
+    let steps = record["steps"].as_array().unwrap();
+    assert!(!steps.is_empty());
+    assert!(steps.iter().all(|s| s["gas_used"].as_u64().unwrap_or(0) > 0), "every step records gas_used");
 }
 
 /// The dispatcher case of `signature`, as a range of `yul`.
@@ -1005,4 +1012,200 @@ fn pool_yul_keeps_rfc_0021_codegen_optimizations() {
         3,
         "seed, addLiquidity and removeLiquidity each compute sharesOf[caller] once"
     );
+}
+
+/// RFC 0020 rollback check on Anvil using `TokenDouble.sol`, explicitly OUTSIDE the proved `(pool, token,
+/// token_alt)` pair. Exercises both swap directions with an honest `mode 0` control proving the exact pre-swap
+/// state executes transfer 1 and reaches call #2 on `TokenDouble`, followed by `mode 1` (returns `false`) and
+/// `mode 6` (reverts) on that exact call #2. Verifies revert status, empty revert data, zero logs, zero
+/// committed writes, unchanged trader balance, restored exact 100-unit allowance, unchanged pool balances and
+/// reserves, and full independent-model agreement.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn swap_rollback_on_failing_second_transfer_outside_proved_pair() {
+    use rattle_evm::layout::{nested, root};
+
+    const POOL_RESERVE_X_ROOT: u64 = 2;
+    const POOL_RESERVE_Y_ROOT: u64 = 3;
+    const TOKEN_BALANCES_ROOT: u64 = 1;
+    const TOKEN_ALLOWANCES_ROOT: u64 = 2;
+    const TOKEN_ALT_BALANCES_ROOT: u64 = 3;
+    const TOKEN_ALT_ALLOWANCES_ROOT: u64 = 5;
+    const DOUBLE_BALANCES_ROOT: u64 = 1;
+    const DOUBLE_CALLS_ROOT: u64 = 5;
+
+    struct RollbackCase {
+        name: &'static str,
+        swap_op: &'static str,
+        x_for_y: bool,
+        in_contract: &'static str,
+        in_set: &'static str,
+        in_bal_root: u64,
+        in_allow_root: u64,
+        pool_in_balance: u64,
+        pool_out_balance: u64,
+        expected_out: u64,
+    }
+
+    impl RollbackCase {
+        fn scenario(&self, mode: u32) -> String {
+            let (tx, ty) = if self.x_for_y { ("X", "D") } else { ("D", "Y") };
+            let (header_tokens, deploy_tokens) = if self.x_for_y {
+                (
+                    format!("contract {} {}\ncontract D double", self.in_contract, self.in_set),
+                    format!("deploy {} a a {SUPPLY}\ndeploy D a a {SUPPLY} {mode} 2", self.in_contract),
+                )
+            } else {
+                (
+                    format!("contract D double\ncontract {} {}", self.in_contract, self.in_set),
+                    format!("deploy D a a {SUPPLY} {mode} 2\ndeploy {} a a {SUPPLY}", self.in_contract),
+                )
+            };
+            let (a_addr, b_addr) = (address("a"), address("b"));
+            format!(
+                "# OUTSIDE PROVED PAIR: Rattle pool over ({tx}, {ty}; TokenDouble mode {mode}).\n\
+                 account a {a_addr}\n\
+                 account b {b_addr}\n\
+                 {header_tokens}\n\
+                 contract P pool\n\
+                 {deploy_tokens}\n\
+                 deploy P a {tx} {ty}\n\
+                 transfer {} a b 10000\n\
+                 approve {tx} a P 1000\n\
+                 approve {ty} a P 10000\n\
+                 seed P a 1000 10000\n\
+                 approve {} b P 100\n\
+                 {} P b 100 {}\n",
+                self.in_contract, self.in_contract, self.swap_op, self.expected_out,
+            )
+        }
+    }
+
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let sets = rattle_sets(tmp.path(), &solc, "pool");
+    let b_addr = address("b");
+    let hex_word = |w: [u8; 32]| format!("0x{}", hex::encode(w));
+    let u64_word = |v: u64| hex_word(to_word(&BigUint::from(v)));
+
+    let cases = [
+        RollbackCase {
+            name: "swapXForY with TokenDouble(Y)",
+            swap_op: "swap-x-for-y",
+            x_for_y: true,
+            in_contract: "X",
+            in_set: "token",
+            in_bal_root: TOKEN_BALANCES_ROOT,
+            in_allow_root: TOKEN_ALLOWANCES_ROOT,
+            pool_in_balance: 1000,
+            pool_out_balance: 10000,
+            expected_out: 906,
+        },
+        RollbackCase {
+            name: "swapYForX with TokenDouble(X)",
+            swap_op: "swap-y-for-x",
+            x_for_y: false,
+            in_contract: "Y",
+            in_set: "token_alt",
+            in_bal_root: TOKEN_ALT_BALANCES_ROOT,
+            in_allow_root: TOKEN_ALT_ALLOWANCES_ROOT,
+            pool_in_balance: 10000,
+            pool_out_balance: 1000,
+            expected_out: 9,
+        },
+    ];
+
+    // In every case, `seed` is call #1 on `TokenDouble` (honest), and the swap's 2nd transfer (payout) is
+    // call #2 (`nth = 2`): mode 0 is the honest control proving transfer 1 succeeds and call #2 on `D` runs;
+    // mode 1 (`returns false`) and mode 6 (`reverts`) diverge on that exact call #2 and trigger rollback.
+    let modes = [(0u32, "honest control"), (1u32, "returns false"), (6u32, "reverts")];
+
+    for case in &cases {
+        for &(mode, mode_desc) in &modes {
+            let label = format!("OUTSIDE PROVED PAIR: {} mode {mode} ({mode_desc})", case.name);
+            let deployments = Deployments::parse(&case.scenario(mode)).unwrap();
+            let (report, record) = evmtest::run_deployments(&sets, &anvil, &deployments).unwrap();
+            assert!(report.failed.is_empty(), "{label}: {:#?}", report.failed);
+
+            let steps = record["steps"].as_array().unwrap();
+            let approve_step = &steps[steps.len() - 2];
+            let swap_step = &steps[steps.len() - 1];
+            let pool_addr = Address::parse(swap_step["storage_after"]["P"]["address"].as_str().unwrap()).unwrap();
+            let in_words = &swap_step["storage_after"][case.in_contract]["words"];
+            let double_words = &swap_step["storage_after"]["D"]["words"];
+
+            assert!(swap_step["gas_used"].as_u64().unwrap() > 0, "{label}: gas_used must be recorded");
+
+            if mode == 0 {
+                assert_eq!(swap_step["status"], 1, "{label}: honest control swap must succeed");
+                assert_eq!(
+                    swap_step["output"],
+                    u64_word(case.expected_out),
+                    "{label}: honest control must return {}",
+                    case.expected_out
+                );
+                assert_eq!(
+                    in_words[&hex_word(nested(case.in_allow_root, &[b_addr, pool_addr]))],
+                    u64_word(0),
+                    "{label}: honest control must exhaust the 100-unit allowance"
+                );
+                assert_eq!(
+                    double_words[&hex_word(root(DOUBLE_CALLS_ROOT))],
+                    u64_word(2),
+                    "{label}: honest control must reach call #2 on TokenDouble"
+                );
+                println!("{label}: honest control verified ({} model checks passed)", report.passed.len());
+                continue;
+            }
+
+            // Receipt reverted, empty revert data, zero logs, zero committed writes.
+            assert_eq!(swap_step["status"], 0, "{label}: swap must revert");
+            assert_eq!(swap_step["output"], "0x", "{label}: revert data must be empty");
+            assert!(swap_step["logs"].as_array().unwrap().is_empty(), "{label}: no logs may survive rollback");
+            assert!(swap_step["writes"].as_array().unwrap().is_empty(), "{label}: no storage writes may commit");
+
+            // All three contracts retain exact pre-swap storage, including trader balance and exact 100-unit allowance.
+            assert_eq!(
+                swap_step["storage_after"], approve_step["storage_after"],
+                "{label}: all three contracts must retain exact pre-swap storage"
+            );
+
+            let p_words = &swap_step["storage_after"]["P"]["words"];
+            assert_eq!(p_words[&hex_word(root(POOL_RESERVE_X_ROOT))], u64_word(1000), "{label}: reserveX stays 1000");
+            assert_eq!(p_words[&hex_word(root(POOL_RESERVE_Y_ROOT))], u64_word(10000), "{label}: reserveY stays 10000");
+
+            assert_eq!(
+                in_words[&hex_word(nested(case.in_bal_root, &[b_addr]))],
+                u64_word(10000),
+                "{label}: trader input balance restored to 10000"
+            );
+            assert_eq!(
+                in_words[&hex_word(nested(case.in_bal_root, &[pool_addr]))],
+                u64_word(case.pool_in_balance),
+                "{label}: pool input balance unchanged"
+            );
+            assert_eq!(
+                in_words[&hex_word(nested(case.in_allow_root, &[b_addr, pool_addr]))],
+                u64_word(100),
+                "{label}: trader exact 100-unit allowance restored"
+            );
+
+            assert_eq!(
+                double_words[&hex_word(nested(DOUBLE_BALANCES_ROOT, &[pool_addr]))],
+                u64_word(case.pool_out_balance),
+                "{label}: pool double balance unchanged"
+            );
+            assert_eq!(
+                double_words[&hex_word(nested(DOUBLE_BALANCES_ROOT, &[b_addr]))],
+                u64_word(0),
+                "{label}: trader received no payout from double"
+            );
+            assert_eq!(
+                double_words[&hex_word(root(DOUBLE_CALLS_ROOT))],
+                u64_word(1),
+                "{label}: TokenDouble call counter rolled back to 1 (seed only)"
+            );
+            println!("{label}: rollback verified ({} model checks passed)", report.passed.len());
+        }
+    }
 }
