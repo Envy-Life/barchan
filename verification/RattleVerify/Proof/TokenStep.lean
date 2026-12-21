@@ -55,11 +55,11 @@ def writes (H : List UInt8 → Word) (r : Roots) (caller : Nat) (cd : List UInt8
 def Covered (K : List Nat) (call : Call) : Prop :=
   ∀ m, Spec.Token.decode call.calldata = some m → ∀ a ∈ accounts call.caller.toNat m, a ∈ K
 
-theorem tx_post (call : Call) (σ : Storage) (L : Ledger) (K : List Nat)
-    (hD : Distinct call.keccak roots K) (hR : R call.keccak roots K σ L) (hK : Covered K call) :
-    let t := Spec.Token.tx call.keccak roots call.address L call.caller.toNat call.value.toNat call.calldata σ
-    R call.keccak roots K (t.post σ) (nextLedger L call.caller.toNat call.value.toNat call.calldata) ∧
-    ∀ x, x ∉ writes call.keccak roots call.caller.toNat call.calldata → t.post σ x = σ x := by
+theorem tx_post_roots (r : Roots) (call : Call) (σ : Storage) (L : Ledger) (K : List Nat)
+    (hD : Distinct call.keccak r K) (hR : R call.keccak r K σ L) (hK : Covered K call) :
+    let t := Spec.Token.tx call.keccak r call.address L call.caller.toNat call.value.toNat call.calldata σ
+    R call.keccak r K (t.post σ) (nextLedger L call.caller.toNat call.value.toNat call.calldata) ∧
+    ∀ x, x ∉ writes call.keccak r call.caller.toNat call.calldata → t.post σ x = σ x := by
   intro t
   unfold t Spec.Token.tx nextLedger writes
   cases hd : Spec.Token.decode call.calldata with
@@ -73,6 +73,13 @@ theorem tx_post (call : Call) (σ : Storage) (L : Ledger) (K : List Nat)
     | revert =>
       simp only [hs, Tx.post, Result.next]
       exact ⟨hR, fun _ _ => trivial⟩
+
+theorem tx_post (call : Call) (σ : Storage) (L : Ledger) (K : List Nat)
+    (hD : Distinct call.keccak roots K) (hR : R call.keccak roots K σ L) (hK : Covered K call) :
+    let t := Spec.Token.tx call.keccak roots call.address L call.caller.toNat call.value.toNat call.calldata σ
+    R call.keccak roots K (t.post σ) (nextLedger L call.caller.toNat call.value.toNat call.calldata) ∧
+    ∀ x, x ∉ writes call.keccak roots call.caller.toNat call.calldata → t.post σ x = σ x :=
+  tx_post_roots roots call σ L K hD hR hK
 
 /-- **One call.** The runtime performs the specified transaction, its post-state represents the
 next ledger on `K`, and it writes only the call's slots. -/
