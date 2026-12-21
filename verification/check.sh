@@ -14,11 +14,8 @@
 # inside the artifact directory. `--clean` rebuilds the proof project from scratch.
 set -euo pipefail
 
-here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-repo=$(cd "$here/.." && pwd)
-
-die() { echo "error: $*" >&2; exit 1; }
-mismatch() { echo "MISMATCH $1: $2" >&2; exit 2; }
+# shellcheck source=verification/lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 artifacts=""
 out=""
@@ -33,19 +30,12 @@ while (($#)); do
     *) [[ -z $artifacts ]] || die "one artifact directory only"; artifacts=$1; shift ;;
   esac
 done
-[[ -n $artifacts ]] || die "usage: verification/check.sh <artifact-dir> [--out <dir>] [--clean]"
+[[ -n $artifacts ]] || die "usage: verification/check.sh <artifact-dir> [--deployment <record.json>] [--out <dir>] [--clean]"
 [[ -d $artifacts ]] || die "$artifacts is not a directory"
 artifacts=$(cd "$artifacts" && pwd -P)
 
-# Lean comes from the checkout's elan, then from `scripts/setup-toolchain.sh --lean` (see README), then from PATH.
-if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
-  export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
-elif [[ -x $repo/.toolchain/lean/bin/lake ]]; then
-  export PATH=$repo/.toolchain/lean/bin:$PATH
-fi
-for tool in lake sha256sum jq xxd git realpath; do
-  command -v "$tool" >/dev/null || die "$tool is not installed"
-done
+use_pinned_lean
+require_tools sha256sum jq xxd git realpath
 # A token build cannot pass without its record, so refuse it before the proof build.
 if [[ -z $deployment && $(jq -r '.schema? // empty' "$artifacts/build.json" 2>/dev/null) == rattle-evm.build/4 ]]; then
   die "a token build needs --deployment <record.json>"
@@ -55,9 +45,7 @@ fi
 if [[ -z $out ]]; then
   out=$here/reports/$(basename "$artifacts")-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
 fi
-out=$(realpath -m -- "$out")   # resolves symlinks and `..` without creating anything
-case "$out/" in "$artifacts"/*) die "the report must not be written inside $artifacts" ;; esac
-[[ ! -e $out ]] || mismatch REPORT_EXISTS "$out already exists"
+out=$(fresh_out "$out" "$artifacts")
 mkdir -p "$(dirname "$out")"
 
 work=$(mktemp -d)
@@ -79,9 +67,21 @@ case $scan in
 esac
 lake env lean Audit.lean >"$work/axioms.txt" 2>&1 || {
   cat "$work/axioms.txt" >&2; mismatch AXIOM_FORBIDDEN "a final theorem depends on a non-standard axiom"; }
-# Replays every declaration of every RattleVerify module in the kernel, not only the final file.
-lake env leanchecker RattleVerify >"$work/leanchecker.log" 2>&1 || {
-  cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
+# Replays every declaration of every RattleVerify module in the kernel, not only the final file. The replay
+# depends only on the built environment, so it is recorded against the digest of every .olean file and the
+# Lean version, and skipped when this checkout already replayed exactly that environment: mutants.sh calls
+# check.sh once per control on the same proofs. `--clean` deletes the record with .lake.
+environment=$( (lean --version; find .lake/build/lib -name '*.olean' -print0 | sort -z | xargs -0 sha256sum) |
+  sha256sum | cut -d' ' -f1)
+replayed=.lake/leanchecker-replayed
+if [[ $(cat "$replayed" 2>/dev/null) == "$environment" ]]; then
+  leanchecker_result="ok: every RattleVerify module, replayed earlier for this environment"
+else
+  lake env leanchecker RattleVerify >"$work/leanchecker.log" 2>&1 || {
+    cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
+  echo "$environment" >"$replayed"
+  leanchecker_result="ok: every RattleVerify module"
+fi
 
 # --- Bind the artifacts. Digests are integrity checks; the binder compares the whole runtime. ---
 while IFS= read -r -d '' entry; do
@@ -97,7 +97,6 @@ kind=$(jq -r .kind "$work/binding.json")
 # --- A token build: its deployment record must agree with the model and the specification. ----
 replay_steps=0
 if [[ $kind == token ]]; then
-  [[ -n $deployment ]] || die "a token build needs --deployment <record.json>"
   [[ -f $deployment ]] || die "$deployment is not a file"
   replay_status=0
   "$here/replay.sh" "$artifacts" --record "$deployment" --out "$work/replay" >"$work/replay.log" 2>"$work/replay.err" ||
@@ -123,8 +122,8 @@ axioms=$(axioms_of "$theorem")
 creation_axioms=""
 [[ -z $creation_theorem ]] || creation_axioms=$(axioms_of "$creation_theorem")
 creation_sha=""
-[[ -z $creation_theorem ]] || creation_sha=$(sed 's/^0x//' "$artifacts/creation.hex" | tr -d '\n' | xxd -r -p | sha256sum | cut -d' ' -f1)
-runtime_sha=$(sed 's/^0x//' "$artifacts/runtime.hex" | tr -d '\n' | xxd -r -p | sha256sum | cut -d' ' -f1)
+[[ -z $creation_theorem ]] || creation_sha=$(bytes_sha "$artifacts/creation.hex")
+runtime_sha=$(bytes_sha "$artifacts/runtime.hex")
 
 revision=$(git -C "$here" log -1 --format=%H -- . 2>/dev/null || echo unknown)
 [[ -z $(git -C "$here" status --porcelain -- . 2>/dev/null) ]] || revision="$revision+dirty"
@@ -145,6 +144,8 @@ jq -n \
   --arg deployment "$deployment" \
   --arg deployment_sha "$([[ -z $deployment ]] || sha256sum <"$deployment" | cut -d' ' -f1)" \
   --arg replay_steps "$replay_steps" \
+  --arg leanchecker "$leanchecker_result" \
+  --arg environment "$environment" \
   --rawfile sums "$work/sha256sums" \
   'def list: ltrimstr("[") | rtrimstr("]") | split(", ");
   ($b[0].kind) as $kind |
@@ -155,7 +156,8 @@ jq -n \
     mir_link: "RattleVerify.Proof.mir_agrees",
     k: $b[0].k,
     kind: $kind,
-    kernel_check: { lake_build: "ok", leanchecker: "ok: every RattleVerify module", axioms: ($axioms | list) },
+    kernel_check: { lake_build: "ok", leanchecker: $leanchecker, environment_sha256: $environment,
+      axioms: ($axioms | list) },
     toolchain: $toolchain,
     lean: $lean,
     model_revision: $revision,

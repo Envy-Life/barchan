@@ -6,7 +6,6 @@
 #   scripts/setup-toolchain.sh --rattle    # also bootstrap the pinned Rattle compiler (32 GiB; 84 min on
 #                                          # 28 cores, 4 to 6 hours on 12), or reuse a cached one
 #   scripts/setup-toolchain.sh --lean      # also the Lean release pinned in verification/lean-toolchain
-#   scripts/setup-toolchain.sh --solc-only # only solc; combine with --lean for the runtime proofs
 #   scripts/setup-toolchain.sh --env       # only print the environment
 #
 # Then: eval "$(scripts/setup-toolchain.sh --env)"
@@ -41,18 +40,15 @@ usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; }
 env_only=false
 with_rattle=false
 with_lean=false
-solc_only=false
 for arg in "$@"; do
   case $arg in
     --env) env_only=true ;;
     --rattle) with_rattle=true ;;
     --lean) with_lean=true ;;
-    --solc-only) solc_only=true ;;
     -h | --help) usage; exit 0 ;;
     *) echo "unknown option $arg" >&2; usage >&2; exit 2 ;;
   esac
 done
-if $solc_only && $with_rattle; then echo "--rattle needs Bazel, which --solc-only skips" >&2; exit 2; fi
 
 lean=$tc/lean
 env_lines() {
@@ -70,14 +66,18 @@ for tool in curl tar sha256sum git; do
   command -v "$tool" > /dev/null || die "missing $tool"
 done
 
-# fetch URL FILE SHA256: downloads once and checks the digest every time.
+# fetch URL FILE SHA256: downloads once and checks the digest every time. A download takes the final name only
+# after it matches, so an interrupted or tampered download is never reused.
 fetch() {
-  local url=$1 file=$2 sha=$3
+  local url=$1 file=$2 sha=$3 part
   if [ ! -s "$file" ]; then
-    curl -fsSL --retry 3 -o "$file.part" "$url"
-    mv "$file.part" "$file"
+    part=$(mktemp "$file.XXXXXX.part")
+    curl -fsSL --retry 3 -o "$part" "$url" || { rm -f "$part"; die "could not download $url"; }
+    echo "$sha  $part" | sha256sum --check --quiet - || { rm -f "$part"; die "$url does not match its pinned digest"; }
+    mv "$part" "$file"
+  else
+    echo "$sha  $file" | sha256sum --check --quiet - || die "$file does not match its pinned digest; delete it and run again"
   fi
-  echo "$sha  $file" | sha256sum --check --quiet - || die "$file does not match its pinned digest; delete it and run again"
 }
 
 mkdir -p "$bin" "$tc/dl"
@@ -88,7 +88,7 @@ chmod +x "$bin/solc-$SOLC_VERSION"
 # Lean, without elan. The release archive is checked against its pinned digest on every run, like the others,
 # and unpacked into .toolchain/lean when that holds a different version. Only the archive is verified: an
 # unpacked tree with the right `lean --version` is reused as it is, so delete .toolchain/lean to unpack again.
-# CI caches only the archive and always unpacks it fresh. The verification scripts find it there.
+# The verification scripts find it there.
 # It stays off the PATH that --env prints: the release ships clang and ld.lld, and Bazel's C++ toolchain
 # detection would pick those up.
 if $with_lean; then
@@ -104,7 +104,6 @@ if $with_lean; then
   fi
   "$lean/bin/lean" --version | grep -q "version $LEAN_VERSION," || die "unexpected lean"
 fi
-if $solc_only; then env_lines; exit 0; fi
 
 fetch "https://github.com/bazelbuild/bazel/releases/download/$BAZEL_VERSION/bazel-$BAZEL_VERSION-linux-x86_64" "$bin/bazel" "$BAZEL_SHA256"
 foundry=$tc/dl/foundry-$FOUNDRY_VERSION.tgz
@@ -135,10 +134,6 @@ build --action_env=PATH=$gnupath"
 if [ "$(cat "$root/rattle/setup.bazelrc" 2> /dev/null)" != "$settings" ]; then
   printf '%s\n' "$settings" > "$root/rattle/setup.bazelrc"
 fi
-# Earlier versions of this script wrote the same settings to user.bazelrc.
-if head -1 "$root/rattle/user.bazelrc" 2> /dev/null | grep -q '^# Written by scripts/setup-toolchain.sh'; then
-  rm "$root/rattle/user.bazelrc"
-fi
 
 if $with_rattle; then
   rattle=$root/vendor/rattle/rattle
@@ -146,15 +141,18 @@ if $with_rattle; then
   revision=$(git -C "$root/vendor/rattle" rev-parse HEAD)
   [ "$revision" = "$RATTLE_REVISION" ] || die "vendor/rattle is at $revision, not the pinned $RATTLE_REVISION"
   # The bootstrap writes vendor/rattle/rattle/build/, which a fresh clone or `git clean` loses; keep a copy of
-  # the compiler per revision so that another checkout can reuse it.
+  # the compiler per revision so that another checkout can reuse it. The cache is trusted on first build: it
+  # records the compiler's digest when it stores it and checks that digest when it reuses it, which detects a
+  # damaged copy but not one replaced along with its digest. `rattle-evm build` separately requires the
+  # compiler's source hash to equal rattle/COMPILER_HASH.
   cache=${XDG_CACHE_HOME:-$HOME/.cache}/rattle-evm/rattle-$RATTLE_REVISION
   stamp=$rattle/build/rattle-evm-revision
   if [ -x "$rattle/build/rattle" ] && [ "$(cat "$stamp" 2> /dev/null)" = "$RATTLE_REVISION" ]; then
     echo "Rattle is already built: $rattle/build/rattle" >&2
-  elif [ -x "$rattle/build/rattle" ] && [ ! -e "$stamp" ]; then
-    echo "Adopting $rattle/build/rattle, built before revision stamps; delete build/ to bootstrap again." >&2
-    echo "$RATTLE_REVISION" > "$stamp"
   elif [ -x "$cache/rattle" ]; then
+    if ! (cd "$cache" && [ -f rattle.sha256 ] && sha256sum --check --quiet rattle.sha256); then
+      die "$cache/rattle does not match a recorded digest; delete $cache and run again"
+    fi
     echo "Reusing the Rattle compiler from $cache" >&2
     mkdir -p "$rattle/build"
     cp "$cache/rattle" "$rattle/build/rattle"
@@ -166,8 +164,12 @@ if $with_rattle; then
   fi
   if [ ! -x "$cache/rattle" ]; then
     mkdir -p "$cache"
-    cp "$rattle/build/rattle" "$cache/rattle.part"
-    mv "$cache/rattle.part" "$cache/rattle"
+    part=$(mktemp "$cache/rattle.XXXXXX")
+    cp "$rattle/build/rattle" "$part"
+    chmod +x "$part"
+    # The digest goes first, so the compiler never sits in the cache without one.
+    printf '%s  rattle\n' "$(sha256sum < "$part" | cut -d' ' -f1)" > "$cache/rattle.sha256"
+    mv "$part" "$cache/rattle"
   fi
 fi
 env_lines

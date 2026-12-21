@@ -1,6 +1,6 @@
 # Runtime proofs (RFC 0005, RFC 0008)
 
-This is a standalone Lean 4 project. It reads compiler artifacts but changes none of them, and it never builds them. It proves two groups of runtimes:
+This is a standalone Lean 4 project. It reads compiler artifacts but changes none of them, and it never builds them. It proves three groups of runtimes:
 
 - **[RFC 0005](../docs/rfcs/0005-runtime-proof.md).** The two RFC 0001 addition runtimes, `counter` (k = 1) and `add_two` (k = 2), agree with checked `u8` addition for every call.
 - **[RFC 0008](../docs/rfcs/0008-stateful-verification.md) stages 1–2.** The Wave 1 storage contracts (`stored_counter`, `stored_add_two`) and caller contracts (`caller_a`, `caller_b`) agree with an independent reference for every call and every initial storage. Their shared creation code installs exactly the runtime.
@@ -8,21 +8,30 @@ This is a standalone Lean 4 project. It reads compiler artifacts but changes non
 
 ## Setup
 
-Lean is pinned in [`lean-toolchain`](lean-toolchain) to `leanprover/lean4:v4.33.1`. The project uses core Lean only and has no Lake dependencies. The scripts use `.toolchain/elan` in the checkout when it exists, then `.toolchain/lean`, and otherwise `lake` from `PATH`.
+Lean is pinned in [`lean-toolchain`](lean-toolchain) to `leanprover/lean4:v4.33.1`. The project uses core Lean only and has no Lake dependencies.
 
-`scripts/setup-toolchain.sh --lean` installs that release into `.toolchain/lean` without elan, checking the archive against the digest Lean publishes. Keep it off your `PATH` when you run Bazel: it ships `clang` and `ld.lld`, which Bazel's C++ toolchain detection would pick up. Add `--solc-only` to skip Bazel and Anvil, as [CI](../.github/workflows/ci.yml) does. Alternatively, install elan:
+`scripts/setup-toolchain.sh --lean` installs that release into `.toolchain/lean` without elan, checking the archive against the digest Lean publishes. Keep it off your `PATH` when you run Bazel: it ships `clang` and `ld.lld`, which Bazel's C++ toolchain detection would pick up. If you already use [elan](https://github.com/leanprover/elan), install it into `.toolchain/elan` (set `ELAN_HOME`) and it reads `lean-toolchain` itself; review its installer before you run it, since its download is not checked against a pinned digest.
 
-```sh
-export ELAN_HOME=$PWD/.toolchain/elan
-curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
-sh /tmp/elan-init.sh -y --no-modify-path --default-toolchain leanprover/lean4:v4.33.1
-```
+Every script sources [`lib.sh`](lib.sh), which holds what they share. Its `use_pinned_lean` takes Lean from `.toolchain/elan`, then `.toolchain/lean`, then `PATH`, and exits 1 unless `lean --version` is the pinned release.
 
 `check.sh` and `mutants.sh` need GNU coreutils and findutils (`sha256sum`, `realpath -m`, `find -printf`), `jq`, `xxd` and `git`. `anvil-compare.sh` also needs Anvil 1.5.1 and `curl` (`eval "$(scripts/setup-toolchain.sh --env)"`). None of the scripts run Bazel.
 
+### Resources
+
+Measured on 2026-12-21 on one x86-64 Linux machine (28 cores, 123 GiB RAM, other jobs running) at the Lean pin:
+
+| Step | Wall time | Peak memory |
+| --- | --- | --- |
+| Clean `lake build` (`check.sh --clean`) | 39 minutes | 14.5 GiB; building `Proof/TokenCreate.lean` alone takes 12 GiB |
+| `leanchecker RattleVerify`, default threads | 2 minutes | 41 GiB |
+| The same with `LEAN_NUM_THREADS=1` | 2.5 minutes | 14.6 GiB, set by `Proof/TokenDecode` |
+| Each later `check.sh` on the same build | About 1 second | Small: the replay is reused |
+
+`leanchecker` replays every module in parallel, one Lean worker per core, so set `LEAN_NUM_THREADS` to bound its memory. Lean itself takes about 3 GiB of disk and the build about 260 MiB. The token proofs added by RFC 0008 stage 3 set these peaks. A standard GitHub-hosted runner has 7 to 16 GiB, so CI does not run the proofs.
+
 ## Commands
 
-Run these from the repository root. Each output directory must not exist yet.
+Run these from the repository root. Each output directory must not exist yet. The first block needs solc, Lean and Anvil; the second also needs Rattle. [What each check establishes](../docs/verification-claims.md) lists which claims each command supports.
 
 ```sh
 eval "$(scripts/setup-toolchain.sh --env)"
@@ -38,7 +47,7 @@ verification/anvil-compare.sh "$scratch/add_two" --out "$scratch/anvil-add_two" 
 verification/mutants.sh "$scratch/counter" "$scratch/add_two"
 ```
 
-The RFC 0008 contracts need proved builds, which need Rattle and Bazel (see the [README](../README.md#run-the-experiment)):
+The RFC 0008 contracts need proved builds, which need Rattle and Bazel (see the [README](../README.md#run-the-full-experiment)):
 
 ```sh
 for e in stored_counter stored_add_two caller_a caller_b; do
@@ -60,6 +69,7 @@ verification/token-mutants.sh "$scratch/token" "$scratch/token-deployment.json" 
 
 - **Exit codes.** `check.sh` exits 0 with a report, 2 with `MISMATCH <CODE>: <detail>` on stderr, or 1 for a missing tool or a usage error, such as a token build without `--deployment`, which is refused before the proof build. A failed run leaves no report. By default the report goes to a fresh directory `verification/reports/<crate>-<utc>-<n>/`; use `--out <dir>` to choose it. It is never written inside the artifact directory.
 - **`--clean`** deletes `.lake` and rebuilds the proofs from scratch.
+- **Kernel replay.** `leanchecker` replays every module after each build. `check.sh` records the digest of the built `.olean` files and the Lean version in `.lake/leanchecker-replayed`, and skips the replay when that exact environment has already been replayed in this checkout; the report says so. `mutants.sh` runs `check.sh` once per control, so without this every control would replay the token proofs again. `--clean` always replays.
 - **`--deployment <record>`** is required for a token build and refused otherwise. `check.sh` runs `replay.sh` on the record. A record for other artifacts, an incomplete or malformed one, or one that disagrees with the model and the specification at any step, gives `MISMATCH DEPLOYMENT_MISMATCH`.
 - **`replay.sh`** binds a `rattle-evm.deployment/1` record to an artifact directory by its build.json, creation and runtime digests, else `MISMATCH DEPLOYMENT_MISMATCH`. It reads the supply, balance and allowance roots from the plan (`PLAN_MISMATCH` if they are not one field each with zero, one and two address keys). Then it replays every step through the model, from the creation code to the runtime it installs, and through `Spec.Token`, and compares the status, output, ordered logs, every storage word the record lists afterwards and the last value of every slot it says the step wrote. The record must deploy at least once and call at least once, and every step that deployed or called a contract must list its storage afterwards. A call to an address the model did not deploy is a disagreement. A disagreement prints the rows and exits 2 with `MISMATCH REPLAY_DISAGREES`, and a record that does not parse exits 2 with `MISMATCH RECORD_MALFORMED`. The transaction hashes, `installed_sha256` and `chain` are Anvil metadata and are not compared.
 - **`opcodes.sh`** runs each program of [`Conformance.lean`](RattleVerify/Conformance.lean) in the model and on Anvil 1.5.1, and requires the same return or revert data and the same ordered receipt logs. It exits 2 with `MISMATCH ANVIL_DISAGREES` otherwise.
@@ -67,7 +77,7 @@ verification/token-mutants.sh "$scratch/token" "$scratch/token-deployment.json" 
 
 ### Check real, proved builds
 
-The commands above bind the real counter export and the hand-written `add_two.txt`, whose compiler hash is a placeholder. To bind the runtimes the compiler actually produces from a proved crate, build both examples with the [toolchain ready](../README.md#run-the-experiment) and check each output. Use a fresh output root.
+The commands above bind the real counter export and the hand-written `add_two.txt`, whose compiler hash is a placeholder. To bind the runtimes the compiler actually produces from a proved crate, build both examples with the [toolchain ready](../README.md#run-the-full-experiment) and check each output. Use a fresh output root.
 
 ```sh
 eval "$(scripts/setup-toolchain.sh --env)"
@@ -86,16 +96,7 @@ Record `proof.status` from each `build.json` and the report's `source_proof` bes
 
 ### Regenerate and compare the evidence
 
-[`evidence/`](evidence/) holds the committed Anvil comparison for all six runtimes and the opcode programs. To check it, regenerate into a fresh directory with the commands above and compare:
-
-```sh
-for e in counter add_two stored_counter stored_add_two caller_a caller_b; do
-  diff -r "verification/evidence/anvil-$e" "$scratch/anvil-$e"
-done
-diff -r verification/evidence/opcodes "$scratch/opcodes"
-```
-
-`results.tsv` must be identical. In `summary.json`, `anvil`, `cases`, `k`, `crate` and `runtime_bytes_sha256` must be identical. The committed files predate the `source`, `build_json_sha256`, `revision` and `verification_clean` fields and the `--source` form of `invocation`, so `diff` reports those lines until the evidence is next regenerated, which adds them. Any other difference means the model, the runtime or the node changed.
+[`evidence/`](evidence/README.md) holds the committed Anvil comparisons, opcode programs and token replays. Regenerate them with the commands above into a fresh directory, then compare as its README describes.
 
 ## What is proved
 
@@ -260,7 +261,7 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
   - **Storage runtimes:** 90 cases per runtime. Each sets slot 0 to a value from 0 through 2²⁵⁶ − 1 with `anvil_setStorageAt`, then sends a mined transaction.
   - **Caller runtimes:** 91 cases per runtime, including callers that differ from the allowed address only in the top bit, the lowest bit or the four bytes above bit 127. Origins differ from the caller through a forwarder contract.
   - **Creation:** each contract is deployed with its `creation.hex`, and the installed code is compared with `runtime.hex`.
-  - **Token:** `replay.sh` replays RFC 0007's deployment records, 561 mined steps each for `token` and `token_alt`, through the model and `Spec.Token`. The model, the record and the specification agree on every step's status, output and logs and on all of the up to 31 storage words recorded after it. With `token`'s roots, `token_alt`'s record disagrees on 557 steps. The results are in [`evidence/replay-token`](evidence/replay-token) and [`evidence/replay-token_alt`](evidence/replay-token_alt).
+  - **Token:** `replay.sh` replays RFC 0007's deployment records, 561 mined steps each for `token` and `token_alt`, through the model and `Spec.Token`. The model, the record and the specification agree on every step's status, output and logs and on all of the up to 31 storage words recorded after it. With `token`'s roots, `token_alt`'s record disagrees on 557 steps. The results are in [`evidence/replay-token`](evidence/replay-token/) and [`evidence/replay-token_alt`](evidence/replay-token_alt/).
   - **Stage 3 opcodes:** 118 programs (`opcodes.sh`). The `KECCAK256` rows also check `Keccak.lean`, which the comparison runs with. The theorems never depend on it: they hold for every `call.keccak`. Before any program runs, `rattle-verify opcodes` exits 2 with `MISMATCH TOPIC` unless `Keccak.keccak256` of each event signature equals the topic constant in `Spec/TokenStorage.lean`.
 - **The Lean kernel and toolchain.** `check.sh` runs `lake build`, the axiom allowlist in `Audit.lean`, `leanchecker RattleVerify` (which replays every declaration of every project module in the kernel) and a scan of the sources for `sorry`, `native_decide`, `bv_decide`, `axiom`, `implemented_by`, `extern`, `unsafe`, `debug.` options such as `skipKernelTC`, `run_cmd`/`run_elab`/`run_meta`, `addDecl` and `#eval`. A declaration added with the kernel check skipped would pass `lake build` and the axiom audit, so `leanchecker` must cover the whole project, not only the final file. Note that `native_decide` and `bv_decide` add per-theorem axioms, which is why the audit is an allowlist rather than a blocklist.
 
