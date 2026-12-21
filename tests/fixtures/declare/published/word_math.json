@@ -1,0 +1,104 @@
+{
+  "version": 2,
+  "kind": "contract",
+  "items": [
+    {
+      "item": "mul_words",
+      "params": [
+        "uint256",
+        "uint256"
+      ],
+      "results": [
+        "uint256"
+      ]
+    },
+    {
+      "item": "div_words",
+      "params": [
+        "uint256",
+        "uint64"
+      ],
+      "results": [
+        "uint256"
+      ]
+    },
+    {
+      "item": "choose",
+      "params": [
+        "uint64",
+        "uint256",
+        "uint256",
+        "uint64"
+      ],
+      "results": [
+        "uint256"
+      ]
+    }
+  ],
+  "endpoints": [
+    {
+      "name": "mul",
+      "mutability": "pure",
+      "inputs": [
+        "uint256",
+        "uint256"
+      ],
+      "steps": [
+        {
+          "call": "mul_words",
+          "args": [
+            "arg.0",
+            "arg.1"
+          ]
+        }
+      ],
+      "returns": [
+        "step.0.0"
+      ]
+    },
+    {
+      "name": "div",
+      "mutability": "pure",
+      "inputs": [
+        "uint256",
+        "uint64"
+      ],
+      "steps": [
+        {
+          "call": "div_words",
+          "args": [
+            "arg.0",
+            "arg.1"
+          ]
+        }
+      ],
+      "returns": [
+        "step.0.0"
+      ]
+    },
+    {
+      "name": "select",
+      "mutability": "pure",
+      "inputs": [
+        "uint64",
+        "uint256",
+        "uint256",
+        "uint64"
+      ],
+      "steps": [
+        {
+          "call": "choose",
+          "args": [
+            "arg.0",
+            "arg.1",
+            "arg.2",
+            "arg.3"
+          ]
+        }
+      ],
+      "returns": [
+        "step.0.0"
+      ]
+    }
+  ]
+}

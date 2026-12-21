@@ -6,8 +6,9 @@
 
 use anyhow::{Context, Result, bail};
 
-use super::{Malformed, Published, Report, expected};
+use super::{Malformed, Report, expected};
 use crate::address::Address;
+use crate::artifacts::Published;
 use crate::codegen::abi::{AbiFunction, word};
 use crate::codegen::caller::{GETTER, RESTRICTED};
 use crate::mir::ir::{Function, IntTy};
