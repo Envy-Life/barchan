@@ -6,7 +6,8 @@
 # Exercises four scenarios against scripts/evidence-report.sh in a disposable temp directory:
 #   1. `--only cargo-fmt` passes `cargo-fmt`, skips all other required checks, populates `report.json`,
 #      `summary.tsv`, `timings.tsv`, `revision.txt`, `tools.txt` and `hardware.txt`, sets `verdict == "fail"`
-#      because required checks were skipped, and exits nonzero.
+#      because required checks were skipped, and exits nonzero. The skipped required checks include RFC 0025's
+#      optimized-profile checks, and the report carries their (empty) optimized digest tables.
 #   2. `--only cargo-fmt --skip cargo-fmt:custom-maintenance` skips `cargo-fmt` with the custom reason,
 #      `--skip cargo-fmt` and `--skip cargo-fmt:` fall back to the default reason, each recording it in
 #      `report.json`'s `skips` array and `logs/cargo-fmt.txt`, setting `verdict == "fail"`, and exiting nonzero.
@@ -54,7 +55,8 @@ run_expect_nonzero() {
 out1=$work/only-cargo-fmt
 if run_expect_nonzero "only-cargo-fmt" "$work/only-cargo-fmt.log" \
   scripts/evidence-report.sh "$out1" --only cargo-fmt; then
-  for f in report.json summary.tsv timings.tsv revision.txt tools.txt hardware.txt digests.tsv logs/cargo-fmt.txt; do
+  for f in report.json summary.tsv timings.tsv revision.txt tools.txt hardware.txt digests.tsv digests-optimized.tsv \
+    bytes-optimized.tsv logs/cargo-fmt.txt; do
     if [ ! -f "$out1/$f" ]; then
       fail "only-cargo-fmt" "missing expected output file $f"
     fi
@@ -81,7 +83,17 @@ if run_expect_nonzero "only-cargo-fmt" "$work/only-cargo-fmt.log" \
     (.timing_summary | keys | sort) == ["compiler", "evm", "proof", "translator"] and
     (.timing_summary.translator.checks > 0) and
     (.benchmarks.run1_json == "benchmarks/run1.json") and
-    (.benchmarks.run1_markdown == "benchmarks/run1.md")
+    (.benchmarks.run1_markdown == "benchmarks/run1.md") and
+    (.benchmarks.optimized_run1_json == "benchmarks/optimized-run1.json") and
+    (.benchmarks.optimized_run1_markdown == "benchmarks/optimized-run1.md") and
+    (.benchmarks.optimized_run1_markdown_present == false) and
+    (.benchmarks.optimized_run2_json == "benchmarks/optimized-run2.json") and
+    (.artifacts_optimized == []) and
+    (.bytes_optimized == []) and
+    ([.skips[] | select(.required) | .check] as $s |
+      ["test-optimized-counter", "test-optimized-pool", "benchmark-optimized-run-1",
+       "benchmark-optimized-reproducibility", "lean-proved-counter-optimized",
+       "lean-proved-add_two-optimized", "opt-mutants"] | all(. as $c | $s | index($c) != null))
   ' "$out1/report.json" > /dev/null; then
     pass "only-cargo-fmt: passed cargo-fmt, skipped other required checks, verdict=fail and exited nonzero"
   else
