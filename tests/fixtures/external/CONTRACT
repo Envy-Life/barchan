@@ -1,0 +1,41 @@
+# RFC 0018: a caller of token-like contracts, for the external-call tests in tests/external.rs. It declares no
+# items, so it lowers over any export. `pay` and `pull` succeed only if the callee returns one canonical `true`.
+extern transfer(to: address, value: uint256) -> (bool)
+extern transferFrom(from: address, to: address, value: uint256) -> (bool)
+extern quote() -> (uint256, address)
+extern ping()
+
+storage paid: uint256 @ 0
+
+event Paid(token: address indexed, to: address indexed, value: uint256)
+
+nonpayable pay(token: address, to: address, value: uint256) -> (bool) {
+    let ok = token.transfer(to, value)
+    require ok == true
+    paid = value
+    emit Paid(token, to, value)
+    return ok
+}
+
+nonpayable pull(token: address, value: uint256) -> (bool) {
+    let ok = token.transferFrom(caller, this, value)
+    require ok == true
+    paid = value
+    return ok
+}
+
+nonpayable ask(token: address) -> (uint256, address) {
+    let (amount, who) = token.quote()
+    paid = amount
+    return amount, who
+}
+
+# With no results, only the code check tells a contract from an account without code.
+nonpayable poke(token: address) {
+    token.ping()
+    paid = 7
+}
+
+view self() -> (address) {
+    return this
+}

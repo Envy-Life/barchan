@@ -34,6 +34,28 @@
 //! the ABI names them, so an endpoint may share its item's name. An event's field names are labels for the
 //! reader, distinct within the event, and nothing refers to them. An endpoint's mutability must cover its
 //! effects, as `codegen::plan` requires: `pure` reads no state and no caller, and `view` writes nothing.
+//!
+//! RFC 0018 adds external calls. `extern transfer(to: address, value: uint256) -> (bool)` declares the
+//! signature of another contract's function; the selector is derived from `transfer(address,uint256)`. Its
+//! parameters and results are `address`, `uint256` or `bool`, and `-> …` may be omitted when it returns nothing.
+//! An extern shares the namespace of items, fields and events, and may not share an endpoint's name. A call is
+//! `let (a, b) = target.name(…)`, `let x = target.name(…)`, or a bare `target.name(…)` for an extern that returns
+//! nothing, where `target` is an address value. It checks arity and types like an item call, and binds one name
+//! per declared result: neither a bare call nor `_` may drop a result, which could be a `false` that nothing
+//! checks.
+//! The value `this` is the contract's own address. Only a `nonpayable` endpoint or the constructor may call out,
+//! and a `pure` endpoint may not read `this`.
+//!
+//! ```text
+//! extern transferFrom(from: address, to: address, value: uint256) -> (bool)
+//! storage token: address @ 0
+//!
+//! nonpayable deposit(amount: uint256) {
+//!     let t = token
+//!     let ok = t.transferFrom(caller, this, amount)
+//!     require ok == true
+//! }
+//! ```
 
 mod resolve;
 mod syntax;
@@ -262,10 +284,16 @@ nonpayable burn(amount: uint256) -> (bool) {
             ),
             ("    require holder != 0", "    return\n    require holder != 0", "7:5: a constructor returns nothing"),
         ];
+        assert_edits_fail(GOOD, &cases);
+    }
+
+    /// Each `(from, to, needle)` replaces `from`, which must occur once in `base`, by `to`; parsing the result
+    /// must fail with an error that contains `needle`. Reports every case that does not.
+    fn assert_edits_fail(base: &str, cases: &[(&str, &str, &str)]) {
         let mut wrong = vec![];
         for (from, to, needle) in cases {
-            assert_eq!(GOOD.matches(from).count(), 1, "`{from}` must occur once");
-            match parse(&GOOD.replacen(from, to, 1)) {
+            assert_eq!(base.matches(from).count(), 1, "`{from}` must occur once");
+            match parse(&base.replacen(from, to, 1)) {
                 Ok(_) => wrong.push(format!("{needle}\n  parsed")),
                 Err(e) if !format!("{e:#}").contains(needle) => wrong.push(format!("{needle}\n  got: {e:#}")),
                 Err(_) => {}
@@ -310,6 +338,169 @@ nonpayable burn(amount: uint256) -> (bool) {
         );
         let err = err.unwrap_err().to_string();
         assert!(err.contains("uint64"), "{err}");
+    }
+
+    /// RFC 0018: a token pull, written as the pool will write it.
+    const EXTERNAL: &str = "\
+extern transfer(to: address, value: uint256) -> (bool)
+extern transferFrom(from: address, to: address, value: uint256) -> (bool)
+extern quote() -> (uint256, address)
+extern ping()
+storage token: address @ 0
+
+nonpayable pull(amount: uint256) -> (bool) {
+    let t = token
+    let ok = t.transferFrom(caller, this, amount)
+    require ok == true
+    let (q, who) = t.quote()
+    t.ping()
+    let sent = t.transfer(who, q)
+    return ok
+}
+
+view me() -> (address) {
+    return this
+}
+";
+
+    #[test]
+    fn external_calls_lower_to_steps() {
+        let plan = parse(EXTERNAL).unwrap();
+        let names: Vec<&str> = plan.externs.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["transfer", "transferFrom", "quote", "ping"]);
+        assert_eq!(plan.externs[2].results, [AbiType::Uint256, AbiType::Address]);
+        assert_eq!(plan.externs[3].signature(), "ping()");
+        let call = |name: &str, args: &[&str]| Step::Extern {
+            name: name.into(),
+            target: value("step.0.0"),
+            args: args.iter().map(|a| value(a)).collect(),
+        };
+        let pull = &plan.endpoints[0];
+        assert_eq!(
+            pull.steps,
+            [
+                Step::Read { field: "token".into(), keys: vec![] },
+                call("transferFrom", &["caller", "this", "arg.0"]),
+                Step::Require(Condition::Eq(value("step.1.0"), value("const.bool.1"))),
+                call("quote", &[]),
+                call("ping", &[]),
+                call("transfer", &["step.3.1", "step.3.0"]),
+            ]
+        );
+        assert_eq!(pull.returns, [value("step.1.0")]);
+        assert_eq!(plan.endpoints[1].returns, [PlanValue::This]);
+        let effects = pull.effects();
+        assert!(effects.calls && effects.reads_this && !effects.writes);
+    }
+
+    /// Each edit of `EXTERNAL` must fail with a diagnostic that names the position and the declaration.
+    #[test]
+    fn bad_external_calls_name_the_extern() {
+        let cases = [
+            ("t.transferFrom(", "t.transferForm(", "9:16: unknown extern `transferForm`"),
+            (
+                "t.transferFrom(caller, this, amount)",
+                "t.transferFrom(caller, amount)",
+                "9:16: extern `transferFrom` (declared at 2:8) takes 3 arguments, found 2",
+            ),
+            (
+                "t.transferFrom(caller, this, amount)",
+                "t.transferFrom(caller, amount, amount)",
+                "9:37: expected address, found uint256 `amount`, as argument 2 of extern `transferFrom` (declared at 2:8)",
+            ),
+            (
+                "t.transferFrom(caller, this, amount)",
+                "t.transferFrom(caller, this, true)",
+                "9:43: expected uint256, found a bool, as argument 3 of extern `transferFrom`",
+            ),
+            (
+                "let (q, who) = t.quote()",
+                "let q = t.quote()",
+                "11:15: extern `quote` (declared at 3:8) returns 2 values, but the `let` binds 1",
+            ),
+            ("    t.ping()", "    let x = t.ping()", "12:15: extern `ping` (declared at 4:8) returns 0 values"),
+            ("    return ok", "    return q", "14:12: expected bool, found uint256 `q`"),
+            (
+                "let sent = t.transfer(who, q)",
+                "let sent = t.transfer(q, who)",
+                "13:27: expected address, found uint256 `q`",
+            ),
+            // A dropped result could be an unchecked `false`, so an extern's results must all be bound.
+            (
+                "let sent = t.transfer(who, q)",
+                "t.transfer(who, q)",
+                "13:7: a bare call discards what extern `transfer` (declared at 1:8) returns; bind every result and \
+                 check it, as in `let ok = t.transfer(…)` then `require ok == true`",
+            ),
+            (
+                "let sent = t.transfer(who, q)",
+                "let _ = t.transfer(who, q)",
+                "13:15: `_` discards what extern `transfer`",
+            ),
+            ("let (q, who) = t.quote()", "let (q, _) = t.quote()", "11:20: `_` discards what extern `quote`"),
+            ("let (q, who) = t.quote()", "let (_, who) = t.quote()", "11:22: `_` discards what extern `quote`"),
+            (
+                "let ok = t.transferFrom",
+                "let ok = amount.transferFrom",
+                "9:14: the target of `.transferFrom` must be an address, found uint256 `amount`",
+            ),
+            ("let ok = t.transferFrom", "let ok = ok.transferFrom", "9:14: unknown name `ok`"),
+            (
+                "extern ping()",
+                "extern ping()\nextern ping()",
+                "5:8: duplicate name `ping`: already declared at 4:8 as an extern",
+            ),
+            (
+                "extern ping()",
+                "extern ping()\nitem ping() -> (bool)",
+                "5:6: duplicate name `ping`: already declared at 4:8 as an extern",
+            ),
+            ("extern ping()", "extern token()", "5:9: duplicate name `token`: already declared at 4:8 as an extern"),
+            ("view me()", "view ping()", "17:6: duplicate name `ping`: already declared at 4:8 as an extern"),
+            (
+                "    return this\n}\n",
+                "    return this\n}\nextern me()\n",
+                "20:8: duplicate name `me`: already declared at 17:6 as an endpoint",
+            ),
+            ("extern ping()", "extern ping(n: uint64)", "4:8: extern `ping` uses uint64"),
+            (
+                "extern ping()",
+                "extern ping(a: bool, a: bool)",
+                "4:22: duplicate parameter `a` of extern `ping`: already at 4:13",
+            ),
+            ("view me()", "pure me()", "18:12: `me` is pure but reads `this`"),
+            ("nonpayable pull", "view pull", "9:16: `pull` is view but calls extern `transferFrom`"),
+            ("nonpayable pull", "pure pull", "9:16: `pull` is pure but calls extern `transferFrom`"),
+            ("    t.ping()", "    ping()", "12:5: `ping` is an extern (declared at 4:8), not an item"),
+            ("    return ok", "    return transfer", "14:12: `transfer` is an extern (declared at 1:8), not a value"),
+            ("let t = token", "let this = token", "8:9: `this` is a keyword, not a binding name"),
+            (
+                "pull(amount: uint256)",
+                "pull(transfer: uint256)",
+                "7:17: duplicate name `transfer`: already declared at 1:8 as an extern",
+            ),
+            ("    t.ping()", "    t.ping", "13:5: expected `(`"),
+        ];
+        assert_edits_fail(EXTERNAL, &cases);
+    }
+
+    /// The constructor may call another contract and read `this`; it has no mutability to exceed.
+    #[test]
+    fn a_constructor_may_call_out() {
+        let text = EXTERNAL.replace(
+            "view me()",
+            "constructor(t: address) {\n    let ok = t.transfer(this, 1)\n    require ok == true\n}\nview me()",
+        );
+        let plan = parse(&text).unwrap();
+        let steps = &plan.constructor.unwrap().steps;
+        assert_eq!(
+            steps[0],
+            Step::Extern {
+                name: "transfer".into(),
+                target: value("arg.0"),
+                args: vec![PlanValue::This, value("const.uint256.1")]
+            }
+        );
     }
 
     #[test]

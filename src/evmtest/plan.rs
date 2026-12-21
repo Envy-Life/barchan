@@ -176,11 +176,11 @@ pub fn host_inputs<'e>(
     Ok(out)
 }
 
-/// Refuses a plan this runner cannot test: one with state, events or a constructor, which `SCENARIOS` test, or
-/// an endpoint that reads `caller`, which no word model takes.
+/// Refuses a plan this runner cannot test: one with state, events, externs or a constructor, which `SCENARIOS`
+/// test, or an endpoint that reads `caller`, which no word model takes.
 pub(super) fn testable(plan: &Plan) -> Result<()> {
     if plan.runner() != Runner::Vectors {
-        bail!("the plan declares state, events or a constructor; test it with SCENARIOS, not VECTORS");
+        bail!("the plan declares state, events, externs or a constructor; test it with SCENARIOS, not VECTORS");
     }
     if let Some(e) = plan.endpoints.iter().find(|e| e.effects().reads_caller) {
         bail!("endpoint `{}` reads `caller`, which no word model takes, so VECTORS cannot test it", e.name);
@@ -193,7 +193,7 @@ pub(super) fn testable(plan: &Plan) -> Result<()> {
 /// a call leaves its item's domain. `admitted` sees each call the interpreter admits, with its limb arguments.
 ///
 /// The plan was lowered when the artifacts were read, so its items exist, and `testable` admitted it, so it has
-/// no state, events or `caller`.
+/// no state, events, externs or `caller`.
 fn evaluate<'e>(
     export: &'e Export,
     plan: &Plan,
@@ -258,8 +258,8 @@ impl<'a> Evaluation<'a, '_> {
                         self.steps(else_steps)?;
                     }
                 }
-                Step::Read { .. } | Step::Write { .. } | Step::Emit { .. } => {
-                    unreachable!("a plan with state or events is refused by `testable`")
+                Step::Read { .. } | Step::Write { .. } | Step::Emit { .. } | Step::Extern { .. } => {
+                    unreachable!("a plan with state, events or externs is refused by `testable`")
                 }
             }
         }
@@ -286,7 +286,7 @@ impl<'a> Evaluation<'a, '_> {
                 }
             }
             PlanValue::Const { value, .. } => value.parse().expect("checked when parsed"),
-            PlanValue::Caller => unreachable!("refused by `testable`"),
+            PlanValue::Caller | PlanValue::This => unreachable!("refused by `testable` or the lowering"),
         }
     }
 }
