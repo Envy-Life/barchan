@@ -580,7 +580,7 @@ fn the_runner_catches_managed_mutants() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
     let transfer = hex::encode(keccak256(b"Transfer(address,address,uint256)"));
-    let mint_credit = "sstore(map_slot(a_0, 1), or(s5_2, shl(128, s5_3)))";
+    let mint_credit = "sstore(sl4, or(s5_2, shl(128, s5_3)))";
     let mutants: Vec<(&str, Vec<Edit>, String)> = vec![
         (
             "grant skips the owner check",
@@ -616,7 +616,7 @@ fn the_runner_catches_managed_mutants() {
         ),
         (
             "mint credits the balance twice",
-            vec![(mint_credit, "sstore(map_slot(a_0, 1), add(or(s5_2, shl(128, s5_3)), a_1))".to_owned())],
+            vec![(mint_credit, "sstore(sl4, add(or(s5_2, shl(128, s5_3)), a_1))".to_owned())],
             line_of("row 1", "mint b a 2"),
         ),
         (
@@ -632,13 +632,7 @@ fn the_runner_catches_managed_mutants() {
         // Bob burns the M − 7 just minted to him; Alice, the owner, holds only 7.
         (
             "burn debits the owner, not the caller",
-            vec![
-                ("let r2 := sload(map_slot(caller(), 1))", "let r2 := sload(map_slot(sload(3), 1))".to_owned()),
-                (
-                    "sstore(map_slot(caller(), 1), or(s3_2, shl(128, s3_3)))",
-                    "sstore(map_slot(sload(3), 1), or(s3_2, shl(128, s3_3)))".to_owned(),
-                ),
-            ],
+            vec![("let sl2 := map_slot(caller(), 1)", "let sl2 := map_slot(sload(3), 1)".to_owned())],
             line_of("edges", &format!("burn b {}", &*MAX - 7u8)),
         ),
         (

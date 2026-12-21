@@ -5,10 +5,10 @@
 #
 # Four runtime mutants, each one of the bugs RFC 0008's fixture table names:
 #
-#   allowance-keys  approve writes allowance[spender][owner]   (0x1f2 CALLER→DUP6, 0x1f8 DUP5→CALLER)
-#   omitted-debit   transfer writes the debit under root 3     (0x328 PUSH1 0x01 → 0x03)
-#   self-credit     a self-transfer takes the two-slot path    (0x267 PUSH0 → DUP1)
-#   zero-log        transfer skips its log for amount zero     (0x2c4 jumps to a block appended at 0x5e8)
+#   allowance-keys  approve writes allowance[spender][owner]   (0x1d0 CALLER→DUP6, 0x1d6 DUP5→CALLER)
+#   omitted-debit   transfer uses root 3 for the sender slot   (0x2b3 PUSH1 0x01 → 0x03)
+#   self-credit     a self-transfer takes the two-slot path    (0x245 PUSH0 → DUP1)
+#   zero-log        transfer skips its log for amount zero     (0x2a2 jumps to a block appended at 0x5b6)
 #
 # Each must (a) fail check.sh with RUNTIME_NOT_PROVED, (b) disagree with the token record when
 # replayed through the model, and (c) break the kernel proof when its bytes replace the literal in a
@@ -52,14 +52,14 @@ def patch(off, old, new):
     assert rt[off:off + len(old)] == bytes(old), f"{name}: byte 0x{off:x} is {rt[off:off+len(old)].hex()}"
     rt[off:off + len(old)] = bytes(new)
 if name == "allowance-keys":
-    patch(0x1f2, [0x33], [0x85]); patch(0x1f8, [0x84], [0x33])
+    patch(0x1d0, [0x33], [0x85]); patch(0x1d6, [0x84], [0x33])
 elif name == "omitted-debit":
-    patch(0x328, [0x01], [0x03])
+    patch(0x2b3, [0x01], [0x03])
 elif name == "self-credit":
-    patch(0x267, [0x5f], [0x80])
+    patch(0x245, [0x5f], [0x80])
 elif name == "zero-log":
     end = len(rt)
-    patch(0x2c4, [0x60, 0x20, 0x5f, 0xa3], [0x61, end >> 8, end & 0xff, 0x56])
+    patch(0x2a2, [0x60, 0x20, 0x5f, 0xa3], [0x61, end >> 8, end & 0xff, 0x56])
     tail = [0x60, 0x01, 0x5f, 0x52, 0x60, 0x20, 0x5f, 0xf3]          # return the word 1
     skip = end + 12 + len(tail)
     rt += bytes([0x5b, 0x60, 0x20, 0x5f, 0x5f, 0x51, 0x15, 0x61, skip >> 8, skip & 0xff, 0x57, 0xa3] + tail

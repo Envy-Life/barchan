@@ -21,7 +21,7 @@ abbrev T : List UInt8 := Runtimes.token
 abbrev D : List Nat := jumpdests Runtimes.token
 
 /-- Entries of the internal functions with their own lemmas; `hrun` stops when it reaches one. -/
-def stops : List Nat := [0x540, 0x3e1]
+def stops : List Nat := [0x50e, 0x3af]
 
 /-- Step `Runtimes.token` by unification until every path halts or reaches an entry in `stops`. -/
 syntax "hrun" (" [" term,* "]")? : tactic
@@ -51,7 +51,7 @@ elab "hfin" : tactic => do
 
 set_option maxRecDepth 100000
 
-/-! ## `spend` (0x540)
+/-! ## `spend` (0x50e)
 
 `fn_spend(p_0, p_1, p_2, p_3)` subtracts the 256-bit amount `p_2 + 2^128 p_3` from the balance
 `p_0 + 2^128 p_1`, both given as 128-bit limbs, and reverts on underflow. The return address sits
@@ -68,7 +68,7 @@ theorem spend_ok {call : Call} {mem : Memory} {st : Storage} {logs : List Log} {
     (k : Halts T D call M ⟨ret.toNat, W (((limbs a0 a1) - (limbs a2 a3)) / 2 ^ 128) ::
       W (((limbs a0 a1) - (limbs a2 a3)) % 2 ^ 128) :: rest, mem, st, logs⟩ f) :
     Halts T D call (M + 100)
-      ⟨0x540, W a0 :: W a1 :: W a2 :: W a3 :: ret :: rest, mem, st, logs⟩ f := by
+      ⟨0x50e, W a0 :: W a1 :: W a2 :: W a3 :: ret :: rest, mem, st, logs⟩ f := by
   hrun
   all_goals hfin
 
@@ -78,11 +78,11 @@ theorem spend_revert {call : Call} {mem : Memory} {st : Storage} {logs : List Lo
     {ret : Word} {rest : List Word} (hlen : rest.length < 1000)
     (hlt : limbs a0 a1 < limbs a2 a3) :
     Halts T D call 100
-      ⟨0x540, W a0 :: W a1 :: W a2 :: W a3 :: ret :: rest, mem, st, logs⟩ ⟨.revert [], st, logs⟩ := by
+      ⟨0x50e, W a0 :: W a1 :: W a2 :: W a3 :: ret :: rest, mem, st, logs⟩ ⟨.revert [], st, logs⟩ := by
   hrun
   all_goals hfin
 
-/-! ## `move_balance` (0x3e1)
+/-! ## `move_balance` (0x3af)
 
 `fn_move_balance(p_0, …, p_5)` moves the amount `p_4 + 2^128 p_5` from the balance
 `p_0 + 2^128 p_1` to the balance `p_2 + 2^128 p_3`, and reverts if the first underflows or the second
@@ -100,7 +100,7 @@ theorem move_ok {call : Call} {mem : Memory} {st : Storage} {logs : List Log} {f
       W (((limbs a0 a1) - (limbs a4 a5)) / 2 ^ 128) :: W (((limbs a0 a1) - (limbs a4 a5)) % 2 ^ 128) ::
       rest, mem, st, logs⟩ f) :
     Halts T D call (M + 200)
-      ⟨0x3e1, W a0 :: W a1 :: W a2 :: W a3 :: W a4 :: W a5 :: ret :: rest, mem, st, logs⟩ f := by
+      ⟨0x3af, W a0 :: W a1 :: W a2 :: W a3 :: W a4 :: W a5 :: ret :: rest, mem, st, logs⟩ f := by
   hrun
   all_goals hfin
 
@@ -111,7 +111,7 @@ theorem move_revert {call : Call} {mem : Memory} {st : Storage} {logs : List Log
     {ret : Word} {rest : List Word} (hlen : rest.length < 1000)
     (hbad : limbs a0 a1 < limbs a4 a5 ∨ 2 ^ 256 ≤ (limbs a2 a3) + (limbs a4 a5)) :
     Halts T D call 200
-      ⟨0x3e1, W a0 :: W a1 :: W a2 :: W a3 :: W a4 :: W a5 :: ret :: rest, mem, st, logs⟩
+      ⟨0x3af, W a0 :: W a1 :: W a2 :: W a3 :: W a4 :: W a5 :: ret :: rest, mem, st, logs⟩
       ⟨.revert [], st, logs⟩ := by
   hrun
   all_goals hfin
