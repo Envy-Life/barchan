@@ -1,0 +1,10 @@
+os_kernel Linux 7.0.0-48-generic x86_64
+cpu_model Intel(R) Core(TM) i7-14700KF
+cpu_cores 28
+mem_total_kib 129363364
+mem_available_kib 121013360
+lean_num_threads 1
+cache_lake_build true
+cache_rattle_compiler true
+cache_rattle_compiler_path /home/click/.cache/rattle-evm/rattle-3237c1496bb7566637d2bacf51c67d8c984d4e56
+cache_rattle_gen true
