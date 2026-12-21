@@ -117,7 +117,7 @@ esac
 # digest of every .olean file and the Lean version, and skipped when this checkout already checked exactly
 # that environment: mutants.sh calls check.sh once per control on the same proofs. `--clean` deletes the
 # records with .lake.
-environment=$( (lean --version; find .lake/build/lib -name '*.olean' -print0 | sort -z | xargs -0 sha256sum) |
+environment=$( (printf '%s\n' "$lean_version"; find .lake/build/lib -name '*.olean' -print0 | xargs -0 -P "${LEAN_NUM_THREADS:-4}" -n 8 sha256sum | LC_ALL=C sort -k2) |
   sha256sum | cut -d' ' -f1)
 audit_key=$(printf '%s\n%s\n' "$environment" "$(sha Audit.lean)" | sha256sum | cut -d' ' -f1)
 audit_stamp=.lake/audit-replayed
@@ -154,6 +154,26 @@ axioms_of() {
   grep "^AXIOMS $1 " "$work/axioms.txt" | sed -E 's/^AXIOMS [^ ]+ //'
 }
 
+axioms_json() {
+  local want
+  want=$(printf '%s\n' "$@")
+  jq -R -s --arg want "$want" '
+    (split("\n") | map(select(test("^AXIOMS [^ ]+ \\[.*\\]$")) | capture("^AXIOMS (?<t>[^ ]+) (?<a>\\[.*\\])$") | {(.t): .a}) | add // {}) as $m |
+    ($want | split("\n") | map(select(length > 0))) |
+    map(. as $t |
+      if ($m | has($t)) then
+        {theorem: $t, axioms: ($m[$t] | ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0)))}
+      else
+        error("no axiom audit line for " + $t)
+      end)
+  ' "$work/axioms.txt"
+}
+
+model_revision() {
+  revision=$(git -C "$here" log -1 --format=%H -- . 2>/dev/null || echo unknown)
+  [[ -z $(git -C "$here" status --porcelain -- . 2>/dev/null) ]] || revision="$revision+dirty"
+}
+
 # RFC 0018: theorems over the model and Spec.Pool that no single artifact binds. Each must pass the
 # audit; the report lists them apart from the binding.
 unbound=(RattleVerify.Proof.DivMod.divmod_certificate RattleVerify.Proof.DivMod.certificate_unique
@@ -161,13 +181,7 @@ unbound=(RattleVerify.Proof.DivMod.divmod_certificate RattleVerify.Proof.DivMod.
   RattleVerify.Proof.Pool.accounting RattleVerify.Proof.Pool.accounting_fresh RattleVerify.Proof.Pool.final_burn
   RattleVerify.Proof.Pool.approve_pool_admitted
   RattleVerify.Evm.xrunFrom_of_runFrom RattleVerify.Proof.XExec.XHalts.ext_call)
-for t in "${unbound[@]}"; do axioms_of "$t" >/dev/null; done
-unbound_json=$(for t in "${unbound[@]}"; do printf '%s\t%s\n' "$t" "$(axioms_of "$t")"; done |
-  jq -R -s 'split("\n") | map(select(length > 0) | split("\t") |
-    {theorem: .[0], axioms: (.[1] | ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0)))})')
-
-revision=$(git -C "$here" log -1 --format=%H -- . 2>/dev/null || echo unknown)
-[[ -z $(git -C "$here" status --porcelain -- . 2>/dev/null) ]] || revision="$revision+dirty"
+unbound_json=$(axioms_json "${unbound[@]}") || die "missing axiom audit line for an unbound theorem"
 
 # --- Three-contract swap mode (RFC 0020). -------------------------------------------------------
 if ((swap_mode)); then
@@ -184,17 +198,15 @@ if ((swap_mode)); then
   mapfile -t bound_theorems < <(jq -r '.theorems[]' "$work/binding.json")
   ((${#bound_theorems[@]} > 0)) || die "bind-swap returned no theorems"
   axioms=$(axioms_of "$theorem")
-  for t in "${bound_theorems[@]}"; do axioms_of "$t" >/dev/null; done
-  bound_axioms_json=$(for t in "${bound_theorems[@]}"; do printf '%s\t%s\n' "$t" "$(axioms_of "$t")"; done |
-    jq -R -s 'split("\n") | map(select(length > 0) | split("\t") |
-      {theorem: .[0], axioms: (.[1] | ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0)))})')
+  bound_axioms_json=$(axioms_json "${bound_theorems[@]}") || die "missing axiom audit line for a bound theorem"
+  model_revision
 
   stage=$out.tmp.$$
   mkdir "$stage"
   jq -n \
     --slurpfile b "$work/binding.json" \
     --arg toolchain "$(cat lean-toolchain)" \
-    --arg lean "$(lean --version)" \
+    --arg lean "$lean_version" \
     --arg revision "$revision" \
     --arg axioms "$axioms" \
     --arg leanchecker "$leanchecker_result" \
@@ -295,6 +307,7 @@ creation_axioms=""
 creation_sha=""
 [[ -z $creation_theorem && $kind != pool ]] || creation_sha=$(bytes_sha "$artifacts/creation.hex")
 runtime_sha=$(bytes_sha "$artifacts/runtime.hex")
+model_revision
 
 # --- Report: staged, then renamed into place only after every check passed. ---------------------
 stage=$out.tmp.$$
@@ -302,7 +315,7 @@ mkdir "$stage"
 jq -n \
   --slurpfile b "$work/binding.json" \
   --arg toolchain "$(cat lean-toolchain)" \
-  --arg lean "$(lean --version)" \
+  --arg lean "$lean_version" \
   --arg revision "$revision" \
   --arg axioms "$axioms" \
   --arg runtime_sha "$runtime_sha" \
@@ -325,6 +338,7 @@ jq -n \
     mir_link: "RattleVerify.Proof.mir_agrees",
     k: $b[0].k,
     kind: $kind,
+    profile: { name: $b[0].profile, evm: $b[0].evm },
     kernel_check: { lake_build: "ok", leanchecker: $leanchecker, environment_sha256: $environment,
       axioms: ($axioms | list) },
     toolchain: $toolchain,
@@ -347,7 +361,7 @@ jq -n \
     end),
     trusted: ([
       "RattleVerify.Binder.parseMir: unproved mapping of mir.txt text to a Mir.Op term",
-      "RattleVerify.Binder.literalFor and theoremFor: the table tying the MIR constant to a runtime theorem",
+      "RattleVerify.Binder.Profile.evm, literalFor and theoremFor: the tables tying the manifest\u0027s solc profile and MIR constant to a runtime theorem",
       "compiled execution of the binder (byte and field comparisons)",
       "sha256sum for integrity digests",
       "the RattleVerify.Evm model as a description of Cancun for these opcodes"

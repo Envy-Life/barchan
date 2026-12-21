@@ -227,6 +227,7 @@ def bindCmd (dir : System.FilePath) (digestFile : System.FilePath) : IO UInt32 :
       ("k", toJson b.k), ("kind", toJson b.kind), ("theorem", toJson b.theorem_),
       ("creation_theorem", toJson b.creationTheorem), ("allowed", toJson b.allowed), ("crate", toJson b.crate),
       ("target", toJson b.target), ("compiler", toJson b.compiler),
+      ("profile", toJson b.profile), ("evm", b.evm),
       ("source_proof", Json.mkObj [
         ("status", b.sourceProof.getObjValD "status"),
         ("verified_here", false),

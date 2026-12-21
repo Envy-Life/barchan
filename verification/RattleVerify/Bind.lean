@@ -15,7 +15,7 @@ Wave 1 storage or caller set (schema 3, which adds `EVM.json` and `creation.hex`
 contract set (RFC 0007's token or RFC 0018's pool), and decides
 which theorem, if any, covers it. A file digest alone binds nothing: the decision is
 the equality of the whole runtime with a proved literal, together with the parsed MIR term's
-admitted constant.
+admitted constant and the solc profile the manifest's `evm` object names (RFC 0025).
 
 **Trusted step.** `parseMir` maps exported text to a `Mir.Op` list. It is unproved parsing code.
 From that term on, `Mir.admittedK_sound` and `Mir.call_admitted` are kernel-checked. SHA-256
@@ -219,18 +219,47 @@ structure Binding where
   compiler : String
   /-- `build.json`'s `proof` object, as claimed. The binder checks its shape, not the proofs. -/
   sourceProof : Json
+  /-- The solc profile (RFC 0025) and the exact `evm` object the manifest records. -/
+  profile : String
+  evm : Json
 
-/-- The theorem and proved literal for each admitted constant. Trusted: this table is what ties
-`mir.txt`'s constant to a runtime theorem; it is not itself proved. -/
-def theoremFor : Nat → Option String
-  | 1 => some "RattleVerify.Proof.counter_correct"
-  | 2 => some "RattleVerify.Proof.addTwo_correct"
-  | _ => none
+/-- The solc settings a build records (RFC 0025). Each profile has its own proved literals. -/
+inductive Profile where
+  | default
+  | optimized
+  deriving BEq, Inhabited
 
-def literalFor : Nat → Option (List UInt8)
-  | 1 => some Runtimes.counter
-  | 2 => some Runtimes.addTwo
-  | _ => none
+def Profile.name : Profile → String
+  | .default => "default"
+  | .optimized => "optimized"
+
+/-- The exact `evm` object a build under this profile records. Trusted, like `literalFor`: it is
+what ties a manifest's solc settings to the table of proved literals. -/
+def Profile.evm : Profile → Json
+  | .default => Json.mkObj [("target", "cancun"), ("optimizer", false)]
+  | .optimized => Json.mkObj [("target", "cancun"),
+      ("optimizer", Json.mkObj [("enabled", true), ("runs", 200)]), ("profile", "optimized")]
+
+def Profile.other : Profile → Profile
+  | .default => .optimized
+  | .optimized => .default
+
+/-- The theorem and proved literal for each admitted constant under each profile. Trusted: this
+table is what ties `mir.txt`'s constant and the manifest's profile to a runtime theorem; it is not
+itself proved. -/
+def theoremFor : Profile → Nat → Option String
+  | .default, 1 => some "RattleVerify.Proof.counter_correct"
+  | .default, 2 => some "RattleVerify.Proof.addTwo_correct"
+  | .optimized, 1 => some "RattleVerify.Proof.counterOpt_correct"
+  | .optimized, 2 => some "RattleVerify.Proof.addTwoOpt_correct"
+  | _, _ => none
+
+def literalFor : Profile → Nat → Option (List UInt8)
+  | .default, 1 => some Runtimes.counter
+  | .default, 2 => some Runtimes.addTwo
+  | .optimized, 1 => some Runtimes.counterOpt
+  | .optimized, 2 => some Runtimes.addTwoOpt
+  | _, _ => none
 
 /-- `proof.status` must be one of the two values the compiler writes. A `proved` claim must carry
 the crate and guard proof digests the compiler records. Neither claim is re-checked here. -/
@@ -342,7 +371,7 @@ def bindWrapped (i : Inputs) (build : Json) (mir : MirFacts) (sourceProof : Json
   let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
   need (creation == Proof.deployer bytes) "CREATION_MISMATCH"
     "creation.hex is not the proved deployer of runtime.hex"
-  pure { k := mir.k, kind, theorem_, creationTheorem := some "RattleVerify.Proof.create_installs", allowed,
+  pure { k := mir.k, kind, profile := "default", evm := Json.null, theorem_, creationTheorem := some "RattleVerify.Proof.create_installs", allowed,
          crate := mir.crate, target := mir.target, compiler := mir.compiler, sourceProof }
 
 /-! ## Shared manifest checks -/
@@ -364,11 +393,19 @@ def checkOutputs (i : Inputs) (build : Json) (required : List String) : B Unit :
   need ((← str build ["inputs", "mir_export", "sha256"]) == mirDigest) "DIGEST_MISMATCH"
     "inputs.mir_export is not mir.txt"
 
-/-- Target and tools. -/
-def checkTarget (build : Json) : B Unit := do
+/-- Target and tools, and the profile the `evm` object names. Only the exact objects of
+`Profile.evm` are accepted: any other optimizer setting or profile name fails, never defaults. -/
+def checkTarget (build : Json) : B Profile := do
   need ((← str build ["evm", "target"]) == "cancun") "MANIFEST_FIELD" "evm.target"
-  need ((← field build ["evm", "optimizer"]) == Json.bool false) "MANIFEST_FIELD" "evm.optimizer"
   need ((← str build ["tools", "solc"]) == "0.8.30+commit.73712a01") "MANIFEST_FIELD" "tools.solc"
+  let evm ← field build ["evm"]
+  if evm == Profile.default.evm then pure .default
+  else if evm == Profile.optimized.evm then pure .optimized
+  else fail "PROFILE_UNKNOWN" s!"evm {evm.compress} is neither {Profile.default.evm.compress} nor {Profile.optimized.evm.compress}"
+
+/-- Only the RFC 0001 addition runtimes have optimized theorems (RFC 0025). -/
+def needDefaultProfile (p : Profile) (what : String) : B Unit :=
+  need (p == .default) "PROFILE_NOT_PROVED" s!"no theorem covers the {p.name} profile of {what}; only the default build is proved"
 
 /-! ## Schema 4: RFC 0007's token -/
 
@@ -428,7 +465,7 @@ def bindToken (i : Inputs) (build : Json) (sourceProof : Json) (eps : List Json)
   need (wrapper == manifestJson TokenManifest.plan) "PLAN_MISMATCH"
     "the plan's items, endpoints, events or constructor are not the proved token's"
   need ((← str build ["contract", "crate"]) == "token") "MANIFEST_FIELD" "contract.crate is not token"
-  pure { k := 0, kind := "token", theorem_ := "RattleVerify.Proof.TokenStep.token_step",
+  pure { k := 0, kind := "token", profile := "default", evm := Json.null, theorem_ := "RattleVerify.Proof.TokenStep.token_step",
          creationTheorem := some "RattleVerify.Proof.TokenCreate.token_create",
          crate := ← str build ["contract", "crate"], target := ← str build ["contract", "target"],
          compiler := ← str build ["rattle", "compiler_source_hash"], sourceProof }
@@ -444,7 +481,7 @@ def bindPool (i : Inputs) (build : Json) (sourceProof : Json) : B Binding := do
     fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({runtime.length} bytes) is not the proved pool runtime"
   need ((← field build ["wrapper", "state"]) == poolState) "PLAN_MISMATCH"
     "the storage plan is not tokenX, tokenY, reserveX, reserveY, totalShares and sharesOf at roots 0 to 5"
-  pure { k := 0, kind := "pool", theorem_ := "RattleVerify.Proof.PoolCorrect.swapXForY_correct",
+  pure { k := 0, kind := "pool", profile := "default", evm := Json.null, theorem_ := "RattleVerify.Proof.PoolCorrect.swapXForY_correct",
          crate := ← str build ["contract", "crate"], target := ← str build ["contract", "target"],
          compiler := ← str build ["rattle", "compiler_source_hash"], sourceProof }
 
@@ -478,15 +515,21 @@ def bindArtifacts (i : Inputs) : B Binding := do
   checkOutputs i build (["runtime.hex", "mir.txt", "abi.json"] ++
     (if schema == schema3 || schema == schema4 then ["creation.hex", "EVM.json"] else []))
   let sourceProof ← checkSourceProof build
-  checkTarget build
-  if schema == schema4 then bindContract i build sourceProof else
+  let profile ← checkTarget build
+  if schema == schema4 then
+    needDefaultProfile profile "a schema 4 contract (token, pool)"
+    return { ← bindContract i build sourceProof with profile := profile.name, evm := profile.evm }
+  else
   -- The MIR term, and the manifest's agreement with it.
   let mir ← parseMir i.mirTxt
   need ((← str build ["contract", "crate"]) == mir.crate &&
         (← str build ["contract", "target"]) == mir.target &&
         (← str build ["rattle", "compiler_source_hash"]) == mir.compiler) "MANIFEST_IDENTITY"
     "contract or compiler differs from mir.txt"
-  if schema == schema3 then bindWrapped i build mir sourceProof else
+  if schema == schema3 then
+    needDefaultProfile profile "a schema 3 storage or caller contract"
+    return { ← bindWrapped i build mir sourceProof with profile := profile.name, evm := profile.evm }
+  else
   let fns ← match (← field build ["functions"]).getArr? with
     | .ok a => pure a
     | .error _ => fail "MANIFEST_FIELD" "functions"
@@ -498,16 +541,20 @@ def bindArtifacts (i : Inputs) : B Binding := do
   match Json.parse i.abiJson with
   | .ok abi => need (abi == expectedAbi) "ABI_MISMATCH" "abi.json is not `increment(uint8) → uint8`"
   | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
-  -- The runtime: the whole byte string must equal the proved literal for this MIR constant.
+  -- The runtime: the whole byte string must equal the proved literal for this MIR constant
+  -- under the manifest's profile.
   let bytes ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
-  let (some literal, some theorem_) := (literalFor mir.k, theoremFor mir.k)
+  let (some literal, some theorem_) := (literalFor profile mir.k, theoremFor profile mir.k)
     | fail "MIR_CONSTANT" s!"no theorem for adding {mir.k}"
   if bytes != literal then
-    if some bytes == literalFor (3 - mir.k) then
-      fail "MIR_RUNTIME_MISMATCH" s!"mir.txt adds {mir.k} but runtime.hex is the k={3 - mir.k} runtime"
-    else fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) is not the proved k={mir.k} runtime"
+    if some bytes == literalFor profile (3 - mir.k) then
+      fail "MIR_RUNTIME_MISMATCH" s!"mir.txt adds {mir.k} but runtime.hex is the {profile.name} k={3 - mir.k} runtime"
+    if some bytes == literalFor profile.other mir.k || some bytes == literalFor profile.other (3 - mir.k) then
+      fail "PROFILE_RUNTIME_MISMATCH"
+        s!"build.json records the {profile.name} profile but runtime.hex is a {profile.other.name} runtime"
+    fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) is not the proved {profile.name} k={mir.k} runtime"
   pure { k := mir.k, kind := "pure", theorem_, crate := mir.crate, target := mir.target,
-         compiler := mir.compiler, sourceProof }
+         compiler := mir.compiler, sourceProof, profile := profile.name, evm := profile.evm }
 
 /-! ## Three-contract swap binding (RFC 0020) -/
 
@@ -621,7 +668,7 @@ private def checkSwapSchema4 (role : String) (i : Inputs) :
     let some buildDigest := i.digests.lookup "build.json"
       | fail "DIGEST_MISMATCH" "build.json is missing from sha256sums"
     let sourceProof ← checkSourceProof build
-    checkTarget build
+    needDefaultProfile (← checkTarget build) "a swap contract (pool, token, token_alt)"
     let some evmText := i.evmJson | fail "DIGEST_MISMATCH" "EVM.json is missing"
     let wrapper ← field build ["wrapper"]
     match Json.parse evmText with

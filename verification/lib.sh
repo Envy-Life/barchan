@@ -28,7 +28,8 @@ fresh_out() {
 }
 
 # Puts the checkout's elan or unpacked Lean release first on PATH and requires the version
-# verification/lean-toolchain names.
+# verification/lean-toolchain names. Sets `lean_version` for the caller.
+# shellcheck disable=SC2034
 use_pinned_lean() {
   if [[ -x $repo/.toolchain/elan/bin/lake ]]; then
     export ELAN_HOME=$repo/.toolchain/elan PATH=$repo/.toolchain/elan/bin:$PATH
@@ -42,6 +43,7 @@ use_pinned_lean() {
   found=$(cd "$here" && lean --version 2>&1) || true
   [[ -n $want && $found == *"version $want,"* ]] ||
     die "verification/lean-toolchain pins Lean ${want:-?}, but lean --version prints: $found"
+  lean_version=$found
 }
 
 # shellcheck disable=SC2034 # Sets anvil_version for the caller.
@@ -66,15 +68,27 @@ bytes_sha() { tr -d '\n' <"$1" | sed 's/^0x//' | xxd -r -p | sha256sum | cut -d'
 
 # Recomputes DIR/build.json's digests from the files as they now are, so a negative control reaches its check.
 reseal() {
-  local d=$1 tmp
-  tmp=$(mktemp)
-  jq --arg mir "$(sha "$d/mir.txt")" '.inputs.mir_export.sha256 = $mir' "$d/build.json" >"$tmp"
+  local d=$1 tmp sums f
+  local -a files=(mir.txt) outs=()
+  local has_evm=false
   if [[ -f $d/EVM.json ]]; then
-    jq --arg h "$(sha "$d/EVM.json")" '.inputs["EVM.json"].sha256 = $h' "$tmp" >"$tmp.2" && mv "$tmp.2" "$tmp"
+    files+=(EVM.json)
+    has_evm=true
   fi
-  for f in $(jq -r '.outputs | keys[]' "$tmp"); do
-    jq --arg f "$f" --arg h "$(sha "$d/$f")" '.outputs[$f].sha256 = $h' "$tmp" >"$tmp.2" && mv "$tmp.2" "$tmp"
-  done
+  mapfile -t outs < <(jq -r '.outputs | keys_unsorted[]' "$d/build.json")
+  if ((${#outs[@]})); then
+    for f in "${outs[@]}"; do
+      [[ $f == mir.txt || ($has_evm == true && $f == EVM.json) ]] || files+=("$f")
+    done
+  fi
+  sums=$(cd "$d" && sha256sum -- "${files[@]}")
+  tmp=$(mktemp)
+  jq --arg sums "$sums" --argjson has_evm "$has_evm" '
+    ($sums | split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add) as $h |
+    .inputs.mir_export.sha256 = $h["mir.txt"] |
+    (if $has_evm then .inputs["EVM.json"].sha256 = $h["EVM.json"] else . end) |
+    .outputs |= with_entries(.value.sha256 = $h[.key])
+  ' "$d/build.json" >"$tmp"
   mv "$tmp" "$d/build.json"
 }
 
