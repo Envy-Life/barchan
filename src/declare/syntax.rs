@@ -32,10 +32,15 @@ const KEYWORDS: &[&str] = &[
     "false",
 ];
 
-/// Whether `word` is a keyword or a type name, either of which a name may not be. The type names are those
-/// `AbiType::parse_plan` reads, so a type added there is reserved here too.
-fn reserved(word: &str) -> bool {
-    KEYWORDS.contains(&word) || AbiType::parse_plan(word).is_some()
+/// What `word` is if a name may not be spelled that way: a keyword, or one of `AbiType::PLAN`'s type names.
+fn reserved(word: &str) -> Option<&'static str> {
+    if KEYWORDS.contains(&word) {
+        Some("a keyword")
+    } else if AbiType::parse_plan(word).is_ok() {
+        Some("a type name")
+    } else {
+        None
+    }
 }
 
 /// Matched in order, so a two-character symbol precedes its one-character prefix.
@@ -252,12 +257,14 @@ impl Parser {
         }
     }
 
-    /// An identifier that is not a keyword.
+    /// An identifier that is neither a keyword nor a type name.
     fn name(&mut self, what: &str) -> Result<Name> {
         let (tok, pos) = self.next();
         match tok {
-            Tok::Ident(text) if !reserved(&text) => Ok(Name { text, pos }),
-            Tok::Ident(text) => bail!("{pos}: `{text}` is a keyword, not {what}"),
+            Tok::Ident(text) => match reserved(&text) {
+                None => Ok(Name { text, pos }),
+                Some(kind) => bail!("{pos}: `{text}` is {kind}, not {what}"),
+            },
             other => bail!("{pos}: expected {what}, found {other}"),
         }
     }
@@ -265,8 +272,7 @@ impl Parser {
     fn ty(&mut self) -> Result<AbiType> {
         let (tok, pos) = self.next();
         match &tok {
-            Tok::Ident(t) => AbiType::parse_plan(t)
-                .ok_or_else(|| anyhow!("{pos}: unknown type `{t}`; expected uint256, uint64, bool or address")),
+            Tok::Ident(t) => AbiType::parse_plan(t).map_err(|e| anyhow!("{pos}: {e}")),
             other => bail!("{pos}: expected a type, found {other}"),
         }
     }
@@ -517,7 +523,7 @@ impl Parser {
             Tok::Ident(w) if w == "caller" => Value::Caller(pos),
             Tok::Ident(w) if w == "true" => Value::Bool(true, pos),
             Tok::Ident(w) if w == "false" => Value::Bool(false, pos),
-            Tok::Ident(w) if !reserved(&w) => Value::Name(Name { text: w, pos }),
+            Tok::Ident(w) if reserved(&w).is_none() => Value::Name(Name { text: w, pos }),
             Tok::Int(d) => Value::Int(d, pos),
             Tok::Hex(h) => Value::Hex(h, pos),
             other => bail!("{pos}: expected a value, found {other}"),

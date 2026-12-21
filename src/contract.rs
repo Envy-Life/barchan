@@ -256,7 +256,7 @@ impl PlanValue {
             ["step", s, k] => PlanValue::Result { step: decimal(s)?, index: decimal(k)? },
             ["caller"] => PlanValue::Caller,
             ["const", ty, value] => {
-                let ty = AbiType::parse_plan(ty).ok_or_else(|| anyhow!("`{text}`: unknown type `{ty}`"))?;
+                let ty = AbiType::parse_plan(ty).map_err(|e| anyhow!("`{text}`: {e}"))?;
                 crate::word::parse_value(value, ty).with_context(|| format!("`{text}`"))?;
                 PlanValue::Const { ty, value: (*value).to_owned() }
             }
@@ -447,9 +447,7 @@ fn types(v: Value, what: &str) -> Result<Vec<AbiType>> {
         .iter()
         .map(|t| {
             let name = string(t, what)?;
-            AbiType::parse_plan(&name).ok_or_else(|| {
-                anyhow!("field `{what}`: unknown type `{name}`; expected uint256, uint64, bool or address")
-            })
+            AbiType::parse_plan(&name).map_err(|e| anyhow!("field `{what}`: {e}"))
         })
         .collect()
 }
@@ -523,7 +521,7 @@ fn field(v: Value) -> Result<Field> {
         bail!("field `keys`: {} keys are unsupported; mapping keys are addresses", k.abi_name());
     }
     let ty = string(&take(&mut f, "type")?, "type")?;
-    let ty = AbiType::parse_plan(&ty).ok_or_else(|| anyhow!("field `type`: unknown type `{ty}`"))?;
+    let ty = AbiType::parse_plan(&ty).map_err(|e| anyhow!("field `type`: {e}"))?;
     if let Some(extra) = f.keys().next() {
         bail!("field `{extra}`: not a field of a state field");
     }
@@ -549,7 +547,7 @@ fn event(v: Value) -> Result<Event> {
     for (j, v) in array(take(&mut f, "fields")?, "fields")?.into_iter().enumerate() {
         let mut g = object(v, "an event field").with_context(|| format!("field `fields[{j}]`"))?;
         let ty = string(&take(&mut g, "type")?, "type")?;
-        let ty = AbiType::parse_plan(&ty).ok_or_else(|| anyhow!("field `fields[{j}]`: unknown type `{ty}`"))?;
+        let ty = AbiType::parse_plan(&ty).map_err(|e| anyhow!("field `fields[{j}]`: {e}"))?;
         let indexed = take(&mut g, "indexed")?;
         let indexed = indexed
             .as_bool()

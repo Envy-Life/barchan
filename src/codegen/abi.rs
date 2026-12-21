@@ -4,7 +4,7 @@
 //! its own endpoints, each optionally backed by one MIR function, so an endpoint's signature need not match
 //! the function's.
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use serde_json::{Value, json};
 use tiny_keccak::{Hasher, Keccak};
 
@@ -58,15 +58,16 @@ impl AbiType {
         if *self == AbiType::Uint256 { 2 } else { 1 }
     }
 
-    /// The type a contract plan spells `name`: a full word, `bool`, `address`, or a `uint64`, which an item
-    /// takes as one `u128` limb (RFC 0017).
-    pub fn parse_plan(name: &str) -> Option<AbiType> {
-        Some(match name {
-            "uint256" => AbiType::Uint256,
-            "uint64" => AbiType::Int(IntTy::U64),
-            "bool" => AbiType::Bool,
-            "address" => AbiType::Address,
-            _ => return None,
+    /// The types a contract plan can spell, in the order diagnostics list them: a full word, a `uint64`, which an
+    /// item takes as one `u128` limb (RFC 0017), `bool` and `address`.
+    pub const PLAN: [AbiType; 4] = [AbiType::Uint256, AbiType::Int(IntTy::U64), AbiType::Bool, AbiType::Address];
+
+    /// The plan type spelled `name`, by its ABI name.
+    pub fn parse_plan(name: &str) -> Result<AbiType> {
+        AbiType::PLAN.into_iter().find(|t| t.abi_name() == name).ok_or_else(|| {
+            let names: Vec<String> = AbiType::PLAN.iter().map(AbiType::abi_name).collect();
+            let (last, rest) = names.split_last().expect("PLAN is not empty");
+            anyhow!("unknown type `{name}`; expected {} or {last}", rest.join(", "))
         })
     }
 
