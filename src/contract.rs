@@ -178,6 +178,15 @@ impl Endpoint {
     }
 }
 
+/// How a contract plan is tested, which `Plan::runner` decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Runner {
+    /// `VECTORS`: each endpoint of a stateless plan on listed arguments, against a word model (RFC 0010).
+    Vectors,
+    /// `SCENARIOS`: listed transactions against a stateful model (RFC 0006).
+    Scenarios,
+}
+
 /// An endpoint's effects, for its mutability check.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Effects {
@@ -320,9 +329,13 @@ impl Plan {
         self.events.iter().find(|e| e.name == name)
     }
 
-    /// Whether the plan declares state, events or a constructor.
-    pub fn is_stateful(&self) -> bool {
-        !self.state.is_empty() || !self.events.is_empty() || self.constructor.is_some()
+    /// The runner that tests the plan: `SCENARIOS` if it declares state, events or a constructor, else `VECTORS`.
+    pub fn runner(&self) -> Runner {
+        if self.state.is_empty() && self.events.is_empty() && self.constructor.is_none() {
+            Runner::Vectors
+        } else {
+            Runner::Scenarios
+        }
     }
 
     /// The layout of the item named `name`.

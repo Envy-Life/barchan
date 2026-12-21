@@ -8,7 +8,7 @@ use serde_json::json;
 
 use rattle_evm::artifacts::{self, Built, sha256_hex};
 use rattle_evm::codegen;
-use rattle_evm::contract::Plan;
+use rattle_evm::contract::{Plan, Runner};
 use rattle_evm::evmtest::plan::{self as word_plan, HostRows};
 use rattle_evm::guard;
 use rattle_evm::inputs::{self, digest};
@@ -144,7 +144,7 @@ fn run(cli: Cli) -> Result<()> {
                 Some(Wrapper::Contract(plan)) => Some(plan),
                 _ => None,
             };
-            if plan.is_some_and(|p| p.is_stateful()) {
+            if plan.is_some_and(|p| p.runner() == Runner::Scenarios) {
                 if vectors_path.exists() || !scenarios_path.exists() {
                     bail!(
                         "{} has a stateful contract plan: it needs {} and no VECTORS",
