@@ -3,21 +3,26 @@
 //!
 //! `tests/fixtures/declare/` keeps the four files as they were before the crates moved to declarations. The
 //! checked builds' artifact digests, before and after, are in that directory's README.
+//!
+//! The crates declared from the start have no hand-written plan, so `tests/fixtures/declare/published/` pins the
+//! plan each one publishes instead. A change to the declarations, the parser or the lowering that alters a step
+//! number or a value changes these bytes. `RATTLE_EVM_BLESS=1` rewrites them; only do that for a deliberate,
+//! reviewed change to a published plan.
 
 mod common;
-
-use std::path::Path;
 
 use rattle_evm::codegen;
 use rattle_evm::wrapper::Wrapper;
 
-use common::{declared, load, wrapper};
+use common::{declared, fixture, load, snapshot, wrapper};
 
 const EXAMPLES: [&str; 4] = ["ledger", "ledger_alt", "token", "token_alt"];
 
+/// The crates declared in `CONTRACT` from the start. Each has an `_alt` crate, pinned against it below.
+const DECLARED: [&str; 2] = ["managed_token", "word_math"];
+
 fn legacy(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/declare").join(format!("{name}.json"));
-    std::fs::read_to_string(path).unwrap()
+    std::fs::read_to_string(fixture(&format!("declare/{name}.json"))).unwrap()
 }
 
 #[test]
@@ -26,6 +31,27 @@ fn declarations_publish_the_hand_written_plans() {
         assert_eq!(declared(name), legacy(name), "{name}");
         assert_eq!(wrapper(&declared(name)), wrapper(&legacy(name)), "{name}");
     }
+}
+
+#[test]
+fn declared_plans_are_pinned() {
+    for name in DECLARED {
+        snapshot(&format!("tests/fixtures/declare/published/{name}.json"), &declared(name));
+    }
+}
+
+/// `word_math_alt` changes only its code, so it publishes `word_math`'s plan. `managed_token_alt` moves only its
+/// storage roots.
+#[test]
+fn the_alt_plans_differ_from_theirs_only_as_declared() {
+    assert_eq!(declared("word_math_alt"), declared("word_math"));
+    let json = |name: &str| serde_json::from_str::<serde_json::Value>(&declared(name)).unwrap();
+    let mut expected = json("managed_token");
+    let state = expected["state"].as_array_mut().unwrap();
+    for (field, root) in state.iter_mut().zip([7, 3, 5, 9, 6]) {
+        field["root"] = root.into();
+    }
+    assert_eq!(json("managed_token_alt"), expected);
 }
 
 /// The token's two layouts still lower to different code, through the roots alone.

@@ -11,10 +11,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use common::{publish, swap_bytecode, text, tools, wrapper};
+use common::{example, publish, swap_bytecode, text, tools, wrapper};
 use rattle_evm::artifacts;
 use rattle_evm::codegen;
 use rattle_evm::codegen::abi::AbiType;
+use rattle_evm::contract::Runner;
 use rattle_evm::evmtest::{self, plan::HostRows, plan::host_inputs};
 use rattle_evm::guard::{guard_crate, manifest_entry, parse_word_table, word_table_crate};
 use rattle_evm::mir::analysis::{MAX_PATHS, Model, admission, model, paths};
@@ -24,15 +25,11 @@ use rattle_evm::mir::ir::{BinOp, IntTy, Local, Op, Operand, Ty};
 use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
 use rattle_evm::vectors::Vectors;
+use rattle_evm::word::limbs;
 use rattle_evm::wrapper::Wrapper;
 
 const MATH: &str = "contract/real-balance_math";
 const ALT: &str = "contract/real-balance_math_alt";
-
-fn example(name: &str, file: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name).join(file);
-    std::fs::read_to_string(path).unwrap()
-}
 
 fn plan_text() -> String {
     example("balance_math", "EVM.json")
@@ -348,6 +345,84 @@ fn host_rows_stay_inside_the_item_domain() {
         ),
         "{err}"
     );
+}
+
+/// The VECTORS runner follows `require` and branches, numbering steps across both arms as the lowering does.
+/// The host rows show which item calls the interpreter made; the expected calls come from the oracle's model.
+#[test]
+fn the_vector_runner_follows_require_and_branches() {
+    let e = export::parse(&text(MATH)).unwrap();
+    let vectors = Vectors::parse(&example("balance_math", "VECTORS")).unwrap();
+    let oracle = Oracle::parse(&example("balance_math", "ORACLE")).unwrap();
+    let covers = oracle.words("covers").unwrap();
+    let inputs: Vec<_> =
+        vectors.expand("covers", covers.inputs()).unwrap().into_iter().filter(|a| covers.eval(a).is_some()).collect();
+    let row = |a: &num_bigint::BigUint, b: &num_bigint::BigUint| [limbs(a), limbs(b)].concat();
+    // Only `covers`, with the given steps and returns, so every host row is one of its calls.
+    let rows = |steps: serde_json::Value, returns: serde_json::Value| {
+        let mut v: serde_json::Value = serde_json::from_str(&with_steps(&plan_text(), 1, steps)).unwrap();
+        v["endpoints"][1]["returns"] = returns;
+        let covers_endpoint = v["endpoints"][1].clone();
+        v["endpoints"] = json!([covers_endpoint]);
+        let Wrapper::Contract(plan) = wrapper(&v.to_string()) else { panic!("a plan") };
+        codegen::contract(&e, Some(&Wrapper::Contract(plan.clone()))).expect("the plan lowers");
+        let calls = host_inputs(&e, &plan, &oracle, &vectors).unwrap();
+        assert_eq!(calls.len(), 1, "one item is called");
+        calls[0].1.clone()
+    };
+    let dedup = |all: Vec<Vec<u128>>| {
+        all.into_iter().fold(vec![], |mut out: Vec<Vec<u128>>, r| {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+            out
+        })
+    };
+    let call = |a: &str, b: &str| json!({ "call": "covers", "args": [a, b] });
+
+    // A `require` before the call: the call is step 1, and only inputs that pass reach it.
+    let got = rows(json!([{ "require": { "ne": ["arg.0", "arg.1"] } }, call("arg.0", "arg.1")]), json!(["step.1.0"]));
+    let want = dedup(inputs.iter().filter(|a| a[0] != a[1]).map(|a| row(&a[0], &a[1])).collect());
+    assert_eq!(got, want);
+    assert!(want.len() < inputs.len(), "some vector is refused by the require");
+
+    // A branch on the first result: the `then` arm calls again with the arguments swapped.
+    let branch = json!({ "branch": { "iszero": "step.0.0" }, "then": [call("arg.1", "arg.0")], "else": [] });
+    let got = rows(json!([call("arg.0", "arg.1"), branch]), json!(["step.0.0"]));
+    let want = dedup(
+        inputs
+            .iter()
+            .flat_map(|a| {
+                let first = row(&a[0], &a[1]);
+                let covered = covers.eval(a).unwrap()[0] == 1u8.into();
+                if covered { vec![first] } else { vec![first, row(&a[1], &a[0])] }
+            })
+            .collect(),
+    );
+    assert_eq!(got, want);
+}
+
+/// The VECTORS runner refuses a stateless endpoint that reads `caller`, which no word model takes, and a plan
+/// with state, which SCENARIOS test.
+#[test]
+fn the_vector_runner_refuses_what_it_cannot_test() {
+    let e = export::parse(&text(MATH)).unwrap();
+    let vectors = Vectors::parse(&example("balance_math", "VECTORS")).unwrap();
+    let oracle = Oracle::parse(&example("balance_math", "ORACLE")).unwrap();
+    let mut v: serde_json::Value = serde_json::from_str(&plan_text()).unwrap();
+    v["endpoints"][1]["mutability"] = json!("view");
+    v["endpoints"][1]["returns"] = json!(["step.0.0", "caller"]);
+    let Wrapper::Contract(plan) = wrapper(&v.to_string()) else { panic!("a plan") };
+    codegen::contract(&e, Some(&Wrapper::Contract(plan.clone()))).expect("the plan lowers");
+    let err = host_inputs(&e, &plan, &oracle, &vectors).unwrap_err().to_string();
+    assert!(err.contains("`covers` reads `caller`"), "{err}");
+
+    let mut v: serde_json::Value = serde_json::from_str(&plan_text()).unwrap();
+    v["state"] = json!([{ "name": "total", "root": 0, "keys": [], "type": "uint256" }]);
+    let Wrapper::Contract(plan) = wrapper(&v.to_string()) else { panic!("a plan") };
+    assert_eq!(plan.runner(), Runner::Scenarios);
+    let err = host_inputs(&e, &plan, &oracle, &vectors).unwrap_err().to_string();
+    assert!(err.contains("test it with SCENARIOS"), "{err}");
 }
 
 /// The example plan with endpoint `endpoint`'s steps replaced.

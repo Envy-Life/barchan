@@ -21,7 +21,7 @@ use crate::declare;
 
 /// The configuration's file name, in the crate's directory.
 pub const FILE: &str = "EVM.json";
-pub const VERSION: u64 = 1;
+const VERSION: u64 = 1;
 const STORED_COUNTER: &str = "stored-counter";
 const CALLER: &str = "caller";
 

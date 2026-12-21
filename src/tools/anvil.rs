@@ -14,8 +14,6 @@ use crate::codegen::abi;
 mod caller;
 mod tx;
 
-pub use tx::Created;
-
 pub const VERSION: &str = "1.5.1";
 
 /// Anvil's default chain id, which tells our node apart from another server on the same port.

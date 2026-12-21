@@ -6,13 +6,14 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use num_bigint::BigUint;
 use serde_json::Value;
 
 use rattle_evm::address::Address;
+use rattle_evm::artifacts;
 use rattle_evm::codegen;
 use rattle_evm::codegen::abi::keccak256;
 use rattle_evm::evmtest::{self, Report};
@@ -22,17 +23,13 @@ use rattle_evm::scenarios::{Action, Scenarios};
 use rattle_evm::tools::anvil::{Node, Outcome};
 use rattle_evm::word::to_word;
 
-use common::{declared, load, publish, swap_bytecode, tools, wrapper};
+use common::{declared, example, fixture, load, publish, snapshot, swap_bytecode, tools, wrapper};
 
 /// The real export of `rattle/examples/token`, whose items both token plans call.
 const EXPORT: &str = "token/real-token";
 
-fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/token").join(name)
-}
-
 fn json(name: &str) -> Value {
-    serde_json::from_str(&std::fs::read_to_string(fixture(name)).unwrap()).unwrap()
+    serde_json::from_str(&std::fs::read_to_string(fixture(&format!("token/{name}"))).unwrap()).unwrap()
 }
 
 fn hex_of(bytes: &[u8]) -> String {
@@ -131,7 +128,7 @@ fn the_sequences_are_well_formed() {
 #[ignore = "needs the pinned solc in RATTLE_EVM_SOLC"]
 fn the_reference_token_has_the_recorded_interface() {
     let solc = std::env::var_os("RATTLE_EVM_SOLC").expect("RATTLE_EVM_SOLC");
-    let out = Command::new(solc).arg("--hashes").arg(fixture("ReferenceToken.sol")).output().unwrap();
+    let out = Command::new(solc).arg("--hashes").arg(fixture("token/ReferenceToken.sol")).output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let listing = String::from_utf8(out.stdout).unwrap();
     let mut listed: Vec<String> = listing
@@ -358,18 +355,8 @@ fn the_token_scenarios_are_rendered_from_their_sources() {
     let scenarios = rattle_evm::scenarios::Scenarios::parse(&text).unwrap();
     assert_eq!(scenarios.accounts.len(), 5);
     for example in ["token", "token_alt"] {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(example).join("SCENARIOS");
-        if std::env::var_os("RATTLE_EVM_BLESS").is_some() {
-            std::fs::write(&path, &text).unwrap();
-        }
-        let file = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(file == text, "{example}/SCENARIOS is stale; rerun with RATTLE_EVM_BLESS=1 to record");
+        snapshot(&format!("rattle/examples/{example}/SCENARIOS"), &text);
     }
-}
-
-fn example(name: &str, file: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name).join(file);
-    std::fs::read_to_string(path).unwrap()
 }
 
 /// Both plans lower over the real export to exactly the recorded interface, and differ only in their roots.
@@ -448,7 +435,7 @@ fn calldata(call: &Call) -> Vec<u8> {
 /// F by a sender E that holds nothing and is approved for nothing. Every call must act as F, as the model
 /// predicts, and never as E, the transaction's origin. Returns the disagreements.
 fn forwarded_failures(dir: &Path, anvil: &Path) -> Vec<String> {
-    let p = evmtest::published(dir).unwrap();
+    let p = artifacts::published(dir).unwrap();
     let node = Node::start(anvil).unwrap();
     let [h, b, s, e] = [0x11, 0x22, 0x33, 0xe0].map(|byte| Address([byte; 20]));
     let supply = BigUint::from(100u8);
@@ -600,7 +587,7 @@ fn the_reference_token_agrees_with_the_model() {
     let dir = publish(&tmp.path().join("reference"), &solc, EXPORT, Some(&declared("token")));
     let out = Command::new(&solc)
         .args(["--evm-version", "cancun", "--combined-json", "bin,bin-runtime"])
-        .arg(fixture("ReferenceToken.sol"))
+        .arg(fixture("token/ReferenceToken.sol"))
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

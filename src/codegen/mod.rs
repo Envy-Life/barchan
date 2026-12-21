@@ -2,9 +2,9 @@
 
 pub mod abi;
 pub mod body;
-pub mod caller;
-pub mod plan;
-pub mod storage;
+pub(crate) mod caller;
+pub(crate) mod plan;
+pub(crate) mod storage;
 pub mod yul;
 
 use anyhow::{Result, bail};

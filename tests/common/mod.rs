@@ -16,10 +16,41 @@ use rattle_evm::mir::export::{self, Export};
 use rattle_evm::mir::validate::validate;
 use rattle_evm::wrapper::{Source, Wrapper, WrapperFile};
 
+/// The path of `<rel>` in the repository.
+pub fn repo(rel: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(rel)
+}
+
+/// The path of `tests/fixtures/<rel>`.
+pub fn fixture(rel: &str) -> PathBuf {
+    repo("tests/fixtures").join(rel)
+}
+
+/// The directory of `rattle/examples/<name>`.
+pub fn example_dir(name: &str) -> PathBuf {
+    repo("rattle/examples").join(name)
+}
+
+/// The text of `rattle/examples/<name>/<file>`.
+pub fn example(name: &str, file: &str) -> String {
+    let path = example_dir(name).join(file);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 /// The text of `tests/fixtures/<name>.txt`; `name` may include a subdirectory.
 pub fn text(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{name}.txt"));
-    std::fs::read_to_string(path).unwrap()
+    std::fs::read_to_string(fixture(&format!("{name}.txt"))).unwrap()
+}
+
+/// Asserts that `actual` equals the snapshot at `<rel>` in the repository, after rewriting the snapshot when
+/// `RATTLE_EVM_BLESS` is set. Bless only a deliberate, reviewed change.
+pub fn snapshot(rel: &str, actual: &str) {
+    let file = repo(rel);
+    if std::env::var_os("RATTLE_EVM_BLESS").is_some() {
+        std::fs::write(&file, actual).unwrap();
+    }
+    let expected = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+    assert!(expected == actual, "{rel} changed; if that is intended, rerun with RATTLE_EVM_BLESS=1:\n{actual}");
 }
 
 /// The parsed fixture `name`.
@@ -29,7 +60,7 @@ pub fn load(name: &str) -> Export {
 
 /// The `EVM.json` that `rattle/examples/<name>/CONTRACT` declares (RFC 0017), as `build` publishes it.
 pub fn declared(name: &str) -> String {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("rattle/examples").join(name);
+    let dir = example_dir(name);
     let file = Wrapper::load(&dir).unwrap().expect("a CONTRACT");
     assert_eq!(file.source, Source::Declared, "{name} is declared in CONTRACT");
     String::from_utf8(file.bytes).unwrap()
@@ -73,7 +104,7 @@ pub fn publish(out: &Path, solc: &Path, fixture: &str, config: Option<&str>) -> 
         inputs: vec![],
     };
     let file = config.map(|c| WrapperFile::from_json(c.as_bytes().to_vec()).unwrap());
-    artifacts::build_wrapped(&opts, file.as_ref()).unwrap().dir
+    artifacts::build(&opts, file.as_ref()).unwrap().dir
 }
 
 /// The published `build.json` of `dir`.
