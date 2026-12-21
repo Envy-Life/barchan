@@ -34,7 +34,7 @@ elab_rules : tactic
 
 /-- A jump destination given as a literal word. -/
 macro "xdest" : tactic =>
-  `(tactic| (simp only [BitVec.toNat_ofNat, Nat.reduceMod, Nat.reducePow, pool_dests]; done))
+  `(tactic| (simp only [BitVec.toNat_ofNat, Nat.reduceMod, Nat.reducePow]; exact PoolDecode.dest_at rfl))
 
 /-- At a function's entry: normalise the stack, apply the function's lemma and discharge its side
 conditions; the continuations are left. Then put the literal return address into the goal. -/
