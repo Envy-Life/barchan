@@ -216,6 +216,7 @@ def stepOnce (ns : Name) (extra : Array Term) (rev : TSyntax `tactic) (g : MVarI
   | ``Instr.shl => simple ``XStep.x_shl
   | ``Instr.shr => simple ``XStep.x_shr
   | ``Instr.iszero => simple ``XStep.x_iszero
+  | ``Instr.keccak256 => simple ``XStep.x_keccak256
   | ``Instr.calldataload => simple ``XStep.x_calldataload
   | ``Instr.pop => simple ``XStep.x_pop
   | ``Instr.mload => simple ``XStep.x_mload
