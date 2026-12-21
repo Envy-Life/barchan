@@ -43,3 +43,5 @@ import RattleVerify.Proof.PoolAdd
 import RattleVerify.Proof.PoolRemove
 import RattleVerify.Proof.PoolCorrect
 import RattleVerify.Proof.SwapSettlement
+import RattleVerify.Proof.LiquiditySettlement
+import RattleVerify.Proof.ExchangeLifecycle

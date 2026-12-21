@@ -127,7 +127,31 @@ open Lean Elab Command in
             ``RattleVerify.Proof.PoolRemove.removeLiquidity_calls,
             ``RattleVerify.Proof.PoolRemove.removeLiquidity_calls_both,
             ``RattleVerify.Proof.PoolRemove.removeLiquidity_callees,
-            ``RattleVerify.Proof.PoolRemove.removeOk_iff_step] do
+            ``RattleVerify.Proof.PoolRemove.removeOk_iff_step,
+            -- RFC 0024 (3/5): multi-contract liquidity settlement and exchange lifecycle composition.
+            ``RattleVerify.Proof.LiquiditySettlement.seed_settlement,
+            ``RattleVerify.Proof.LiquiditySettlement.addLiquidity_settlement,
+            ``RattleVerify.Proof.LiquiditySettlement.removeLiquidity_settlement,
+            ``RattleVerify.Proof.LiquiditySettlement.addLiquidity_rollback_after_pull,
+            ``RattleVerify.Proof.LiquiditySettlement.seed_rollback_after_pull,
+            ``RattleVerify.Proof.LiquiditySettlement.final_withdrawal,
+            ``RattleVerify.Proof.LiquiditySettlement.swapXForY_exchange,
+            ``RattleVerify.Proof.LiquiditySettlement.swapYForX_exchange,
+            ``RattleVerify.Proof.ExchangeLifecycle.token_implements_create,
+            ``RattleVerify.Proof.ExchangeLifecycle.tokenAlt_implements_create,
+            ``RattleVerify.Proof.ExchangeLifecycle.deployExchange_establishes,
+            ``RattleVerify.Proof.ExchangeLifecycle.deployExchange_token_tokenAlt,
+            ``RattleVerify.Proof.ExchangeLifecycle.deployExchange_tokenAlt_token,
+            ``RattleVerify.Proof.ExchangeLifecycle.exchange_step,
+            ``RattleVerify.Proof.ExchangeLifecycle.exchange_step_preserves,
+            ``RattleVerify.Proof.ExchangeLifecycle.exchange_history,
+            ``RattleVerify.Proof.ExchangeLifecycle.exchange_history_step,
+            ``RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle,
+            ``RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle_token_tokenAlt,
+            ``RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle_tokenAlt_token,
+            ``RattleVerify.Proof.ExchangeLifecycle.example_rfc0024_halfway_deposit_rollback,
+            ``RattleVerify.Proof.ExchangeLifecycle.example_rfc0024_full_lifecycle,
+            ``RattleVerify.Proof.ExchangeLifecycle.example_rfc0024_seed_cap_boundary] do
     let axs ← liftCoreM (collectAxioms n)
     IO.println s!"AXIOMS {n} {axs.toList}"
     for a in axs do
