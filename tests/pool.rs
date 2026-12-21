@@ -20,6 +20,7 @@ use num_bigint::BigUint;
 use serde_json::Value;
 
 use rattle_evm::address::Address;
+use rattle_evm::artifacts;
 use rattle_evm::codegen;
 use rattle_evm::codegen::abi::keccak256;
 use rattle_evm::evmtest::{self, ArtifactSet, Report};
@@ -27,10 +28,13 @@ use rattle_evm::oracle::pool::{self, CAP, Target};
 use rattle_evm::oracle::world::{Kind, Outcome, World};
 use rattle_evm::oracle::{ExpectedLog, Oracle};
 use rattle_evm::scenarios::{Action, Deployments, LineKind};
-use rattle_evm::tools::solc;
+use rattle_evm::tools::solc::{self, Profile};
 use rattle_evm::word::to_word;
 
-use common::{declared, edit_fn, example_dir, load, publish, snapshot, swap_bytecode, tools, wrapper};
+use common::{
+    declared, edit_fn, example_dir, load, manifest, publish, publish_with, snapshot, swap_bytecode, tools, wrapper,
+    write_manifest,
+};
 
 /// The SCENARIOS accounts. Alice is `a` and Bob `b`, which differ only above the low 128 bits; `e` holds no
 /// code and stands in for a token that has none.
@@ -646,7 +650,7 @@ fn the_pool_scenarios_are_rendered_from_their_sources() {
 /// Creation and runtime code of the one contract in the Solidity `source`, compiled as `rattle-evm test` compiles
 /// a `SETS` file's `solidity` set.
 fn solidity(solc: &Path, source: &Path) -> (Vec<u8>, Vec<u8>) {
-    let compiled = solc::compile_solidity(solc, source).unwrap();
+    let compiled = solc::compile_solidity(solc, source, Profile::Default).unwrap();
     (compiled.creation, compiled.runtime)
 }
 
@@ -657,8 +661,8 @@ fn sets(solc: &Path, pool_source: &Path, tokens: [(&str, ArtifactSet); 2]) -> BT
     let (pc, pr) = solidity(solc, pool_source);
     let (dc, dr) = solidity(solc, &fixture("TokenDouble.sol"));
     let mut out = BTreeMap::from([
-        ("pool".to_owned(), ArtifactSet::bytecode(pc, pr, &o["pool"]).unwrap()),
-        ("double".to_owned(), ArtifactSet::bytecode(dc, dr, &o["double"]).unwrap()),
+        ("pool".to_owned(), ArtifactSet::bytecode(pc, pr, &o["pool"], Profile::Default).unwrap()),
+        ("double".to_owned(), ArtifactSet::bytecode(dc, dr, &o["double"], Profile::Default).unwrap()),
     ]);
     for (name, set) in tokens {
         out.insert(name.to_owned(), set);
@@ -671,7 +675,7 @@ fn reference_tokens(solc: &Path) -> [(&'static str, ArtifactSet); 2] {
     let o = oracles();
     let token = || {
         let (c, r) = solidity(solc, &root().join("tests/fixtures/token/ReferenceToken.sol"));
-        ArtifactSet::bytecode(c, r, &o["token"]).unwrap()
+        ArtifactSet::bytecode(c, r, &o["token"], Profile::Default).unwrap()
     };
     [("token", token()), ("token_alt", token())]
 }
@@ -716,7 +720,7 @@ fn the_reference_pool_trades_the_rattle_tokens() {
     let o = oracles();
     let plan = |name: &'static str| {
         let dir = publish(&tmp.path().join(name), &solc, "token/real-token", Some(&declared(name)));
-        (name, ArtifactSet::published(&dir, &o[name]).unwrap())
+        (name, ArtifactSet::published(&dir, &o[name], Profile::Default).unwrap())
     };
     let report = run(&sets(&solc, &fixture("ReferencePool.sol"), [plan("token"), plan("token_alt")]), &anvil);
     assert!(report.failed.is_empty(), "{:#?}", &report.failed[..report.failed.len().min(20)]);
@@ -802,10 +806,11 @@ fn the_pool_plans_lower_to_d3s_abi() {
 fn rattle_sets(tmp: &Path, solc: &Path, pool: &str) -> BTreeMap<String, ArtifactSet> {
     let o = oracles();
     let (dc, dr) = solidity(solc, &fixture("TokenDouble.sol"));
-    let mut out = BTreeMap::from([("double".to_owned(), ArtifactSet::bytecode(dc, dr, &o["double"]).unwrap())]);
+    let mut out =
+        BTreeMap::from([("double".to_owned(), ArtifactSet::bytecode(dc, dr, &o["double"], Profile::Default).unwrap())]);
     for (name, fixture) in [("token", "token/real-token"), ("token_alt", "token/real-token"), (pool, POOL_EXPORT)] {
         let dir = publish(&tmp.join(name), solc, fixture, Some(&declared(name)));
-        out.insert(name.to_owned(), ArtifactSet::published(&dir, &o[name]).unwrap());
+        out.insert(name.to_owned(), ArtifactSet::published(&dir, &o[name], Profile::Default).unwrap());
     }
     out
 }
@@ -877,6 +882,187 @@ fn test_deployments_runs_the_pool_scenarios_with_the_double() {
     let steps = record["steps"].as_array().unwrap();
     assert!(!steps.is_empty());
     assert!(steps.iter().all(|s| s["gas_used"].as_u64().unwrap_or(0) > 0), "every step records gas_used");
+}
+
+/// RFC 0025: `rattle-evm test-deployments --profile optimized` verifies reproduction, records
+/// `"profile": "optimized"` on every set in `--record`, rejects mixed profiles, and rejects relabelled `evm`.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn test_deployments_enforces_profile_and_reproduction() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let scenario = tmp.path().join("short.SCENARIOS");
+    let (a_addr, b_addr) = (address("a"), address("b"));
+    std::fs::write(
+        &scenario,
+        format!(
+            "account a {a_addr}\n\
+             account b {b_addr}\n\
+             contract X token\n\
+             contract Y token_alt\n\
+             contract P pool\n\
+             contract D double\n\
+             deploy X a a {SUPPLY}\n\
+             deploy Y a a {SUPPLY}\n\
+             deploy P a X Y\n\
+             approve X a P 10000\n\
+             approve Y a P 10000\n\
+             seed P a 1000 10000\n\
+             swap-x-for-y P a 100 906\n\
+             deploy D a a {SUPPLY} 1 1\n\
+             deploy P a X D\n\
+             approve X a P 10000\n\
+             approve D a P 10000\n\
+             seed P a 1000 10000\n"
+        ),
+    )
+    .unwrap();
+
+    let publish_set = |root: &str, name: &str, fixture_name: &str, profile: Profile| {
+        publish_with(&tmp.path().join(root).join(name), &solc, fixture_name, Some(&declared(name)), profile)
+    };
+    let opt_pool = publish_set("opt", "pool", POOL_EXPORT, Profile::Optimized);
+    let opt_token = publish_set("opt", "token", "token/real-token", Profile::Optimized);
+    let opt_token_alt = publish_set("opt", "token_alt", "token/real-token", Profile::Optimized);
+    let def_token = publish_set("def", "token", "token/real-token", Profile::Default);
+
+    let run_cli = |pool_dir: &Path, token_dir: &Path, profile: Profile, record: &Path| {
+        Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+            .arg("test-deployments")
+            .arg(&scenario)
+            .arg("--set")
+            .arg("pool")
+            .arg(pool_dir)
+            .arg(example_dir("pool").join("ORACLE"))
+            .arg("--set")
+            .arg("token")
+            .arg(token_dir)
+            .arg(example_dir("token").join("ORACLE"))
+            .arg("--set")
+            .arg("token_alt")
+            .arg(&opt_token_alt)
+            .arg(example_dir("token_alt").join("ORACLE"))
+            .arg("--solidity-set")
+            .arg("double")
+            .arg(fixture("TokenDouble.sol"))
+            .arg(fixture("double.ORACLE"))
+            .args(["--profile", profile.name()])
+            .arg("--record")
+            .arg(record)
+            .arg("--solc")
+            .arg(&solc)
+            .arg("--anvil")
+            .arg(&anvil)
+            .output()
+            .unwrap()
+    };
+
+    // Happy path under --profile optimized.
+    let ok_record = tmp.path().join("opt-record.json");
+    let out = run_cli(&opt_pool, &opt_token, Profile::Optimized, &ok_record);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("profile:      optimized (solc optimizer {\"enabled\":true,\"runs\":200})"), "{stdout}");
+    assert!(stdout.contains(", 0 failed"), "{stdout}");
+    let record: Value = serde_json::from_slice(&std::fs::read(&ok_record).unwrap()).unwrap();
+    let sets = record["sets"].as_object().unwrap();
+    assert_eq!(sets.keys().collect::<Vec<_>>(), ["double", "pool", "token", "token_alt"]);
+    for (name, entry) in sets {
+        assert_eq!(entry["profile"], "optimized", "{name} must record optimized profile");
+    }
+
+    // Mixed-profile rejection: default token passed to --profile optimized.
+    let mixed_record = tmp.path().join("mixed-record.json");
+    let out = run_cli(&opt_pool, &def_token, Profile::Optimized, &mixed_record);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("built with the default profile"), "{stderr}");
+    assert!(!mixed_record.exists());
+
+    // Relabelled-evm rejection: default token whose `evm` is relabelled as optimized.
+    let mut m = manifest(&def_token);
+    m["evm"] = artifacts::evm(Profile::Optimized);
+    write_manifest(&def_token, &m);
+    let relabelled_record = tmp.path().join("relabelled-record.json");
+    let out = run_cli(&opt_pool, &def_token, Profile::Optimized, &relabelled_record);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("does not reproduce creation.hex and runtime.hex from token.yul"),
+        "{stderr}"
+    );
+    assert!(!relabelled_record.exists());
+}
+
+/// RFC 0025: `rattle-evm test-artifacts` supports `--profile`, verifies solc reproduction before running
+/// Anvil, rejects profile mismatches and relabelled `evm`, and records `"profile": "optimized"` on `--record`.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+fn test_artifacts_enforces_profile_reproduction_and_records_profile() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let opt_token =
+        publish_with(&tmp.path().join("opt"), &solc, "token/real-token", Some(&declared("token")), Profile::Optimized);
+    let def_token =
+        publish_with(&tmp.path().join("def"), &solc, "token/real-token", Some(&declared("token")), Profile::Default);
+    let scenarios = tmp.path().join("token.SCENARIOS");
+    let (a_addr, b_addr) = (address("a"), address("b"));
+    std::fs::write(&scenarios, format!("account a {a_addr}\naccount b {b_addr}\ndeploy a a 100\ntransfer a b 25\n"))
+        .unwrap();
+
+    let run_cli = |dir: &Path, profile: Option<Profile>, record: &Path| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_rattle-evm"));
+        cmd.arg("test-artifacts")
+            .arg(dir)
+            .arg("--oracle")
+            .arg(example_dir("token").join("ORACLE"))
+            .arg("--scenarios")
+            .arg(&scenarios)
+            .arg("--record")
+            .arg(record)
+            .arg("--solc")
+            .arg(&solc)
+            .arg("--anvil")
+            .arg(&anvil);
+        if let Some(p) = profile {
+            cmd.args(["--profile", p.name()]);
+        }
+        cmd.output().unwrap()
+    };
+
+    // Matching --profile optimized writes "profile": "optimized" in --record.
+    let opt_record = tmp.path().join("opt-token-record.json");
+    let out = run_cli(&opt_token, Some(Profile::Optimized), &opt_record);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("profile:      optimized (solc optimizer {\"enabled\":true,\"runs\":200})"), "{stdout}");
+    let record: Value = serde_json::from_slice(&std::fs::read(&opt_record).unwrap()).unwrap();
+    assert_eq!(record["artifacts"]["profile"], "optimized");
+
+    // Matching --profile default omits "profile" in --record.
+    let def_record = tmp.path().join("def-token-record.json");
+    let out = run_cli(&def_token, Some(Profile::Default), &def_record);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let record: Value = serde_json::from_slice(&std::fs::read(&def_record).unwrap()).unwrap();
+    assert!(record["artifacts"].get("profile").is_none());
+
+    // Mismatching --profile default against an optimized directory fails before Anvil and writes no record.
+    let mismatch_record = tmp.path().join("mismatch-record.json");
+    let out = run_cli(&opt_token, Some(Profile::Default), &mismatch_record);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("built with the optimized profile"), "{stderr}");
+    assert!(!mismatch_record.exists());
+
+    // Relabelled `evm` fails reproduction even when --profile is omitted, and writes no record.
+    let mut m = manifest(&def_token);
+    m["evm"] = artifacts::evm(Profile::Optimized);
+    write_manifest(&def_token, &m);
+    let relabelled_record = tmp.path().join("relabelled-token-record.json");
+    let out = run_cli(&def_token, None, &relabelled_record);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("does not reproduce creation.hex and runtime.hex from token.yul"),
+        "{stderr}"
+    );
+    assert!(!relabelled_record.exists());
 }
 
 /// The dispatcher case of `signature`, as a range of `yul`.
@@ -972,7 +1158,7 @@ fn the_runner_rejects_rattle_pool_mutants() {
         assert_ne!(mutated, yul, "{what}: the edit changed nothing");
         swap_bytecode(&dir, &solc, &mutated);
         let mut sets = sets;
-        sets.insert("pool".to_owned(), ArtifactSet::published(&dir, &oracles()["pool"]).unwrap());
+        sets.insert("pool".to_owned(), ArtifactSet::published(&dir, &oracles()["pool"], Profile::Default).unwrap());
         let report = run(&sets, &anvil);
         let first = report.failed.first().cloned().unwrap_or_default();
         assert!(first.starts_with(&step), "{what}: the first failure is not at {step}: {first}");

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use common::{fake_solc, generate, load, publish, text};
+use common::{fake_solc, fixture, generate, load, manifest, publish, publish_with, text, write_manifest};
 use rattle_evm::artifacts;
 use rattle_evm::codegen::abi::Abi;
 use rattle_evm::guard::{guard_crate, parse_table, table_crate};
@@ -14,6 +14,7 @@ use rattle_evm::mir::interp::interpret;
 use rattle_evm::mir::ir::item_id;
 use rattle_evm::mir::validate::validate;
 use rattle_evm::oracle::Oracle;
+use rattle_evm::tools::solc::Profile;
 
 #[test]
 fn selector_matches_the_rfc() {
@@ -310,6 +311,7 @@ fn failed_builds_publish_nothing() {
                 export_bytes: &bytes,
                 out_root: out.path(),
                 solc,
+                profile: Profile::Default,
                 proof: json!({ "status": "unchecked" }),
                 inputs: vec![],
             },
@@ -373,6 +375,7 @@ fn a_failed_rebuild_keeps_the_previous_artifacts() {
                 export_bytes: &bytes,
                 out_root: &out,
                 solc,
+                profile: Profile::Default,
                 proof: json!({ "status": "unchecked" }),
                 inputs: vec![],
             };
@@ -459,4 +462,134 @@ fn a_real_export_translates() {
     let bad = self::text("real-counter").replace("op 0 assign 1 binary", "op 0 assign 4 binary");
     let err = validate(&export::parse(&bad).unwrap().functions[0]).unwrap_err().to_string();
     assert!(err.contains("usize"), "{err}");
+}
+
+/// RFC 0025: CLI `--profile` accepts omitted (default), `default`, and `optimized`, and rejects unknown values.
+#[test]
+fn cli_profile_flag_boundaries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let solc = fake_solc(tmp.path());
+    let mir = fixture("real-counter.txt");
+
+    for (tag, args, expected) in [
+        ("omitted", vec![], Profile::Default),
+        ("default", vec!["--profile", "default"], Profile::Default),
+        ("optimized", vec!["--profile", "optimized"], Profile::Optimized),
+    ] {
+        let out = tmp.path().join(tag);
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+            .arg("translate")
+            .arg(&mir)
+            .arg("--out")
+            .arg(&out)
+            .arg("--solc")
+            .arg(&solc)
+            .args(&args)
+            .env_remove("RATTLE_EVM_SOLC")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success(), "{tag}: {}", String::from_utf8_lossy(&run.stderr));
+        assert!(stdout.contains(&format!("profile:      {} ", expected.name())), "{tag}: {stdout}");
+        let m = manifest(&out.join("counter"));
+        assert_eq!(m["evm"], artifacts::evm(expected), "{tag}");
+        assert_eq!(artifacts::profile_of(&m).unwrap(), expected, "{tag}");
+    }
+
+    let bogus_out = tmp.path().join("bogus");
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+        .arg("translate")
+        .arg(&mir)
+        .arg("--out")
+        .arg(&bogus_out)
+        .arg("--solc")
+        .arg(&solc)
+        .args(["--profile", "bogus"])
+        .env_remove("RATTLE_EVM_SOLC")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(!run.status.success(), "bogus profile must fail");
+    assert!(stderr.contains("bogus") && stderr.contains("default") && stderr.contains("optimized"), "{stderr}");
+    assert!(!bogus_out.exists(), "rejected --profile must not create output");
+}
+
+/// `artifacts::published` checks file-set completeness, `<crate>.yul`, and `abi.json` for `SCHEMA_2` builds
+/// too, even when `build.json` digests have been updated to match the tampered files.
+#[test]
+fn schema_2_published_rejects_tampered_files_and_file_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let solc = fake_solc(tmp.path());
+
+    let fresh = |tag: &str| {
+        let dir = publish(&tmp.path().join(tag), &solc, "real-counter", None);
+        assert_eq!(manifest(&dir)["schema"], artifacts::SCHEMA_2);
+        dir
+    };
+
+    // Missing file (dropped from both disk and build.json outputs).
+    let missing = fresh("missing");
+    std::fs::remove_file(missing.join("abi.json")).unwrap();
+    let mut m = manifest(&missing);
+    m["outputs"].as_object_mut().unwrap().remove("abi.json");
+    write_manifest(&missing, &m);
+    let err = format!("{:#}", artifacts::published(&missing).err().expect("missing abi.json"));
+    assert!(err.contains("expected exactly the outputs"), "{err}");
+
+    // Extra file in directory.
+    let extra = fresh("extra");
+    std::fs::write(extra.join("extra.txt"), "stray").unwrap();
+    let err = format!("{:#}", artifacts::published(&extra).err().expect("extra file"));
+    assert!(err.contains("expected exactly the outputs"), "{err}");
+
+    // Edited <crate>.yul with refreshed digest.
+    let edited_yul = fresh("edited-yul");
+    let yul_bytes = b"object \"Counter\" { code {} }\n";
+    std::fs::write(edited_yul.join("counter.yul"), yul_bytes).unwrap();
+    let mut m = manifest(&edited_yul);
+    m["outputs"]["counter.yul"] = json!({ "sha256": artifacts::sha256_hex(yul_bytes) });
+    write_manifest(&edited_yul, &m);
+    let err = format!("{:#}", artifacts::published(&edited_yul).err().expect("edited yul"));
+    assert!(err.contains("counter.yul is not what the translator generates"), "{err}");
+
+    // Edited abi.json with refreshed digest.
+    let edited_abi = fresh("edited-abi");
+    let abi_bytes = b"[]\n";
+    std::fs::write(edited_abi.join("abi.json"), abi_bytes).unwrap();
+    let mut m = manifest(&edited_abi);
+    m["outputs"]["abi.json"] = json!({ "sha256": artifacts::sha256_hex(abi_bytes) });
+    write_manifest(&edited_abi, &m);
+    let err = format!("{:#}", artifacts::published(&edited_abi).err().expect("edited abi"));
+    assert!(err.contains("abi.json differs from the endpoints"), "{err}");
+}
+
+/// `artifacts::check_reproduced` accepts fresh builds, rejects edited `runtime.hex` even with refreshed
+/// digests, and rejects manifests claiming a different `tools.solc` version.
+#[test]
+fn check_reproduced_verifies_bytecode_and_solc_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let solc = fake_solc(tmp.path());
+
+    for profile in Profile::ALL {
+        let dir = publish_with(&tmp.path().join(profile.name()), &solc, "real-counter", None, profile);
+        assert_eq!(artifacts::check_reproduced(&dir, &solc).unwrap(), profile);
+    }
+
+    // Edited runtime.hex with refreshed digest in build.json.
+    let edited = publish(&tmp.path().join("edited-runtime"), &solc, "real-counter", None);
+    let bogus_runtime = b"0xfe\n";
+    std::fs::write(edited.join("runtime.hex"), bogus_runtime).unwrap();
+    let mut m = manifest(&edited);
+    m["outputs"]["runtime.hex"] = json!({ "sha256": artifacts::sha256_hex(bogus_runtime) });
+    write_manifest(&edited, &m);
+    let err = format!("{:#}", artifacts::check_reproduced(&edited, &solc).unwrap_err());
+    assert!(err.contains("does not reproduce creation.hex and runtime.hex"), "{err}");
+
+    // Wrong tools.solc in build.json.
+    let wrong_solc = publish(&tmp.path().join("wrong-solc"), &solc, "real-counter", None);
+    let mut m = manifest(&wrong_solc);
+    m["tools"]["solc"] = json!("0.8.29");
+    write_manifest(&wrong_solc, &m);
+    let err = format!("{:#}", artifacts::check_reproduced(&wrong_solc, &solc).unwrap_err());
+    assert!(err.contains("built with solc 0.8.29, requires"), "{err}");
 }

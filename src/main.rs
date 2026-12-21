@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, Parser, Subcommand};
 use serde_json::{Value, json};
 
@@ -26,7 +27,8 @@ use rattle_evm::oracle::Oracle;
 use rattle_evm::project::{self, ArtifactStatus, Freshness, InitConflict, ProjectManifest};
 use rattle_evm::scenarios::{Deployments, Scenarios, SetSource, Sets, sets};
 use rattle_evm::tools::bazel::{self, Bazel, BuildFailure, CrateDir};
-use rattle_evm::tools::{anvil, forge, solc};
+use rattle_evm::tools::solc::{self, Profile};
+use rattle_evm::tools::{anvil, forge};
 use rattle_evm::vectors::Vectors;
 use rattle_evm::watch::{self, Snapshot, StatCache, WatchConfig, WatchTarget};
 use rattle_evm::wrapper::{Source, Wrapper, WrapperFile};
@@ -85,6 +87,24 @@ struct Target {
     /// Output directory root for `<out>/<crate>/` (defaults to `out` or the project manifest's `out` field).
     #[arg(long)]
     out: Option<PathBuf>,
+    #[command(flatten)]
+    profile: ProfileArg,
+}
+
+#[derive(Args, Clone, Copy)]
+struct ProfileArg {
+    /// RFC 0025: the solc settings to compile with. `default` disables the optimizer, as every published example
+    /// does; `optimized` enables it with runs 200. build.json records the profile. Every artifact directory a
+    /// run loads must record it, and every Solidity set or reference is compiled with it.
+    #[arg(long = "profile", value_parser = profile_parser(), default_value = Profile::Default.name())]
+    profile: Profile,
+}
+
+/// Parses `--profile` through `Profile::name`, the one spelling of each profile, so `--help` lists the same
+/// names that build.json records.
+fn profile_parser() -> impl TypedValueParser<Value = Profile> {
+    PossibleValuesParser::new(Profile::ALL.map(Profile::name))
+        .map(|name| Profile::parse(&name).expect("clap admits only the names of `Profile::ALL`"))
 }
 
 #[derive(Subcommand)]
@@ -154,6 +174,8 @@ enum Cmd {
         out: PathBuf,
         #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
         solc: PathBuf,
+        #[command(flatten)]
+        profile: ProfileArg,
     },
     /// Run the call matrix on an artifact directory, against an independent oracle. Runs no Rattle: the
     /// directory's `proof.status` stays whatever `build` or `translate` recorded.
@@ -178,6 +200,12 @@ enum Cmd {
         /// passes. `verification/replay.sh` replays a record through the Lean model.
         #[arg(long, requires = "scenarios")]
         record: Option<PathBuf>,
+        /// RFC 0025: require the artifact directory to record this profile. When omitted, the directory's
+        /// recorded profile is still verified by recompiling its Yul with `--solc`.
+        #[arg(long = "profile", value_parser = profile_parser())]
+        profile: Option<Profile>,
+        #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
+        solc: PathBuf,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
         anvil: PathBuf,
     },
@@ -203,6 +231,8 @@ enum Cmd {
         solc: PathBuf,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
         anvil: PathBuf,
+        #[command(flatten)]
+        profile: ProfileArg,
     },
     /// RFC 0020: benchmark the Rattle pool and tokens against Solidity reference contracts on fresh Anvil nodes.
     Benchmark {
@@ -231,6 +261,8 @@ enum Cmd {
         solc: PathBuf,
         #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
         anvil: PathBuf,
+        #[command(flatten)]
+        profile: ProfileArg,
     },
     /// Check the toolchain: the Rattle checkout and compiler, the machine settings, solc, Anvil, Forge and Bazel.
     Doctor {
@@ -425,35 +457,55 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
         Cmd::Build { target, tools, clean } => Ok(build_success(&build(&target, &tools, clean, format)?)),
         Cmd::Test { target, tools, clean, record } => run_test(&target, &tools, clean, record, format),
         Cmd::Watch { .. } => unreachable!("watch is handled in main"),
-        Cmd::Translate { mir, out, solc } => run_translate(&mir, &out, &solc, format),
-        Cmd::TestArtifacts { dir, oracle, vectors, scenarios, record, anvil } => run_test_artifacts(
+        Cmd::Translate { mir, out, solc, profile: ProfileArg { profile } } => {
+            run_translate(&mir, &out, &solc, profile, format)
+        }
+        Cmd::TestArtifacts { dir, oracle, vectors, scenarios, record, profile, solc, anvil } => run_test_artifacts(
             &dir,
             &oracle,
             vectors.as_deref(),
             scenarios.as_deref(),
             record.as_deref(),
+            profile,
+            &solc,
             &anvil,
             format,
         ),
-        Cmd::TestDeployments { scenarios, sets, solidity_sets, record, solc, anvil } => {
-            run_test_deployments(&scenarios, &sets, &solidity_sets, record.as_deref(), &solc, &anvil, format)
-        }
-        Cmd::Benchmark { pool, token, token_alt, reference_pool, reference_token, out, markdown, solc, anvil } => {
-            run_benchmark(
-                &benchmark::Config {
-                    pool: &pool,
-                    token: &token,
-                    token_alt: &token_alt,
-                    reference_pool: &reference_pool,
-                    reference_token: &reference_token,
-                    solc: &solc,
-                    anvil: &anvil,
-                },
-                &out,
-                markdown.as_deref(),
-                format,
-            )
-        }
+        Cmd::TestDeployments {
+            scenarios,
+            sets,
+            solidity_sets,
+            record,
+            solc,
+            anvil,
+            profile: ProfileArg { profile },
+        } => run_test_deployments(&scenarios, &sets, &solidity_sets, record.as_deref(), &solc, &anvil, profile, format),
+        Cmd::Benchmark {
+            pool,
+            token,
+            token_alt,
+            reference_pool,
+            reference_token,
+            out,
+            markdown,
+            solc,
+            anvil,
+            profile: ProfileArg { profile },
+        } => run_benchmark(
+            &benchmark::Config {
+                pool: &pool,
+                token: &token,
+                token_alt: &token_alt,
+                reference_pool: &reference_pool,
+                reference_token: &reference_token,
+                solc: &solc,
+                anvil: &anvil,
+                profile,
+            },
+            &out,
+            markdown.as_deref(),
+            format,
+        ),
         Cmd::Doctor { tools } => run_doctor(&tools, format),
     }
 }
@@ -833,7 +885,7 @@ fn preserved_unchecked_artifact(dir: &Path) -> Option<ArtifactReport> {
     })
 }
 
-fn run_translate(mir: &Path, out: &Path, solc_path: &Path, format: OutputFormat) -> CmdResult {
+fn run_translate(mir: &Path, out: &Path, solc_path: &Path, profile: Profile, format: OutputFormat) -> CmdResult {
     let bytes = fs::read(mir).with_context(|| format!("could not read {}", mir.display())).at_stage(Stage::Config)?;
     let export = parse_export(&bytes, mir).at_stage(Stage::Config)?;
     let existing_dir = out.join(&export.crate_name);
@@ -845,6 +897,7 @@ fn run_translate(mir: &Path, out: &Path, solc_path: &Path, format: OutputFormat)
             export_bytes: &bytes,
             out_root: out,
             solc: solc_path,
+            profile,
             proof: json!({ "status": "unchecked", "note": "translated directly from a MIR export; no Rattle proof was bound" }),
             inputs: vec![],
         },
@@ -862,16 +915,27 @@ fn run_translate(mir: &Path, out: &Path, solc_path: &Path, format: OutputFormat)
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_test_artifacts(
     dir: &Path,
     oracle_path: &Path,
     vectors: Option<&Path>,
     scenarios: Option<&Path>,
     record: Option<&Path>,
+    profile: Option<Profile>,
+    solc_path: &Path,
     anvil_path: &Path,
     format: OutputFormat,
 ) -> CmdResult {
     let oracle = read_oracle(oracle_path).at_stage(Stage::Config)?;
+    let p = artifacts::published(dir).at_stage(Stage::EvmTest)?;
+    if let Some(requested) = profile {
+        artifacts::require_profile(dir, p.profile, requested).at_stage(Stage::Config)?;
+    }
+    p.check_reproduced(dir, solc_path).at_stage(Stage::Solc)?;
+    if format == OutputFormat::Human {
+        print_profile(p.profile);
+    }
     let evm_res = if let Some(s) = scenarios {
         let record = record.map(|r| record_path(&[dir], r)).transpose().at_stage(Stage::Publication)?;
         let scenarios = read_scenarios(s).at_stage(Stage::Config)?;
@@ -890,6 +954,7 @@ fn run_test_artifacts(
     Ok(CommandSuccess { verification_layer: VerificationLayer::evm_only_test(), artifacts: None, result: evm_res })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_test_deployments(
     scenarios: &Path,
     sets: &[String],
@@ -897,6 +962,7 @@ fn run_test_deployments(
     record: Option<&Path>,
     solc_path: &Path,
     anvil_path: &Path,
+    profile: Profile,
     format: OutputFormat,
 ) -> CmdResult {
     let text = fs::read_to_string(scenarios)
@@ -921,7 +987,8 @@ fn run_test_deployments(
         };
         let dir = PathBuf::from(dir);
         let parsed_oracle = read_oracle(Path::new(oracle)).at_stage(Stage::Config)?;
-        let published = ArtifactSet::published(&dir, &parsed_oracle).at_stage(Stage::EvmTest)?;
+        let published =
+            verified_published_set(name, &dir, &parsed_oracle, solc_path, profile).at_stage(Stage::EvmTest)?;
         add(name, published).at_stage(Stage::Config)?;
         dirs.push(dir);
     }
@@ -933,12 +1000,15 @@ fn run_test_deployments(
                 None,
             ));
         };
-        let compiled =
-            solidity_set(solc_path, name, Path::new(source), Path::new(oracle), format).at_stage(Stage::Solc)?;
+        let compiled = solidity_set(solc_path, name, Path::new(source), Path::new(oracle), profile, format)
+            .at_stage(Stage::Solc)?;
         add(name, compiled).at_stage(Stage::Config)?;
     }
     let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
     let record = record.map(|r| record_path(&dirs, r)).transpose().at_stage(Stage::Publication)?;
+    if format == OutputFormat::Human {
+        print_profile(profile);
+    }
     let evm_res = run_and_report_deployments(&artifact_sets, anvil_path, &d, record.as_deref(), format)
         .at_stage(Stage::EvmTest)?;
     Ok(CommandSuccess { verification_layer: VerificationLayer::evm_only_test(), artifacts: None, result: evm_res })
@@ -982,7 +1052,13 @@ fn report_built(built: &Built) {
         println!("function:     {signature} selector {selector}");
     }
     println!("bytecode:     {} bytes creation, {} bytes runtime", built.creation_len, built.runtime_len);
+    print_profile(built.profile);
     println!("output:       {}", built.dir.display());
+}
+
+/// Prints `profile` with the optimizer value that build.json records for it, e.g. `false` for the default.
+fn print_profile(profile: Profile) {
+    println!("profile:      {} (solc optimizer {})", profile.name(), artifacts::recorded_optimizer(profile));
 }
 
 fn parse_export(bytes: &[u8], path: &Path) -> Result<Export> {
@@ -1328,6 +1404,7 @@ fn publish_proved(
             export_bytes: &checked.export_bytes,
             out_root: &ctx.out_root,
             solc: &tools.solc,
+            profile: target.profile.profile,
             proof,
             inputs,
         },
@@ -1363,14 +1440,45 @@ fn read_oracle(path: &Path) -> Result<Oracle> {
     Oracle::parse(&text).with_context(|| format!("in {}", path.display()))
 }
 
-/// RFC 0018: compiles the set `name` from the hand-written Solidity file `path`, under the model of `oracle`.
-fn solidity_set(solc: &Path, name: &str, path: &Path, oracle: &Path, format: OutputFormat) -> Result<ArtifactSet> {
+/// RFC 0018: compiles the set `name` from the hand-written Solidity file `path` under `profile`, under the
+/// model of `oracle`.
+fn solidity_set(
+    solc: &Path,
+    name: &str,
+    path: &Path,
+    oracle: &Path,
+    profile: Profile,
+    format: OutputFormat,
+) -> Result<ArtifactSet> {
     let source = path.canonicalize().with_context(|| format!("set {name}: no file {}", path.display()))?;
     if format == OutputFormat::Human {
         println!("set {name}: compiling {} (hand-written Solidity, not proved)", source.display());
     }
-    let compiled = solc::compile_solidity(solc, &source)?;
-    ArtifactSet::bytecode(compiled.creation, compiled.runtime, &read_oracle(oracle)?)
+    let compiled = solc::compile_solidity(solc, &source, profile)?;
+    ArtifactSet::bytecode(compiled.creation, compiled.runtime, &read_oracle(oracle)?, profile)
+}
+
+/// The published set `name` in `dir`, which must have been built under `profile` (RFC 0025).
+fn published_set(name: &str, dir: &Path, oracle: &Oracle, profile: Profile) -> Result<ArtifactSet> {
+    ArtifactSet::published(dir, oracle, profile).with_context(|| format!("set {name}"))
+}
+
+/// Loads a prebuilt published set `name` from `dir`, checking its manifest, profile, and solc reproduction
+/// before Anvil runs (RFC 0025).
+fn verified_published_set(
+    name: &str,
+    dir: &Path,
+    oracle: &Oracle,
+    solc: &Path,
+    profile: Profile,
+) -> Result<ArtifactSet> {
+    (|| -> Result<ArtifactSet> {
+        let p = artifacts::published(dir)?;
+        artifacts::require_profile(dir, p.profile, profile)?;
+        p.check_reproduced(dir, solc)?;
+        ArtifactSet::from_published(dir, p, oracle, profile)
+    })()
+    .with_context(|| format!("set {name}"))
 }
 
 /// RFC 0018: runs a multi-contract `SCENARIOS` file, read from `scenarios_path` as `text`, for the proved crate.
@@ -1389,6 +1497,8 @@ fn test_deployments(
     let d = Deployments::parse(text)
         .with_context(|| format!("in {}", scenarios_path.display()))
         .at_stage_with(Stage::Config, current)?;
+    // Every set is built, loaded or compiled under the profile of the crate under test (RFC 0025).
+    let profile = target.profile.profile;
     let sets_path = proved.source_dir.join(sets::FILE);
     let sets_text = fs::read_to_string(&sets_path)
         .with_context(|| {
@@ -1412,7 +1522,7 @@ fn test_deployments(
             SetSource::This => {
                 let oracle = oracle.take().expect("exactly one set is `this`");
                 dirs.push(proved.built.dir.clone());
-                ArtifactSet::published(&proved.built.dir, &oracle).at_stage_with(Stage::EvmTest, current)?
+                published_set(name, &proved.built.dir, &oracle, profile).at_stage_with(Stage::EvmTest, current)?
             }
             SetSource::Crate(dir) => {
                 if format == OutputFormat::Human {
@@ -1421,15 +1531,17 @@ fn test_deployments(
                 let other = Target {
                     crate_dir: proved.source_dir.join(dir),
                     out: target.out.clone().or_else(|| Some(proved.out_root.clone())),
+                    profile: target.profile,
                 };
                 let built = build(&other, tools, false, format)?;
                 let oracle = read_oracle(&built.oracle_path).at_stage_with(Stage::Config, current)?;
                 dirs.push(built.built.dir.clone());
-                ArtifactSet::published(&built.built.dir, &oracle).at_stage_with(Stage::EvmTest, current)?
+                published_set(name, &built.built.dir, &oracle, profile).at_stage_with(Stage::EvmTest, current)?
             }
             SetSource::Solidity { source, oracle } => {
                 let (source, oracle) = (proved.source_dir.join(source), proved.source_dir.join(oracle));
-                solidity_set(&tools.solc, name, &source, &oracle, format).at_stage_with(Stage::Solc, current)?
+                solidity_set(&tools.solc, name, &source, &oracle, profile, format)
+                    .at_stage_with(Stage::Solc, current)?
             }
         };
         artifact_sets.insert(name.clone(), set);
