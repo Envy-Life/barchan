@@ -20,7 +20,7 @@ The repository is private, so the clone URL in the README works only for people 
 | Bazel modules | Exact versions | `rattle/MODULE.bazel.lock` | `--lockfile_mode=error` in `rattle/.bazelrc` |
 | Anvil (Foundry) | 1.5.1 | `setup-toolchain.sh` (digest of the first verified download, since Foundry publishes attestations rather than digests) | `rattle-evm doctor`, `anvil-compare.sh` |
 | Lean | 4.33.1 | `verification/lean-toolchain`, digest in `setup-toolchain.sh` | `verification/lib.sh` refuses any other version |
-| GitHub Actions | Commit SHAs, with the release tag in a comment | `.github/workflows/ci.yml` | — |
+| GitHub Actions | Commit SHAs, with the release tag in a comment | `.github/workflows/ci.yml`, `.github/workflows/anvil.yml`, `.github/workflows/full-verification.yml` | — |
 
 ## Updating a pin
 
@@ -43,12 +43,12 @@ Nothing is stable yet, but these interfaces change only deliberately and visibly
 | `build.json` | `rattle-evm.build/2`, `/3`, `/4` | A field change gets a new schema number. `verification/` binds only the schemas it knows, and rejects an unknown one with `SCHEMA_UNKNOWN`. |
 | `EVM.json` and `CONTRACT` | `version` 1 or 2; `CONTRACT` lowers to version 2 | A declared crate's published plan is pinned byte for byte by `tests/declare.rs`. |
 | Deployment records | `rattle-evm.deployment/1` | `replay.sh` requires this schema. |
-| Evidence files | `rattle-evm.anvil-compare/2`, `rattle-evm.opcodes/2`, `rattle-evm.replay/2` | Each `summary.json` keeps the run's revision, inputs and invocation under `provenance` and its result outside it. Committed evidence changes only as [its README](../verification/evidence/README.md) describes. |
+| Evidence and report files | `rattle-evm.anvil-compare/2`, `rattle-evm.opcodes/2`, `rattle-evm.replay/2`, `rattle-evm.swap-proof/1`, `rattle-evm.benchmark/1`, `rattle-evm.evidence/1` | Each `summary.json` keeps the run's revision, inputs and invocation under `provenance` and its result outside it; `evidence-report.sh` writes `report.json` (`rattle-evm.evidence/1`), `benchmark` writes `rattle-evm.benchmark/1`, and `check.sh --swap` writes `rattle-evm.swap-proof/1`. Committed evidence changes only as [its README](../verification/evidence/README.md) describes. |
 | Library API (`rattle_evm::…`) | — | Serves only this repository's CLI and tests, so it exposes what they use and nothing more. A change may move or remove a path; the same PR updates every caller, with no re-export or deprecated alias for the old one. |
 
 ## Build integrity
 
-- **Workflows** get read-only repository access (`permissions: contents: read`), check out without persisting credentials, and use no secrets. The one job runs only the quick checks, so a fork can run it as it is. Because the repository is private, workflows on pull requests from forks run only if the owner allows them.
+- **Workflows** all request read-only repository access (`permissions: contents: read`), check out without persisting credentials (`persist-credentials: false`), pin actions by commit SHA, and use no secrets. [`ci.yml`](../.github/workflows/ci.yml) (fast checks) and [`anvil.yml`](../.github/workflows/anvil.yml) (pinned `solc` 0.8.30 + Anvil 1.5.1 integration suite via `setup-toolchain.sh --evm-only`) run independently on pull requests and pushes to `main` on GitHub-hosted runners, so a fork can run them as they are. Because the repository is private, workflows on pull requests from forks run only if the owner allows them. [`full-verification.yml`](../.github/workflows/full-verification.yml) runs `scripts/evidence-report.sh` only on `schedule` and `workflow_dispatch` on trusted revisions (`main`, never pull requests) on a dedicated self-hosted x86-64 Linux runner (`[self-hosted, linux, x64, rattle-full]`, `>= 32 GiB` RAM, `>= 50 GiB` disk, `LEAN_NUM_THREADS=1`), so untrusted PR code never runs there.
 - **Downloads.** Every tool is checked against its pinned SHA-256 before it takes its final name, and again on each run. Lean's unpacked tree is reused while `lean --version` matches.
 - **The Rattle compiler cache** (`~/.cache/rattle-evm/rattle-<revision>`) is trusted on first build. It records the compiler's SHA-256 when it stores it and checks it on each reuse; a cache entry without a digest is refused. Builds also compare the compiler's source hash with `rattle/COMPILER_HASH`.
 - **Steps outside these digests:** `rustup target add` and Rattle's own bootstrap fetch from the network.
@@ -60,4 +60,5 @@ These need repository administration rights. This repository's contributors cann
 - Before the repository is public, set up dedicated reporting channels (such as GitHub private vulnerability reporting) and name them in [SECURITY.md](../SECURITY.md) and [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md), which until then say to contact the maintainers privately.
 - Decide whether and when to make the repository public. That changes the clone instructions and whether fork pull requests run CI.
 - Set the repository's default workflow token permissions to read-only. The workflow already requests only `contents: read`.
-- Protect `main`: require the `translator` check.
+- Protect `main`: require the `translator` (`ci.yml`) and `evm-integration` (`anvil.yml`) checks.
+- Provision and maintain the `[self-hosted, linux, x64, rattle-full]` runner (`>= 32 GiB` RAM, `>= 50 GiB` free disk) for scheduled `full-verification.yml` runs.
