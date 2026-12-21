@@ -250,6 +250,9 @@ fn swap(dir: &Path, staging: &Path, old: &Path, files: &[(String, Vec<u8>)], pro
         if previous["proof"]["status"] == PROVED && !proved {
             bail!("{} holds a proved build; refusing to replace it with unchecked output", dir.display());
         }
+        if is_published_up_to_date(dir, files) {
+            return Ok(());
+        }
     }
     if old.exists() {
         fs::remove_dir_all(old)?; // Left by a crash after a successful swap.
@@ -280,6 +283,44 @@ fn swap(dir: &Path, staging: &Path, old: &Path, files: &[(String, Vec<u8>)], pro
         File::open(parent)?.sync_all()?;
     }
     Ok(())
+}
+
+/// Returns `true` when `dir` is a regular directory (not a symlink) holding solely regular files whose
+/// names and byte contents match `files` exactly.
+fn is_published_up_to_date(dir: &Path, files: &[(String, Vec<u8>)]) -> bool {
+    let Ok(meta) = fs::symlink_metadata(dir) else { return false };
+    if !meta.file_type().is_dir() {
+        return false;
+    }
+    let Ok(entries) = fs::read_dir(dir) else { return false };
+    let mut present = BTreeSet::new();
+    for entry in entries {
+        let Ok(entry) = entry else { return false };
+        let Ok(ft) = entry.file_type() else { return false };
+        if !ft.is_file() {
+            return false;
+        }
+        let Ok(name) = entry.file_name().into_string() else { return false };
+        present.insert(name);
+    }
+    if present.len() != files.len() {
+        return false;
+    }
+    for (name, expected) in files {
+        if !present.remove(name) {
+            return false;
+        }
+        let path = dir.join(name);
+        let Ok(file_meta) = fs::symlink_metadata(&path) else { return false };
+        if !file_meta.file_type().is_file() || file_meta.len() != expected.len() as u64 {
+            return false;
+        }
+        let Ok(actual) = fs::read(&path) else { return false };
+        if actual != *expected {
+            return false;
+        }
+    }
+    present.is_empty()
 }
 
 /// Reads `build.json` and checks that every output it lists has the recorded digest, so a test never runs
@@ -423,4 +464,71 @@ fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: 
     );
     ensure!(fs::read(dir.join("abi.json"))? == pretty(&abi.json()), "{at}: abi.json differs from the endpoints");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use super::*;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("rattle-evm-artifacts-{tag}-{}-{n}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn publish_skips_identical_replaces_changed_or_stray_and_protects_proved() {
+        use std::os::unix::fs::MetadataExt;
+
+        let tmp = TempDir::new("publish");
+        let dir = tmp.0.join("crate_a");
+        let proved_manifest = pretty(&json!({ "proof": { "status": PROVED } }));
+        let files = vec![("abi.json".into(), b"[]\n".to_vec()), ("build.json".into(), proved_manifest.clone())];
+
+        publish(&dir, &files, true).unwrap();
+        let meta1 = fs::metadata(dir.join("build.json")).unwrap();
+        let dir_ino1 = fs::metadata(&dir).unwrap().ino();
+
+        // Byte-identical publish skips atomic replacement and preserves inode and mtime.
+        publish(&dir, &files, true).unwrap();
+        let meta2 = fs::metadata(dir.join("build.json")).unwrap();
+        assert_eq!(meta2.ino(), meta1.ino());
+        assert_eq!(meta2.modified().unwrap(), meta1.modified().unwrap());
+        assert_eq!(fs::metadata(&dir).unwrap().ino(), dir_ino1);
+
+        // Unchecked build must never replace a proved directory, even with identical files.
+        assert!(publish(&dir, &files, false).is_err());
+        let changed = vec![("abi.json".into(), b"[1]\n".to_vec()), ("build.json".into(), proved_manifest.clone())];
+        assert!(publish(&dir, &changed, false).is_err());
+        assert_eq!(fs::read(dir.join("abi.json")).unwrap(), b"[]\n");
+
+        // Adding a stray file triggers full atomic replacement and removes the stray file.
+        let stray = dir.join("stray.txt");
+        fs::write(&stray, b"extra").unwrap();
+        publish(&dir, &files, true).unwrap();
+        assert!(!stray.exists());
+        let meta3 = fs::metadata(dir.join("build.json")).unwrap();
+        assert_ne!(meta3.ino(), meta1.ino());
+
+        // Changing any byte triggers full atomic replacement.
+        publish(&dir, &changed, true).unwrap();
+        assert_eq!(fs::read(dir.join("abi.json")).unwrap(), b"[1]\n");
+        let meta4 = fs::metadata(dir.join("build.json")).unwrap();
+        assert_ne!(meta4.ino(), meta3.ino());
+    }
 }

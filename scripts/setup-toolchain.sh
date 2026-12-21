@@ -2,11 +2,14 @@
 # Installs the pinned tools into .toolchain/ (git-ignored), writes rattle/setup.bazelrc for this machine and
 # prints the environment to use.
 #
-#   scripts/setup-toolchain.sh             # solc, Bazel and Anvil
+#   scripts/setup-toolchain.sh             # solc, Bazel and Foundry (anvil, forge, cast)
 #   scripts/setup-toolchain.sh --evm-only  # only pinned solc and Anvil (no Bazel or setup.bazelrc)
 #   scripts/setup-toolchain.sh --rattle    # also bootstrap the pinned Rattle compiler (32 GiB; 84 min on
 #                                          # 28 cores, 4 to 6 hours on 12), or reuse a cached one
 #   scripts/setup-toolchain.sh --lean      # also the Lean release pinned in verification/lean-toolchain
+#   scripts/setup-toolchain.sh --only TOOL # install/recover only TOOL (repeatable or comma-separated:
+#                                          # solc, bazel, foundry, anvil, forge, bazelrc, rattle, lean)
+#   scripts/setup-toolchain.sh --info      # show prerequisites, pinned versions and resource expectations
 #   scripts/setup-toolchain.sh --env       # only print the environment
 #
 # Then: eval "$(scripts/setup-toolchain.sh --env)"
@@ -36,27 +39,121 @@ mkfifo mknod mktemp mv nice nl nohup nproc numfmt od paste pathchk pr printenv p
 rm rmdir seq sha1sum sha224sum sha256sum sha384sum sha512sum shred shuf sleep sort split stat stdbuf sum sync
 tac tail tee test timeout touch tr true truncate tsort uname unexpand uniq unlink vdir wc whoami yes"
 
-usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,/^[^#]/s/^# \{0,1\}//p' "$0"; }
 
 env_only=false
 evm_only=false
+info_only=false
 with_rattle=false
 with_lean=false
-for arg in "$@"; do
-  case $arg in
+only_mode=false
+want_solc=false
+want_bazel=false
+want_anvil=false
+want_forge=false
+want_cast=false
+want_bazelrc=false
+want_rattle=false
+want_lean=false
+
+select_only() {
+  local raw=$1 item
+  local -a items=()
+  if [ -z "$raw" ]; then
+    echo "setup-toolchain: --only requires a tool name" >&2
+    usage >&2
+    exit 2
+  fi
+  case "$raw" in
+    ,* | *, | *,,*)
+      echo "setup-toolchain: invalid empty tool in --only '$raw'" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+  IFS=, read -ra items <<< "$raw"
+  for item in "${items[@]}"; do
+    case $item in
+      solc) want_solc=true ;;
+      bazel) want_bazel=true ;;
+      foundry) want_anvil=true; want_forge=true; want_cast=true ;;
+      anvil) want_anvil=true ;;
+      forge) want_forge=true ;;
+      bazelrc) want_bazelrc=true ;;
+      rattle) want_rattle=true ;;
+      lean) want_lean=true ;;
+      *)
+        echo "setup-toolchain: unknown tool '$item' for --only (expected: solc, bazel, foundry, anvil, forge, bazelrc, rattle, lean)" >&2
+        usage >&2
+        exit 2
+        ;;
+    esac
+  done
+  only_mode=true
+}
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --info) info_only=true ;;
     --env) env_only=true ;;
     --evm-only) evm_only=true ;;
     --rattle) with_rattle=true ;;
     --lean) with_lean=true ;;
+    --only)
+      shift
+      [ $# -gt 0 ] || { echo "setup-toolchain: --only requires a tool name" >&2; usage >&2; exit 2; }
+      select_only "$1"
+      ;;
+    --only=*)
+      select_only "${1#--only=}"
+      ;;
     -h | --help) usage; exit 0 ;;
-    *) echo "unknown option $arg" >&2; usage >&2; exit 2 ;;
+    *) echo "unknown option $1" >&2; usage >&2; exit 2 ;;
   esac
+  shift
 done
-if $evm_only && { $with_rattle || $with_lean; }; then
-  echo "setup-toolchain: --evm-only cannot be combined with --rattle or --lean" >&2
+if $evm_only && { $with_rattle || $with_lean || $only_mode; }; then
+  echo "setup-toolchain: --evm-only cannot be combined with --rattle, --lean or --only" >&2
   usage >&2
   exit 2
 fi
+
+print_info() {
+  local compiler_hash lean_toolchain
+  compiler_hash=$(cat "$root/rattle/COMPILER_HASH")
+  lean_toolchain=$(cat "$root/verification/lean-toolchain")
+  cat <<EOF
+rattle-evm toolchain setup
+
+Prerequisites:
+  Platform:       Linux x86_64 (required for local EVM runs, Lean proofs and Rattle)
+  Rust:           >= 1.89 (rustup with x86_64-unknown-linux-musl target for --rattle)
+  GNU coreutils:  >= 8.31 (for --rattle and Bazel actions)
+  Host tools:     curl, tar, sha256sum, git (zstd for --lean; python3 for repo checks)
+
+Pinned versions:
+  solc:           $SOLC_VERSION (.toolchain/bin/solc-$SOLC_VERSION)
+  bazel:          $BAZEL_VERSION (from rattle/.bazelversion)
+  foundry:        $FOUNDRY_VERSION (anvil, forge, cast)
+  rattle:         revision $RATTLE_REVISION (compiler hash $compiler_hash)
+  lean:           $LEAN_VERSION (from verification/lean-toolchain: $lean_toolchain)
+
+Bootstrap resources and time:
+  Default (solc, bazel, foundry anvil/forge/cast, setup.bazelrc):
+                  Under 1 GiB RAM; minutes (downloads ~170 MiB into .toolchain/)
+  --rattle:       ~32 GiB RAM, ~6 GiB compiler + ~5 GiB Bazel output per checkout;
+                  ~84 min on 28 cores (4 to 6 hours on 12 cores); cached in
+                  ${XDG_CACHE_HOME:-$HOME/.cache}/rattle-evm/rattle-$RATTLE_REVISION
+                  for reuse across checkouts; requires vendor/rattle submodule
+  --lean:         ~16 GiB RAM (LEAN_NUM_THREADS=1); tens of minutes for a clean
+                  proof build; unpacked into .toolchain/lean (kept off PATH)
+
+Targeted recovery:
+  --only <tool>   Verify or restore only selected tool(s) without touching others
+                  (solc, bazel, foundry, anvil, forge, bazelrc, rattle, lean;
+                  repeatable or comma-separated)
+EOF
+}
 
 lean=$tc/lean
 env_lines() {
@@ -67,8 +164,28 @@ env_lines() {
     printf 'export RATTLE_EVM_BAZEL=%q\n' "$bin/bazel"
   fi
   printf 'export RATTLE_EVM_ANVIL=%q\n' "$bin/anvil"
+  printf 'export RATTLE_EVM_FORGE=%q\n' "$bin/forge"
+  printf 'export RATTLE_EVM_MODULE=%q\n' "$root/rattle"
 }
+if $info_only; then print_info; exit 0; fi
 if $env_only; then env_lines; exit 0; fi
+
+if $evm_only; then
+  want_solc=true
+  want_anvil=true
+elif ! $only_mode; then
+  want_solc=true
+  want_bazel=true
+  want_anvil=true
+  want_forge=true
+  want_cast=true
+  want_bazelrc=true
+  want_rattle=$with_rattle
+  want_lean=$with_lean
+else
+  if $with_rattle; then want_rattle=true; fi
+  if $with_lean; then want_lean=true; fi
+fi
 
 die() { echo "setup-toolchain: $*" >&2; exit 1; }
 [ "$(uname -sm)" = "Linux x86_64" ] || die "rattle-evm needs x86-64 Linux, which Rattle targets; this is $(uname -sm)"
@@ -77,34 +194,59 @@ for tool in curl tar sha256sum git; do
 done
 
 # fetch URL FILE SHA256: downloads once and checks the digest every time. A download takes the final name only
-# after it matches, so an interrupted or tampered download is never reused.
+# after it matches, so an interrupted or tampered download is never reused. In --only recovery mode, an
+# existing file with a mismatched digest is replaced with a fresh verified download.
 fetch() {
   local url=$1 file=$2 sha=$3 part
-  if [ ! -s "$file" ]; then
-    part=$(mktemp "$file.XXXXXX.part")
-    curl -fsSL --retry 3 -o "$part" "$url" || { rm -f "$part"; die "could not download $url"; }
-    echo "$sha  $part" | sha256sum --check --quiet - || { rm -f "$part"; die "$url does not match its pinned digest"; }
-    mv "$part" "$file"
+  if [ -s "$file" ]; then
+    if echo "$sha  $file" | sha256sum --check --quiet -; then
+      return 0
+    fi
+    if $only_mode; then
+      echo "setup-toolchain: $file does not match its pinned digest; re-downloading" >&2
+    else
+      die "$file does not match its pinned digest; delete it and run again"
+    fi
+  fi
+  part=$(mktemp "$file.XXXXXX.part")
+  curl -fsSL --retry 3 -o "$part" "$url" || { rm -f "$part"; die "could not download $url"; }
+  echo "$sha  $part" | sha256sum --check --quiet - || { rm -f "$part"; die "$url does not match its pinned digest"; }
+  mv "$part" "$file"
+}
+
+foundry_binary_ok() {
+  local name=$1 first
+  [ -x "$bin/$name" ] || return 1
+  first=$("$bin/$name" --version 2> /dev/null) || return 1
+  first=${first%%$'\n'*}
+  [[ "$first" == *"$FOUNDRY_VERSION-v$FOUNDRY_VERSION"* ]]
+}
+
+gnubin=$tc/gnubin
+gnupath=
+ensure_gnubin() {
+  # Rattle needs GNU coreutils 8.31 or later. Some distributions (Ubuntu 26.04) ship uutils as `ls`, `sort`
+  # and so on, with GNU's under a `gnu` prefix; put GNU's first for the bootstrap and for Bazel's actions.
+  # shellcheck disable=SC2010 # This asks which `ls` is installed, not what a directory holds.
+  if ls --version 2> /dev/null | grep -q 'GNU coreutils'; then
+    gnupath=/usr/bin:/bin
   else
-    echo "$sha  $file" | sha256sum --check --quiet - || die "$file does not match its pinned digest; delete it and run again"
+    rm -rf "$gnubin"
+    mkdir -p "$gnubin"
+    for name in $COREUTILS; do
+      if [ -x "/usr/bin/gnu$name" ]; then ln -s "/usr/bin/gnu$name" "$gnubin/$name"; fi
+    done
+    "$gnubin/ls" --version 2> /dev/null | grep -q 'GNU coreutils' || die "GNU coreutils not found"
+    gnupath=$gnubin:/usr/bin:/bin
   fi
 }
 
-mkdir -p "$bin" "$tc/dl"
-fetch "https://github.com/ethereum/solidity/releases/download/v$SOLC_VERSION/solc-static-linux" "$bin/solc-$SOLC_VERSION" "$SOLC_SHA256"
-chmod +x "$bin/solc-$SOLC_VERSION"
-"$bin/solc-$SOLC_VERSION" --version | grep -q "Version: $SOLC_VERSION+commit" || die "unexpected solc"
-
-foundry=$tc/dl/foundry-$FOUNDRY_VERSION.tgz
-fetch "https://github.com/foundry-rs/foundry/releases/download/v$FOUNDRY_VERSION/foundry_v${FOUNDRY_VERSION}_linux_amd64.tar.gz" "$foundry" "$FOUNDRY_SHA256"
-tar -xzf "$foundry" -C "$tc/dl" anvil
-mv "$tc/dl/anvil" "$bin/anvil"
-chmod +x "$bin/anvil"
-"$bin/anvil" --version | head -1 | grep -q "$FOUNDRY_VERSION-v$FOUNDRY_VERSION" || die "unexpected anvil"
-
-if $evm_only; then
-  env_lines
-  exit 0
+if $want_solc; then
+  mkdir -p "$bin"
+  fetch "https://github.com/ethereum/solidity/releases/download/v$SOLC_VERSION/solc-static-linux" "$bin/solc-$SOLC_VERSION" "$SOLC_SHA256"
+  [ -x "$bin/solc-$SOLC_VERSION" ] || chmod +x "$bin/solc-$SOLC_VERSION"
+  solc_ver=$("$bin/solc-$SOLC_VERSION" --version) || die "unexpected solc"
+  [[ "$solc_ver" == *"Version: $SOLC_VERSION+commit"* ]] || die "unexpected solc"
 fi
 
 # Lean, without elan. The release archive is checked against its pinned digest on every run, like the others,
@@ -113,46 +255,72 @@ fi
 # The verification scripts find it there.
 # It stays off the PATH that --env prints: the release ships clang and ld.lld, and Bazel's C++ toolchain
 # detection would pick those up.
-if $with_lean; then
+if $want_lean; then
   [ "$(cat "$root/verification/lean-toolchain")" = "leanprover/lean4:v$LEAN_VERSION" ] ||
     die "verification/lean-toolchain does not name Lean $LEAN_VERSION"
+  mkdir -p "$tc/dl"
   archive=$tc/dl/lean-$LEAN_VERSION-linux.tar.zst
   fetch "https://github.com/leanprover/lean4/releases/download/v$LEAN_VERSION/lean-$LEAN_VERSION-linux.tar.zst" "$archive" "$LEAN_SHA256"
-  if ! "$lean/bin/lean" --version 2> /dev/null | grep -q "version $LEAN_VERSION,"; then
+  lean_ver=$("$lean/bin/lean" --version 2> /dev/null || true)
+  if [[ "$lean_ver" != *"version $LEAN_VERSION,"* ]]; then
     command -v zstd > /dev/null || die "missing zstd, which unpacks the Lean release"
     rm -rf "$lean" "$tc/dl/lean-$LEAN_VERSION-linux"
     tar --zstd -xf "$archive" -C "$tc/dl"
     mv "$tc/dl/lean-$LEAN_VERSION-linux" "$lean"
   fi
-  "$lean/bin/lean" --version | grep -q "version $LEAN_VERSION," || die "unexpected lean"
+  lean_ver=$("$lean/bin/lean" --version) || die "unexpected lean"
+  [[ "$lean_ver" == *"version $LEAN_VERSION,"* ]] || die "unexpected lean"
 fi
 
-fetch "https://github.com/bazelbuild/bazel/releases/download/$BAZEL_VERSION/bazel-$BAZEL_VERSION-linux-x86_64" "$bin/bazel" "$BAZEL_SHA256"
-chmod +x "$bin/bazel"
-[ "$("$bin/bazel" --version)" = "bazel $BAZEL_VERSION" ] || die "unexpected bazel"
+if $want_bazel; then
+  mkdir -p "$bin"
+  fetch "https://github.com/bazelbuild/bazel/releases/download/$BAZEL_VERSION/bazel-$BAZEL_VERSION-linux-x86_64" "$bin/bazel" "$BAZEL_SHA256"
+  [ -x "$bin/bazel" ] || chmod +x "$bin/bazel"
+  [ "$("$bin/bazel" --version)" = "bazel $BAZEL_VERSION" ] || die "unexpected bazel"
+fi
 
-# Rattle needs GNU coreutils 8.31 or later. Some distributions (Ubuntu 26.04) ship uutils as `ls`, `sort`
-# and so on, with GNU's under a `gnu` prefix; put GNU's first for the bootstrap and for Bazel's actions.
-gnubin=$tc/gnubin
-# shellcheck disable=SC2010 # This asks which `ls` is installed, not what a directory holds.
-if ls --version 2> /dev/null | grep -q 'GNU coreutils'; then
-  gnupath=/usr/bin:/bin
-else
-  rm -rf "$gnubin"
-  mkdir -p "$gnubin"
-  for name in $COREUTILS; do
-    if [ -x "/usr/bin/gnu$name" ]; then ln -s "/usr/bin/gnu$name" "$gnubin/$name"; fi
+foundry_targets=()
+if $want_anvil; then foundry_targets+=(anvil); fi
+if $want_forge; then foundry_targets+=(forge); fi
+if $want_cast; then foundry_targets+=(cast); fi
+
+if [ "${#foundry_targets[@]}" -gt 0 ]; then
+  missing_foundry=()
+  for name in "${foundry_targets[@]}"; do
+    if ! foundry_binary_ok "$name"; then
+      missing_foundry+=("$name")
+    fi
   done
-  "$gnubin/ls" --version 2> /dev/null | grep -q 'GNU coreutils' || die "GNU coreutils not found"
-  gnupath=$gnubin:/usr/bin:/bin
-fi
-settings="# Written by scripts/setup-toolchain.sh for this machine. Put your own settings in user.bazelrc.
-build --action_env=PATH=$gnupath"
-if [ "$(cat "$root/rattle/setup.bazelrc" 2> /dev/null)" != "$settings" ]; then
-  printf '%s\n' "$settings" > "$root/rattle/setup.bazelrc"
+  if [ "${#missing_foundry[@]}" -gt 0 ]; then
+    mkdir -p "$bin" "$tc/dl"
+    foundry=$tc/dl/foundry-$FOUNDRY_VERSION.tgz
+    fetch "https://github.com/foundry-rs/foundry/releases/download/v$FOUNDRY_VERSION/foundry_v${FOUNDRY_VERSION}_linux_amd64.tar.gz" "$foundry" "$FOUNDRY_SHA256"
+    unpack_dir=$(mktemp -d "$tc/dl/foundry.XXXXXX")
+    if ! tar -xzf "$foundry" -C "$unpack_dir" "${missing_foundry[@]}"; then
+      rm -rf "$unpack_dir"
+      die "could not unpack Foundry binaries (${missing_foundry[*]})"
+    fi
+    for name in "${missing_foundry[@]}"; do
+      chmod +x "$unpack_dir/$name"
+      mv "$unpack_dir/$name" "$bin/$name"
+    done
+    rm -rf "$unpack_dir"
+  fi
+  for name in "${foundry_targets[@]}"; do
+    foundry_binary_ok "$name" || die "unexpected $name"
+  done
 fi
 
-if $with_rattle; then
+if $want_bazelrc; then
+  ensure_gnubin
+  settings="# Written by scripts/setup-toolchain.sh for this machine. Put your own settings in user.bazelrc.
+build --action_env=PATH=$gnupath"
+  if [ "$(cat "$root/rattle/setup.bazelrc" 2> /dev/null)" != "$settings" ]; then
+    printf '%s\n' "$settings" > "$root/rattle/setup.bazelrc"
+  fi
+fi
+
+if $want_rattle; then
   rattle=$root/vendor/rattle/rattle
   [ -f "$rattle/MODULE.bazel" ] || die "vendor/rattle is not checked out; run git submodule update --init"
   revision=$(git -C "$root/vendor/rattle" rev-parse HEAD)
@@ -164,7 +332,21 @@ if $with_rattle; then
   # compiler's source hash to equal rattle/COMPILER_HASH.
   cache=${XDG_CACHE_HOME:-$HOME/.cache}/rattle-evm/rattle-$RATTLE_REVISION
   stamp=$rattle/build/rattle-evm-revision
+  rattle_healthy=false
   if [ -x "$rattle/build/rattle" ] && [ "$(cat "$stamp" 2> /dev/null)" = "$RATTLE_REVISION" ]; then
+    if [ -f "$cache/rattle.sha256" ]; then
+      if (cd "$rattle/build" && sha256sum --check --quiet - 2> /dev/null) < "$cache/rattle.sha256"; then
+        rattle_healthy=true
+      else
+        echo "setup-toolchain: $rattle/build/rattle failed digest check; recovering" >&2
+      fi
+    elif "$rattle/build/rattle" --help > /dev/null 2>&1; then
+      rattle_healthy=true
+    else
+      echo "setup-toolchain: $rattle/build/rattle failed health check; recovering" >&2
+    fi
+  fi
+  if $rattle_healthy; then
     echo "Rattle is already built: $rattle/build/rattle" >&2
   elif [ -x "$cache/rattle" ]; then
     if ! (cd "$cache" && [ -f rattle.sha256 ] && sha256sum --check --quiet rattle.sha256); then
@@ -172,9 +354,10 @@ if $with_rattle; then
     fi
     echo "Reusing the Rattle compiler from $cache" >&2
     mkdir -p "$rattle/build"
-    cp "$cache/rattle" "$rattle/build/rattle"
+    cp -f "$cache/rattle" "$rattle/build/rattle"
     echo "$RATTLE_REVISION" > "$stamp"
   else
+    [ -n "$gnupath" ] || ensure_gnubin
     (cd "$root/vendor/rattle/antt" && rustup target add x86_64-unknown-linux-musl)
     (cd "$rattle" && PATH=$gnubin:$PATH ./bootstrap.sh)
     echo "$RATTLE_REVISION" > "$stamp"
