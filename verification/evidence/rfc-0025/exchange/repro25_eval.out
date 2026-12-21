@@ -1,0 +1,8 @@
+"[eval] default token, borrow:    ret 32 bytes, word 1"
+"[eval] optimized token, borrow:  unsupported pc=957 opcode=0x19"
+"[eval] optimized token, balance 5 (no borrow): ret 32 bytes, word 1"
+"[eval] default pool,   runMTx depth 2, min 906: ok word 906, 3 logs, reserves 1100/9094, trader Y 906"
+"[eval] default pool,   runMTx depth 2, min 907: revert 0 bytes"
+"[eval] optimized pool, runMTx depth 2, min 906: failed: unsupported pc=2260 opcode=0x8"
+"[eval] optimized pool, runMTx depth 2, min 907: failed: unsupported pc=2260 opcode=0x8"
+"[eval] optimized pool, single frame,   min 906: unsupported pc=2260 opcode=0x8"

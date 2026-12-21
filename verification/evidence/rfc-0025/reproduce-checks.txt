@@ -1,0 +1,30 @@
+clean-AB: bazel clean in rattle/
+clean-BA: bazel clean in rattle/
+ok   default counter: identical in all 4 passes (creation d5d07bef55463bbb…, runtime 5672c006032b7c6e…)
+ok   default add_two: identical in all 4 passes (creation f75fc810dea44bd6…, runtime 907a23dc3c64d527…)
+ok   default token: identical in all 4 passes (creation c901430d72695b48…, runtime f342f14a0cca63f3…)
+ok   default token_alt: identical in all 4 passes (creation a4fe48efbbdb97ac…, runtime 146046267f70cdb8…)
+ok   default pool: identical in all 4 passes (creation 31c3ad2fc536a191…, runtime 49fc8681a129f1c1…)
+ok   optimized counter: identical in all 4 passes (creation ee66f8796c516a0c…, runtime cf28a6a4a44bb2ab…)
+ok   optimized add_two: identical in all 4 passes (creation a00c0f9151f4011c…, runtime 30425ebe67cb1f86…)
+ok   optimized token: identical in all 4 passes (creation c160b431b5a578c9…, runtime 8c1c050feb1673e5…)
+ok   optimized token_alt: identical in all 4 passes (creation 7b0ba326dcf7ccdd…, runtime 8eace6565c64d9d0…)
+ok   optimized pool: identical in all 4 passes (creation 73c6641ab0426e78…, runtime f449a58da0e80f7b…)
+ok   default counter/creation.hex equals verification/evidence/rfc-0020/digests.tsv
+ok   default counter/runtime.hex equals verification/evidence/rfc-0020/digests.tsv
+ok   default counter/build.json equals verification/evidence/rfc-0020/digests.tsv
+ok   default add_two/creation.hex equals verification/evidence/rfc-0020/digests.tsv
+ok   default add_two/runtime.hex equals verification/evidence/rfc-0020/digests.tsv
+ok   default add_two/build.json equals verification/evidence/rfc-0020/digests.tsv
+ok   default token/creation.hex equals verification/evidence/rfc-0020/digests.tsv
+ok   default token/runtime.hex equals verification/evidence/rfc-0020/digests.tsv
+ok   default token/build.json equals verification/evidence/rfc-0020/digests.tsv
+ok   default token_alt/creation.hex equals verification/evidence/rfc-0020/digests.tsv
+ok   default token_alt/runtime.hex equals verification/evidence/rfc-0020/digests.tsv
+ok   default token_alt/build.json equals verification/evidence/rfc-0020/digests.tsv
+ok   default pool/creation.hex equals verification/evidence/rfc-0020/digests.tsv
+ok   default pool/runtime.hex equals verification/evidence/rfc-0020/digests.tsv
+ok   default pool/build.json equals verification/evidence/rfc-0020/digests.tsv
+ok   --profile fast rejected: error: invalid value 'fast' for '--profile <PROFILE>'
+passes: clean-AB warm-BA clean-BA warm-AB
+failures: 0
