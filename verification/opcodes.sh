@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Compare the model's step rules for the RFC 0008 stage 3 opcodes with Anvil.
+# Compare the model's step rules for the RFC 0008 stage 3 and RFC 0018 opcodes with Anvil.
 #
 #   verification/opcodes.sh --out <new-results-dir>
 #
 # `rattle-verify opcodes` prints each conformance program of RattleVerify/Conformance.lean with the
-# model's result. Each program is installed at the same fixed address on a private loopback Anvil
+# model's result, and `rattle-verify opcode-accounts` the accounts the call programs reach; those are
+# installed first with `anvil_setCode` at the addresses the model uses. Each program is installed at the same fixed address on a private loopback Anvil
 # node with `anvil_setCode`, then run by `eth_call` and by a mined transaction. The script compares
 # the return or revert data and, for a successful program, every log of the receipt in order: its
 # address, topics and data. Any other halt of the model must be an Anvil error and a failed receipt.
@@ -45,6 +46,13 @@ address=0x00000000000000000000000000000000c0ffee00
 from=0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266
 gas=0x1000000
 
+"$here/.lake/build/bin/rattle-verify" opcode-accounts >"$work/accounts.tsv"
+while IFS=$'\t' read -r account code; do
+  rpc anvil_setCode "$(jq -cn --arg a "$account" --arg c "$code" '[$a,$c]')" >/dev/null || die "anvil_setCode failed for $account"
+  installed=$(rpc eth_getCode "$(jq -cn --arg a "$account" '[$a,"latest"]')" | jq -r .result) || die "eth_getCode failed"
+  [[ $installed == "$code" ]] || die "the node did not install the code of $account"
+done <"$work/accounts.tsv"
+
 printf 'name\tcode\tmodel\tanvil\n' >"$work/results.tsv"
 while IFS=$'\t' read -r name code model; do
   rpc anvil_setCode "$(jq -cn --arg a "$address" --arg c "$code" '[$a,$c]')" >/dev/null || die "anvil_setCode failed"
@@ -81,8 +89,8 @@ mkdir "$stage"
 cp "$work/results.tsv" "$stage/"
 jq -n --arg anvil "$anvil_version" --arg cases "$cases" --arg revision "$revision" --argjson model_clean "$model_clean" \
   '{schema: "rattle-evm.opcodes/2", result: "agree", cases: ($cases | tonumber), anvil: $anvil, hardfork: "cancun",
-    method: "anvil_setCode of each program at a fixed address, then eth_call and a mined transaction on loopback",
-    columns: "name, code, model (RattleVerify.Evm.runTx with Keccak.keccak256), anvil (eth_call outcome and receipt logs)",
+    method: "anvil_setCode of the called accounts and of each program at fixed addresses, then eth_call and a mined transaction on loopback",
+    columns: "name, code, model (RattleVerify.Evm.runXTx with Keccak.keccak256 and Conformance.env), anvil (eth_call outcome and receipt logs)",
     provenance: {revision: $revision, verification_clean: $model_clean,
       invocation: "verification/opcodes.sh --out <new-dir>"}}' \
   >"$stage/summary.json"
