@@ -38,20 +38,23 @@ A PR that changes a shared compiler path (codegen, MIR reading, the plan, public
 
 ## Checks
 
-The rows whose CI column says yes are the **fast checks**. They need no toolchain beyond Rust (with the `rustfmt` and `clippy` components and a 1.89 toolchain), `python3` and shellcheck, and run in under a minute. Run them before every PR.
+The rows whose CI column says **`ci.yml`** are the **fast checks** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). They need no toolchain beyond Rust (with the `rustfmt` and `clippy` components and a 1.89 toolchain), `python3`, `jq` and shellcheck, and run in under a minute. Run them before every PR.
+
+Pull requests and pushes to `main` also run an independent **PR Anvil** workflow ([`.github/workflows/anvil.yml`](.github/workflows/anvil.yml)) that installs pinned `solc` 0.8.30 and Anvil 1.5.1 via `scripts/setup-toolchain.sh --evm-only` and runs the 43 ignored Anvil tests (`cargo test --locked -- --ignored`, including swap rollback and equivalent-work benchmarks). **Scheduled full verification** ([`.github/workflows/full-verification.yml`](.github/workflows/full-verification.yml)) runs `scripts/evidence-report.sh` on trusted `main` revisions (`schedule` and `workflow_dispatch`, never PRs) on a self-hosted runner (`>= 32 GiB` RAM, `>= 50 GiB` disk, `LEAN_NUM_THREADS=1`).
 
 | Check | Command | Needs | CI |
 | --- | --- | --- | --- |
-| Format | `cargo fmt --all -- --check` | no toolchain | yes |
-| Lints | `cargo clippy --locked --all-targets -- -D warnings` | no toolchain | yes |
-| Translator tests | `cargo test --locked` | no toolchain | yes |
-| Minimum Rust | `cargo +1.89 check --locked --all-targets` | no toolchain | yes |
-| Rustdoc | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps` | no toolchain | yes |
-| Shell | `shellcheck -x scripts/*.sh verification/*.sh` | no toolchain | yes |
-| Docs and agent entry points | `python3 -I scripts/check-docs.py` | no toolchain | yes |
+| Format | `cargo fmt --all -- --check` | no toolchain | `ci.yml` |
+| Lints | `cargo clippy --locked --all-targets -- -D warnings` | no toolchain | `ci.yml` |
+| Translator tests | `cargo test --locked` | no toolchain | `ci.yml` |
+| Minimum Rust | `cargo +1.89 check --locked --all-targets` | no toolchain | `ci.yml` |
+| Rustdoc | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps` | no toolchain | `ci.yml` |
+| Shell | `shellcheck -x scripts/*.sh verification/*.sh` | no toolchain | `ci.yml` |
+| Docs and agent entry points | `python3 -I scripts/check-docs.py` | no toolchain | `ci.yml` |
+| Anvil integration suite (43 tests) | `cargo test --locked -- --ignored`, after `eval "$(scripts/setup-toolchain.sh --env)"` | pinned `solc` 0.8.30, Anvil 1.5.1 | `anvil.yml` (PR) |
+| Evidence report gating | `scripts/test-evidence-report.sh` | `jq`, `rustfmt` | `ci.yml` |
 | Runtime proofs on translated fixtures | [verification README](verification/README.md#commands) | solc, Lean, Anvil ([resources](verification/README.md#resources)) | no |
-| Anvil tests | `cargo test --locked -- --ignored`, after `eval "$(scripts/setup-toolchain.sh --env)"` | solc, Anvil | no |
-| Checked builds, failure cases, all Lean bindings | `scripts/evidence-report.sh "$(mktemp -d)/report"` | everything, including Rattle | no |
+| Checked builds, benchmarks, failure cases, all Lean bindings | `scripts/evidence-report.sh "$(mktemp -d)/report"` | everything, including Rattle | `full-verification.yml` (scheduled on `main`) |
 
 Follow the [Rust standard](docs/standards/rust.md) in code you change. Document public interfaces with their units, invariants and errors. Each new check needs an example of the failure it reports and how to fix it, like the one in `scripts/check-docs.py`.
 
@@ -64,7 +67,7 @@ A reviewer checks the claim, not the diff alone. The [review guide](.agents/skil
 - Would a broken change fail at least one of the checks that ran?
 - Are skipped checks and known gaps stated?
 
-Expect questions about any expected result that changed. A PR that touches the compiler, a plan or the proofs states which local checks it ran and their results, because [CI runs only the fast checks](docs/verification-claims.md). The owner merges once CI passes and the claims match the evidence. There is no release process yet; see [maintenance](docs/maintenance.md).
+Expect questions about any expected result that changed. A PR that touches the compiler, a plan or the proofs states which local checks it ran and their results, because [PR CI runs only the fast checks and Anvil integration suite](docs/verification-claims.md); Rattle builds and Lean proofs run locally or on scheduled trusted revisions. The owner merges once CI passes and the claims match the evidence. There is no release process yet; see [maintenance](docs/maintenance.md).
 
 ## Hand off unfinished work
 

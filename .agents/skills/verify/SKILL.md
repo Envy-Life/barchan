@@ -9,7 +9,7 @@ Choose checks that can disprove the claim. Exercise the affected user path with 
 
 ## Translator
 
-Run the [fast checks](../../../CONTRIBUTING.md#checks) from the repository root; they need no pinned toolchain. Everything heavier, including the ignored tests, Rattle builds and the [runtime theorems](#specialized-checks), runs locally; report which of those you ran. [What each check establishes](../../../docs/verification-claims.md) lists every claim, its command and whether CI runs it.
+Run the [fast checks](../../../CONTRIBUTING.md#checks) from the repository root; they need no pinned toolchain. Pull requests also run the pinned `solc` and Anvil ignored test suite in [`.github/workflows/anvil.yml`](../../../.github/workflows/anvil.yml). Everything heavier — Rattle builds, checked deployments and the [runtime theorems](#specialized-checks) — runs locally (and on scheduled `main` runs in [`.github/workflows/full-verification.yml`](../../../.github/workflows/full-verification.yml)); report which of those you ran. [What each check establishes](../../../docs/verification-claims.md) lists every claim, its command and whether CI runs it.
 
 ## Run the CLI
 

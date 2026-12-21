@@ -1,12 +1,13 @@
-# Runtime proofs (RFC 0005, RFC 0008, RFC 0018)
+# Runtime proofs (RFC 0005, RFC 0008, RFC 0018, RFC 0020)
 
-This is a standalone Lean 4 project. It reads compiler artifacts but changes none of them, and it never builds them. It proves three groups of runtimes:
+This is a standalone Lean 4 project. It reads compiler artifacts but changes none of them, and it never builds them. It proves four groups of runtimes:
 
 - **[RFC 0005](../docs/rfcs/0005-runtime-proof.md).** The two RFC 0001 addition runtimes, `counter` (k = 1) and `add_two` (k = 2), agree with checked `u8` addition for every call.
 - **[RFC 0008](../docs/rfcs/0008-stateful-verification.md) stages 1–2.** The Wave 1 storage contracts (`stored_counter`, `stored_add_two`) and caller contracts (`caller_a`, `caller_b`) agree with an independent reference for every call and every initial storage. Their shared creation code installs exactly the runtime.
 - **RFC 0008 stage 3.** RFC 0007's `token` runtime and creation bytes perform the token specification for every call, every hash function and every storage that represents a ledger, and conserve the supply over any sequence of calls after deployment: the balance slots of the accounts the calls name sum to the deployed supply. An independent ledger, the storage relation, and the opcodes that contract plans, mappings and events emit support them; each opcode is compared with Anvil.
 - **[RFC 0018](../docs/rfcs/0018-wave-4-amm.md) phase 1.** The model gains `MUL`, `DIV`, `MOD`, `ADDRESS` and external calls, each compared with Anvil. `DIV` and `MOD` always pass Wave 4's division certificate. An independent pool specification is proved to quote swaps exactly, never lower the reserve product, and keep reserves equal to the pool's token balances and total shares equal to the providers' sum.
 - **RFC 0018 deployed behaviour.** The generated `pool` runtime's `swapXForY` and `swapYForX` perform `Spec.Pool.step`'s swap for every call, every storage that holds the tokens and reserves the plan names, and every environment, with the token calls' answers as explicit hypotheses. The pool's other eight endpoints and its creation code are not proved.
+- **[RFC 0020](../docs/rfcs/0020-wave-5-swap-verification.md).** Proves `token_alt`'s 1463-byte runtime under `rootsAlt = ⟨7, 3, 5⟩`, adds a depth-indexed multi-contract EVM model (`Multi.lean`) with bridge theorems to `Evm.runTx` and `Calls.runXTx`, and proves three-contract swap settlement (`SwapSettlement.lean`) across `(pool, token, token_alt)` in both token orders — deriving both token calls' return values, storage updates, logs and reverts directly from executing the bound token bytecodes with the pool as `CALLER`. Adds three-contract address and byte binding (`check.sh --swap`) and negative controls (`swap-mutants.sh`).
 
 ## Setup
 
@@ -30,7 +31,7 @@ Measured on 2026-12-21 on one x86-64 Linux machine (28 cores, 123 GiB RAM) at th
 | The same with `LEAN_NUM_THREADS=1` | 29 seconds (was 211s) | 2.2 GiB (was 14.7 GiB) |
 | Each later `check.sh` on the same build | Under 1 second | Small: both the axiom audit and kernel replay are reused |
 
-`leanchecker` replays every module in parallel; `check.sh` defaults `LEAN_NUM_THREADS` to `4` (override with `LEAN_NUM_THREADS=1` for 2.2 GiB peak memory). Lean itself takes about 3 GiB of disk and `.lake/build/lib` about 108 MiB (down from 209 MiB). With `LEAN_NUM_THREADS=1` or `2`, the full clean proof build and kernel replay now fit comfortably within 7 GiB.
+`leanchecker` replays every module in parallel; `check.sh` defaults `LEAN_NUM_THREADS` to `4` (override with `LEAN_NUM_THREADS=1` for 2.2 GiB peak memory). Lean itself takes about 3 GiB of disk and `.lake/build/lib` about 108 MiB (down from 209 MiB). With `LEAN_NUM_THREADS=1` or `2`, the full clean proof build and kernel replay now fit comfortably within 7 GiB; PR CI ([`ci.yml`](../.github/workflows/ci.yml) and [`anvil.yml`](../.github/workflows/anvil.yml)) stays fast without Rattle or Lean, while scheduled full verification ([`full-verification.yml`](../.github/workflows/full-verification.yml)) runs `scripts/evidence-report.sh` on trusted `main` revisions on a dedicated self-hosted runner (`>= 32 GiB` RAM for Rattle bootstrap, `>= 50 GiB` disk, `LEAN_NUM_THREADS=1`).
 
 ## Commands
 
@@ -69,11 +70,21 @@ verification/check.sh "$scratch/token" --deployment "$scratch/token-deployment.j
 verification/token-mutants.sh "$scratch/token" "$scratch/token-deployment.json" \
   "$scratch/token_alt" "$scratch/token_alt-deployment.json"   # rebuilds the token proofs 4 times
 for e in pool pool_alt; do target/debug/rattle-evm build "rattle/examples/$e" --out "$scratch"; done
-verification/check.sh "$scratch/pool"                          # binds the swap theorems
+verification/check.sh "$scratch/pool"                          # binds the RFC 0018 swap theorems
 verification/pool-mutants.sh "$scratch/pool" "$scratch/pool_alt" "$scratch/token"   # rebuilds the pool proofs 4 times
+verification/check.sh --swap "$scratch/pool" "$scratch/token" "$scratch/token_alt" \
+  --pool-addr 0x1111111111111111111111111111111111111111 \
+  --token-x-addr 0x2222222222222222222222222222222222222222 \
+  --token-y-addr 0x3333333333333333333333333333333333333333    # binds RFC 0020 3-contract swap settlement
+verification/check.sh --swap "$scratch/pool" "$scratch/token_alt" "$scratch/token" \
+  --pool-addr 0x1111111111111111111111111111111111111111 \
+  --token-x-addr 0x3333333333333333333333333333333333333333 \
+  --token-y-addr 0x2222222222222222222222222222222222222222    # swapped token order
+verification/swap-mutants.sh "$scratch/pool" "$scratch/token" "$scratch/token_alt" "$scratch/pool_alt"
 ```
 
-- **Exit codes.** `check.sh` exits 0 with a report, 2 with `MISMATCH <CODE>: <detail>` on stderr, or 1 for a missing tool or a usage error, such as a token build without `--deployment`, which is refused before the proof build. A failed run leaves no report. By default the report goes to a fresh directory `verification/reports/<crate>-<utc>-<n>/`; use `--out <dir>` to choose it. It is never written inside the artifact directory.
+- **Exit codes.** `check.sh` exits 0 with a report, 2 with `MISMATCH <CODE>: <detail>` on stderr, or 1 for a missing tool or a usage error, such as a token build without `--deployment`, which is refused before the proof build. A failed run leaves no report. By default the report goes to a fresh directory `verification/reports/<crate>-<utc>-<n>/` (or `verification/reports/swap-<utc>-<n>/` for `--swap`); use `--out <dir>` to choose it. It is never written inside any artifact directory.
+- **`--swap POOL TOKEN_X TOKEN_Y --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR`** binds RFC 0020's three-contract swap settlement theorems to a pool build, two token builds (`token` and `token_alt`, in either order) and their three pairwise distinct nonzero lowercase `0x`-prefixed 40-hex-digit addresses, writing a `rattle-evm.swap-proof/1` report. `--deployment` does not apply to `--swap`. Single-directory `check.sh <token_alt>` still rejects with `RUNTIME_NOT_PROVED` because `token_alt`'s creation code is not proved; `token_alt` binds through `--swap`.
 - **`--clean`** deletes `.lake` and rebuilds the proofs from scratch.
 - **Kernel replay.** `leanchecker` replays every module after each build. `check.sh` records the digest of the built `.olean` files and the Lean version in `.lake/leanchecker-replayed`, and skips the replay when that exact environment has already been replayed in this checkout; the report says so. `mutants.sh` runs `check.sh` once per control, so without this every control would replay the token proofs again. `--clean` always replays.
 - **`--deployment <record>`** is required for a token build and refused otherwise. `check.sh` runs `replay.sh` on the record. A record for other artifacts, an incomplete or malformed one, or one that disagrees with the model and the specification at any step, gives `MISMATCH DEPLOYMENT_MISMATCH`.
@@ -172,12 +183,16 @@ theorem token_lifecycle … :   -- deploy on fresh storage, then any admitted ca
 | --- | --- |
 | [`Evm.lean`](RattleVerify/Evm.lean) | Executable Cancun step rules for the opcodes these runtimes and their creation code reach: 256-bit wrapping words, stack order, zero-padded big-endian calldata loads, byte-addressed memory, storage, caller, origin, `CODECOPY`, instruction boundaries and jump destination analysis. `invalid`, `unsupported` and `outOfFuel` are distinct from `revert`. `runTx` adds commit and rollback; `create` runs init code. For stage 3 it adds `LT`, `ISZERO`, `AND`, `OR`, `SHL`, `KECCAK256` through `call.keccak`, `CODESIZE`, `POP`, `MLOAD`, every `PUSHn`, `DUPn` and `SWAPn`, and `LOG0` to `LOG4`. RFC 0018 adds `MUL`, `DIV` and `MOD` (both zero for a zero divisor) and `ADDRESS`. |
 | [`Calls.lean`](RattleVerify/Calls.lean) | RFC 0018's frame that calls out: the base frame plus the calls issued so far and the return data buffer, with `EXTCODESIZE`, `GAS`, `CALL`, `RETURNDATASIZE` and `RETURNDATACOPY` answered by an `Env`. `xstep` runs every other opcode with the base `exec`. `runXTx` commits storage, logs and the ordered call list only on success. |
+| [`Multi.lean`](RattleVerify/Multi.lean) | RFC 0020's depth-indexed multi-contract EVM model (`mrunFrom`, `runMTx`, `MTx.post`) over `code : Addr → List UInt8` and `world : Addr → Storage`, where `CALL` runs the callee's actual bytecode at depth `d` with `caller := call.address`, plus bridge theorems `mrunTx_of_runTx`, `worldEnv_wf`, `mrunFrom_eq_xrunFrom` and `runMTx_eq_runXTx`. |
 | [`Keccak.lean`](RattleVerify/Keccak.lean) | Keccak-256 for execution only. `rattle-verify` passes it as `call.keccak` when it runs the model; no theorem uses it. |
 | [`Spec/Token.lean`](RattleVerify/Spec/Token.lean) | The token's specified transactions: ABI decoding (exact length, clean addresses), the ledger step, the storage `commit` and the logs, and deployment with its argument checks. |
 | [`TokenBytes.lean`](RattleVerify/TokenBytes.lean) | RFC 0007's 1462-byte `token` runtime and 1602-byte creation code as literals (updated by RFC 0021's `map_slot` caching). |
+| [`TokenAltBytes.lean`](RattleVerify/TokenAltBytes.lean) | RFC 0020's 1463-byte `token_alt` runtime literal (raw SHA-256 `146046267f70cdb816616bc6cf7815b095133fd016d120305913f53bea504881`). |
 | [`Proof/DecodeTree.lean`](RattleVerify/Proof/DecodeTree.lean), [`Proof/HStep.lean`](RattleVerify/Proof/HStep.lean), [`Proof/HGo.lean`](RattleVerify/Proof/HGo.lean) | Linear `checkDecode` over balanced instruction/jumpdest lookup trees, and unification-based single-frame stepping for `Halts`. |
 | [`Proof/TokenDecode.lean`](RattleVerify/Proof/TokenDecode.lean), [`Proof/Token.lean`](RattleVerify/Proof/Token.lean), [`Proof/TokenMethods.lean`](RattleVerify/Proof/TokenMethods.lean), [`Proof/TokenPaths.lean`](RattleVerify/Proof/TokenPaths.lean) | Generated decode trees, the stepping tactics and limb helpers, and one lemma per outcome of each method. |
 | [`Proof/TokenCorrect.lean`](RattleVerify/Proof/TokenCorrect.lean), [`Proof/TokenStep.lean`](RattleVerify/Proof/TokenStep.lean), [`Proof/TokenCreate.lean`](RattleVerify/Proof/TokenCreate.lean) | The token theorems above. |
+| [`Proof/TokenAltDecode.lean`](RattleVerify/Proof/TokenAltDecode.lean), [`Proof/TokenAlt.lean`](RattleVerify/Proof/TokenAlt.lean), [`Proof/TokenAltMethods.lean`](RattleVerify/Proof/TokenAltMethods.lean), [`Proof/TokenAltPaths.lean`](RattleVerify/Proof/TokenAltPaths.lean), [`Proof/TokenAltCorrect.lean`](RattleVerify/Proof/TokenAltCorrect.lean) | RFC 0020's `token_alt` decode facts (generated by `rattle-verify token-alt-decode-facts`), stepping helpers, path lemmas, and `tokenAlt_correct`, `tokenAlt_step`, `tokenAlt_conservation` under `rootsAlt = ⟨7, 3, 5⟩`. |
+| [`Proof/SwapSettlement.lean`](RattleVerify/Proof/SwapSettlement.lean) | RFC 0020's three-contract swap settlement theorems (`swap*_settlement`, `swap*_settlement_inv`, `swap*_rollback_after_pull`, concrete `(token, token_alt)` specializations, and RFC 0020's six `example_swap*` corollaries). |
 | [`Replay.lean`](RattleVerify/Replay.lean) | `rattle-verify replay`, which `replay.sh` runs. |
 | [`Conformance.lean`](RattleVerify/Conformance.lean) | The 159 programs `opcodes.sh` runs: each stage 3 opcode at its boundaries, every `PUSHn`, `DUPn`, `SWAPn` and `LOGn`, an underflow for the last three families, the hash of each token event signature, and RFC 0018's 41: `MUL`, `DIV`, `MOD` at zero and maximal operands, `ADDRESS`, and calls to a callee that logs and echoes or reverts, to `INVALID`, to an empty account, with unaffordable value, with short output and with dirty address bits, then `RETURNDATACOPY` inside and past the buffer and `EXTCODESIZE`. The model runs them under `Conformance.env`, which runs each callee in the base model. |
 | [`Proof/XExec.lean`](RattleVerify/Proof/XExec.lean) | `XHalts`, the stepping relation of `Calls.lean`. `XHalts.base` crosses a base instruction with the base step fact; `ext_call`, `extcodesize`, `ext_gas`, `returndatasize` and `returndatacopy` cross the added ones under a hypothesis about the `Env`. |
@@ -198,7 +213,8 @@ At the time of writing:
 - `token_correct`, `token_step`, `token_conservation`, `token_create` and `token_lifecycle` use `[propext, Classical.choice, Quot.sound]`, and `create_R` uses `[propext, Quot.sound]`.
 - The pool runtime theorems `swapXForY_correct`, `swapYForX_correct`, `swapOk_iff_step`, `swapXForY_refines`, `swapYForX_refines`, `swapX_run`, `swapY_run`, `quote_call` and `settle_call` use `[propext, Classical.choice, Quot.sound]`, and `mul_add_ok` uses `[propext, Quot.sound]`.
 - The RFC 0018 theorems: `xstep_of_step`, `xstep_of_halt`, `xrunFrom_of_runFrom`, `exec_divmod_certificate` and the `XHalts` crossings use `[propext, Quot.sound]`; `divmod_certificate`, `certificate_unique` and `approve_pool_admitted` use `[propext]`; `swap_admitted`, `quote_product`, `accounting`, `accounting_fresh` and `final_burn` use `[propext, Classical.choice, Quot.sound]`; `max_div_half`, `example_quotes` and `example_liquidity` use none.
-- `check.sh --clean`, which rebuilds the project and replays it with `leanchecker`, took about 5 minutes before the pool, almost all of it in the token proofs. The pool adds about 4 minutes for its decode facts (`Proof/PoolDecode.lean`) and under a minute for its path proofs. A `check.sh` run on built proofs takes 70 to 120 seconds, most of it in `leanchecker`.
+- The RFC 0020 theorems (`tokenAlt_correct`, `tokenAlt_step`, `tokenAlt_conservation`, the `Multi.lean` bridge theorems, `token_implements`, `tokenAlt_implements`, the `swap*_settlement*` and `swap*_rollback_after_pull` theorems, and the six `example_swap*` corollaries) are all audited in [`Audit.lean`](Audit.lean) against the same `[propext, Classical.choice, Quot.sound]` allowlist.
+- Build and replay timings and peak memory at the current Lean pin are recorded in [Resources](#resources) (about 39 minutes and 14.5 GiB peak RAM for a clean `check.sh --clean`, 2 to 2.5 minutes for `leanchecker`, and about 1 second for subsequent `check.sh` runs that reuse the verified replay).
 
 ### RFC 0018 phase 1: calls out, the division certificate and pool accounting
 
@@ -297,7 +313,35 @@ theorem swapYForX_refines …     -- the same for .swap false, slots 3 and 2
 - Storage: `σ(0)` and `σ(1)` hold the token addresses, each below 2^160; `σ(2)` and `σ(3)` hold the reserves, each at most `CAP`. The runtime itself rejects a swap with an output reserve above `CAP`, which `Spec.Pool.step` does not check, so the reserve bound is a hypothesis rather than a revert case. RFC 0018's `Inv` keeps both reserves within `CAP`.
 - For `swapOk_iff_step` and the refines theorems only: `faults 0` and `faults 1` are false exactly when the environment `Answers` the pull and the payment; and when the environment answers a call, the `Spec.Ledger` of that token accepts it (does not revert). This is how a token is assumed to behave: it answers `true` exactly for the transfers its ledger performs.
 
-**Not proved: the link to the token runtimes.** The environment stands for both tokens, and no theorem here says that `Env.call` is what the `token` runtime does. `token_correct` (RFC 0008) covers the `token` bytes as a single frame; joining it to these theorems needs a model of several frames, in which the pool's `CALL` runs the token's code on the token's storage. Until then, the hypotheses on `Env` and `faults` above are assumptions, not consequences of the token theorems. Also not proved: `seed`, `addLiquidity`, `removeLiquidity` and the five views; the pool's creation code; calldata of other lengths; gas; and reentrancy, which `Calls.lean` excludes.
+**Not proved in RFC 0018: the link to the token runtimes.** In RFC 0018's single-contract theorems, the environment stands for both tokens, and `PoolCorrect.lean` alone does not say that `Env.call` is what the token runtimes do. RFC 0020 (next section) discharges those hypotheses for the bound `(pool, token, token_alt)` pair (in either token order) inside `Multi.lean`. Still not proved: `seed`, `addLiquidity`, `removeLiquidity` and the five views; the pool's creation code; calldata of other lengths; arbitrary token implementations; gas; and reentrancy.
+
+### RFC 0020: `token_alt` and three-contract swap settlement
+
+**`token_alt` runtime.** [`TokenAltBytes.lean`](RattleVerify/TokenAltBytes.lean) holds `Runtimes.tokenAlt`, the 1463-byte runtime `rattle-evm build rattle/examples/token_alt` writes (raw SHA-256 `146046267f70cdb816616bc6cf7815b095133fd016d120305913f53bea504881`), decoded in one linear kernel pass by [`Proof/TokenAltDecode.lean`](RattleVerify/Proof/TokenAltDecode.lean). [`Proof/TokenAltCorrect.lean`](RattleVerify/Proof/TokenAltCorrect.lean) proves `tokenAlt_correct`, `tokenAlt_step` and `tokenAlt_conservation` under `rootsAlt = ⟨7, 3, 5⟩` (supply at slot 7, balances at root 3, allowances at root 5), with the same structure and fuel/hash hypotheses as `token_correct`, `token_step` and `token_conservation`. Creation code for `token_alt` remains unproved, so single-directory `check.sh <token_alt>` still rejects with `RUNTIME_NOT_PROVED`; `token_alt` binds as part of three-contract swap binding (`check.sh --swap`).
+
+**Multi-contract EVM model.** [`Multi.lean`](RattleVerify/Multi.lean) defines depth-indexed execution (`mrunFrom`, `runMTx`, `MTx.post`) over `code : Addr → List UInt8` and `world : Addr → Storage`. At depth `0`, only base single-frame instructions execute. At depth `d + 1`, `EXTCODESIZE` reads `(code (a.setWidth 160)).length`, `CALL` executes `runMTx d` at the callee's address with `caller := call.address`, committing world storage and appending logs only on `.ret` and rolling back all contracts on `.revert` or failure, and `runMTx` commits the final world storage and logs only on top-level `.ret`. Bridge theorems connect the single-frame models without abstract token assumptions:
+
+- `mrunTx_of_runTx`: a single-frame `Evm.runTx` at `call.address` agrees with `runMTx d` when no external-call opcode is reached.
+- `worldEnv_wf`: the concrete `worldEnv` induced by `code` and `world₀` satisfies `EnvWF` whenever `∀ a, (code a).length < 2^256`.
+- `mrunFrom_eq_xrunFrom` and `runMTx_eq_runXTx`: depth-`(d + 1)` execution agrees with `Calls.runXTx` over `worldEnv` whenever every issued call is independent of `call.address`'s own storage (non-reentrant with respect to the caller).
+
+**Three-contract swap settlement.** [`Proof/SwapSettlement.lean`](RattleVerify/Proof/SwapSettlement.lean) proves `token_implements` and `tokenAlt_implements` (`ImplementsToken`), then composes `Runtimes.pool` with the two token runtimes inside `runMTx`:
+
+- **General settlement:** `swapXForY_settlement` and `swapYForX_settlement` prove exact agreement of `runMTx (d + 1)` with `Spec.Pool.step` (`faults := fun _ => false`) on return or revert data, ordered logs (input token `Transfer`, output token `Transfer`, pool `Swap`), pool reserves, both token storage relations, frame preservation for unrelated slots and accounts, total supply preservation, reserve-product monotonicity, and full multi-contract rollback on any revert.
+- **Invariants and conservation:** `swapXForY_settlement_inv` and `swapYForX_settlement_inv` preserve `Proof.Pool.Inv` and both `Proof.Ledger.Inv` invariants, concrete reserve-to-balance tracking, and supply conservation across both tokens.
+- **Explicit rollback across calls:** `swapXForY_rollback_after_pull` and `swapYForX_rollback_after_pull` prove that when the input token's `transferFrom(caller, pool, d)` succeeds and the output token's `transfer(caller, out)` reverts, the outer transaction returns `.revert []` and restores all three contracts' storage completely, including the input token's balances and allowance.
+- **Concrete bound pairs:** `swapXForY_settlement_token_tokenAlt`, `swapYForX_settlement_token_tokenAlt`, `swapXForY_settlement_tokenAlt_token` and `swapYForX_settlement_tokenAlt_token` instantiate the settlement theorems for `(Runtimes.pool, Runtimes.token, Runtimes.tokenAlt)` in both token orders.
+- **RFC 0020 showcase corollaries:** `example_swapX_100_906`, `example_swapX_100_907_revert`, `example_swapX_allow99_revert`, `example_swapY_100_9`, `example_swapX_pow80_997` and `example_swapX_pow80_sub1_996` execute all six cases of RFC 0020's table directly in `runMTx`.
+
+**Every hypothesis.**
+
+- Execution bounds: call depth `1 ≤ depth` (`depth = d + 1`), `2000 ≤ poolFuel`, `2000 ≤ tokenFuel` (with `tokenFuel ≤ calleeFuel`), and arbitrary `gas : List CallRecord → Nat → Word`.
+- Addresses and code: pairwise distinct nonzero addresses `pool ≠ tokenX`, `pool ≠ tokenY`, `tokenX ≠ tokenY` (below `2^160`); exact bound runtimes installed at those three addresses (`Runtimes.pool`, `Runtimes.token`, `Runtimes.tokenAlt`); and `∀ a, (code a).length < 2^256`.
+- Call shape: `call.address = pool`, ABI-shaped 68-byte calldata with selector `0xc7f8a78d` (`swapXForY`) or `0x31018339` (`swapYForX`).
+- Initial state: pool storage slots 0–3 hold `tokenX`, `tokenY`, and reserves `rx, ry ≤ CAP = 2^112 − 1`; token storages represent `w.lx` and `w.ly` via `R` with `Distinct` on `K` containing `pool` and `call.caller`.
+- For `swap*_settlement_inv` only: `Proof.Pool.Inv`, `Proof.Ledger.Inv` on both tokens, and `call.caller ≠ pool`.
+
+**Explicit exclusions.** Pool creation code; `seed`, `addLiquidity`, `removeLiquidity` and the five views; `token_alt` creation code; arbitrary token implementations outside `token` and `token_alt`; reentrancy; formal gas accounting; and compiler-wide correctness.
 
 ## Binding rules
 
@@ -356,6 +400,14 @@ For the pool:
 
 The report names `swapXForY_correct`, lists the five pool theorems and every hypothesis, and says what they exclude. No deployment record is read.
 
+### Three-contract swap binding (RFC 0020)
+
+`check.sh --swap POOL_DIR TOKEN_X_DIR TOKEN_Y_DIR --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR` runs `rattle-verify bind-swap` (`Binder.bindSwap` in [`Bind.lean`](RattleVerify/Bind.lean)):
+
+- **Addresses.** Each address must be `0x` followed by 40 lowercase hex digits (`ADDRESS_FORMAT`), nonzero, and pairwise distinct (`ADDRESS_MISMATCH`).
+- **Directories.** All three directories undergo Schema 4 integrity, target/tool, `EVM.json` and source-status checks. `pool` must have crate `pool`, the ten canonical pool endpoints and ABI, storage roots 0–5 (`PLAN_MISMATCH`), and `runtime.hex` equal to `Runtimes.pool` (`RUNTIME_NOT_PROVED`). Each token position (`token_x`, `token_y`) must have crate `token` or `token_alt`, the proved token endpoints and ABI, the matching storage roots and plan (`⟨0, 1, 2⟩` for `token`, `⟨7, 3, 5⟩` for `token_alt`), and `runtime.hex` equal to `Runtimes.token` or `Runtimes.tokenAlt` respectively.
+- **Report.** Writes `rattle-evm.swap-proof/1`, naming the matching primary theorem (`swapXForY_settlement_token_tokenAlt` or `swapXForY_settlement_tokenAlt_token`, or `swapXForY_settlement` if both positions use the same token crate), all bound theorems and their audited axioms, all three contract digests and addresses, hypotheses, scope, and trust boundary.
+
 Mismatch codes, in the order they are checked:
 
 | Area | Codes |
@@ -364,6 +416,7 @@ Mismatch codes, in the order they are checked:
 | MIR | `MIR_HEADER`, `MIR_FUNCTION_COUNT`, `MIR_SIGNATURE`, `MIR_LOCALS`, `MIR_OP`, `MIR_MODE`, `MIR_TYPE`, `MIR_SHAPE`, `MIR_CONSTANT` |
 | Schema 3 configuration | `WRAPPER_MISMATCH` (configuration differs, is unproved, or names the other caller runtime) |
 | Schema 4 | `WRAPPER_MISMATCH`, `ABI_MISMATCH`, then `RUNTIME_NOT_PROVED`, `CREATION_MISMATCH`, `PLAN_MISMATCH`, `MANIFEST_FIELD` (crate), then `DEPLOYMENT_MISMATCH` after the proof checks |
+| Three-contract swap (`--swap`) | `ADDRESS_FORMAT`, `ADDRESS_MISMATCH`, then the Schema 4 checks on `pool`, `token_x` and `token_y` |
 | Runtime | `RUNTIME_FORMAT`, `RUNTIME_NOT_PROVED`, `MIR_RUNTIME_MISMATCH` |
 | Creation | `CREATION_MISMATCH` |
 | Proof and report | `KERNEL_CHECK`, `AXIOM_FORBIDDEN`, `REPORT_EXISTS` |
@@ -376,11 +429,11 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
 
 - **`Binder.parseMir`.** It maps `mir.txt` text to a `Mir.Op` term; from that term on, everything is kernel-checked. The binder's other comparisons run as compiled Lean.
 - **`Binder.literalFor` and `theoremFor`, `storedFor` and `callerFor`.** These tables tie the MIR constant k, and for callers the configured address, to a runtime literal and its theorem. `mir_agrees` and the runtime theorems share `checkedAdd`, but no single Lean theorem connects a parsed MIR term to the runtime.
-- **`Binder.bindWrapped`, `Binder.bindToken` and `Binder.bindPool`.** They compare `EVM.json`, `endpoints`, `abi.json` and the token's or the pool's storage plan with the proved configuration. That comparison runs as compiled Lean.
+- **`Binder.bindWrapped`, `Binder.bindToken`, `Binder.bindPool` and `Binder.bindSwap`.** They compare addresses, `EVM.json`, `endpoints`, `abi.json` and the token's or the pool's storage plan with the proved configuration. That comparison runs as compiled Lean.
 - **`replay.sh` and `rattle-verify replay`.** They compare a deployment record with the model and the specification as compiled Lean. The theorems do not depend on them.
 - **`sha256sum`.** It produces the integrity digests. A wrong digest can cause a false failure but cannot bind the wrong bytes, because binding compares the whole runtime.
 - **`Env` as a description of the world a contract calls.** A theorem over `Calls.lean` holds for every `Env` its hypotheses allow. Every call appends to the call list, so along one execution each `Env.call` question is asked once, and the answers a real execution receives form an `Env`, provided there are no callbacks into the frame. Code sizes cannot change between two calls. `GAS` is the exception: two readings at the same pc between the same calls can differ on a real node, so a theorem whose runtime lets a `GAS` reading reach anything but `CALL`'s ignored gas argument assumes they do not.
-- **`RattleVerify.Evm` as a description of Cancun.** For these opcodes the model is checked against Anvil 1.5.1 (`anvil-compare.sh`). The recorded results are in [`evidence/`](evidence/). That is evidence, not proof.
+- **`RattleVerify.Evm` and `RattleVerify.Multi` as a description of Cancun.** For these opcodes the model is checked against Anvil 1.5.1 (`anvil-compare.sh`). The recorded results are in [`evidence/`](evidence/). That is evidence, not proof.
   - **Addition runtimes:** 267 cases per runtime.
   - **Storage runtimes:** 90 cases per runtime. Each sets slot 0 to a value from 0 through 2²⁵⁶ − 1 with `anvil_setStorageAt`, then sends a mined transaction.
   - **Caller runtimes:** 91 cases per runtime, including callers that differ from the allowed address only in the top bit, the lowest bit or the four bytes above bit 127. Origins differ from the caller through a forwarder contract.
@@ -392,10 +445,10 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
 **Out of scope:**
 
 - gas accounting, including the EIP-2200 rule that `SSTORE` fails with 2300 gas or less
-- multi-frame execution beyond `Calls.lean`'s `Env` (reentrancy, callbacks, `STATICCALL`, `DELEGATECALL`, `CREATE`) and account state beyond one storage map: balances, nonces and code of other accounts
+- multi-frame execution beyond `Calls.lean` and `Multi.lean` (reentrancy, callbacks, `STATICCALL`, `DELEGATECALL`, `CREATE`) and account state beyond per-account storage maps and code: balances and nonces
 - the deployment transaction beyond the init code's own result
-- `token_alt`, which only the replay covers
-- the pool's endpoints other than the two swaps, the pool's creation code, `pool_alt`, and the token runtimes as the pool's callees (see the pool section)
+- `token_alt` creation code (its runtime is proved under `rootsAlt = ⟨7, 3, 5⟩` and binds via `--swap`; its creation code is only replayed)
+- the pool's endpoints other than the two swaps, the pool's creation code, `pool_alt`, and arbitrary token implementations outside the bound `(token, token_alt)` pair
 - Keccak collision resistance: the token theorems assume `Distinct` instead
 - correctness of the compiler for other programs
 - correspondence between checked and exported MIR. Since RFC 0017 the build prints `mir.txt` from the MIR a Rattle verdict checked and records that file's digest as `proof.crate.verified_mir`, but this checker does not read it
@@ -485,3 +538,20 @@ Given the `pool`, `pool_alt` and `token` directories, `pool-mutants.sh` runs the
 | The token's runtime in the pool build | `RUNTIME_NOT_PROVED`, kernel rejects | `mul_add_ok` |
 | `pool_alt` (endpoints in another order) | `ABI_MISMATCH` | — |
 | reserveX and reserveY at swapped roots in both configuration files | `PLAN_MISMATCH` | — |
+
+Given the `pool`, `token`, `token_alt` and `pool_alt` directories, `swap-mutants.sh` runs 23 controls for RFC 0020's three-contract swap binding (2 positive controls, 19 negative binding/address/plan/digest/report controls, and 2 isolated kernel controls). For the kernel control, the script copies the proof project, verifies `TokenAltBytes.lean` and `rattle-verify token-alt-decode-facts` round-trip cleanly, substitutes a 1-byte mutated `token_alt` runtime (`0x03 → 0x04` at `0x0328` in `transfer`), requires `lake build RattleVerify.Proof.TokenAltCorrect` to fail, and then restores the original files to confirm a clean build.
+
+| Control | Expected |
+| --- | --- |
+| Positive `(pool, token, token_alt)` and `(pool, token_alt, token)` with three distinct nonzero addresses (2 controls) | exit 0, valid `rattle-evm.swap-proof/1` report bound to `swapXForY_settlement_token_tokenAlt` / `swapXForY_settlement_tokenAlt_token` (10 theorems) |
+| Pool 1-byte mutated (`0x0c7b` `0x02 → 0x03`, resealed); `pool_alt` runtime or `token` runtime copied into pool dir (resealed) | `RUNTIME_NOT_PROVED` |
+| `pool_alt` directory in pool position | `ABI_MISMATCH` |
+| `token_x` 1-byte mutated (`0x0328` `0x01 → 0x03`, resealed) or replaced with `token_alt` runtime (resealed) | `RUNTIME_NOT_PROVED` |
+| `token_y` 1-byte mutated (`0x0328` `0x03 → 0x04`, resealed) or replaced with `token` runtime (resealed) | `RUNTIME_NOT_PROVED` |
+| Mutated `token_alt` runtime (`0x0328` `0x03 → 0x04`) in isolated proof project with regenerated `TokenAltDecode.lean`, then clean restoration (2 controls) | kernel rejects mutated build; restored `TokenAltCorrect` builds cleanly |
+| Equal address pairs (`pool == token_x`, `pool == token_y`, `token_x == token_y`) or zero address (4 controls) | `ADDRESS_MISMATCH` |
+| Short (`0x1234`) or uppercase (`0xAAAA…`) address (2 controls) | `ADDRESS_FORMAT` |
+| `token_alt` supply root mutated (`7 → 8`, resealed); `pool` reserve roots swapped (`2 ↔ 3`, resealed) (2 controls) | `PLAN_MISMATCH` |
+| Unresealed 1-byte mutation in `token_alt/runtime.hex` | `DIGEST_MISMATCH` |
+| `--out` pointing inside `token_alt` through a symlink | refused, exit 1, nothing written |
+| Reusing an existing report directory | `REPORT_EXISTS` |
