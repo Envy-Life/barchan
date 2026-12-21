@@ -452,9 +452,6 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     if export.package() != krate.package {
         bail!("{export_target} exported {}, which is not in {}", export.target, krate.package);
     }
-    if bazel.nonempty_list_attributes(&export.target)?.iter().any(|a| a == "unproved") {
-        bail!("{} lists unproved modules; rattle-evm needs a fully proved crate", export.target);
-    }
     validate_export(&export)?;
     let mut models = vec![];
     for f in &export.functions {

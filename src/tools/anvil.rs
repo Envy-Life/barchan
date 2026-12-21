@@ -1,17 +1,16 @@
 //! A disposable, loopback-only Anvil node.
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Value, json};
 
+use super::VersionCache;
 use crate::address::Address;
 use crate::codegen::abi;
 
@@ -33,18 +32,7 @@ const RECEIPT_WAIT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const RPC_BATCH_LIMIT: usize = 512;
 
-type VersionKey = (PathBuf, Option<SystemTime>, u64);
-
-fn version_cache() -> &'static Mutex<HashMap<VersionKey, ()>> {
-    static CACHE: OnceLock<Mutex<HashMap<VersionKey, ()>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn cache_key(program: &Path) -> Option<VersionKey> {
-    let canonical = program.canonicalize().ok()?;
-    let meta = std::fs::metadata(&canonical).ok()?;
-    Some((canonical, meta.modified().ok(), meta.len()))
-}
+static VERSION_CACHE: VersionCache = VersionCache::new();
 
 /// One read-only query in a JSON-RPC batch (`Node::read_batch`).
 pub enum ReadQuery<'a> {
@@ -163,23 +151,16 @@ pub enum Outcome {
 }
 
 pub fn check_version(anvil: &Path) -> Result<()> {
-    let key = cache_key(anvil);
-    if let Some(ref k) = key
-        && version_cache().lock().unwrap_or_else(|e| e.into_inner()).contains_key(k)
-    {
-        return Ok(());
-    }
-    let out =
-        Command::new(anvil).arg("--version").output().with_context(|| format!("could not run {}", anvil.display()))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let first = text.lines().next().unwrap_or("?");
-    if !out.status.success() || !first.contains(&format!("{VERSION}-v{VERSION}")) {
-        bail!("{} is not Anvil {VERSION}: {first}", anvil.display());
-    }
-    if let Some(k) = key {
-        version_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(k, ());
-    }
-    Ok(())
+    VERSION_CACHE.check(anvil, |p| {
+        let out =
+            Command::new(p).arg("--version").output().with_context(|| format!("could not run {}", p.display()))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let first = text.lines().next().unwrap_or("?");
+        if !out.status.success() || !first.contains(&format!("{VERSION}-v{VERSION}")) {
+            bail!("{} is not Anvil {VERSION}: {first}", p.display());
+        }
+        Ok(())
+    })
 }
 
 impl Node {

@@ -1,7 +1,7 @@
 //! Runs Bazel in the `rattle/` module, which builds and proves the Rattle crates against vendor/rattle.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,17 +19,58 @@ pub struct Bazel {
     /// The module root, holding MODULE.bazel.
     pub module: PathBuf,
     pub program: PathBuf,
+    /// Optional isolated Bazel `--output_base` (e.g. for clean-build comparisons).
+    pub output_base: Option<PathBuf>,
     exec_root: OnceCell<PathBuf>,
 }
 
+/// Captures a failed `bazel build` invocation along with its stderr and stdout for structured diagnostics.
+#[derive(Debug, Clone)]
+pub struct BuildFailure {
+    /// The Bazel target label that failed to build.
+    pub target: String,
+    /// Exit status description from the child process.
+    pub status: String,
+    /// Combined stderr and stdout captured from Bazel and Rattle.
+    pub output: String,
+}
+
+impl std::fmt::Display for BuildFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "bazel build {} failed ({})", self.target, self.status)
+    }
+}
+
+impl std::error::Error for BuildFailure {}
+
 impl Bazel {
     pub fn new(module: PathBuf, program: PathBuf) -> Self {
-        Self { module, program, exec_root: OnceCell::new() }
+        Self { module, program, output_base: None, exec_root: OnceCell::new() }
+    }
+
+    /// Configures an explicit Bazel `--output_base` directory (startup option before the command verb).
+    /// Relative paths are resolved against the current working directory so Bazel never creates an output
+    /// tree inside the compiler's `rattle/` module.
+    pub fn with_output_base(mut self, output_base: Option<PathBuf>) -> Self {
+        self.output_base = output_base.filter(|p| !p.as_os_str().is_empty()).map(|p| {
+            if p.is_absolute() {
+                p
+            } else if let Ok(cwd) = std::env::current_dir() {
+                cwd.join(p)
+            } else {
+                p
+            }
+        });
+        self
     }
 
     fn command(&self, verb: &str) -> Command {
         let mut c = Command::new(&self.program);
-        c.current_dir(&self.module).arg(verb).arg("--color=no").arg("--curses=no");
+        c.current_dir(&self.module);
+        if let Some(ref base) = self.output_base {
+            c.arg(format!("--output_base={}", base.display()));
+        }
+        c.arg(verb).arg("--color=no").arg("--curses=no");
         c
     }
 
@@ -46,7 +87,7 @@ impl Bazel {
 
     /// The Bazel version the module pins in `.bazelversion`, or an empty string if it has none.
     pub fn pinned_version(&self) -> String {
-        std::fs::read_to_string(self.module.join(".bazelversion")).unwrap_or_default().trim().to_owned()
+        fs::read_to_string(self.module.join(".bazelversion")).unwrap_or_default().trim().to_owned()
     }
 
     /// Fails with the command that fixes it when the module can't build: no Rattle checkout, no
@@ -98,9 +139,19 @@ impl Bazel {
             cmd.arg(format!("--output_groups={additive}"));
         }
         cmd.arg(format!("--build_event_json_file={}", bep_path.display())).arg(target);
-        let status = cmd.status().with_context(|| format!("could not run {}", self.program.display()))?;
-        if !status.success() {
-            bail!("bazel build {target} failed ({status})");
+        let out = cmd.output().with_context(|| format!("could not run {}", self.program.display()))?;
+        if !out.status.success() {
+            let mut combined = String::from_utf8_lossy(&out.stderr).into_owned();
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if !stdout.trim().is_empty() {
+                if !combined.is_empty() && !combined.ends_with('\n') {
+                    combined.push('\n');
+                }
+                combined.push_str(&stdout);
+            }
+            return Err(
+                BuildFailure { target: target.to_owned(), status: out.status.to_string(), output: combined }.into()
+            );
         }
         let text = fs::read_to_string(&bep_path)
             .with_context(|| format!("could not read Bazel build event file {}", bep_path.display()))?;
@@ -158,25 +209,6 @@ impl Bazel {
             [one] => Ok(one.clone()),
             files => bail!("{target} has {} files in output group `{group}`, expected one: {files:?}", files.len()),
         }
-    }
-
-    /// The names of a rule's attributes that are set to a non-empty list, from `bazel query --output=build`.
-    pub fn nonempty_list_attributes(&self, label: &str) -> Result<Vec<String>> {
-        let out = self
-            .command("query")
-            .args(["--output=build", label])
-            .output()
-            .with_context(|| format!("could not run {}", self.program.display()))?;
-        if !out.status.success() {
-            bail!("bazel query {label} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
-        }
-        let text = String::from_utf8(out.stdout)?;
-        Ok(text
-            .lines()
-            .filter_map(|l| l.strip_prefix("  ")?.split_once(" = ["))
-            .filter(|(_, rest)| !rest.starts_with(']'))
-            .map(|(name, _)| name.to_owned())
-            .collect())
     }
 
     pub fn info(&self, key: &str) -> Result<PathBuf> {
@@ -297,7 +329,7 @@ fn parse_bep_outputs(text: &str, target: &str, groups: &[&str]) -> Result<BTreeM
     for group in groups {
         let mut files = vec![];
         if let Some(root_ids) = group_sets.get(*group) {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             let mut stack: Vec<&str> = root_ids.iter().rev().map(String::as_str).collect();
             while let Some(id) = stack.pop() {
                 if !seen.insert(id) {
@@ -356,5 +388,21 @@ mod tests {
         let got = parse_bep_outputs(bep, "//examples/counter:evm", &["export", "theorem"]).unwrap();
         assert_eq!(got["export"], vec![PathBuf::from("/tmp/a b/evm.txt")]);
         assert_eq!(got["theorem"], vec![PathBuf::from("/tmp/x/thm"), PathBuf::from("/tmp/a b/evm.txt")]);
+    }
+
+    #[test]
+    fn with_output_base_filters_empty_and_resolves_relative() {
+        let mk = |base| Bazel::new(PathBuf::from("rattle"), PathBuf::from("bazel")).with_output_base(base);
+
+        assert_eq!(mk(None).output_base, None);
+        assert_eq!(mk(Some(PathBuf::from(""))).output_base, None);
+
+        let abs = PathBuf::from("/tmp/rattle-evm-output-base");
+        assert_eq!(mk(Some(abs.clone())).output_base, Some(abs));
+
+        let cwd = std::env::current_dir().unwrap();
+        let rel = mk(Some(PathBuf::from("relative/base"))).output_base.unwrap();
+        assert!(rel.is_absolute());
+        assert_eq!(rel, cwd.join("relative/base"));
     }
 }

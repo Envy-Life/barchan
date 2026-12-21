@@ -119,12 +119,22 @@ def _verdict_mir(ctx, program, theorems):
     )
     return verified
 
+def _no_unproved_modules_impl(target, ctx):
+    if getattr(ctx.rule.attr, "unproved", []):
+        fail("//%s:%s lists unproved modules; rattle-evm needs a fully proved crate" % (
+            target.label.package,
+            target.label.name,
+        ))
+    return []
+
+_no_unproved_modules = aspect(implementation = _no_unproved_modules_impl)
+
 _rattle_evm_export = rule(
     doc = "Functions of a proved crate, in rattle-evm's MIR export format, as a verdict checked them.",
     implementation = _export_impl,
     attrs = LIMIT_ATTRIBUTES | {
         # Requiring ProofInfo refuses `proved = False` crates, which don't provide it.
-        "crate": attr.label(mandatory = True, providers = [CrateInfo, ProofInfo]),
+        "crate": attr.label(mandatory = True, providers = [CrateInfo, ProofInfo], aspects = [_no_unproved_modules]),
         "functions": attr.string_list(mandatory = True, allow_empty = False),
         "harness": attr.label(mandatory = True, providers = [ProofInfo]),
         "_exporter": attr.label(default = "//export:rattle_evm_export", executable = True, cfg = "exec"),
