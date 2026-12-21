@@ -1,30 +1,18 @@
 //! Runs a pinned `solc` in standard JSON mode on a Yul object, or on a hand-written Solidity contract (RFC 0018).
 
-use std::collections::HashMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
+use super::VersionCache;
+
 pub const VERSION: &str = "0.8.30+commit.73712a01";
 pub const EVM_VERSION: &str = "cancun";
 
-type VersionKey = (PathBuf, Option<SystemTime>, u64);
-
-fn version_cache() -> &'static Mutex<HashMap<VersionKey, ()>> {
-    static CACHE: OnceLock<Mutex<HashMap<VersionKey, ()>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn cache_key(program: &Path) -> Option<VersionKey> {
-    let canonical = program.canonicalize().ok()?;
-    let meta = std::fs::metadata(&canonical).ok()?;
-    Some((canonical, meta.modified().ok(), meta.len()))
-}
+static VERSION_CACHE: VersionCache = VersionCache::new();
 
 pub struct Compiled {
     pub creation: Vec<u8>,
@@ -34,23 +22,16 @@ pub struct Compiled {
 /// Fails unless `solc --version` reports exactly the pinned release. Verified binaries are cached by
 /// canonical path, modification time and byte length so repeated compiles do not respawn `solc --version`.
 pub fn check_version(solc: &Path) -> Result<()> {
-    let key = cache_key(solc);
-    if let Some(ref k) = key
-        && version_cache().lock().unwrap_or_else(|e| e.into_inner()).contains_key(k)
-    {
-        return Ok(());
-    }
-    let out =
-        Command::new(solc).arg("--version").output().with_context(|| format!("could not run {}", solc.display()))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let found = text.lines().find_map(|l| l.strip_prefix("Version: ")).unwrap_or("unknown").trim();
-    if !out.status.success() || !found.starts_with(VERSION) {
-        bail!("{} is solc {found}; this build requires solc {VERSION}", solc.display());
-    }
-    if let Some(k) = key {
-        version_cache().lock().unwrap_or_else(|e| e.into_inner()).insert(k, ());
-    }
-    Ok(())
+    VERSION_CACHE.check(solc, |p| {
+        let out =
+            Command::new(p).arg("--version").output().with_context(|| format!("could not run {}", p.display()))?;
+        let text = String::from_utf8_lossy(&out.stdout);
+        let found = text.lines().find_map(|l| l.strip_prefix("Version: ")).unwrap_or("unknown").trim();
+        if !out.status.success() || !found.starts_with(VERSION) {
+            bail!("{} is solc {found}; this build requires solc {VERSION}", p.display());
+        }
+        Ok(())
+    })
 }
 
 /// Compiles the Yul `object` in `yul`, a source named `file_name`, without the optimizer.

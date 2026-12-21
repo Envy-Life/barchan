@@ -4,6 +4,8 @@
 //! and any difference between the two stops the build, so the proofs, the export and the fingerprints describe
 //! one state of the crate.
 
+use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +14,15 @@ use anyhow::{Context, Result};
 use crate::artifacts::sha256_hex;
 use crate::tools::bazel::CrateDir;
 use crate::wrapper::{self, Source};
+
+/// Standard source subdirectories scanned inside a crate or external project.
+pub(crate) const SOURCE_DIRS: [&str; 4] = ["src", "specs", "lemmas", "proofs"];
+
+/// Whether a directory entry name is a hidden file or editor backup skipped during source walks.
+pub(crate) fn is_ignored_entry(name: &OsStr) -> bool {
+    let s = name.to_string_lossy();
+    s.starts_with('.') || s.ends_with('~')
+}
 
 /// The SHA-256 digest of a file, in lowercase hex.
 pub fn digest(path: &Path) -> Result<String> {
@@ -25,9 +36,7 @@ pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
     fn walk(d: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         for e in fs::read_dir(d).with_context(|| format!("could not read {}", d.display()))? {
             let e = e?;
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with('.') || name.ends_with('~') {
+            if is_ignored_entry(&e.file_name()) {
                 continue;
             }
             if e.file_type()?.is_dir() { walk(&e.path(), out)? } else { out.push(e.path()) }
@@ -40,7 +49,7 @@ pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
             files.push(krate.dir.join(source.file_name()));
         }
     }
-    for sub in ["src", "specs", "lemmas", "proofs"] {
+    for sub in SOURCE_DIRS {
         let d = krate.dir.join(sub);
         if d.is_dir() {
             walk(&d, &mut files)?;
@@ -57,10 +66,12 @@ pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
 
 /// The names of inputs added, removed or changed between two `snapshot`s.
 pub fn changed(before: &[(String, String)], after: &[(String, String)]) -> Vec<String> {
+    let before_set: HashSet<&(String, String)> = before.iter().collect();
+    let after_set: HashSet<&(String, String)> = after.iter().collect();
     let mut names: Vec<String> = before
         .iter()
-        .filter(|e| !after.contains(e))
-        .chain(after.iter().filter(|e| !before.contains(e)))
+        .filter(|e| !after_set.contains(e))
+        .chain(after.iter().filter(|e| !before_set.contains(e)))
         .map(|(name, _)| name.clone())
         .collect();
     names.sort();
