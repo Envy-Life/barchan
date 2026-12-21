@@ -28,6 +28,8 @@ const KEYWORDS: &[&str] = &[
     "iszero",
     "indexed",
     "caller",
+    "this",
+    "extern",
     "true",
     "false",
 ];
@@ -44,9 +46,9 @@ fn reserved(word: &str) -> Option<&'static str> {
 }
 
 /// Matched in order, so a two-character symbol precedes its one-character prefix.
-const SYMBOLS: &[&str] = &["->", "=>", "==", "!=", "(", ")", "[", "]", "{", "}", ",", ":", "@", "="];
+const SYMBOLS: &[&str] = &["->", "=>", "==", "!=", "(", ")", "[", "]", "{", "}", ",", ":", "@", "=", "."];
 
-const DECLARATIONS: &str = "a declaration (item, storage, event, constructor, pure, view or nonpayable)";
+const DECLARATIONS: &str = "a declaration (item, extern, storage, event, constructor, pure, view or nonpayable)";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
@@ -130,6 +132,8 @@ pub(super) struct Name {
 pub(super) enum Value {
     Name(Name),
     Caller(Pos),
+    /// RFC 0018: the contract's own address.
+    This(Pos),
     /// A decimal, as written.
     Int(String, Pos),
     /// A 20-byte address, as hex digits.
@@ -141,7 +145,7 @@ impl Value {
     pub(super) fn pos(&self) -> Pos {
         match self {
             Value::Name(n) => n.pos,
-            Value::Caller(p) | Value::Int(_, p) | Value::Hex(_, p) | Value::Bool(_, p) => *p,
+            Value::Caller(p) | Value::This(p) | Value::Int(_, p) | Value::Hex(_, p) | Value::Bool(_, p) => *p,
         }
     }
 }
@@ -182,6 +186,13 @@ pub(super) enum Stmt {
         event: Name,
         args: Vec<Value>,
     },
+    /// RFC 0018: `let (a, b) = target.name(…)`, or a bare `target.name(…)` with no bindings.
+    Extern {
+        binds: Option<Vec<Option<Name>>>,
+        target: Value,
+        name: Name,
+        args: Vec<Value>,
+    },
     Return {
         values: Vec<Value>,
         pos: Pos,
@@ -205,6 +216,7 @@ pub(super) struct EventFieldDecl {
 #[derive(Debug)]
 pub(super) enum Decl {
     Item { name: Name, params: Vec<AbiType>, results: Vec<AbiType> },
+    Extern { name: Name, params: Vec<Param>, results: Vec<AbiType> },
     Storage { name: Name, keys: Vec<AbiType>, ty: AbiType, root: u64 },
     Event { name: Name, fields: Vec<EventFieldDecl> },
     Constructor { pos: Pos, params: Vec<Param>, body: Vec<Stmt> },
@@ -330,6 +342,12 @@ impl Parser {
                 let results = self.types()?;
                 Decl::Item { name, params, results }
             }
+            "extern" => {
+                let name = self.name("an extern name")?;
+                let params = self.params()?;
+                let results = if self.eat_sym("->") { self.types()? } else { vec![] };
+                Decl::Extern { name, params, results }
+            }
             "storage" => {
                 let name = self.name("a field name")?;
                 self.expect_sym(":")?;
@@ -414,6 +432,10 @@ impl Parser {
                 vec![self.binding()?]
             };
             self.expect_sym("=")?;
+            if self.is_external_call() {
+                let (target, name, args) = self.external_call()?;
+                return Ok(Stmt::Extern { binds: Some(binds), target, name, args });
+            }
             let target = self.name("a field or item name")?;
             if self.is_sym("(") {
                 let args = self.args("(", ")")?;
@@ -461,6 +483,10 @@ impl Parser {
             }
             return Ok(Stmt::Return { values, pos });
         }
+        if self.is_external_call() {
+            let (target, name, args) = self.external_call()?;
+            return Ok(Stmt::Extern { binds: None, target, name, args });
+        }
         let target = self.name("a statement")?;
         if self.is_sym("(") {
             return Ok(Stmt::Call { binds: None, item: target, args: self.args("(", ")")? });
@@ -468,6 +494,20 @@ impl Parser {
         let keys = self.keys()?;
         self.expect_sym("=")?;
         Ok(Stmt::Write { field: target, keys, value: self.value()? })
+    }
+
+    /// Whether a value and a `.` come next, which start an external call.
+    fn is_external_call(&self) -> bool {
+        matches!(self.tokens.get(self.at + 1), Some((Tok::Sym("."), _)))
+    }
+
+    /// `target.name(…)`.
+    fn external_call(&mut self) -> Result<(Value, Name, Vec<Value>)> {
+        let target = self.value()?;
+        self.expect_sym(".")?;
+        let name = self.name("an extern name")?;
+        let args = self.args("(", ")")?;
+        Ok((target, name, args))
     }
 
     fn binding(&mut self) -> Result<Option<Name>> {
@@ -521,6 +561,7 @@ impl Parser {
         let (tok, pos) = self.next();
         Ok(match tok {
             Tok::Ident(w) if w == "caller" => Value::Caller(pos),
+            Tok::Ident(w) if w == "this" => Value::This(pos),
             Tok::Ident(w) if w == "true" => Value::Bool(true, pos),
             Tok::Ident(w) if w == "false" => Value::Bool(false, pos),
             Tok::Ident(w) if reserved(&w).is_none() => Value::Name(Name { text: w, pos }),
