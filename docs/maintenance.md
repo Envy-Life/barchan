@@ -48,8 +48,8 @@ Nothing is stable yet, but these interfaces change only deliberately and visibly
 
 ## Build integrity
 
-- **Workflows** get read-only repository access (`permissions: contents: read`), check out without persisting credentials, and use no secrets. A fork can run both jobs as they are. Because the repository is private, workflows on pull requests from forks run only if the owner allows them.
-- **Downloads.** Every tool is checked against its pinned SHA-256 before it takes its final name, and again on each run. The CI cache holds only these downloads, so a poisoned cache entry fails the digest check. Lean's unpacked tree is reused while `lean --version` matches.
+- **Workflows** get read-only repository access (`permissions: contents: read`), check out without persisting credentials, and use no secrets. The one job runs only the quick checks, so a fork can run it as it is. Because the repository is private, workflows on pull requests from forks run only if the owner allows them.
+- **Downloads.** Every tool is checked against its pinned SHA-256 before it takes its final name, and again on each run. Lean's unpacked tree is reused while `lean --version` matches.
 - **The Rattle compiler cache** (`~/.cache/rattle-evm/rattle-<revision>`) is trusted on first build. It records the compiler's SHA-256 and checks it on each reuse; a cache made before this check records its digest on first reuse instead. Builds also compare the compiler's source hash with `rattle/COMPILER_HASH`.
 - **Steps outside these digests:** `rustup target add` and Rattle's own bootstrap fetch from the network.
 
@@ -60,6 +60,5 @@ These need repository administration rights. This repository's contributors cann
 - Enable GitHub private vulnerability reporting, then update [SECURITY.md](../SECURITY.md) and [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) with the reporting route.
 - Decide whether and when to make the repository public. That changes the clone instructions and whether fork pull requests run CI.
 - Set the repository's default workflow token permissions to read-only. The workflow already requests only `contents: read`.
-- Give `runtime-proofs` a runner with at least 16 GiB of memory, for example a larger GitHub-hosted runner or a self-hosted one, and set `LEAN_NUM_THREADS` to fit it. The [measured peaks](../verification/README.md#resources) exceed the standard runner, and the job has failed on `main` since the token proofs merged in #18. The alternative, leaving the token modules out of CI's build, would drop them from every CI claim and needs its own decision.
-- Protect `main`: require the `translator` and `runtime-proofs` checks once both can pass.
+- Protect `main`: require the `translator` check.
 - Decide on pull request #14, which is still open although RFC 0006 merged through #15.

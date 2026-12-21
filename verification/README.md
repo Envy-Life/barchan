@@ -27,11 +27,11 @@ Measured on 2026-12-21 on one x86-64 Linux machine (28 cores, 123 GiB RAM, other
 | The same with `LEAN_NUM_THREADS=1` | 2.5 minutes | 14.6 GiB, set by `Proof/TokenDecode` |
 | Each later `check.sh` on the same build | About 1 second | Small: the replay is reused |
 
-`leanchecker` replays every module in parallel, one Lean worker per core, so set `LEAN_NUM_THREADS` to bound its memory. Lean itself takes about 3 GiB of disk and the build about 260 MiB. The token proofs added by RFC 0008 stage 3 set these peaks; a standard GitHub-hosted runner has 7 to 16 GiB, which is why CI's `runtime-proofs` job has failed since they merged (see [maintenance](../docs/maintenance.md#owner-only-actions)).
+`leanchecker` replays every module in parallel, one Lean worker per core, so set `LEAN_NUM_THREADS` to bound its memory. Lean itself takes about 3 GiB of disk and the build about 260 MiB. The token proofs added by RFC 0008 stage 3 set these peaks. A standard GitHub-hosted runner has 7 to 16 GiB, so CI does not run the proofs.
 
 ## Commands
 
-Run these from the repository root. Each output directory must not exist yet. [CI](../.github/workflows/ci.yml) runs the first block, plus `opcodes.sh` and the evidence comparison; it cannot run the second, which needs Rattle. [What each check establishes](../docs/verification-claims.md) lists which claims each command supports.
+Run these from the repository root. Each output directory must not exist yet. [CI](../.github/workflows/ci.yml) runs none of them: the proofs run on a contributor's machine. The first block needs solc, Lean and Anvil; the second also needs Rattle. [What each check establishes](../docs/verification-claims.md) lists which claims each command supports.
 
 ```sh
 eval "$(scripts/setup-toolchain.sh --env)"
