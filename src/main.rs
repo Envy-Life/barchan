@@ -13,7 +13,7 @@ use rattle_evm::evmtest::plan::{self as word_plan, HostRows};
 use rattle_evm::guard;
 use rattle_evm::inputs::{self, digest};
 use rattle_evm::mir::analysis::{self, Model};
-use rattle_evm::mir::export::{self, Export};
+use rattle_evm::mir::export::{self, CompilerHash, Export};
 use rattle_evm::mir::validate::validate_export;
 use rattle_evm::oracle::Oracle;
 use rattle_evm::scenarios::Scenarios;
@@ -235,18 +235,6 @@ fn file_name(p: &Path) -> String {
     p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// The compiler `SOURCE_HASH` that every export must carry, from `rattle/COMPILER_HASH`. Required.
-fn compiler_pin(module: &Path) -> Result<String> {
-    let path = module.join("COMPILER_HASH");
-    let text =
-        fs::read_to_string(&path).with_context(|| format!("could not read the compiler pin {}", path.display()))?;
-    let pin = text.trim();
-    if pin.len() != 16 || !pin.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
-        bail!("{} must hold 16 lowercase hex digits, not `{pin}`", path.display());
-    }
-    Ok(pin.to_owned())
-}
-
 /// A Bazel output of a checked build, hashed when the build read it.
 struct Fingerprint {
     /// What the file is, for diagnostics.
@@ -293,7 +281,8 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
     let krate = bazel::locate(&target.crate_dir)?;
     let bazel = Bazel { module: krate.module.clone(), program: tools.bazel.clone() };
     bazel.preflight()?;
-    let pin = compiler_pin(&krate.module)?;
+    let pin_path = krate.module.join("COMPILER_HASH");
+    let pin = CompilerHash::read_pin(&pin_path)?;
     let _lock = guard::lock_generated(&krate.module)?;
     let snapshot = inputs::snapshot(&krate)?;
     // An invalid EVM.json or CONTRACT fails here, before any proof, and never falls back to the pure ABI.
@@ -328,13 +317,7 @@ fn build(target: &Target, tools: &Tools) -> Result<Proved> {
 
     // 2. Read and check the export before spending a second proof on it.
     let export = parse_export(&export_bytes, &export_path)?;
-    if export.compiler != pin {
-        bail!(
-            "the export was read by compiler {}, but {} pins compiler {pin}",
-            export.compiler,
-            krate.module.join("COMPILER_HASH").display()
-        );
-    }
+    export.require_compiler(&pin, &pin_path)?;
     if export.package() != krate.package {
         bail!("{export_target} exported {}, which is not in {}", export.target, krate.package);
     }
@@ -550,7 +533,7 @@ fn doctor(module: &Path, tools: &Tools) -> Result<()> {
             },
         ),
         ("the module can build".to_owned(), bazel.preflight()),
-        ("rattle/COMPILER_HASH is a pin".to_owned(), compiler_pin(module).map(|_| ())),
+        ("rattle/COMPILER_HASH is a pin".to_owned(), CompilerHash::read_pin(&module.join("COMPILER_HASH")).map(|_| ())),
         (format!("solc is {}", solc::VERSION), solc::check_version(&tools.solc)),
         (format!("anvil is {}", anvil::VERSION), anvil::check_version(&tools.anvil)),
         (format!("bazel is {bazel_version}"), bazel::check_version(&tools.bazel, &bazel_version)),

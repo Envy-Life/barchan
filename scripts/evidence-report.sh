@@ -14,7 +14,7 @@
 # A rerun on the same revision differs only in the date and in timings, which no file but the logs records.
 #
 # With --failure-cases it also runs scripts/failure-cases.sh, which clears rattle/scratch/ and
-# .toolchain/failure-cases/ and briefly replaces rattle/COMPILER_HASH; run it alone in its checkout. With
+# .toolchain/failure-cases/; run it alone in its checkout. With
 # --token-mutants it also runs verification/token-mutants.sh, which rebuilds the token proofs four times (about
 # 30 minutes). A failed check is recorded and the script continues, then exits nonzero.
 set -uo pipefail
@@ -190,7 +190,6 @@ fi
 # 5. Rejections: broken inputs, substituted MIR and declarations. Optional; see the header.
 if $failure_cases; then
   check failure-cases scripts/failure-cases.sh
-  git diff --quiet rattle/COMPILER_HASH || record compiler-pin-restored fail "rattle/COMPILER_HASH differs"
 fi
 
 # The digests of everything each build published.

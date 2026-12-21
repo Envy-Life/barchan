@@ -163,7 +163,7 @@ pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
         "rattle",
         json!({
             "revision": crate::RATTLE_REVISION,
-            "compiler_source_hash": export.compiler,
+            "compiler_source_hash": export.compiler.to_string(),
             "max_type_depth": export.max_type_depth,
             "adapter_version": export.adapter_version,
         }),
