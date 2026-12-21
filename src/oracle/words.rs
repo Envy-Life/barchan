@@ -30,6 +30,10 @@ pub enum Words {
     Select,
     /// `Select` with the first two cases exchanged: `⌊a / d⌋` when `k = 0`, `a × b` when `k = 1`.
     SelectSwapped,
+    /// `(a, b) ↦ (⌊a / b⌋, a mod b)` for a `uint256` divisor, defined when `b ≠ 0` (RFC 0018).
+    DivMod,
+    /// `DivMod` with its two results exchanged: `(a mod b, ⌊a / b⌋)`.
+    DivModSwapped,
 }
 
 impl Words {
@@ -43,6 +47,8 @@ impl Words {
             "div" => Words::Div,
             "select" => Words::Select,
             "select_swapped" => Words::SelectSwapped,
+            "divmod" => Words::DivMod,
+            "divmod_swapped" => Words::DivModSwapped,
             _ => return None,
         })
     }
@@ -52,7 +58,7 @@ impl Words {
         const DIVISOR: AbiType = AbiType::Int(IntTy::U64);
         match self {
             Words::Transfer | Words::TransferSwapped => &[AbiType::Uint256; 3],
-            Words::Covers | Words::Spend | Words::Mul => &[AbiType::Uint256; 2],
+            Words::Covers | Words::Spend | Words::Mul | Words::DivMod | Words::DivModSwapped => &[AbiType::Uint256; 2],
             Words::Div => &[AbiType::Uint256, DIVISOR],
             Words::Select | Words::SelectSwapped => &[DIVISOR, AbiType::Uint256, AbiType::Uint256, DIVISOR],
         }
@@ -102,6 +108,11 @@ impl Words {
                 } else {
                     Some(vec![a.clone()])
                 }
+            }
+            (Words::DivMod | Words::DivModSwapped, [a, b]) => {
+                let q = quotient(a, b)?;
+                let r = a % b;
+                Some(if self == Words::DivMod { vec![q, r] } else { vec![r, q] })
             }
             _ => unreachable!("expand gives one word per input"),
         }
@@ -160,5 +171,18 @@ mod tests {
         let swapped = Words::SelectSwapped.eval(&[n("0"), n("7"), n("3"), n("2")]);
         assert_eq!(swapped, Some(vec![n("3")]));
         assert_eq!(Words::SelectSwapped.eval(&[n("1"), n("7"), n("3"), n("2")]), Some(vec![n("21")]));
+    }
+
+    /// RFC 0018's row: `M / 2²⁵⁵` has quotient 1 and remainder `2²⁵⁵ − 1`, and a zero divisor reverts.
+    #[test]
+    fn divmod_matches_the_rfc_row() {
+        let m = n("115792089237316195423570985008687907853269984665640564039457584007913129639935");
+        let half = n("57896044618658097711785492504343953926634992332820282019728792003956564819968");
+        assert_eq!(Words::DivMod.eval(&[m.clone(), half.clone()]), Some(vec![n("1"), &half - 1u8]));
+        assert_eq!(Words::DivModSwapped.eval(&[m.clone(), half.clone()]), Some(vec![&half - 1u8, n("1")]));
+        assert_eq!(Words::DivMod.eval(&[n("7"), n("0")]), None);
+        assert_eq!(Words::DivMod.eval(&[n("7"), m.clone()]), Some(vec![n("0"), n("7")]));
+        assert_eq!(Words::DivMod.eval(&[m.clone(), m.clone()]), Some(vec![n("1"), n("0")]));
+        assert_eq!(Words::DivMod.eval(&[m.clone() + 1u8, n("1")]), None, "not a word");
     }
 }

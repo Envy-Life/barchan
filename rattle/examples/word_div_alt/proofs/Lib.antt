@@ -1,0 +1,26 @@
+-- RFC 0018: `div_check`'s two `ensures`, from its certificate. The default tactic proves every other goal.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+use Rattle.word_div_alt.crate.needs {𝓁} as needs
+from native.Nat use div-add-mod, div-eq_of_lt-le
+from std.Path use sym, ◌≡◌
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- A certificate `a = q·b + r` with `r < b` names the quotient.
+cert-div : (a b q r : ℕ) → a ≡ q * b + r → r < b → q ≡ a / b
+cert-div a b q r e lt = sym (div-eq_of_lt-le b (grind only (e, lt)) (grind only (e, lt)))
+
+-- And the remainder, since `b·(a / b) + a % b = a`.
+cert-mod : (a b q r : ℕ) → a ≡ q * b + r → r < b → r ≡ a % b
+cert-mod a b q r e lt = grind only (e, cert-div a b q r e lt, div-add-mod a b)
+
+pub div_check-returns : needs.div_check-returns-goal
+div_check-returns known =
+    cert-div _ _ _ _ known.requires.unnamed-1 known.requires.unnamed-2
+
+pub div_check-returns-clause-unnamed-2 : needs.div_check-returns-clause-unnamed-2-goal
+div_check-returns-clause-unnamed-2 known =
+    cert-mod _ _ _ _ known.requires.unnamed-1 known.requires.unnamed-2

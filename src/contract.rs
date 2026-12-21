@@ -21,6 +21,10 @@
 //! or (RFC 0006) a `read` of declared state, a `write` to it or an `emit` of a declared event. A condition is
 //! `{"eq": [a, b]}`, `{"ne": [a, b]}` or `{"iszero": a}`.
 //!
+//! RFC 0018 adds the builtin `{"divmod": [a, b]}` on two `uint256` values. It reverts if `b` is zero, and
+//! otherwise has two results, the EVM's `div(a, b)` and `mod(a, b)`. Nothing proves them, so they may only be
+//! passed to item calls, where a proved item such as `word_div`'s `div_check` must check them.
+//!
 //! Steps are numbered in document order across branch arms: a branch takes the next number, then its `then`
 //! steps, then its `else` steps. A `read` has one result value. A value from step `s` is visible to the later
 //! steps of the same arm and of the arms inside it, never after its arm ends.
@@ -64,6 +68,8 @@ pub const VERSION: u64 = 2;
 pub const KIND: &str = "contract";
 /// An event has at most three indexed fields, which become topics 1 to 3.
 pub const MAX_INDEXED: usize = 3;
+/// RFC 0018: why a `divmod` result is refused anywhere but in an item call's arguments.
+pub const UNCHECKED_DIVMOD: &str = "divmod results must be checked by an item: pass them to an item call";
 
 /// A parsed version 2 configuration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -268,6 +274,9 @@ pub enum Step {
     /// RFC 0018: calls the declared extern at the address `target` with one value per parameter. Its results
     /// are this step's values. Any failure, missing code or noncanonical return reverts.
     Extern { name: String, target: PlanValue, args: Vec<PlanValue> },
+    /// RFC 0018: reverts if the divisor is zero, else yields the quotient and remainder of two `uint256` words,
+    /// which only item calls may use.
+    DivMod { dividend: PlanValue, divisor: PlanValue },
 }
 
 impl Step {
@@ -279,6 +288,7 @@ impl Step {
             Step::Read { keys, .. } => keys.iter().collect(),
             Step::Write { keys, value, .. } => keys.iter().chain([value]).collect(),
             Step::Extern { target, args, .. } => [target].into_iter().chain(args).collect(),
+            Step::DivMod { dividend, divisor } => vec![dividend, divisor],
         }
     }
 }
@@ -503,6 +513,7 @@ fn step_json(s: &Step) -> Value {
         Step::Extern { name, target, args } => {
             json!({ "extern": name, "target": target.spelling(), "args": spellings(args) })
         }
+        Step::DivMod { dividend, divisor } => json!({ "divmod": [dividend.spelling(), divisor.spelling()] }),
     }
 }
 
@@ -728,8 +739,12 @@ fn step(v: Value) -> Result<Step> {
     } else if let Some(name) = f.remove("extern") {
         let target = PlanValue::parse(&string(&take(&mut f, "target")?, "target")?).context("field `target`")?;
         Step::Extern { name: string(&name, "extern")?, target, args: values(take(&mut f, "args")?, "args")? }
+    } else if let Some(operands) = f.remove("divmod") {
+        let [dividend, divisor] = <[PlanValue; 2]>::try_from(values(operands, "divmod")?)
+            .map_err(|_| anyhow!("field `divmod`: expected two values, a dividend and a divisor"))?;
+        Step::DivMod { dividend, divisor }
     } else {
-        bail!("expected a `call`, `require`, `branch`, `read`, `write`, `emit` or `extern` step");
+        bail!("expected a `call`, `require`, `branch`, `read`, `write`, `emit`, `extern` or `divmod` step");
     };
     if let Some(extra) = f.keys().next() {
         bail!("field `{extra}`: not a field of this step");
@@ -869,6 +884,30 @@ mod tests {
         for (text, needle) in cases {
             let err = format!("{:#}", parse(text.as_bytes()).unwrap_err());
             assert!(err.contains(needle), "{needle}: {err}");
+        }
+    }
+
+    /// RFC 0018: a `divmod` step round-trips and names its two operands.
+    #[test]
+    fn a_divmod_step_round_trips() {
+        let text = GOOD.replace(
+            r#""steps":[{"call":"move_balance","args":["arg.0","arg.1","arg.2"]}]"#,
+            r#""steps":[{"divmod":["arg.0","arg.1"]},{"call":"move_balance","args":["arg.2","step.0.0","step.0.1"]}]"#,
+        );
+        let plan = parse(text.as_bytes()).unwrap();
+        let divmod = Step::DivMod { dividend: PlanValue::Arg(0), divisor: PlanValue::Arg(1) };
+        assert_eq!(plan.endpoints[0].steps[0], divmod);
+        assert_eq!(plan.json()["endpoints"][0]["steps"][0], json!({ "divmod": ["arg.0", "arg.1"] }));
+        assert_eq!(parse(plan.json().to_string().as_bytes()).unwrap(), plan);
+        for (bad, needle) in [
+            (r#"{"divmod":["arg.0"]}"#, "expected two values"),
+            (r#"{"divmod":["arg.0","arg.1","arg.2"]}"#, "expected two values"),
+            (r#"{"divmod":"arg.0"}"#, "expected an array"),
+            (r#"{"divmod":["arg.0","arg.1"],"args":[]}"#, "`args`: not a field of this step"),
+        ] {
+            let text = GOOD.replace(r#""steps":[{"call""#, &format!(r#""steps":[{bad},{{"call""#));
+            let err = format!("{:#}", parse(text.as_bytes()).unwrap_err());
+            assert!(err.contains(needle), "{bad}: {err}");
         }
     }
 

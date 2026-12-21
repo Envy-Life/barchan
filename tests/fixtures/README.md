@@ -18,6 +18,7 @@ Every fixture is one of three kinds. Keep the kind visible in its file name or i
 | `pure/` | Snapshots of the pure contracts' Yul and ABI (below) | `tests/pure_output.rs` |
 | `stateful/` | Independent: `Layout.sol` and the slots solc gives it (`layout.txt`), and the hand-written probe contract `Probe.yul` (RFC 0006) | `tests/stateful.rs` |
 | [`token/`](token/README.md) | A real export of `token`, and independent expectations: the Solidity reference token, the selectors and topics recorded with `cast`, and sequences (RFC 0007) | `tests/token.rs` |
+| [`word_div/`](word_div/README.md) | Real exports of `word_div` and `word_div_alt` (RFC 0018) | `tests/word_div.rs` |
 | [`word_math/`](word_math/README.md) | Real `mir 5` exports of `word_math` and `word_math_alt`, and edits of them (RFC 0017) | `tests/word_math.rs` |
 
 ## The files in this directory
