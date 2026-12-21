@@ -315,6 +315,45 @@ else
   fail "could not build rattle/scratch/declared_kept for the preservation case" "$work/kept.log"
 fi
 
+# RFC 0018: external calls and the `divmod` builtin, from rattle/examples/pool. The crate is renamed, proofs
+# included, so its generated packages do not clash with the example's. Each broken CONTRACT fails before any proof.
+pooled() { # NAME SED-EXPRESSION-FOR-CONTRACT
+  crates+=("$1")
+  mkdir -p "$scratch/$1"
+  cp -r rattle/examples/pool/. "$scratch/$1/"
+  sed -i "s/pool/$1/g" "$scratch/$1/BUILD.bazel" "$scratch/$1/proofs/"*.antt
+  sed -i "$2" "$scratch/$1/CONTRACT"
+}
+pooled pool_unknown '0,/input\.transferFrom(/s//input.transferForm(/'
+expect_failure "call of an undeclared extern" 'CONTRACT: [0-9]+:[0-9]+: unknown extern .transferForm.' "$bin" build rattle/scratch/pool_unknown --out "$out"
+pooled pool_arity '0,/output\.transfer(caller, out)/s//output.transfer(out)/'
+expect_failure "extern call with too few arguments" 'CONTRACT: [0-9]+:[0-9]+: extern .transfer. \(declared at [0-9]+:[0-9]+\) takes 2 arguments, found 1' "$bin" build rattle/scratch/pool_arity --out "$out"
+pooled pool_argument '0,/output\.transfer(caller, out)/s//output.transfer(out, out)/'
+expect_failure "extern argument of the wrong type" 'CONTRACT: [0-9]+:[0-9]+: expected address, found uint256 .out., as argument 1 of extern .transfer.' "$bin" build rattle/scratch/pool_argument --out "$out"
+pooled pool_param 's/^extern transfer(to: address, value: uint256)/extern transfer(to: address, value: uint64)/'
+expect_failure "extern parameter of an unsupported type" 'CONTRACT: [0-9]+:[0-9]+: extern .transfer. uses uint64' "$bin" build rattle/scratch/pool_param --out "$out"
+pooled pool_results '0,/let paid = output\.transfer(/s//let (paid, more) = output.transfer(/'
+expect_failure "extern results bound to too many names" 'CONTRACT: [0-9]+:[0-9]+: extern .transfer. \(declared at [0-9]+:[0-9]+\) returns 1 value.*binds 2' "$bin" build rattle/scratch/pool_results --out "$out"
+pooled pool_result_type 's/^extern transfer(to: address, value: uint256) -> (bool)/extern transfer(to: address, value: uint256) -> (uint256)/'
+expect_failure "extern result of the wrong type" 'CONTRACT: [0-9]+:[0-9]+: .*(expected|found) (a )?bool' "$bin" build rattle/scratch/pool_result_type --out "$out"
+pooled pool_discard '0,/let paid = output\.transfer(/s//let _ = output.transfer(/'
+expect_failure "discarded extern result" 'CONTRACT: [0-9]+:[0-9]+: ._. discards what extern .transfer.' "$bin" build rattle/scratch/pool_discard --out "$out"
+pooled pool_divmod '0,/^    return out$/s//    return q/'
+expect_failure "divmod result used outside an item" 'CONTRACT: [0-9]+:[0-9]+: .q. is a result of .divmod. at [0-9]+:[0-9]+; divmod results must be checked by an item' "$bin" build rattle/scratch/pool_divmod --out "$out"
+pooled pool_kept 's/x/x/'
+if "$bin" build rattle/scratch/pool_kept --out "$kept" > "$work/pool_kept.log" 2>&1; then
+  before=$(sha256sum "$kept"/pool_kept/* | sha256sum)
+  sed -i '0,/^    return out$/s//    return q/' "$scratch/pool_kept/CONTRACT"
+  expect_failure "divmod result returned from the built pool" 'divmod results must be checked by an item' "$bin" build rattle/scratch/pool_kept --out "$kept"
+  if [ "$(sha256sum "$kept"/pool_kept/* | sha256sum)" = "$before" ]; then
+    echo "PASS the last good pool build is unchanged"
+  else
+    fail "the last good pool build changed after a failed build"
+  fi
+else
+  fail "could not build rattle/scratch/pool_kept for the preservation case" "$work/pool_kept.log"
+fi
+
 # A saved configuration edited after the build fails replay before any node starts.
 good=$work/good
 if "$bin" build rattle/examples/stored_counter --out "$good" > "$work/good.log" 2>&1; then
