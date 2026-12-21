@@ -45,3 +45,4 @@ import RattleVerify.Proof.PoolCorrect
 import RattleVerify.Proof.SwapSettlement
 import RattleVerify.Proof.LiquiditySettlement
 import RattleVerify.Proof.ExchangeLifecycle
+import RattleVerify.Proof.Lowering
