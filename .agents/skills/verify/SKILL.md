@@ -9,18 +9,11 @@ Choose checks that can disprove the claim. Exercise the affected user path with 
 
 ## Translator
 
-Run from the repository root. [CI](../../../.github/workflows/ci.yml) covers the fast checks and the [runtime theorems](#specialized-checks) on the translated fixtures. It skips Rattle, Anvil and the ignored tests.
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-shellcheck scripts/*.sh verification/*.sh
-```
+Run the [fast checks](../../../CONTRIBUTING.md#checks) from the repository root; they need no pinned toolchain. Everything heavier, including the ignored tests, Rattle builds and the [runtime theorems](#specialized-checks), runs locally; report which of those you ran. [What each check establishes](../../../docs/verification-claims.md) lists every claim, its command and whether CI runs it.
 
 ## Run the CLI
 
-Use the [Linux prerequisites](../../../README.md#run-the-experiment). For a fresh checkout, `scripts/setup-toolchain.sh` installs pinned solc, Bazel and Anvil. For checked builds, initialize submodules with `git submodule update --init --recursive` and use `scripts/setup-toolchain.sh --rattle` instead. Bootstrapping Rattle can take hours and needs about 32 GiB.
+Use the [Linux prerequisites](../../../README.md#run-the-full-experiment). For a fresh checkout, `scripts/setup-toolchain.sh` installs pinned solc, Bazel and Anvil. For checked builds, initialize submodules with `git submodule update --init --recursive` and use `scripts/setup-toolchain.sh --rattle` instead. Bootstrapping Rattle can take hours; see [what each level needs](../../../README.md#what-each-level-of-checking-needs).
 
 ```sh
 eval "$(scripts/setup-toolchain.sh --env)"
@@ -49,6 +42,7 @@ Report source and guard proofs separately from host execution and Anvil results.
 
 ## Specialized checks
 
-- **Build failures.** After a checked counter run, use `scripts/failure-cases.sh` alone in a disposable checkout. It clears `rattle/scratch/` and `.toolchain/failure-cases/` and temporarily changes `rattle/COMPILER_HASH`. Check for local work first and verify restoration afterwards.
-- **Runtime theorems.** Follow the [Lean setup and commands](../../../verification/README.md#commands) for exact artifact binding, Anvil comparison and negative controls. Report the specific bytes, theorem and assumptions covered. Investigate a mismatch before updating any saved evidence.
+- **Build failures.** After a checked counter run, use `scripts/failure-cases.sh` alone in a disposable checkout. It clears `rattle/scratch/` and `.toolchain/failure-cases/` and changes no tracked file; check for local work in those directories first. The wrong-compiler-pin case is a unit test in `tests/translator.rs`.
+- **Runtime theorems.** Follow the [Lean setup and commands](../../../verification/README.md#commands) for exact artifact binding, Anvil comparison and negative controls. Report the specific bytes, theorem and assumptions covered. Investigate a mismatch before updating any saved evidence; `verification/compare-evidence.sh` compares a regenerated run with [the committed evidence](../../../verification/evidence/README.md).
+- **Everything on one revision.** `scripts/evidence-report.sh "$(mktemp -d)/report"` runs every check above, records the counts and digests, and compares the regenerated evidence. Run it on the base and on the change in separate checkouts with the same pins to show that a refactor preserves bytes, diagnostics and replay outcomes.
 - **Rattle upgrades.** Compare the submodule gitlink and `RATTLE_REVISION` pins, the separate compiler source hash in `rattle/COMPILER_HASH`, and [real export fixtures](../../../tests/fixtures/README.md). A synthetic fixture cannot establish exporter compatibility.
