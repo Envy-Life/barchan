@@ -290,7 +290,10 @@ jq -n --slurpfile b "$work/binding.json" --arg anvil "$anvil_version" \
   --arg cases "$cases" --arg runtime_sha "$(bytes_sha "$artifacts/runtime.hex")" \
   --argjson source "$source_rel" --arg build_sha "$build_sha" --arg revision "$revision" \
   --argjson model_clean "$model_clean" --arg method "$method" --arg columns "$columns" \
-  '{schema: "rattle-evm.anvil-compare/2", result: "agree", k: $b[0].k, kind: $b[0].kind, crate: $b[0].crate,
+  '{schema: "rattle-evm.anvil-compare/2", result: "agree", k: $b[0].k, kind: $b[0].kind}
+    # RFC 0025: name a non-default profile as check.sh does; a default report keeps its original bytes.
+    + (if $b[0].profile == "default" then {} else {profile: {name: $b[0].profile, evm: $b[0].evm}} end)
+    + {crate: $b[0].crate,
     runtime_bytes_sha256: $runtime_sha, cases: ($cases | tonumber), anvil: $anvil, hardfork: "cancun",
     method: $method, columns: $columns,
     provenance: {revision: $revision, verification_clean: $model_clean, source: $source,
