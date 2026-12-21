@@ -1,0 +1,54 @@
+# RFC 0023 Notes, Measurements and Experience Report
+
+**Date** 2026-12-21 · **Baseline** `22a8af0` · **RFC** [0023 · Developer experience](rfcs/0023-developer-experience.md)
+
+This note records the measured timings and resource usage from clean setups of the first-contract workflow, what work incremental builds reuse, what a fresh contributor or coding agent needed extra context for, what changed in response, and what remains awkward.
+
+## Test Machine and Pinned Toolchain
+
+- **Hardware**: Linux x86-64, 28 cores, 123 GiB RAM, NVMe storage.
+- **Pinned toolchain**: `solc 0.8.30+commit.73712a01` (Cancun, optimizer disabled), `anvil 1.5.1-v1.5.1`, `forge 1.5.1-v1.5.1`, `bazel 9.3.1`, `vendor/rattle` at `3237c1496bb7566637d2bacf51c67d8c984d4e56`, compiler source hash `178810e5606b0129`.
+- **Reproducing**: run `eval "$(scripts/setup-toolchain.sh --env)"` after `scripts/setup-toolchain.sh --rattle`, then run [`scripts/first-contract-check.sh`](../scripts/first-contract-check.sh).
+
+## Measured Setup and Build Costs
+
+| Workload | Elapsed | Peak RSS / notes | What work ran vs reused |
+| --- | ---: | --- | --- |
+| `scripts/setup-toolchain.sh --rattle` (cached Rattle binary in `~/.cache/rattle-evm/`) | `28.59 s` | `16.0 MiB` (`16,360 KiB`) | Downloaded & verified `solc`, `bazel`, `foundry`; copied verified `rattle` binary from cache; generated `rattle/setup.bazelrc`. (Without the Rattle cache, upstream bootstrap takes ~84 min on 28 cores / 4–6 h on 12 cores and ~32 GiB RAM; see [README](../README.md#what-each-level-of-checking-needs).) |
+| `scripts/setup-toolchain.sh --only forge` (selective recovery) | `0.76 s` | — | Re-extracted only `forge` from the checksummed Foundry tarball; `solc-0.8.30`, `bazel` and `anvil` inodes and mtimes stayed unchanged. |
+| Cold Bazel workspace first build (`rattle/examples/counter`, fresh Bazel output base) | `213.68 s` | `211.83 s` export + `1.45 s` guard | Proved `@rattle//library/core`, built `antt_elab`, `antt`, and `//export:rattle_evm_export`, then proved `counter` and `counter_evm_guard`. |
+| First standalone project build + host run + Anvil (`first_counter`, warm Bazel workspace) | `1.74 s`–`4.99 s` | — | Reused `@rattle//library/core`, `antt_elab`, and `//export:rattle_evm_export`; proved `first_counter`, checked verdict MIR, proved `first_counter_evm_guard`, ran host table, ran Anvil call matrix. |
+| One-edit incremental build (`first_counter`: `x + 2`, `x < 254`) | `4.23 s` (`4,234 ms`) | — | Reused `@rattle`, `core`, `antt_elab`, `//export:rattle_evm_export`; re-proved only `first_counter` and `first_counter_evm_guard`, recompiled Yul with `solc`. |
+| Unchanged rebuild (`first_counter` / `rattle/examples/counter`) | `0.45 s`–`0.62 s` | **6×–8× faster** than one-edit (down from `0.83 s` in RFC 0021) | Eliminated the 3rd Bazel invocation (`bazel query`) via a zero-action `_no_unproved_modules` aspect in `rattle/defs.bzl` (now 2 Bazel invocations per build), reused in-memory `project::stage()` digests, skipped staging/`fsync` in `artifacts::swap` when byte-identical, and preserved Bazel Skyframe mtime caches. |
+| `--clean` staged rebuild (`first_counter`, fresh `gen/project/` and `gen/*_evm_guard`) | `0.63 s` | All 6 artifact files byte-identical to incremental | Deleted and re-staged generated packages; Bazel's content-addressed action cache verified identical digests and reproduced byte-identical `creation.hex`, `runtime.hex`, `abi.json`, `mir.txt`, `first_counter.yul`, and `build.json`. |
+| True cold-Bazel clean build (`first_counter`, `--clean --bazel-output-base <fresh>`) | `265.02 s` (`265,018 ms`) | All 6 artifact files byte-identical to incremental | Zero Bazel cache reused: proved `@rattle//library/core`, compiled `antt_elab` + `//export:rattle_evm_export`, proved `first_counter` and `first_counter_evm_guard`, and matched incremental artifacts byte-for-byte. |
+| Second checkout portability check (committed files only, different path) | `0.55 s` | All 6 artifact files byte-identical | No copied caches, generated files, or absolute paths; deterministic package path `gen/project/<name>` produced the exact same digests. |
+| Foundry interop (`examples/foundry-first-contract/run.sh`, step 1 / step 2) | `0.20 s`–`0.33 s` | Offline (`--offline --use "$RATTLE_EVM_SOLC"`) | Started disposable loopback Anvil (`5 ms` readiness poll), ran 3 `forge test` checks against fork, broadcast raw `CREATE` of `creation.hex` via `forge script`, verified `cast code` == `runtime.hex` and `cast call` using selector from `abi.json`. |
+| Full `scripts/first-contract-check.sh` (22 warm checks / 23 with `--cold-bazel`) | `~22 s` warm / `4m 48s` cold | 22/22 warm, 23/23 `--cold-bazel` PASS | End-to-end check covering setup/recovery, first-contract exercise E1–E4, syntax/proof/missing-tool diagnostics, portability, second project in path with spaces, watch mode (with racily-clean `StatCache`), and cold-Bazel byte-for-byte agreement. |
+| Regression checks (`scripts/failure-cases.sh`, `cargo test --locked --test pure_evm -- --ignored`) | `16 s` / `6.82 s` | 49 PASS, 0 FAIL / 3 passed, 0 failed | Confirmed existing failure-case diagnostics, last-good-build preservation, `_no_unproved_modules` aspect enforcement, and unchanged proved runtime bytes remain intact. |
+
+## Where Fresh Contributors or Agents Needed Extra Context, and What Changed
+
+1. **Hiding Bazel without paying a 211-second cold build per project.**
+   - *Friction*: Creating a separate Bazel workspace per user project would spawn a new Bazel JVM server and re-prove `@rattle//library/core` + compile `antt_elab` (~211 s and ~5 GiB disk) for every new project directory. Meanwhile, hashing the project's absolute directory path into the Bazel package name would leak host paths into `mir.txt` and `build.json`, breaking second-checkout reproducibility.
+   - *Change*: Standalone projects declare a minimal, portable `rattle-evm.json` (`rattle-evm.project/1`, zero absolute paths) and stage their sources into `rattle/gen/project/<name>/` with mtime-preserving sync under `rattle/gen/.lock`. Diagnostics strip the `gen/project/<name>/` prefix back to the author's relative paths (`src/lib.rt`, `CONTRACT`), and `--bazel-output-base` remains available when a truly cold Bazel output base is needed.
+2. **Identifying stale artifacts without breaking artifact directory integrity.**
+   - *Friction*: `artifacts::published` (`check_derived`) and `verification/check.sh` require `out/<crate>/` to contain *only* the exact files listed in `build.json`, and `scripts/failure-cases.sh` verifies that a failed build leaves `out/<crate>/*` byte-for-byte unchanged. Writing a `.stale` marker or mutating `build.json` inside `out/<crate>/` would violate both invariants.
+   - *Change*: `project::inspect_artifacts` determines `absent`, `current`, or `stale` purely read-only by comparing the current project's source digests against the `inputs` recorded in `out/<crate>/build.json` (plus checking output file integrity). Both `rattle-evm status` and every failed `build`/`watch` report exact `changed_inputs` and `preserved: true` without touching `out/<crate>/`.
+3. **Bazel `--keep_going` masking Rattle syntax errors as proof failures.**
+   - *Friction*: Caught during the first live run of `scripts/first-contract-check.sh`: because `rattle/.bazelrc` sets `build --keep_going`, a syntax error in `src/lib.rt` causes `RattleMir`, `RattleTheorem .tests`, and `RattleTheorem` to fail in parallel. Naively checking for `"Checking the theorem of"` classified a syntax error (`expected an expression`) as `proof_failure` (exit 5) instead of `syntax_error` (exit 4).
+   - *Change*: `diagnostics::parse_bazel_rattle_failure` checks for tactic goals (`has goals that its tactic doesn't prove` / `goal ...`) first and treats `Running the mir step of` or Rattle syntax headlines without tactic goals as `syntax_error` (exit 4), with a unit regression test pinning the exact `--keep_going` stderr shape.
+4. **Exposing Foundry (`forge` and `cast`) without new downloads or `forge-std` network access.**
+   - *Friction*: `scripts/setup-toolchain.sh` already downloaded and SHA-256-verified the full `foundry_v1.5.1_linux_amd64.tar.gz` archive but only unpacked `anvil`. Standard Foundry templates also expect `forge-std` from GitHub and online `solc` auto-detection.
+   - *Change*: `scripts/setup-toolchain.sh` now unpacks `forge` and `cast` from the same verified archive, exports `RATTLE_EVM_FORGE` and `RATTLE_EVM_MODULE`, and supports `--info` and `--only <tool>` selective recovery. `examples/foundry-first-contract/` uses a minimal local `Vm` cheatcode interface and `--offline --use "$RATTLE_EVM_SOLC"` so it runs completely offline against disposable loopback Anvil with no parallel Solidity implementation.
+5. **Machine-readable diagnostics for coding agents and RFC 0022.**
+   - *Friction*: Previously, Bazel stderr streamed straight to the terminal and every failure exited `1` with unstructured prose.
+   - *Change*: `--format json` emits `rattle-evm.diagnostic/1` (and `rattle-evm.watch-event/1` NDJSON in `watch`) with 14 stable categories, exit codes `0`–`10`, parsed Rattle goal obligations and counterexamples, artifact freshness, tool pins, and explicit `verification_layer` booleans keeping checked builds, unchecked translations, EVM tests, and Lean proofs separate. See [docs/diagnostics.md](diagnostics.md).
+
+## What Remains Awkward
+
+- **Local compiler checkout still required**: There is still no standalone packaged release binary; `rattle-evm` discovers the compiler's `rattle/` Bazel module via `RATTLE_EVM_MODULE`, `./rattle`, or walking up from the compiled binary inside the checkout.
+- **Shared staging namespace per compiler checkout**: Two different external projects that happen to share the exact same crate `name` serialize on `rattle/gen/.lock` and share `rattle/gen/project/<name>/`. Running them concurrently still requires separate compiler checkouts (or distinct crate names).
+- **Polling watcher**: `rattle-evm watch` polls watched files by content SHA-256 (default `200 ms` interval, `150 ms` debounce) rather than OS `inotify` events, trading ~200 ms detection latency for zero new Cargo dependencies and immunity to atomic editor save-rename races.
+- **Two configuration files for stateful standalone projects**: A standalone stateful project still uses `rattle-evm.json` (crate name and exported Rattle function list) alongside `CONTRACT` (contract plan declarations), rather than inferring `functions` from `CONTRACT` automatically.
+- **No Lean runtime proofs for custom contracts**: Custom user contracts get Rattle source proofs, guard proofs, host execution, and Anvil/Foundry tests, but Lean exact-runtime proofs remain scoped to the named runtimes listed in [docs/verification-claims.md](verification-claims.md).
