@@ -42,15 +42,15 @@ use anyhow::{Result, anyhow, bail};
 
 use crate::mir::export::decimal;
 
-pub mod ledger;
+pub(crate) mod ledger;
 pub mod managed;
 pub mod token;
-pub mod words;
+pub(crate) mod words;
 
-pub use ledger::LedgerModel;
+pub(crate) use ledger::LedgerModel;
 pub use managed::ManagedModel;
-pub use token::TokenModel;
-pub use words::Words;
+pub(crate) use token::TokenModel;
+pub(crate) use words::Words;
 
 use num_bigint::BigUint;
 

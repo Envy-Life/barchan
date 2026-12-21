@@ -13,6 +13,7 @@ use std::path::Path;
 use num_bigint::BigUint;
 
 use rattle_evm::address::Address;
+use rattle_evm::artifacts;
 use rattle_evm::codegen;
 use rattle_evm::codegen::abi::keccak256;
 use rattle_evm::evmtest::{self, Report};
@@ -706,7 +707,7 @@ fn the_runner_catches_managed_mutants() {
 /// F by H and by a sender E that holds nothing and has no permission. Every call must act as its immediate
 /// caller, as the model predicts, and never as the transaction's origin. Returns the disagreements.
 fn forwarded_failures(dir: &Path, anvil: &Path) -> Vec<String> {
-    let p = evmtest::published(dir).unwrap();
+    let p = artifacts::published(dir).unwrap();
     let node = Node::start(anvil).unwrap();
     let [h, b, e] = [0x11, 0x22, 0xe0].map(|byte| Address([byte; 20]));
     let supply = BigUint::from(100u8);

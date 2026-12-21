@@ -23,15 +23,14 @@ use crate::tools::solc;
 use crate::vectors::Vectors;
 use crate::wrapper::Wrapper;
 
-/// Reading a published directory moved to `crate::artifacts`; these paths stay for existing callers.
-pub use crate::artifacts::{Published, published};
+use crate::artifacts::{Published, published};
 pub use caller::forwarder_creation;
 
 /// Parameter types at most this wide are tested on every value.
 const EXHAUSTIVE_BITS: u16 = 16;
 
 /// The schema of the deployment record that `test --record` writes (RFC 0006, D9).
-pub const DEPLOYMENT_SCHEMA: &str = "rattle-evm.deployment/1";
+const DEPLOYMENT_SCHEMA: &str = "rattle-evm.deployment/1";
 
 pub struct Report {
     pub passed: Vec<String>,

@@ -13,9 +13,6 @@ use crate::mir::export::Export;
 use crate::mir::ir::IntTy;
 use crate::wrapper::Caller;
 
-/// The address type moved to `crate::address`; this path stays for existing callers.
-pub use crate::address::Address;
-
 /// The public name of the getter.
 pub const GETTER: &str = "callerAddress";
 /// The public name of the restricted step.
