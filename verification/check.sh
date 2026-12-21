@@ -68,19 +68,29 @@ case $scan in
   1) ;;
   *) die "could not scan the proof sources" ;;
 esac
-lake env lean Audit.lean >"$work/axioms.txt" 2>&1 || {
-  cat "$work/axioms.txt" >&2; mismatch AXIOM_FORBIDDEN "a final theorem depends on a non-standard axiom"; }
 # Replays every declaration of every RattleVerify module in the kernel, not only the final file. The replay
-# depends only on the built environment, so it is recorded against the digest of every .olean file and the
-# Lean version, and skipped when this checkout already replayed exactly that environment: mutants.sh calls
-# check.sh once per control on the same proofs. `--clean` deletes the record with .lake.
+# and axiom audit depend only on the built environment (and Audit.lean), so each is recorded against the
+# digest of every .olean file and the Lean version, and skipped when this checkout already checked exactly
+# that environment: mutants.sh calls check.sh once per control on the same proofs. `--clean` deletes the
+# records with .lake.
 environment=$( (lean --version; find .lake/build/lib -name '*.olean' -print0 | sort -z | xargs -0 sha256sum) |
   sha256sum | cut -d' ' -f1)
+audit_key=$(printf '%s\n%s\n' "$environment" "$(sha Audit.lean)" | sha256sum | cut -d' ' -f1)
+audit_stamp=.lake/audit-replayed
+audit_cache=.lake/audit-axioms.txt
+if [[ -f $audit_cache && $(cat "$audit_stamp" 2>/dev/null) == "$audit_key" ]]; then
+  cp "$audit_cache" "$work/axioms.txt"
+else
+  lake env lean Audit.lean >"$work/axioms.txt" 2>&1 || {
+    cat "$work/axioms.txt" >&2; mismatch AXIOM_FORBIDDEN "a final theorem depends on a non-standard axiom"; }
+  cp "$work/axioms.txt" "$audit_cache"
+  echo "$audit_key" >"$audit_stamp"
+fi
 replayed=.lake/leanchecker-replayed
 if [[ $(cat "$replayed" 2>/dev/null) == "$environment" ]]; then
   leanchecker_result="ok: every RattleVerify module, replayed earlier for this environment"
 else
-  lake env leanchecker RattleVerify >"$work/leanchecker.log" 2>&1 || {
+  LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-4}" lake env leanchecker RattleVerify >"$work/leanchecker.log" 2>&1 || {
     cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
   echo "$environment" >"$replayed"
   leanchecker_result="ok: every RattleVerify module"

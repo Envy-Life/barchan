@@ -128,7 +128,7 @@ def EnvWF (env : Env) : Prop :=
 set_option hygiene false in
 /-- The proof of a swap's paths, given the swap's `CALL`s and its `RETURN`. The hypotheses are named
 as in `swapX_run`. -/
-macro "swap_paths" c1:ident c2:ident ret:ident : tactic => `(tactic| (
+macro "swap_paths" c1:term:max c2:term:max ret:term:max : tactic => `(tactic| (
     words
     unfold SwapOk at hrev hok
     unfold CAP at hx hy
@@ -211,7 +211,8 @@ theorem swapX_run (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (hrev : ∀ st l c, ¬ SwapOk call env tin tout x y A0 A1 → p ⟨.revert [], st, l, c⟩)
     (hok : SwapOk call env tin tout x y A0 A1 → p (swapFrame call env σ 2 3 1 tin tout x y A0)) :
     XP P PD call env 2000 (XState.init σ) p := by
-  swap_paths PoolDecode.d0cba PoolDecode.d0d12 PoolDecode.d0d75
+  swap_paths (PoolDecode.decode_at (pc := 0x0cba) rfl) (PoolDecode.decode_at (pc := 0x0d12) rfl)
+    (PoolDecode.decode_at (pc := 0x0d75) rfl)
 
 set_option maxHeartbeats 0 in
 /-- Every path of `swapYForX`: input reserve slot 3, output slot 2, input token slot 1. -/
@@ -222,7 +223,8 @@ theorem swapY_run (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (hrev : ∀ st l c, ¬ SwapOk call env tin tout x y A0 A1 → p ⟨.revert [], st, l, c⟩)
     (hok : SwapOk call env tin tout x y A0 A1 → p (swapFrame call env σ 3 2 0 tin tout x y A0)) :
     XP P PD call env 2000 (XState.init σ) p := by
-  swap_paths PoolDecode.d0ab0 PoolDecode.d0b07 PoolDecode.d0b69
+  swap_paths (PoolDecode.decode_at (pc := 0x0ab0) rfl) (PoolDecode.decode_at (pc := 0x0b07) rfl)
+    (PoolDecode.decode_at (pc := 0x0b69) rfl)
 
 end RattleVerify.Proof.PoolSwap
 

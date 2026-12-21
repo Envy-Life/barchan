@@ -10,7 +10,7 @@ code calls `spend` or `move_balance`, and closes each halt.
 
 namespace RattleVerify.Proof.TokenMethods
 
-open Evm Spec Exec TokenDecode Token Word
+open Evm Spec Exec HStep HGo TokenDecode Token Word
 
 local notation "limbs " lo:max hi:max => lo + 2 ^ 128 * hi
 
@@ -60,51 +60,79 @@ theorem set_congr {σ σ' : Storage} {k k' v v' : Word} (hσ : σ = σ') (hk : k
 macro "hstorage" : tactic =>
   `(tactic| (
     (try dsimp only)
-    all_goals repeat' (first | rfl | apply set_congr | (apply congrArg (BitVec.ofNat 256); omega))))
+    all_goals repeat' (first | (with_reducible rfl) | apply set_congr | (apply congrArg (BitVec.ofNat 256); omega))
+    done))
 
 /-- Side conditions of a helper call: limb bounds, stack depth, the return address. -/
 macro "hside" : tactic =>
   `(tactic| first
     | omega
     | (simp only [List.length_cons, List.length_nil]; omega)
-    | (simp [token_decode]; done))
-
-/-- A halt: the frame `step` stops with, word by word. -/
-macro "hhalt" : tactic =>
-  `(tactic| (
-    refine Halts.halt_eq ?_ ?_ ?_ (by omega)
-    · simp [step, token_decode, exec, TokenAbi.read_word, TokenAbi.read_none, TokenAbi.setWidth_W,
-        -BitVec.ofNat_toNat]
-    · hstorage
-    · (try dsimp only)
-      all_goals simp only [List.nil_append, List.cons.injEq, Log.mk.injEq, and_true, true_and]
-      all_goals rfl))
+    | (simp only [BitVec.toNat_ofNat, Nat.reduceMod, Nat.reducePow]; exact TokenDecode.dest_at rfl))
 
 open Lean Elab Tactic in
-/-- Run every path from the goal to its halt: step, branch, call a helper lemma at its entry, and
-close each halt. Extra facts in brackets join `hstep`'s rewrites. Paths it cannot close are left as
-goals. -/
+/-- Run every path from the goal to its halt: step by unification, branch, call a helper lemma at
+its entry, and close each halt. Extra facts in brackets join `hnorm`. Paths it cannot close are left
+as goals. -/
 syntax "hgo" (" [" term,* "]")? : tactic
 
 open Lean Elab Tactic
 
 /-- Close `g` as impossible, trivial or a halt; `true` if nothing is left. -/
-def tryClose (g : MVarId) : TacticM Bool := do
+def tryClose (extra : Array Term) (g : MVarId) : TacticM Bool := do
   setGoals [g]
   let saved ← saveState
   try
-    withoutRecover <| evalTactic (← `(tactic| first | (exfalso; omega) | rfl | hhalt))
-    return (← getGoals).isEmpty
+    withoutRecover <| evalTactic (← `(tactic| first | (exfalso; omega) | (with_reducible rfl)))
+    if (← getGoals).isEmpty then return true
   catch _ =>
     saved.restore
+  if ← closeHaltAt `RattleVerify.Proof.TokenDecode extra g then
+    return true
+  -- Try closing a halt whose storage updates need `set_congr` after `hnorm`.
+  setGoals [g]
+  let saved2 ← saveState
+  let env ← getEnv
+  let instrMap := loadInstrMap env `RattleVerify.Proof.TokenDecode
+  let some (pc, _) ← g.withContext (goalState? g) | saved2.restore; return false
+  let some i := instrMap[pc]? | saved2.restore; return false
+  let pcLit : TSyntax `term := Syntax.mkNumLit (toString pc)
+  let fact ← `(term| (TokenDecode.decode_at (pc := $pcLit) rfl))
+  let lemma? := match i.getAppFn.constName! with
+    | ``Instr.revert => some ``HStep.h_revert
+    | ``Instr.return_ => some ``HStep.h_return
+    | _ => none
+  let some lemma := lemma? | saved2.restore; return false
+  try
+    withoutRecover <| evalTactic (← `(tactic| (
+      (first
+        | refine HStep.h_revert_empty $fact (by omega) ?_
+        | refine HStep.h_return_word $fact (by omega) ?_
+        | refine $(mkIdent lemma) $fact (by omega) ?_)
+      try hnorm [$extra,*]
+      try simp only [Frame.mk.injEq, Evm.Halt.revert.injEq, Evm.Halt.ret.injEq,
+        List.nil_append, List.cons.injEq, Log.mk.injEq, and_true, true_and]
+      try and_intros
+      all_goals first
+        | (with_reducible rfl)
+        | hstorage
+        | rfl
+        | (apply congrArg Evm.toBytes; apply congrArg (BitVec.ofNat 256); omega)
+        | (apply congrArg (BitVec.ofNat 256); omega))))
+    if (← getGoals).isEmpty then return true
+    saved2.restore
+    return false
+  catch _ =>
+    saved2.restore
     return false
 
-/-- At a helper's entry, apply its lemma and discharge the side conditions. Returns the
-continuations still to run, or `none` if `g` is not at a helper's entry. -/
-def callHelper (g : MVarId) : TacticM (Option (List MVarId)) := do
+/-- At a helper's entry, normalise the stack, apply its lemma and discharge the side conditions.
+Returns the continuations still to run, or `none` if `g` is not at a helper's entry. -/
+def callHelper (extra : Array Term) (g : MVarId) : TacticM (Option (List MVarId)) := do
   setGoals [g]
   let saved ← saveState
   try
+    withoutRecover <| evalTactic (← `(tactic| try hnorm [$extra,*]))
     withoutRecover <| evalTactic (← `(tactic|
       first
       | refine spend_call ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
@@ -124,15 +152,14 @@ def callHelper (g : MVarId) : TacticM (Option (List MVarId)) := do
         pure false
     unless closed do
       evalTactic (← `(tactic| intros))
+      evalTactic (← `(tactic| try simp only [BitVec.toNat_ofNat, Nat.reduceMod, Nat.reducePow]))
       for k in (← getGoals) do
-        unless ← tryClose k do next := next ++ [k]
+        unless ← tryClose extra k do next := next ++ [k]
   return some next
 
 elab_rules : tactic
   | `(tactic| hgo $[[$ts,*]]?) => do
-    let run ← match ts with
-      | some ts => `(tactic| hrun [$ts,*])
-      | none => `(tactic| hrun)
+    let extra := (ts.map (·.getElems)).getD #[]
     let mut work := (← getGoals)
     let mut stuck : List MVarId := []
     while true do
@@ -141,10 +168,10 @@ elab_rules : tactic
       | g :: rest =>
         work := rest
         setGoals [g]
-        withoutRecover <| evalTactic run
+        hgoCore `RattleVerify.Proof.TokenDecode stops extra
         for h in (← getGoals) do
-          if ← tryClose h then continue
-          match ← callHelper h with
+          if ← tryClose extra h then continue
+          match ← callHelper extra h with
           | some next => work := work ++ next
           | none => stuck := stuck ++ [h]
     setGoals stuck

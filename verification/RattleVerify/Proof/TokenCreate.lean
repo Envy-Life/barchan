@@ -1,5 +1,6 @@
 import RattleVerify.Proof.TokenStep
 import RattleVerify.Proof.Ledger
+import RattleVerify.Proof.DecodeTree
 
 /-!
 # Creating the token (RFC 0008 stage 3)
@@ -11,13 +12,14 @@ function and the storage are arbitrary. The argument list must be shorter than `
 because the length test compares words.
 
 The constructor's instructions sit in the first 139 bytes. Appending the arguments changes neither
-their decoding nor their jump destinations.
+their decoding nor their jump destinations; `DecodeTree.checkDecode` verifies all 83 instructions
+and 6 jump destinations in one linear pass stopping at byte 139.
 -/
 
 namespace RattleVerify.Proof.TokenCreate
 
-open Evm Spec Exec Token Word TokenMethods TokenPaths Spec.TokenStorage TokenCorrect TokenStep
-  Proof.TokenStorage Proof.Ledger
+open Evm Spec Exec HStep HGo DecodeTree Token Word TokenMethods TokenPaths Spec.TokenStorage
+  TokenCorrect TokenStep Proof.TokenStorage Proof.Ledger
 
 set_option maxRecDepth 100000
 
@@ -25,154 +27,23 @@ set_option maxRecDepth 100000
 
 theorem creation_length : Runtimes.tokenCreation.length = 1652 := by decide +kernel
 
-theorem immediate_append (c a : List UInt8) (pc n : Nat) (h : pc + 1 + n ≤ c.length) :
-    immediate (c ++ a) pc n = immediate c pc n := by
-  unfold immediate
-  congr 1
-  apply List.map_congr_left
-  intro i hi
-  simp only [List.mem_range] at hi
-  simp only [byteAt, List.getD, List.getElem?_append_left (show pc + 1 + i < c.length by omega)]
+def instrTree : InstrTree :=
+  (.node 0x0038 (.jumpdest) (.node 0x001c (.dup 1) (.node 0x0010 (.push 1 0x77#256) (.node 0x0009 (.push 2 0x008c#256) (.node 0x0003 (.jumpi) (.node 0x0001 (.push 1 0x7b#256) (.node 0x0000 (.callvalue) .leaf .leaf) .leaf) (.node 0x0006 (.push 2 0x05e8#256) (.node 0x0004 (.push 1 0x40#256) .leaf .leaf) .leaf)) (.node 0x000e (.codesize) (.node 0x000d (.add) (.node 0x000c (.add) .leaf .leaf) .leaf) (.node 0x000f (.sub) .leaf .leaf))) (.node 0x0017 (.sub) (.node 0x0015 (.dup 1) (.node 0x0013 (.push 1 0x40#256) (.node 0x0012 (.jumpi) .leaf .leaf) .leaf) (.node 0x0016 (.codesize) .leaf .leaf)) (.node 0x001a (.push 0 0) (.node 0x0019 (.codecopy) (.node 0x0018 (.push 0 0) .leaf .leaf) .leaf) (.node 0x001b (.mload) .leaf .leaf)))) (.node 0x002b (.jumpi) (.node 0x0025 (.mload) (.node 0x0020 (.push 1 0x73#256) (.node 0x001f (.shr) (.node 0x001d (.push 1 0xa0#256) .leaf .leaf) .leaf) (.node 0x0023 (.push 1 0x20#256) (.node 0x0022 (.jumpi) .leaf .leaf) .leaf)) (.node 0x0028 (.eq) (.node 0x0027 (.dup 3) (.node 0x0026 (.push 0 0) .leaf .leaf) .leaf) (.node 0x0029 (.push 1 0x6f#256) .leaf .leaf))) (.node 0x0030 (.push 1 0x38#256) (.node 0x002e (.sstore) (.node 0x002d (.push 0 0) (.node 0x002c (.dup 1) .leaf .leaf) .leaf) (.node 0x002f (.dup 1) .leaf .leaf)) (.node 0x0035 (.push 1 0x7f#256) (.node 0x0034 (.dup 5) (.node 0x0032 (.push 1 0x01#256) .leaf .leaf) .leaf) (.node 0x0037 (.jump) .leaf .leaf))))) (.node 0x0074 (.push 0 0) (.node 0x0068 (.push 0 0) (.node 0x005e (.push 1 0x20#256) (.node 0x003b (.mstore) (.node 0x003a (.push 0 0) (.node 0x0039 (.sstore) .leaf .leaf) .leaf) (.node 0x003d (.push 32 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef#256) (.node 0x003c (.push 0 0) .leaf .leaf) .leaf)) (.node 0x0062 (.push 2 0x05e8#256) (.node 0x0061 (.log 3) (.node 0x0060 (.dup 3) .leaf .leaf) .leaf) (.node 0x0065 (.push 2 0x008c#256) .leaf .leaf))) (.node 0x006f (.jumpdest) (.node 0x006d (.push 0 0) (.node 0x006a (.push 2 0x05e8#256) (.node 0x0069 (.codecopy) .leaf .leaf) .leaf) (.node 0x006e (.return_) .leaf .leaf)) (.node 0x0072 (.revert) (.node 0x0071 (.dup 1) (.node 0x0070 (.push 0 0) .leaf .leaf) .leaf) (.node 0x0073 (.jumpdest) .leaf .leaf)))) (.node 0x007f (.jumpdest) (.node 0x007a (.revert) (.node 0x0077 (.jumpdest) (.node 0x0076 (.revert) (.node 0x0075 (.dup 1) .leaf .leaf) .leaf) (.node 0x0079 (.dup 1) (.node 0x0078 (.push 0 0) .leaf .leaf) .leaf)) (.node 0x007d (.dup 1) (.node 0x007c (.push 0 0) (.node 0x007b (.jumpdest) .leaf .leaf) .leaf) (.node 0x007e (.revert) .leaf .leaf))) (.node 0x0085 (.push 1 0x40#256) (.node 0x0082 (.push 1 0x20#256) (.node 0x0081 (.mstore) (.node 0x0080 (.push 0 0) .leaf .leaf) .leaf) (.node 0x0084 (.mstore) .leaf .leaf)) (.node 0x0089 (.swap 1) (.node 0x0088 (.keccak256) (.node 0x0087 (.push 0 0) .leaf .leaf) .leaf) (.node 0x008a (.jump) .leaf .leaf))))))
 
-theorem push_width (op : UInt8) (h : 0x60 ≤ op ∧ op ≤ 0x7f) : (op - 0x5f).toNat ≤ 32 := by
-  obtain ⟨h1, h2⟩ := h
-  rw [UInt8.le_iff_toNat_le] at h1 h2
-  rw [UInt8.toNat_sub_of_le _ _ (by rw [UInt8.le_iff_toNat_le]; simp at h1 ⊢; omega)]
-  simp at h1 h2 ⊢
-  omega
+def destTree : DestTree :=
+  (.node 0x0077 (.node 0x006f (.node 0x0038 .leaf .leaf) (.node 0x0073 .leaf .leaf)) (.node 0x007f (.node 0x007b .leaf .leaf) .leaf))
 
-/-- Decoding inside the first part of the code ignores what follows. -/
-theorem decode_append (c a : List UInt8) (pc : Nat) (h : pc + 33 ≤ c.length) :
-    Evm.decode (c ++ a) pc = Evm.decode c pc := by
-  unfold Evm.decode
-  rw [List.getElem?_append_left (by omega)]
-  cases c[pc]? with
-  | none => rfl
-  | some op =>
-    dsimp only
-    split <;> try rfl
-    by_cases hp : 0x60 ≤ op ∧ op ≤ 0x7f
-    · have := push_width op hp
-      simp only [if_pos hp]
-      rw [immediate_append c a pc (op - 0x5f).toNat (by omega)]
-    · simp only [if_neg hp]
+theorem valid : checkDecode Runtimes.tokenCreation 0 0 instrTree.toList destTree.toList = true := by
+  decide +kernel
 
-@[token_decode] theorem decode_creation (a : List UInt8) (pc : Nat) (h : pc + 33 ≤ 1652) :
-    Evm.decode (Runtimes.tokenCreation ++ a) pc = Evm.decode Runtimes.tokenCreation pc :=
-  decode_append _ _ _ (by rw [creation_length]; exact h)
+theorem decode_at {a : List UInt8} {pc : Nat} {ins : Instr}
+    (h : instrTree.lookup pc = some ins) (hb : pc + 33 ≤ 1652 := by decide) :
+    decode (Runtimes.tokenCreation ++ a) pc = ins :=
+  decode_of_tree_append valid h (by rw [creation_length]; exact hb)
 
-theorem dests_go_append (c a : List UInt8) (x : Nat) :
-    ∀ f g pc, f ≤ g → x ∈ jumpdests.go c f pc → x ∈ jumpdests.go (c ++ a) g pc := by
-  intro f
-  induction f with
-  | zero => intro _ _ _ h; simp [jumpdests.go] at h
-  | succ f ih =>
-    intro g pc hfg h
-    obtain ⟨g, rfl⟩ : ∃ g', g = g' + 1 := ⟨g - 1, by omega⟩
-    unfold jumpdests.go at h ⊢
-    by_cases hpc : pc < c.length
-    · have hpc' : pc < (c ++ a).length := by simp; omega
-      rw [dif_pos hpc] at h
-      rw [dif_pos hpc']
-      have he : (c ++ a)[pc] = c[pc] := List.getElem_append_left hpc
-      simp only [he] at ⊢
-      dsimp only at h ⊢
-      split at h
-      · rw [if_pos ‹_›]
-        rcases List.mem_cons.mp h with h | h
-        · exact List.mem_cons.mpr (.inl h)
-        · exact List.mem_cons.mpr (.inr (ih g _ (by omega) h))
-      · rw [if_neg ‹_›]
-        exact ih g _ (by omega) h
-    · rw [dif_neg hpc] at h; simp at h
-
-theorem dest_append (a : List UInt8) {x : Nat} (h : x ∈ jumpdests Runtimes.tokenCreation) :
-    x ∈ jumpdests (Runtimes.tokenCreation ++ a) :=
-  dests_go_append _ a x _ _ 0 (by simp) h
-
-@[token_decode] theorem c0000 : Evm.decode Runtimes.tokenCreation 0x0000 = .callvalue := by decide +kernel
-@[token_decode] theorem c0001 : Evm.decode Runtimes.tokenCreation 0x0001 = .push 1 0x7b#256 := by decide +kernel
-@[token_decode] theorem c0003 : Evm.decode Runtimes.tokenCreation 0x0003 = .jumpi := by decide +kernel
-@[token_decode] theorem c0004 : Evm.decode Runtimes.tokenCreation 0x0004 = .push 1 0x40#256 := by decide +kernel
-@[token_decode] theorem c0006 : Evm.decode Runtimes.tokenCreation 0x0006 = .push 2 0x05e8#256 := by decide +kernel
-@[token_decode] theorem c0009 : Evm.decode Runtimes.tokenCreation 0x0009 = .push 2 0x008c#256 := by decide +kernel
-@[token_decode] theorem c000c : Evm.decode Runtimes.tokenCreation 0x000c = .add := by decide +kernel
-@[token_decode] theorem c000d : Evm.decode Runtimes.tokenCreation 0x000d = .add := by decide +kernel
-@[token_decode] theorem c000e : Evm.decode Runtimes.tokenCreation 0x000e = .codesize := by decide +kernel
-@[token_decode] theorem c000f : Evm.decode Runtimes.tokenCreation 0x000f = .sub := by decide +kernel
-@[token_decode] theorem c0010 : Evm.decode Runtimes.tokenCreation 0x0010 = .push 1 0x77#256 := by decide +kernel
-@[token_decode] theorem c0012 : Evm.decode Runtimes.tokenCreation 0x0012 = .jumpi := by decide +kernel
-@[token_decode] theorem c0013 : Evm.decode Runtimes.tokenCreation 0x0013 = .push 1 0x40#256 := by decide +kernel
-@[token_decode] theorem c0015 : Evm.decode Runtimes.tokenCreation 0x0015 = .dup 1 := by decide +kernel
-@[token_decode] theorem c0016 : Evm.decode Runtimes.tokenCreation 0x0016 = .codesize := by decide +kernel
-@[token_decode] theorem c0017 : Evm.decode Runtimes.tokenCreation 0x0017 = .sub := by decide +kernel
-@[token_decode] theorem c0018 : Evm.decode Runtimes.tokenCreation 0x0018 = .push 0 0 := by decide +kernel
-@[token_decode] theorem c0019 : Evm.decode Runtimes.tokenCreation 0x0019 = .codecopy := by decide +kernel
-@[token_decode] theorem c001a : Evm.decode Runtimes.tokenCreation 0x001a = .push 0 0 := by decide +kernel
-@[token_decode] theorem c001b : Evm.decode Runtimes.tokenCreation 0x001b = .mload := by decide +kernel
-@[token_decode] theorem c001c : Evm.decode Runtimes.tokenCreation 0x001c = .dup 1 := by decide +kernel
-@[token_decode] theorem c001d : Evm.decode Runtimes.tokenCreation 0x001d = .push 1 0xa0#256 := by decide +kernel
-@[token_decode] theorem c001f : Evm.decode Runtimes.tokenCreation 0x001f = .shr := by decide +kernel
-@[token_decode] theorem c0020 : Evm.decode Runtimes.tokenCreation 0x0020 = .push 1 0x73#256 := by decide +kernel
-@[token_decode] theorem c0022 : Evm.decode Runtimes.tokenCreation 0x0022 = .jumpi := by decide +kernel
-@[token_decode] theorem c0023 : Evm.decode Runtimes.tokenCreation 0x0023 = .push 1 0x20#256 := by decide +kernel
-@[token_decode] theorem c0025 : Evm.decode Runtimes.tokenCreation 0x0025 = .mload := by decide +kernel
-@[token_decode] theorem c0026 : Evm.decode Runtimes.tokenCreation 0x0026 = .push 0 0 := by decide +kernel
-@[token_decode] theorem c0027 : Evm.decode Runtimes.tokenCreation 0x0027 = .dup 3 := by decide +kernel
-@[token_decode] theorem c0028 : Evm.decode Runtimes.tokenCreation 0x0028 = .eq := by decide +kernel
-@[token_decode] theorem c0029 : Evm.decode Runtimes.tokenCreation 0x0029 = .push 1 0x6f#256 := by decide +kernel
-@[token_decode] theorem c002b : Evm.decode Runtimes.tokenCreation 0x002b = .jumpi := by decide +kernel
-@[token_decode] theorem c002c : Evm.decode Runtimes.tokenCreation 0x002c = .dup 1 := by decide +kernel
-@[token_decode] theorem c002d : Evm.decode Runtimes.tokenCreation 0x002d = .push 0 0 := by decide +kernel
-@[token_decode] theorem c002e : Evm.decode Runtimes.tokenCreation 0x002e = .sstore := by decide +kernel
-@[token_decode] theorem c002f : Evm.decode Runtimes.tokenCreation 0x002f = .dup 1 := by decide +kernel
-@[token_decode] theorem c0030 : Evm.decode Runtimes.tokenCreation 0x0030 = .push 1 0x38#256 := by decide +kernel
-@[token_decode] theorem c0032 : Evm.decode Runtimes.tokenCreation 0x0032 = .push 1 0x01#256 := by decide +kernel
-@[token_decode] theorem c0034 : Evm.decode Runtimes.tokenCreation 0x0034 = .dup 5 := by decide +kernel
-@[token_decode] theorem c0035 : Evm.decode Runtimes.tokenCreation 0x0035 = .push 1 0x7f#256 := by decide +kernel
-@[token_decode] theorem c0037 : Evm.decode Runtimes.tokenCreation 0x0037 = .jump := by decide +kernel
-@[token_decode] theorem c0038 : Evm.decode Runtimes.tokenCreation 0x0038 = .jumpdest := by decide +kernel
-@[token_decode] theorem c0039 : Evm.decode Runtimes.tokenCreation 0x0039 = .sstore := by decide +kernel
-@[token_decode] theorem c003a : Evm.decode Runtimes.tokenCreation 0x003a = .push 0 0 := by decide +kernel
-@[token_decode] theorem c003b : Evm.decode Runtimes.tokenCreation 0x003b = .mstore := by decide +kernel
-@[token_decode] theorem c003c : Evm.decode Runtimes.tokenCreation 0x003c = .push 0 0 := by decide +kernel
-@[token_decode] theorem c003d : Evm.decode Runtimes.tokenCreation 0x003d = .push 32 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef#256 := by decide +kernel
-@[token_decode] theorem c005e : Evm.decode Runtimes.tokenCreation 0x005e = .push 1 0x20#256 := by decide +kernel
-@[token_decode] theorem c0060 : Evm.decode Runtimes.tokenCreation 0x0060 = .dup 3 := by decide +kernel
-@[token_decode] theorem c0061 : Evm.decode Runtimes.tokenCreation 0x0061 = .log 3 := by decide +kernel
-@[token_decode] theorem c0062 : Evm.decode Runtimes.tokenCreation 0x0062 = .push 2 0x05e8#256 := by decide +kernel
-@[token_decode] theorem c0065 : Evm.decode Runtimes.tokenCreation 0x0065 = .push 2 0x008c#256 := by decide +kernel
-@[token_decode] theorem c0068 : Evm.decode Runtimes.tokenCreation 0x0068 = .push 0 0 := by decide +kernel
-@[token_decode] theorem c0069 : Evm.decode Runtimes.tokenCreation 0x0069 = .codecopy := by decide +kernel
-@[token_decode] theorem c006a : Evm.decode Runtimes.tokenCreation 0x006a = .push 2 0x05e8#256 := by decide +kernel
-@[token_decode] theorem c006d : Evm.decode Runtimes.tokenCreation 0x006d = .push 0 0 := by decide +kernel
-@[token_decode] theorem c006e : Evm.decode Runtimes.tokenCreation 0x006e = .return_ := by decide +kernel
-@[token_decode] theorem c006f : Evm.decode Runtimes.tokenCreation 0x006f = .jumpdest := by decide +kernel
-@[token_decode] theorem c0070 : Evm.decode Runtimes.tokenCreation 0x0070 = .push 0 0 := by decide +kernel
-@[token_decode] theorem c0071 : Evm.decode Runtimes.tokenCreation 0x0071 = .dup 1 := by decide +kernel
-@[token_decode] theorem c0072 : Evm.decode Runtimes.tokenCreation 0x0072 = .revert := by decide +kernel
-@[token_decode] theorem c0073 : Evm.decode Runtimes.tokenCreation 0x0073 = .jumpdest := by decide +kernel
-@[token_decode] theorem c0074 : Evm.decode Runtimes.tokenCreation 0x0074 = .push 0 0 := by decide +kernel
-@[token_decode] theorem c0075 : Evm.decode Runtimes.tokenCreation 0x0075 = .dup 1 := by decide +kernel
-@[token_decode] theorem c0076 : Evm.decode Runtimes.tokenCreation 0x0076 = .revert := by decide +kernel
-@[token_decode] theorem c0077 : Evm.decode Runtimes.tokenCreation 0x0077 = .jumpdest := by decide +kernel
-@[token_decode] theorem c0078 : Evm.decode Runtimes.tokenCreation 0x0078 = .push 0 0 := by decide +kernel
-@[token_decode] theorem c0079 : Evm.decode Runtimes.tokenCreation 0x0079 = .dup 1 := by decide +kernel
-@[token_decode] theorem c007a : Evm.decode Runtimes.tokenCreation 0x007a = .revert := by decide +kernel
-@[token_decode] theorem c007b : Evm.decode Runtimes.tokenCreation 0x007b = .jumpdest := by decide +kernel
-@[token_decode] theorem c007c : Evm.decode Runtimes.tokenCreation 0x007c = .push 0 0 := by decide +kernel
-@[token_decode] theorem c007d : Evm.decode Runtimes.tokenCreation 0x007d = .dup 1 := by decide +kernel
-@[token_decode] theorem c007e : Evm.decode Runtimes.tokenCreation 0x007e = .revert := by decide +kernel
-@[token_decode] theorem c007f : Evm.decode Runtimes.tokenCreation 0x007f = .jumpdest := by decide +kernel
-@[token_decode] theorem c0080 : Evm.decode Runtimes.tokenCreation 0x0080 = .push 0 0 := by decide +kernel
-@[token_decode] theorem c0081 : Evm.decode Runtimes.tokenCreation 0x0081 = .mstore := by decide +kernel
-@[token_decode] theorem c0082 : Evm.decode Runtimes.tokenCreation 0x0082 = .push 1 0x20#256 := by decide +kernel
-@[token_decode] theorem c0084 : Evm.decode Runtimes.tokenCreation 0x0084 = .mstore := by decide +kernel
-@[token_decode] theorem c0085 : Evm.decode Runtimes.tokenCreation 0x0085 = .push 1 0x40#256 := by decide +kernel
-@[token_decode] theorem c0087 : Evm.decode Runtimes.tokenCreation 0x0087 = .push 0 0 := by decide +kernel
-@[token_decode] theorem c0088 : Evm.decode Runtimes.tokenCreation 0x0088 = .keccak256 := by decide +kernel
-@[token_decode] theorem c0089 : Evm.decode Runtimes.tokenCreation 0x0089 = .swap 1 := by decide +kernel
-@[token_decode] theorem c008a : Evm.decode Runtimes.tokenCreation 0x008a = .jump := by decide +kernel
+theorem dest_at {a : List UInt8} {pc : Nat} (h : destTree.mem pc = true) :
+    pc ∈ jumpdests (Runtimes.tokenCreation ++ a) :=
+  mem_dests_of_tree_append valid h
 
 /-! ## Memory -/
 
@@ -190,9 +61,25 @@ theorem read_arg (m : Memory) (a : List UInt8) (ha : a.length = 64) (off : Nat) 
       List.getElem?_append_right (by omega)]
     simp [List.getElem?_eq_getElem (show off + i < a.length by omega)]
 
+theorem creation_drop : Runtimes.tokenCreation.drop 140 = Runtimes.token := by
+  decide +kernel
+
 theorem runtime_slice : (List.range 1512).map (fun i => byteAt Runtimes.tokenCreation (140 + i)) =
     Runtimes.token := by
-  decide +kernel
+  have hlen : Runtimes.token.length = 1512 := by
+    rw [← creation_drop, List.length_drop, creation_length]
+  apply List.ext_getElem
+  · simp [hlen]
+  · intro i h1 h2
+    simp only [List.length_map, List.length_range] at h1
+    simp only [List.getElem_map, List.getElem_range, byteAt, List.getD]
+    have hlt : 140 + i < Runtimes.tokenCreation.length := by rw [creation_length]; omega
+    rw [List.getElem?_eq_getElem hlt]
+    dsimp only [Option.getD]
+    have hdrop : (Runtimes.tokenCreation.drop 140)[i]'(by rw [creation_drop]; exact h2) =
+        Runtimes.tokenCreation[140 + i] := List.getElem_drop
+    rw [← hdrop]
+    congr 1
 
 theorem read_runtime (m : Memory) (a : List UInt8) :
     readMemory (codecopy m (Runtimes.tokenCreation ++ a) 0 140 1512) 0 1512 = Runtimes.token := by
@@ -211,29 +98,30 @@ theorem read_runtime (m : Memory) (a : List UInt8) :
 set_option hygiene false in
 local notation "CA" => Runtimes.tokenCreation ++ args
 
-theorem j6f (args : List UInt8) : 0x6f ∈ jumpdests CA := dest_append args (by decide +kernel)
-theorem j73 (args : List UInt8) : 0x73 ∈ jumpdests CA := dest_append args (by decide +kernel)
-theorem j77 (args : List UInt8) : 0x77 ∈ jumpdests CA := dest_append args (by decide +kernel)
-theorem j7b (args : List UInt8) : 0x7b ∈ jumpdests CA := dest_append args (by decide +kernel)
-theorem j7f (args : List UInt8) : 0x7f ∈ jumpdests CA := dest_append args (by decide +kernel)
-theorem j38 (args : List UInt8) : 0x38 ∈ jumpdests CA := dest_append args (by decide +kernel)
+/-- Step the token constructor by unification and close every revert/return halt. -/
+syntax "cgo" (" [" term,* "]")? : tactic
 
-set_option hygiene false in
-macro "cfacts" : tactic => `(tactic| (
-  have := j6f args; have := j73 args; have := j77 args; have := j7b args; have := j7f args
-  have := j38 args
-  unfold State.init))
+open Lean Elab Tactic in
+elab_rules : tactic
+  | `(tactic| cgo $[[$ts,*]]?) => do
+    let extra := (ts.map (·.getElems)).getD #[]
+    hgoCore `RattleVerify.Proof.TokenCreate [] extra
+    let mut stuck : List MVarId := []
+    for g in (← getGoals) do
+      if ← closeHaltAt `RattleVerify.Proof.TokenCreate extra g then continue
+      stuck := stuck ++ [g]
+    setGoals stuck
 
 set_option maxHeartbeats 0
 
 theorem create_value_revert (call : Call) (σ : Storage) (args : List UInt8) (hv : call.value ≠ 0#256) :
     Halts CA (jumpdests CA) call 200 (State.init σ) (reverted σ) := by
-  cfacts; hgo [hv]
+  unfold State.init; cgo [hv]
 
 theorem create_length_revert (call : Call) (σ : Storage) (args : List UInt8) (hv : call.value = 0#256)
     (hl : args.length ≠ 64) (hl' : args.length < 2 ^ 255) :
     Halts CA (jumpdests CA) call 200 (State.init σ) (reverted σ) := by
-  cfacts; hgo [hv, List.length_append, creation_length]
+  unfold State.init; cgo [hv, List.length_append, creation_length]
 
 set_option hygiene false in
 local notation "HOLDER" => beNat (args.take 32)
@@ -243,23 +131,20 @@ local notation "SUPPLY" => beNat ((args.drop 32).take 32)
 theorem create_wide_revert (call : Call) (σ : Storage) (args : List UInt8) (hv : call.value = 0#256)
     (hl : args.length = 64) (hH : HOLDER < 2 ^ 256) (hw : 2 ^ 160 ≤ HOLDER) :
     Halts CA (jumpdests CA) call 200 (State.init σ) (reverted σ) := by
-  cfacts; hgo [hv, hl, List.length_append, creation_length, read_arg, ofBytes_eq, List.drop_zero]
+  unfold State.init; cgo [hv, hl, List.length_append, creation_length, read_arg, ofBytes_eq, List.drop_zero]
 
 theorem create_zero_revert (call : Call) (σ : Storage) (args : List UInt8) (hv : call.value = 0#256)
     (hl : args.length = 64) (hz : HOLDER = 0) :
     Halts CA (jumpdests CA) call 200 (State.init σ) (reverted σ) := by
-  cfacts; hgo [hv, hl, List.length_append, creation_length, read_arg, ofBytes_eq, List.drop_zero]
+  unfold State.init; cgo [hv, hl, List.length_append, creation_length, read_arg, ofBytes_eq, List.drop_zero]
 
 theorem create_ok (call : Call) (σ : Storage) (args : List UInt8) (hv : call.value = 0#256)
     (hl : args.length = 64) (hw : HOLDER < 2 ^ 160) (hz : HOLDER ≠ 0) :
     Halts CA (jumpdests CA) call 200 (State.init σ)
       ⟨.ret Runtimes.token, (σ.set 0#256 (BitVec.ofNat 256 SUPPLY)).set (bslot call HOLDER)
         (BitVec.ofNat 256 SUPPLY), [transferLog call 0 HOLDER SUPPLY]⟩ := by
-  cfacts; hgo [hv, hl, List.length_append, creation_length, read_arg, ofBytes_eq, List.drop_zero,
-    read_runtime]
-  refine Halts.halt_eq ?_ rfl ?_ (by omega)
-  · simp [step, token_decode, exec, read_runtime]
-  · rfl
+  unfold State.init
+  cgo [hv, hl, List.length_append, creation_length, read_arg, ofBytes_eq, List.drop_zero, read_runtime]
 
 /-! ## The theorem -/
 
