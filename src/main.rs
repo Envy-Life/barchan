@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::builder::{PossibleValuesParser, TypedValueParser};
-use clap::{ArgGroup, Args, Parser, Subcommand};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use rattle_evm::artifacts::{self, Built, sha256_hex};
@@ -16,6 +16,10 @@ use rattle_evm::contract::{Plan, Runner};
 use rattle_evm::diagnostics::{
     self, ArtifactReport, Category, Diagnostic, OutputFormat, Report, Stage, ToolVersions, VerificationLayer,
 };
+use rattle_evm::diff;
+use rattle_evm::diff::exec::Fault;
+use rattle_evm::diff::r#gen::InputMode;
+use rattle_evm::diff::repro::Reproducer;
 use rattle_evm::evmtest::ArtifactSet;
 use rattle_evm::evmtest::plan::{self as word_plan, HostRows};
 use rattle_evm::guard;
@@ -105,6 +109,79 @@ struct ProfileArg {
 fn profile_parser() -> impl TypedValueParser<Value = Profile> {
     PossibleValuesParser::new(Profile::ALL.map(Profile::name))
         .map(|name| Profile::parse(&name).expect("clap admits only the names of `Profile::ALL`"))
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum DiffModeArg {
+    /// Small boundary and seeded inputs for fast checks.
+    Fast,
+    /// Exhaustive `u8` (256) and `u16` (65,536) inputs plus rich word samples.
+    Exhaustive,
+    /// Exhaustive `u8` plus boundary and seeded `u16`/word inputs tuned for Anvil campaigns.
+    Anvil,
+}
+
+impl From<DiffModeArg> for InputMode {
+    fn from(m: DiffModeArg) -> Self {
+        match m {
+            DiffModeArg::Fast => InputMode::Fast,
+            DiffModeArg::Exhaustive => InputMode::ExhaustiveSmall,
+            DiffModeArg::Anvil => InputMode::AnvilCampaign,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum FaultArg {
+    /// Normal execution with no injected fault.
+    None,
+    /// Perturbs a returned word while keeping admission intact.
+    WrongResult,
+    /// Mutates a strict-operation guard or admission decision.
+    WrongAdmission,
+}
+
+impl From<FaultArg> for Fault {
+    fn from(f: FaultArg) -> Self {
+        match f {
+            FaultArg::None => Fault::None,
+            FaultArg::WrongResult => Fault::WrongResult,
+            FaultArg::WrongAdmission => Fault::WrongAdmission,
+        }
+    }
+}
+
+#[derive(Args)]
+struct DiffArgs {
+    /// Deterministic SplitMix64 campaign seed.
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// Target number of distinct valid programs to explore.
+    #[arg(long, default_value_t = 100)]
+    count: usize,
+    /// Input generation density.
+    #[arg(long, value_enum, default_value_t = DiffModeArg::Fast)]
+    mode: DiffModeArg,
+    /// Maximum number of distinct valid programs executed through `solc` and local Anvil.
+    #[arg(long, default_value_t = 20)]
+    anvil_limit: usize,
+    /// Maximum number of representative provable programs run through real Rattle proof and host execution.
+    #[arg(long, default_value_t = 0)]
+    rattle_limit: usize,
+    /// Controlled opt-in fault injection for disposable self-checks.
+    #[arg(long, value_enum, default_value_t = FaultArg::None)]
+    fault: FaultArg,
+    /// Output directory for `report.json`, `report.md`, and saved `rattle-evm.repro/1` bundles.
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// Skip `solc` and Anvil execution, running only spec, validator, analysis, interpreter, and Yul codegen.
+    #[arg(long)]
+    no_anvil: bool,
+    /// Per-program soft wall-clock timeout in milliseconds (`0` disables timeout accounting).
+    #[arg(long, default_value_t = 30_000)]
+    timeout_ms: u64,
+    #[command(flatten)]
+    tools: Tools,
 }
 
 #[derive(Subcommand)]
@@ -269,6 +346,20 @@ enum Cmd {
         #[command(flatten)]
         tools: Tools,
     },
+    /// RFC 0022: run a seeded differential testing campaign across generated programs and compiler layers.
+    Diff(DiffArgs),
+    /// RFC 0022: replay a saved `rattle-evm.repro/1` bundle standalone without running the original search.
+    Replay {
+        /// Path to a `rattle-evm.repro/1` JSON file.
+        repro: PathBuf,
+        /// Succeed when the recorded disagreement reproduces (for negative/fault-injection replay checks).
+        #[arg(long)]
+        expect_disagreement: bool,
+        #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
+        solc: PathBuf,
+        #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
+        anvil: PathBuf,
+    },
 }
 
 /// Captures a command error together with its pipeline stage and optional artifact freshness report.
@@ -393,6 +484,8 @@ fn command_name(cmd: &Cmd) -> &'static str {
         Cmd::TestDeployments { .. } => "test-deployments",
         Cmd::Benchmark { .. } => "benchmark",
         Cmd::Doctor { .. } => "doctor",
+        Cmd::Diff(_) => "diff",
+        Cmd::Replay { .. } => "replay",
     }
 }
 
@@ -401,6 +494,7 @@ fn module_hint(cmd: &Cmd) -> Option<PathBuf> {
         Cmd::Build { tools, .. } | Cmd::Test { tools, .. } | Cmd::Watch { tools, .. } | Cmd::Doctor { tools } => {
             tools.module.clone()
         }
+        Cmd::Diff(args) => args.tools.module.clone(),
         _ => None,
     }
 }
@@ -507,6 +601,10 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
             format,
         ),
         Cmd::Doctor { tools } => run_doctor(&tools, format),
+        Cmd::Diff(args) => run_diff(&args, format),
+        Cmd::Replay { repro, expect_disagreement, solc, anvil } => {
+            run_replay(&repro, expect_disagreement, &solc, &anvil, format)
+        }
     }
 }
 
@@ -1045,6 +1143,160 @@ fn run_and_report_deployments(
         }
         None => report(evmtest::run_deployments_report(artifact_sets, anvil_path, deployments)?, format),
     }
+}
+
+/// RFC 0022: runs a seeded differential testing campaign and prints its coverage summary.
+fn run_diff(args: &DiffArgs, format: OutputFormat) -> CmdResult {
+    let fault: Fault = args.fault.into();
+    let module = args.tools.module.clone().unwrap_or_else(|| PathBuf::from("rattle"));
+    let config = diff::CampaignConfig {
+        seed: args.seed,
+        count: args.count,
+        input_mode: args.mode.into(),
+        run_anvil: !args.no_anvil && args.anvil_limit > 0,
+        anvil_limit: args.anvil_limit,
+        run_rattle: args.rattle_limit > 0,
+        rattle_limit: args.rattle_limit,
+        fault,
+        out_dir: args.out.clone(),
+        solc: Some(args.tools.solc.clone()),
+        anvil: Some(args.tools.anvil.clone()),
+        bazel: Some(args.tools.bazel.clone()),
+        bazel_output_base: args.tools.bazel_output_base.clone(),
+        rattle_module: Some(module.clone()),
+        per_program_timeout_ms: args.timeout_ms,
+    };
+    let report = diff::run_campaign(&config).map_err(|e| CommandFailure::new(Stage::EvmTest, e, None))?;
+    if args.rattle_limit > 0 && fault == Fault::None {
+        let dc = diff::run_distinguishing_rattle_cases(
+            &module,
+            &args.tools.bazel,
+            args.tools.bazel_output_base.as_deref(),
+            &args.tools.solc,
+            &args.tools.anvil,
+        )
+        .map_err(|e| CommandFailure::new(Stage::EvmTest, e, None))?;
+        for (name, res) in &dc {
+            if let Some(d) = &res.disagreement {
+                return Err(CommandFailure::new(
+                    Stage::EvmTest,
+                    anyhow!("distinguishing Rattle case `{name}` disagreed at {} ({}): {}", d.layer, d.kind, d.detail),
+                    None,
+                ));
+            }
+        }
+        if format == OutputFormat::Human {
+            println!(
+                "distinguishing Rattle cases: {} proved, guard-checked, host-executed and Anvil-verified (0 disagreements)",
+                dc.len()
+            );
+        }
+    }
+    if format == OutputFormat::Human {
+        println!(
+            "diff campaign (seed={}, fault={}): {} distinct valid ({} attempted, {} duplicates, {} validator-rejected, {} outside-analysis, {} timeouts)",
+            report.seed,
+            report.fault,
+            report.distinct_valid,
+            report.attempted,
+            report.duplicates,
+            report.rejected_by_validator,
+            report.rejected_by_analysis,
+            report.timeouts,
+        );
+        println!(
+            "layers: spec={} validator={} analysis={} interp={} yul={} solc={} anvil={} rattle-proof={} rattle-host={}",
+            report.layers.reached_spec,
+            report.layers.reached_validator,
+            report.layers.reached_analysis,
+            report.layers.reached_interp,
+            report.layers.reached_yul,
+            report.layers.reached_solc,
+            report.layers.reached_anvil,
+            report.layers.reached_rattle_proof,
+            report.layers.reached_rattle_host,
+        );
+        println!(
+            "checks: {} inputs, {} refactor pairs ({} disagreements), {} disagreements found",
+            report.total_inputs_checked,
+            report.refactor_pairs_checked,
+            report.refactor_pair_disagreements,
+            report.disagreements_found,
+        );
+        for r in &report.reproducers {
+            println!(
+                "reproducer: program #{} layer={} kind={} fault={} size {} -> {} ({} steps){}",
+                r.program_index,
+                r.failing_layer,
+                r.disagreement_kind,
+                r.fault,
+                r.original_size,
+                r.reduced_size,
+                r.shrink_steps,
+                r.path.as_deref().map_or(String::new(), |p| format!(" -> {p}")),
+            );
+        }
+        if let Some(dir) = &args.out {
+            println!("report: {}", dir.display());
+        }
+    }
+    if report.disagreements_found > 0 || report.refactor_pair_disagreements > 0 {
+        return Err(CommandFailure::new(
+            Stage::EvmTest,
+            anyhow!(
+                "differential campaign detected {} disagreements and {} refactor pair disagreements",
+                report.disagreements_found,
+                report.refactor_pair_disagreements
+            ),
+            None,
+        ));
+    }
+    Ok(CommandSuccess { verification_layer: VerificationLayer::none(), artifacts: None, result: report.to_json() })
+}
+
+/// RFC 0022: replays a saved `rattle-evm.repro/1` bundle standalone.
+fn run_replay(repro: &Path, expect_disagreement: bool, solc: &Path, anvil: &Path, format: OutputFormat) -> CmdResult {
+    let bundle = Reproducer::read_file(repro).map_err(|e| CommandFailure::new(Stage::EvmTest, e, None))?;
+    let res = diff::repro::replay(&bundle, Some(solc), Some(anvil))
+        .map_err(|e| CommandFailure::new(Stage::EvmTest, e, None))?;
+    if format == OutputFormat::Human {
+        println!(
+            "replay {}: layer={} kind={} fault={} reproduced={} ({})",
+            repro.display(),
+            res.layer,
+            bundle.disagreement_kind,
+            bundle.fault,
+            res.reproduced,
+            res.detail,
+        );
+    }
+    if expect_disagreement {
+        if !res.reproduced {
+            return Err(CommandFailure::new(
+                Stage::EvmTest,
+                anyhow!("expected recorded disagreement to reproduce, but it did not: {}", res.detail),
+                None,
+            ));
+        }
+    } else if res.reproduced || res.disagreement.is_some() {
+        return Err(CommandFailure::new(
+            Stage::EvmTest,
+            anyhow!("reproducer disagreement still reproduces: {}", res.detail),
+            None,
+        ));
+    }
+    Ok(CommandSuccess {
+        verification_layer: VerificationLayer::none(),
+        artifacts: None,
+        result: json!({
+            "repro": repro.display().to_string(),
+            "layer": res.layer.as_str(),
+            "kind": bundle.disagreement_kind.as_str(),
+            "fault": bundle.fault.as_str(),
+            "reproduced": res.reproduced,
+            "detail": res.detail,
+        }),
+    })
 }
 
 fn report_built(built: &Built) {
