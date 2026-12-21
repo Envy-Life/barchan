@@ -6,7 +6,7 @@ rattle-evm is an **experimental compiler**, built for local research. It transla
 
 [RFC 0001](docs/rfcs/0001-counter.md) started with a `u8` counter: given 41 the contract returns 42, and given 255 it reverts before violating the function's precondition. [Wave 3](docs/rfcs/0017-wave-3-contract-authoring.md) added contracts declared by name and a managed token. [Wave 4](docs/rfcs/0018-wave-4-amm.md) proposes a pool that swaps two Rattle tokens in one transaction.
 
-**What is proved, and what is only tested.** Rattle proves each source function under its MIR semantics, and a generated guard proof covers the inputs the contract admits. The exporter, translator, solc and the EVM are outside those proofs. Lean theorems in [`verification/`](verification/README.md) cover the exact runtime bytes of seven contracts: `counter`, `add_two`, `stored_counter`, `stored_add_two`, `caller_a`, `caller_b` and `token`. Every other contract is tested on sampled inputs only. [What each check establishes](docs/verification-claims.md) lists every claim, its command and whether CI runs it.
+**What is proved, and what is only tested.** Rattle proves each source function under its MIR semantics, and a generated guard proof covers the inputs the contract admits. The exporter, translator, solc and the EVM are outside those proofs. Lean theorems in [`verification/`](verification/README.md) cover the exact runtime bytes of seven contracts: `counter`, `add_two`, `stored_counter`, `stored_add_two`, `caller_a`, `caller_b` and `token`, and the `pool`'s two swap endpoints, given its token calls' answers (RFC 0018). Every other contract, and the pool's other endpoints, are tested on sampled inputs only. [What each check establishes](docs/verification-claims.md) lists every claim, its command and whether CI runs it.
 
 ## Quick start
 
@@ -50,7 +50,8 @@ Each RFC asks one question and answers it with a small, tested contract. RFC 000
 | [0008 · Stateful verification](docs/rfcs/0008-stateful-verification.md) | Can Lean prove the exact storage, caller and token bytecode, including creation, for every call? | `verification/` |
 | [0017 · Wave 3](docs/rfcs/0017-wave-3-contract-authoring.md) | Can an author declare the token by name, and extend it with an owner, minters, minting and burning? | `managed_token`, `managed_token_alt` |
 | [0017 · Wave 3](docs/rfcs/0017-wave-3-contract-authoring.md), arithmetic | Can reusable proved helpers multiply and divide `uint256` words, and run only in the nested branch that selects them? | `word_math`, `word_math_alt` |
-| [0018 · Wave 4](docs/rfcs/0018-wave-4-amm.md) | Can a pool settle swaps across two token contracts and preserve the reserve product? | Proposed constant-product pool |
+| [0018 · Wave 4](docs/rfcs/0018-wave-4-amm.md), arithmetic | Can a contract divide by any nonzero `uint256` and return only a proved quotient and remainder? | `word_div`, `word_div_alt` |
+| [0018 · Wave 4](docs/rfcs/0018-wave-4-amm.md) | Can a pool settle swaps across two token contracts and preserve the reserve product? | `pool`, `pool_alt` |
 | [0019 · Repository quality](docs/rfcs/0019-repository-quality.md) | Can people and agents independently reproduce and review a change? | [Contributor guide](CONTRIBUTING.md), [architecture](docs/architecture.md), [claims](docs/verification-claims.md) |
 
 ## Repository layout
@@ -60,7 +61,7 @@ Each RFC asks one question and answers it with a small, tested contract. RFC 000
 | `src/` | The CLI and the compiler; the [architecture guide](docs/architecture.md) maps each module to the stage it owns |
 | `rattle/` | A Bazel module built against `vendor/rattle`: the MIR exporter (`export/`), the rules (`defs.bzl`) and the [example crates](rattle/examples/README.md) |
 | `scripts/` | Toolchain setup, the failure-case checks, the evidence report and the documentation check |
-| `verification/` | The standalone Lean project that proves the exact runtime bytes of seven contracts (RFC 0005, RFC 0008), with its committed evidence in `verification/evidence/` |
+| `verification/` | The standalone Lean project that proves the exact runtime bytes of seven contracts (RFC 0005, RFC 0008) and the pool's swaps (RFC 0018), with its committed evidence in `verification/evidence/` |
 | `docs/` | The RFCs, the [architecture guide](docs/architecture.md), [verification claims](docs/verification-claims.md), [maintenance](docs/maintenance.md) and the Rust standard |
 | `.agents/skills/` | Task guides for agents, shared by Claude Code (`.claude/skills` links here) and Codex; `CLAUDE.md` links to `AGENTS.md` |
 | `tests/` | Translator tests and MIR fixtures, which need no Rattle |
@@ -83,7 +84,7 @@ scripts/failure-cases.sh
 
 The first `test` also proves Rattle's `core` library and builds the exporter, which takes a few minutes. Each run prints the Rattle proof result, the host run and the EVM results separately. `cargo test --locked` covers the translator without Rattle. The runtime proofs need Lean instead of Rattle; see the [verification README](verification/README.md).
 
-[The examples' README](rattle/examples/README.md) explains what a crate holds and how to add one. `test --record <file>` writes a `rattle-evm.deployment/1` record of every transaction, which `verification/replay.sh` replays through the Lean model. `test-artifacts --scenarios <file>` runs a `SCENARIOS` file against an existing artifact directory without Rattle. `translate` builds only the pure contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
+[The examples' README](rattle/examples/README.md) explains what a crate holds and how to add one. `test --record <file>` writes a `rattle-evm.deployment/1` record of every transaction, which `verification/replay.sh` replays through the Lean model. `test-artifacts --scenarios <file>` runs a `SCENARIOS` file against an existing artifact directory without Rattle, and `test-deployments` runs a multi-contract one against several ([RFC 0018](docs/rfcs/0018-wave-4-amm.md)). `translate` builds only the pure contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
 
 ## Contributing, security and license
 
