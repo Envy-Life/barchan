@@ -11,6 +11,8 @@ verification/compare-evidence.sh "$new_root" anvil-counter opcodes
 
 [`compare-evidence.sh`](../compare-evidence.sh) requires `results.tsv` to be identical, and `summary.json` too apart from its `provenance` object, which names the run: the revision, whether `verification/` was clean, the input digests and the invocation. A difference exits 2 with `MISMATCH EVIDENCE_DIFFERS` and means the model, the runtime, the node or the case list changed. Investigate it, and explain it in the PR, before replacing the committed files. Replace a directory only with a complete new run, and update its row below. `scripts/evidence-report.sh` regenerates and compares all of them at once.
 
+The one hand edit allowed is redaction: the `rfc-0020` and `rfc-0025` records show the Rattle compiler cache path as `$HOME/.cache/...` in place of the recording machine's home directory. No result, digest or revision changed.
+
 | Directory | What it shows | Produced by | Revision | Inputs |
 | --- | --- | --- | --- | --- |
 | `anvil-counter`, `anvil-add_two` | The Lean model, the reference spec and Anvil agree on 267 calls to each RFC 0005 runtime | `verification/anvil-compare.sh` | Regenerated at `636a3cb` | The runtimes that `rattle-evm translate` produces from `tests/fixtures/real-counter.txt` and `add_two.txt`, identical to the proved builds' runtimes |
