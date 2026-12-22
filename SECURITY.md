@@ -10,7 +10,7 @@ Other bugs belong in a [public issue](CONTRIBUTING.md#report-a-bug).
 
 ## Reporting
 
-Contact the maintainers privately with the details: the input, the expected result and the observed one. Do not put them in an issue, pull request or discussion. Dedicated reporting channels will replace this route before the repository is public.
+Report privately through GitHub's [private vulnerability reporting](https://github.com/Envy-Life/barchan/security/advisories/new) (**Security → Report a vulnerability**). Only the maintainers see the report. Give the input, the expected result and the observed one. Do not put them in an issue, pull request or discussion.
 
 ## Supported versions
 

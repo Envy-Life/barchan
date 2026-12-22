@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security concern
-    url: https://github.com/Envy-Life/rattle-evm/blob/main/SECURITY.md
-    about: Do not post exploit details in an issue. Read the reporting section first.
+    url: https://github.com/Envy-Life/barchan/security/advisories/new
+    about: Report a vulnerability or a soundness bug someone could exploit privately. Do not post exploit details in an issue.

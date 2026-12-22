@@ -14,5 +14,5 @@ mem_total_kib 129363364
 mem_available_kib_start 113082620
 load_start 1.49 5.46 5.91
 lean_num_threads unset
-rattle_compiler_cache /home/click/.cache/rattle-evm/rattle-3237c1496bb7566637d2bacf51c67d8c984d4e56
+rattle_compiler_cache $HOME/.cache/rattle-evm/rattle-3237c1496bb7566637d2bacf51c67d8c984d4e56
 load_end 1.76 3.90 5.30

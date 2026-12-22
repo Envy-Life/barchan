@@ -10,4 +10,4 @@ In short:
 
 ## Reporting
 
-The maintainers enforce this code. Report a concern by contacting the maintainers privately. Dedicated reporting channels will replace this route before the repository is public.
+The maintainers enforce this code. Report a concern privately through [private vulnerability reporting](https://github.com/Envy-Life/barchan/security/advisories/new) with a title that starts with `Conduct:`. Only the maintainers see it. For abuse of GitHub itself, you can also use GitHub's **Report content** option.
