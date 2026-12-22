@@ -1,10 +1,10 @@
 # Barchan · Solidity parity
 
-**Proposal** · **Baseline** `c8d7277` · **Eight branches, three waves each**
+**Proposal** · **Baseline** `c8d7277` · **Eight branches, one RFC per branch**
 
 Can a team replace a Solidity implementation with a contract written in Barchan, keep its clients and tests, and independently verify what it deployed? Start with a tokenized vault. A Solidity caller should be able to deposit assets, receive shares, redeem them and recover from a failed call without knowing which compiler produced the vault.
 
-The [seven research waves](rfcs/README.md#how-the-program-fits-together) established the foundation. This programme has its own finish line. A branch is a feature area with its own sequence of waves. `DX1` can finish before `LANG1`. There is no global Wave 8 and no requirement to maintain long-lived Git branches.
+The [seven research waves](rfcs/README.md#how-the-program-fits-together) are complete. Each parity branch covers one feature area and has a single RFC from proposal through acceptance. Branches can advance independently. The term “branch” describes scope and leaves the Git workflow open.
 
 ## What counts as parity
 
@@ -14,9 +14,11 @@ For each capability record **matched**, **partial**, **missing** or **deliberate
 
 The first target is application parity on the suite below. Require every mandatory reference case to pass unchanged. Count a skipped case or a changed assertion as a gap. Publish remaining differences against the Solidity language and toolchain, including any limits on loops, composition, low-level operations or inline assembly. A passing vault alone cannot establish full Solidity parity.
 
-## Branches and their waves
+## Eight branch RFCs
 
-Each wave below names a result that can be tested independently. Write one RFC per branch wave when work starts, using the next available RFC number and the branch ID in the title. Leave implementation choices and PR boundaries open.
+When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-rfc) and include its ID in the title. Define the end-to-end outcome, the three milestones below and the evidence needed to close the branch. Keep milestones independently testable and update their status in that RFC. Leave implementation order and PR boundaries to the agents.
+
+For example, the **GAS** RFC covers the benchmark (`GAS1`), improvements (`GAS2`) and final comparison (`GAS3`). COMPAT can use the benchmark while tuning continues. A reproducible benchmark satisfies `GAS1` alone. The branch stays open until the remaining results are accounted for.
 
 ### LANG · Language and contract authoring
 
@@ -84,7 +86,7 @@ Use applications to expose missing features early. Select reference implementati
 
 ## What can start together
 
-With four agents, start **COMPAT1, DX1, GAS1 and LANG1**. With two, start **COMPAT1 and LANG1** so the reference tests and the type system evolve together. COMPAT1 and GAS1 share the existing exchange fixtures. COMPAT owns correctness expectations and GAS owns measurement. DX can measure the current tools while the [rename](rfcs/0028-barchan.md) and [closeout](rfcs/0027-repository-closeout.md) settle.
+Start with **COMPAT** and **LANG** so the reference tests and the type system evolve together. **DX** and **GAS** can start alongside them. COMPAT1 and GAS1 share the existing exchange fixtures. COMPAT owns correctness expectations and GAS owns measurement. DX can measure the current tools while the [rename](rfcs/0028-barchan.md) and [closeout](rfcs/0027-repository-closeout.md) settle.
 
 | Branch | First independent work | Integration needs |
 | --- | --- | --- |
@@ -99,4 +101,4 @@ Agree on type and artifact identities, fixture inputs, profile names and evidenc
 
 Freeze the suite before final tuning. It includes the token, collectibles, vault, exchange, router and proxy exercises above. On disposable local nodes, an independent developer replaces the reference contracts one at a time, runs unchanged client tests, debugs a failure, reproduces the gas comparison and verifies exactly which deployed bytes have proofs. Include a failed call after a successful transfer and check that no state or logs survive an outer revert.
 
-Report functional compatibility, developer experience, gas and proof coverage separately. For each branch, publish the passing cases, the smallest failing example for each gap, and the replay command. Keep misses in their original branch wave. Expanding the reference version or adding waves requires an explicit scope decision. Production deployment and real funds remain outside this research programme.
+Report functional compatibility, developer experience, gas and proof coverage separately. For each branch, publish the passing cases, the smallest failing example for each gap, and the replay command. Track gaps in the same branch RFC. Mark the branch complete only when its required criteria pass on the integrated revision. Record any unmet goal explicitly. Changing the reference version or expanding scope requires an explicit decision. Production deployment and real funds remain outside this research programme.

@@ -2,7 +2,7 @@
 
 Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) and run it as an Ethereum contract without losing what the proof says? Each RFC answers one narrower question with a small contract, a second fixture that changes the expected result, and evidence kept separate by layer.
 
-The [Solidity parity roadmap](../solidity-parity.md) proposes independent feature branches after the seven research waves. Each branch has its own wave numbers.
+The [Solidity parity roadmap](../solidity-parity.md) groups the work after the seven research waves into eight feature branches. Each branch has one RFC covering all three milestones.
 
 ## Series
 
@@ -119,4 +119,4 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 
 ## Writing a new RFC
 
-From Wave 3 onward, write one RFC per wave. Follow the [rattle-rfc skill](../../.agents/skills/rattle-rfc/SKILL.md) and use the terms above. State the outcome, shared constraints and acceptance tests. Leave PR planning to the implementing agents. Add the proposal to the series table and link the deferred work it takes up.
+For Solidity parity, create one RFC per branch and update it as each milestone is verified. Follow the [rattle-rfc skill](../../.agents/skills/rattle-rfc/SKILL.md) and use the terms above. State the outcome, shared constraints and acceptance tests. Leave PR planning to the implementing agents. Add the proposal to the series table and link the deferred work it takes up.

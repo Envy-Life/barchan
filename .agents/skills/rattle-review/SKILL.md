@@ -5,7 +5,7 @@ description: Review a rattle-evm design, diff or PR read-only for correctness, u
 
 # Review against the objective
 
-Derive the expected behavior from the request and relevant RFC before reading the author's claims. For a stacked change, identify the actual parent and head. Judge the incremental diff against its stated scope and flag any unresolved wave-level dependencies separately. For local work, include staged, unstaged and relevant new files.
+Derive the expected behavior from the request and relevant RFC before reading the author's claims. For a stacked change, identify the actual parent and head. Judge the incremental diff against its stated scope and flag any unresolved dependencies across the RFC’s milestones or other branches separately. For local work, include staged, unstaged and relevant new files.
 
 Look for a concrete input or artifact that distinguishes the intended behavior from the implementation. Check whether the tests would detect that difference. Focus on the risks the change introduces.
 

@@ -1,17 +1,19 @@
 ---
 name: rattle-rfc
-description: Write or revise a rattle-evm wave RFC that agents can implement from its goals, constraints and acceptance tests.
+description: Write or revise a project RFC that agents can implement from its goals, constraints and acceptance tests.
 ---
 
 # Write the brief an agent needs
 
-From Wave 3 onward, write one RFC per wave. Read the [index](../../../docs/rfcs/README.md) and check the current interfaces. Use the next unused four-digit number, counting absorbed proposals as used. Keep the number on revisions. Include status, date and relevant dependencies, and link new proposals from the index.
+For [Solidity parity](../../../docs/solidity-parity.md), write one RFC per feature branch. Check the [index](../../../docs/rfcs/README.md) for an existing branch RFC before assigning a number. Include the branch ID in the title. Give each milestone its own acceptance criteria and name the integrated result that closes the branch. Revise the same RFC as evidence arrives.
+
+Check the current interfaces. Use the next unused four-digit number, counting absorbed proposals as used. Keep the number on revisions. Include status, date and relevant dependencies, and link new proposals from the index.
 
 ## Give the implementer the whole problem
 
 Lead with what the user should be able to do, why it matters and what must stay true. Show the smallest observable example. Link the original failing fixture, trace, benchmark or annotated screenshot when available. Flag conflicts between sources and distinguish observed behavior from the proposal. State compatibility, trust and scope constraints that affect the design.
 
-For parallel work, describe what must agree across implementations and which results depend on others. Leave the design, task breakdown and PR stack to the implementing agents. A dependency on a shared format or artifact belongs here. Branch names, PR counts, merge sequences and agent assignments belong outside the RFC.
+For parallel work, describe what must agree across implementations and which results depend on others. Leave the design, task breakdown and PR stack to the implementing agents. A dependency on a shared format or artifact belongs here. Git branch names, PR counts, merge sequences and agent assignments belong outside the RFC.
 
 ## Make success independently checkable
 
