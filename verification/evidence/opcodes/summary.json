@@ -1,13 +1,13 @@
 {
   "schema": "rattle-evm.opcodes/2",
   "result": "agree",
-  "cases": 159,
+  "cases": 187,
   "anvil": "anvil Version: 1.5.1-v1.5.1",
   "hardfork": "cancun",
   "method": "anvil_setCode of the called accounts and of each program at fixed addresses, then eth_call and a mined transaction on loopback",
   "columns": "name, code, model (RattleVerify.Evm.runXTx with Keccak.keccak256 and Conformance.env), anvil (eth_call outcome and receipt logs)",
   "provenance": {
-    "revision": "98a6592cd42048d3ab5de51a6c35c2b857b20a34",
+    "revision": "7eae7e5fa8ce0ab4b8de771519dd04dfb3f818dd",
     "verification_clean": true,
     "invocation": "verification/opcodes.sh --out <new-dir>"
   }
