@@ -2,7 +2,7 @@
 
 This is a local compiler experiment. Use disposable loopback Anvil nodes. Keep concurrent builds in separate checkouts with fresh output directories because Bazel generates packages inside the checkout.
 
-From [Wave 3](docs/rfcs/0017-wave-3-contract-authoring.md) onward, one RFC defines the outcome for a wave. The implementing agents choose how to divide the work, including the number, scope and order of PRs. If you stack changes, make each diff reviewable against its actual parent and recheck it when the base changes. Earlier waves retain their original plans.
+Each [Solidity parity branch](docs/solidity-parity.md) has one RFC. Track its milestones and evidence in that RFC. The implementing agents choose how to divide the work, including the number, scope and order of PRs. If you stack changes, make each diff reviewable against its actual parent and recheck it when the base changes. Earlier waves retain their original plans.
 
 Follow the [contributor guide](CONTRIBUTING.md) for repository procedures. Claude Code and Codex share this file and `.agents/skills/` through the `CLAUDE.md` and `.claude/skills` links. Check both with `python3 -I scripts/check-docs.py`.
 
@@ -27,7 +27,7 @@ Start from the revision, the expected result and the known gaps the handoff name
 ## Task guides
 
 - [Find the module that owns a decision](docs/architecture.md)
-- [Propose or revise a wave RFC](.agents/skills/rattle-rfc/SKILL.md) · [RFC index and glossary](docs/rfcs/README.md)
+- [Propose or revise an RFC](.agents/skills/rattle-rfc/SKILL.md) · [RFC index and glossary](docs/rfcs/README.md)
 - [Review a change or design](.agents/skills/rattle-review/SKILL.md)
 - [Rust standard](docs/standards/rust.md) · [Simplify Rust without changing behavior](.agents/skills/rattle-cognitive-rust/SKILL.md)
 - [Runtime proofs and negative controls](verification/README.md) · [Committed evidence](verification/evidence/README.md)
