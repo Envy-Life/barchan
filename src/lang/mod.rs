@@ -9,6 +9,8 @@
 //! `interp` runs an `ir::Program` on the host. It shares no arithmetic with `yul`, so the two check each other.
 
 pub mod ast;
+pub mod check;
+pub mod ir;
 pub mod load;
 pub mod source;
 pub mod syntax;
