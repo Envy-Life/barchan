@@ -1,0 +1,41 @@
+enum Mode { Off, On, Auto }
+struct S { a: uint8, b: int16, c: bytes4 }
+struct Q { s: S, xs: [uint128; 3], m: Mode, f: [[int8; 2]; 2], on: bool }
+fn h0(v1: Q) pure -> ([S; 2], int248) {
+    return ([v1.s; 2], (-int248(-226156424291633194186662080095093570025917938800079226639565593765455331327)));
+}
+fn h1(mut v3: S, mut v4: int128) pure -> Q {
+    let (mut v7, v8) = h0(Q { m: Mode.Off, f: [[int8(1); 2], [int8(-2), int8.min]], on: false, s: v3, xs: [uint128(0); 3] });
+    return Q { xs: (true ? [uint128(1); 3] : [uint128(0), uint128(2), uint128(126)]), m: Mode(uint256(2) % 3), f: [[int8(125), int8(-128)], [int8(-128); 2]], on: (true || true), s: S { c: bytes4(0x1e1c19ee), a: v7[uint256(int256(1)) % 2].a, b: v7[1].b } };
+}
+fn h3(v17: uint8, v18: [S; 2], v19: uint8) pure -> (uint256, Q) {
+    let (mut v21, v22) = h0(h1(v18[1], int128(2038534114988224241809)));
+    let mut v23: int16 = ((~(v21[uint64(int64(9223372036854775807)) % 2].b % (int16(32766) | 1))) /% ((-v21[(v19 *% v21[0].a) % 2].b) | 1));
+    let mut v24: Q = Q { m: Mode.Off, f: [[int8(1), int8(2)]; 2], on: true, s: v18[(uint256(115792089237316195423570985008687907853269984665640564039457584007913129639933) % (v19 | 1)) % 2], xs: [uint128(142878977203900), uint128(128), uint128(2)] };
+    let mut v25: uint8 = 0;
+    if v24.on {
+        v25 += 1;
+    } else {
+        v24.on = !v24.on;
+    }
+    assert(v25 == 1);
+    return ((uint256(v24.m) << 255), v24);
+}
+contract Fuzz {
+    storage small: uint8;
+    storage tag: bytes4;
+    storage total: uint256;
+    storage by: uint16 => uint128;
+    event Tick(k: uint8);
+    fn tick(k: uint8) internal -> uint8 { emit Tick(k); total = (total *% 31) +% k; return k; }
+    fn f5(v85: int248, v86: Mode, mut v87: int248) external -> uint128 {
+        require((total > total) || ((false ? small : uint8(1)) != 7));
+        return by[(uint16(0) >> total)];
+    }
+    fn f7(mut v93: uint8, mut v94: bytes2, v95: uint256) external -> int8 {
+        let mut v96: [address; 2] = [address(uint160.min), address(0xfb7067a7d8c70623fd5fbddd04cca92a42e0837a)];
+        let (_, mut v97) = h3((uint8(0) /% v93), [S { b: int16(-32768), c: tag, a: tick(v93) }, S { c: tag, a: small, b: int16(2) }], tick(tick(v93)));
+        let v98: [S; 2] = [v97.s; 2];
+        return (int8.min >> 255);
+    }
+}

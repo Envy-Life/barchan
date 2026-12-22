@@ -162,7 +162,7 @@ const INSTALL_RUNTIME: [&str; 2] =
 
 /// The Yul functions one code block declares: the exported functions it calls, directly or through other
 /// functions' calls (RFC 0017), in export order, then the helpers, each after a blank line.
-fn functions(export: &Export, called: impl Fn(&Function) -> bool, helpers: &[&str]) -> Vec<String> {
+pub(crate) fn functions(export: &Export, called: impl Fn(&Function) -> bool, helpers: &[&str]) -> Vec<String> {
     let mut needed: Vec<u64> = export.functions.iter().filter(|f| called(f)).map(|f| f.item_id).collect();
     let mut k = 0;
     while let Some(id) = needed.get(k).copied() {

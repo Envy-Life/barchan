@@ -1,0 +1,136 @@
+//! Splits a function into parts, so that solc can lay out the stack of each.
+//!
+//! solc's optimizer names every value that a function computes twice, and it inlines functions called once. When the
+//! names do not fit the stack, it moves some to memory, but with two limits:
+//!
+//! - It moves nothing at all if a function on a call cycle does not fit. So such a function keeps only its control
+//!   flow and its calls along the cycle. Every other statement and condition goes to a part, which is on no cycle.
+//! - It moves too few if a function shares many values. Here those are pointers into the frame, so a function that
+//!   shares more than `MAX_SHARED` becomes several parts, each within the limit.
+//!
+//! Every word of a split function is in memory (`Home::Parts`), so parts need only its pointers.
+
+use std::collections::BTreeSet;
+
+use super::tree::{Func, S, Y, shared_pointers, visit};
+
+/// The most pointers that a function may compute more than once. Chosen by trial: at 16 solc rejected 2 of 3,000
+/// random programs, and at 12 none.
+const MAX_SHARED: usize = 10;
+
+/// `f` and its parts. `cyclic` names the functions on call cycles; `f` keeps every word in memory.
+pub fn split(f: Func, cyclic: &BTreeSet<String>) -> Vec<Func> {
+    let pointers = f.params.iter().cloned().chain(["frame".to_owned()]).collect();
+    let mut parts = Parts { name: f.name.clone(), comment: f.comment.clone(), pointers, cyclic, made: vec![] };
+    let body = parts.block(f.body);
+    let mut out = vec![Func { body, ..f }];
+    out.extend(parts.made);
+    out
+}
+
+/// Whether `body` shares too many pointers for one function.
+pub fn is_large(body: &[S]) -> bool {
+    shared_pointers(body) > MAX_SHARED
+}
+
+struct Parts<'a> {
+    name: String,
+    comment: String,
+    /// The variables that a statement may use without declaring them.
+    pointers: Vec<String>,
+    cyclic: &'a BTreeSet<String>,
+    made: Vec<Func>,
+}
+
+impl Parts<'_> {
+    fn block(&mut self, body: Vec<S>) -> Vec<S> {
+        let (mut out, mut moving) = (vec![], vec![]);
+        for s in body {
+            if !matches!(s, S::Let(..)) && self.moves(&s, false) && !is_large(std::slice::from_ref(&s)) {
+                moving.push(s);
+                if is_large(&moving) {
+                    let last = moving.pop().expect("just added");
+                    self.flush(&mut moving, &mut out);
+                    moving.push(last);
+                }
+            } else {
+                self.flush(&mut moving, &mut out);
+                let s = self.keep(s);
+                out.push(s);
+            }
+        }
+        self.flush(&mut moving, &mut out);
+        out
+    }
+
+    fn flush(&mut self, moving: &mut Vec<S>, out: &mut Vec<S>) {
+        if !moving.is_empty() {
+            let part = self.part(std::mem::take(moving), vec![]);
+            out.push(S::Do(part));
+        }
+    }
+
+    /// Whether `s` can run in another function: it has no call along the cycle and ends nothing around it.
+    fn moves(&self, s: &S, in_loop: bool) -> bool {
+        let all = |body: &[S], in_loop| body.iter().all(|s| self.moves(s, in_loop));
+        match s {
+            S::Release | S::Leave => false,
+            S::Break | S::Continue => in_loop,
+            S::Comment(_) | S::Let(_, None) => true,
+            S::Let(_, Some(y)) | S::Set(_, y) | S::Do(y) => self.is_free(y),
+            S::If(y, a) => self.is_free(y) && all(a, in_loop),
+            S::Switch(y, cases, default) => {
+                self.is_free(y) && cases.iter().all(|(_, b)| all(b, in_loop)) && all(default, in_loop)
+            }
+            S::For { init, cond, post, body } => {
+                self.is_free(cond) && all(init, false) && all(post, false) && all(body, true)
+            }
+            S::Block(b) => all(b, in_loop),
+        }
+    }
+
+    fn is_free(&self, y: &Y) -> bool {
+        !y.calls(&|name| self.cyclic.contains(name))
+    }
+
+    /// A statement that stays, with its conditions and the statements inside it moved where they can be.
+    fn keep(&mut self, s: S) -> S {
+        match s {
+            S::If(y, a) => S::If(self.value(y), self.block(a)),
+            S::Switch(y, cases, default) => {
+                let y = self.value(y);
+                let cases = cases.into_iter().map(|(label, b)| (label, self.block(b))).collect();
+                S::Switch(y, cases, self.block(default))
+            }
+            S::For { init, cond, post, body } => S::For {
+                init: self.block(init),
+                cond: self.value(cond),
+                post: self.block(post),
+                body: self.block(body),
+            },
+            S::Block(b) => S::Block(self.block(b)),
+            other => other,
+        }
+    }
+
+    fn value(&mut self, y: Y) -> Y {
+        if matches!(y, Y::Num(_)) { y } else { self.part(vec![S::Set(vec!["r".to_owned()], y)], vec!["r".to_owned()]) }
+    }
+
+    /// A call of a new part.
+    fn part(&mut self, mut body: Vec<S>, results: Vec<String>) -> Y {
+        // solc inlines no function that may `leave`. The contract has rejected value by now, so this one never does.
+        body.insert(0, S::If(Y::call("callvalue", []), vec![S::Leave]));
+        let mut used = BTreeSet::new();
+        visit(&body, &mut |y| {
+            if let Y::Var(v) = y {
+                used.insert(v.clone());
+            }
+        });
+        let params: Vec<String> = self.pointers.iter().filter(|p| used.contains(*p)).cloned().collect();
+        let name = format!("{}${}", self.name, self.made.len() + 1);
+        let call = Y::call(name.clone(), params.iter().map(Y::var).collect::<Vec<_>>());
+        self.made.push(Func { name, comment: format!("part of {}", self.comment), params, results, body });
+        call
+    }
+}

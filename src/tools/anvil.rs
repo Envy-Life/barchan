@@ -1,6 +1,7 @@
 //! A disposable, loopback-only Anvil node.
 
 use std::fmt::Write as _;
+use std::io::ErrorKind;
 use std::marker::PhantomData;
 use std::net::TcpListener;
 use std::path::Path;
@@ -57,6 +58,8 @@ pub struct Node {
     agent: ureq::Agent,
     /// The funded account that deploys and calls.
     from: String,
+    /// Keeps the port from other nodes of ours, in this process or another (`reserve_port`).
+    _claim: Option<TcpListener>,
 }
 
 impl Drop for Node {
@@ -167,6 +170,22 @@ pub fn check_version(anvil: &Path) -> Result<()> {
     })
 }
 
+/// A free port, and a claim on it. Anvil must bind the port itself, so it is free again until then, and another process
+/// can be given it too. Both would then talk to the node that won. The claim is the same port of another loopback
+/// address, which Anvil does not use. A system without that address goes without.
+fn reserve_port() -> Result<(u16, Option<TcpListener>)> {
+    let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    Ok((port, claim_port(port)?))
+}
+
+fn claim_port(port: u16) -> Result<Option<TcpListener>> {
+    match TcpListener::bind(("127.0.0.2", port)) {
+        Ok(claim) => Ok(Some(claim)),
+        Err(e) if e.kind() == ErrorKind::AddrInUse => Err(e).with_context(|| format!("port {port} is taken")),
+        Err(_) => Ok(None),
+    }
+}
+
 impl Node {
     pub fn start(anvil: &Path) -> Result<Node> {
         Self::start_with_tracing(anvil, true)
@@ -197,7 +216,7 @@ impl Node {
     }
 
     fn start_once(anvil: &Path, steps_tracing: bool) -> Result<Node> {
-        let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+        let (port, claim) = reserve_port()?;
         let port_str = port.to_string();
         let mut args =
             vec!["--host", "127.0.0.1", "--port", &port_str, "--hardfork", "cancun", "--silent", "--no-mining"];
@@ -213,7 +232,8 @@ impl Node {
             .spawn()
             .context("could not start anvil")?;
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
-        let mut node = Node { child, url: format!("http://127.0.0.1:{port}"), agent, from: String::new() };
+        let mut node =
+            Node { child, url: format!("http://127.0.0.1:{port}"), agent, from: String::new(), _claim: claim };
         let deadline = Instant::now() + Duration::from_secs(20);
         let chain_id = loop {
             if let Some(status) = node.child.try_wait()? {
@@ -1104,6 +1124,17 @@ fn parse_word_str(s: &str) -> Result<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two processes that were given one port must not both start a node there.
+    #[test]
+    fn a_port_has_one_owner() {
+        let (port, claim) = reserve_port().unwrap();
+        if claim.is_some() {
+            assert!(claim_port(port).is_err());
+            drop(claim);
+            assert!(claim_port(port).unwrap().is_some());
+        }
+    }
 
     /// One opcode step at `depth` with `stack`, top last.
     fn step(depth: u64, op: &str, stack: &[&str]) -> RawStep {
