@@ -10,6 +10,8 @@
 #     --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR [--clean] [--out DIR]
 #   verification/check.sh --exchange POOL_DIR TOKEN_X_DIR TOKEN_Y_DIR \
 #     --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR [--clean] [--out DIR]
+#   verification/check.sh --prepare-env <env-dir> [--clean]
+#   verification/check.sh --prepared-env <env-dir> <normal-args...>
 #
 # A token build needs `--deployment`: the record `rattle-evm test --record` wrote for these exact
 # artifacts. Every step of it must agree with the model and the specification (replay.sh), or the
@@ -31,6 +33,8 @@ token_y_addr=""
 out=""
 deployment=""
 clean=0
+prepare_env=""
+prepared_env=""
 pos_args=()
 while (($#)); do
   case "$1" in
@@ -42,19 +46,27 @@ while (($#)); do
     --out) out=${2:?--out needs a directory}; shift 2 ;;
     --deployment) deployment=$(realpath -- "${2:?--deployment needs a record}"); shift 2 ;;
     --clean) clean=1; shift ;;
+    --prepare-env) prepare_env=$(realpath -m -- "${2:?--prepare-env needs a directory}"); shift 2 ;;
+    --prepared-env) prepared_env=$(realpath -- "${2:?--prepared-env needs a directory}"); shift 2 ;;
     -*) die "unknown option $1" ;;
     *) pos_args+=("$1"); shift ;;
   esac
 done
 
 ((!(swap_mode && exchange_mode))) || die "--swap and --exchange cannot be combined"
+[[ -z $prepare_env || -z $prepared_env ]] || die "--prepare-env and --prepared-env cannot be combined"
+((!(clean && ${#prepared_env} > 0))) || die "--clean cannot be combined with --prepared-env"
 multi_mode=$((swap_mode || exchange_mode))
 
 artifacts=""
 pool_dir=""
 token_x_dir=""
 token_y_dir=""
-if ((multi_mode)); then
+if [[ -n $prepare_env ]]; then
+  ((!multi_mode && ${#pos_args[@]} == 0)) &&
+    [[ -z $deployment && -z $out && -z $pool_addr && -z $token_x_addr && -z $token_y_addr ]] ||
+    die "usage: verification/check.sh --prepare-env <env-dir> [--clean]"
+elif ((multi_mode)); then
   if ((exchange_mode)); then mode_flag="--exchange"; else mode_flag="--swap"; fi
   [[ -z $deployment ]] || die "--deployment does not apply to $mode_flag"
   ((${#pos_args[@]} == 3)) ||
@@ -78,8 +90,8 @@ else
 fi
 
 use_pinned_lean
-require_tools sha256sum jq xxd git realpath
-if ((!multi_mode)); then
+require_tools sha256sum jq xxd realpath
+if [[ -z $prepare_env ]] && ((!multi_mode)); then
   # A token build cannot pass without its record, so refuse it before the proof build. A schema 4
   # build is the token's when it lists the token's six selectors; the pool needs no record.
   token_selectors='["0x18160ddd","0x70a08231","0xdd62ed3e","0xa9059cbb","0x095ea7b3","0x23b872dd"]'
@@ -90,65 +102,92 @@ if ((!multi_mode)); then
 fi
 
 # --- Report location: fresh, and never inside any build directory. ------------------------------
-if ((multi_mode)); then
-  if [[ -z $out ]]; then
-    if ((exchange_mode)); then prefix="exchange"; else prefix="swap"; fi
-    out=$here/reports/${prefix}-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
+if [[ -z $prepare_env ]]; then
+  if ((multi_mode)); then
+    if [[ -z $out ]]; then
+      if ((exchange_mode)); then prefix="exchange"; else prefix="swap"; fi
+      out=$here/reports/${prefix}-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
+    fi
+    out=$(fresh_out "$out" "$pool_dir")
+    out=$(fresh_out "$out" "$token_x_dir")
+    out=$(fresh_out "$out" "$token_y_dir")
+  else
+    if [[ -z $out ]]; then
+      out=$here/reports/$(basename "$artifacts")-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
+    fi
+    out=$(fresh_out "$out" "$artifacts")
   fi
-  out=$(fresh_out "$out" "$pool_dir")
-  out=$(fresh_out "$out" "$token_x_dir")
-  out=$(fresh_out "$out" "$token_y_dir")
-else
-  if [[ -z $out ]]; then
-    out=$here/reports/$(basename "$artifacts")-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
-  fi
-  out=$(fresh_out "$out" "$artifacts")
+  mkdir -p "$(dirname "$out")"
 fi
-mkdir -p "$(dirname "$out")"
 
 work=$(mktemp -d)
 stage=""
 trap 'rm -rf "$work" ${stage:+"$stage"}' EXIT
 
+# Constructs that add axioms, run unchecked code or skip the kernel. grep exits 1 for no match.
+forbidden_re='\bsorry\b|native_decide|bv_decide|(^|[[:space:]])(private[[:space:]]+|protected[[:space:]]+|noncomputable[[:space:]]+)*axiom([[:space:]]|$)|implemented_by|@\[extern|\bunsafe\b|skipKernelTC|debug\.|run_cmd|run_elab|run_meta|addDecl|#eval'
+
 # --- Proof project: build, audit axioms, replay in the kernel. ----------------------------------
 cd "$here"
-if ((clean)); then rm -rf .lake; fi
-lake build >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; mismatch KERNEL_CHECK "lake build failed"; }
-# Constructs that add axioms, run unchecked code or skip the kernel. grep exits 1 for no match.
-scan=0
-grep -rnE '\bsorry\b|native_decide|bv_decide|^\s*axiom\b|implemented_by|@\[extern|\bunsafe\b|skipKernelTC|debug\.|run_cmd|run_elab|run_meta|addDecl|#eval' \
-  RattleVerify RattleVerify.lean >"$work/forbidden.txt" || scan=$?
-case $scan in
-  0) cat "$work/forbidden.txt" >&2; mismatch AXIOM_FORBIDDEN "the proof sources use a forbidden construct" ;;
-  1) ;;
-  *) die "could not scan the proof sources" ;;
-esac
-# Replays every declaration of every RattleVerify module in the kernel, not only the final file. The replay
-# and axiom audit depend only on the built environment (and Audit.lean), so each is recorded against the
-# digest of every .olean file and the Lean version, and skipped when this checkout already checked exactly
-# that environment: mutants.sh calls check.sh once per control on the same proofs. `--clean` deletes the
-# records with .lake.
-environment=$( (printf '%s\n' "$lean_version"; find .lake/build/lib -name '*.olean' -print0 | xargs -0 -P "${LEAN_NUM_THREADS:-4}" -n 8 sha256sum | LC_ALL=C sort -k2) |
-  sha256sum | cut -d' ' -f1)
-audit_key=$(printf '%s\n%s\n' "$environment" "$(sha Audit.lean)" | sha256sum | cut -d' ' -f1)
-audit_stamp=.lake/audit-replayed
-audit_cache=.lake/audit-axioms.txt
-if [[ -f $audit_cache && $(cat "$audit_stamp" 2>/dev/null) == "$audit_key" ]]; then
-  cp "$audit_cache" "$work/axioms.txt"
+mkdir -p .lake
+exec 9>>.lake/.check.lock
+if [[ -n $prepared_env ]]; then
+  [[ -d $prepared_env ]] || die "--prepared-env $prepared_env is not a directory"
+  for f in axioms.txt environment leanchecker_result lean_path unbound.json; do
+    [[ -f $prepared_env/$f ]] || die "--prepared-env $prepared_env is missing $f"
+  done
+  # Hold a shared lock for the lifetime of check.sh so a concurrent `--clean` cannot delete `.lake/build`.
+  if command -v flock >/dev/null 2>&1; then
+    flock -s 9
+  fi
+  cp "$prepared_env/axioms.txt" "$work/axioms.txt"
+  environment=$(<"$prepared_env/environment")
+  leanchecker_result=$(<"$prepared_env/leanchecker_result")
 else
-  lake env lean Audit.lean >"$work/axioms.txt" 2>&1 || {
-    cat "$work/axioms.txt" >&2; mismatch AXIOM_FORBIDDEN "a final theorem depends on a non-standard axiom"; }
-  cp "$work/axioms.txt" "$audit_cache"
-  echo "$audit_key" >"$audit_stamp"
-fi
-replayed=.lake/leanchecker-replayed
-if [[ $(cat "$replayed" 2>/dev/null) == "$environment" ]]; then
-  leanchecker_result="ok: every RattleVerify module, replayed earlier for this environment"
-else
-  LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-4}" lake env leanchecker RattleVerify >"$work/leanchecker.log" 2>&1 || {
-    cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
-  echo "$environment" >"$replayed"
-  leanchecker_result="ok: every RattleVerify module"
+  if command -v flock >/dev/null 2>&1; then
+    flock 9
+  fi
+  if ((clean)); then rm -rf .lake/build .lake/audit-replayed .lake/audit-axioms.txt .lake/leanchecker-replayed; fi
+  lake build >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; mismatch KERNEL_CHECK "lake build failed"; }
+  scan=0
+  grep -rnE "$forbidden_re" \
+    RattleVerify RattleVerify.lean >"$work/forbidden.txt" || scan=$?
+  case $scan in
+    0) cat "$work/forbidden.txt" >&2; mismatch AXIOM_FORBIDDEN "the proof sources use a forbidden construct" ;;
+    1) ;;
+    *) die "could not scan the proof sources" ;;
+  esac
+  # Replays every declaration of every RattleVerify module in the kernel, not only the final file. The replay
+  # and axiom audit depend only on the built environment (and Audit.lean), so each is recorded against the
+  # digest of every .olean file and the Lean version, and skipped when this checkout already checked exactly
+  # that environment: mutants.sh calls check.sh once per control on the same proofs. `--clean` deletes the
+  # records with .lake.
+  environment=$( (printf '%s\n' "$lean_version"; find .lake/build/lib -name '*.olean' -print0 | xargs -0 -P "${LEAN_NUM_THREADS:-4}" -n 8 sha256sum | LC_ALL=C sort -k2) |
+    sha256sum | cut -d' ' -f1)
+  audit_key=$(printf '%s\n%s\n' "$environment" "$(sha Audit.lean)" | sha256sum | cut -d' ' -f1)
+  audit_stamp=.lake/audit-replayed
+  audit_cache=.lake/audit-axioms.txt
+  if [[ -f $audit_cache && $(cat "$audit_stamp" 2>/dev/null) == "$audit_key" ]]; then
+    cp "$audit_cache" "$work/axioms.txt"
+  else
+    lake env lean Audit.lean >"$work/axioms.txt" 2>&1 || {
+      cat "$work/axioms.txt" >&2; mismatch AXIOM_FORBIDDEN "a final theorem depends on a non-standard axiom"; }
+    cp "$work/axioms.txt" "$audit_cache"
+    echo "$audit_key" >"$audit_stamp"
+  fi
+  replayed=.lake/leanchecker-replayed
+  if [[ $(cat "$replayed" 2>/dev/null) == "$environment" ]]; then
+    leanchecker_result="ok: every RattleVerify module, replayed earlier for this environment"
+  else
+    LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-4}" lake env leanchecker RattleVerify >"$work/leanchecker.log" 2>&1 || {
+      cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
+    echo "$environment" >"$replayed"
+    leanchecker_result="ok: every RattleVerify module"
+  fi
+  # Downgrade to a shared lock held until exit: allows concurrent readers while blocking `--clean`.
+  if command -v flock >/dev/null 2>&1; then
+    flock -s 9
+  fi
 fi
 
 # --- Helpers shared by single-directory, --swap and --exchange binding. -------------------------
@@ -181,8 +220,14 @@ axioms_json() {
 }
 
 model_revision() {
-  revision=$(git -C "$here" log -1 --format=%H -- . 2>/dev/null || echo unknown)
-  [[ -z $(git -C "$here" status --porcelain -- . 2>/dev/null) ]] || revision="$revision+dirty"
+  if git -C "$here" rev-parse HEAD >/dev/null 2>&1; then
+    revision=$(git -C "$here" log -1 --format=%H -- . 2>/dev/null || echo unknown)
+    [[ -z $(git -C "$here" status --porcelain -- . 2>/dev/null) ]] || revision="$revision+dirty"
+  elif [[ -f $repo/REVISION ]]; then
+    revision=$(tr -d '\n' <"$repo/REVISION")
+  else
+    revision=unknown
+  fi
 }
 
 # Stage report.json and axioms.txt beside $out, claim $out atomically, then publish report.json last:
@@ -215,8 +260,25 @@ unbound=(RattleVerify.Proof.DivMod.divmod_certificate RattleVerify.Proof.DivMod.
   RattleVerify.Proof.Lowering.call_inlining_preserves
   RattleVerify.Proof.Lowering.mul_guard_fails_at_256
   RattleVerify.Proof.Lowering.eager_arm_fails_short_circuit)
-unbound_json=$(axioms_json "${unbound[@]}") || die "missing axiom audit line for an unbound theorem"
 unbound_scope="RFC 0018/0020/0022/0024: proved over RattleVerify.Evm, RattleVerify.Calls, Spec.Pool, and Proof.Lowering, checked in this run; listed apart from this binding"
+unbound_json=""
+load_unbound_json() {
+  if [[ -n $prepared_env ]]; then
+    unbound_json=$(<"$prepared_env/unbound.json")
+  else
+    unbound_json=$(axioms_json "${unbound[@]}") || die "missing axiom audit line for an unbound theorem"
+  fi
+}
+
+if [[ -n $prepare_env ]]; then
+  mkdir -p "$prepare_env"
+  cp "$work/axioms.txt" "$prepare_env/axioms.txt"
+  printf '%s\n' "$environment" >"$prepare_env/environment"
+  printf '%s\n' "$leanchecker_result" >"$prepare_env/leanchecker_result"
+  lake env printenv LEAN_PATH >"$prepare_env/lean_path"
+  axioms_json "${unbound[@]}" >"$prepare_env/unbound.json" || die "missing axiom audit line for an unbound theorem"
+  exit 0
+fi
 
 # --- Three-contract swap (RFC 0020) and full exchange lifecycle (RFC 0024) modes. ---------------
 if ((multi_mode)); then
@@ -249,6 +311,7 @@ if ((multi_mode)); then
   ((${#bound_theorems[@]} > 0)) || die "$subcmd returned no theorems"
   axioms=$(axioms_of "$theorem")
   bound_axioms_json=$(axioms_json "${bound_theorems[@]}") || die "missing axiom audit line for a bound theorem"
+  load_unbound_json
   model_revision
 
   jq -n \
@@ -278,6 +341,7 @@ if ((multi_mode)); then
       schema: $schema,
       result: "proved",
       kind: $kind,
+      profile: { name: $b[0].profile, evm: $b[0].evm },
       theorem: $b[0].theorem,
       theorems: $b[0].theorems,
       axioms: ($axioms | list),
@@ -286,7 +350,7 @@ if ((multi_mode)); then
         lake_build: "ok",
         leanchecker: $leanchecker,
         environment_sha256: $environment,
-        axioms: ($axioms | list)
+        axioms: ([$theorem_axioms[].axioms[]] | unique)
       },
       leanchecker: $leanchecker,
       provenance: {
@@ -330,7 +394,6 @@ digest_dir "$artifacts" "$work/sha256sums"
 
 theorem=$(jq -r .theorem "$work/binding.json")
 kind=$(jq -r .kind "$work/binding.json")
-
 # --- A token build: its deployment record must agree with the model and the specification. ----
 replay_steps=0
 if [[ $kind == token ]]; then
@@ -357,6 +420,7 @@ creation_axioms=""
 creation_sha=""
 [[ -z $creation_theorem && $kind != pool ]] || creation_sha=$(bytes_sha "$artifacts/creation.hex")
 runtime_sha=$(bytes_sha "$artifacts/runtime.hex")
+load_unbound_json
 model_revision
 
 # --- Report: staged, then renamed into place only after every check passed. ---------------------

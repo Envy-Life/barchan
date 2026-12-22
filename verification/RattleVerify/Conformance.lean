@@ -82,8 +82,38 @@ def max : Nat := 2 ^ 256 - 1
 def binary (name : String) (op : UInt8) (pairs : List (Nat × Nat)) : List (String × List UInt8) :=
   pairs.zipIdx.map fun ((a, b), i) => (s!"{name}-{i}", push32 b ++ push32 a ++ [op] ++ returnWords 1)
 
+def ternary (name : String) (op : UInt8) (triples : List (Nat × Nat × Nat)) : List (String × List UInt8) :=
+  triples.zipIdx.map fun ((a, b, c), i) =>
+    (s!"{name}-{i}", push32 c ++ push32 b ++ push32 a ++ [op] ++ returnWords 1)
+
+/-- Alternating bit pattern `0x5555…5555` across all 32 bytes. -/
+def altBits : Nat := (List.range 32).foldl (fun acc _ => acc * 256 + 0x55) 0
+
 /-- Memory holding `pattern 0 … pattern 6` at words 0 to 6. -/
 def filled : List UInt8 := (List.range 7).flatMap fun i => store (32 * i) (pattern i)
+
+/-- Program mimicking solc's trailing-constant `CODECOPY` save/restore sequence: stores `pattern 0`
+at word 0, saves it via `MLOAD`, copies 32 trailing bytes after `INVALID` (`0xfe`) to offset 0,
+reads the topic via `MLOAD`, restores `pattern 0` at word 0, stores the loaded word at word 1,
+and returns both words. -/
+def codecopyTrailing : List UInt8 :=
+  let prefix_ := store 0 (pattern 0) ++ [0x5f, 0x51]
+  let suffix_ := [0x5f, 0x39, 0x5f, 0x51, 0x90, 0x5f, 0x52, 0x60, 0x20, 0x52, 0x60, 0x40, 0x5f, 0xf3, 0xfe]
+  -- `push2 32` is 3 bytes and `push2 off` is 3 bytes.
+  let trailOff := prefix_.length + 6 + suffix_.length
+  prefix_ ++ push2 32 ++ push2 trailOff ++ suffix_ ++ toBytes Spec.TokenStorage.transferTopic
+
+/-- `filled`, then `CODECOPY(dst, off, len)`, then return 64 bytes from offset 0. -/
+def codecopyIntoFilled (dst off len : Nat) : List UInt8 :=
+  filled ++ push2 len ++ push2 off ++ push2 dst ++ [0x39] ++ push2 64 ++ push2 0 ++ [0xf3]
+
+/-- `filled`, then `CODECOPY(0, codeSize - back, len)` (crossing past the end of code) and return 32 bytes. -/
+def codecopyPastEnd (back len : Nat) : List UInt8 :=
+  let tail := [0x39] ++ push2 32 ++ push2 0 ++ [0xf3, 0xfe] ++ (List.range 12).map fun i => UInt8.ofNat (0xa0 + i)
+  -- `push2 len ++ push2 off ++ push2 0` is 9 bytes.
+  let total := filled.length + 9 + tail.length
+  let off := total - back
+  filled ++ push2 len ++ push2 off ++ push2 0 ++ tail
 
 /-- Hash `bs` with `KECCAK256` and return the word. Stores `bs` word by word, zero-padded. -/
 def hashOf (bs : List UInt8) : List UInt8 :=
@@ -148,17 +178,30 @@ def cases : List (String × List UInt8) :=
     (pattern 3, 7)] ++
   binary "mod" 0x06 [(7, 2), (max, 2 ^ 255), (max, 0), (0, 5), (max, max), (2 ^ 255, max), (pattern 1, pattern 2),
     (pattern 3, 7)] ++
+  ternary "addmod" 0x08 [(3, 5, 7), (max, max, 10), (max, 1, 3), (max, max, max), (max, 1, 2 ^ 64),
+    (2 ^ 255, 2 ^ 255, 7), (2 ^ 64 - 1, 2 ^ 64 - 1, 2 ^ 64), (pattern 1, pattern 2, pattern 3),
+    (max, 5, 0), (0, 0, 0), (max, max, 1)] ++
+  [("addmod-underflow", push32 5 ++ push32 3 ++ [0x08] ++ returnWords 1)] ++
   [("address", [0x30] ++ returnWords 1)] ++
   calls ++
   binary "lt" 0x10 [(1, 2), (2, 1), (2, 2), (0, max), (max, 0), (2 ^ 255, 2 ^ 255 - 1)] ++
   ([(0 : Nat), 1, 2 ^ 255, max].zipIdx.map fun (a, i) => (s!"iszero-{i}", push32 a ++ [0x15] ++ returnWords 1)) ++
   binary "and" 0x16 [(pattern 1, pattern 2), (max, pattern 3), (0, max)] ++
   binary "or" 0x17 [(pattern 1, pattern 2), (max, pattern 3), (0, 0)] ++
+  ([(0 : Nat), 1, 2 ^ 128 - 2, 2 ^ 128 - 1, 2 ^ 128, 2 ^ 255, max, pattern 1, altBits].zipIdx.map fun (a, i) =>
+    (s!"not-{i}", push32 a ++ [0x19] ++ returnWords 1)) ++
+  [("not-underflow", [0x19] ++ returnWords 1)] ++
   binary "shl" 0x1b [(0, pattern 1), (1, pattern 1), (8, pattern 2), (255, 1), (256, max), (300, max),
     (max, 1)] ++
   ([(0, 0), (0, 32), (0, 64), (5, 40), (31, 1), (0, 200), (100, 124)].zipIdx.map fun ((off, len), i) =>
     (s!"keccak256-{i}", filled ++ push2 len ++ push2 off ++ [0x20] ++ returnWords 1)) ++
   [("codesize", [0x38] ++ returnWords 1),
+   ("codecopy-trailing", codecopyTrailing),
+   ("codecopy-unaligned", codecopyIntoFilled 5 3 17),
+   ("codecopy-past-end", codecopyPastEnd 8 32),
+   ("codecopy-way-past-end", codecopyIntoFilled 0 500 32),
+   ("codecopy-zero-len", codecopyIntoFilled 0 0 0),
+   ("codecopy-underflow", push2 32 ++ push2 0 ++ [0x39] ++ returnWords 1),
    ("pop", push32 7 ++ push32 9 ++ [0x50] ++ returnWords 1)] ++
   ([0, 1, 31, 32, 33, 200].map fun off =>
     (s!"mload-{off}", filled ++ push2 off ++ [0x51] ++ returnWords 1)) ++

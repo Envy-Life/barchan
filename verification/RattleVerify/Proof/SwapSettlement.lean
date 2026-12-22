@@ -71,6 +71,75 @@ theorem tokenAlt_implements : ImplementsToken Runtimes.tokenAlt TokenAltCorrect.
   ⟨by rw [tokenAlt_length]; decide, by rw [tokenAlt_length]; decide,
    fun call σ L K fuel hF hcd hR hK => TokenAltCorrect.tokenAlt_correct call σ L K fuel hF hcd hR hK⟩
 
+/-- A pool runtime bytecode implements the swap endpoints (`swapXForY`, `swapYForX`) within fuel
+bound `F`, matching `SwapOk`, `swapFrame`, `SwapCalls`, and both-calls rollback behavior. -/
+structure ImplementsPoolSwap (code : List UInt8) (F : Nat) : Prop where
+  swapX_correct : ∀ (fuel : Nat), F ≤ fuel → ∀ (call : Call) (env : Env) (σ : Storage)
+    (tx ty x y : Nat),
+    beNat (window call.calldata 0) / 2 ^ 224 = 0xc7f8a78d →
+    call.calldata.length = 68 → EnvWF env →
+    σ (W 0) = W tx → σ (W 1) = W ty → σ (W 2) = W x → σ (W 3) = W y →
+    tx < 2 ^ 160 → ty < 2 ^ 160 → x ≤ PoolArith.CAP → y ≤ PoolArith.CAP →
+    runXTx fuel code call env σ =
+      if SwapOk call env tx ty x y (beNat (window call.calldata 4)) (beNat (window call.calldata 36))
+      then frameTx (swapFrame call env σ 2 3 1 tx ty x y (beNat (window call.calldata 4)))
+      else .revert []
+  swapY_correct : ∀ (fuel : Nat), F ≤ fuel → ∀ (call : Call) (env : Env) (σ : Storage)
+    (tx ty x y : Nat),
+    beNat (window call.calldata 0) / 2 ^ 224 = 0x31018339 →
+    call.calldata.length = 68 → EnvWF env →
+    σ (W 0) = W tx → σ (W 1) = W ty → σ (W 2) = W x → σ (W 3) = W y →
+    tx < 2 ^ 160 → ty < 2 ^ 160 → x ≤ PoolArith.CAP → y ≤ PoolArith.CAP →
+    runXTx fuel code call env σ =
+      if SwapOk call env ty tx y x (beNat (window call.calldata 4)) (beNat (window call.calldata 36))
+      then frameTx (swapFrame call env σ 3 2 0 ty tx y x (beNat (window call.calldata 4)))
+      else .revert []
+  swapX_calls : ∀ (fuel : Nat), F ≤ fuel → ∀ (call : Call) (env : Env) (σ : Storage)
+    (tx ty x y : Nat),
+    beNat (window call.calldata 0) / 2 ^ 224 = 0xc7f8a78d →
+    call.calldata.length = 68 → EnvWF env →
+    σ (W 0) = W tx → σ (W 1) = W ty → σ (W 2) = W x → σ (W 3) = W y →
+    tx < 2 ^ 160 → ty < 2 ^ 160 → x ≤ PoolArith.CAP → y ≤ PoolArith.CAP →
+    SwapCalls call tx ty x y (beNat (window call.calldata 4)) (xrun fuel code call env σ).calls
+  swapY_calls : ∀ (fuel : Nat), F ≤ fuel → ∀ (call : Call) (env : Env) (σ : Storage)
+    (tx ty x y : Nat),
+    beNat (window call.calldata 0) / 2 ^ 224 = 0x31018339 →
+    call.calldata.length = 68 → EnvWF env →
+    σ (W 0) = W tx → σ (W 1) = W ty → σ (W 2) = W x → σ (W 3) = W y →
+    tx < 2 ^ 160 → ty < 2 ^ 160 → x ≤ PoolArith.CAP → y ≤ PoolArith.CAP →
+    SwapCalls call ty tx y x (beNat (window call.calldata 4)) (xrun fuel code call env σ).calls
+  swapX_calls_both : ∀ (fuel : Nat), F ≤ fuel → ∀ (call : Call) (env : Env) (σ : Storage)
+    (tx ty x y : Nat),
+    beNat (window call.calldata 0) / 2 ^ 224 = 0xc7f8a78d →
+    call.calldata.length = 68 → EnvWF env →
+    σ (W 0) = W tx → σ (W 1) = W ty → σ (W 2) = W x → σ (W 3) = W y →
+    tx < 2 ^ 160 → ty < 2 ^ 160 → x ≤ PoolArith.CAP → y ≤ PoolArith.CAP →
+    call.value = 0 →
+    Admits x y (beNat (window call.calldata 4)) (beNat (window call.calldata 36)) →
+    Answers env [] tx (pullCall tx call.caller call.address (beNat (window call.calldata 4))) →
+    env.codeSize [pullCall tx call.caller call.address (beNat (window call.calldata 4))] (addr ty) ≠ 0 →
+    (xrun fuel code call env σ).calls =
+      [pullCall tx call.caller call.address (beNat (window call.calldata 4)),
+       payCall ty call.caller (Spec.Pool.quote x y (beNat (window call.calldata 4)))]
+  swapY_calls_both : ∀ (fuel : Nat), F ≤ fuel → ∀ (call : Call) (env : Env) (σ : Storage)
+    (tx ty x y : Nat),
+    beNat (window call.calldata 0) / 2 ^ 224 = 0x31018339 →
+    call.calldata.length = 68 → EnvWF env →
+    σ (W 0) = W tx → σ (W 1) = W ty → σ (W 2) = W x → σ (W 3) = W y →
+    tx < 2 ^ 160 → ty < 2 ^ 160 → x ≤ PoolArith.CAP → y ≤ PoolArith.CAP →
+    call.value = 0 →
+    Admits y x (beNat (window call.calldata 4)) (beNat (window call.calldata 36)) →
+    Answers env [] ty (pullCall ty call.caller call.address (beNat (window call.calldata 4))) →
+    env.codeSize [pullCall ty call.caller call.address (beNat (window call.calldata 4))] (addr tx) ≠ 0 →
+    (xrun fuel code call env σ).calls =
+      [pullCall ty call.caller call.address (beNat (window call.calldata 4)),
+       payCall tx call.caller (Spec.Pool.quote y x (beNat (window call.calldata 4)))]
+
+/-- `Runtimes.pool` implements the swap endpoints within 2000 instructions. -/
+theorem pool_implements_swap : ImplementsPoolSwap Runtimes.pool 2000 :=
+  ⟨swapXForY_correct, swapYForX_correct, swapXForY_calls, swapYForX_calls,
+   swapXForY_calls_both, swapYForX_calls_both⟩
+
 /-! ## Pool and token event logs -/
 
 /-- The EVM log corresponding to a `Spec.Pool.Event` emitted by `pool`, `tokenX`, or `tokenY`.
@@ -427,6 +496,30 @@ theorem answers_of_eval {d : Nat} {code : Addr → List UInt8} {call : Call}
 
 /-! ## Joint state and settlement specification -/
 
+/-- A valid joint state for any pool runtime satisfying `ImplementsPoolSwap` and any two token
+runtimes satisfying `ImplementsToken`. -/
+structure JointStateOf (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
+    (H : List UInt8 → Word) (code : Addr → List UInt8) (world : Addr → Storage)
+    (w : Spec.Pool.World) (poolMinFuel tokenFuel : Nat) : Prop where
+  distinctPX : pAddr ≠ xAddr
+  distinctPY : pAddr ≠ yAddr
+  distinctXY : xAddr ≠ yAddr
+  implPool : ImplementsPoolSwap (code pAddr) poolMinFuel
+  implX : ImplementsToken (code xAddr) rX tokenFuel
+  implY : ImplementsToken (code yAddr) rY tokenFuel
+  codeBound : ∀ a, (code a).length < 2 ^ 256
+  poolSlot0 : world pAddr (W 0) = W xAddr.toNat
+  poolSlot1 : world pAddr (W 1) = W yAddr.toNat
+  poolSlot2 : world pAddr (W 2) = W w.pool.rx
+  poolSlot3 : world pAddr (W 3) = W w.pool.ry
+  rxCap : w.pool.rx ≤ PoolArith.CAP
+  ryCap : w.pool.ry ≤ PoolArith.CAP
+  relX : R H rX K (world xAddr) w.lx
+  relY : R H rY K (world yAddr) w.ly
+  distinctX : Distinct H rX K
+  distinctY : Distinct H rY K
+  poolInK : pAddr.toNat ∈ K
+
 /-- A valid joint state of the pool at `pAddr` and its two tokens at `xAddr` and `yAddr`,
 representing the abstract pool world `w` over account list `K` under hash `H` and token layouts
 `rX`, `rY`. -/
@@ -451,6 +544,15 @@ structure JointState (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
   distinctX : Distinct H rX K
   distinctY : Distinct H rY K
   poolInK : pAddr.toNat ∈ K
+
+theorem JointState.toJointStateOf {pAddr xAddr yAddr : Addr} {rX rY : Roots} {K : List Nat}
+    {H : List UInt8 → Word} {code : Addr → List UInt8} {world : Addr → Storage}
+    {w : Spec.Pool.World} {tokenFuel : Nat}
+    (hJ : JointState pAddr xAddr yAddr rX rY K H code world w tokenFuel) :
+    JointStateOf pAddr xAddr yAddr rX rY K H code world w 2000 tokenFuel :=
+  ⟨hJ.distinctPX, hJ.distinctPY, hJ.distinctXY, hJ.codePool.symm ▸ pool_implements_swap,
+   hJ.implX, hJ.implY, hJ.codeBound, hJ.poolSlot0, hJ.poolSlot1, hJ.poolSlot2, hJ.poolSlot3,
+   hJ.rxCap, hJ.ryCap, hJ.relX, hJ.relY, hJ.distinctX, hJ.distinctY, hJ.poolInK⟩
 
 /-- Exact three-contract settlement postcondition for a swap in direction `xForY`, with no
 abstract environment or fault oracle (`faults := fun _ => false`). -/
@@ -543,19 +645,17 @@ private theorem quote_lt_wordLimit {x y amt : Nat} (hy : y ≤ PoolArith.CAP) :
 
 /-! ## Main three-contract settlement theorems -/
 
-/-- **Three-contract `swapXForY` settlement.** For any `depth = d + 1`, any `poolFuel ≥ 2000`,
-any `calleeFuel ≥ tokenFuel`, any `gas` oracle, and any valid joint state `hJ` of `Runtimes.pool`
-with two token implementations `implX`, `implY`, executing `swapXForY` in `runMTx` agrees exactly
-with `Spec.Pool.step` (`faults := fun _ => false`). -/
-theorem swapXForY_settlement (d poolFuel calleeFuel tokenFuel : Nat)
+/-- **Parametric three-contract `swapXForY` settlement.** Works for any pool runtime satisfying
+`ImplementsPoolSwap` (default or optimized) and any two token implementations. -/
+theorem swapXForY_settlement_of_pool (d poolFuel poolMinFuel calleeFuel tokenFuel : Nat)
     (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
     (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage) (w : Spec.Pool.World)
-    (hJ : JointState pAddr xAddr yAddr rX rY K call.keccak code world₀ w tokenFuel)
+    (hJ : JointStateOf pAddr xAddr yAddr rX rY K call.keccak code world₀ w poolMinFuel tokenFuel)
     (haddr : call.address = pAddr) (hcaller : call.caller.toNat ∈ K)
     (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0xc7f8a78d)
     (hlen : call.calldata.length = 68)
-    (hpool : 2000 ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
+    (hpool : poolMinFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
     SwapSettled pAddr xAddr yAddr rX rY K call world₀ w true
       (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) := by
   let amt := beNat (window call.calldata 4)
@@ -591,11 +691,10 @@ theorem swapXForY_settlement (d poolFuel calleeFuel tokenFuel : Nat)
     simp only [Pool.input, Pool.output, World.ledger, Bool.not_true, true_and, haddr]
     rw [hAns1, hAns2]
   -- Bridge `runMTx (d + 1)` to `runXTx` using `SwapCalls` and `callIndep_of_twoCalls`.
-  have hcodeP : code call.address = Runtimes.pool := by rw [haddr, hJ.codePool]
   have hcalls : SwapCalls call xAddr.toNat yAddr.toNat w.pool.rx w.pool.ry amt
       (xrun poolFuel (code call.address) call env (world₀ call.address)).calls := by
-    rw [hcodeP, haddr]
-    exact swapXForY_calls poolFuel hpool call env (world₀ pAddr) xAddr.toNat yAddr.toNat
+    rw [haddr]
+    exact hJ.implPool.swapX_calls poolFuel hpool call env (world₀ pAddr) xAddr.toNat yAddr.toNat
       w.pool.rx w.pool.ry hsel hlen hwf hJ.poolSlot0 hJ.poolSlot1 hJ.poolSlot2 hJ.poolSlot3
       xAddr.isLt yAddr.isLt hJ.rxCap hJ.ryCap
   have hindep := callIndep_of_twoCalls hcalls (by simpa only [haddr] using hi1)
@@ -606,8 +705,8 @@ theorem swapXForY_settlement (d poolFuel calleeFuel tokenFuel : Nat)
       if SwapOk call env xAddr.toNat yAddr.toNat w.pool.rx w.pool.ry amt minOut then
         frameTx (swapFrame call env (world₀ pAddr) 2 3 1 xAddr.toNat yAddr.toNat w.pool.rx w.pool.ry amt)
       else .revert [] := by
-    rw [hcodeP, haddr]
-    exact swapXForY_correct poolFuel hpool call env (world₀ pAddr) xAddr.toNat yAddr.toNat
+    rw [haddr]
+    exact hJ.implPool.swapX_correct poolFuel hpool call env (world₀ pAddr) xAddr.toNat yAddr.toNat
       w.pool.rx w.pool.ry hsel hlen hwf hJ.poolSlot0 hJ.poolSlot1 hJ.poolSlot2 hJ.poolSlot3
       xAddr.isLt yAddr.isLt hJ.rxCap hJ.ryCap
   -- Match on `Spec.Pool.step`.
@@ -756,18 +855,35 @@ theorem swapXForY_settlement (d poolFuel calleeFuel tokenFuel : Nat)
       rw [hbridge, hxtx]
       exact ⟨rfl, rfl⟩
 
-/-- **Three-contract `swapYForX` settlement.** Symmetric to `swapXForY_settlement`: pulls Y via
-`transferFrom` on `yAddr`, pays X via `transfer` on `xAddr`, updates reserves `(rx - out, ry + d)`,
-and emits Y `Transfer`, X `Transfer`, then `Swap` (direction 0). -/
-theorem swapYForX_settlement (d poolFuel calleeFuel tokenFuel : Nat)
+/-- **Three-contract `swapXForY` settlement.** For any `depth = d + 1`, any `poolFuel ≥ 2000`,
+any `calleeFuel ≥ tokenFuel`, any `gas` oracle, and any valid joint state `hJ` of `Runtimes.pool`
+with two token implementations `implX`, `implY`, executing `swapXForY` in `runMTx` agrees exactly
+with `Spec.Pool.step` (`faults := fun _ => false`). -/
+theorem swapXForY_settlement (d poolFuel calleeFuel tokenFuel : Nat)
     (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
     (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage) (w : Spec.Pool.World)
     (hJ : JointState pAddr xAddr yAddr rX rY K call.keccak code world₀ w tokenFuel)
     (haddr : call.address = pAddr) (hcaller : call.caller.toNat ∈ K)
-    (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0x31018339)
+    (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0xc7f8a78d)
     (hlen : call.calldata.length = 68)
     (hpool : 2000 ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
+    SwapSettled pAddr xAddr yAddr rX rY K call world₀ w true
+      (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) :=
+  swapXForY_settlement_of_pool d poolFuel 2000 calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+    code call gas world₀ w hJ.toJointStateOf haddr hcaller hsel hlen hpool htok
+
+/-- **Parametric three-contract `swapYForX` settlement.** Symmetric to
+`swapXForY_settlement_of_pool`: works for any pool runtime satisfying `ImplementsPoolSwap`. -/
+theorem swapYForX_settlement_of_pool (d poolFuel poolMinFuel calleeFuel tokenFuel : Nat)
+    (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
+    (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage) (w : Spec.Pool.World)
+    (hJ : JointStateOf pAddr xAddr yAddr rX rY K call.keccak code world₀ w poolMinFuel tokenFuel)
+    (haddr : call.address = pAddr) (hcaller : call.caller.toNat ∈ K)
+    (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0x31018339)
+    (hlen : call.calldata.length = 68)
+    (hpool : poolMinFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
     SwapSettled pAddr xAddr yAddr rX rY K call world₀ w false
       (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) := by
   let amt := beNat (window call.calldata 4)
@@ -801,11 +917,10 @@ theorem swapYForX_settlement (d poolFuel calleeFuel tokenFuel : Nat)
     unfold SwapOk
     simp only [Pool.input, Pool.output, World.ledger, Bool.not_false, true_and, haddr]
     rw [hAns1, hAns2]
-  have hcodeP : code call.address = Runtimes.pool := by rw [haddr, hJ.codePool]
   have hcalls : SwapCalls call yAddr.toNat xAddr.toNat w.pool.ry w.pool.rx amt
       (xrun poolFuel (code call.address) call env (world₀ call.address)).calls := by
-    rw [hcodeP, haddr]
-    exact swapYForX_calls poolFuel hpool call env (world₀ pAddr) xAddr.toNat yAddr.toNat
+    rw [haddr]
+    exact hJ.implPool.swapY_calls poolFuel hpool call env (world₀ pAddr) xAddr.toNat yAddr.toNat
       w.pool.rx w.pool.ry hsel hlen hwf hJ.poolSlot0 hJ.poolSlot1 hJ.poolSlot2 hJ.poolSlot3
       xAddr.isLt yAddr.isLt hJ.rxCap hJ.ryCap
   have hindep := callIndep_of_twoCalls hcalls (by simpa only [haddr] using hi1)
@@ -816,8 +931,8 @@ theorem swapYForX_settlement (d poolFuel calleeFuel tokenFuel : Nat)
       if SwapOk call env yAddr.toNat xAddr.toNat w.pool.ry w.pool.rx amt minOut then
         frameTx (swapFrame call env (world₀ pAddr) 3 2 0 yAddr.toNat xAddr.toNat w.pool.ry w.pool.rx amt)
       else .revert [] := by
-    rw [hcodeP, haddr]
-    exact swapYForX_correct poolFuel hpool call env (world₀ pAddr) xAddr.toNat yAddr.toNat
+    rw [haddr]
+    exact hJ.implPool.swapY_correct poolFuel hpool call env (world₀ pAddr) xAddr.toNat yAddr.toNat
       w.pool.rx w.pool.ry hsel hlen hwf hJ.poolSlot0 hJ.poolSlot1 hJ.poolSlot2 hJ.poolSlot3
       xAddr.isLt yAddr.isLt hJ.rxCap hJ.ryCap
   unfold SwapSettled
@@ -952,6 +1067,23 @@ theorem swapYForX_settlement (d poolFuel calleeFuel tokenFuel : Nat)
       rw [hbridge, hxtx]
       exact ⟨rfl, rfl⟩
 
+/-- **Three-contract `swapYForX` settlement.** Symmetric to `swapXForY_settlement`: pulls Y via
+`transferFrom` on `yAddr`, pays X via `transfer` on `xAddr`, updates reserves `(rx - out, ry + d)`,
+and emits Y `Transfer`, X `Transfer`, then `Swap` (direction 0). -/
+theorem swapYForX_settlement (d poolFuel calleeFuel tokenFuel : Nat)
+    (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
+    (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage) (w : Spec.Pool.World)
+    (hJ : JointState pAddr xAddr yAddr rX rY K call.keccak code world₀ w tokenFuel)
+    (haddr : call.address = pAddr) (hcaller : call.caller.toNat ∈ K)
+    (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0x31018339)
+    (hlen : call.calldata.length = 68)
+    (hpool : 2000 ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
+    SwapSettled pAddr xAddr yAddr rX rY K call world₀ w false
+      (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) :=
+  swapYForX_settlement_of_pool d poolFuel 2000 calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+    code call gas world₀ w hJ.toJointStateOf haddr hcaller hsel hlen hpool htok
+
 /-! ## Accounting, reserve tracking and supply conservation corollaries -/
 
 private theorem swap_ledgers_inv {self caller : Nat} {K : List Nat} {w : Spec.Pool.World}
@@ -1037,8 +1169,8 @@ def SwapSettledInv (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
 
 private theorem settled_inv_of {pAddr xAddr yAddr : Addr} {rX rY : Roots} {K : List Nat}
     {code : Addr → List UInt8} {call : Call} {world₀ : Addr → Storage} {w : Spec.Pool.World}
-    {tokenFuel : Nat} {xForY : Bool} {t : MTx}
-    (hJ : JointState pAddr xAddr yAddr rX rY K call.keccak code world₀ w tokenFuel)
+    {poolMinFuel tokenFuel : Nat} {xForY : Bool} {t : MTx}
+    (hJ : JointStateOf pAddr xAddr yAddr rX rY K call.keccak code world₀ w poolMinFuel tokenFuel)
     (hPoolInv : Proof.Pool.Inv pAddr.toNat K w)
     (hLxInv : Proof.Ledger.Inv K w.lx) (hLyInv : Proof.Ledger.Inv K w.ly)
     (hcaller : call.caller.toNat ∈ K) (hCallerNe : call.caller ≠ pAddr)
@@ -1062,6 +1194,44 @@ private theorem settled_inv_of {pAddr xAddr yAddr : Addr} {rX rY : Roots} {K : L
   · rw [TokenStep.sumK_congr (fun a ha => hRx'.bal a ha), hLx'.sum, hsx, hJ.relX.supply]
   · rw [TokenStep.sumK_congr (fun a ha => hRy'.bal a ha), hLy'.sum, hsy, hJ.relY.supply]
 
+/-- **Parametric `swapXForY` settlement with invariants, reserve-to-balance tracking and supply conservation.** -/
+theorem swapXForY_settlement_inv_of_pool (d poolFuel poolMinFuel calleeFuel tokenFuel : Nat)
+    (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
+    (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage) (w : Spec.Pool.World)
+    (hJ : JointStateOf pAddr xAddr yAddr rX rY K call.keccak code world₀ w poolMinFuel tokenFuel)
+    (hPoolInv : Proof.Pool.Inv pAddr.toNat K w)
+    (hLxInv : Proof.Ledger.Inv K w.lx) (hLyInv : Proof.Ledger.Inv K w.ly)
+    (haddr : call.address = pAddr) (hcaller : call.caller.toNat ∈ K)
+    (hCallerNe : call.caller ≠ pAddr)
+    (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0xc7f8a78d)
+    (hlen : call.calldata.length = 68)
+    (hpool : poolMinFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
+    SwapSettledInv pAddr xAddr yAddr rX rY K call world₀ w true
+      (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) :=
+  settled_inv_of hJ hPoolInv hLxInv hLyInv hcaller hCallerNe
+    (swapXForY_settlement_of_pool d poolFuel poolMinFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+      code call gas world₀ w hJ haddr hcaller hsel hlen hpool htok)
+
+/-- **Parametric `swapYForX` settlement with invariants, reserve-to-balance tracking and supply conservation.** -/
+theorem swapYForX_settlement_inv_of_pool (d poolFuel poolMinFuel calleeFuel tokenFuel : Nat)
+    (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
+    (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage) (w : Spec.Pool.World)
+    (hJ : JointStateOf pAddr xAddr yAddr rX rY K call.keccak code world₀ w poolMinFuel tokenFuel)
+    (hPoolInv : Proof.Pool.Inv pAddr.toNat K w)
+    (hLxInv : Proof.Ledger.Inv K w.lx) (hLyInv : Proof.Ledger.Inv K w.ly)
+    (haddr : call.address = pAddr) (hcaller : call.caller.toNat ∈ K)
+    (hCallerNe : call.caller ≠ pAddr)
+    (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0x31018339)
+    (hlen : call.calldata.length = 68)
+    (hpool : poolMinFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
+    SwapSettledInv pAddr xAddr yAddr rX rY K call world₀ w false
+      (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) :=
+  settled_inv_of hJ hPoolInv hLxInv hLyInv hcaller hCallerNe
+    (swapYForX_settlement_of_pool d poolFuel poolMinFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+      code call gas world₀ w hJ haddr hcaller hsel hlen hpool htok)
+
 /-- **`swapXForY` settlement with invariants, reserve-to-balance tracking and supply conservation.** -/
 theorem swapXForY_settlement_inv (d poolFuel calleeFuel tokenFuel : Nat)
     (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
@@ -1077,9 +1247,9 @@ theorem swapXForY_settlement_inv (d poolFuel calleeFuel tokenFuel : Nat)
     (hpool : 2000 ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
     SwapSettledInv pAddr xAddr yAddr rX rY K call world₀ w true
       (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) :=
-  settled_inv_of hJ hPoolInv hLxInv hLyInv hcaller hCallerNe
-    (swapXForY_settlement d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K code call gas
-      world₀ w hJ haddr hcaller hsel hlen hpool htok)
+  swapXForY_settlement_inv_of_pool d poolFuel 2000 calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+    code call gas world₀ w hJ.toJointStateOf hPoolInv hLxInv hLyInv haddr hcaller hCallerNe
+    hsel hlen hpool htok
 
 /-- **`swapYForX` settlement with invariants, reserve-to-balance tracking and supply conservation.** -/
 theorem swapYForX_settlement_inv (d poolFuel calleeFuel tokenFuel : Nat)
@@ -1096,27 +1266,23 @@ theorem swapYForX_settlement_inv (d poolFuel calleeFuel tokenFuel : Nat)
     (hpool : 2000 ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
     SwapSettledInv pAddr xAddr yAddr rX rY K call world₀ w false
       (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) :=
-  settled_inv_of hJ hPoolInv hLxInv hLyInv hcaller hCallerNe
-    (swapYForX_settlement d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K code call gas
-      world₀ w hJ haddr hcaller hsel hlen hpool htok)
+  swapYForX_settlement_inv_of_pool d poolFuel 2000 calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+    code call gas world₀ w hJ.toJointStateOf hPoolInv hLxInv hLyInv haddr hcaller hCallerNe
+    hsel hlen hpool htok
 
 /-! ## Explicit rollback across calls -/
 
-/-- **Rollback across calls (`swapXForY`).** When the call has zero value, the amounts are
-admitted, token X's `transferFrom(caller, pool, d)` succeeds (updating X's balances and allowance),
-and token Y's `transfer(caller, out)` reverts, the outer frame executes both `pull` and `pay`
-before reverting with empty data and restoring all three contracts' storage completely, including
-token X's balances and allowance. -/
-theorem swapXForY_rollback_after_pull (d poolFuel calleeFuel tokenFuel : Nat)
+/-- **Parametric rollback across calls (`swapXForY`).** -/
+theorem swapXForY_rollback_after_pull_of_pool (d poolFuel poolMinFuel calleeFuel tokenFuel : Nat)
     (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
     (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage) (w : Spec.Pool.World)
-    (hJ : JointState pAddr xAddr yAddr rX rY K call.keccak code world₀ w tokenFuel)
+    (hJ : JointStateOf pAddr xAddr yAddr rX rY K call.keccak code world₀ w poolMinFuel tokenFuel)
     (haddr : call.address = pAddr) (hcaller : call.caller.toNat ∈ K)
     (hval : call.value = 0)
     (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0xc7f8a78d)
     (hlen : call.calldata.length = 68)
-    (hpool : 2000 ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel)
+    (hpool : poolMinFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel)
     (hadm : Admits w.pool.rx w.pool.ry (beNat (window call.calldata 4)) (beNat (window call.calldata 36)))
     (hpull : Spec.Ledger.step w.lx pAddr.toNat 0
       (.transferFrom call.caller.toNat pAddr.toNat (beNat (window call.calldata 4))) ≠ .revert)
@@ -1128,7 +1294,7 @@ theorem swapXForY_rollback_after_pull (d poolFuel calleeFuel tokenFuel : Nat)
       (Spec.Pool.quote w.pool.rx w.pool.ry (beNat (window call.calldata 4)))
     let env := worldEnv d code call gas calleeFuel world₀
     let t := runMTx (d + 1) code call gas poolFuel calleeFuel world₀
-    (xrun poolFuel Runtimes.pool call env (world₀ pAddr)).calls = [pull, pay] ∧
+    (xrun poolFuel (code pAddr) call env (world₀ pAddr)).calls = [pull, pay] ∧
     (∃ w1 logs1, runMTx d code (mkSubCall call pull) gas calleeFuel calleeFuel world₀ =
       .ok (pad 1) w1 logs1) ∧
     t = .revert [] ∧ t.post world₀ = world₀ := by
@@ -1160,10 +1326,10 @@ theorem swapXForY_rollback_after_pull (d poolFuel calleeFuel tokenFuel : Nat)
     simp only [env, worldEnv, addr_toNat_eq]
     exact hJ.implY.1
   have hcallsBoth :
-      (xrun poolFuel Runtimes.pool call env (world₀ pAddr)).calls =
+      (xrun poolFuel (code pAddr) call env (world₀ pAddr)).calls =
         [pullCall xAddr.toNat call.caller pAddr amt,
          payCall yAddr.toNat call.caller (Spec.Pool.quote w.pool.rx w.pool.ry amt)] := by
-    simpa only [haddr] using swapXForY_calls_both poolFuel hpool call env (world₀ pAddr)
+    simpa only [haddr] using hJ.implPool.swapX_calls_both poolFuel hpool call env (world₀ pAddr)
       xAddr.toNat yAddr.toNat w.pool.rx w.pool.ry hsel hlen hwf
       hJ.poolSlot0 hJ.poolSlot1 hJ.poolSlot2 hJ.poolSlot3
       xAddr.isLt yAddr.isLt hJ.rxCap hJ.ryCap hval hadm hAns1 hcodeY
@@ -1178,23 +1344,58 @@ theorem swapXForY_rollback_after_pull (d poolFuel calleeFuel tokenFuel : Nat)
         simp [hst]
       rw [step_swap_isSome _ _ _ _ _ _ true hJ.ryCap, settle_swap_isSome] at his
       exact absurd hpay his.2.2.2.2
-  have hset := swapXForY_settlement d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
-    code call gas world₀ w hJ haddr hcaller hsel hlen hpool htok
+  have hset := swapXForY_settlement_of_pool d poolFuel poolMinFuel calleeFuel tokenFuel
+    pAddr xAddr yAddr rX rY K code call gas world₀ w hJ haddr hcaller hsel hlen hpool htok
   unfold SwapSettled at hset
   simp only [hnone] at hset
   exact ⟨hcallsBoth, hpullOk, hset⟩
 
-/-- **Rollback across calls (`swapYForX`).** Symmetric to `swapXForY_rollback_after_pull`. -/
-theorem swapYForX_rollback_after_pull (d poolFuel calleeFuel tokenFuel : Nat)
+/-- **Rollback across calls (`swapXForY`).** When the call has zero value, the amounts are
+admitted, token X's `transferFrom(caller, pool, d)` succeeds (updating X's balances and allowance),
+and token Y's `transfer(caller, out)` reverts, the outer frame executes both `pull` and `pay`
+before reverting with empty data and restoring all three contracts' storage completely, including
+token X's balances and allowance. -/
+theorem swapXForY_rollback_after_pull (d poolFuel calleeFuel tokenFuel : Nat)
     (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
     (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage) (w : Spec.Pool.World)
     (hJ : JointState pAddr xAddr yAddr rX rY K call.keccak code world₀ w tokenFuel)
     (haddr : call.address = pAddr) (hcaller : call.caller.toNat ∈ K)
     (hval : call.value = 0)
-    (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0x31018339)
+    (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0xc7f8a78d)
     (hlen : call.calldata.length = 68)
     (hpool : 2000 ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel)
+    (hadm : Admits w.pool.rx w.pool.ry (beNat (window call.calldata 4)) (beNat (window call.calldata 36)))
+    (hpull : Spec.Ledger.step w.lx pAddr.toNat 0
+      (.transferFrom call.caller.toNat pAddr.toNat (beNat (window call.calldata 4))) ≠ .revert)
+    (hpay : Spec.Ledger.step w.ly pAddr.toNat 0
+      (.transfer call.caller.toNat (Spec.Pool.quote w.pool.rx w.pool.ry (beNat (window call.calldata 4)))) =
+      .revert) :
+    let pull := pullCall xAddr.toNat call.caller pAddr (beNat (window call.calldata 4))
+    let pay := payCall yAddr.toNat call.caller
+      (Spec.Pool.quote w.pool.rx w.pool.ry (beNat (window call.calldata 4)))
+    let env := worldEnv d code call gas calleeFuel world₀
+    let t := runMTx (d + 1) code call gas poolFuel calleeFuel world₀
+    (xrun poolFuel Runtimes.pool call env (world₀ pAddr)).calls = [pull, pay] ∧
+    (∃ w1 logs1, runMTx d code (mkSubCall call pull) gas calleeFuel calleeFuel world₀ =
+      .ok (pad 1) w1 logs1) ∧
+    t = .revert [] ∧ t.post world₀ = world₀ := by
+  have h := swapXForY_rollback_after_pull_of_pool d poolFuel 2000 calleeFuel tokenFuel
+    pAddr xAddr yAddr rX rY K code call gas world₀ w hJ.toJointStateOf
+    haddr hcaller hval hsel hlen hpool htok hadm hpull hpay
+  rwa [hJ.codePool] at h
+
+/-- **Parametric rollback across calls (`swapYForX`).** -/
+theorem swapYForX_rollback_after_pull_of_pool (d poolFuel poolMinFuel calleeFuel tokenFuel : Nat)
+    (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
+    (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage) (w : Spec.Pool.World)
+    (hJ : JointStateOf pAddr xAddr yAddr rX rY K call.keccak code world₀ w poolMinFuel tokenFuel)
+    (haddr : call.address = pAddr) (hcaller : call.caller.toNat ∈ K)
+    (hval : call.value = 0)
+    (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0x31018339)
+    (hlen : call.calldata.length = 68)
+    (hpool : poolMinFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel)
     (hadm : Admits w.pool.ry w.pool.rx (beNat (window call.calldata 4)) (beNat (window call.calldata 36)))
     (hpull : Spec.Ledger.step w.ly pAddr.toNat 0
       (.transferFrom call.caller.toNat pAddr.toNat (beNat (window call.calldata 4))) ≠ .revert)
@@ -1206,7 +1407,7 @@ theorem swapYForX_rollback_after_pull (d poolFuel calleeFuel tokenFuel : Nat)
       (Spec.Pool.quote w.pool.ry w.pool.rx (beNat (window call.calldata 4)))
     let env := worldEnv d code call gas calleeFuel world₀
     let t := runMTx (d + 1) code call gas poolFuel calleeFuel world₀
-    (xrun poolFuel Runtimes.pool call env (world₀ pAddr)).calls = [pull, pay] ∧
+    (xrun poolFuel (code pAddr) call env (world₀ pAddr)).calls = [pull, pay] ∧
     (∃ w1 logs1, runMTx d code (mkSubCall call pull) gas calleeFuel calleeFuel world₀ =
       .ok (pad 1) w1 logs1) ∧
     t = .revert [] ∧ t.post world₀ = world₀ := by
@@ -1238,10 +1439,10 @@ theorem swapYForX_rollback_after_pull (d poolFuel calleeFuel tokenFuel : Nat)
     simp only [env, worldEnv, addr_toNat_eq]
     exact hJ.implX.1
   have hcallsBoth :
-      (xrun poolFuel Runtimes.pool call env (world₀ pAddr)).calls =
+      (xrun poolFuel (code pAddr) call env (world₀ pAddr)).calls =
         [pullCall yAddr.toNat call.caller pAddr amt,
          payCall xAddr.toNat call.caller (Spec.Pool.quote w.pool.ry w.pool.rx amt)] := by
-    simpa only [haddr] using swapYForX_calls_both poolFuel hpool call env (world₀ pAddr)
+    simpa only [haddr] using hJ.implPool.swapY_calls_both poolFuel hpool call env (world₀ pAddr)
       xAddr.toNat yAddr.toNat w.pool.rx w.pool.ry hsel hlen hwf
       hJ.poolSlot0 hJ.poolSlot1 hJ.poolSlot2 hJ.poolSlot3
       xAddr.isLt yAddr.isLt hJ.rxCap hJ.ryCap hval hadm hAns1 hcodeX
@@ -1256,11 +1457,42 @@ theorem swapYForX_rollback_after_pull (d poolFuel calleeFuel tokenFuel : Nat)
         simp [hst]
       rw [step_swap_isSome _ _ _ _ _ _ false hJ.rxCap, settle_swap_isSome] at his
       exact absurd hpay his.2.2.2.2
-  have hset := swapYForX_settlement d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
-    code call gas world₀ w hJ haddr hcaller hsel hlen hpool htok
+  have hset := swapYForX_settlement_of_pool d poolFuel poolMinFuel calleeFuel tokenFuel
+    pAddr xAddr yAddr rX rY K code call gas world₀ w hJ haddr hcaller hsel hlen hpool htok
   unfold SwapSettled at hset
   simp only [hnone] at hset
   exact ⟨hcallsBoth, hpullOk, hset⟩
+
+/-- **Rollback across calls (`swapYForX`).** Symmetric to `swapXForY_rollback_after_pull`. -/
+theorem swapYForX_rollback_after_pull (d poolFuel calleeFuel tokenFuel : Nat)
+    (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
+    (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage) (w : Spec.Pool.World)
+    (hJ : JointState pAddr xAddr yAddr rX rY K call.keccak code world₀ w tokenFuel)
+    (haddr : call.address = pAddr) (hcaller : call.caller.toNat ∈ K)
+    (hval : call.value = 0)
+    (hsel : beNat (window call.calldata 0) / 2 ^ 224 = 0x31018339)
+    (hlen : call.calldata.length = 68)
+    (hpool : 2000 ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel)
+    (hadm : Admits w.pool.ry w.pool.rx (beNat (window call.calldata 4)) (beNat (window call.calldata 36)))
+    (hpull : Spec.Ledger.step w.ly pAddr.toNat 0
+      (.transferFrom call.caller.toNat pAddr.toNat (beNat (window call.calldata 4))) ≠ .revert)
+    (hpay : Spec.Ledger.step w.lx pAddr.toNat 0
+      (.transfer call.caller.toNat (Spec.Pool.quote w.pool.ry w.pool.rx (beNat (window call.calldata 4)))) =
+      .revert) :
+    let pull := pullCall yAddr.toNat call.caller pAddr (beNat (window call.calldata 4))
+    let pay := payCall xAddr.toNat call.caller
+      (Spec.Pool.quote w.pool.ry w.pool.rx (beNat (window call.calldata 4)))
+    let env := worldEnv d code call gas calleeFuel world₀
+    let t := runMTx (d + 1) code call gas poolFuel calleeFuel world₀
+    (xrun poolFuel Runtimes.pool call env (world₀ pAddr)).calls = [pull, pay] ∧
+    (∃ w1 logs1, runMTx d code (mkSubCall call pull) gas calleeFuel calleeFuel world₀ =
+      .ok (pad 1) w1 logs1) ∧
+    t = .revert [] ∧ t.post world₀ = world₀ := by
+  have h := swapYForX_rollback_after_pull_of_pool d poolFuel 2000 calleeFuel tokenFuel
+    pAddr xAddr yAddr rX rY K code call gas world₀ w hJ.toJointStateOf
+    haddr hcaller hval hsel hlen hpool htok hadm hpull hpay
+  rwa [hJ.codePool] at h
 
 /-! ## Concrete three-contract specializations: `(Runtimes.pool, Runtimes.token, Runtimes.tokenAlt)` -/
 
@@ -1400,6 +1632,208 @@ theorem ledger_transfer_ok {L : Ledger} {src dst amt : Nat}
   unfold Spec.Ledger.step Spec.Ledger.move
   simp [hsrc0, hdst0, hne, show ¬ L.bal src < amt by omega, show ¬ wordLimit ≤ L.bal dst + amt by omega]
 
+/-- Parametric proof of RFC 0020 example 1 from any `SwapSettled` witness. -/
+theorem example_swapX_100_906_of_settlement
+    {pAddr xAddr yAddr trader : Addr} {K : List Nat} {H : List UInt8 → Word}
+    {call : Call} {world₀ : Addr → Storage} {w : Spec.Pool.World} {t : MTx}
+    (hval : call.value = 0#256) (hcd : call.calldata = swapXCalldata 100 906)
+    (hcaller : call.caller = trader) (hkeccak : call.keccak = H)
+    (hp0 : pAddr.toNat ≠ 0) (ht0 : trader.toNat ≠ 0) (htp : trader.toNat ≠ pAddr.toNat)
+    (hrx : w.pool.rx = 1000) (hry : w.pool.ry = 10000)
+    (hbxP : w.lx.bal pAddr.toNat = 1000) (hbyP : w.ly.bal pAddr.toNat = 10000)
+    (hbxT : 100 ≤ w.lx.bal trader.toNat) (halX : w.lx.allow trader.toNat pAddr.toNat = 100)
+    (hbyT : w.ly.bal trader.toNat + 906 < wordLimit)
+    (hpoolK : pAddr.toNat ∈ K) (htraderK : trader.toNat ∈ K)
+    (hset : SwapSettled pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K
+      call world₀ w true t) :
+    ∃ world',
+      t = .ok (toBytes (W 906)) world'
+          [Spec.TokenStorage.Event.toLog xAddr (.transfer trader.toNat pAddr.toNat 100),
+           Spec.TokenStorage.Event.toLog yAddr (.transfer pAddr.toNat trader.toNat 906),
+           PoolEvent.toLog pAddr xAddr yAddr (.swap trader.toNat 100 906 true)] ∧
+      world' pAddr (W 2) = W 1100 ∧
+      world' pAddr (W 3) = W 9094 ∧
+      (world' xAddr (balSlot H TokenCorrect.roots trader.toNat)).toNat = w.lx.bal trader.toNat - 100 ∧
+      (world' xAddr (balSlot H TokenCorrect.roots pAddr.toNat)).toNat = 1100 ∧
+      (world' xAddr (allowSlot H TokenCorrect.roots trader.toNat pAddr.toNat)).toNat = 0 ∧
+      (world' yAddr (balSlot H TokenAltCorrect.rootsAlt trader.toNat)).toNat = w.ly.bal trader.toNat + 906 ∧
+      (world' yAddr (balSlot H TokenAltCorrect.rootsAlt pAddr.toNat)).toNat = 9094 := by
+  have ha0 : beNat (window call.calldata 4) = 100 := by rw [hcd]; exact swapXCalldata_arg0 (by decide)
+  have ha1 : beNat (window call.calldata 36) = 906 := by rw [hcd]; exact swapXCalldata_arg1 (by decide)
+  have hq : Spec.Pool.quote 1000 10000 100 = 906 := by decide
+  have htf := ledger_transferFrom_ok (L := w.lx) ht0 hp0 htp (by omega) hbxT (by rw [hbxP]; unfold wordLimit; omega)
+  have htr := ledger_transfer_ok (L := w.ly) hp0 ht0 (Ne.symm htp) (by omega) hbyT
+  have hstep : Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap true 100 906) =
+      some ⟨⟨w.pool.setReserves true 1100 9094,
+        { w.lx with
+          bal := Spec.Ledger.upd (Spec.Ledger.upd w.lx.bal trader.toNat (w.lx.bal trader.toNat - 100)) pAddr.toNat 1100
+          allow := fun o => if o = trader.toNat then Spec.Ledger.upd (w.lx.allow o) pAddr.toNat 0 else w.lx.allow o },
+        { w.ly with
+          bal := Spec.Ledger.upd (Spec.Ledger.upd w.ly.bal pAddr.toNat 9094) trader.toNat (w.ly.bal trader.toNat + 906) }⟩,
+        [906],
+        [.token true (.transfer trader.toNat pAddr.toNat 100),
+         .token false (.transfer pAddr.toNat trader.toNat 906),
+         .swap trader.toNat 100 906 true]⟩ := by
+    unfold Spec.Pool.step
+    simp only [Pool.input, Pool.output, hrx, hry, hq, Spec.Pool.CAP]
+    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+    simp only [Spec.Pool.settle, TokenCall.token, TokenCall.method, World.ledger, Bool.not_true,
+      Bool.false_eq_true, if_false, htf, World.setLedger, htr, hbxP, hbyP, halX]
+    rfl
+  unfold SwapSettled at hset
+  simp only [ha0, ha1, hcaller, hval, hkeccak, hstep] at hset
+  obtain ⟨out, world', logs, hret, ht, hlogs, hw2, hw3, -, hRx', hRy', -, -, -, -, -, -⟩ := hset
+  simp only [List.cons.injEq, and_true] at hret
+  subst hret
+  refine ⟨world', ?_, hw2, hw3, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [ht, hlogs]; rfl
+  · rw [hRx'.bal trader.toNat htraderK]; simp [Spec.Ledger.upd, htp]
+  · rw [hRx'.bal pAddr.toNat hpoolK]; simp [Spec.Ledger.upd]
+  · rw [hRx'.allow trader.toNat htraderK pAddr.toNat hpoolK]; simp [Spec.Ledger.upd]
+  · rw [hRy'.bal trader.toNat htraderK]; simp [Spec.Ledger.upd]
+  · rw [hRy'.bal pAddr.toNat hpoolK]; simp [Spec.Ledger.upd, Ne.symm htp]
+
+/-- Parametric proof of RFC 0020 example 2a from any `SwapSettled` witness. -/
+theorem example_swapX_100_907_revert_of_settlement
+    {pAddr xAddr yAddr trader : Addr} {K : List Nat}
+    {call : Call} {world₀ : Addr → Storage} {w : Spec.Pool.World} {t : MTx}
+    (hcd : call.calldata = swapXCalldata 100 907) (hcaller : call.caller = trader)
+    (hrx : w.pool.rx = 1000) (hry : w.pool.ry = 10000)
+    (hset : SwapSettled pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K
+      call world₀ w true t) :
+    t = .revert [] ∧ t.post world₀ = world₀ := by
+  have ha0 : beNat (window call.calldata 4) = 100 := by rw [hcd]; exact swapXCalldata_arg0 (by decide)
+  have ha1 : beNat (window call.calldata 36) = 907 := by rw [hcd]; exact swapXCalldata_arg1 (by decide)
+  have hq : Spec.Pool.quote 1000 10000 100 = 906 := by decide
+  have hstep : Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap true 100 907) = none := by
+    unfold Spec.Pool.step
+    simp only [Pool.input, Pool.output, hrx, hry, hq, Spec.Pool.CAP]
+    rw [if_neg (by omega), if_neg (by omega), if_pos (by omega)]
+  unfold SwapSettled at hset
+  simpa only [ha0, ha1, hcaller, hstep] using hset
+
+/-- Parametric proof of RFC 0020 example 2b from any `SwapSettled` witness. -/
+theorem example_swapX_allow99_revert_of_settlement
+    {pAddr xAddr yAddr trader : Addr} {K : List Nat}
+    {call : Call} {world₀ : Addr → Storage} {w : Spec.Pool.World} {t : MTx}
+    (hcd : call.calldata = swapXCalldata 100 906) (hcaller : call.caller = trader)
+    (hrx : w.pool.rx = 1000) (hry : w.pool.ry = 10000)
+    (halX : w.lx.allow trader.toNat pAddr.toNat = 99)
+    (hset : SwapSettled pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K
+      call world₀ w true t) :
+    t = .revert [] ∧ t.post world₀ = world₀ := by
+  have ha0 : beNat (window call.calldata 4) = 100 := by rw [hcd]; exact swapXCalldata_arg0 (by decide)
+  have ha1 : beNat (window call.calldata 36) = 906 := by rw [hcd]; exact swapXCalldata_arg1 (by decide)
+  have hq : Spec.Pool.quote 1000 10000 100 = 906 := by decide
+  have hstep : Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap true 100 906) = none := by
+    unfold Spec.Pool.step
+    simp only [Pool.input, Pool.output, hrx, hry, hq, Spec.Pool.CAP]
+    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+    unfold Spec.Pool.settle Spec.Ledger.step
+    simp [TokenCall.token, TokenCall.method, World.ledger, halX]
+  unfold SwapSettled at hset
+  simpa only [ha0, ha1, hcaller, hstep] using hset
+
+/-- Parametric proof of RFC 0020 example 3 from any `SwapSettled` witness. -/
+theorem example_swapY_100_9_of_settlement
+    {pAddr xAddr yAddr trader : Addr} {K : List Nat} {H : List UInt8 → Word}
+    {call : Call} {world₀ : Addr → Storage} {w : Spec.Pool.World} {t : MTx}
+    (hval : call.value = 0#256) (hcd : call.calldata = swapYCalldata 100 9)
+    (hcaller : call.caller = trader) (hkeccak : call.keccak = H)
+    (hp0 : pAddr.toNat ≠ 0) (ht0 : trader.toNat ≠ 0) (htp : trader.toNat ≠ pAddr.toNat)
+    (hrx : w.pool.rx = 1000) (hry : w.pool.ry = 10000)
+    (hbxP : w.lx.bal pAddr.toNat = 1000) (hbyP : w.ly.bal pAddr.toNat = 10000)
+    (hbyT : 100 ≤ w.ly.bal trader.toNat) (halY : w.ly.allow trader.toNat pAddr.toNat = 100)
+    (hbxT : w.lx.bal trader.toNat + 9 < wordLimit)
+    (hpoolK : pAddr.toNat ∈ K) (htraderK : trader.toNat ∈ K)
+    (hset : SwapSettled pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K
+      call world₀ w false t) :
+    ∃ world',
+      t = .ok (toBytes (W 9)) world'
+          [Spec.TokenStorage.Event.toLog yAddr (.transfer trader.toNat pAddr.toNat 100),
+           Spec.TokenStorage.Event.toLog xAddr (.transfer pAddr.toNat trader.toNat 9),
+           PoolEvent.toLog pAddr xAddr yAddr (.swap trader.toNat 100 9 false)] ∧
+      world' pAddr (W 2) = W 991 ∧
+      world' pAddr (W 3) = W 10100 ∧
+      (world' yAddr (allowSlot H TokenAltCorrect.rootsAlt trader.toNat pAddr.toNat)).toNat = 0 ∧
+      (world' yAddr (balSlot H TokenAltCorrect.rootsAlt pAddr.toNat)).toNat = 10100 ∧
+      (world' xAddr (balSlot H TokenCorrect.roots pAddr.toNat)).toNat = 991 := by
+  have ha0 : beNat (window call.calldata 4) = 100 := by rw [hcd]; exact swapYCalldata_arg0 (by decide)
+  have ha1 : beNat (window call.calldata 36) = 9 := by rw [hcd]; exact swapYCalldata_arg1 (by decide)
+  have hq : Spec.Pool.quote 10000 1000 100 = 9 := by decide
+  have htf := ledger_transferFrom_ok (L := w.ly) ht0 hp0 htp (by omega) hbyT (by rw [hbyP]; unfold wordLimit; omega)
+  have htr := ledger_transfer_ok (L := w.lx) hp0 ht0 (Ne.symm htp) (by omega) hbxT
+  have hstep : Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap false 100 9) =
+      some ⟨⟨w.pool.setReserves false 10100 991,
+        { w.lx with
+          bal := Spec.Ledger.upd (Spec.Ledger.upd w.lx.bal pAddr.toNat 991) trader.toNat (w.lx.bal trader.toNat + 9) },
+        { w.ly with
+          bal := Spec.Ledger.upd (Spec.Ledger.upd w.ly.bal trader.toNat (w.ly.bal trader.toNat - 100)) pAddr.toNat 10100
+          allow := fun o => if o = trader.toNat then Spec.Ledger.upd (w.ly.allow o) pAddr.toNat 0 else w.ly.allow o }⟩,
+        [9],
+        [.token false (.transfer trader.toNat pAddr.toNat 100),
+         .token true (.transfer pAddr.toNat trader.toNat 9),
+         .swap trader.toNat 100 9 false]⟩ := by
+    unfold Spec.Pool.step
+    simp only [Pool.input, Pool.output, hrx, hry, hq, Spec.Pool.CAP]
+    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+    simp only [Spec.Pool.settle, TokenCall.token, TokenCall.method, World.ledger, Bool.not_false,
+      Bool.false_eq_true, if_false, htf, World.setLedger, htr, hbxP, hbyP, halY]
+    rfl
+  unfold SwapSettled at hset
+  simp only [ha0, ha1, hcaller, hval, hkeccak, hstep] at hset
+  obtain ⟨out, world', logs, hret, ht, hlogs, hw2, hw3, -, hRx', hRy', -, -, -, -, -, -⟩ := hset
+  simp only [List.cons.injEq, and_true] at hret
+  subst hret
+  refine ⟨world', ?_, hw2, hw3, ?_, ?_, ?_⟩
+  · rw [ht, hlogs]; rfl
+  · rw [hRy'.allow trader.toNat htraderK pAddr.toNat hpoolK]; simp [Spec.Ledger.upd]
+  · rw [hRy'.bal pAddr.toNat hpoolK]; simp [Spec.Ledger.upd]
+  · rw [hRx'.bal pAddr.toNat hpoolK]; simp [Spec.Ledger.upd, Ne.symm htp]
+
+/-- Parametric proof of RFC 0020 examples 4a/4b from any `SwapSettled` witness. -/
+theorem example_swapX_pow80_of_settlement
+    {amt out : Nat} {pAddr xAddr yAddr trader : Addr} {K : List Nat} {H : List UInt8 → Word}
+    {call : Call} {world₀ : Addr → Storage} {w : Spec.Pool.World} {t : MTx}
+    (hval : call.value = 0#256) (hcd : call.calldata = swapXCalldata amt out)
+    (hcaller : call.caller = trader) (hkeccak : call.keccak = H)
+    (hp0 : pAddr.toNat ≠ 0) (ht0 : trader.toNat ≠ 0) (htp : trader.toNat ≠ pAddr.toNat)
+    (hrx : w.pool.rx = 2 ^ 80) (hry : w.pool.ry = 1997)
+    (hbxP : w.lx.bal pAddr.toNat = 2 ^ 80) (hbyP : w.ly.bal pAddr.toNat = 1997)
+    (hbxT : amt ≤ w.lx.bal trader.toNat) (halX : amt ≤ w.lx.allow trader.toNat pAddr.toNat)
+    (hbyT : w.ly.bal trader.toNat + out < wordLimit)
+    (hamt_pos : 0 < amt) (hamt_cap : 2 ^ 80 + amt ≤ Spec.Pool.CAP)
+    (hout_pos : 0 < out) (hout_le : out ≤ 1997)
+    (hq : Spec.Pool.quote (2 ^ 80) 1997 amt = out)
+    (hset : SwapSettled pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K
+      call world₀ w true t) :
+    ∃ world' logs,
+      t = .ok (toBytes (W out)) world' logs ∧
+      world' pAddr (W 2) = W (2 ^ 80 + amt) ∧
+      world' pAddr (W 3) = W (1997 - out) := by
+  have hamt_lt : amt < 2 ^ 256 := by unfold Spec.Pool.CAP at hamt_cap; omega
+  have hout_lt : out < 2 ^ 256 := by omega
+  have ha0 : beNat (window call.calldata 4) = amt := by rw [hcd]; exact swapXCalldata_arg0 hamt_lt
+  have ha1 : beNat (window call.calldata 36) = out := by rw [hcd]; exact swapXCalldata_arg1 hout_lt
+  have htf := ledger_transferFrom_ok (L := w.lx) ht0 hp0 htp halX hbxT (by rw [hbxP]; unfold wordLimit; unfold Spec.Pool.CAP at hamt_cap; omega)
+  have htr := ledger_transfer_ok (L := w.ly) hp0 ht0 (Ne.symm htp) (by omega) hbyT
+  have hstep : ∃ (lx' ly' : Ledger) (evs : List Spec.Pool.Event),
+      Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap true amt out) =
+      some ⟨⟨w.pool.setReserves true (2 ^ 80 + amt) (1997 - out), lx', ly'⟩, [out], evs⟩ := by
+    unfold Spec.Pool.step
+    simp only [Pool.input, Pool.output, hrx, hry, hq]
+    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
+    simp only [Spec.Pool.settle, TokenCall.token, TokenCall.method, World.ledger, Bool.not_true,
+      Bool.false_eq_true, if_false, htf, World.setLedger, htr]
+    exact ⟨_, _, _, rfl⟩
+  obtain ⟨lx', ly', evs, hstep⟩ := hstep
+  unfold SwapSettled at hset
+  simp only [ha0, ha1, hcaller, hval, hkeccak, hstep] at hset
+  obtain ⟨res, world', logs, hret, ht, -, hw2, hw3, -⟩ := hset
+  simp only [List.cons.injEq, and_true] at hret
+  subst hret
+  exact ⟨world', logs, ht, hw2, hw3⟩
+
 /-- **RFC 0020 example 1:** 100 X for min 906 Y against (1000, 10000) returns 906, moves reserves to
 (1100, 9094), debits 100 X, credits 906 Y, exhausts the X allowance 100 → 0, and emits X `Transfer`,
 Y `Transfer`, then `Swap`. -/
@@ -1444,48 +1878,16 @@ theorem example_swapX_100_906 (d poolFuel calleeFuel : Nat)
   have haddr : call.address = pAddr := rfl
   have hkeccak : call.keccak = H := rfl
   clear_value call
-  have hset := swapXForY_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
-    code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
-    hs0 hs1 (by rw [hrx]; exact hs2) (by rw [hry]; exact hs3)
-    (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
-    (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
-    hpoolK haddr (by rw [hcaller]; exact htraderK)
-    (by rw [hcd]; exact swapXCalldata_sel 100 906)
-    (by rw [hcd]; exact swapXCalldata_length 100 906) hpool htok
-  have ha0 : beNat (window call.calldata 4) = 100 := by rw [hcd]; exact swapXCalldata_arg0 (by decide)
-  have ha1 : beNat (window call.calldata 36) = 906 := by rw [hcd]; exact swapXCalldata_arg1 (by decide)
-  have hq : Spec.Pool.quote 1000 10000 100 = 906 := by decide
-  have htf := ledger_transferFrom_ok (L := w.lx) ht0 hp0 htp (by omega) hbxT (by rw [hbxP]; unfold wordLimit; omega)
-  have htr := ledger_transfer_ok (L := w.ly) hp0 ht0 (Ne.symm htp) (by omega) hbyT
-  have hstep : Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap true 100 906) =
-      some ⟨⟨w.pool.setReserves true 1100 9094,
-        { w.lx with
-          bal := Spec.Ledger.upd (Spec.Ledger.upd w.lx.bal trader.toNat (w.lx.bal trader.toNat - 100)) pAddr.toNat 1100
-          allow := fun o => if o = trader.toNat then Spec.Ledger.upd (w.lx.allow o) pAddr.toNat 0 else w.lx.allow o },
-        { w.ly with
-          bal := Spec.Ledger.upd (Spec.Ledger.upd w.ly.bal pAddr.toNat 9094) trader.toNat (w.ly.bal trader.toNat + 906) }⟩,
-        [906],
-        [.token true (.transfer trader.toNat pAddr.toNat 100),
-         .token false (.transfer pAddr.toNat trader.toNat 906),
-         .swap trader.toNat 100 906 true]⟩ := by
-    unfold Spec.Pool.step
-    simp only [Pool.input, Pool.output, hrx, hry, hq, Spec.Pool.CAP]
-    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
-    simp only [Spec.Pool.settle, TokenCall.token, TokenCall.method, World.ledger, Bool.not_true,
-      Bool.false_eq_true, if_false, htf, World.setLedger, htr, hbxP, hbyP, halX]
-    rfl
-  unfold SwapSettled at hset
-  simp only [ha0, ha1, hcaller, hval, hkeccak, hstep] at hset
-  obtain ⟨out, world', logs, hret, ht, hlogs, hw2, hw3, -, hRx', hRy', -, -, -, -, -, -⟩ := hset
-  simp only [List.cons.injEq, and_true] at hret
-  subst hret
-  refine ⟨world', ?_, hw2, hw3, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [ht, hlogs]; rfl
-  · rw [hRx'.bal trader.toNat htraderK]; simp [Spec.Ledger.upd, htp]
-  · rw [hRx'.bal pAddr.toNat hpoolK]; simp [Spec.Ledger.upd]
-  · rw [hRx'.allow trader.toNat htraderK pAddr.toNat hpoolK]; simp [Spec.Ledger.upd]
-  · rw [hRy'.bal trader.toNat htraderK]; simp [Spec.Ledger.upd]
-  · rw [hRy'.bal pAddr.toNat hpoolK]; simp [Spec.Ledger.upd, Ne.symm htp]
+  exact example_swapX_100_906_of_settlement hval hcd hcaller hkeccak
+    hp0 ht0 htp hrx hry hbxP hbyP hbxT halX hbyT hpoolK htraderK <|
+    swapXForY_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
+      code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
+      hs0 hs1 (hrx.symm ▸ hs2) (hry.symm ▸ hs3)
+      (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
+      (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
+      hpoolK haddr (hcaller.symm ▸ htraderK)
+      (by rw [hcd]; exact swapXCalldata_sel 100 906)
+      (by rw [hcd]; exact swapXCalldata_length 100 906) hpool htok
 
 /-- **RFC 0020 example 2a:** raising minOut to 907 Y reverts and preserves the entire world. -/
 theorem example_swapX_100_907_revert (d poolFuel calleeFuel : Nat)
@@ -1513,23 +1915,15 @@ theorem example_swapX_100_907_revert (d poolFuel calleeFuel : Nat)
   have haddr : call.address = pAddr := rfl
   have hkeccak : call.keccak = H := rfl
   clear_value call
-  have hset := swapXForY_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
-    code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
-    hs0 hs1 (by rw [hrx]; exact hs2) (by rw [hry]; exact hs3)
-    (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
-    (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
-    hpoolK haddr (by rw [hcaller]; exact htraderK)
-    (by rw [hcd]; exact swapXCalldata_sel 100 907)
-    (by rw [hcd]; exact swapXCalldata_length 100 907) hpool htok
-  have ha0 : beNat (window call.calldata 4) = 100 := by rw [hcd]; exact swapXCalldata_arg0 (by decide)
-  have ha1 : beNat (window call.calldata 36) = 907 := by rw [hcd]; exact swapXCalldata_arg1 (by decide)
-  have hq : Spec.Pool.quote 1000 10000 100 = 906 := by decide
-  have hstep : Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap true 100 907) = none := by
-    unfold Spec.Pool.step
-    simp only [Pool.input, Pool.output, hrx, hry, hq, Spec.Pool.CAP]
-    rw [if_neg (by omega), if_neg (by omega), if_pos (by omega)]
-  unfold SwapSettled at hset
-  simpa only [ha0, ha1, hcaller, hstep] using hset
+  exact example_swapX_100_907_revert_of_settlement hcd hcaller hrx hry <|
+    swapXForY_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
+      code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
+      hs0 hs1 (hrx.symm ▸ hs2) (hry.symm ▸ hs3)
+      (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
+      (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
+      hpoolK haddr (hcaller.symm ▸ htraderK)
+      (by rw [hcd]; exact swapXCalldata_sel 100 907)
+      (by rw [hcd]; exact swapXCalldata_length 100 907) hpool htok
 
 /-- **RFC 0020 example 2b:** approving only 99 X reverts and preserves the entire world. -/
 theorem example_swapX_allow99_revert (d poolFuel calleeFuel : Nat)
@@ -1558,25 +1952,15 @@ theorem example_swapX_allow99_revert (d poolFuel calleeFuel : Nat)
   have haddr : call.address = pAddr := rfl
   have hkeccak : call.keccak = H := rfl
   clear_value call
-  have hset := swapXForY_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
-    code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
-    hs0 hs1 (by rw [hrx]; exact hs2) (by rw [hry]; exact hs3)
-    (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
-    (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
-    hpoolK haddr (by rw [hcaller]; exact htraderK)
-    (by rw [hcd]; exact swapXCalldata_sel 100 906)
-    (by rw [hcd]; exact swapXCalldata_length 100 906) hpool htok
-  have ha0 : beNat (window call.calldata 4) = 100 := by rw [hcd]; exact swapXCalldata_arg0 (by decide)
-  have ha1 : beNat (window call.calldata 36) = 906 := by rw [hcd]; exact swapXCalldata_arg1 (by decide)
-  have hq : Spec.Pool.quote 1000 10000 100 = 906 := by decide
-  have hstep : Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap true 100 906) = none := by
-    unfold Spec.Pool.step
-    simp only [Pool.input, Pool.output, hrx, hry, hq, Spec.Pool.CAP]
-    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
-    unfold Spec.Pool.settle Spec.Ledger.step
-    simp [TokenCall.token, TokenCall.method, World.ledger, halX]
-  unfold SwapSettled at hset
-  simpa only [ha0, ha1, hcaller, hstep] using hset
+  exact example_swapX_allow99_revert_of_settlement hcd hcaller hrx hry halX <|
+    swapXForY_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
+      code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
+      hs0 hs1 (hrx.symm ▸ hs2) (hry.symm ▸ hs3)
+      (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
+      (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
+      hpoolK haddr (hcaller.symm ▸ htraderK)
+      (by rw [hcd]; exact swapXCalldata_sel 100 906)
+      (by rw [hcd]; exact swapXCalldata_length 100 906) hpool htok
 
 /-- **RFC 0020 example 3:** 100 Y for min 9 X against (1000, 10000) returns 9, moves reserves to
 (991, 10100), spends the Y allowance 100 → 0, and reverses transfer order (Y `Transfer`, X `Transfer`,
@@ -1620,46 +2004,16 @@ theorem example_swapY_100_9 (d poolFuel calleeFuel : Nat)
   have haddr : call.address = pAddr := rfl
   have hkeccak : call.keccak = H := rfl
   clear_value call
-  have hset := swapYForX_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
-    code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
-    hs0 hs1 (by rw [hrx]; exact hs2) (by rw [hry]; exact hs3)
-    (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
-    (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
-    hpoolK haddr (by rw [hcaller]; exact htraderK)
-    (by rw [hcd]; exact swapYCalldata_sel 100 9)
-    (by rw [hcd]; exact swapYCalldata_length 100 9) hpool htok
-  have ha0 : beNat (window call.calldata 4) = 100 := by rw [hcd]; exact swapYCalldata_arg0 (by decide)
-  have ha1 : beNat (window call.calldata 36) = 9 := by rw [hcd]; exact swapYCalldata_arg1 (by decide)
-  have hq : Spec.Pool.quote 10000 1000 100 = 9 := by decide
-  have htf := ledger_transferFrom_ok (L := w.ly) ht0 hp0 htp (by omega) hbyT (by rw [hbyP]; unfold wordLimit; omega)
-  have htr := ledger_transfer_ok (L := w.lx) hp0 ht0 (Ne.symm htp) (by omega) hbxT
-  have hstep : Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap false 100 9) =
-      some ⟨⟨w.pool.setReserves false 10100 991,
-        { w.lx with
-          bal := Spec.Ledger.upd (Spec.Ledger.upd w.lx.bal pAddr.toNat 991) trader.toNat (w.lx.bal trader.toNat + 9) },
-        { w.ly with
-          bal := Spec.Ledger.upd (Spec.Ledger.upd w.ly.bal trader.toNat (w.ly.bal trader.toNat - 100)) pAddr.toNat 10100
-          allow := fun o => if o = trader.toNat then Spec.Ledger.upd (w.ly.allow o) pAddr.toNat 0 else w.ly.allow o }⟩,
-        [9],
-        [.token false (.transfer trader.toNat pAddr.toNat 100),
-         .token true (.transfer pAddr.toNat trader.toNat 9),
-         .swap trader.toNat 100 9 false]⟩ := by
-    unfold Spec.Pool.step
-    simp only [Pool.input, Pool.output, hrx, hry, hq, Spec.Pool.CAP]
-    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
-    simp only [Spec.Pool.settle, TokenCall.token, TokenCall.method, World.ledger, Bool.not_false,
-      Bool.false_eq_true, if_false, htf, World.setLedger, htr, hbxP, hbyP, halY]
-    rfl
-  unfold SwapSettled at hset
-  simp only [ha0, ha1, hcaller, hval, hkeccak, hstep] at hset
-  obtain ⟨out, world', logs, hret, ht, hlogs, hw2, hw3, -, hRx', hRy', -, -, -, -, -, -⟩ := hset
-  simp only [List.cons.injEq, and_true] at hret
-  subst hret
-  refine ⟨world', ?_, hw2, hw3, ?_, ?_, ?_⟩
-  · rw [ht, hlogs]; rfl
-  · rw [hRy'.allow trader.toNat htraderK pAddr.toNat hpoolK]; simp [Spec.Ledger.upd]
-  · rw [hRy'.bal pAddr.toNat hpoolK]; simp [Spec.Ledger.upd]
-  · rw [hRx'.bal pAddr.toNat hpoolK]; simp [Spec.Ledger.upd, Ne.symm htp]
+  exact example_swapY_100_9_of_settlement hval hcd hcaller hkeccak
+    hp0 ht0 htp hrx hry hbxP hbyP hbyT halY hbxT hpoolK htraderK <|
+    swapYForX_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
+      code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
+      hs0 hs1 (hrx.symm ▸ hs2) (hry.symm ▸ hs3)
+      (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
+      (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
+      hpoolK haddr (hcaller.symm ▸ htraderK)
+      (by rw [hcd]; exact swapYCalldata_sel 100 9)
+      (by rw [hcd]; exact swapYCalldata_length 100 9) hpool htok
 
 /-- **RFC 0020 example 4a:** supplying `2^80` X into `(2^80 X, 1997 Y)` pays `997` Y and updates
 reserves to `(2^81, 1000)`. -/
@@ -1696,35 +2050,17 @@ theorem example_swapX_pow80_997 (d poolFuel calleeFuel : Nat)
   have haddr : call.address = pAddr := rfl
   have hkeccak : call.keccak = H := rfl
   clear_value call
-  have hset := swapXForY_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
-    code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
-    hs0 hs1 (by rw [hrx]; exact hs2) (by rw [hry]; exact hs3)
-    (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
-    (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
-    hpoolK haddr (by rw [hcaller]; exact htraderK)
-    (by rw [hcd]; exact swapXCalldata_sel (2 ^ 80) 997)
-    (by rw [hcd]; exact swapXCalldata_length (2 ^ 80) 997) hpool htok
-  have ha0 : beNat (window call.calldata 4) = 2 ^ 80 := by rw [hcd]; exact swapXCalldata_arg0 (by decide)
-  have ha1 : beNat (window call.calldata 36) = 997 := by rw [hcd]; exact swapXCalldata_arg1 (by decide)
-  have hq : Spec.Pool.quote (2 ^ 80) 1997 (2 ^ 80) = 997 := by decide
-  have htf := ledger_transferFrom_ok (L := w.lx) ht0 hp0 htp halX hbxT (by rw [hbxP]; unfold wordLimit; omega)
-  have htr := ledger_transfer_ok (L := w.ly) hp0 ht0 (Ne.symm htp) (by omega) hbyT
-  have hstep : ∃ (lx' ly' : Ledger) (evs : List Spec.Pool.Event),
-      Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap true (2 ^ 80) 997) =
-      some ⟨⟨w.pool.setReserves true (2 ^ 80 + 2 ^ 80) 1000, lx', ly'⟩, [997], evs⟩ := by
-    unfold Spec.Pool.step
-    simp only [Pool.input, Pool.output, hrx, hry, hq, Spec.Pool.CAP]
-    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
-    simp only [Spec.Pool.settle, TokenCall.token, TokenCall.method, World.ledger, Bool.not_true,
-      Bool.false_eq_true, if_false, htf, World.setLedger, htr]
-    exact ⟨_, _, _, rfl⟩
-  obtain ⟨lx', ly', evs, hstep⟩ := hstep
-  unfold SwapSettled at hset
-  simp only [ha0, ha1, hcaller, hval, hkeccak, hstep] at hset
-  obtain ⟨out, world', logs, hret, ht, -, hw2, hw3, -⟩ := hset
-  simp only [List.cons.injEq, and_true] at hret
-  subst hret
-  exact ⟨world', logs, ht, hw2, hw3⟩
+  exact example_swapX_pow80_of_settlement hval hcd hcaller hkeccak
+    hp0 ht0 htp hrx hry hbxP hbyP hbxT halX hbyT
+    (by decide) (by unfold Spec.Pool.CAP; omega) (by decide) (by decide) (by decide) <|
+    swapXForY_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
+      code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
+      hs0 hs1 (hrx.symm ▸ hs2) (hry.symm ▸ hs3)
+      (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
+      (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
+      hpoolK haddr (hcaller.symm ▸ htraderK)
+      (by rw [hcd]; exact swapXCalldata_sel (2 ^ 80) 997)
+      (by rw [hcd]; exact swapXCalldata_length (2 ^ 80) 997) hpool htok
 
 /-- **RFC 0020 example 4b:** supplying `2^80 - 1` X into `(2^80 X, 1997 Y)` pays `996` Y and updates
 reserves to `(2^80 + (2^80 - 1), 1001)`. -/
@@ -1762,34 +2098,16 @@ theorem example_swapX_pow80_sub1_996 (d poolFuel calleeFuel : Nat)
   have haddr : call.address = pAddr := rfl
   have hkeccak : call.keccak = H := rfl
   clear_value call
-  have hset := swapXForY_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
-    code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
-    hs0 hs1 (by rw [hrx]; exact hs2) (by rw [hry]; exact hs3)
-    (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
-    (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
-    hpoolK haddr (by rw [hcaller]; exact htraderK)
-    (by rw [hcd]; exact swapXCalldata_sel (2 ^ 80 - 1) 996)
-    (by rw [hcd]; exact swapXCalldata_length (2 ^ 80 - 1) 996) hpool htok
-  have ha0 : beNat (window call.calldata 4) = 2 ^ 80 - 1 := by rw [hcd]; exact swapXCalldata_arg0 (by decide)
-  have ha1 : beNat (window call.calldata 36) = 996 := by rw [hcd]; exact swapXCalldata_arg1 (by decide)
-  have hq : Spec.Pool.quote (2 ^ 80) 1997 (2 ^ 80 - 1) = 996 := by decide
-  have htf := ledger_transferFrom_ok (L := w.lx) ht0 hp0 htp halX hbxT (by rw [hbxP]; unfold wordLimit; omega)
-  have htr := ledger_transfer_ok (L := w.ly) hp0 ht0 (Ne.symm htp) (by omega) hbyT
-  have hstep : ∃ (lx' ly' : Ledger) (evs : List Spec.Pool.Event),
-      Spec.Pool.step pAddr.toNat trader.toNat (fun _ => false) w (.swap true (2 ^ 80 - 1) 996) =
-      some ⟨⟨w.pool.setReserves true (2 ^ 80 + (2 ^ 80 - 1)) 1001, lx', ly'⟩, [996], evs⟩ := by
-    unfold Spec.Pool.step
-    simp only [Pool.input, Pool.output, hrx, hry, hq, Spec.Pool.CAP]
-    rw [if_neg (by omega), if_neg (by omega), if_neg (by omega)]
-    simp only [Spec.Pool.settle, TokenCall.token, TokenCall.method, World.ledger, Bool.not_true,
-      Bool.false_eq_true, if_false, htf, World.setLedger, htr]
-    exact ⟨_, _, _, rfl⟩
-  obtain ⟨lx', ly', evs, hstep⟩ := hstep
-  unfold SwapSettled at hset
-  simp only [ha0, ha1, hcaller, hval, hkeccak, hstep] at hset
-  obtain ⟨out, world', logs, hret, ht, -, hw2, hw3, -⟩ := hset
-  simp only [List.cons.injEq, and_true] at hret
-  subst hret
-  exact ⟨world', logs, ht, hw2, hw3⟩
+  exact example_swapX_pow80_of_settlement hval hcd hcaller hkeccak
+    hp0 ht0 htp hrx hry hbxP hbyP hbxT halX hbyT
+    (by decide) (by unfold Spec.Pool.CAP; omega) (by decide) (by decide) (by decide) <|
+    swapXForY_settlement_token_tokenAlt d poolFuel calleeFuel pAddr xAddr yAddr K
+      code call gas world₀ w hpx hpy hxy hcodeP hcodeX hcodeY hbound
+      hs0 hs1 (hrx.symm ▸ hs2) (hry.symm ▸ hs3)
+      (by rw [hrx]; unfold PoolArith.CAP; omega) (by rw [hry]; unfold PoolArith.CAP; omega)
+      (hkeccak.symm ▸ hRX) (hkeccak.symm ▸ hRY) (hkeccak.symm ▸ hDX) (hkeccak.symm ▸ hDY)
+      hpoolK haddr (hcaller.symm ▸ htraderK)
+      (by rw [hcd]; exact swapXCalldata_sel (2 ^ 80 - 1) 996)
+      (by rw [hcd]; exact swapXCalldata_length (2 ^ 80 - 1) 996) hpool htok
 
 end RattleVerify.Proof.SwapSettlement

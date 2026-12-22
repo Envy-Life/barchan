@@ -144,7 +144,7 @@ def immediate (code : List UInt8) (pc n : Nat) : Word :=
 
 /-- A decoded instruction. Push data is resolved at decode time. -/
 inductive Instr where
-  | stop | add | mul | sub | div | mod | lt | gt | eq | iszero | and | or | shl | shr | keccak256
+  | stop | add | mul | sub | div | mod | addmod | lt | gt | eq | iszero | and | or | not_ | shl | shr | keccak256
   | address | callvalue | calldataload | calldatasize
   | caller | origin | codesize | codecopy | pop | mload | sload | sstore
   | mstore | jump | jumpi | jumpdest
@@ -171,12 +171,14 @@ def decode (code : List UInt8) (pc : Nat) : Instr :=
     | 0x03 => .sub
     | 0x04 => .div
     | 0x06 => .mod
+    | 0x08 => .addmod
     | 0x10 => .lt
     | 0x11 => .gt
     | 0x14 => .eq
     | 0x15 => .iszero
     | 0x16 => .and
     | 0x17 => .or
+    | 0x19 => .not_
     | 0x1b => .shl
     | 0x1c => .shr
     | 0x20 => .keccak256
@@ -212,6 +214,9 @@ def wdiv (a b : Word) : Word := if b = 0 then 0 else BitVec.ofNat 256 (a.toNat /
 /-- `MOD`: the remainder, and zero for a zero divisor (`BitVec`'s `%` would return `a`). -/
 def wmod (a b : Word) : Word := if b = 0 then 0 else BitVec.ofNat 256 (a.toNat % b.toNat)
 
+/-- `ADDMOD`: `(a + b) mod n` without 256-bit wrapping, and zero for a zero modulus. -/
+def waddmod (a b n : Word) : Word := if n = 0 then 0 else BitVec.ofNat 256 ((a.toNat + b.toNat) % n.toNat)
+
 /-- `CODECOPY`: `len` bytes of code from `off` into memory at `dst`, zero past the end of code. -/
 def codecopy (m : Memory) (code : List UInt8) (dst off len : Nat) : Memory :=
   fun a => if dst ≤ a ∧ a < dst + len then byteAt code (off + (a - dst)) else m a
@@ -224,6 +229,10 @@ def exec (code : List UInt8) (dests : List Nat) (call : Call) (s : State) : Inst
   | .sub => binary fun a b => a - b
   | .div => binary wdiv
   | .mod => binary wmod
+  | .addmod =>
+    match s.stack with
+    | a :: b :: n :: r => .inl { s with pc := s.pc + 1, stack := waddmod a b n :: r }
+    | _ => underflow
   | .lt => binary fun a b => if a < b then 1 else 0
   | .gt => binary fun a b => if b < a then 1 else 0
   | .eq => binary fun a b => if a = b then 1 else 0
@@ -233,6 +242,10 @@ def exec (code : List UInt8) (dests : List Nat) (call : Call) (s : State) : Inst
     | [] => underflow
   | .and => binary fun a b => a &&& b
   | .or => binary fun a b => a ||| b
+  | .not_ =>
+    match s.stack with
+    | a :: r => .inl { s with pc := s.pc + 1, stack := ~~~a :: r }
+    | [] => underflow
   -- The same word as `v <<< sh.toNat`; the bound keeps the executable model from building a huge shift.
   | .shl => binary fun sh v => if sh.toNat < 256 then v <<< sh.toNat else 0
   | .shr => binary fun sh v => v >>> sh.toNat

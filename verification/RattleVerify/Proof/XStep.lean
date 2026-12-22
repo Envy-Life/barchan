@@ -88,6 +88,11 @@ theorem x_mod {a b : Word} {r : List Word} (hd : decode code pc = .mod) (hpc : p
     XP code dests call env (k + 1) ⟨⟨pc, a :: b :: r, m, σ, l⟩, c, rd⟩ p :=
   XP.base (by subst hpc; rw [step, hd]; rfl) h
 
+theorem x_addmod {a b n : Word} {r : List Word} (hd : decode code pc = .addmod) (hpc : pc + 1 = pc')
+    (h : XP code dests call env k ⟨⟨pc', waddmod a b n :: r, m, σ, l⟩, c, rd⟩ p) :
+    XP code dests call env (k + 1) ⟨⟨pc, a :: b :: n :: r, m, σ, l⟩, c, rd⟩ p :=
+  XP.base (by subst hpc; rw [step, hd]; rfl) h
+
 theorem x_lt {a b : Word} {r : List Word} (hd : decode code pc = .lt) (hpc : pc + 1 = pc')
     (h : XP code dests call env k ⟨⟨pc', (if a < b then 1 else 0) :: r, m, σ, l⟩, c, rd⟩ p) :
     XP code dests call env (k + 1) ⟨⟨pc, a :: b :: r, m, σ, l⟩, c, rd⟩ p :=
@@ -111,6 +116,11 @@ theorem x_and {a b : Word} {r : List Word} (hd : decode code pc = .and) (hpc : p
 theorem x_or {a b : Word} {r : List Word} (hd : decode code pc = .or) (hpc : pc + 1 = pc')
     (h : XP code dests call env k ⟨⟨pc', (a ||| b) :: r, m, σ, l⟩, c, rd⟩ p) :
     XP code dests call env (k + 1) ⟨⟨pc, a :: b :: r, m, σ, l⟩, c, rd⟩ p :=
+  XP.base (by subst hpc; rw [step, hd]; rfl) h
+
+theorem x_not {a : Word} {r : List Word} (hd : decode code pc = .not_) (hpc : pc + 1 = pc')
+    (h : XP code dests call env k ⟨⟨pc', (~~~a) :: r, m, σ, l⟩, c, rd⟩ p) :
+    XP code dests call env (k + 1) ⟨⟨pc, a :: r, m, σ, l⟩, c, rd⟩ p :=
   XP.base (by subst hpc; rw [step, hd]; rfl) h
 
 theorem x_shl {a b : Word} {r : List Word} (hd : decode code pc = .shl) (hpc : pc + 1 = pc')
@@ -156,6 +166,11 @@ theorem x_calldatasize {r : List Word} (hd : decode code pc = .calldatasize) (hp
 theorem x_calldataload {a : Word} {r : List Word} (hd : decode code pc = .calldataload) (hpc : pc + 1 = pc')
     (h : XP code dests call env k ⟨⟨pc', calldataload call.calldata a.toNat :: r, m, σ, l⟩, c, rd⟩ p) :
     XP code dests call env (k + 1) ⟨⟨pc, a :: r, m, σ, l⟩, c, rd⟩ p :=
+  XP.base (by subst hpc; rw [step, hd]; rfl) h
+
+theorem x_codecopy {a b n : Word} {r : List Word} (hd : decode code pc = .codecopy) (hpc : pc + 1 = pc')
+    (h : XP code dests call env k ⟨⟨pc', r, codecopy m code a.toNat b.toNat n.toNat, σ, l⟩, c, rd⟩ p) :
+    XP code dests call env (k + 1) ⟨⟨pc, a :: b :: n :: r, m, σ, l⟩, c, rd⟩ p :=
   XP.base (by subst hpc; rw [step, hd]; rfl) h
 
 theorem x_pop {a : Word} {r : List Word} (hd : decode code pc = .pop) (hpc : pc + 1 = pc')

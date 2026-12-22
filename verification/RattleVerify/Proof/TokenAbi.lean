@@ -51,6 +51,33 @@ theorem read_word (m : Memory) (w : Word) : readMemory (mstore m 0 w) 0 32 = toB
   simp only [List.mem_range] at hi
   simp [hi]
 
+/-- `ofBytes (toBytes w) = w`. -/
+theorem ofBytes_toBytes (w : Word) : ofBytes (toBytes w) = w := by
+  rw [ofBytes_eq, beNat_toBytes, Word.ofNat_toNat]
+
+/-- `MLOAD(0)` immediately after `MSTORE(0, w)` reads back `w`. -/
+theorem ofBytes_read_word (m : Memory) (w : Word) :
+    ofBytes (readMemory (mstore m 0 w) 0 32) = w := by
+  rw [read_word, ofBytes_toBytes]
+
+/-- Restoring word 0 after a 32-byte `CODECOPY` to offset 0 overwrites the copied bytes. -/
+theorem mstore_codecopy_zero (m : Memory) (code : List UInt8) (off : Nat) (v : Word) :
+    mstore (codecopy m code 0 off 32) 0 v = mstore m 0 v := by
+  funext a
+  by_cases ha : a < 32
+  · simp [mstore, ha]
+  · simp [mstore, codecopy, ha]
+
+/-- `MLOAD(0)` after `CODECOPY(0, off, 32)` reads the 32 code bytes starting at `off`. -/
+theorem read_codecopy_zero (m : Memory) (code : List UInt8) (off : Nat) :
+    readMemory (codecopy m code 0 off 32) 0 32 =
+      (List.range 32).map (fun i => byteAt code (off + i)) := by
+  simp only [readMemory, codecopy]
+  apply List.map_congr_left
+  intro i hi
+  simp only [List.mem_range] at hi
+  simp [hi]
+
 /-- What `REVERT(0, 0)` reads. -/
 theorem read_none (m : Memory) (off : Nat) : readMemory m off 0 = [] := rfl
 

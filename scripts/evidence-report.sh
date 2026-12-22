@@ -176,6 +176,8 @@ known_checks+=(
   pool-mutants
   lean-proved-swap
   lean-proved-swap-swapped
+  lean-proved-swap-optimized
+  lean-proved-swap-optimized-swapped
   swap-mutants
   lean-proved-exchange
   lean-proved-exchange-swapped
@@ -643,7 +645,7 @@ for e in counter add_two; do
     _ "$opt/$e" "$out/lean/proved-$e-optimized" "${optimized_theorem[$e]}"
 done
 check opt-mutants verification/opt-mutants.sh "$opt/counter" "$opt/add_two" "$out/artifacts/counter" \
-  "$out/artifacts/add_two" "$art/pool" "$art/token" "$art/token_alt"
+  "$out/artifacts/add_two" "$art/pool" "$art/token" "$art/token_alt" "$opt/pool" "$opt/token" "$opt/token_alt"
 
 # 4. Lean, RFC 0008: the Wave 1 runtimes and the token on proved builds, the negative controls for RFC 0005 and
 # Wave 1 together, the model against Anvil, the token deployments replayed, and the regenerated evidence
@@ -711,6 +713,12 @@ check lean-proved-swap verification/check.sh --swap "$art/pool" "$art/token" "$a
 check lean-proved-swap-swapped verification/check.sh --swap "$art/pool" "$art/token_alt" "$art/token" \
   --pool-addr "$pool_addr" --token-x-addr "$token_y_addr" --token-y-addr "$token_x_addr" \
   --out "$out/lean/proved-swap-swapped"
+check lean-proved-swap-optimized verification/check.sh --swap "$opt/pool" "$opt/token" "$opt/token_alt" \
+  --pool-addr "$pool_addr" --token-x-addr "$token_x_addr" --token-y-addr "$token_y_addr" \
+  --out "$out/lean/proved-swap-optimized"
+check lean-proved-swap-optimized-swapped verification/check.sh --swap "$opt/pool" "$opt/token_alt" "$opt/token" \
+  --pool-addr "$pool_addr" --token-x-addr "$token_y_addr" --token-y-addr "$token_x_addr" \
+  --out "$out/lean/proved-swap-optimized-swapped"
 check swap-mutants verification/swap-mutants.sh "$art/pool" "$art/token" "$art/token_alt" "$art/pool_alt"
 
 # 5c. Lean, RFC 0024: full three-contract exchange lifecycle from deployment through every endpoint and

@@ -55,10 +55,19 @@ require_anvil() {
 }
 
 # Sets `revision` (HEAD) and `model_clean` (whether verification/ is unmodified).
+# Falls back to `$repo/REVISION` when running from an installed prefix without `.git`.
 # shellcheck disable=SC2034
 set_provenance() {
-  revision=$(git -C "$repo" rev-parse HEAD)
-  if [[ -z $(git -C "$repo" status --porcelain -- verification) ]]; then model_clean=true; else model_clean=false; fi
+  if git -C "$repo" rev-parse HEAD >/dev/null 2>&1; then
+    revision=$(git -C "$repo" rev-parse HEAD)
+    if [[ -z $(git -C "$repo" status --porcelain -- verification) ]]; then model_clean=true; else model_clean=false; fi
+  elif [[ -f $repo/REVISION ]]; then
+    revision=$(tr -d '\n' <"$repo/REVISION")
+    model_clean=true
+  else
+    revision=unknown
+    model_clean=false
+  fi
 }
 
 sha() { sha256sum "$1" | cut -d' ' -f1; }

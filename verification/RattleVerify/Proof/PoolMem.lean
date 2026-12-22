@@ -83,4 +83,34 @@ theorem read_words3 (m : Memory) (a b c : Word) :
   simp only [Nat.zero_add, Nat.reduceAdd]
   simp (disch := omega) only [read_mstore_ne, read_mstore_take, take_toBytes]
 
+/-- Restoring word 0 after a 32-byte `CODECOPY` to offset 0 preserves words at offsets ≥ 32. -/
+theorem read_words3_after_codecopy (m : Memory) (code : List UInt8) (off : Nat) (a b c : Word) :
+    readMemory (mstore (codecopy (mstore (mstore (mstore m 0 a) 32 b) 64 c) code 0 off 32) 0 a) 0 96 =
+      toBytes a ++ (toBytes b ++ toBytes c) := by
+  rw [show 96 = 32 + 64 from rfl, read_split, show 64 = 32 + 32 from rfl, read_split]
+  simp only [Nat.zero_add, Nat.reduceAdd]
+  have hne : ∀ (off' len : Nat), 32 ≤ off' →
+      readMemory (codecopy (mstore (mstore (mstore m 0 a) 32 b) 64 c) code 0 off 32) off' len =
+        readMemory (mstore (mstore (mstore m 0 a) 32 b) 64 c) off' len := by
+    intro off' len ho
+    simp only [readMemory]
+    apply List.map_congr_left
+    intro i _
+    simp only [codecopy]
+    rw [if_neg (by omega)]
+  simp (disch := omega) only [read_mstore_ne, read_mstore, hne]
+
+/-- Reading word 0 after writing words at offsets 0, 32, and 64 reads back the word stored at 0. -/
+theorem read_mstore0_words3 (m : Memory) (a b c : Word) :
+    readMemory (mstore (mstore (mstore m 0 a) 32 b) 64 c) 0 32 = toBytes a := by
+  simp (disch := omega) only [read_mstore_ne, read_mstore]
+
+/-- `readMemory` of 96 bytes after restoring word 0 over `(0: a, 32: b, 64: c)`. -/
+theorem read_words3_restore (m : Memory) (a b c : Word) :
+    readMemory (mstore (mstore (mstore (mstore m 0 a) 32 b) 64 c) 0 a) 0 96 =
+      toBytes a ++ (toBytes b ++ toBytes c) := by
+  rw [show 96 = 32 + 64 from rfl, read_split, show 64 = 32 + 32 from rfl, read_split]
+  simp only [Nat.zero_add, Nat.reduceAdd]
+  simp (disch := omega) only [read_mstore_ne, read_mstore]
+
 end RattleVerify.Proof.PoolMem
