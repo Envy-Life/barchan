@@ -72,13 +72,19 @@ expect swap-runtime-add_two MIR_RUNTIME_MISMATCH "$d" 2
 d=$(fresh mir-const "$counter"); sed -i 's/const u8 1$/const u8 2/' "$d/mir.txt"; reseal "$d"
 expect mir-constant MIR_RUNTIME_MISMATCH "$d"
 d=$(fresh mir-const3 "$counter"); sed -i 's/const u8 1$/const u8 3/' "$d/mir.txt"; reseal "$d"
-expect mir-constant-unproved MIR_CONSTANT "$d"
+expect mir-constant-3 MIR_RUNTIME_MISMATCH "$d"
+d=$(fresh mir-const256 "$counter"); sed -i 's/const u8 1$/const u8 256/' "$d/mir.txt"; reseal "$d"
+expect mir-constant-out-of-range MIR_CONSTANT "$d"
 d=$(fresh mir-mode "$counter"); sed -i 's/add strict/add wrapping/' "$d/mir.txt"; reseal "$d"
 expect mir-wrapping MIR_MODE "$d"
 d=$(fresh mir-extra "$counter")
 sed -i 's/^ops 2$/ops 3/; s/^op 1 return copy 1$/op 1 assign 2 binary add strict u8 copy 1 const u8 1\nop 2 return copy 2/' "$d/mir.txt"
 sed -i 's/^local 2 var non-null$/local 2 var u8/' "$d/mir.txt"; reseal "$d"
-expect mir-second-add MIR_SHAPE "$d"
+expect mir-second-add MIR_RUNTIME_MISMATCH "$d"
+d=$(fresh mir-overflow "$counter")
+sed -i 's/const u8 1$/const u8 200/; s/^ops 2$/ops 3/; s/^op 1 return copy 1$/op 1 assign 2 binary add strict u8 copy 1 const u8 200\nop 2 return copy 2/' "$d/mir.txt"
+sed -i 's/^local 2 var non-null$/local 2 var u8/' "$d/mir.txt"; reseal "$d"
+expect mir-overflow-domain MIR_SHAPE "$d"
 d=$(fresh swap-both "$counter"); cp "$add_two/runtime.hex" "$add_two/mir.txt" "$d/"; reseal "$d"
 expect swap-mir-and-runtime MANIFEST_IDENTITY "$d"
 d=$(fresh abi "$counter")

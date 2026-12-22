@@ -1,5 +1,7 @@
 import Lean.Data.Json
 import RattleVerify.Mir
+import RattleVerify.AutoMir
+import RattleVerify.Keccak
 import RattleVerify.Runtimes
 import RattleVerify.TokenBytes
 import RattleVerify.TokenAltBytes
@@ -11,6 +13,7 @@ import RattleVerify.PoolCreateBytes
 import RattleVerify.PoolOptBytes
 import RattleVerify.TokenManifest
 import RattleVerify.Proof.Create
+import RattleVerify.Proof.AutoVerify
 
 /-!
 # Binding a build directory to a theorem
@@ -204,7 +207,7 @@ structure Inputs where
   abiJson : String
   mirTxt : String
   runtimeHex : String
-  /-- Present when the directory holds them; schema 3 requires both. -/
+  /-- Present when the directory holds them; schema 3 requires creation.hex and, when wrapped, EVM.json. -/
   creationHex : Option String := none
   evmJson : Option String := none
   /-- SHA-256 of every regular file in the directory, by name. -/
@@ -212,10 +215,10 @@ structure Inputs where
 
 structure Binding where
   k : Nat
-  /-- `pure`, `stored-counter` or `caller`. -/
+  /-- `pure`, `stored-counter`, `caller`, `token`, or `pool`. -/
   kind : String
   theorem_ : String
-  /-- The creation theorem, for schema 3. -/
+  /-- The creation theorem, for schema 3 or schema 4. -/
   creationTheorem : Option String := none
   /-- The caller theorem's allowed address. -/
   allowed : Option String := none
@@ -227,6 +230,18 @@ structure Binding where
   /-- The solc profile (RFC 0025) and the exact `evm` object the manifest records. -/
   profile : String
   evm : Json
+  /-- `"registered"` for fixed literal theorems, or `"automatic"` for RFC 0026 generated proofs. -/
+  proofMode : String := "registered"
+  /-- Automatic proof family: `"pure-u8-add"`, `"stored-counter"`, `"pure-u16-piecewise"`, or `"pure-u16-add"`. -/
+  family : Option String := none
+  /-- Canonical rendered `AutoMir.Func` Lean term for automatic proofs. -/
+  leanMirTerm : Option String := none
+  /-- Complete list of proved theorems for automatic proofs. -/
+  theorems : Option (List String) := none
+  /-- Explicit assumptions for automatic proofs. -/
+  assumptions : Option (List String) := none
+  /-- Generated `AutoProof.lean` source checked by Lean and `leanchecker`. -/
+  autoProofSource : Option String := none
 
 /-- The solc settings a build records (RFC 0025). Each profile has its own proved literals. -/
 inductive Profile where
@@ -319,11 +334,476 @@ def endpoint (name sig sel : String) (inputs outputs : List String) (mutability 
       | some (item, id) => Json.mkObj [("item", item), ("item_id", id)]
       | none => Json.null)]
 
-/-- Bind a schema 3 directory: the configuration, endpoints, ABI, runtime and creation code must
-be exactly those a theorem covers. -/
-def bindWrapped (i : Inputs) (build : Json) (mir : MirFacts) (sourceProof : Json) : B Binding := do
+/-- Last `::`-separated segment of an exported item path. -/
+def lastSegment (item : String) : String :=
+  match (item.splitOn "::").reverse with
+  | last :: _ => last
+  | [] => item
+
+def hexBytes (bs : List UInt8) : String :=
+  String.join (bs.map fun b =>
+    let s := String.ofList (Nat.toDigits 16 b.toNat)
+    if s.length == 1 then "0" ++ s else s)
+
+/-- 4-byte Solidity ABI selector `keccak256(sig)[0..4]`. -/
+def selectorOf (sig : String) : List UInt8 :=
+  (Keccak.keccak256 sig.toUTF8.toList).take 4
+
+/-! ## General single-function MIR parser (RFC 0026) -/
+
+/-- Parsed MIR facts covering both legacy registered builds and RFC 0026 automatic proofs. -/
+structure AutoMirFacts where
+  schema : Nat
+  compiler : String
+  crate : String
+  target : String
+  itemId : String
+  item : String
+  func : AutoMir.Func
+  summary : AutoMir.Summary
+  legacyK : Option Nat
+
+private def parseAutoTy : String → Option AutoMir.IntTy
+  | "u8" => some .u8
+  | "u16" => some .u16
+  | _ => none
+
+private def autoTyName : AutoMir.IntTy → String
+  | .u8 => "u8"
+  | .u16 => "u16"
+
+private def parseOneOperand (where_ : String) : List String → B (AutoMir.Operand × List String)
+  | "copy" :: l :: rest =>
+    if isDecimal l then pure (.copy l.toNat!, rest) else fail "MIR_OP" where_
+  | "const" :: tyStr :: v :: rest => do
+    let some ty := parseAutoTy tyStr | fail "MIR_TYPE" where_
+    need (isDecimal v) "MIR_OP" where_
+    let n := v.toNat!
+    need (n < ty.bound) "MIR_CONSTANT" s!"{where_}: constant {n} out of range for {tyStr}"
+    pure (.const ty n, rest)
+  | _ => fail "MIR_OP" where_
+
+private def parseAutoStmt (where_ : String) (expectedTy : AutoMir.IntTy) (w : List String) :
+    B AutoMir.Stmt :=
+  match w with
+  | "return" :: rest => do
+    let (op, tail) ← parseOneOperand where_ rest
+    need tail.isEmpty "MIR_OP" where_
+    pure (.ret op)
+  | "assign" :: d :: "operand" :: rest => do
+    need (isDecimal d) "MIR_OP" where_
+    let (op, tail) ← parseOneOperand where_ rest
+    need tail.isEmpty "MIR_OP" where_
+    pure (.assignCopy d.toNat! op)
+  | "assign" :: d :: "binary" :: opName :: mode :: tyStr :: rest => do
+    need (isDecimal d) "MIR_OP" where_
+    let binOp ← match opName with
+      | "add" =>
+        if mode != "strict" then fail "MIR_MODE" where_ else pure AutoMir.BinOp.addStrict
+      | "sub" =>
+        if mode != "strict" then fail "MIR_MODE" where_ else pure AutoMir.BinOp.subStrict
+      | "mul" =>
+        if mode != "strict" then fail "MIR_MODE" where_ else pure AutoMir.BinOp.mulStrict
+      | "lt" =>
+        if mode != "-" then fail "MIR_MODE" where_ else pure AutoMir.BinOp.lt
+      | _ => fail "MIR_OP" where_
+    let some ty := parseAutoTy tyStr | fail "MIR_TYPE" where_
+    need (ty == expectedTy) "MIR_TYPE" where_
+    let (lhs, rest1) ← parseOneOperand where_ rest
+    let (rhs, tail) ← parseOneOperand where_ rest1
+    need tail.isEmpty "MIR_OP" where_
+    pure (.assignBin d.toNat! binOp ty lhs rhs)
+  | _ => fail "MIR_OP" where_
+
+private def checkOperandTy (types : Array String) (want : String) : AutoMir.Operand → B Unit
+  | .copy l =>
+    need (l < types.size && types[l]! == want) "MIR_LOCALS" s!"local {l} is undeclared or not {want}"
+  | .const ty _ =>
+    need (autoTyName ty == want) "MIR_TYPE" s!"constant type mismatch (expected {want})"
+
+private def checkBlockLocals (types : Array String) (intTy : AutoMir.IntTy)
+    (stmts : List AutoMir.Stmt) (depth : Nat := 16) : B Unit := do
+  let tyName := autoTyName intTy
+  let mut written : List Nat := []
+  for s in stmts do
+    match s with
+    | .ret op =>
+      checkOperandTy types tyName op
+    | .assignCopy d op =>
+      need (d != 0 && d < types.size) "MIR_LOCALS" s!"cannot assign local {d}"
+      need (!written.contains d) "MIR_LOCALS" s!"local {d} assigned more than once"
+      written := d :: written
+      let dt := types[d]!
+      need (dt == tyName || dt == "bool") "MIR_LOCALS" s!"local {d} has unsupported type {dt}"
+      checkOperandTy types dt op
+    | .assignBin d op ty lhs rhs =>
+      need (d != 0 && d < types.size) "MIR_LOCALS" s!"cannot assign local {d}"
+      need (!written.contains d) "MIR_LOCALS" s!"local {d} assigned more than once"
+      written := d :: written
+      let wantDst := match op with | .lt => "bool" | _ => tyName
+      need (types[d]! == wantDst) "MIR_LOCALS" s!"local {d} is not {wantDst}"
+      need (ty == intTy) "MIR_TYPE" "binary op type mismatch"
+      checkOperandTy types tyName lhs
+      checkOperandTy types tyName rhs
+    | .cond test thenOps elseOps =>
+      match depth with
+      | 0 => fail "MIR_SHAPE" "branch nesting too deep"
+      | depth' + 1 =>
+        checkOperandTy types "bool" test
+        checkBlockLocals types intTy thenOps depth'
+        checkBlockLocals types intTy elseOps depth'
+
+private def toLegacyOps? : List AutoMir.Stmt → Option (List Mir.Op)
+  | [] => some []
+  | s :: rest => do
+    let op ← match s with
+      | .ret (.copy l) => some (.ret l)
+      | .assignCopy d (.copy l) => some (.copy d l)
+      | .assignBin d .addStrict .u8 a b =>
+        let conv : AutoMir.Operand → Option Mir.Operand
+          | .copy l => some (.copy l)
+          | .const .u8 v => some (.const v)
+          | _ => none
+        match conv a, conv b with
+        | some ma, some mb => some (.addStrictU8 d ma mb)
+        | _, _ => none
+      | _ => none
+    let tail ← toLegacyOps? rest
+    some (op :: tail)
+
+/-- Parse a schema 2 or schema 3 `mir.txt` export into an `AutoMir.Func` and run `AutoMir.analyze`. -/
+def parseAutoMir (text : String) : B AutoMirFacts := do
+  let some body := text.dropSuffix? "\n" | fail "MIR_HEADER" "mir.txt must end with a newline"
+  let lines := (body.toString.splitOn "\n").map words
+  let line (i : Nat) : List String := lines.getD i []
+  let mirSchema ← match line 0 with
+    | ["rattle-evm-mir", "2"] => pure 2
+    | ["rattle-evm-mir", "3"] => pure 3
+    | ["rattle-evm-mir", v] =>
+      if isDecimal v && v.toNat! ≥ 4 then
+        fail "UNSUPPORTED_PROGRAM" s!"MIR schema {v} is outside the proved RFC 0026 families"
+      else
+        fail "MIR_HEADER" "line 1: expected `rattle-evm-mir 2` or `rattle-evm-mir 3`"
+    | _ => fail "MIR_HEADER" "line 1: expected `rattle-evm-mir 2` or `rattle-evm-mir 3`"
+  let expectedAdapter := if mirSchema == 2 then "0.2.0" else "0.3.0"
+  need (line 1 == ["adapter", "rattle-evm-export", expectedAdapter]) "MIR_HEADER"
+    s!"line 2: expected `adapter rattle-evm-export {expectedAdapter}`"
+  let ["compiler", compiler] := line 2 | fail "MIR_HEADER" "line 3: compiler"
+  need (compiler.length == 16 && isLowerHex compiler) "MIR_HEADER" "compiler hash"
+  let ["limits", "max-type-depth", depth] := line 3 | fail "MIR_HEADER" "line 4: limits"
+  need (isDecimal depth) "MIR_HEADER" "max-type-depth"
+  let ["crate", crate] := line 4 | fail "MIR_HEADER" "line 5: crate"
+  need (isIdent crate) "MIR_HEADER" "crate name"
+  let ["target", target] := line 5 | fail "MIR_HEADER" "line 6: target"
+  need (target.startsWith "//" && target.endsWith s!":{crate}") "MIR_HEADER" "target label"
+  need (line 6 == ["functions", "1"]) "MIR_FUNCTION_COUNT" "exactly one function is admitted"
+  let ["function", itemId, item] := line 7 | fail "MIR_HEADER" "line 8: function"
+  need (isDecimal itemId && item.startsWith s!"{crate}::") "MIR_HEADER" "function identity"
+  need (line 8 == ["generics", "0", "0"]) "MIR_HEADER" "line 9: expected `generics 0 0`"
+  need (line 9 == ["entry", "start"]) "MIR_HEADER" "line 10: expected `entry start`"
+  let intTy ← match line 10, line 11 with
+    | ["params", "1", pTy], ["result", rTy] =>
+      if pTy == "u8" && rTy == "u8" then pure AutoMir.IntTy.u8
+      else if pTy == "u16" && rTy == "u16" then pure AutoMir.IntTy.u16
+      else fail "MIR_SIGNATURE" s!"unsupported function signature `{pTy} → {rTy}` (expected `u8 → u8` or `u16 → u16`)"
+    | _, _ => fail "MIR_SIGNATURE" "the function must be `u8 → u8` or `u16 → u16`"
+  let tyName := autoTyName intTy
+  let ["locals", nStr] := line 12 | fail "MIR_LOCALS" "line 13: locals"
+  need (isDecimal nStr && nStr.toNat! ≥ 2) "MIR_LOCALS" "local count"
+  let n := nStr.toNat!
+  let mut types : Array String := #[]
+  for i in [0:n] do
+    match line (13 + i) with
+    | ["local", idx, kind, ty] =>
+      need (idx == toString i) "MIR_LOCALS" s!"local {i} out of order"
+      need (kind == (if i == 0 then "param" else "var")) "MIR_LOCALS" s!"local {i} kind"
+      need (i != 0 || ty == tyName) "MIR_LOCALS" "parameter type"
+      types := types.push ty
+    | _ => fail "MIR_LOCALS" s!"local {i}"
+  let base := 13 + n
+  let (stmts, endIdx) ← if mirSchema == 2 then do
+    let ["ops", mStr] := line base | fail "MIR_SHAPE" "ops count"
+    need (isDecimal mStr) "MIR_SHAPE" "ops count"
+    let m := mStr.toNat!
+    let mut parsed : Array AutoMir.Stmt := #[]
+    for j in [0:m] do
+      match line (base + 1 + j) with
+      | "op" :: idx :: rest =>
+        need (idx == toString j) "MIR_SHAPE" s!"op {j} out of order"
+        parsed := parsed.push (← parseAutoStmt s!"op {j}: {" ".intercalate rest}" intTy rest)
+      | _ => fail "MIR_SHAPE" s!"op {j}"
+    pure (parsed.toList, base + 1 + m)
+  else do
+    let ["ops", mStr, sStr] := line base | fail "MIR_SHAPE" "ops count"
+    need (isDecimal mStr && isDecimal sStr) "MIR_SHAPE" "ops count"
+    let m := mStr.toNat!
+    let totalDecl := sStr.toNat!
+    let mut cur := base + 1
+    let mut seenLines := 0
+    let mut parsed : Array AutoMir.Stmt := #[]
+    for j in [0:m] do
+      match line cur with
+      | "op" :: idx :: "cond" :: "copy" :: cLocal :: "then" :: ntStr :: "else" :: neStr :: [] =>
+        need (idx == toString j) "MIR_SHAPE" s!"op {j} out of order"
+        need (isDecimal cLocal && isDecimal ntStr && isDecimal neStr) "MIR_OP" s!"op {j}: malformed cond"
+        let nt := ntStr.toNat!
+        let ne := neStr.toNat!
+        cur := cur + 1
+        seenLines := seenLines + 1
+        let mut thenArr : Array AutoMir.Stmt := #[]
+        for k in [0:nt] do
+          let wantIdx := s!"{j}.then.{k}"
+          match line cur with
+          | "op" :: oidx :: rest =>
+            need (oidx == wantIdx) "MIR_SHAPE" s!"op {wantIdx} out of order"
+            thenArr := thenArr.push (← parseAutoStmt s!"op {wantIdx}: {" ".intercalate rest}" intTy rest)
+            cur := cur + 1
+            seenLines := seenLines + 1
+          | _ => fail "MIR_SHAPE" s!"op {wantIdx}"
+        let mut elseArr : Array AutoMir.Stmt := #[]
+        for k in [0:ne] do
+          let wantIdx := s!"{j}.else.{k}"
+          match line cur with
+          | "op" :: oidx :: rest =>
+            need (oidx == wantIdx) "MIR_SHAPE" s!"op {wantIdx} out of order"
+            elseArr := elseArr.push (← parseAutoStmt s!"op {wantIdx}: {" ".intercalate rest}" intTy rest)
+            cur := cur + 1
+            seenLines := seenLines + 1
+          | _ => fail "MIR_SHAPE" s!"op {wantIdx}"
+        parsed := parsed.push (.cond (.copy cLocal.toNat!) thenArr.toList elseArr.toList)
+      | "op" :: idx :: rest =>
+        need (idx == toString j) "MIR_SHAPE" s!"op {j} out of order"
+        parsed := parsed.push (← parseAutoStmt s!"op {j}: {" ".intercalate rest}" intTy rest)
+        cur := cur + 1
+        seenLines := seenLines + 1
+      | _ => fail "MIR_SHAPE" s!"op {j}"
+    need (seenLines == totalDecl) "MIR_SHAPE" s!"ops declared {totalDecl} lines but found {seenLines}"
+    pure (parsed.toList, cur)
+  need (line endIdx == ["end"] && lines.length == endIdx + 1) "MIR_SHAPE"
+    "the function must end with `end` and nothing may follow"
+  checkBlockLocals types intTy stmts
+  let func : AutoMir.Func := { ty := intTy, ops := stmts }
+  let some summary := AutoMir.analyze func
+    | fail "MIR_SHAPE" "MIR function is not in a proved offset or piecewise arithmetic shape"
+  let legacyK :=
+    if mirSchema == 2 && intTy == .u8 then
+      match toLegacyOps? stmts >>= Mir.admittedK with
+      | some 1 => some 1
+      | some 2 => some 2
+      | _ => none
+    else none
+  pure { schema := mirSchema, compiler, crate, target, itemId, item, func, summary, legacyK }
+
+/-! ## Automatic proof source generation and mismatch probing (RFC 0026) -/
+
+private def renderByteList (bs : List UInt8) : String :=
+  let hexByte (b : UInt8) : String :=
+    let s := String.ofList (Nat.toDigits 16 b.toNat)
+    if s.length == 1 then "0x0" ++ s else "0x" ++ s
+  "[" ++ ", ".intercalate (bs.map hexByte) ++ "]"
+
+private def autoFuel : Nat := 256
+
+private def mkOffsetFunc (ty : AutoMir.IntTy) (k : Nat) : AutoMir.Func :=
+  { ty, ops := [.assignBin 1 .addStrict ty (.copy 0) (.const ty k), .ret (.copy 1)] }
+
+private def mkPiecewiseFunc (t a m : Nat) : AutoMir.Func :=
+  { ty := .u16,
+    ops := [
+      .assignBin 2 .lt .u16 (.copy 0) (.const .u16 t),
+      .cond (.copy 2)
+        [.assignBin 1 .addStrict .u16 (.copy 0) (.const .u16 a)]
+        [.assignBin 3 .subStrict .u16 (.copy 0) (.const .u16 t),
+         .assignBin 1 .mulStrict .u16 (.copy 3) (.const .u16 m)],
+      .ret (.copy 1)
+    ] }
+
+/-- Infer a candidate offset `k'` from a return leaf's symbolic value (`x + k'`). -/
+private def inferOffsetFromVal (cond : Proof.AutoVerify.PathCond)
+    (sv? : Option Proof.AutoVerify.SymVal) : Option Nat :=
+  match sv? with
+  | some (.affine 1 sub ad) => if sub ≤ ad then some (ad - sub) else none
+  | some (.const c) => if cond.varLo == cond.varHi && cond.varLo ≤ c then some (c - cond.varLo) else none
+  | _ => none
+
+/-- Probe whether `bytes` is a valid compiled runtime for another constant in the same pure family,
+by collecting its symbolic return leaves in a single pass and confirming the unique candidate. -/
+private def probeOtherPure (bytes sel : List UInt8) (sum : AutoMir.Summary) : Option String :=
+  let selNat := Spec.beNat sel
+  let leaves := (Proof.AutoVerify.collectReturnLeaves bytes false autoFuel).filter fun (cond, _, slot0) =>
+    slot0.isNone && cond.valZero == some true && cond.lenEq == some 36 && cond.selEq == some selNat
+  match sum with
+  | .offset ty k _ =>
+    let maxV := ty.maxVal
+    let cands := (leaves.filterMap fun (cond, mem0, _) => inferOffsetFromVal cond mem0).eraseDups
+    match cands with
+    | [k'] =>
+      if k' != k && k' ≤ maxV && Proof.AutoVerify.verifyPure bytes sel (mkOffsetFunc ty k') autoFuel then
+        some s!"mir.txt adds {k} but runtime.hex is a valid compiled runtime adding {k'}"
+      else none
+    | _ => none
+  | .piecewise t a m _ =>
+    let lo? := leaves.findSome? fun (cond, mem0, _) =>
+      if cond.varLo == 0 && cond.varHi < 65535 then
+        (inferOffsetFromVal cond mem0).map fun a' => (cond.varHi + 1, a')
+      else none
+    match lo? with
+    | none => none
+    | some (t', a') =>
+      let hi? := leaves.findSome? fun (cond, mem0, _) =>
+        if cond.varLo == t' then
+          match mem0 with
+          | some (.affine sc sub 0) => if sub == t' && 1 ≤ sc then some sc else none
+          | some (.const 0) => if cond.varLo == cond.varHi then some 1 else none
+          | _ => none
+        else none
+      match hi? with
+      | none => none
+      | some m' =>
+        if 1 ≤ t' && t' ≤ 65535 && a' ≤ 65535 && 1 ≤ m' && m' ≤ 65535 &&
+           (t' - 1) + a' ≤ 65535 && !(t' == t && a' == a && m' == m) &&
+           Proof.AutoVerify.verifyPure bytes sel (mkPiecewiseFunc t' a' m') autoFuel then
+          some s!"mir.txt specifies piecewise ({t}, {a}, {m}) but runtime.hex is a valid compiled runtime for ({t'}, {a'}, {m'})"
+        else none
+
+/-- Probe whether `bytes` is a valid compiled `stored-counter` runtime for another `u8` step `k'`,
+by collecting its symbolic return leaves in a single pass and confirming the unique candidate. -/
+private def probeOtherStored (bytes : List UInt8) (k : Nat) : Option String :=
+  let incSel := Proof.AutoVerify.incSelNat
+  let leaves := (Proof.AutoVerify.collectReturnLeaves bytes true autoFuel).filter fun (cond, _, _) =>
+    cond.valZero == some true && cond.lenEq == some 4 && cond.selEq == some incSel
+  let cands := (leaves.filterMap fun (cond, _, slot0) => inferOffsetFromVal cond slot0).eraseDups
+  match cands with
+  | [k'] =>
+    if k' != k && k' ≤ 255 && Proof.AutoVerify.verifyStored bytes (mkOffsetFunc .u8 k') autoFuel then
+      some s!"mir.txt adds {k} but runtime.hex is a valid stored-counter runtime adding {k'}"
+    else none
+  | _ => none
+
+private def renderAutoProofPure (bytes sel : List UInt8) (creation? : Option (List UInt8))
+    (func : AutoMir.Func) : String :=
+  let createBlock := match creation? with
+    | none => ""
+    | some cr =>
+      "\ndef creation : List UInt8 :=\n  " ++ renderByteList cr ++ "\n\n" ++
+      "private theorem create_verified :\n" ++
+      "    RattleVerify.Proof.AutoVerify.verifyCreate creation runtime = true := by\n" ++
+      "  decide +kernel\n\n" ++
+      "theorem create_correct (call : RattleVerify.Evm.Call) (σ : RattleVerify.Evm.Storage) :\n" ++
+      "    RattleVerify.Evm.create 8 creation call σ = .ok runtime σ [] :=\n" ++
+      "  RattleVerify.Proof.AutoVerify.verifyCreate_sound creation runtime create_verified call σ\n"
+  "import RattleVerify.Proof.AutoVerify\n\n" ++
+  "namespace AutoProof\n\n" ++
+  "def runtime : List UInt8 :=\n  " ++ renderByteList bytes ++ "\n\n" ++
+  "def sel : List UInt8 :=\n  " ++ renderByteList sel ++ "\n\n" ++
+  "def mirFunc : RattleVerify.AutoMir.Func :=\n  " ++ func.render ++ "\n\n" ++
+  "private theorem verified :\n" ++
+  "    RattleVerify.Proof.AutoVerify.verifyPure runtime sel mirFunc " ++ toString autoFuel ++ " = true := by\n" ++
+  "  decide +kernel\n\n" ++
+  "theorem runtime_correct (call : RattleVerify.Evm.Call) (σ : RattleVerify.Evm.Storage)\n" ++
+  "    (hvalid : call.Valid) :\n" ++
+  "    RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ =\n" ++
+  "      RattleVerify.Spec.pureTx σ\n" ++
+  "        (RattleVerify.AutoMir.ofPureMir sel mirFunc call.value.toNat call.calldata) :=\n" ++
+  "  RattleVerify.Proof.AutoVerify.verifyPure_sound runtime sel mirFunc " ++ toString autoFuel ++
+  " verified call σ hvalid\n" ++
+  createBlock ++
+  "\nend AutoProof\n"
+
+private def renderAutoProofStored (bytes creation : List UInt8) (func : AutoMir.Func) : String :=
+  "import RattleVerify.Proof.AutoVerify\n\n" ++
+  "namespace AutoProof\n\n" ++
+  "def runtime : List UInt8 :=\n  " ++ renderByteList bytes ++ "\n\n" ++
+  "def creation : List UInt8 :=\n  " ++ renderByteList creation ++ "\n\n" ++
+  "def mirFunc : RattleVerify.AutoMir.Func :=\n  " ++ func.render ++ "\n\n" ++
+  "private theorem verified :\n" ++
+  "    RattleVerify.Proof.AutoVerify.verifyStored runtime mirFunc " ++ toString autoFuel ++ " = true := by\n" ++
+  "  decide +kernel\n\n" ++
+  "private theorem create_verified :\n" ++
+  "    RattleVerify.Proof.AutoVerify.verifyCreate creation runtime = true := by\n" ++
+  "  decide +kernel\n\n" ++
+  "theorem runtime_correct (call : RattleVerify.Evm.Call) (σ : RattleVerify.Evm.Storage)\n" ++
+  "    (hvalid : call.Valid) :\n" ++
+  "    RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ =\n" ++
+  "      RattleVerify.Spec.effectToTx σ\n" ++
+  "        (RattleVerify.AutoMir.ofStoredMir mirFunc call.value.toNat call.calldata (σ 0).toNat) :=\n" ++
+  "  RattleVerify.Proof.AutoVerify.verifyStored_sound runtime mirFunc " ++ toString autoFuel ++
+  " verified call σ hvalid\n\n" ++
+  "theorem create_correct (call : RattleVerify.Evm.Call) (σ : RattleVerify.Evm.Storage) :\n" ++
+  "    RattleVerify.Evm.create 8 creation call σ = .ok runtime σ [] :=\n" ++
+  "  RattleVerify.Proof.AutoVerify.verifyCreate_sound creation runtime create_verified call σ\n\n" ++
+  "theorem invalid_slot (call : RattleVerify.Evm.Call) (σ : RattleVerify.Evm.Storage)\n" ++
+  "    (hvalid : call.Valid) (hbad : 256 ≤ (σ 0).toNat) :\n" ++
+  "    RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ = .revert [] ∧\n" ++
+  "      (RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ).post σ = σ :=\n" ++
+  "  RattleVerify.Proof.AutoVerify.verifyStored_invalid_slot runtime mirFunc " ++ toString autoFuel ++
+  " verified call σ hvalid hbad\n\n" ++
+  "theorem get_readonly (call : RattleVerify.Evm.Call) (σ : RattleVerify.Evm.Storage)\n" ++
+  "    (hvalid : call.Valid) (hget : call.calldata = RattleVerify.Spec.getSelector) :\n" ++
+  "    (RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ).post σ = σ ∧\n" ++
+  "      (call.value.toNat = 0 ∧ (σ 0).toNat < 256 →\n" ++
+  "        RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ =\n" ++
+  "          .ok (RattleVerify.Spec.encodeWord (σ 0).toNat) σ []) :=\n" ++
+  "  RattleVerify.Proof.AutoVerify.verifyStored_get_readonly runtime mirFunc " ++ toString autoFuel ++
+  " verified call σ hvalid hget\n\n" ++
+  "theorem untouched_slots (call : RattleVerify.Evm.Call) (σ : RattleVerify.Evm.Storage)\n" ++
+  "    (hvalid : call.Valid) (k : RattleVerify.Evm.Word) (hk : k ≠ 0) :\n" ++
+  "    (RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ).post σ k = σ k :=\n" ++
+  "  RattleVerify.Proof.AutoVerify.verifyStored_untouched runtime mirFunc " ++ toString autoFuel ++
+  " verified call σ hvalid k hk\n\n" ++
+  "theorem rollback (call : RattleVerify.Evm.Call) (σ : RattleVerify.Evm.Storage)\n" ++
+  "    (hvalid : call.Valid) :\n" ++
+  "    (∀ r, RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ = .revert r →\n" ++
+  "      (RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ).post σ = σ) ∧\n" ++
+  "      (RattleVerify.AutoMir.ofStoredMir mirFunc call.value.toNat call.calldata (σ 0).toNat = .revert [] →\n" ++
+  "        RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ = .revert [] ∧\n" ++
+  "          (RattleVerify.Evm.runTx " ++ toString autoFuel ++ " runtime call σ).post σ = σ) :=\n" ++
+  "  RattleVerify.Proof.AutoVerify.verifyStored_rollback runtime mirFunc " ++ toString autoFuel ++
+  " verified call σ hvalid\n\n" ++
+  "theorem sequence_preserves (calls : List RattleVerify.Evm.Call) (σ : RattleVerify.Evm.Storage)\n" ++
+  "    (hcalls : ∀ c, c ∈ calls → c.Valid) :\n" ++
+  "    RattleVerify.Proof.AutoVerify.runTxs " ++ toString autoFuel ++ " runtime calls σ =\n" ++
+  "        RattleVerify.Proof.AutoVerify.storedSeq mirFunc calls σ ∧\n" ++
+  "      (∀ k, k ≠ 0 → RattleVerify.Proof.AutoVerify.runTxs " ++ toString autoFuel ++ " runtime calls σ k = σ k) ∧\n" ++
+  "      ((∃ n, RattleVerify.Proof.AutoVerify.CounterRel n σ) →\n" ++
+  "        ∃ n', RattleVerify.Proof.AutoVerify.CounterRel n'\n" ++
+  "          (RattleVerify.Proof.AutoVerify.runTxs " ++ toString autoFuel ++ " runtime calls σ)) :=\n" ++
+  "  RattleVerify.Proof.AutoVerify.verifyStored_seq runtime mirFunc " ++ toString autoFuel ++
+  " verified calls σ hcalls\n\n" ++
+  "end AutoProof\n"
+
+private def pureFamily : AutoMir.Summary → String
+  | .offset .u8 _ _ => "pure-u8-add"
+  | .offset .u16 _ _ => "pure-u16-add"
+  | .piecewise _ _ _ _ => "pure-u16-piecewise"
+
+private def pureSummaryK : AutoMir.Summary → Nat
+  | .offset _ k _ => k
+  | .piecewise _ _ _ _ => 0
+
+private def pureAssumptions (sig selHex : String) (hasCreate : Bool) : List String :=
+  [
+    s!"single-frame execution on RattleVerify.Evm Cancun-subset model with fuel = {autoFuel}",
+    "call.Valid: call.calldata.length < 2^256 (arbitrary call value, caller, origin, address, keccak, and initial storage)",
+    s!"ABI selector {selHex} derived independently by Keccak-256 of `{sig}` and checked against build.json and abi.json",
+    "excludes gas accounting, multi-frame execution, external calls, and checked-to-exported MIR correspondence"
+  ] ++ (if hasCreate then ["creation code runs with fuel = 8 and returns exact runtime bytes with untouched storage and empty logs"] else [])
+
+private def storedAssumptions : List String :=
+  [
+    s!"single-frame execution on RattleVerify.Evm Cancun-subset model with fuel = {autoFuel}",
+    "call.Valid: call.calldata.length < 2^256 (arbitrary call value, caller, origin, address, keccak, and initial storage including invalid slot 0 values ≥ 256)",
+    "stored-counter slot 0 with get() (0x6d4ce63c) and increment() (0xd09de08a); all slots k ≠ 0 remain untouched",
+    "creation code runs with fuel = 8 and returns exact runtime bytes with untouched storage and empty logs",
+    "excludes gas accounting (including EIP-2200 SSTORE stipend), multi-frame execution, and checked-to-exported MIR correspondence"
+  ]
+
+/-- Bind a schema 3 directory with a wrapper (`stored-counter` or `caller`). Legacy registered
+builds keep their exact legacy theorems; any other `stored-counter` step `K ∈ 0..255` produces
+an RFC 0026 automatic kernel-checked proof. -/
+def bindWrapped (i : Inputs) (build : Json) (mir : AutoMirFacts) (sourceProof : Json) : B Binding := do
   -- The source item the manifest records is the one `mir.txt` holds.
-  need ((← field build ["mir", "schema"]) == Json.num 2 &&
+  need ((← field build ["mir", "schema"]) == Json.num mir.schema &&
         (← field build ["mir", "items"]) == Json.arr #[Json.mkObj [("item", mir.item), ("item_id", mir.itemId)]])
     "MANIFEST_IDENTITY" "mir.items differs from mir.txt"
   -- The configuration: the published file, the manifest's copy and its input digest agree.
@@ -335,49 +815,136 @@ def bindWrapped (i : Inputs) (build : Json) (mir : MirFacts) (sourceProof : Json
   let some evmDigest := i.digests.lookup "EVM.json" | fail "DIGEST_MISMATCH" "EVM.json is missing"
   need ((← str build ["inputs", "EVM.json", "sha256"]) == evmDigest) "DIGEST_MISMATCH"
     "inputs.EVM.json is not the published EVM.json"
-  let step := mir.item.drop (mir.crate.length + 2) |>.toString
+  let step := lastSegment mir.item
   let source := some (mir.item, mir.itemId)
-  let (kind, literal, theorem_, allowed, endpoints, abi) ← match (← str build ["wrapper", "kind"]) with
-    | "stored-counter" => do
-      need (wrapper == Json.mkObj [("version", 1), ("kind", "stored-counter"), ("step", step), ("slot", 0)])
-        "WRAPPER_MISMATCH" "only a version 1 stored counter of slot 0 stepping the exported function is proved"
-      let some (literal, theorem_) := storedFor mir.k | fail "MIR_CONSTANT" s!"no stored theorem for adding {mir.k}"
-      pure ("stored-counter", literal, theorem_, none,
-        Json.arr #[endpoint "get" "get()" "0x6d4ce63c" [] ["uint8"] "view" none,
-                   endpoint "increment" "increment()" "0xd09de08a" [] [] "nonpayable" source],
-        Json.arr #[abiFn "get" "view" [] ["uint8"], abiFn "increment" "nonpayable" [] []])
-    | "caller" => do
-      let allowed ← str build ["wrapper", "allowed"]
-      need (wrapper == Json.mkObj [("version", 1), ("kind", "caller"), ("step", step), ("allowed", allowed)])
-        "WRAPPER_MISMATCH" "only a version 1 caller configuration stepping the exported function is proved"
-      let some (literal, theorem_) := callerFor allowed | fail "WRAPPER_MISMATCH" s!"no caller theorem for {allowed}"
-      need (mir.k == 1) "MIR_CONSTANT" s!"no caller theorem for adding {mir.k}"
-      pure ("caller", literal, theorem_, some allowed,
-        Json.arr #[endpoint "callerAddress" "callerAddress()" "0xfaa8aab1" [] ["address"] "view" none,
-                   endpoint "restrictedStep" "restrictedStep(uint8)" "0xfc64263b" ["uint8"] ["uint8"] "view" source],
-        Json.arr #[abiFn "callerAddress" "view" [] ["address"], abiFn "restrictedStep" "view" ["uint8"] ["uint8"]])
-    | other => fail "WRAPPER_MISMATCH" s!"no theorem for wrapper kind `{other}`"
-  need ((← field build ["endpoints"]) == endpoints) "ABI_MISMATCH" s!"endpoints are not the proved {kind} endpoints"
-  match Json.parse i.abiJson with
-  | .ok j => need (j == abi) "ABI_MISMATCH" s!"abi.json is not the proved {kind} ABI"
-  | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
-  -- The runtime, then the creation code around it.
-  let bytes ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
-  if bytes != literal then
-    match kind with
-    | "stored-counter" =>
-      if some bytes == (storedFor (3 - mir.k)).map (·.1) then
-        fail "MIR_RUNTIME_MISMATCH" s!"mir.txt adds {mir.k} but runtime.hex is the k={3 - mir.k} stored runtime"
-    | _ =>
+  match (← str build ["wrapper", "kind"]) with
+  | "stored-counter" => do
+    need (mir.func.ty == .u8) "MIR_SIGNATURE" "stored-counter requires a `u8 → u8` step function"
+    let AutoMir.Summary.offset .u8 k _ := mir.summary
+      | fail "MIR_SHAPE" "stored-counter requires a `u8` addition step function"
+    need (wrapper == Json.mkObj [("version", 1), ("kind", "stored-counter"), ("step", step), ("slot", 0)])
+      "WRAPPER_MISMATCH" "only a version 1 stored counter of slot 0 stepping the exported function is proved"
+    let endpoints := Json.arr #[
+      endpoint "get" "get()" "0x6d4ce63c" [] ["uint8"] "view" none,
+      endpoint "increment" "increment()" "0xd09de08a" [] [] "nonpayable" source]
+    let abi := Json.arr #[abiFn "get" "view" [] ["uint8"], abiFn "increment" "nonpayable" [] []]
+    need ((← field build ["endpoints"]) == endpoints) "ABI_MISMATCH" "endpoints are not the proved stored-counter endpoints"
+    match Json.parse i.abiJson with
+    | .ok j => need (j == abi) "ABI_MISMATCH" "abi.json is not the proved stored-counter ABI"
+    | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
+    let bytes ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
+    let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
+    let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
+    -- Preserve exact legacy registered theorems only for the repository's stored_counter / stored_add_two builds.
+    if mir.crate == "stored_counter" || mir.crate == "stored_add_two" then
+      if let some lk := mir.legacyK then
+        if let some (literal, theorem_) := storedFor lk then
+          if bytes == literal then
+            need (creation == Proof.deployer bytes) "CREATION_MISMATCH"
+              "creation.hex is not the proved deployer of runtime.hex"
+            return { k := lk, kind := "stored-counter", profile := "default", evm := Json.null,
+                     theorem_, creationTheorem := some "RattleVerify.Proof.create_installs",
+                     allowed := none, crate := mir.crate, target := mir.target,
+                     compiler := mir.compiler, sourceProof,
+                     leanMirTerm := some mir.func.render }
+    -- General RFC 0026 automatic proof for any stored-counter step K ∈ 0..255.
+    if !Proof.AutoVerify.verifyStored bytes mir.func autoFuel then
+      if let some msg := probeOtherStored bytes k then
+        fail "MIR_RUNTIME_MISMATCH" msg
+      fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) failed automatic stored-counter verification"
+    need (Proof.AutoVerify.verifyCreate creation bytes) "CREATION_MISMATCH"
+      "creation.hex is not the proved deployer of runtime.hex"
+    let thms := [
+      "AutoProof.runtime_correct",
+      "AutoProof.create_correct",
+      "AutoProof.invalid_slot",
+      "AutoProof.get_readonly",
+      "AutoProof.untouched_slots",
+      "AutoProof.rollback",
+      "AutoProof.sequence_preserves"
+    ]
+    pure { k, kind := "stored-counter", profile := "default", evm := Json.null,
+           theorem_ := "AutoProof.runtime_correct",
+           creationTheorem := some "AutoProof.create_correct",
+           allowed := none, crate := mir.crate, target := mir.target,
+           compiler := mir.compiler, sourceProof,
+           proofMode := "automatic",
+           family := some "stored-counter",
+           leanMirTerm := some mir.func.render,
+           theorems := some thms,
+           assumptions := some storedAssumptions,
+           autoProofSource := some (renderAutoProofStored bytes creation mir.func) }
+  | "caller" => do
+    need (mir.func.ty == .u8) "MIR_SIGNATURE" "caller requires a `u8 → u8` step function"
+    let allowed ← str build ["wrapper", "allowed"]
+    need (wrapper == Json.mkObj [("version", 1), ("kind", "caller"), ("step", step), ("allowed", allowed)])
+      "WRAPPER_MISMATCH" "only a version 1 caller configuration stepping the exported function is proved"
+    let some (literal, theorem_) := callerFor allowed | fail "WRAPPER_MISMATCH" s!"no caller theorem for {allowed}"
+    let some lk := mir.legacyK | fail "MIR_CONSTANT" "no caller theorem for this step function"
+    need (lk == 1) "MIR_CONSTANT" s!"no caller theorem for adding {lk}"
+    let endpoints := Json.arr #[
+      endpoint "callerAddress" "callerAddress()" "0xfaa8aab1" [] ["address"] "view" none,
+      endpoint "restrictedStep" "restrictedStep(uint8)" "0xfc64263b" ["uint8"] ["uint8"] "view" source]
+    let abi := Json.arr #[
+      abiFn "callerAddress" "view" [] ["address"],
+      abiFn "restrictedStep" "view" ["uint8"] ["uint8"]]
+    need ((← field build ["endpoints"]) == endpoints) "ABI_MISMATCH" "endpoints are not the proved caller endpoints"
+    match Json.parse i.abiJson with
+    | .ok j => need (j == abi) "ABI_MISMATCH" "abi.json is not the proved caller ABI"
+    | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
+    let bytes ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
+    if bytes != literal then
       if [Runtimes.callerA, Runtimes.callerB].contains bytes then
-        fail "WRAPPER_MISMATCH" s!"EVM.json allows {allowed.getD ""} but runtime.hex is the other caller runtime"
-    fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) is not the proved {kind} runtime"
+        fail "WRAPPER_MISMATCH" s!"EVM.json allows {allowed} but runtime.hex is the other caller runtime"
+      fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) is not the proved caller runtime"
+    let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
+    let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
+    need (creation == Proof.deployer bytes) "CREATION_MISMATCH"
+      "creation.hex is not the proved deployer of runtime.hex"
+    pure { k := lk, kind := "caller", profile := "default", evm := Json.null, theorem_,
+           creationTheorem := some "RattleVerify.Proof.create_installs", allowed := some allowed,
+           crate := mir.crate, target := mir.target, compiler := mir.compiler, sourceProof,
+           leanMirTerm := some mir.func.render }
+  | other => fail "WRAPPER_MISMATCH" s!"no theorem for wrapper kind `{other}`"
+
+/-- Bind a pure schema 3 directory (`wrapper: null`, e.g. `rattle-evm-mir 3` piecewise `u16`). -/
+def bindAutoPureSchema3 (i : Inputs) (build : Json) (mir : AutoMirFacts) (sourceProof : Json) : B Binding := do
+  need ((← field build ["mir", "schema"]) == Json.num mir.schema &&
+        (← field build ["mir", "items"]) == Json.arr #[Json.mkObj [("item", mir.item), ("item_id", mir.itemId)]])
+    "MANIFEST_IDENTITY" "mir.items differs from mir.txt"
+  let fnName := lastSegment mir.item
+  let abiTy := mir.func.ty.abiType
+  let sig := s!"{fnName}({abiTy})"
+  let selBytes := selectorOf sig
+  let selHex := "0x" ++ hexBytes selBytes
+  let source := some (mir.item, mir.itemId)
+  let expectedEndpoints := Json.arr #[endpoint fnName sig selHex [abiTy] [abiTy] "pure" source]
+  let expectedAbiJson := Json.arr #[abiFn fnName "pure" [abiTy] [abiTy]]
+  need ((← field build ["endpoints"]) == expectedEndpoints) "ABI_MISMATCH"
+    s!"endpoints do not match `{sig}` ({selHex})"
+  match Json.parse i.abiJson with
+  | .ok j => need (j == expectedAbiJson) "ABI_MISMATCH" s!"abi.json does not match `{sig} → {abiTy}`"
+  | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
+  let bytes ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
   let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
   let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
-  need (creation == Proof.deployer bytes) "CREATION_MISMATCH"
+  if !Proof.AutoVerify.verifyPure bytes selBytes mir.func autoFuel then
+    if let some msg := probeOtherPure bytes selBytes mir.summary then
+      fail "MIR_RUNTIME_MISMATCH" msg
+    fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) failed automatic verification for `{sig}`"
+  need (Proof.AutoVerify.verifyCreate creation bytes) "CREATION_MISMATCH"
     "creation.hex is not the proved deployer of runtime.hex"
-  pure { k := mir.k, kind, profile := "default", evm := Json.null, theorem_, creationTheorem := some "RattleVerify.Proof.create_installs", allowed,
-         crate := mir.crate, target := mir.target, compiler := mir.compiler, sourceProof }
+  let thms := ["AutoProof.runtime_correct", "AutoProof.create_correct"]
+  pure { k := pureSummaryK mir.summary, kind := "pure", profile := "default", evm := Json.null,
+         theorem_ := "AutoProof.runtime_correct",
+         creationTheorem := some "AutoProof.create_correct",
+         crate := mir.crate, target := mir.target, compiler := mir.compiler, sourceProof,
+         proofMode := "automatic",
+         family := some (pureFamily mir.summary),
+         leanMirTerm := some mir.func.render,
+         theorems := some thms,
+         assumptions := some (pureAssumptions sig selHex true),
+         autoProofSource := some (renderAutoProofPure bytes selBytes (some creation) mir.func) }
 
 /-! ## Shared manifest checks -/
 
@@ -408,7 +975,7 @@ def checkTarget (build : Json) : B Profile := do
   else if evm == Profile.optimized.evm then pure .optimized
   else fail "PROFILE_UNKNOWN" s!"evm {evm.compress} is neither {Profile.default.evm.compress} nor {Profile.optimized.evm.compress}"
 
-/-- Only the RFC 0001 addition runtimes have optimized theorems (RFC 0025). -/
+/-- Only the RFC 0001 addition runtimes and three-contract swap settlement (--swap) have optimized theorems (RFCs 0025 and 0026). -/
 def needDefaultProfile (p : Profile) (what : String) : B Unit :=
   need (p == .default) "PROFILE_NOT_PROVED" s!"no theorem covers the {p.name} profile of {what}; only the default build is proved"
 
@@ -656,8 +1223,17 @@ def bindArtifacts (i : Inputs) : B Binding := do
     | .error e => fail "MANIFEST_FIELD" s!"build.json: {e}"
   let schema ← str build ["schema"]
   need (schema == schema2 || schema == schema3 || schema == schema4) "SCHEMA_UNKNOWN" s!"build.json schema `{schema}`"
-  checkOutputs i build (["runtime.hex", "mir.txt", "abi.json"] ++
-    (if schema == schema3 || schema == schema4 then ["creation.hex", "EVM.json"] else []))
+  let hasWrapper ← if schema == schema3 then
+    match ← field build ["wrapper"] with
+    | .null => pure false
+    | _ => pure true
+  else
+    pure false
+  let reqOutputs := ["runtime.hex", "mir.txt", "abi.json"] ++
+    (if schema == schema4 then ["creation.hex", "EVM.json"]
+     else if schema == schema3 then (if hasWrapper then ["creation.hex", "EVM.json"] else ["creation.hex"])
+     else [])
+  checkOutputs i build reqOutputs
   let sourceProof ← checkSourceProof build
   let profile ← checkTarget build
   if schema == schema4 then
@@ -665,14 +1241,18 @@ def bindArtifacts (i : Inputs) : B Binding := do
     return { ← bindContract i build sourceProof with profile := profile.name, evm := profile.evm }
   else
   -- The MIR term, and the manifest's agreement with it.
-  let mir ← parseMir i.mirTxt
+  let mir ← parseAutoMir i.mirTxt
   need ((← str build ["contract", "crate"]) == mir.crate &&
         (← str build ["contract", "target"]) == mir.target &&
         (← str build ["rattle", "compiler_source_hash"]) == mir.compiler) "MANIFEST_IDENTITY"
     "contract or compiler differs from mir.txt"
   if schema == schema3 then
-    needDefaultProfile profile "a schema 3 storage or caller contract"
-    return { ← bindWrapped i build mir sourceProof with profile := profile.name, evm := profile.evm }
+    if hasWrapper then
+      needDefaultProfile profile "a schema 3 storage or caller contract"
+      return { ← bindWrapped i build mir sourceProof with profile := profile.name, evm := profile.evm }
+    else
+      needDefaultProfile profile "a schema 3 pure contract"
+      return { ← bindAutoPureSchema3 i build mir sourceProof with profile := profile.name, evm := profile.evm }
   else
   let fns ← match (← field build ["functions"]).getArr? with
     | .ok a => pure a
@@ -680,25 +1260,51 @@ def bindArtifacts (i : Inputs) : B Binding := do
   let #[f] := fns | fail "MANIFEST_FIELD" "exactly one function"
   need ((← str f ["item"]) == mir.item && (← str f ["item_id"]) == mir.itemId) "MANIFEST_IDENTITY"
     "function item differs from mir.txt"
-  need ((← str f ["signature"]) == "increment(uint8)" && (← str f ["selector"]) == "0xd6b46330")
+  let fnName := lastSegment mir.item
+  let abiTy := mir.func.ty.abiType
+  let sig := s!"{fnName}({abiTy})"
+  let selBytes := selectorOf sig
+  let selHex := "0x" ++ hexBytes selBytes
+  need ((← str f ["signature"]) == sig && (← str f ["selector"]) == selHex)
     "ABI_MISMATCH" "signature or selector"
+  let expectedAbiJson := Json.arr #[abiFn fnName "pure" [abiTy] [abiTy]]
   match Json.parse i.abiJson with
-  | .ok abi => need (abi == expectedAbi) "ABI_MISMATCH" "abi.json is not `increment(uint8) → uint8`"
+  | .ok abi => need (abi == expectedAbiJson) "ABI_MISMATCH" s!"abi.json is not `{sig} → {abiTy}`"
   | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
-  -- The runtime: the whole byte string must equal the proved literal for this MIR constant
-  -- under the manifest's profile.
   let bytes ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
-  let (some literal, some theorem_) := (literalFor profile mir.k, theoremFor profile mir.k)
-    | fail "MIR_CONSTANT" s!"no theorem for adding {mir.k}"
-  if bytes != literal then
-    if some bytes == literalFor profile (3 - mir.k) then
-      fail "MIR_RUNTIME_MISMATCH" s!"mir.txt adds {mir.k} but runtime.hex is the {profile.name} k={3 - mir.k} runtime"
-    if some bytes == literalFor profile.other mir.k || some bytes == literalFor profile.other (3 - mir.k) then
-      fail "PROFILE_RUNTIME_MISMATCH"
-        s!"build.json records the {profile.name} profile but runtime.hex is a {profile.other.name} runtime"
-    fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) is not the proved {profile.name} k={mir.k} runtime"
-  pure { k := mir.k, kind := "pure", theorem_, crate := mir.crate, target := mir.target,
-         compiler := mir.compiler, sourceProof, profile := profile.name, evm := profile.evm }
+  -- Legacy registered pure `increment(uint8)` k ∈ {1, 2} on counter/add_two (both default and optimized profiles).
+  if fnName == "increment" && mir.func.ty == .u8 && (mir.crate == "counter" || mir.crate == "add_two" || profile == .optimized) then
+    if let some lk := mir.legacyK then
+      let (some literal, some theorem_) := (literalFor profile lk, theoremFor profile lk)
+        | fail "MIR_CONSTANT" s!"no theorem for adding {lk}"
+      if bytes == literal then
+        return { k := lk, kind := "pure", theorem_, crate := mir.crate, target := mir.target,
+                 compiler := mir.compiler, sourceProof, profile := profile.name, evm := profile.evm,
+                 leanMirTerm := some mir.func.render }
+      if some bytes == literalFor profile (3 - lk) then
+        fail "MIR_RUNTIME_MISMATCH" s!"mir.txt adds {lk} but runtime.hex is the {profile.name} k={3 - lk} runtime"
+      if some bytes == literalFor profile.other lk || some bytes == literalFor profile.other (3 - lk) then
+        fail "PROFILE_RUNTIME_MISMATCH"
+          s!"build.json records the {profile.name} profile but runtime.hex is a {profile.other.name} runtime"
+      -- Fall through to automatic verification only on default profile; optimized legacy mismatches fail immediately.
+      if profile == .optimized then
+        fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) is not the proved {profile.name} k={lk} runtime"
+  -- General RFC 0026 automatic pure proof (default profile).
+  needDefaultProfile profile s!"pure contract `{sig}`"
+  if !Proof.AutoVerify.verifyPure bytes selBytes mir.func autoFuel then
+    if let some msg := probeOtherPure bytes selBytes mir.summary then
+      fail "MIR_RUNTIME_MISMATCH" msg
+    fail "RUNTIME_NOT_PROVED" s!"runtime.hex ({bytes.length} bytes) failed automatic verification for `{sig}`"
+  let thms := ["AutoProof.runtime_correct"]
+  pure { k := pureSummaryK mir.summary, kind := "pure", theorem_ := "AutoProof.runtime_correct",
+         crate := mir.crate, target := mir.target, compiler := mir.compiler, sourceProof,
+         profile := profile.name, evm := profile.evm,
+         proofMode := "automatic",
+         family := some (pureFamily mir.summary),
+         leanMirTerm := some mir.func.render,
+         theorems := some thms,
+         assumptions := some (pureAssumptions sig selHex false),
+         autoProofSource := some (renderAutoProofPure bytes selBytes none mir.func) }
 
 /-! ## Three-contract swap binding (RFC 0020) -/
 
