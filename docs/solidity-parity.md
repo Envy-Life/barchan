@@ -24,7 +24,7 @@ Freeze which cases are mandatory before scoring. A capability is **matched** whe
 
 When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-rfc) and include its ID in the title. Define the end-to-end outcome, the three milestones below and the evidence needed to close the branch. Keep milestones independently testable and update their status in that RFC. Leave implementation order and PR boundaries to the agents.
 
-The first four proposals can start together. Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md) and [0032 GAS](rfcs/0032-gas.md).
+Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md) and [0033 PROOF](rfcs/0033-proof.md).
 
 ### LANG · Language and contract authoring
 
@@ -68,7 +68,7 @@ Build on the [standalone author workflow](first-contract.md). Run the same edit,
 
 ### PROOF · Formal verification
 
-[Automatic proofs](verification-claims.md#exact-runtime-bytes-in-lean) currently cover three default-build families. Publish a separate coverage table for each compiler profile.
+[Automatic proofs](verification-claims.md#exact-runtime-bytes-in-lean) currently cover three default-build families. [RFC 0033](rfcs/0033-proof.md) starts with the [batch ledger](../rattle/examples/batch_lib/ledger.barchan) and the existing exchange. Publish a separate coverage table for each compiler profile.
 
 - **PROOF1 · General computation.** Automatically connect fresh multi-function arithmetic, branching and ABI guards to exact deployed runtimes. Exercise unseen constants and selectors. Reject a substituted runtime even with refreshed digests.
 - **PROOF2 · Stateful contracts.** Generalize proofs to mappings, events, approvals and bounded iteration. Prove supply conservation and rollback for a fresh token without hand-written per-contract Lean. State unsupported shapes explicitly.
