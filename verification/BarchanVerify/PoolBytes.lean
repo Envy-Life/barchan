@@ -1,15 +1,16 @@
 /-!
 # The pool runtime (RFC 0018)
 
-The runtime of RFC 0018's primary `pool` crate (solc 0.8.30, Cancun, optimizer off): the generated
-Yul of `rattle/examples/pool`, compiled by `barchan build`. The binder compares a build's whole
-`runtime.hex` against `Runtimes.pool`. `pool_alt` has no literal: no theorem covers it. The creation
-code is not proved, so it has no literal either.
+The 5,101-byte runtime of RFC 0018's primary `pool` crate (solc 0.8.30, Cancun, optimizer off;
+updated under RFC 0021): the generated Yul of `rattle/examples/pool`, compiled by `barchan build`.
+The binder compares a build's whole `runtime.hex` against `Runtimes.pool`. Its 5,212-byte creation
+code lives in `PoolCreateBytes.lean` (`Runtimes.poolCreation`, proved under RFC 0024). `pool_alt`
+has no literal: no theorem covers it.
 
-The literal is the concatenation of 512-byte chunks, associated to the right, so that the kernel can check a decode fact by
-reading one chunk rather than every byte before it (`Proof/PoolDecode.lean`).
+The literal is the concatenation of 512-byte chunks, associated to the right, and its decoded
+instruction and jump-destination lookup trees live in `Proof/PoolDecode.lean`.
 
-SHA-256 of the runtime bytes: `7e3f9ce251e77cc865e82c7cf46e6be92553ef68e628081734c051c2f47566b6`.
+SHA-256 of the runtime bytes: `49fc8681a129f1c1d541c2d432df8d35b4f4ef63934d8d3531709bbc601e11d3`.
 -/
 
 namespace BarchanVerify.Runtimes

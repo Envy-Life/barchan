@@ -17,8 +17,8 @@
 # the pool_alt build (its endpoints are listed in another order: ABI_MISMATCH), a resealed abi.json
 # change on the proved pool (ABI_MISMATCH), and the pool build with reserveX and reserveY at swapped
 # roots (PLAN_MISMATCH). Exit 0 only when every control
-# behaves as expected. Each kernel control rebuilds the pool decode facts and swap proofs, about
-# five minutes.
+# behaves as expected. The kernel controls rebuild the pool decode
+# facts and swap proofs, up to LEAN_NUM_THREADS (default 4) at once.
 set -euo pipefail
 
 # shellcheck source=verification/lib.sh
@@ -28,10 +28,11 @@ usage="usage: pool-mutants.sh <pool-dir> <pool_alt-dir> <token-dir>"
 pool=$(cd "$1" && pwd); pool_alt=$(cd "$2" && pwd); token=$(cd "$3" && pwd)
 
 use_pinned_lean
-require_tools jq python3 sha256sum
+require_tools jq python3 sha256sum realpath
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-(cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
+prepared_env=$work/env
+"$here/check.sh" --prepare-env "$prepared_env" >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 1; }
 verify=$here/.lake/build/bin/barchan-verify
 failures=0
 
@@ -79,33 +80,34 @@ open(path, "w").write("\n".join(out))
 PY
 }
 
-# The copy of the proof project the kernel controls rebuild. Its literal must round-trip.
-kernel=$work/kernel
-mkdir "$kernel"
-(cd "$here" && tar --exclude=./reports --exclude=./evidence -cf - .) | (cd "$kernel" && tar -xf -)
-cp "$kernel/BarchanVerify/PoolBytes.lean" "$work/PoolBytes.orig"
-literal "$kernel/BarchanVerify/PoolBytes.lean" "$pool/runtime.hex"
-cmp -s "$kernel/BarchanVerify/PoolBytes.lean" "$work/PoolBytes.orig" ||
+# The literal the kernel controls rewrite must round-trip.
+cp "$here/BarchanVerify/PoolBytes.lean" "$work/PoolBytes.lean"
+literal "$work/PoolBytes.lean" "$pool/runtime.hex"
+cmp -s "$work/PoolBytes.lean" "$here/BarchanVerify/PoolBytes.lean" ||
   { echo "FAIL the literal rewrite does not reproduce PoolBytes.lean" >&2; exit 1; }
 "$verify" pool-decode-facts "$pool/runtime.hex" | cmp -s - "$here/BarchanVerify/Proof/PoolDecode.lean" ||
   { echo "FAIL pool-decode-facts does not reproduce PoolDecode.lean" >&2; exit 1; }
 
-# kernel_rejects <runtime.hex>: the swap proofs fail over these bytes. Prints the first error location.
+# kernel_rejects <runtime.hex> <kernel>: the swap proofs in the project copy <kernel> fail over these bytes.
+# Prints the first error location.
 kernel_rejects() {
-  cp "$work/PoolBytes.orig" "$kernel/BarchanVerify/PoolBytes.lean"
+  local kernel=$2
   literal "$kernel/BarchanVerify/PoolBytes.lean" "$1"
   "$verify" pool-decode-facts "$1" >"$kernel/BarchanVerify/Proof/PoolDecode.lean"
-  if (cd "$kernel" && lake build BarchanVerify.Proof.PoolCorrect >"$work/kernel.log" 2>&1); then
+  if (cd "$kernel" && lake build BarchanVerify.Proof.PoolCorrect >"$kernel.log" 2>&1); then
     return 1
   fi
-  grep -oE 'BarchanVerify/[A-Za-z/]+\.lean:[0-9]+' "$work/kernel.log" | head -1
+  # Only an error counts: a build that dies for another reason may still have logged a warning's location.
+  local at
+  at=$(sed -nE '/^error: BarchanVerify/{s|^error: ([A-Za-z/]+\.lean:[0-9]+).*|\1|p;q}' "$kernel.log")
+  [[ -n $at ]] && echo "$at"
 }
 
 # check_code <dir>: the MISMATCH code check.sh exits 2 with, or `exit N`.
 check_code() {
   local status=0 err out
   out=$(mktemp -u "$work/report-XXXXXX")
-  err=$("$here/check.sh" "$1" --out "$out" 2>&1 >/dev/null) || status=$?
+  err=$("$here/check.sh" --prepared-env "$prepared_env" "$1" --out "$out" 2>&1 >/dev/null) || status=$?
   if ((status == 2)); then grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2
   else echo "exit $status"; fi
 }
@@ -118,8 +120,9 @@ report() {
 got=$(check_code "$pool")
 report "$([[ $got == "exit 0" ]] && echo 1 || echo 0)" "pool: check.sh $got (expected exit 0)"
 
-for m in fee-less swapped-slots pool_alt-runtime token-runtime; do
-  d=$work/$m
+# kernel_control <name> <kernel>: one runtime, on its own copies.
+kernel_control() {
+  local m=$1 d=$work/$1 ok=1 got line at
   cp -r "$pool" "$d"
   case $m in
     pool_alt-runtime) cp "$pool_alt/runtime.hex" "$d/runtime.hex" ;;
@@ -127,14 +130,14 @@ for m in fee-less swapped-slots pool_alt-runtime token-runtime; do
     *) mutate "$d" "$m" ;;
   esac
   reseal "$d"
-  ok=1
   got=$(check_code "$d")
   line="$m: check.sh $got"
   [[ $got == RUNTIME_NOT_PROVED ]] || ok=0
-  if at=$(kernel_rejects "$d/runtime.hex"); then line+="; kernel rejects ($at)"
+  if at=$(kernel_rejects "$d/runtime.hex" "$2"); then line+="; kernel rejects ($at)"
   else line+="; KERNEL ACCEPTS"; ok=0; fi
   report $ok "$line"
-done
+}
+run_kernel_controls fee-less swapped-slots pool_alt-runtime token-runtime
 
 got=$(check_code "$pool_alt")
 report "$([[ $got == ABI_MISMATCH ]] && echo 1 || echo 0)" "pool_alt: check.sh $got (expected ABI_MISMATCH)"

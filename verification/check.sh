@@ -28,9 +28,7 @@ set -euo pipefail
 # shellcheck source=verification/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-swap_mode=0
-exchange_mode=0
-vault_mode=0
+mode="" # swap, exchange or vault for a check of several contracts
 pool_addr=""
 token_x_addr=""
 token_y_addr=""
@@ -44,9 +42,9 @@ prepared_env=""
 pos_args=()
 while (($#)); do
   case "$1" in
-    --swap) swap_mode=1; shift ;;
-    --exchange) exchange_mode=1; shift ;;
-    --vault) vault_mode=1; shift ;;
+    --swap | --exchange | --vault)
+      [[ -z $mode || $1 == "--$mode" ]] || die "--swap, --exchange and --vault cannot be combined"
+      mode=${1#--}; shift ;;
     --pool-addr) pool_addr=${2:?--pool-addr needs an address}; shift 2 ;;
     --token-x-addr) token_x_addr=${2:?--token-x-addr needs an address}; shift 2 ;;
     --token-y-addr) token_y_addr=${2:?--token-y-addr needs an address}; shift 2 ;;
@@ -62,12 +60,10 @@ while (($#)); do
   esac
 done
 
-((swap_mode + exchange_mode + vault_mode <= 1)) || die "--swap, --exchange and --vault cannot be combined"
 [[ -z $prepare_env || -z $prepared_env ]] || die "--prepare-env and --prepared-env cannot be combined"
 ((!(clean && ${#prepared_env} > 0))) || die "--clean cannot be combined with --prepared-env"
-multi_mode=$((swap_mode || exchange_mode || vault_mode))
-((vault_mode)) || [[ -z $vault_addr && -z $token_addr ]] || die "--vault-addr and --token-addr require --vault"
-((!vault_mode)) || [[ -z $pool_addr && -z $token_x_addr && -z $token_y_addr ]] ||
+[[ $mode == vault ]] || [[ -z $vault_addr && -z $token_addr ]] || die "--vault-addr and --token-addr require --vault"
+[[ $mode != vault ]] || [[ -z $pool_addr && -z $token_x_addr && -z $token_y_addr ]] ||
   die "--pool-addr, --token-x-addr and --token-y-addr require --swap or --exchange"
 
 artifacts=""
@@ -76,13 +72,12 @@ roles=()
 role_dirs=()
 role_addrs=()
 if [[ -n $prepare_env ]]; then
-  ((!multi_mode && ${#pos_args[@]} == 0)) &&
-    [[ -z $deployment && -z $out && -z $pool_addr && -z $token_x_addr && -z $token_y_addr ]] ||
+  ((${#pos_args[@]} == 0)) &&
+    [[ -z $mode && -z $deployment && -z $out && -z $pool_addr && -z $token_x_addr && -z $token_y_addr ]] ||
     die "usage: verification/check.sh --prepare-env <env-dir> [--clean]"
-elif ((multi_mode)); then
-  if ((vault_mode)); then mode=vault; elif ((exchange_mode)); then mode=exchange; else mode=swap; fi
+elif [[ -n $mode ]]; then
   [[ -z $deployment ]] || die "--deployment does not apply to --$mode"
-  if ((vault_mode)); then
+  if [[ $mode == vault ]]; then
     ((${#pos_args[@]} == 2)) ||
       die "usage: verification/check.sh --vault VAULT_DIR TOKEN_DIR --vault-addr ADDR --token-addr ADDR [--clean] [--out DIR]"
     [[ -n $vault_addr && -n $token_addr ]] || die "--vault needs --vault-addr and --token-addr"
@@ -121,7 +116,7 @@ done
 
 use_pinned_lean
 require_tools sha256sum jq xxd realpath
-if [[ -z $prepare_env ]] && ((!multi_mode)); then
+if [[ -z $prepare_env && -z $mode ]]; then
   # A token build cannot pass without its record, so refuse it before the proof build. A schema 4
   # build is the token's when it lists the token's six selectors; the pool needs no record.
   token_selectors='["0x18160ddd","0x70a08231","0xdd62ed3e","0xa9059cbb","0x095ea7b3","0x23b872dd"]'
@@ -133,17 +128,12 @@ fi
 
 # --- Report location: fresh, and never inside any build directory. ------------------------------
 if [[ -z $prepare_env ]]; then
-  if ((multi_mode)); then
-    if [[ -z $out ]]; then
-      out=$here/reports/$mode-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
-    fi
-    for d in "${role_dirs[@]}"; do out=$(fresh_out "$out" "$d"); done
-  else
-    if [[ -z $out ]]; then
-      out=$here/reports/$(basename "$artifacts")-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
-    fi
-    out=$(fresh_out "$out" "$artifacts")
+  if [[ -z $out ]] && { [[ ! -w $here ]] || { [[ -e $here/reports && ! -w $here/reports ]]; }; }; then
+    die "$here is not writable; pass --out <dir>"
   fi
+  if [[ -n $mode ]]; then inputs=("${role_dirs[@]}"); else inputs=("$artifacts"); fi
+  [[ -n $out ]] || out=$here/reports/${mode:-$(basename "$artifacts")}-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
+  for d in "${inputs[@]}"; do out=$(fresh_out "$out" "$d"); done
   mkdir -p "$(dirname "$out")"
 fi
 
@@ -153,71 +143,6 @@ trap 'rm -rf "$work" ${stage:+"$stage"}' EXIT
 
 # Constructs that add axioms, run unchecked code or skip the kernel. grep exits 1 for no match.
 forbidden_re='\bsorry\b|native_decide|bv_decide|(^|[[:space:]])(private[[:space:]]+|protected[[:space:]]+|noncomputable[[:space:]]+)*axiom([[:space:]]|$)|implemented_by|@\[extern|\bunsafe\b|skipKernelTC|debug\.|run_cmd|run_elab|run_meta|addDecl|#eval'
-
-# --- Proof project: build, audit axioms, replay in the kernel. ----------------------------------
-cd "$here"
-mkdir -p .lake
-exec 9>>.lake/.check.lock
-cached_lean_path=""
-if [[ -n $prepared_env ]]; then
-  [[ -d $prepared_env ]] || die "--prepared-env $prepared_env is not a directory"
-  for f in axioms.txt environment leanchecker_result lean_path unbound.json; do
-    [[ -f $prepared_env/$f ]] || die "--prepared-env $prepared_env is missing $f"
-  done
-  # Hold a shared lock for the lifetime of check.sh so a concurrent `--clean` cannot delete `.lake/build`.
-  if command -v flock >/dev/null 2>&1; then
-    flock -s 9
-  fi
-  require_prepared "$prepared_env"
-  cp "$prepared_env/axioms.txt" "$work/axioms.txt"
-  environment=$(<"$prepared_env/environment")
-  leanchecker_result=$(<"$prepared_env/leanchecker_result")
-  cached_lean_path=$(<"$prepared_env/lean_path")
-else
-  if command -v flock >/dev/null 2>&1; then
-    flock 9
-  fi
-  if ((clean)); then rm -rf .lake/build .lake/audit-replayed .lake/audit-axioms.txt .lake/leanchecker-replayed; fi
-  lake build >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; mismatch KERNEL_CHECK "lake build failed"; }
-  scan=0
-  grep -rnE "$forbidden_re" \
-    BarchanVerify BarchanVerify.lean >"$work/forbidden.txt" || scan=$?
-  case $scan in
-    0) cat "$work/forbidden.txt" >&2; mismatch AXIOM_FORBIDDEN "the proof sources use a forbidden construct" ;;
-    1) ;;
-    *) die "could not scan the proof sources" ;;
-  esac
-  # Replays every declaration of every BarchanVerify module in the kernel, not only the final file. The replay
-  # and axiom audit depend only on the built environment (and Audit.lean), so each is recorded against the
-  # digest of every .olean file and the Lean version, and skipped when this checkout already checked exactly
-  # that environment: mutants.sh calls check.sh once per control on the same proofs. `--clean` deletes the
-  # records with .lake.
-  environment=$(environment_digest)
-  audit_key=$(printf '%s\n%s\n' "$environment" "$(sha Audit.lean)" | sha256sum | cut -d' ' -f1)
-  audit_stamp=.lake/audit-replayed
-  audit_cache=.lake/audit-axioms.txt
-  if [[ -f $audit_cache && $(cat "$audit_stamp" 2>/dev/null) == "$audit_key" ]]; then
-    cp "$audit_cache" "$work/axioms.txt"
-  else
-    lake env lean Audit.lean >"$work/axioms.txt" 2>&1 || {
-      cat "$work/axioms.txt" >&2; mismatch AXIOM_FORBIDDEN "a final theorem depends on a non-standard axiom"; }
-    cp "$work/axioms.txt" "$audit_cache"
-    echo "$audit_key" >"$audit_stamp"
-  fi
-  replayed=.lake/leanchecker-replayed
-  if [[ $(cat "$replayed" 2>/dev/null) == "$environment" ]]; then
-    leanchecker_result="ok: every BarchanVerify module, replayed earlier for this environment"
-  else
-    LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-4}" lake env leanchecker BarchanVerify >"$work/leanchecker.log" 2>&1 || {
-      cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
-    echo "$environment" >"$replayed"
-    leanchecker_result="ok: every BarchanVerify module"
-  fi
-  # Downgrade to a shared lock held until exit: allows concurrent readers while blocking `--clean`.
-  if command -v flock >/dev/null 2>&1; then
-    flock -s 9
-  fi
-fi
 
 # --- Helpers shared by single-directory, --swap, --exchange and --vault binding. -------------------
 digest_dir() {
@@ -262,6 +187,8 @@ model_revision() {
 # Stage report.json and axioms.txt beside $out, claim $out atomically, then publish report.json last:
 # it is the success marker.
 publish_report() {
+  # The audit and replay cover the modules this run started with. AutoProof is compiled against them later.
+  require_same_build
   stage=$out.tmp.$$
   mkdir "$stage"
   cp "$work/axioms.txt" "$stage/axioms.txt"
@@ -269,6 +196,52 @@ publish_report() {
   mkdir "$out" 2>/dev/null || mismatch REPORT_EXISTS "$out already exists"
   mv "$stage/axioms.txt" "$out/"
   mv "$stage/report.json" "$out/"
+}
+
+# write_report [jq options...] PROGRAM: builds the report from the binding, the options and what every report states,
+# then publishes it. Expects `axioms`, the audited axioms of the main theorem.
+write_report() {
+  model_revision
+  jq -n \
+    --slurpfile b "$work/binding.json" \
+    --arg toolchain "$(cat lean-toolchain)" \
+    --arg lean "$lean_version" \
+    --arg revision "$revision" \
+    --arg axioms "$axioms" \
+    --arg leanchecker "$leanchecker_result" \
+    --arg environment "$environment" \
+    --arg unbound_scope "$unbound_scope" \
+    --argjson unbound "$unbound_json" \
+    "$@" >"$work/report.json"
+  publish_report "$work/report.json"
+}
+
+# Definitions for the report programs. `artifact` and `creation` need the options in `artifact_args`.
+# shellcheck disable=SC2016 # a jq program
+report_defs='
+  def list: ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0));
+  def files_map: split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add;'
+# shellcheck disable=SC2016 # a jq program
+artifact_defs=$report_defs'
+  def artifact: {
+    dir: $dir, crate: $b[0].crate, target: $b[0].target, compiler: $b[0].compiler, files: ($sums | files_map),
+    runtime_bytes_sha256: $runtime_sha
+  };
+  def creation: {
+    theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha
+  };'
+
+# Reads the audit and digests of the bound single artifact into `axioms`, `creation_theorem` and `artifact_args`.
+read_artifact() {
+  local creation_axioms="" creation_sha=""
+  axioms=$(axioms_of "$theorem")
+  creation_theorem=$(jq -r '.creation_theorem // empty' "$work/binding.json")
+  if [[ -n $creation_theorem ]]; then
+    creation_axioms=$(axioms_of "$creation_theorem")
+    creation_sha=$(bytes_sha "$artifacts/creation.hex")
+  fi
+  artifact_args=(--arg dir "$artifacts" --arg runtime_sha "$(bytes_sha "$artifacts/runtime.hex")"
+    --arg creation_axioms "$creation_axioms" --arg creation_sha "$creation_sha" --rawfile sums "$work/sha256sums")
 }
 
 # RFC 0018/0020/0022/0024: theorems over the model, Spec.Pool, and MIR-to-Yul lowering that no single
@@ -290,39 +263,120 @@ unbound=(BarchanVerify.Proof.DivMod.divmod_certificate BarchanVerify.Proof.DivMo
   BarchanVerify.Proof.Lowering.mul_guard_fails_at_256
   BarchanVerify.Proof.Lowering.eager_arm_fails_short_circuit)
 unbound_scope="RFC 0018/0020/0022/0024: proved over BarchanVerify.Evm, BarchanVerify.Calls, Spec.Pool, and Proof.Lowering, checked in this run; listed apart from this binding"
-unbound_json=""
-load_unbound_json() {
-  if [[ -n $prepared_env ]]; then
-    unbound_json=$(<"$prepared_env/unbound.json")
-  else
-    unbound_json=$(axioms_json "${unbound[@]}") || die "missing axiom audit line for an unbound theorem"
-  fi
+
+# Identity of the binder and every built module. Lake replaces a file it rebuilds, so a changed identity shows a
+# concurrent rebuild without hashing anything.
+build_identity() {
+  find "$binder" .lake/build/lib \( -name '*.olean' -o -path "$binder" \) -printf '%p %D:%i %s %T@ %C@\n' | LC_ALL=C sort
 }
+require_same_build() {
+  [[ $(build_identity) == "$build_id" ]] || die "the proofs were rebuilt during this check; run it again"
+}
+
+# --- Proof project: build, audit axioms, replay in the kernel. ----------------------------------
+# A run that can write .lake always starts with `lake build`, which decides what is out of date. Two cases reuse an
+# environment that `--prepare-env` recorded after a full check: `--prepared-env`, for the control scripts, and a
+# read-only installation, which holds one in .lake/prepared-env. Both require the built files to be unchanged.
+cd "$here"
+binder=.lake/build/bin/barchan-verify
+[[ -d .lake || ! -w . ]] || mkdir -p .lake
+can_build=0
+if [[ -w .lake ]] && { : >>.lake/.check.lock; } 2>/dev/null; then
+  exec 9>>.lake/.check.lock
+  can_build=1
+elif [[ -r .lake/.check.lock ]]; then
+  # A shared lock needs only read access, and still waits for the owner of an installation to finish a rebuild.
+  exec 9<.lake/.check.lock
+fi
+lock() {
+  if [[ -e /proc/self/fd/9 ]] && command -v flock >/dev/null 2>&1; then flock "$@" 9; fi
+}
+
+reuse=$prepared_env
+if [[ -z $reuse ]] && ((!can_build)); then
+  ((!clean)) && [[ -z $prepare_env ]] || die "$here/.lake is not writable; cannot build the proofs"
+  reuse=.lake/prepared-env
+  [[ -d $reuse ]] || die "$here/.lake is not writable and holds no prepared environment"
+fi
+if [[ -n $reuse ]]; then
+  # The shared lock is held until exit, so a concurrent `--clean` or rebuild cannot replace `.lake/build`.
+  lock -s
+  build_id=$(build_identity)
+  require_prepared "$reuse"
+  cat "$reuse/axioms.txt" >"$work/axioms.txt" # not cp, which keeps an installation's read-only mode
+  leanchecker_result="ok: every BarchanVerify module, replayed earlier for this environment"
+else
+  lock -x
+  if ((clean)); then
+    rm -rf .lake/build .lake/prepared-env .lake/audit-replayed .lake/audit-axioms.txt .lake/leanchecker-replayed
+  fi
+  [[ -z $prepare_env ]] || sources=$(sources_digest)
+  lake build >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; mismatch KERNEL_CHECK "lake build failed"; }
+  build_id=$(build_identity)
+  scan=0
+  # -R follows symlinks, as Lake does.
+  grep -RnE "$forbidden_re" \
+    BarchanVerify BarchanVerify.lean Main.lean ProveMain.lean >"$work/forbidden.txt" || scan=$?
+  case $scan in
+    0) cat "$work/forbidden.txt" >&2; mismatch AXIOM_FORBIDDEN "the proof sources use a forbidden construct" ;;
+    1) ;;
+    *) die "could not scan the proof sources" ;;
+  esac
+  # Replays every declaration of every BarchanVerify module in the kernel, not only the final file. The replay
+  # and axiom audit depend only on the built environment (and Audit.lean), so each is recorded against the
+  # digest of every .olean file and the Lean version, and skipped when this checkout already checked exactly
+  # that environment. `--clean` deletes the records with .lake.
+  environment=$(olean_digest)
+  audit_key=$(printf '%s\n%s\n' "$environment" "$(sha Audit.lean)" | sha256sum | cut -d' ' -f1)
+  audit_stamp=.lake/audit-replayed
+  audit_cache=.lake/audit-axioms.txt
+  if [[ -f $audit_cache && $(cat "$audit_stamp" 2>/dev/null) == "$audit_key" ]]; then
+    cp "$audit_cache" "$work/axioms.txt"
+  else
+    lake env lean Audit.lean >"$work/axioms.txt" 2>&1 || {
+      cat "$work/axioms.txt" >&2; mismatch AXIOM_FORBIDDEN "a final theorem depends on a non-standard axiom"; }
+    cp "$work/axioms.txt" "$audit_cache"
+    echo "$audit_key" >"$audit_stamp"
+  fi
+  replayed=.lake/leanchecker-replayed
+  if [[ $(cat "$replayed" 2>/dev/null) == "$environment" ]]; then
+    leanchecker_result="ok: every BarchanVerify module, replayed earlier for this environment"
+  else
+    LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-4}" lake env leanchecker BarchanVerify >"$work/leanchecker.log" 2>&1 || {
+      cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
+    echo "$environment" >"$replayed"
+    leanchecker_result="ok: every BarchanVerify module"
+  fi
+  if [[ -n $prepare_env ]]; then
+    [[ $(sources_digest) == "$sources" ]] || die "the proof sources changed during the check; run it again"
+  fi
+  # Downgrade to a shared lock held until exit: allows concurrent readers while blocking `--clean`. The downgrade is
+  # not atomic, so a waiting writer may have rebuilt in between, and a plain `lake build` takes no lock at all.
+  lock -s
+  require_same_build
+fi
+
+unbound_json=$(axioms_json "${unbound[@]}") || die "missing axiom audit line for an unbound theorem"
 
 if [[ -n $prepare_env ]]; then
   mkdir -p "$prepare_env"
   cp "$work/axioms.txt" "$prepare_env/axioms.txt"
-  printf '%s\n' "$environment" >"$prepare_env/environment"
-  printf '%s\n' "$leanchecker_result" >"$prepare_env/leanchecker_result"
-  lake env printenv LEAN_PATH >"$prepare_env/lean_path"
-  axioms_json "${unbound[@]}" >"$prepare_env/unbound.json" || die "missing axiom audit line for an unbound theorem"
+  prepared_identity "$sources" "$environment" >"$prepare_env/identity"
   exit 0
 fi
 
 # --- Swap (RFC 0020), exchange lifecycle (RFC 0024, RFC 0033) and vault (RFC 0033) modes. -------
-if ((multi_mode)); then
+if [[ -n $mode ]]; then
   bind_args=()
   : >"$work/dirs.jsonl"
   for i in "${!roles[@]}"; do
     digest_dir "${role_dirs[i]}" "$work/${roles[i]}.sums"
     bind_args+=("${role_dirs[i]}" "$work/${roles[i]}.sums")
     jq -n --arg role "${roles[i]}" --arg dir "${role_dirs[i]}" --rawfile sums "$work/${roles[i]}.sums" \
-      '{($role): {dir: $dir, files: ($sums | split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add)}}' \
+      "$report_defs"' {($role): {dir: $dir, files: ($sums | files_map)}}' \
       >>"$work/dirs.jsonl"
   done
-  subcmd=bind-$mode
   report_schema="barchan.$mode-proof/1"
-  cli_desc="compiled execution of barchan-verify $subcmd"
   case $mode in
     vault)
       binder_desc="BarchanVerify.Binder.bindVault: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans, creation bytes and runtime bytes across both artifact directories"
@@ -334,33 +388,22 @@ if ((multi_mode)); then
       binder_desc="BarchanVerify.Binder.bindSwap: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans and runtime bytes across all three artifact directories"
       label="3-contract swap" ;;
   esac
-  .lake/build/bin/barchan-verify "$subcmd" "${bind_args[@]}" "${role_addrs[@]}" >"$work/binding.json"
+  "$binder" "bind-$mode" "${bind_args[@]}" "${role_addrs[@]}" >"$work/binding.json"
 
   theorem=$(jq -r .theorem "$work/binding.json")
   mapfile -t bound_theorems < <(jq -r '.theorems[]' "$work/binding.json")
-  ((${#bound_theorems[@]} > 0)) || die "$subcmd returned no theorems"
+  ((${#bound_theorems[@]} > 0)) || die "bind-$mode returned no theorems"
   axioms=$(axioms_of "$theorem")
   bound_axioms_json=$(axioms_json "${bound_theorems[@]}") || die "missing axiom audit line for a bound theorem"
-  load_unbound_json
-  model_revision
-
-  jq -n \
-    --slurpfile b "$work/binding.json" \
+  # shellcheck disable=SC2016 # a jq program
+  write_report \
     --arg schema "$report_schema" \
     --arg kind "$mode" \
     --slurpfile dirs "$work/dirs.jsonl" \
     --arg binder_desc "$binder_desc" \
-    --arg cli_desc "$cli_desc" \
-    --arg toolchain "$(cat lean-toolchain)" \
-    --arg lean "$lean_version" \
-    --arg revision "$revision" \
-    --arg axioms "$axioms" \
-    --arg leanchecker "$leanchecker_result" \
-    --arg environment "$environment" \
-    --arg unbound_scope "$unbound_scope" \
+    --arg cli_desc "compiled execution of barchan-verify bind-$mode" \
     --argjson theorem_axioms "$bound_axioms_json" \
-    --argjson unbound "$unbound_json" \
-    'def list: ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0));
+    "$report_defs"'
     {
       schema: $schema,
       result: "proved",
@@ -400,8 +443,7 @@ if ((multi_mode)); then
         scope: $unbound_scope,
         theorems: $unbound
       }
-    }' >"$work/report.json"
-  publish_report "$work/report.json"
+    }'
   statuses=$(jq -r '$ARGS.positional as $r | .contracts as $c | $r | map("\(.)=\($c[.].source_proof.status)") | join(", ")' \
     "$work/binding.json" --args "${roles[@]}")
   echo "proved: $theorem ($label; source proofs claimed $statuses by build.json, not re-checked)"
@@ -411,7 +453,7 @@ fi
 
 # --- Bind the artifacts. Digests are integrity checks; the binder compares the whole runtime. ---
 digest_dir "$artifacts" "$work/sha256sums"
-.lake/build/bin/barchan-verify bind "$artifacts" "$work/sha256sums" >"$work/binding.json"
+"$binder" bind "$artifacts" "$work/sha256sums" >"$work/binding.json"
 
 theorem=$(jq -r .theorem "$work/binding.json")
 kind=$(jq -r .kind "$work/binding.json")
@@ -420,25 +462,25 @@ proof_mode=$(jq -r '.proof_mode // "registered"' "$work/binding.json")
 # --- Automatic kernel-checked proof (RFC 0026). -------------------------------------------------
 if [[ $proof_mode == automatic ]]; then
   [[ -z $deployment ]] || die "--deployment applies only to a token build"
+  mapfile -t auto_theorems < <(jq -r '.theorems[]' "$work/binding.json")
+  ((${#auto_theorems[@]} > 0)) || die "automatic binding returned no theorems"
   jq -r .auto_proof_source "$work/binding.json" >"$work/AutoProof.lean"
   jq -r .auto_audit_source "$work/binding.json" >"$work/AutoAudit.lean"
   auto_scan=0
-  grep -rnE "$forbidden_re" "$work/AutoProof.lean" >"$work/auto-forbidden.txt" || auto_scan=$?
+  grep -rnE "$forbidden_re" "$work/AutoProof.lean" "$work/AutoAudit.lean" >"$work/auto-forbidden.txt" || auto_scan=$?
   case $auto_scan in
     0) cat "$work/auto-forbidden.txt" >&2; mismatch AXIOM_FORBIDDEN "the generated AutoProof.lean uses a forbidden construct" ;;
     1) ;;
     *) die "could not scan generated AutoProof.lean" ;;
   esac
-  if [[ -z $cached_lean_path ]]; then
-    cached_lean_path=$(lake env printenv LEAN_PATH)
-  fi
-  LEAN_PATH="$cached_lean_path" lean -R "$work" -o "$work/AutoProof.olean" "$work/AutoProof.lean" >"$work/autoproof.log" 2>&1 || {
+  lean_path=$(project_lean_path)
+  LEAN_PATH="$lean_path" lean -R "$work" -o "$work/AutoProof.olean" "$work/AutoProof.lean" >"$work/autoproof.log" 2>&1 || {
     cat "$work/autoproof.log" >&2
     mismatch KERNEL_CHECK "generated AutoProof.lean failed Lean kernel checking"
   }
-  LEAN_PATH="$work:$cached_lean_path" leanchecker AutoProof >"$work/auto-leanchecker.log" 2>&1 &
+  LEAN_PATH="$work:$lean_path" leanchecker AutoProof >"$work/auto-leanchecker.log" 2>&1 &
   lc_pid=$!
-  LEAN_PATH="$work:$cached_lean_path" lean "$work/AutoAudit.lean" >"$work/auto-axioms.txt" 2>&1 &
+  LEAN_PATH="$work:$lean_path" lean "$work/AutoAudit.lean" >"$work/auto-axioms.raw" 2>&1 &
   audit_pid=$!
   lc_rc=0
   audit_rc=0
@@ -449,44 +491,27 @@ if [[ $proof_mode == automatic ]]; then
     mismatch KERNEL_CHECK "leanchecker rejected generated AutoProof.olean"
   fi
   if ((audit_rc != 0)); then
-    cat "$work/auto-axioms.txt" >&2
+    cat "$work/auto-axioms.raw" >&2
     mismatch AXIOM_FORBIDDEN "a generated AutoProof theorem depends on a non-standard axiom"
+  fi
+  # Rewrite each line of `#print axioms` as Audit.lean prints it, and mark anything else. The list must then name
+  # exactly the generated theorems, once each, and only Lean's three standard axioms.
+  sed -E "s/^'([^']+)' does not depend on any axioms\$/AXIOMS \1 []/; t
+    s/^'([^']+)' depends on axioms: (\[[^]]+\])\$/AXIOMS \1 \2/; t
+    s/^/UNEXPECTED /" "$work/auto-axioms.raw" >"$work/auto-axioms.txt"
+  standard='(propext|Classical\.choice|Quot\.sound)'
+  if ! diff <(printf 'AXIOMS %s\n' "${auto_theorems[@]}" | sort) <(cut -d' ' -f1,2 "$work/auto-axioms.txt" | sort) >&2 ||
+    grep -vE "^AXIOMS [^ ]+ \[($standard(, $standard)*)?\]\$" "$work/auto-axioms.txt" >&2; then
+    mismatch AXIOM_FORBIDDEN "the axiom audit of the generated AutoProof theorems failed"
   fi
   cat "$work/auto-axioms.txt" >>"$work/axioms.txt"
 
-  mapfile -t auto_theorems < <(jq -r '.theorems[]' "$work/binding.json")
-  ((${#auto_theorems[@]} > 0)) || die "automatic binding returned no theorems"
   auto_axioms_json=$(axioms_json "${auto_theorems[@]}") || die "missing axiom audit line for a generated theorem"
-  axioms=$(axioms_of "$theorem")
-  load_unbound_json
-  creation_theorem=$(jq -r '.creation_theorem // empty' "$work/binding.json")
-  creation_axioms=""
-  creation_sha=""
-  if [[ -n $creation_theorem ]]; then
-    creation_axioms=$(axioms_of "$creation_theorem")
-    creation_sha=$(bytes_sha "$artifacts/creation.hex")
-  fi
-  runtime_sha=$(bytes_sha "$artifacts/runtime.hex")
-  model_revision
-  auto_leanchecker="$leanchecker_result; ok: AutoProof.olean"
+  read_artifact
+  leanchecker_result+="; ok: AutoProof.olean"
 
-  jq -n \
-    --slurpfile b "$work/binding.json" \
-    --arg toolchain "$(cat lean-toolchain)" \
-    --arg lean "$lean_version" \
-    --arg revision "$revision" \
-    --arg axioms "$axioms" \
-    --arg runtime_sha "$runtime_sha" \
-    --arg creation_axioms "$creation_axioms" \
-    --arg creation_sha "$creation_sha" \
-    --arg dir "$artifacts" \
-    --arg leanchecker "$auto_leanchecker" \
-    --arg environment "$environment" \
-    --arg unbound_scope "$unbound_scope" \
-    --argjson theorem_axioms "$auto_axioms_json" \
-    --argjson unbound "$unbound_json" \
-    --rawfile sums "$work/sha256sums" \
-    'def list: ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0));
+  # shellcheck disable=SC2016 # a jq program
+  write_report "${artifact_args[@]}" --argjson theorem_axioms "$auto_axioms_json" "$artifact_defs"'
     ($b[0].family) as $family |
     {
       schema: "barchan.runtime-proof/1",
@@ -510,11 +535,7 @@ if [[ $proof_mode == automatic ]]; then
       toolchain: $toolchain,
       lean: $lean,
       model_revision: $revision,
-      artifact: {
-        dir: $dir, crate: $b[0].crate, target: $b[0].target, compiler: $b[0].compiler,
-        files: ($sums | split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add),
-        runtime_bytes_sha256: $runtime_sha
-      },
+      artifact: artifact,
       source_proof: $b[0].source_proof,
       hypotheses: $b[0].assumptions,
       assumptions: $b[0].assumptions,
@@ -537,12 +558,11 @@ if [[ $proof_mode == automatic ]]; then
       unbound_theorems: { scope: $unbound_scope, theorems: $unbound }
     }
     + (if ($b[0].creation_theorem // "") != "" then {
-        creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha }
+        creation: creation
       } else {} end)
     + (if $family == "stored-counter" then {
         configuration: { kind: "stored-counter", slot: 0 }
-      } else {} end)' >"$work/report.json"
-  publish_report "$work/report.json"
+      } else {} end)'
   echo "proved: $theorem${creation_theorem:+ and $creation_theorem} (automatic, family=$(jq -r .family "$work/binding.json"); source proof claimed $(jq -r .source_proof.status "$work/binding.json") by build.json, not re-checked)"
   echo "report: $out/report.json"
   exit 0
@@ -567,36 +587,15 @@ if [[ $kind == token ]]; then
 elif [[ -n $deployment ]]; then
   die "--deployment applies only to a token build"
 fi
-creation_theorem=$(jq -r '.creation_theorem // empty' "$work/binding.json")
-axioms=$(axioms_of "$theorem")
-creation_axioms=""
-[[ -z $creation_theorem ]] || creation_axioms=$(axioms_of "$creation_theorem")
-creation_sha=""
-[[ -z $creation_theorem && $kind != pool ]] || creation_sha=$(bytes_sha "$artifacts/creation.hex")
-runtime_sha=$(bytes_sha "$artifacts/runtime.hex")
-load_unbound_json
-model_revision
+read_artifact
 
 # --- Report: staged, then renamed into place only after every check passed. ---------------------
-jq -n \
-  --slurpfile b "$work/binding.json" \
-  --arg toolchain "$(cat lean-toolchain)" \
-  --arg lean "$lean_version" \
-  --arg revision "$revision" \
-  --arg axioms "$axioms" \
-  --arg runtime_sha "$runtime_sha" \
-  --arg creation_axioms "$creation_axioms" \
-  --arg creation_sha "$creation_sha" \
-  --arg dir "$artifacts" \
+# shellcheck disable=SC2016 # a jq program
+write_report "${artifact_args[@]}" \
   --arg deployment "$deployment" \
-  --arg deployment_sha "$([[ -z $deployment ]] || sha256sum <"$deployment" | cut -d' ' -f1)" \
+  --arg deployment_sha "$([[ -z $deployment ]] || sha "$deployment")" \
   --arg replay_steps "$replay_steps" \
-  --arg leanchecker "$leanchecker_result" \
-  --arg environment "$environment" \
-  --arg unbound_scope "$unbound_scope" \
-  --argjson unbound "$unbound_json" \
-  --rawfile sums "$work/sha256sums" \
-  'def list: ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0));
+  "$artifact_defs"'
   ($b[0].kind) as $kind |
   {
     schema: "barchan.runtime-proof/1",
@@ -611,11 +610,7 @@ jq -n \
     toolchain: $toolchain,
     lean: $lean,
     model_revision: $revision,
-    artifact: {
-      dir: $dir, crate: $b[0].crate, target: $b[0].target, compiler: $b[0].compiler,
-      files: ($sums | split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add),
-      runtime_bytes_sha256: $runtime_sha
-    },
+    artifact: artifact,
     source_proof: $b[0].source_proof,
     scope: (if $kind == "token" then
       (if $b[0].crate == "token_alt" then
@@ -631,8 +626,10 @@ jq -n \
     else
       "These exact runtime and creation bytes on the BarchanVerify.Evm Cancun-subset model, as one single-frame transaction (runTx): for any call value, any calldata shorter than 2^256 bytes, any caller, origin, address and initial storage, the runtime halts within 64 instructions with exactly the reference effect (" + (if $kind == "caller" then "Spec.callerStep for the bound address: storage unchanged, no logs, origin ignored" else "Spec.stored k: return or revert data and the committed slot 0, every other slot unchanged, no logs" end) + "), and a revert restores the initial storage; the creation code returns exactly these runtime bytes, writes no storage and emits no logs. Excludes gas (including the EIP-2200 SSTORE stipend check), multi-frame execution, deployment transactions and account state beyond one storage map, the compiler in general, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
     end),
-    trusted: ([
-      "BarchanVerify.Binder.parseAutoMir: unproved mapping of mir.txt text to an AutoMir.Func term",
+    trusted: (
+      (if $kind == "token" or $kind == "pool" then [] else [
+        "BarchanVerify.Binder.parseAutoMir: unproved mapping of mir.txt text to an AutoMir.Func term"
+      ] end) + [
       "BarchanVerify.Binder.Profile.evm, literalFor and theoremFor: the tables tying the manifest\u0027s solc profile and MIR constant to a runtime theorem",
       "compiled execution of the binder (byte and field comparisons)",
       "sha256sum for integrity digests",
@@ -650,7 +647,7 @@ jq -n \
   + { unbound_theorems: { scope: $unbound_scope, theorems: $unbound } }
   + (if ($b[0].lean_mir_term // "") != "" then { lean_mir_term: $b[0].lean_mir_term } else {} end)
   + (if $kind == "token" then {
-      creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha },
+      creation: creation,
       lifecycle_theorems: (if $b[0].crate == "token_alt" then
         ["BarchanVerify.Proof.TokenAltCorrect.tokenAlt_correct", "BarchanVerify.Proof.TokenAltCorrect.tokenAlt_conservation",
          "BarchanVerify.Proof.TokenAltCreate.create_R_alt", "BarchanVerify.Proof.TokenAltCreate.tokenAlt_lifecycle"]
@@ -690,12 +687,11 @@ jq -n \
         "σ(0) = tokenX < 2^160, σ(1) = tokenY < 2^160, σ(2) = rx ≤ CAP, σ(3) = ry ≤ CAP, σ(4) = total ≤ CAP, σ(shareSlot caller) = owned ≤ total, shareSlot caller ∉ {0, 1}",
         "use --exchange to discharge the Env hypotheses against the bound token and token_alt runtimes"
       ],
-      creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha },
+      creation: creation,
       configuration: { kind: $kind, roots: { tokenX: 0, tokenY: 1, reserveX: 2, reserveY: 3, totalShares: 4, sharesOf: 5 } }
     } elif $kind == "pure" then {} else {
-      creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha },
+      creation: creation,
       configuration: { kind: $kind, allowed: $b[0].allowed }
-    } end)' >"$work/report.json"
-publish_report "$work/report.json"
+    } end)'
 echo "proved: $theorem${creation_theorem:+ and $creation_theorem} (k=$(jq -r .k "$work/binding.json"); source proof claimed $(jq -r .source_proof.status "$work/binding.json") by build.json, not re-checked)"
 echo "report: $out/report.json"

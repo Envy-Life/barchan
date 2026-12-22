@@ -4,8 +4,6 @@ import BarchanVerify.Spec.Stateful
 import BarchanVerify.AutoMir
 import BarchanVerify.Proof.DecodeTree
 import BarchanVerify.Proof.Bytes
-import BarchanVerify.Proof.Correct
-import BarchanVerify.Proof.Stateful
 import BarchanVerify.Proof.Create
 
 /-!

@@ -1,9 +1,7 @@
-import BarchanVerify
+import BarchanVerify.Bind
+import BarchanVerify.Replay
+import BarchanVerify.Conformance
 import BarchanVerify.Sha256
-import BarchanVerify.TokenAltBytes
-import BarchanVerify.TokenOptBytes
-import BarchanVerify.TokenAltOptBytes
-import BarchanVerify.PoolOptBytes
 
 /-!
 `barchan-verify bind <artifact-dir> <sha256sum-file>` decides which theorem covers an artifact set
@@ -77,20 +75,21 @@ def readArtifact (dir : System.FilePath) (name code : String) : IO (Except (Stri
 
 private def readDirInputs (role : String) (dir : System.FilePath) (digestFile : System.FilePath) :
     IO (Except (String × String) Binder.Inputs) := do
+  let withRole (detail : String) : String := if role.isEmpty then detail else s!"{role}: {detail}"
   let some digests := parseDigests (← IO.FS.readFile digestFile)
-    | return .error ("DIGEST_MISMATCH", s!"{role}: the directory holds a file whose name cannot be digested plainly")
+    | return .error ("DIGEST_MISMATCH", withRole "the directory holds a file whose name cannot be digested plainly")
   let mut texts : Array String := #[]
   for (name, code) in [("build.json", "MANIFEST_FIELD"), ("abi.json", "ABI_MISMATCH"),
                        ("mir.txt", "MIR_HEADER"), ("runtime.hex", "RUNTIME_FORMAT")] do
     match ← readArtifact dir name code with
     | .ok text => texts := texts.push text
-    | .error (code, detail) => return .error (code, s!"{role}: {detail}")
+    | .error (code, detail) => return .error (code, withRole detail)
   let mut optional : Array (Option String) := #[]
   for (name, code) in [("creation.hex", "CREATION_MISMATCH"), ("EVM.json", "WRAPPER_MISMATCH")] do
     if digests.any (·.1 == name) then
       match ← readArtifact dir name code with
       | .ok text => optional := optional.push (some text)
-      | .error (code, detail) => return .error (code, s!"{role}: {detail}")
+      | .error (code, detail) => return .error (code, withRole detail)
     else optional := optional.push none
   pure (.ok {
     buildJson := texts[0]!, abiJson := texts[1]!, mirTxt := texts[2]!, runtimeHex := texts[3]!,
@@ -174,38 +173,13 @@ def bindVaultCmd (vaultDir vaultSums tokenDir tokenSums : System.FilePath)
     pure 0
 
 private def renderAutoAudit (theorems : List String) : String :=
-  let names := ", ".intercalate (theorems.map fun t => "``" ++ t)
-  "import Lean\n" ++
   "import AutoProof\n\n" ++
-  "open Lean Elab Command in\n" ++
-  "#eval show CommandElabM Unit from do\n" ++
-  "  let allowed := [``propext, ``Classical.choice, ``Quot.sound]\n" ++
-  "  for n in [" ++ names ++ "] do\n" ++
-  "    let axs ← liftCoreM (collectAxioms n)\n" ++
-  "    IO.println s!\"AXIOMS {n} {axs.toList}\"\n" ++
-  "    for a in axs do\n" ++
-  "      unless allowed.contains a do throwError \"FORBIDDEN axiom {a} in {n}\"\n"
+  String.join (theorems.map fun t => s!"#print axioms {t}\n")
 
 def bindCmd (dir : System.FilePath) (digestFile : System.FilePath) : IO UInt32 := do
-  let some digests := parseDigests (← IO.FS.readFile digestFile)
-    | mismatch "DIGEST_MISMATCH" "the directory holds a file whose name cannot be digested plainly"
-  let mut texts : Array String := #[]
-  for (name, code) in [("build.json", "MANIFEST_FIELD"), ("abi.json", "ABI_MISMATCH"),
-                       ("mir.txt", "MIR_HEADER"), ("runtime.hex", "RUNTIME_FORMAT")] do
-    match ← readArtifact dir name code with
-    | .ok text => texts := texts.push text
+  let inputs ← match ← readDirInputs "" dir digestFile with
+    | .ok v => pure v
     | .error (code, detail) => return ← mismatch code detail
-  -- Schema 3 also needs these; the binder decides whether their absence is a mismatch.
-  let mut optional : Array (Option String) := #[]
-  for (name, code) in [("creation.hex", "CREATION_MISMATCH"), ("EVM.json", "WRAPPER_MISMATCH")] do
-    if digests.any (·.1 == name) then
-      match ← readArtifact dir name code with
-      | .ok text => optional := optional.push (some text)
-      | .error (code, detail) => return ← mismatch code detail
-    else optional := optional.push none
-  let inputs : Binder.Inputs := {
-    buildJson := texts[0]!, abiJson := texts[1]!, mirTxt := texts[2]!, runtimeHex := texts[3]!,
-    creationHex := optional[0]!, evmJson := optional[1]!, digests }
   match Binder.bindArtifacts inputs with
   | .error m => mismatch m.code m.detail
   | .ok b =>
@@ -215,11 +189,7 @@ def bindCmd (dir : System.FilePath) (digestFile : System.FilePath) : IO UInt32 :
       ("creation_theorem", toJson b.creationTheorem), ("allowed", toJson b.allowed), ("crate", toJson b.crate),
       ("target", toJson b.target), ("compiler", toJson b.compiler),
       ("profile", toJson b.profile), ("evm", b.evm),
-      ("source_proof", Json.mkObj [
-        ("status", b.sourceProof.getObjValD "status"),
-        ("verified_here", false),
-        ("basis", "claimed by build.json; this checker does not re-run the Rattle source or guard proofs"),
-        ("manifest", b.sourceProof)])]
+      ("source_proof", sourceProofJson b.sourceProof)]
     let autoFields : List (String × Json) :=
       if b.proofMode == "automatic" then
         let thms := b.theorems.getD [b.theorem_]
@@ -453,54 +423,39 @@ structure FactsTarget where
   literal : String
   /-- The module that defines it. -/
   bytesModule : String
-  /-- The module that registers the simp set, and the simp set's name. -/
-  simpModule : String
-  simpSet : String
   /-- The namespace of the generated file, under `BarchanVerify.Proof`. -/
   ns : String
   title : String
   code : List UInt8
-  /-- Extra imports, and the proof of the jump destination fact. -/
-  imports : String := ""
-  destsProof : String := "decide +kernel"
-  /-- The literal is the concatenation of chunks of this many bytes, named `<literal>Chunk<k>`;
-  each fact skips the chunks before its offset (`Dests.decode_append`). Zero: one list. -/
-  chunk : Nat := 0
 
 def tokenFacts : FactsTarget :=
   { literal := "Runtimes.token", bytesModule := "BarchanVerify.TokenBytes",
-    simpModule := "BarchanVerify.Proof.TokenSimp", simpSet := "token_decode", ns := "TokenDecode",
-    title := "token", code := Runtimes.token }
+    ns := "TokenDecode", title := "token", code := Runtimes.token }
 
 def poolFacts : FactsTarget :=
   { literal := "Runtimes.pool", bytesModule := "BarchanVerify.PoolBytes",
-    simpModule := "BarchanVerify.Proof.PoolSimp", simpSet := "pool_decode", ns := "PoolDecode",
-    title := "pool", code := Runtimes.pool }
+    ns := "PoolDecode", title := "pool", code := Runtimes.pool }
 
 def vaultFacts : FactsTarget :=
   { literal := "Runtimes.vault", bytesModule := "BarchanVerify.VaultBytes",
-    simpModule := "", simpSet := "", ns := "VaultDecode",
+    ns := "VaultDecode",
     title := "vault", code := Runtimes.vault }
 
 def tokenAltFacts : FactsTarget :=
   { literal := "Runtimes.tokenAlt", bytesModule := "BarchanVerify.TokenAltBytes",
-    simpModule := "BarchanVerify.Proof.TokenAltSimp", simpSet := "token_alt_decode", ns := "TokenAltDecode",
-    title := "token_alt", code := Runtimes.tokenAlt }
+    ns := "TokenAltDecode", title := "token_alt", code := Runtimes.tokenAlt }
 
 def tokenOptFacts : FactsTarget :=
   { literal := "Runtimes.tokenOpt", bytesModule := "BarchanVerify.TokenOptBytes",
-    simpModule := "BarchanVerify.Proof.TokenOptSimp", simpSet := "token_opt_decode", ns := "TokenOptDecode",
-    title := "token_opt", code := Runtimes.tokenOpt }
+    ns := "TokenOptDecode", title := "token_opt", code := Runtimes.tokenOpt }
 
 def tokenAltOptFacts : FactsTarget :=
   { literal := "Runtimes.tokenAltOpt", bytesModule := "BarchanVerify.TokenAltOptBytes",
-    simpModule := "BarchanVerify.Proof.TokenAltOptSimp", simpSet := "token_alt_opt_decode", ns := "TokenAltOptDecode",
-    title := "token_alt_opt", code := Runtimes.tokenAltOpt }
+    ns := "TokenAltOptDecode", title := "token_alt_opt", code := Runtimes.tokenAltOpt }
 
 def poolOptFacts : FactsTarget :=
   { literal := "Runtimes.poolOpt", bytesModule := "BarchanVerify.PoolOptBytes",
-    simpModule := "BarchanVerify.Proof.PoolOptSimp", simpSet := "pool_opt_decode", ns := "PoolOptDecode",
-    title := "pool_opt", code := Runtimes.poolOpt }
+    ns := "PoolOptDecode", title := "pool_opt", code := Runtimes.poolOpt }
 
 def decodeFactsCmdName (title : String) : String :=
   if title == "token" then "decode-facts"

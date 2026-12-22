@@ -104,6 +104,24 @@ def postStorage (σ : Storage) : Tx → Storage
   | .ok _ σ' _ => σ'
   | _ => σ
 
+/-- `σ`, reading the slots in `table` from there. The specification's `Storage` is a function that hashes the slots
+of every earlier write again on each read, so `replay` tabulates the slots it reads after each step. -/
+def readThrough (table : List (Word × Word)) (σ : Storage) : Storage := fun k =>
+  match table.lookup k with
+  | some v => v
+  | none => σ k
+
+/-- Tabulating a storage's own words does not change it, whichever slots are chosen. -/
+theorem readThrough_self (ks : List Word) (σ : Storage) : readThrough (ks.map fun k => (k, σ k)) σ = σ := by
+  funext k
+  unfold readThrough
+  induction ks with
+  | nil => rfl
+  | cons j ks ih =>
+    by_cases h : k = j
+    · subst h; simp [List.lookup]
+    · simpa [List.lookup, beq_false_of_ne h] using ih
+
 /-- Words the record lists that disagree with `σ`, rendered for the report. -/
 def wordErrors (who : String) (σ : Storage) (ws : List (Word × Word)) : List String :=
   ws.filterMap fun (k, v) =>
@@ -182,7 +200,11 @@ def replay (creation : List UInt8) (r : Roots) (record : Json) : Except String (
       let ledger := match Spec.Token.decode data with
         | some m => (step c.ledger caller.toNat value m).next c.ledger
         | none => c.ledger
-      let c' := { c with model := postStorage c.model modelTx, spec := postStorage c.spec specTx, ledger }
+      let spec := postStorage c.spec specTx
+      let slots := (words.getD [] ++ writes).map (·.1)
+      -- `readThrough_self`: still `spec`.
+      let spec := readThrough (slots.map fun k => (k, spec k)) spec
+      let c' := { c with model := postStorage c.model modelTx, spec, ledger }
       contracts := contracts.map fun x => if x.address == to then c' else x
       rows := rows ++ [{ line, text, model := showTx modelTx, recorded, spec := showTx specTx,
                          storage := storageErrors c'.model c'.spec words writes true }]

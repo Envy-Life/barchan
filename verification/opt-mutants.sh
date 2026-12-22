@@ -129,6 +129,11 @@ for pair in "$opt_counter:1" "$opt_add_two:2"; do
   else flunk "table: unmodified optimized k=${pair#*:} disagrees: $cx"; fi
 done
 
+# --- A custom crate with counter's exact optimized bytes has no theorem of its own. ---------------
+d=$(fresh o-custom "$opt_counter"); mv "$d/counter.yul" "$d/custom_k1.yul"
+sed -i 's/counter/custom_k1/g' "$d/mir.txt" "$d/build.json"; reseal "$d"
+expect_check opt-custom-crate PROFILE_NOT_PROVED "$d"
+
 # --- Constants of the optimized program (offsets from Proof/OptCorrect.lean), resealed. ----------
 d=$(fresh o-guard "$opt_counter"); patch_byte "$d" 28 fe fd; reseal "$d"
 expect opt-guard-limit RUNTIME_NOT_PROVED "$d" OptLayout 1 table 1
@@ -252,8 +257,7 @@ EOF
       } >"$dst"
     }
     kernel=$work/kernel
-    mkdir "$kernel"
-    (cd "$here" && tar --exclude=./reports --exclude=./evidence --exclude=./.lake/build/bin --exclude=./.lake/build/ir -cf - .) | (cd "$kernel" && tar -xf -)
+    copy_proof_project "$kernel"
     cp "$kernel/BarchanVerify/TokenOptBytes.lean" "$work/TokenOptBytes.orig"
     cp "$kernel/BarchanVerify/Proof/TokenOptDecode.lean" "$work/TokenOptDecode.orig"
     kfail=0

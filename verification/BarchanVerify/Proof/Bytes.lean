@@ -139,15 +139,15 @@ theorem beNat_toBytes (w : Word) : beNat (toBytes w) = w.toNat := by
     exact byteOf_eq w i
   rw [h, beNat_bytes_aux w.toNat 32, show (256 ^ 32 : Nat) = 2 ^ 256 from rfl, Nat.mod_eq_of_lt w.isLt]
 
-private theorem window_zero_split (cd : List UInt8) :
-    window cd 0 = (List.range 4).map (byteAt cd) ++ (List.range 28).map (fun i => byteAt cd (4 + i)) := by
-  unfold window
-  rw [show (32 : Nat) = 4 + 28 from rfl, List.range_add, List.map_append, List.map_map]
-  simp [Function.comp]
+theorem window_split (cd : List UInt8) :
+    window cd 0 = (List.range 4).map (byteAt cd) ++ (List.range 28).map fun i => byteAt cd (4 + i) := by
+  simp only [window, Nat.zero_add]
+  rw [show 32 = 4 + 28 from rfl, List.range_add, List.map_append, List.map_map]
+  rfl
 
 theorem sel_of_prefix (b0 b1 b2 b3 : UInt8) (rest : List UInt8) :
     beNat (window (b0 :: b1 :: b2 :: b3 :: rest) 0) / 2 ^ 224 = beNat [b0, b1, b2, b3] := by
-  rw [window_zero_split, beNat_append]
+  rw [window_split, beNat_append]
   have hlt := beNat_lt ((List.range 28).map fun i => byteAt (b0 :: b1 :: b2 :: b3 :: rest) (4 + i))
   simp only [List.length_map, List.length_range] at hlt ⊢
   rw [show (2 ^ 224 : Nat) = 256 ^ 28 from rfl, Nat.add_comm,
@@ -167,5 +167,70 @@ theorem window_append_word {pre mid post : List UInt8} {off : Nat}
       List.getElem_append_left (by simp [hpre, hmid]; omega),
       List.getElem_append_right (by omega)]
     simp [hpre]
+
+theorem take_four (cd : List UInt8) (h : 4 ≤ cd.length) :
+    cd.take 4 = (List.range 4).map (byteAt cd) := by
+  apply List.ext_getElem
+  · simp; omega
+  · intro i h1 h2
+    simp [byteAt, List.getD, List.getElem?_eq_getElem (show i < cd.length by simp at h1; omega)]
+
+theorem drop_four (cd : List UInt8) (h : cd.length = 36) : cd.drop 4 = window cd 4 := by
+  apply List.ext_getElem
+  · simp [window, h]
+  · intro i h1 h2
+    simp at h1
+    simp [window, byteAt, List.getD, List.getElem?_eq_getElem (show 4 + i < cd.length by omega)]
+
+theorem selector_toNat (cd : List UInt8) :
+    (calldataload cd 0 >>> 224).toNat = beNat ((List.range 4).map (byteAt cd)) := by
+  rw [BitVec.toNat_ushiftRight, calldataload_toNat, window_split, beNat_append, Nat.shiftRight_eq_div_pow]
+  have := beNat_lt ((List.range 28).map fun i => byteAt cd (4 + i))
+  simp only [List.length_map, List.length_range] at this ⊢
+  rw [show 2 ^ 224 = 256 ^ 28 from rfl, Nat.add_comm, Nat.add_mul_div_right _ _ (by decide),
+    Nat.div_eq_of_lt this, Nat.zero_add]
+
+theorem beNat_inj : ∀ {a b : List UInt8}, a.length = b.length → beNat a = beNat b → a = b
+  | [], [], _, _ => rfl
+  | x :: a, y :: b, hl, h => by
+    replace hl : a.length = b.length := by simpa using hl
+    rw [beNat_cons, beNat_cons, hl] at h
+    have ha := beNat_lt a; have hb := beNat_lt b
+    rw [hl] at ha
+    have hxy : x.toNat = y.toNat := by
+      have h1 := congrArg (· / 256 ^ b.length) h
+      rwa [Nat.mul_comm, Nat.mul_add_div (Nat.pow_pos (by decide)), Nat.div_eq_of_lt ha,
+        Nat.mul_comm, Nat.mul_add_div (Nat.pow_pos (by decide)), Nat.div_eq_of_lt hb,
+        Nat.add_zero, Nat.add_zero] at h1
+    rw [hxy] at h
+    rw [UInt8.toNat_inj.mp hxy, beNat_inj hl (Nat.add_left_cancel h)]
+  | [], _ :: _, hl, _ | _ :: _, [], hl, _ => by simp at hl
+
+/-- The runtime's selector test against the four bytes `sel`, whose big-endian value is `W`. -/
+theorem selector_eq_iff (cd sel : List UInt8) (hl : sel.length = 4) (W : Word)
+    (hW : W = BitVec.ofNat 256 (beNat sel)) :
+    (W = calldataload cd 0 >>> 224) ↔ (List.range 4).map (byteAt cd) = sel := by
+  have hs : beNat sel < 2 ^ 256 :=
+    Nat.lt_trans (hl ▸ beNat_lt sel) (by decide)
+  constructor
+  · intro h
+    have h' := congrArg BitVec.toNat h
+    rw [selector_toNat, hW, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hs] at h'
+    exact beNat_inj (by simp [hl]) h'.symm
+  · intro h
+    apply BitVec.eq_of_toNat_eq
+    rw [selector_toNat, hW, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hs, h]
+
+/-- Calldata of exactly four bytes whose selector is `sel` is `sel`. -/
+theorem eq_of_selector (cd sel : List UInt8) (hlen : cd.length = 4)
+    (h : (List.range 4).map (byteAt cd) = sel) : cd = sel := by
+  rw [← h, ← take_four cd (by omega), List.take_of_length_le (by omega)]
+
+theorem sub_ne_zero {n m : Nat} (hn : n < 2 ^ 256) (hm : m < 2 ^ 256) (h : n ≠ m) :
+    ¬ (BitVec.ofNat 256 n - BitVec.ofNat 256 m = 0#256) := by
+  intro h'
+  have := congrArg BitVec.toNat h'
+  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn, Nat.mod_eq_of_lt hm] at this
+  omega
 
 end BarchanVerify.Proof

@@ -1,12 +1,14 @@
 /-!
 # The token bytes (RFC 0008 stage 3)
 
-The runtime and creation code of RFC 0007's primary `token` crate (solc 0.8.30, Cancun, optimizer
-off), built from `main` at `3a8d8e7`. The binder compares a build's whole `runtime.hex` and
-`creation.hex` against these lists. `token_alt` has no literal: no theorem covers it.
+The 1,462-byte runtime and 1,602-byte creation code of RFC 0007's primary `token` crate
+(solc 0.8.30, Cancun, optimizer off; updated under RFC 0021's `map_slot` caching). The binder
+compares a build's whole `runtime.hex` and `creation.hex` against these lists. The alternate
+`token_alt` crate's runtime and creation literals live in `TokenAltBytes.lean` and
+`TokenAltCreateBytes.lean` (RFC 0020 / RFC 0024).
 
-SHA-256 of the bytes: runtime `46eb3fc0ae2927f3474b63d85be14168eeb29c809c2d5c3574b42d2df6818ea5`,
-creation `4552b81286b07e83ef49cecbc6f696091f82ab0a6c909e1b489e4b536bf40257`.
+SHA-256 of the bytes: runtime `f342f14a0cca63f36b62c22b24b91238dfe9829e71e5db182c86f1446a4c67ee`,
+creation `c901430d72695b48ceacdd61933ce3fe5adeb729c0034877bf6de57b86041038`.
 -/
 
 namespace BarchanVerify.Runtimes

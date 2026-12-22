@@ -19,7 +19,7 @@
 # controls change one file or field of a resealed copy of the token: its creation code, the ABI,
 # an endpoint, the plan's roots, its events, the wrapper kind and the crate name.
 # Exit 0 only when every control behaves as expected. The kernel part rebuilds the token proofs
-# four times and takes several minutes each.
+# four times, up to LEAN_NUM_THREADS (default 4) at once.
 set -euo pipefail
 
 # shellcheck source=verification/lib.sh
@@ -32,7 +32,8 @@ token=$(cd "$1" && pwd); record=$(realpath -- "$2")
 token_alt=$(cd "$3" && pwd); record_alt=$(realpath -- "$4")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-(cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
+prepared_env=$work/env
+"$here/check.sh" --prepare-env "$prepared_env" >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 1; }
 verify=$here/.lake/build/bin/barchan-verify
 failures=0
 
@@ -90,33 +91,34 @@ open(path, "w").write(src)
 EOF
 }
 
-# The copy of the proof project the kernel controls rebuild. Its literal must round-trip.
-kernel=$work/kernel
-mkdir "$kernel"
-(cd "$here" && tar --exclude=./reports --exclude=./evidence -cf - .) | (cd "$kernel" && tar -xf -)
-cp "$kernel/BarchanVerify/TokenBytes.lean" "$work/TokenBytes.orig"
-literal "$kernel/BarchanVerify/TokenBytes.lean" "$token/runtime.hex" "$token/creation.hex"
-cmp -s "$kernel/BarchanVerify/TokenBytes.lean" "$work/TokenBytes.orig" ||
+# The literal the kernel controls rewrite must round-trip.
+cp "$here/BarchanVerify/TokenBytes.lean" "$work/TokenBytes.lean"
+literal "$work/TokenBytes.lean" "$token/runtime.hex" "$token/creation.hex"
+cmp -s "$work/TokenBytes.lean" "$here/BarchanVerify/TokenBytes.lean" ||
   { echo "FAIL the literal rewrite does not reproduce TokenBytes.lean" >&2; exit 1; }
 
-# kernel_rejects <dir>: the token proofs fail over these bytes. Prints the first error location.
+# kernel_rejects <dir> <kernel>: the token proofs in the project copy <kernel> fail over these bytes. Prints the
+# first error location.
 kernel_rejects() {
-  cp "$work/TokenBytes.orig" "$kernel/BarchanVerify/TokenBytes.lean"
+  local kernel=$2
   literal "$kernel/BarchanVerify/TokenBytes.lean" "$1/runtime.hex" "$1/creation.hex"
   "$verify" decode-facts "$1/runtime.hex" >"$kernel/BarchanVerify/Proof/TokenDecode.lean"
-  if (cd "$kernel" && lake build BarchanVerify.Proof.TokenCreate >"$work/kernel.log" 2>&1); then
+  if (cd "$kernel" && lake build BarchanVerify.Proof.TokenCreate >"$kernel.log" 2>&1); then
     return 1
   fi
-  grep -oE 'BarchanVerify/[A-Za-z/]+\.lean:[0-9]+' "$work/kernel.log" | head -1
+  # Only an error counts: a build that dies for another reason may still have logged a warning's location.
+  local at
+  at=$(sed -nE '/^error: BarchanVerify/{s|^error: ([A-Za-z/]+\.lean:[0-9]+).*|\1|p;q}' "$kernel.log")
+  [[ -n $at ]] && echo "$at"
 }
 
 # replay_disagrees <dir>: the model, run on these bytes, disagrees with the token record.
 replay_disagrees() {
   local status=0
-  "$verify" replay "$1/creation.hex" "$record" 0 1 2 >"$work/replay.tsv" 2>"$work/replay.err" || status=$?
+  "$verify" replay "$1/creation.hex" "$record" 0 1 2 >"$1.replay.tsv" 2>"$1.replay.err" || status=$?
   ((status == 2)) || return 1
   local cx
-  cx=$(awk -F'\t' '$2 !~ /^deploy/ && !($3 == $4 && $4 == $5 && $6 == "ok") { print $1 " " $2; exit }' "$work/replay.tsv")
+  cx=$(awk -F'\t' '$2 !~ /^deploy/ && !($3 == $4 && $4 == $5 && $6 == "ok") { print $1 " " $2; exit }' "$1.replay.tsv")
   [[ -n $cx ]] && echo "$cx"
 }
 
@@ -137,7 +139,7 @@ check_code() {
   local d=$1 status=0 err out
   shift
   out=$(mktemp -u "$work/report-XXXXXX")
-  err=$("$here/check.sh" "$d" "$@" --out "$out" 2>&1 >/dev/null) || status=$?
+  err=$("$here/check.sh" --prepared-env "$prepared_env" "$d" "$@" --out "$out" 2>&1 >/dev/null) || status=$?
   if ((status == 2)); then grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2
   else echo "exit $status"; fi
 }
@@ -146,21 +148,22 @@ report() {
   if (($1)); then echo "ok   $2"; else echo "FAIL $2"; failures=$((failures + 1)); fi
 }
 
-for m in allowance-keys omitted-debit self-credit zero-log; do
-  d=$work/$m
+# kernel_control <name> <kernel>: one mutant, on its own copies.
+kernel_control() {
+  local m=$1 d=$work/$1 ok=1 got line cx at
   cp -r "$token" "$d"
   mutate "$d" "$m"
   reseal "$d"
-  ok=1
   got=$(check_code "$d" --deployment "$record")
   line="$m: check.sh $got"
   [[ $got == RUNTIME_NOT_PROVED ]] || ok=0
   if cx=$(replay_disagrees "$d"); then line+="; model disagrees with the record at line $cx"
   else line+="; MODEL AGREES"; ok=0; fi
-  if at=$(kernel_rejects "$d"); then line+="; kernel rejects ($at)"
+  if at=$(kernel_rejects "$d" "$2"); then line+="; kernel rejects ($at)"
   else line+="; KERNEL ACCEPTS"; ok=0; fi
   report $ok "$line"
-done
+}
+run_kernel_controls allowance-keys omitted-debit self-credit zero-log
 
 # A constructor argument the record says was deployed but was not: the supply of the first
 # successful deployment, plus one.
@@ -244,9 +247,9 @@ binding_control crate-name MANIFEST_FIELD "$edit_json"'
 edit("build.json", lambda b: b["contract"].update(crate="not_token"))'
 
 # The primary report cannot be reused or overwritten.
-"$here/check.sh" "$token" --deployment "$record" --out "$work/primary" >/dev/null
+"$here/check.sh" --prepared-env "$prepared_env" "$token" --deployment "$record" --out "$work/primary" >/dev/null
 status=0
-err=$("$here/check.sh" "$token" --deployment "$record" --out "$work/primary" 2>&1 >/dev/null) || status=$?
+err=$("$here/check.sh" --prepared-env "$prepared_env" "$token" --deployment "$record" --out "$work/primary" 2>&1 >/dev/null) || status=$?
 report "$([[ $status == 2 && $err == *REPORT_EXISTS* ]] && echo 1 || echo 0)" "report-reuse: exit $status (expected REPORT_EXISTS)"
 
 if ((failures)); then echo "$failures control(s) misbehaved" >&2; exit 1; fi

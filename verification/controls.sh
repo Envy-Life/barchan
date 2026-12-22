@@ -1,14 +1,9 @@
-# shellcheck shell=bash disable=SC2154 # work, verify and here come from the sourcing script.
-# Negative-control helpers shared by mutants.sh and opt-mutants.sh. Source after lib.sh, with
-# `work` (a scratch directory), `verify` (the built barchan-verify) and `failures=0` set.
+# shellcheck shell=bash disable=SC2154 # work, prepared_env, verify and here come from the sourcing script.
+# Negative-control helpers shared by mutants.sh and opt-mutants.sh. Source after lib.sh, with `work` (a scratch
+# directory), `prepared_env` (from check.sh --prepare-env), `verify` (the built barchan-verify) and `failures=0` set.
 
-if [[ -n ${prepared_env:-} ]]; then
-  lean_path=$(<"$prepared_env/lean_path")
-  check_env_args=(--prepared-env "$prepared_env")
-else
-  lean_path=$(cd "$here" && lake env printenv LEAN_PATH)
-  check_env_args=()
-fi
+lean_path=$(project_lean_path)
+check_env_args=(--prepared-env "$prepared_env")
 jobs=${RATTLE_JOBS:-6}
 control_seq=0
 control_printed=0
@@ -93,74 +88,33 @@ queue_kernel_rejects() {
 # expect <name> <expected-code> <dir> [k]
 # expect <name> <expected-code> <dir> <layout> <lean-param> <table-cmd> <table-param>
 # With a layout (a bare k means `Layout k` and `table k`), the kernel must reject the runtime and
-# the model must show a counterexample against the reference. When `prepared_env` is set, check.sh
-# holds only a shared lock and runs concurrently inside the throttled worker pool up to $jobs
-# workers; otherwise check.sh runs serially while kernel_rejects + counterexample overlap.
+# the model must show a counterexample against the reference. Controls run concurrently on up to $jobs workers.
 expect() {
   local name=$1 code=$2 d=$3 layout=${4:-} param=${5:-} tcmd=${6:-} tparam=${7:-}
   if [[ -n $layout && -z $param ]]; then param=$layout; layout=Layout; tcmd=table; tparam=$param; fi
-  if [[ -n ${prepared_env:-} ]]; then
-    throttle_controls
-    local id=$((++control_seq))
-    (
-      set -euo pipefail
-      local err="" status=0 got=""
-      err=$("$here/check.sh" "${check_env_args[@]}" "$d" --out "$work/report-$name" 2>&1 >/dev/null) || status=$?
-      got=$(grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2 || true)
-      local line="$name: check.sh exit $status, $got (expected $code)"
-      local ok=1
-      [[ $status -eq 2 && $got == "$code" && ! -e $work/report-$name ]] || ok=0
-      if [[ -n $layout ]]; then
-        if kernel_rejects "$d" "$layout" "$param"; then line+="; kernel rejects $layout"; else line+="; KERNEL ACCEPTS"; ok=0; fi
-        local cx
-        cx=$(counterexample "$d" "$tcmd" "$tparam")
-        if [[ -n $cx ]]; then
-          local -a f
-          IFS=$'\t' read -r -a f <<<"$cx"
-          local n=${#f[@]}
-          local cd=${f[n-3]}
-          line+="; counterexample ${f[*]:0:n-3} calldata=${cd:0:12}…${cd: -4} model '${f[n-2]}' vs spec '${f[n-1]}'"
-        else
-          line+="; NO COUNTEREXAMPLE"; ok=0
-        fi
-      fi
-      if ((ok)); then
-        printf 'ok   %s\n' "$line" >"$work/job-$id.out"
-        printf '0\n' >"$work/job-$id.fail"
-      else
-        printf 'FAIL %s\n' "$line" >"$work/job-$id.out"
-        printf '1\n' >"$work/job-$id.fail"
-      fi
-    ) &
-    control_pids+=($!)
-    return
-  fi
-  local err status=0
-  err=$("$here/check.sh" "$d" --out "$work/report-$name" 2>&1 >/dev/null) || status=$?
-  local got
-  got=$(grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2 || true)
-  local line="$name: check.sh exit $status, $got (expected $code)"
-  local ok=1
-  [[ $status -eq 2 && $got == "$code" && ! -e $work/report-$name ]] || ok=0
-  if [[ -z $layout ]]; then
-    if ((ok)); then queue_line 0 "ok   $line"; else queue_line 1 "FAIL $line"; fi
-    return
-  fi
   throttle_controls
   local id=$((++control_seq))
   (
     set -euo pipefail
-    if kernel_rejects "$d" "$layout" "$param"; then line+="; kernel rejects $layout"; else line+="; KERNEL ACCEPTS"; ok=0; fi
-    local cx
-    cx=$(counterexample "$d" "$tcmd" "$tparam")
-    if [[ -n $cx ]]; then
-      local -a f
-      IFS=$'\t' read -r -a f <<<"$cx"
-      local n=${#f[@]}
-      local cd=${f[n-3]}
-      line+="; counterexample ${f[*]:0:n-3} calldata=${cd:0:12}…${cd: -4} model '${f[n-2]}' vs spec '${f[n-1]}'"
-    else
-      line+="; NO COUNTEREXAMPLE"; ok=0
+    local err="" status=0 got=""
+    err=$("$here/check.sh" "${check_env_args[@]}" "$d" --out "$work/report-$name" 2>&1 >/dev/null) || status=$?
+    got=$(grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2 || true)
+    local line="$name: check.sh exit $status, $got (expected $code)"
+    local ok=1
+    [[ $status -eq 2 && $got == "$code" && ! -e $work/report-$name ]] || ok=0
+    if [[ -n $layout ]]; then
+      if kernel_rejects "$d" "$layout" "$param"; then line+="; kernel rejects $layout"; else line+="; KERNEL ACCEPTS"; ok=0; fi
+      local cx
+      cx=$(counterexample "$d" "$tcmd" "$tparam")
+      if [[ -n $cx ]]; then
+        local -a f
+        IFS=$'\t' read -r -a f <<<"$cx"
+        local n=${#f[@]}
+        local cd=${f[n-3]}
+        line+="; counterexample ${f[*]:0:n-3} calldata=${cd:0:12}…${cd: -4} model '${f[n-2]}' vs spec '${f[n-1]}'"
+      else
+        line+="; NO COUNTEREXAMPLE"; ok=0
+      fi
     fi
     if ((ok)); then
       printf 'ok   %s\n' "$line" >"$work/job-$id.out"
@@ -181,7 +135,7 @@ finish_controls() {
     control_pids=()
   fi
   for ((i = control_printed + 1; i <= control_seq; i++)); do
-    if [[ ! -f $work/job-$i.out || ! -f $work/job-$i.fail ]]; then
+    if [[ ! -f $work/job-$i.out || ! -s $work/job-$i.fail ]]; then
       echo "FAIL control job $i did not complete"
       failures=$((failures + 1))
       continue
@@ -195,14 +149,8 @@ finish_controls() {
 
 fresh() { rm -rf "${work:?}/${1:?}"; cp -r "$2" "$work/$1"; echo "$work/$1"; }
 
-# The kernel template must accept the unmodified runtimes, so a rejection below is about the bytes.
-template_accepts() {
-  if kernel_rejects "$1" "$2" "$3"; then
-    echo "FAIL kernel template rejects the unmodified $2 $3 runtime" >&2; exit 1
-  fi
-}
-
-# Queue a template acceptance or cross-profile rejection check in parallel (bounded by $jobs).
+# Queue a template acceptance or cross-profile rejection check in parallel (bounded by $jobs). A template must accept
+# the unmodified runtimes, so that a rejection of a mutant is about its bytes.
 #   queue_template accept <dir> <layout> <param>
 #   queue_template reject <dir> <layout> <param>
 queue_template() {
