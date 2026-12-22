@@ -1,6 +1,6 @@
 # RFC 0028 evidence: the Barchan rename
 
-These files record the acceptance runs of [RFC 0028](../../../docs/rfcs/0028-barchan.md) on one machine (x86-64 Linux, 28 threads, 123 GiB), with the pins in [`tools.txt`](tools.txt). The baseline is `main` at `c8d7277` ([`baseline-revision.txt`](baseline-revision.txt)), before the rename. The renamed tree is `5c8dcf9` ([`renamed-revision.txt`](renamed-revision.txt)), the last code commit of the rename. Both checkouts were clean.
+These files record the acceptance runs of [RFC 0028](../../../docs/rfcs/0028-barchan.md) on one machine (x86-64 Linux, 28 threads, 123 GiB), with the pins in [`tools.txt`](tools.txt). The baseline is `main` at `c8d7277` ([`baseline-revision.txt`](baseline-revision.txt)), before the rename. The renamed tree is `5c8dcf9` ([`renamed-revision.txt`](renamed-revision.txt)), the last code commit of the rename. Both checkouts were clean. The branch was later rebased onto `main` after #75, which turned `5c8dcf9` into `17e3c01`. The two trees differ only in the documents #75 added or edited (RFCs 0029–0032, the parity roadmap, the RFC index, `AGENTS.md` and two skills), so every source, script, test and example is identical. Read `5c8dcf9` in the regenerated baselines' provenance as `17e3c01`.
 
 ## Clean installation
 
