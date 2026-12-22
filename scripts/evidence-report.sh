@@ -110,10 +110,17 @@ wave1=(stored_counter stored_add_two caller_a caller_b)
 # other three are what the optimized benchmark deploys.
 optimized=(counter add_two token token_alt pool)
 declare -A optimized_theorem=([counter]=counterOpt_correct [add_two]=addTwoOpt_correct)
-# Every crate under rattle/examples/, in name order.
+# Every crate under rattle/examples/, in name order. RFC 0030: a crate with a contract.barchan is a program, which
+# has no plan oracle, so it is built here and tested by the ignored lang_* suites. A crate with other .barchan files
+# is a library that programs import, and is proved through them.
 examples=()
+programs=()
 for dir in rattle/examples/*/; do
-  examples+=("$(basename "$dir")")
+  if [ -f "$dir/contract.barchan" ]; then
+    programs+=("$(basename "$dir")")
+  elif ! compgen -G "$dir*.barchan" > /dev/null; then
+    examples+=("$(basename "$dir")")
+  fi
 done
 
 # Every required check executed by this script, used to validate --skip / --only filters upfront before any
@@ -121,6 +128,9 @@ done
 known_checks=(doctor)
 for e in "${examples[@]}"; do
   known_checks+=("test-$e")
+done
+for e in "${programs[@]}"; do
+  known_checks+=("build-$e")
 done
 known_checks+=(
   build-json-binding
@@ -455,14 +465,15 @@ check() {
 # shellcheck disable=SC2329 # run through check
 build_json_binding() {
   local e sha='^[0-9a-f]{64}$' missing=0
-  for e in "${examples[@]}"; do
+  for e in "${examples[@]}" "${programs[@]}"; do
     jq -e --arg sha "$sha" '(.proof.status == "proved")
       and (.proof.crate.verified_mir.sha256 | test($sha)) and (.proof.crate.verified_mir.target | type == "string")
       and (.proof.crate.harness.sha256 | test($sha)) and (.proof.crate.harness.target | type == "string")
       and (.inputs.crate_mir.sha256 | test($sha))' "$out/artifacts/$e/build.json" > /dev/null ||
       { echo "$e: build.json lacks the verified MIR, harness or .rtm"; missing=$((missing + 1)); }
   done
-  echo "$((${#examples[@]} - missing)) of ${#examples[@]} build.json files record the binding"
+  local total=$((${#examples[@]} + ${#programs[@]}))
+  echo "$((total - missing)) of $total build.json files record the binding"
   [ "$missing" -eq 0 ]
 }
 
@@ -561,6 +572,9 @@ for e in "${examples[@]}"; do
   record_args=()
   if [[ " ${recorded[*]} " == *" $e "* ]]; then record_args=(--record "$out/records/$e-deployment.json"); fi
   check "test-$e" "$bin" test "rattle/examples/$e" --out "$out/artifacts" "${record_args[@]}"
+done
+for e in "${programs[@]}"; do
+  check "build-$e" "$bin" build "rattle/examples/$e" --out "$out/artifacts"
 done
 check build-json-binding build_json_binding
 
@@ -747,7 +761,7 @@ check first-contract scripts/first-contract-check.sh
 
 # The digests of everything each build published.
 printf 'example\tfile\tsha256\n' > "$out/digests.tsv"
-for e in "${examples[@]}"; do
+for e in "${examples[@]}" "${programs[@]}"; do
   dir=$out/artifacts/$e
   [ -d "$dir" ] || continue
   for f in "$dir"/*; do

@@ -17,8 +17,10 @@ use super::{ClaimedManifest, LoadedArtifactDir, ScratchDir, decode_hex_file, ens
 use crate::RATTLE_REVISION;
 use crate::artifacts::{self, PROVED, sha256_hex};
 use crate::codegen;
+use crate::diagnostics::Stage;
 use crate::guard;
 use crate::inputs::{self, digest};
+use crate::lang::publish;
 use crate::mir::analysis::{self, Model, Shape};
 use crate::mir::export::{self, CompilerHash, Export};
 use crate::mir::ir::{IntTy, Ty};
@@ -353,6 +355,9 @@ pub fn verify(opts: &VerifyOptions<'_>) -> Result<VerifyReport> {
         .with_context(|| format!("no evidence directory at {}", opts.evidence_path.display()))?;
 
     let (bundle_json, artifact_dir) = resolve_evidence_input(&evidence_root)?;
+    for dir in [opts.project_dir, &artifact_dir] {
+        publish::refuse_program(Stage::Verify, "verify", dir)?;
+    }
     if let Some(out_path) = opts.out_report {
         ensure_outside_dir(out_path, &evidence_root, "evidence directory")?;
         ensure_outside_dir(out_path, &artifact_dir, "artifact directory")?;

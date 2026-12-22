@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::address::Address;
 use crate::contract::{self, Plan};
 use crate::declare;
+use crate::lang;
 
 /// The configuration's file name, in the crate's directory.
 pub const FILE: &str = "EVM.json";
@@ -152,9 +153,12 @@ impl Wrapper {
     }
 
     /// Reads `<crate_dir>/EVM.json` or, for RFC 0017's declarations, `<crate_dir>/CONTRACT`, whichever is
-    /// `present`. Both at once are ambiguous. A directory, a dangling symlink or an unreadable file is an error,
-    /// not an absent configuration.
+    /// `present`. Both at once are ambiguous, and so is either beside a program (RFC 0030), which has no wrapper. A
+    /// directory, a dangling symlink or an unreadable file is an error, not an absent configuration.
     pub fn load(crate_dir: &Path) -> Result<Option<WrapperFile>> {
+        if is_program(crate_dir)? {
+            bail!("{} holds a program ({}), not a contract plan", crate_dir.display(), lang::FILE);
+        }
         let json = present(crate_dir)?;
         let declared = present_named(crate_dir, declare::FILE)?;
         if json && declared {
@@ -206,6 +210,24 @@ impl Wrapper {
 /// it fails instead of selecting the pure ABI. An entry that cannot be checked is an error.
 pub fn present(dir: &Path) -> Result<bool> {
     present_named(dir, FILE)
+}
+
+/// Whether `dir` holds a program's `contract.barchan` (RFC 0030). Fails if it also holds another configuration.
+pub fn is_program(dir: &Path) -> Result<bool> {
+    if !present_named(dir, lang::FILE)? {
+        return Ok(false);
+    }
+    for source in Source::ALL {
+        if present_named(dir, source.file_name())? {
+            bail!(
+                "{} has both {} and {}; keep one, since either alone configures the contract",
+                dir.display(),
+                lang::FILE,
+                source.file_name()
+            );
+        }
+    }
+    Ok(true)
 }
 
 /// Whether `dir` holds an entry called `name`, by `present`'s rules.

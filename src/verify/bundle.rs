@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use super::identities::{CanonicalIdentities, compute_identities_from_loaded};
 use super::{LoadedArtifactDir, ensure_outside_dir};
 use crate::artifacts::{self, PROVED};
+use crate::diagnostics::Stage;
+use crate::lang::publish;
 use crate::project::{self, Freshness};
 use crate::tools::solc::Profile;
 use crate::wrapper;
@@ -49,10 +51,12 @@ pub struct EvidenceResult {
 /// Packages a current, proved build of `opts.project_dir` into a self-contained portable evidence bundle
 /// at `opts.bundle_dir` containing zero absolute paths.
 pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
+    publish::refuse_program(Stage::Evidence, "evidence", opts.project_dir)?;
     let inspected = project::inspect_target(opts.project_dir, opts.build_out_root, Some(opts.profile), false)?;
     let crate_name = inspected.name;
     let artifact_dir = inspected.artifact_dir;
     let status = inspected.status;
+    publish::refuse_program(Stage::Evidence, "evidence", &artifact_dir)?;
 
     match status.status {
         Freshness::Absent => {
