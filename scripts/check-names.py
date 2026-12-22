@@ -65,6 +65,21 @@ def scan_file(path, label):
     return hits
 
 
+def link_target_within(link, top):
+    """The part of LINK's target that the scan is responsible for.
+
+    A relative target is checked whole. An absolute one (a project overlay points into its installation) is
+    checked only below TOP: the directories above it belong to the machine, not to the output.
+    """
+    target = os.readlink(link)
+    if not os.path.isabs(target):
+        return target
+    top = os.path.abspath(top)
+    if os.path.commonpath([top, target]) == top:
+        return os.path.relpath(target, top)
+    return ""
+
+
 def main(args):
     problems = []
     if args:
@@ -76,8 +91,9 @@ def main(args):
                     label = os.path.join(top, rel)
                     if FORMER.search(rel):
                         problems.append(f"{label}: former name in path")
-                    if os.path.islink(full) and FORMER.search(os.readlink(full)):
-                        problems.append(f"{label}: former name in symlink target")
+                    if os.path.islink(full):
+                        if FORMER.search(link_target_within(full, top)):
+                            problems.append(f"{label}: former name in symlink target")
                     elif name in filenames:
                         problems.extend(scan_file(full, label))
     else:
