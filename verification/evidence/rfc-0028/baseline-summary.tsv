@@ -1,0 +1,90 @@
+check	status	detail
+doctor	pass	ok   bazel is 9.3.1
+test-add_two	pass	EVM tests: 13 passed, 0 failed
+test-balance_math	pass	EVM tests: 16 passed, 0 failed
+test-balance_math_alt	pass	EVM tests: 16 passed, 0 failed
+test-caller_a	pass	EVM tests: 33 passed, 0 failed
+test-caller_b	pass	EVM tests: 33 passed, 0 failed
+test-counter	pass	EVM tests: 13 passed, 0 failed
+test-ledger	pass	EVM tests: 384 passed, 0 failed
+test-ledger_alt	pass	EVM tests: 384 passed, 0 failed
+test-managed_token	pass	EVM tests: 46884 passed, 0 failed
+test-managed_token_alt	pass	EVM tests: 46884 passed, 0 failed
+test-pool	pass	EVM tests: 491295 passed, 0 failed
+test-pool_alt	pass	EVM tests: 491295 passed, 0 failed
+test-quote	pass	EVM tests: 13 passed, 0 failed
+test-quote_alt	pass	EVM tests: 13 passed, 0 failed
+test-steps	pass	EVM tests: 22 passed, 0 failed
+test-stored_add_two	pass	EVM tests: 14 passed, 0 failed
+test-stored_counter	pass	EVM tests: 13 passed, 0 failed
+test-token	pass	EVM tests: 36969 passed, 0 failed
+test-token_alt	pass	EVM tests: 36969 passed, 0 failed
+test-word_div	pass	EVM tests: 10 passed, 0 failed
+test-word_div_alt	pass	EVM tests: 10 passed, 0 failed
+test-word_math	pass	EVM tests: 28 passed, 0 failed
+test-word_math_alt	pass	EVM tests: 28 passed, 0 failed
+build-json-binding	pass	23 of 23 build.json files record the binding
+deployments-pool	pass	EVM tests: 491295 passed, 0 failed
+deployments-pool_alt	pass	EVM tests: 491295 passed, 0 failed
+deployments-reference-pool	pass	EVM tests: 491255 passed, 0 failed
+deployments-reference-full	pass	EVM tests: 491189 passed, 0 failed
+benchmark-run-1	pass	benchmark MD:   $OUT/benchmarks/run1.md
+benchmark-run-2	pass	benchmark JSON: $OUT/benchmarks/run2.json
+benchmark-reproducibility	pass	reproduced (default): 5 contracts and 20 operations per comparison match in digests, lengths and gasUsed
+test-optimized-counter	pass	EVM tests: 13 passed, 0 failed
+test-optimized-add_two	pass	EVM tests: 13 passed, 0 failed
+test-optimized-token	pass	EVM tests: 36969 passed, 0 failed
+test-optimized-token_alt	pass	EVM tests: 36969 passed, 0 failed
+test-optimized-pool	pass	EVM tests: 491295 passed, 0 failed
+benchmark-optimized-run-1	pass	benchmark MD:   $OUT/benchmarks/optimized-run1.md
+benchmark-optimized-run-2	pass	benchmark JSON: $OUT/benchmarks/optimized-run2.json
+benchmark-optimized-reproducibility	pass	reproduced (optimized): 5 contracts and 20 operations per comparison match in digests, lengths and gasUsed
+cargo-fmt	pass	no output
+cargo-clippy	pass	0 warnings or errors
+cargo-test	pass	294 passed, 55 ignored
+cargo-test-ignored	pass	55 passed, 0 ignored
+shellcheck	pass	no output
+rustdoc	pass	0 warnings or errors
+check-docs	pass	check-docs: ok, 70 Markdown files
+translate-counter	pass	output:       $OUT/translated/counter
+translate-add_two	pass	output:       $OUT/translated/add_two
+lean-translated-counter	pass	proved: RattleVerify.Proof.counter_correct (k=1; source proof claimed unchecked by build.json, not re-checked)
+lean-translated-add_two	pass	proved: RattleVerify.Proof.addTwo_correct (k=2; source proof claimed unchecked by build.json, not re-checked)
+lean-proved-counter	pass	proved: RattleVerify.Proof.counter_correct (k=1; source proof claimed proved by build.json, not re-checked)
+lean-proved-add_two	pass	proved: RattleVerify.Proof.addTwo_correct (k=2; source proof claimed proved by build.json, not re-checked)
+lean-proved-counter-optimized	pass	proved: RattleVerify.Proof.counterOpt_correct (k=1; source proof claimed proved by build.json, not re-checked)
+lean-proved-add_two-optimized	pass	proved: RattleVerify.Proof.addTwoOpt_correct (k=2; source proof claimed proved by build.json, not re-checked)
+opt-mutants	pass	70 ok, 0 FAIL
+lean-proved-quote	pass	proved: AutoProof.runtime_correct and AutoProof.create_correct (automatic, family=pure-u16-piecewise; source proof claimed proved by build.json, not re-checked)
+lean-proved-quote_alt	pass	proved: AutoProof.runtime_correct and AutoProof.create_correct (automatic, family=pure-u16-piecewise; source proof claimed proved by build.json, not re-checked)
+auto-mutants	pass	33 ok, 0 FAIL
+lean-proved-stored_counter	pass	proved: RattleVerify.Proof.storedCounter_correct and RattleVerify.Proof.create_installs (k=1; source proof claimed proved by build.json, not re-checked)
+lean-proved-stored_add_two	pass	proved: RattleVerify.Proof.storedAddTwo_correct and RattleVerify.Proof.create_installs (k=2; source proof claimed proved by build.json, not re-checked)
+lean-proved-caller_a	pass	proved: RattleVerify.Proof.callerA_correct and RattleVerify.Proof.create_installs (k=1; source proof claimed proved by build.json, not re-checked)
+lean-proved-caller_b	pass	proved: RattleVerify.Proof.callerB_correct and RattleVerify.Proof.create_installs (k=1; source proof claimed proved by build.json, not re-checked)
+lean-mutants	pass	52 ok, 0 FAIL
+anvil-counter	pass	results: $OUT/evidence/anvil-counter
+anvil-add_two	pass	results: $OUT/evidence/anvil-add_two
+anvil-stored_counter	pass	results: $OUT/evidence/anvil-stored_counter
+anvil-stored_add_two	pass	results: $OUT/evidence/anvil-stored_add_two
+anvil-caller_a	pass	results: $OUT/evidence/anvil-caller_a
+anvil-caller_b	pass	results: $OUT/evidence/anvil-caller_b
+opcodes	pass	agree: 187 programs, model = Anvil
+replay-token	pass	results: $OUT/evidence/replay-token
+replay-token_alt	pass	results: $OUT/evidence/replay-token_alt
+lean-proved-token	pass	proved: RattleVerify.Proof.TokenStep.token_step and RattleVerify.Proof.TokenCreate.token_create (k=0; source proof claimed proved by build.json, not re-checked)
+lean-proved-token_alt	pass	proved: RattleVerify.Proof.TokenAltCorrect.tokenAlt_step and RattleVerify.Proof.TokenAltCreate.tokenAlt_create (k=0; source proof claimed proved by build.json, not re-checked)
+compare-evidence	pass	ok replay-token_alt
+token-mutants	pass	21 ok, 0 FAIL
+lean-proved-pool	pass	proved: RattleVerify.Proof.PoolCorrect.swapXForY_correct and RattleVerify.Proof.PoolCreate.pool_create (k=0; source proof claimed proved by build.json, not re-checked)
+pool-mutants	pass	8 ok, 0 FAIL
+lean-proved-swap	pass	proved: RattleVerify.Proof.SwapSettlement.swapXForY_settlement_token_tokenAlt (3-contract swap; source proofs claimed pool=proved, token_x=proved, token_y=proved by build.json, not re-checked)
+lean-proved-swap-swapped	pass	proved: RattleVerify.Proof.SwapSettlement.swapXForY_settlement_tokenAlt_token (3-contract swap; source proofs claimed pool=proved, token_x=proved, token_y=proved by build.json, not re-checked)
+lean-proved-swap-optimized	pass	proved: RattleVerify.Proof.SwapSettlementOpt.swapXForY_opt_settlement_token_tokenAlt (3-contract swap; source proofs claimed pool=proved, token_x=proved, token_y=proved by build.json, not re-checked)
+lean-proved-swap-optimized-swapped	pass	proved: RattleVerify.Proof.SwapSettlementOpt.swapXForY_opt_settlement_tokenAlt_token (3-contract swap; source proofs claimed pool=proved, token_x=proved, token_y=proved by build.json, not re-checked)
+swap-mutants	pass	24 ok, 0 FAIL
+lean-proved-exchange	pass	proved: RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle_token_tokenAlt (3-contract exchange lifecycle; source proofs claimed pool=proved, token_x=proved, token_y=proved by build.json, not re-c
+lean-proved-exchange-swapped	pass	proved: RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle_tokenAlt_token (3-contract exchange lifecycle; source proofs claimed pool=proved, token_x=proved, token_y=proved by build.json, not re-c
+exchange-mutants	pass	15 ok, 0 FAIL
+failure-cases	pass	48 PASS, 0 FAIL
+first-contract	pass	22 PASS, 0 FAIL

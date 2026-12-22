@@ -1,0 +1,209 @@
+{
+  "schema": "barchan.verification/1",
+  "verdict": "pass",
+  "no_cache": false,
+  "identities": {
+    "program": {
+      "crate_name": "rfc_stored_counter",
+      "item": "rfc_stored_counter::increment",
+      "item_id": "168434099807194914",
+      "items": [
+        {
+          "item": "rfc_stored_counter::increment",
+          "item_id": "168434099807194914"
+        }
+      ],
+      "sources_sha256": "2de6d7d95878c78e2ca867a3d9b2ec59006e1fc18a928ef55c3aa3ad7f4eeb7b",
+      "verified_mir_sha256": "310f8f692c6f06ba601c2b3a4e013a8459f0c45fb60233c831e3c4d3ec017583",
+      "mir_export_sha256": "776ad032f0b9cafe1a7248bf4eb9386adc5e0605f2c474b36816441a3ac391bd",
+      "lean_mir_term": "{ ty := .u8, ops := [.assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17), .ret (.copy 1)] }",
+      "lean_mir_term_sha256": "78dfa324e5e97aa29bda0a0cfe545b2fb278377d87a2e94afcfe33ef27ec148a",
+      "mir_to_lean_map": [
+        {
+          "loc": "op 0",
+          "mir_line": "op 0 assign 1 binary add strict u8 copy 0 const u8 17",
+          "lean_term": ".assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17)"
+        },
+        {
+          "loc": "op 1",
+          "mir_line": "op 1 return copy 1",
+          "lean_term": ".ret (.copy 1)"
+        }
+      ]
+    },
+    "abi": {
+      "abi_sha256": "6f9c2681bd8db82e1e29f0b2b5eb22778715dca6acc56fc0cc714b432a16452f",
+      "endpoints": [
+        {
+          "name": "get",
+          "signature": "get()",
+          "selector": "0x6d4ce63c",
+          "mutability": "view"
+        },
+        {
+          "name": "increment",
+          "signature": "increment()",
+          "selector": "0xd09de08a",
+          "mutability": "nonpayable"
+        }
+      ]
+    },
+    "configuration": {
+      "kind": "stored-counter",
+      "wrapper_sha256": "95362a780bbd7195e7c47968c24511d85096c179f0066bdeebbd371d2f2e2791",
+      "declare_sha256": null
+    },
+    "profile": {
+      "name": "default",
+      "evm": {
+        "target": "cancun",
+        "optimizer": false
+      },
+      "solc_version": "0.8.30+commit.73712a01",
+      "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+      "compiler_source_hash": "178810e5606b0129"
+    },
+    "runtime": {
+      "runtime_file_sha256": "d335687fc828cb6da9b61afa75f20d8e6cc02c62f73c360c385f9aa5c9ae693c",
+      "runtime_bytes_sha256": "e7401090a4276a2b11760960983b849cd83438d08fc9274e4022733ca747ba0c",
+      "runtime_len": 131,
+      "creation_file_sha256": "dcd0f455b512c1aad6580478ba8e20d17ef8b747f6bfca69e897ddd076bef233",
+      "creation_bytes_sha256": "1b4eef277b16d36c29681f64989098d6f3686dbd4e47bb00af901c7b716dc8d5",
+      "creation_len": 142,
+      "yul_sha256": "b792d1d66a9dd9fdf496fabd15e4285958d78ac0afef9a2b77c0d442f20cfeda"
+    }
+  },
+  "failed_claims": [],
+  "unchecked_claims": [],
+  "claims": {
+    "artifact_integrity": {
+      "status": "pass",
+      "code": null,
+      "detail": "build.json schema, 6 output digests, and `default` profile verified",
+      "details": {
+        "schema": "barchan.build/3",
+        "profile": "default",
+        "outputs_checked": 6,
+        "bundle_checked": true
+      }
+    },
+    "source_proof": {
+      "status": "pass",
+      "code": null,
+      "detail": "fresh Rattle source proof passed for //gen/project/rfc_stored_counter:rfc_stored_counter and matched committed sources",
+      "details": {
+        "target": "//gen/project/rfc_stored_counter:rfc_stored_counter",
+        "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+        "compiler_source_hash": "178810e5606b0129",
+        "sources_sha256": "2de6d7d95878c78e2ca867a3d9b2ec59006e1fc18a928ef55c3aa3ad7f4eeb7b",
+        "no_cache": false
+      }
+    },
+    "verdict_mir_correspondence": {
+      "status": "pass",
+      "code": null,
+      "detail": "fresh Rattle verdict verified_mir and mir.txt match claimed artifacts byte-for-byte",
+      "details": {
+        "fresh_verified_mir_sha256": "310f8f692c6f06ba601c2b3a4e013a8459f0c45fb60233c831e3c4d3ec017583",
+        "claimed_verified_mir_sha256": "310f8f692c6f06ba601c2b3a4e013a8459f0c45fb60233c831e3c4d3ec017583",
+        "fresh_mir_export_sha256": "776ad032f0b9cafe1a7248bf4eb9386adc5e0605f2c474b36816441a3ac391bd",
+        "claimed_mir_export_sha256": "776ad032f0b9cafe1a7248bf4eb9386adc5e0605f2c474b36816441a3ac391bd",
+        "lean_mir_term": "{ ty := .u8, ops := [.assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17), .ret (.copy 1)] }",
+        "lean_mir_term_sha256": "78dfa324e5e97aa29bda0a0cfe545b2fb278377d87a2e94afcfe33ef27ec148a",
+        "mir_to_lean_map": [
+          {
+            "loc": "op 0",
+            "mir_line": "op 0 assign 1 binary add strict u8 copy 0 const u8 17",
+            "lean_term": ".assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17)"
+          },
+          {
+            "loc": "op 1",
+            "mir_line": "op 1 return copy 1",
+            "lean_term": ".ret (.copy 1)"
+          }
+        ],
+        "lean_report_mir_term": "{ ty := .u8, ops := [.assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17), .ret (.copy 1)] }",
+        "lean_report_mir_term_exact_match": true
+      }
+    },
+    "guard_proof": {
+      "status": "pass",
+      "code": null,
+      "detail": "freshly generated EVM guard crate proved in Rattle and matched claimed guard specification",
+      "details": {
+        "target": "//gen/rfc_stored_counter_evm_guard:proved",
+        "fresh_guard_theorem_sha256": "73f8421976f18444b5ddb33158234550ac301f9a2f2f0100974d2c6fcf09b21c",
+        "functions": [
+          {
+            "function": "rfc_stored_counter::increment",
+            "requires_max": "238",
+            "ensures_offset": "17"
+          }
+        ]
+      }
+    },
+    "artifact_reproduction": {
+      "status": "pass",
+      "code": null,
+      "detail": "ABI, configuration, Yul, creation (142 bytes), and runtime (131 bytes) reproduced byte-for-byte under `default` profile",
+      "details": {
+        "profile": "default",
+        "solc": "0.8.30+commit.73712a01",
+        "creation_bytes_sha256": "1b4eef277b16d36c29681f64989098d6f3686dbd4e47bb00af901c7b716dc8d5",
+        "runtime_bytes_sha256": "e7401090a4276a2b11760960983b849cd83438d08fc9274e4022733ca747ba0c",
+        "creation_len": 142,
+        "runtime_len": 131
+      }
+    },
+    "lean_runtime_proof": {
+      "status": "pass",
+      "code": null,
+      "detail": "Lean runtime proof kernel-checked (AutoProof.runtime_correct)",
+      "details": {
+        "theorem": "AutoProof.runtime_correct",
+        "theorems": [
+          "AutoProof.runtime_correct",
+          "AutoProof.create_correct",
+          "AutoProof.invalid_slot",
+          "AutoProof.get_readonly",
+          "AutoProof.untouched_slots",
+          "AutoProof.rollback",
+          "AutoProof.sequence_preserves"
+        ],
+        "creation_theorem": "AutoProof.create_correct",
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "leanchecker": "ok: every BarchanVerify module, replayed earlier for this environment; ok: AutoProof.olean",
+        "toolchain": "leanprover/lean4:v4.33.1",
+        "scope": "Automatic kernel-checked RFC 0026 proof over these exact runtime and creation bytes on the BarchanVerify.Evm Cancun-subset model (runTx with fuel 256, create with fuel 8). Proves exact agreement with AutoMir.ofStoredMir on every valid single-frame call (get() and increment(), invalid slot values ≥ 256, nonzero value, malformed calldata), read-only get(), untouched slots k ≠ 0, full rollback on revert, and multi-call sequence preservation of CounterRel. Excludes gas accounting (including EIP-2200 SSTORE stipend), multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation.",
+        "assumptions": [
+          "single-frame execution on BarchanVerify.Evm Cancun-subset model with fuel = 256",
+          "call.Valid: call.calldata.length < 2^256 (arbitrary call value, caller, origin, address, keccak, and initial storage including invalid slot 0 values ≥ 256)",
+          "stored-counter slot 0 with get() (0x6d4ce63c) and increment() (0xd09de08a); all slots k ≠ 0 remain untouched",
+          "creation code runs with fuel = 8 and returns exact runtime bytes with untouched storage and empty logs",
+          "excludes gas accounting (including EIP-2200 SSTORE stipend), multi-frame execution, and checked-to-exported MIR correspondence"
+        ],
+        "lean_mir_term": "{ ty := .u8, ops := [.assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17), .ret (.copy 1)] }"
+      }
+    },
+    "deployment_check": {
+      "status": "pass",
+      "code": null,
+      "detail": "deployed bytecode matches expected runtime byte-for-byte (131 bytes)",
+      "details": {
+        "source": {
+          "kind": "rpc",
+          "rpc_url": "http://127.0.0.1:22744",
+          "address": "0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9"
+        },
+        "expected_runtime_bytes_sha256": "e7401090a4276a2b11760960983b849cd83438d08fc9274e4022733ca747ba0c",
+        "observed_deployed_bytes_sha256": "e7401090a4276a2b11760960983b849cd83438d08fc9274e4022733ca747ba0c",
+        "expected_len": 131,
+        "observed_len": 131
+      }
+    }
+  }
+}

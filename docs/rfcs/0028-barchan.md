@@ -1,6 +1,6 @@
 # RFC 0028 · Rename the project to Barchan
 
-**Status** Proposed · **Date** 2026-12-22 · **Baseline** `fde7f5d` · **Builds on** [standalone projects](0023-developer-experience.md) and [independent verification](0026-wave-7-independent-verification.md)
+**Status** Implemented ([evidence](../../verification/evidence/rfc-0028/README.md)) · **Date** 2026-12-22 · **Baseline** `fde7f5d` · **Builds on** [standalone projects](0023-developer-experience.md) and [independent verification](0026-wave-7-independent-verification.md)
 
 A developer should be able to install Barchan, write a contract in Rattle, deploy it on local Anvil and hand the evidence to another Barchan user without knowing the former project name. The rename reaches every project-owned interface, including generated files and the tools that read them. Contract behavior and proof coverage stay the same.
 

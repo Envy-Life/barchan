@@ -1,5 +1,5 @@
 {
-  "schema": "rattle-evm.replay/2",
+  "schema": "barchan.replay/2",
   "result": "agree",
   "crate": "token",
   "steps": 561,
@@ -15,12 +15,12 @@
     "hardfork": "cancun",
     "anvil": "1.5.1"
   },
-  "method": "every recorded step through RattleVerify.Evm (create, then runTx on the installed runtime) and Spec.Token, with Keccak.keccak256 as the hash",
+  "method": "every recorded step through BarchanVerify.Evm (create, then runTx on the installed runtime) and Spec.Token, with Keccak.keccak256 as the hash",
   "columns": "line, text, model, recorded (status output logs), spec, storage words listed after the step",
   "provenance": {
-    "revision": "ac39372e96ec8555bd04f28118e08aa3325cb16d",
+    "revision": "5c8dcf9675ca6c8470b54e3358135778601b5a4b",
     "verification_clean": true,
-    "build_json_sha256": "be4b27aa814a852398673180c1079177ceb71792793977fb95563b3ebbacd168",
+    "build_json_sha256": "e6dd74c91003ebe84f7d09b49511768e2c7791aa647b19eb4191692d6c0e2607",
     "invocation": "verification/replay.sh <artifact-dir> --record <deployment.json> --out <new-dir>"
   }
 }
