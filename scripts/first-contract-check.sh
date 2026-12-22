@@ -49,11 +49,11 @@ foundry_script=$repo_root/examples/foundry-first-contract/run.sh
 command -v python3 > /dev/null 2>&1 || { echo "first-contract-check: missing python3" >&2; exit 1; }
 command -v cargo > /dev/null 2>&1 || { echo "first-contract-check: missing cargo" >&2; exit 1; }
 
-# Load pinned toolchain environment variables (PATH, RATTLE_EVM_SOLC/BAZEL/ANVIL/FORGE/MODULE).
+# Load pinned toolchain environment variables (PATH, BARCHAN_SOLC/BAZEL/ANVIL/FORGE/MODULE).
 eval "$("$setup_script" --env)"
 
 # Always run external projects in a fresh directory outside the compiler checkout.
-work=$(mktemp -d "${TMPDIR:-/tmp}/rattle-evm-rfc0023.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/barchan-rfc0023.XXXXXX")
 case "$work/" in
   "$repo_root/"*)
     echo "first-contract-check: temp work dir $work must be outside checkout $repo_root" >&2
@@ -206,8 +206,8 @@ cleanup() {
     watch_pid=""
   fi
 
-  if [ -n "$cold_bazel_base" ] && [ -d "$cold_bazel_base" ] && [ -n "${RATTLE_EVM_BAZEL:-}" ]; then
-    (cd "$repo_root/rattle" && "$RATTLE_EVM_BAZEL" --output_base="$cold_bazel_base" shutdown > /dev/null 2>&1) || true
+  if [ -n "$cold_bazel_base" ] && [ -d "$cold_bazel_base" ] && [ -n "${BARCHAN_BAZEL:-}" ]; then
+    (cd "$repo_root/rattle" && "$BARCHAN_BAZEL" --output_base="$cold_bazel_base" shutdown > /dev/null 2>&1) || true
   fi
 
   # Remove every generated package staged or created during this check so the checkout stays clean.
@@ -454,14 +454,14 @@ PY
 }
 
 # ---------------------------------------------------------------------------
-# 0. Build rattle-evm binary
+# 0. Build barchan binary
 # ---------------------------------------------------------------------------
-step_start "00-cargo-build" "Build rattle-evm binary (cargo build --locked)"
+step_start "00-cargo-build" "Build barchan binary (cargo build --locked)"
 run_capture "$log_dir/00-cargo-build.out" "$log_dir/00-cargo-build.err" \
   cargo build --locked --manifest-path "$repo_root/Cargo.toml"
 assert_rc 0 "$log_dir/00-cargo-build.out" "$log_dir/00-cargo-build.err"
-rattle_evm=$repo_root/target/debug/rattle-evm
-[ -x "$rattle_evm" ] || fail_step "expected executable $rattle_evm"
+barchan=$repo_root/target/debug/barchan
+[ -x "$barchan" ] || fail_step "expected executable $barchan"
 step_pass
 
 # ---------------------------------------------------------------------------
@@ -480,15 +480,15 @@ for needle in ("Linux x86_64", "solc", "bazel", "foundry", "Rattle"):
 PY
 step_pass
 
-step_start "01b-doctor-ok" "rattle-evm doctor --format json passes all 8 checks"
-run_capture "$log_dir/01b-doctor-ok.json" "$log_dir/01b-doctor-ok.err" "$rattle_evm" doctor --format json
+step_start "01b-doctor-ok" "barchan doctor --format json passes all 8 checks"
+run_capture "$log_dir/01b-doctor-ok.json" "$log_dir/01b-doctor-ok.err" "$barchan" doctor --format json
 assert_rc 0 "$log_dir/01b-doctor-ok.json" "$log_dir/01b-doctor-ok.err"
 python3 -I - "$log_dir/01b-doctor-ok.json" << 'PY' || fail_step "doctor JSON assertion failed" "$log_dir/01b-doctor-ok.json"
 import json
 import sys
 
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-assert doc["schema"] == "rattle-evm.diagnostic/1", doc["schema"]
+assert doc["schema"] == "barchan.diagnostic/1", doc["schema"]
 assert doc["command"] == "doctor", doc["command"]
 assert doc["ok"] is True, doc["ok"]
 assert doc["exit_code"] == 0, doc["exit_code"]
@@ -499,16 +499,16 @@ assert not bad, f"failing doctor checks: {bad}"
 PY
 step_pass
 
-step_start "01c-doctor-missing-solc" "rattle-evm doctor diagnoses missing solc (exit 3)"
+step_start "01c-doctor-missing-solc" "barchan doctor diagnoses missing solc (exit 3)"
 run_capture "$log_dir/01c-doctor-missing.json" "$log_dir/01c-doctor-missing.err" \
-  "$rattle_evm" doctor --format json --solc /nonexistent/solc
+  "$barchan" doctor --format json --solc /nonexistent/solc
 assert_rc 3 "$log_dir/01c-doctor-missing.json" "$log_dir/01c-doctor-missing.err"
 python3 -I - "$log_dir/01c-doctor-missing.json" << 'PY' || fail_step "missing_tool assertion failed" "$log_dir/01c-doctor-missing.json"
 import json
 import sys
 
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-assert doc["schema"] == "rattle-evm.diagnostic/1"
+assert doc["schema"] == "barchan.diagnostic/1"
 assert doc["ok"] is False
 assert doc["exit_code"] == 3
 diag = doc["diagnostic"]
@@ -518,7 +518,7 @@ assert "--only solc" in diag["next_action"], diag["next_action"]
 PY
 step_pass
 
-step_start "01d-doctor-mismatched-solc" "rattle-evm doctor diagnoses mismatched solc 0.8.29 (exit 3)"
+step_start "01d-doctor-mismatched-solc" "barchan doctor diagnoses mismatched solc 0.8.29 (exit 3)"
 fake_solc=$work/fake-solc
 cat > "$fake_solc" << 'EOF'
 #!/bin/sh
@@ -527,14 +527,14 @@ echo "Version: 0.8.29+commit.ab55807c.Linux.g++"
 EOF
 chmod +x "$fake_solc"
 run_capture "$log_dir/01d-doctor-mismatch.json" "$log_dir/01d-doctor-mismatch.err" \
-  "$rattle_evm" doctor --format json --solc "$fake_solc"
+  "$barchan" doctor --format json --solc "$fake_solc"
 assert_rc 3 "$log_dir/01d-doctor-mismatch.json" "$log_dir/01d-doctor-mismatch.err"
 python3 -I - "$log_dir/01d-doctor-mismatch.json" << 'PY' || fail_step "mismatched_tool assertion failed" "$log_dir/01d-doctor-mismatch.json"
 import json
 import sys
 
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-assert doc["schema"] == "rattle-evm.diagnostic/1"
+assert doc["schema"] == "barchan.diagnostic/1"
 assert doc["ok"] is False
 assert doc["exit_code"] == 3
 diag = doc["diagnostic"]
@@ -573,7 +573,7 @@ EOF
 chmod +x "$tc_root/.toolchain/bin/forge"
 
 run_capture "$log_dir/01e-doctor-corrupt-forge.json" "$log_dir/01e-doctor-corrupt-forge.err" \
-  "$rattle_evm" doctor --format json --forge "$tc_root/.toolchain/bin/forge"
+  "$barchan" doctor --format json --forge "$tc_root/.toolchain/bin/forge"
 assert_rc 3 "$log_dir/01e-doctor-corrupt-forge.json" "$log_dir/01e-doctor-corrupt-forge.err"
 
 solc_before=$(stat -c '%i|%Y|%y' "$tc_root/.toolchain/bin/solc-0.8.30")
@@ -589,7 +589,7 @@ run_capture "$log_dir/01e-forge-version.out" "$log_dir/01e-forge-version.err" \
 assert_rc 0 "$log_dir/01e-forge-version.out" "$log_dir/01e-forge-version.err"
 
 run_capture "$log_dir/01e-doctor-recovered-forge.json" "$log_dir/01e-doctor-recovered-forge.err" \
-  "$rattle_evm" doctor --format json --forge "$tc_root/.toolchain/bin/forge"
+  "$barchan" doctor --format json --forge "$tc_root/.toolchain/bin/forge"
 assert_rc 0 "$log_dir/01e-doctor-recovered-forge.json" "$log_dir/01e-doctor-recovered-forge.err"
 
 solc_after=$(stat -c '%i|%Y|%y' "$tc_root/.toolchain/bin/solc-0.8.30")
@@ -606,9 +606,9 @@ step_pass "solc/bazel/anvil inodes & mtimes unchanged"
 # ---------------------------------------------------------------------------
 proj1=$work/first-counter
 
-step_start "02a-proj1-init" "rattle-evm init creates portable first_counter project"
+step_start "02a-proj1-init" "barchan init creates portable first_counter project"
 run_capture "$log_dir/02a-proj1-init.json" "$log_dir/02a-proj1-init.err" \
-  "$rattle_evm" init "$proj1" --format json
+  "$barchan" init "$proj1" --format json
 assert_rc 0 "$log_dir/02a-proj1-init.json" "$log_dir/02a-proj1-init.err"
 python3 -I - "$log_dir/02a-proj1-init.json" "$proj1" "$work" "$repo_root" << 'PY' \
   || fail_step "proj1 init verification failed" "$log_dir/02a-proj1-init.json"
@@ -619,12 +619,12 @@ import sys
 
 doc_path, proj, work, repo = sys.argv[1:5]
 doc = json.load(open(doc_path, encoding="utf-8"))
-assert doc["schema"] == "rattle-evm.diagnostic/1"
+assert doc["schema"] == "barchan.diagnostic/1"
 assert doc["ok"] is True
 assert doc["result"]["name"] == "first_counter", doc["result"]
 
 # Manifest paths must be relative.
-manifest = json.load(open(os.path.join(proj, "rattle-evm.json"), encoding="utf-8"))
+manifest = json.load(open(os.path.join(proj, "barchan.json"), encoding="utf-8"))
 for key in ("out", "oracle"):
     val = manifest[key]
     assert not val.startswith("/") and ".." not in val.split("/"), f"non-portable {key}: {val}"
@@ -632,7 +632,7 @@ for key in ("out", "oracle"):
 # No absolute host paths in scaffold files.
 abs_re = re.compile(r"(?<![A-Za-z0-9_])/(?:home|tmp|var|usr|opt|etc|root|Users)/|file:///")
 home = os.environ.get("HOME", "")
-for rel in ("rattle-evm.json", "src/lib.rt", "proofs/Lib.antt", "ORACLE", ".gitignore", "README.md"):
+for rel in ("barchan.json", "src/lib.rt", "proofs/Lib.antt", "ORACLE", ".gitignore", "README.md"):
     full = os.path.join(proj, rel)
     assert os.path.isfile(full), f"missing scaffold file {rel}"
     text = open(full, encoding="utf-8").read()
@@ -652,9 +652,9 @@ for rel in ("rattle-evm.json", "src/lib.rt", "proofs/Lib.antt", "ORACLE", ".giti
 PY
 step_pass
 
-step_start "02b-proj1-status-absent" "rattle-evm status reports absent before first build"
+step_start "02b-proj1-status-absent" "barchan status reports absent before first build"
 run_capture "$log_dir/02b-status-absent.json" "$log_dir/02b-status-absent.err" \
-  "$rattle_evm" status "$proj1" --format json
+  "$barchan" status "$proj1" --format json
 assert_rc 0 "$log_dir/02b-status-absent.json" "$log_dir/02b-status-absent.err"
 python3 -I - "$log_dir/02b-status-absent.json" << 'PY' || fail_step "status absent assertion failed" "$log_dir/02b-status-absent.json"
 import json
@@ -666,16 +666,16 @@ assert doc["artifacts"]["status"] == "absent", doc["artifacts"]
 PY
 step_pass
 
-step_start "02c-proj1-E1-test" "Action E1: rattle-evm test (checked build + host + Anvil)"
+step_start "02c-proj1-E1-test" "Action E1: barchan test (checked build + host + Anvil)"
 run_capture "$log_dir/02c-e1-test.json" "$log_dir/02c-e1-test.err" \
-  "$rattle_evm" test "$proj1" --format json
+  "$barchan" test "$proj1" --format json
 assert_rc 0 "$log_dir/02c-e1-test.json" "$log_dir/02c-e1-test.err"
 python3 -I - "$log_dir/02c-e1-test.json" << 'PY' || fail_step "Action E1 test JSON assertion failed" "$log_dir/02c-e1-test.json"
 import json
 import sys
 
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-assert doc["schema"] == "rattle-evm.diagnostic/1"
+assert doc["schema"] == "barchan.diagnostic/1"
 assert doc["ok"] is True
 assert doc["exit_code"] == 0
 vl = doc["verification_layer"]
@@ -713,14 +713,14 @@ pub fn increment(x: u8) -> u8
 EOF
 
 run_capture "$log_dir/02e-e2-proof-fail.json" "$log_dir/02e-e2-proof-fail.err" \
-  "$rattle_evm" build "$proj1" --format json
+  "$barchan" build "$proj1" --format json
 assert_rc 5 "$log_dir/02e-e2-proof-fail.json" "$log_dir/02e-e2-proof-fail.err"
 python3 -I - "$log_dir/02e-e2-proof-fail.json" << 'PY' || fail_step "Action E2 JSON assertion failed" "$log_dir/02e-e2-proof-fail.json"
 import json
 import sys
 
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-assert doc["schema"] == "rattle-evm.diagnostic/1"
+assert doc["schema"] == "barchan.diagnostic/1"
 assert doc["ok"] is False
 assert doc["exit_code"] == 5
 diag = doc["diagnostic"]
@@ -738,7 +738,7 @@ assert "src/lib.rt" in art["changed_inputs"], art
 PY
 
 run_capture "$log_dir/02e-e2-human.out" "$log_dir/02e-e2-human.err" \
-  "$rattle_evm" build "$proj1"
+  "$barchan" build "$proj1"
 assert_rc 5 "$log_dir/02e-e2-human.out" "$log_dir/02e-e2-human.err"
 python3 -I - "$log_dir/02e-e2-human.err" << 'PY' || fail_step "Action E2 human stderr assertion failed" "$log_dir/02e-e2-human.err"
 import sys
@@ -752,7 +752,7 @@ assert_dir_matches_snapshot "$proj1/out/first_counter" "$proj1_step1_snap" \
   || fail_step "step-1 artifacts were modified after proof failure"
 
 run_capture "$log_dir/02e-e2-status.json" "$log_dir/02e-e2-status.err" \
-  "$rattle_evm" status "$proj1" --format json
+  "$barchan" status "$proj1" --format json
 assert_rc 0 "$log_dir/02e-e2-status.json" "$log_dir/02e-e2-status.err"
 python3 -I - "$log_dir/02e-e2-status.json" << 'PY' || fail_step "Action E2 status assertion failed" "$log_dir/02e-e2-status.json"
 import json
@@ -781,14 +781,14 @@ pub fn increment(x: u8) -> u8
 EOF
 
 run_capture "$log_dir/02f-syntax-error.json" "$log_dir/02f-syntax-error.err" \
-  "$rattle_evm" build "$proj1" --format json
+  "$barchan" build "$proj1" --format json
 assert_rc 4 "$log_dir/02f-syntax-error.json" "$log_dir/02f-syntax-error.err"
 python3 -I - "$log_dir/02f-syntax-error.json" << 'PY' || fail_step "syntax_error JSON assertion failed" "$log_dir/02f-syntax-error.json"
 import json
 import sys
 
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-assert doc["schema"] == "rattle-evm.diagnostic/1"
+assert doc["schema"] == "barchan.diagnostic/1"
 assert doc["ok"] is False
 assert doc["exit_code"] == 4
 diag = doc["diagnostic"]
@@ -821,7 +821,7 @@ printf 'increment add 2\n' > "$proj1/ORACLE"
 step_start "02g-proj1-E3-one-edit" "Action E3: one-edit incremental build (x + 2, x < 254)"
 t0=$(now_ms)
 run_capture "$log_dir/02g-e3-one-edit.json" "$log_dir/02g-e3-one-edit.err" \
-  "$rattle_evm" build "$proj1" --format json
+  "$barchan" build "$proj1" --format json
 t_one_edit_ms=$(( $(now_ms) - t0 ))
 assert_rc 0 "$log_dir/02g-e3-one-edit.json" "$log_dir/02g-e3-one-edit.err"
 python3 -I - "$log_dir/02g-e3-one-edit.json" << 'PY' || fail_step "Action E3 one-edit build assertion failed" "$log_dir/02g-e3-one-edit.json"
@@ -839,7 +839,7 @@ step_pass "${t_one_edit_ms} ms"
 step_start "02h-proj1-E3-unchanged" "Action E3: unchanged rebuild timing"
 t0=$(now_ms)
 run_capture "$log_dir/02h-e3-unchanged.json" "$log_dir/02h-e3-unchanged.err" \
-  "$rattle_evm" build "$proj1" --format json
+  "$barchan" build "$proj1" --format json
 t_unchanged_ms=$(( $(now_ms) - t0 ))
 assert_rc 0 "$log_dir/02h-e3-unchanged.json" "$log_dir/02h-e3-unchanged.err"
 python3 -I - "$log_dir/02h-e3-unchanged.json" << 'PY' || fail_step "Action E3 unchanged build assertion failed" "$log_dir/02h-e3-unchanged.json"
@@ -852,9 +852,9 @@ assert doc["artifacts"]["status"] == "current"
 PY
 step_pass "${t_unchanged_ms} ms"
 
-step_start "02i-proj1-E3-test" "Action E3: rattle-evm test passes host + Anvil for step 2"
+step_start "02i-proj1-E3-test" "Action E3: barchan test passes host + Anvil for step 2"
 run_capture "$log_dir/02i-e3-test.json" "$log_dir/02i-e3-test.err" \
-  "$rattle_evm" test "$proj1" --format json
+  "$barchan" test "$proj1" --format json
 assert_rc 0 "$log_dir/02i-e3-test.json" "$log_dir/02i-e3-test.err"
 python3 -I - "$log_dir/02i-e3-test.json" << 'PY' || fail_step "Action E3 test assertion failed" "$log_dir/02i-e3-test.json"
 import json
@@ -878,7 +878,7 @@ step_start "02k-proj1-E3-clean" "Action E3: --clean rebuild agrees byte-for-byte
 clean_out=$work/clean-out
 t0=$(now_ms)
 run_capture "$log_dir/02k-e3-clean.json" "$log_dir/02k-e3-clean.err" \
-  "$rattle_evm" build "$proj1" --clean --out "$clean_out" --format json
+  "$barchan" build "$proj1" --clean --out "$clean_out" --format json
 t_clean_staged_ms=$(( $(now_ms) - t0 ))
 assert_rc 0 "$log_dir/02k-e3-clean.json" "$log_dir/02k-e3-clean.err"
 assert_dirs_identical "$proj1/out/first_counter" "$clean_out/first_counter" \
@@ -892,7 +892,7 @@ if $cold_bazel; then
   cold_out=$work/cold-out
   t0=$(now_ms)
   run_capture "$log_dir/02k2-e3-cold-bazel.json" "$log_dir/02k2-e3-cold-bazel.err" \
-    "$rattle_evm" build "$proj1" --clean --bazel-output-base "$cold_bazel_base" --out "$cold_out" --format json
+    "$barchan" build "$proj1" --clean --bazel-output-base "$cold_bazel_base" --out "$cold_out" --format json
   t_cold_bazel_ms=$(( $(now_ms) - t0 ))
   assert_rc 0 "$log_dir/02k2-e3-cold-bazel.json" "$log_dir/02k2-e3-cold-bazel.err"
   assert_dirs_identical "$proj1/out/first_counter" "$cold_out/first_counter" \
@@ -904,14 +904,14 @@ fi
 step_start "02l-proj1-E4-reinit" "Action E4: re-init in existing project exits 9 without modifying files"
 lib_sha_before=$(sha256sum "$proj1/src/lib.rt" | awk '{print $1}')
 run_capture "$log_dir/02l-e4-reinit.json" "$log_dir/02l-e4-reinit.err" \
-  "$rattle_evm" init "$proj1" --format json
+  "$barchan" init "$proj1" --format json
 assert_rc 9 "$log_dir/02l-e4-reinit.json" "$log_dir/02l-e4-reinit.err"
 python3 -I - "$log_dir/02l-e4-reinit.json" << 'PY' || fail_step "Action E4 init_conflict assertion failed" "$log_dir/02l-e4-reinit.json"
 import json
 import sys
 
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-assert doc["schema"] == "rattle-evm.diagnostic/1"
+assert doc["schema"] == "barchan.diagnostic/1"
 assert doc["ok"] is False
 assert doc["exit_code"] == 9
 diag = doc["diagnostic"]
@@ -930,12 +930,12 @@ step_pass "src/lib.rt unchanged"
 step_start "03-portability" "Second checkout (committed files only) reproduces byte-identical artifacts"
 proj1_copy=$work/second-checkout/moved-dir
 mkdir -p "$proj1_copy"
-cp "$proj1/rattle-evm.json" "$proj1/ORACLE" "$proj1/.gitignore" "$proj1/README.md" "$proj1_copy/"
+cp "$proj1/barchan.json" "$proj1/ORACLE" "$proj1/.gitignore" "$proj1/README.md" "$proj1_copy/"
 cp -R "$proj1/src" "$proj1/proofs" "$proj1_copy/"
-[ ! -e "$proj1_copy/out" ] && [ ! -e "$proj1_copy/.rattle-evm" ] || fail_step "unexpected cache/out in second checkout"
+[ ! -e "$proj1_copy/out" ] && [ ! -e "$proj1_copy/.barchan" ] || fail_step "unexpected cache/out in second checkout"
 
 run_capture "$log_dir/03-portability-build.json" "$log_dir/03-portability-build.err" \
-  "$rattle_evm" build "$proj1_copy" --format json
+  "$barchan" build "$proj1_copy" --format json
 assert_rc 0 "$log_dir/03-portability-build.json" "$log_dir/03-portability-build.err"
 assert_dirs_identical "$proj1/out/first_counter" "$proj1_copy/out/first_counter" \
   creation.hex runtime.hex abi.json mir.txt first_counter.yul build.json \
@@ -949,7 +949,7 @@ proj2="$work/nested path/tally-app"
 
 step_start "04-second-project" "Second project tally_step in path with space: init, build, test, Foundry"
 run_capture "$log_dir/04-proj2-init.json" "$log_dir/04-proj2-init.err" \
-  "$rattle_evm" init "$proj2" --name tally_step --format json
+  "$barchan" init "$proj2" --name tally_step --format json
 assert_rc 0 "$log_dir/04-proj2-init.json" "$log_dir/04-proj2-init.err"
 python3 -I - "$log_dir/04-proj2-init.json" << 'PY' || fail_step "proj2 init JSON failed" "$log_dir/04-proj2-init.json"
 import json
@@ -961,11 +961,11 @@ assert doc["result"]["name"] == "tally_step", doc["result"]
 PY
 
 run_capture "$log_dir/04-proj2-build.json" "$log_dir/04-proj2-build.err" \
-  "$rattle_evm" build "$proj2" --format json
+  "$barchan" build "$proj2" --format json
 assert_rc 0 "$log_dir/04-proj2-build.json" "$log_dir/04-proj2-build.err"
 
 run_capture "$log_dir/04-proj2-test.json" "$log_dir/04-proj2-test.err" \
-  "$rattle_evm" test "$proj2" --format json
+  "$barchan" test "$proj2" --format json
 assert_rc 0 "$log_dir/04-proj2-test.json" "$log_dir/04-proj2-test.err"
 python3 -I - "$log_dir/04-proj2-test.json" << 'PY' || fail_step "proj2 test JSON failed" "$log_dir/04-proj2-test.json"
 import json
@@ -992,7 +992,7 @@ watch_log=$log_dir/05a-watch.ndjson
 watch_err=$log_dir/05a-watch.err
 : > "$watch_log"
 
-"$rattle_evm" watch "$proj1" --format json --interval-ms 100 --debounce-ms 100 --max-runs 3 \
+"$barchan" watch "$proj1" --format json --interval-ms 100 --debounce-ms 100 --max-runs 3 \
   > "$watch_log" 2> "$watch_err" &
 watch_pid=$!
 
@@ -1005,7 +1005,7 @@ import sys
 
 lines = [ln for ln in open(sys.argv[1], encoding="utf-8").read().splitlines() if ln.strip()]
 ev = json.loads(lines[0])
-assert ev["schema"] == "rattle-evm.watch-event/1", ev
+assert ev["schema"] == "barchan.watch-event/1", ev
 assert ev["sequence"] == 1, ev
 assert ev["ok"] is True, ev
 assert ev["artifacts"]["status"] == "current", ev
@@ -1045,7 +1045,7 @@ import sys
 
 lines = [ln for ln in open(sys.argv[1], encoding="utf-8").read().splitlines() if ln.strip()]
 ev = json.loads(lines[1])
-assert ev["schema"] == "rattle-evm.watch-event/1", ev
+assert ev["schema"] == "barchan.watch-event/1", ev
 assert ev["sequence"] == 2, ev
 assert ev["ok"] is False, ev
 assert ev["exit_code"] == 5, ev
@@ -1084,7 +1084,7 @@ lines = [ln for ln in open(sys.argv[1], encoding="utf-8").read().splitlines() if
 assert len(lines) == 3, f"expected 3 NDJSON events, got {len(lines)}"
 events = [json.loads(ln) for ln in lines]
 for idx, ev in enumerate(events, start=1):
-    assert ev["schema"] == "rattle-evm.watch-event/1", ev
+    assert ev["schema"] == "barchan.watch-event/1", ev
     assert ev["sequence"] == idx, ev
 assert events[0]["ok"] is True and events[0]["artifacts"]["status"] == "current"
 assert events[1]["ok"] is False and events[1]["diagnostic"]["category"] == "proof_failure"
@@ -1098,14 +1098,14 @@ step_pass
 step_start "05b-watch-contract-edit" "Watch mode: invalid CONTRACT declaration fails & removing recovers"
 proj_watch=$work/watch-contract-app
 run_capture "$log_dir/05b-init.json" "$log_dir/05b-init.err" \
-  "$rattle_evm" init "$proj_watch" --name watch_contract --format json
+  "$barchan" init "$proj_watch" --name watch_contract --format json
 assert_rc 0 "$log_dir/05b-init.json" "$log_dir/05b-init.err"
 
 watch_contract_log=$log_dir/05b-watch-contract.ndjson
 watch_contract_err=$log_dir/05b-watch-contract.err
 : > "$watch_contract_log"
 
-"$rattle_evm" watch "$proj_watch" --format json --interval-ms 100 --debounce-ms 100 --max-runs 3 \
+"$barchan" watch "$proj_watch" --format json --interval-ms 100 --debounce-ms 100 --max-runs 3 \
   > "$watch_contract_log" 2> "$watch_contract_err" &
 watch_pid=$!
 
@@ -1124,7 +1124,7 @@ import sys
 
 lines = [ln for ln in open(sys.argv[1], encoding="utf-8").read().splitlines() if ln.strip()]
 ev = json.loads(lines[1])
-assert ev["schema"] == "rattle-evm.watch-event/1", ev
+assert ev["schema"] == "barchan.watch-event/1", ev
 assert ev["sequence"] == 2, ev
 assert ev["ok"] is False, ev
 diag = ev["diagnostic"]

@@ -1,4 +1,4 @@
-//! Content-fingerprint watcher for `rattle-evm watch` (RFC 0023).
+//! Content-fingerprint watcher for `barchan watch` (RFC 0023).
 //!
 //! Polling by file content SHA-256 avoids extra dependencies and editor save-rename races. A watch cycle
 //! snapshots inputs before a build and again immediately after: if newer edits arrived during the build, the
@@ -134,11 +134,11 @@ fn is_older_than_window(sec: i64, nsec: i64, now: SystemTime) -> bool {
 pub struct WatchTarget {
     /// Root directory of the standalone project or in-repo crate.
     pub root: PathBuf,
-    /// Whether `root` is a standalone author project (`rattle-evm.json`) rather than an in-repo crate.
+    /// Whether `root` is a standalone author project (`barchan.json`) rather than an in-repo crate.
     pub standalone: bool,
     /// Whether to also watch test files (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`).
     pub include_tests: bool,
-    /// Optional custom relative oracle path from `rattle-evm.json` (watched when `include_tests` is true).
+    /// Optional custom relative oracle path from `barchan.json` (watched when `include_tests` is true).
     pub oracle_rel: Option<PathBuf>,
 }
 
@@ -170,7 +170,7 @@ impl Snapshot {
 
         let mut files = BTreeMap::new();
         let top_files: &[&str] = if target.standalone {
-            &["rattle-evm.json", "CONTRACT", "EVM.json"]
+            &["barchan.json", "CONTRACT", "EVM.json"]
         } else {
             &["BUILD.bazel", "CONTRACT", "EVM.json"]
         };
@@ -229,7 +229,7 @@ impl Snapshot {
     }
 }
 
-/// Polling and debounce timings for `rattle-evm watch`.
+/// Polling and debounce timings for `barchan watch`.
 #[derive(Debug, Clone, Copy)]
 pub struct WatchConfig {
     /// Delay between filesystem polls while idle.
@@ -409,7 +409,7 @@ mod tests {
         let root = tmp.path();
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("proofs")).unwrap();
-        fs::write(root.join("rattle-evm.json"), "{}\n").unwrap();
+        fs::write(root.join("barchan.json"), "{}\n").unwrap();
         fs::write(root.join("src/lib.rt"), "v1\n").unwrap();
         fs::write(root.join("proofs/Lib.antt"), "p1\n").unwrap();
         fs::write(root.join("src/.swp"), "ignored\n").unwrap();
@@ -417,7 +417,7 @@ mod tests {
 
         let target = WatchTarget { root: root.to_path_buf(), standalone: true, include_tests: false, oracle_rel: None };
         let s1 = Snapshot::capture(&target).unwrap();
-        assert_eq!(s1.files.keys().cloned().collect::<Vec<_>>(), ["proofs/Lib.antt", "rattle-evm.json", "src/lib.rt"]);
+        assert_eq!(s1.files.keys().cloned().collect::<Vec<_>>(), ["barchan.json", "proofs/Lib.antt", "src/lib.rt"]);
 
         // Editing source changes digest and names src/lib.rt.
         fs::write(root.join("src/lib.rt"), "v2\n").unwrap();
@@ -442,7 +442,7 @@ mod tests {
         let root = tmp.path().join("proj");
         fs::create_dir_all(root.join("src")).unwrap();
         fs::create_dir_all(root.join("tests")).unwrap();
-        fs::write(root.join("rattle-evm.json"), "{}\n").unwrap();
+        fs::write(root.join("barchan.json"), "{}\n").unwrap();
         fs::write(root.join("src/lib.rt"), "v1\n").unwrap();
         fs::write(root.join("ORACLE"), "inc add 1\n").unwrap();
         fs::write(root.join("tests/custom.oracle"), "inc add 1\n").unwrap();

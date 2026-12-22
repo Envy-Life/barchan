@@ -4,17 +4,17 @@ use std::path::Path;
 
 use serde_json::json;
 
+use barchan::artifacts;
+use barchan::codegen::abi::Abi;
+use barchan::guard::{guard_crate, parse_table, table_crate};
+use barchan::mir::analysis::{Domain, Model, Shape, domain};
+use barchan::mir::export::{self, CompilerHash};
+use barchan::mir::interp::interpret;
+use barchan::mir::ir::item_id;
+use barchan::mir::validate::validate;
+use barchan::oracle::Oracle;
+use barchan::tools::solc::Profile;
 use common::{fake_solc, fixture, generate, load, manifest, publish, publish_with, text, write_manifest};
-use rattle_evm::artifacts;
-use rattle_evm::codegen::abi::Abi;
-use rattle_evm::guard::{guard_crate, parse_table, table_crate};
-use rattle_evm::mir::analysis::{Domain, Model, Shape, domain};
-use rattle_evm::mir::export::{self, CompilerHash};
-use rattle_evm::mir::interp::interpret;
-use rattle_evm::mir::ir::item_id;
-use rattle_evm::mir::validate::validate;
-use rattle_evm::oracle::Oracle;
-use rattle_evm::tools::solc::Profile;
 
 #[test]
 fn selector_matches_the_rfc() {
@@ -110,8 +110,8 @@ fn corrupt_and_mismatched_exports_are_rejected() {
     let cases = [
         ("empty", String::new()),
         ("no final newline", good.trim_end().to_owned()),
-        ("schema", good.replace("rattle-evm-mir 2", "rattle-evm-mir 1")),
-        ("adapter", good.replace("rattle-evm-export 0.2.0", "rattle-evm-export 9.9.9")),
+        ("schema", good.replace("barchan-mir 2", "barchan-mir 1")),
+        ("adapter", good.replace("barchan-export 0.2.0", "barchan-export 9.9.9")),
         ("compiler hash", good.replace("compiler 0000000000000000", "compiler 00")),
         ("item id", good.replace("function 13497052439866936802", "function 13497052439866936803")),
         ("foreign crate", good.replace("counter::increment", "other::increment")),
@@ -289,7 +289,7 @@ fn publication_replaces_only_artifacts() {
     std::fs::create_dir(&other).unwrap();
     std::fs::write(other.join("keep.txt"), "mine").unwrap();
     let err = artifacts::publish(&other, &artifact_files("x", "proved"), true).unwrap_err();
-    assert!(format!("{err:#}").contains("not a rattle-evm artifact directory"), "{err:#}");
+    assert!(format!("{err:#}").contains("not a barchan artifact directory"), "{err:#}");
     assert_eq!(std::fs::read_to_string(other.join("keep.txt")).unwrap(), "mine");
 
     let mut left: Vec<String> =
@@ -379,7 +379,7 @@ fn a_failed_rebuild_keeps_the_previous_artifacts() {
                 proof: json!({ "status": "unchecked" }),
                 inputs: vec![],
             };
-            let file = config.map(|c| rattle_evm::wrapper::WrapperFile::from_json(c.into()).unwrap());
+            let file = config.map(|c| barchan::wrapper::WrapperFile::from_json(c.into()).unwrap());
             let err = artifacts::build(&opts, file.as_ref()).err().expect("the rebuild fails");
             assert!(format!("{err:#}").contains(needle), "{err:#}");
             assert!(tree(&out) == before, "{} changed the artifacts after: {err:#}", solc.display());
@@ -387,14 +387,14 @@ fn a_failed_rebuild_keeps_the_previous_artifacts() {
 
         if config.is_none() {
             let fixture = common::fixture("counter.txt");
-            let run = std::process::Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+            let run = std::process::Command::new(env!("CARGO_BIN_EXE_barchan"))
                 .arg("translate")
                 .arg(&fixture)
                 .arg("--out")
                 .arg(&out)
                 .arg("--solc")
                 .arg(&missing_solc)
-                .env_remove("RATTLE_EVM_SOLC")
+                .env_remove("BARCHAN_SOLC")
                 .output()
                 .unwrap();
             assert!(!run.status.success(), "translate succeeded without solc");
@@ -477,7 +477,7 @@ fn cli_profile_flag_boundaries() {
         ("optimized", vec!["--profile", "optimized"], Profile::Optimized),
     ] {
         let out = tmp.path().join(tag);
-        let run = std::process::Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_barchan"))
             .arg("translate")
             .arg(&mir)
             .arg("--out")
@@ -485,7 +485,7 @@ fn cli_profile_flag_boundaries() {
             .arg("--solc")
             .arg(&solc)
             .args(&args)
-            .env_remove("RATTLE_EVM_SOLC")
+            .env_remove("BARCHAN_SOLC")
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&run.stdout);
@@ -497,7 +497,7 @@ fn cli_profile_flag_boundaries() {
     }
 
     let bogus_out = tmp.path().join("bogus");
-    let run = std::process::Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+    let run = std::process::Command::new(env!("CARGO_BIN_EXE_barchan"))
         .arg("translate")
         .arg(&mir)
         .arg("--out")
@@ -505,7 +505,7 @@ fn cli_profile_flag_boundaries() {
         .arg("--solc")
         .arg(&solc)
         .args(["--profile", "bogus"])
-        .env_remove("RATTLE_EVM_SOLC")
+        .env_remove("BARCHAN_SOLC")
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&run.stderr);

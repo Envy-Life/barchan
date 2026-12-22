@@ -5,7 +5,7 @@ exports_files(["harness.rt"])
 
 # A tool, not a verified crate: like upstream's //compiler/cli/listing, it skips proofs.
 rattle_binary(
-    name = "rattle_evm_export",
+    name = "barchan_export",
     cc_deps = [],
     proved = False,
     visibility = ["//visibility:public"],

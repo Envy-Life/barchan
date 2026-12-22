@@ -2,7 +2,7 @@
 
 ## Forwarder F
 
-`src/evmtest/caller.rs` builds F from three constants. F is **hand-written EVM bytecode**, assembled by hand from the listing below. It is independent of rattle-evm's Yul generator and solc. It shows that the contract sees the immediate caller, not the transaction origin.
+`src/evmtest/caller.rs` builds F from three constants. F is **hand-written EVM bytecode**, assembled by hand from the listing below. It is independent of Barchan's Yul generator and solc. It shows that the contract sees the immediate caller, not the transaction origin.
 
 The target address T is spliced into the `PUSH20` immediate when the test deploys F. F has no constructor arguments and does not change the calldata. The test checks three things:
 - the installed code equals the spliced runtime;

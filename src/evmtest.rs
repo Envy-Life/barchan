@@ -33,7 +33,7 @@ pub use deployments::{ArtifactSet, DEPLOYMENTS_SCHEMA, run_deployments, run_depl
 const EXHAUSTIVE_BITS: u16 = 16;
 
 /// The schema of the deployment record that `test --record` writes (RFC 0006, D9).
-const DEPLOYMENT_SCHEMA: &str = "rattle-evm.deployment/1";
+const DEPLOYMENT_SCHEMA: &str = "barchan.deployment/1";
 
 pub struct Report {
     pub passed: Vec<String>,

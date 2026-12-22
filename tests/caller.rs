@@ -2,8 +2,8 @@
 //!
 //! Most tests need no tools: they drive the real counter export through the wrapper's code generator, and use
 //! a fake solc to publish a schema 3 directory for the replay checks. The tests that compile and deploy need
-//! the pinned solc and Anvil (`RATTLE_EVM_SOLC`, `RATTLE_EVM_ANVIL`) and are ignored by default. They are not
-//! proved runs: use `rattle-evm test rattle/examples/caller_a` for that.
+//! the pinned solc and Anvil (`BARCHAN_SOLC`, `BARCHAN_ANVIL`) and are ignored by default. They are not
+//! proved runs: use `barchan test rattle/examples/caller_a` for that.
 
 mod common;
 
@@ -11,14 +11,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
+use barchan::address::Address;
+use barchan::artifacts;
+use barchan::codegen;
+use barchan::evmtest;
+use barchan::mir::export;
+use barchan::oracle::Oracle;
+use barchan::wrapper::{Caller, Wrapper};
 use common::{example_dir, fake_solc, load, manifest, swap_bytecode, text, tools, wrapper, write_manifest};
-use rattle_evm::address::Address;
-use rattle_evm::artifacts;
-use rattle_evm::codegen;
-use rattle_evm::evmtest;
-use rattle_evm::mir::export;
-use rattle_evm::oracle::Oracle;
-use rattle_evm::wrapper::{Caller, Wrapper};
 
 const A: &str = "0x1111111111111111111111111111111111111111";
 const B: &str = "0x2222222211111111111111111111111111111111";
@@ -162,7 +162,7 @@ fn caller_builds_record_the_policy_and_endpoints() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = publish(&tmp.path().join("out"), &fake_solc(tmp.path()), &config(A));
     let m = manifest(&dir);
-    assert_eq!(m["schema"], "rattle-evm.build/3");
+    assert_eq!(m["schema"], "barchan.build/3");
     assert_eq!(m["wrapper"], json!({ "version": 1, "kind": "caller", "step": "increment", "allowed": A }));
     let item = json!({ "item": "counter::increment", "item_id": "13497052439866936802" });
     assert_eq!(
@@ -197,7 +197,7 @@ fn replay_rejects_a_policy_that_does_not_match_the_build() {
 
 /// Both policies end to end on the pinned solc and Anvil, from the real export. Not a proved run.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn caller_policies_run_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -218,7 +218,7 @@ fn caller_policies_run_on_anvil() {
 /// Negative controls: each mutant runtime is wrong only in a way the sampled senders or selectors could
 /// miss, and the matrix must report it.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_matrix_catches_partial_and_hidden_policies() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();

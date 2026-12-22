@@ -16,7 +16,7 @@
 # Every mutant is a copy with one change and, unless the mutant is about stale digests, every
 # manifest digest recomputed. Each must fail check.sh with the expected named mismatch. Constant
 # mutants must also fail to instantiate `OptLayout` in the kernel and show a counterexample in
-# `rattle-verify table`. Exit 0 only when every control behaves as expected.
+# `barchan-verify table`. Exit 0 only when every control behaves as expected.
 set -euo pipefail
 
 # shellcheck source=verification/lib.sh
@@ -53,7 +53,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 prepared_env=$work/env
 "$here/check.sh" --prepare-env "$prepared_env" >"$work/prep.log" 2>&1 || { cat "$work/prep.log" >&2; exit 1; }
-verify=$here/.lake/build/bin/rattle-verify
+verify=$here/.lake/build/bin/barchan-verify
 failures=0
 
 # shellcheck source=verification/controls.sh
@@ -237,26 +237,26 @@ if ((schema4_opt)); then
 # The optimized \`token\` runtime bytes (RFC 0026)
 
 The runtime of \`token\` compiled with solc 0.8.30, Cancun, optimizer \`{"enabled": true, "runs": 200}\`
-(\`rattle-evm build --profile optimized\`). The binder compares a build's whole \`runtime.hex\` against
+(\`barchan build --profile optimized\`). The binder compares a build's whole \`runtime.hex\` against
 \`Runtimes.tokenOpt\`.
 
 SHA-256 of the runtime bytes: \`$sha\`.
 -/
 
-namespace RattleVerify.Runtimes
+namespace BarchanVerify.Runtimes
 
 /-- Optimized \`token\` runtime, $((${#bytes} / 2)) bytes. -/
 def tokenOpt : List UInt8 := [
 EOF
         printf '%s' "$bytes" | sed 's/../0x&, /g; s/, $//' | fold -s -w 96 | sed 's/^/  /; s/ *$//'
-        printf ']\n\nend RattleVerify.Runtimes\n'
+        printf ']\n\nend BarchanVerify.Runtimes\n'
       } >"$dst"
     }
     kernel=$work/kernel
     mkdir "$kernel"
     (cd "$here" && tar --exclude=./reports --exclude=./evidence --exclude=./.lake/build/bin --exclude=./.lake/build/ir -cf - .) | (cd "$kernel" && tar -xf -)
-    cp "$kernel/RattleVerify/TokenOptBytes.lean" "$work/TokenOptBytes.orig"
-    cp "$kernel/RattleVerify/Proof/TokenOptDecode.lean" "$work/TokenOptDecode.orig"
+    cp "$kernel/BarchanVerify/TokenOptBytes.lean" "$work/TokenOptBytes.orig"
+    cp "$kernel/BarchanVerify/Proof/TokenOptDecode.lean" "$work/TokenOptDecode.orig"
     kfail=0
     : >"$work/kernel-check.out"
     if "$verify" token-opt-decode-facts "$opt_token/runtime.hex" | cmp -s - "$work/TokenOptDecode.orig"; then
@@ -265,17 +265,17 @@ EOF
       echo "FAIL token-opt-decode-facts: does not reproduce TokenOptDecode.lean" >>"$work/kernel-check.out"
       kfail=$((kfail + 1))
     fi
-    literal_token_opt "$kernel/RattleVerify/TokenOptBytes.lean" "$d_ot_not/runtime.hex"
-    "$verify" token-opt-decode-facts "$d_ot_not/runtime.hex" >"$kernel/RattleVerify/Proof/TokenOptDecode.lean"
-    if (cd "$kernel" && LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-2}" lake build RattleVerify.Proof.TokenOptCorrect >"$work/kernel-mut.log" 2>&1); then
+    literal_token_opt "$kernel/BarchanVerify/TokenOptBytes.lean" "$d_ot_not/runtime.hex"
+    "$verify" token-opt-decode-facts "$d_ot_not/runtime.hex" >"$kernel/BarchanVerify/Proof/TokenOptDecode.lean"
+    if (cd "$kernel" && LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-2}" lake build BarchanVerify.Proof.TokenOptCorrect >"$work/kernel-mut.log" 2>&1); then
       echo "FAIL kernel-tokenOpt-mutated: KERNEL ACCEPTED mutated NOT at 0x3bd" >>"$work/kernel-check.out"
       kfail=$((kfail + 1))
     else
       echo "ok   kernel-tokenOpt-mutated: kernel rejects mutated NOT at 0x3bd" >>"$work/kernel-check.out"
     fi
-    cp "$work/TokenOptBytes.orig" "$kernel/RattleVerify/TokenOptBytes.lean"
-    cp "$work/TokenOptDecode.orig" "$kernel/RattleVerify/Proof/TokenOptDecode.lean"
-    if (cd "$kernel" && LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-2}" lake build RattleVerify.Proof.TokenOptCorrect >"$work/kernel-restore.log" 2>&1); then
+    cp "$work/TokenOptBytes.orig" "$kernel/BarchanVerify/TokenOptBytes.lean"
+    cp "$work/TokenOptDecode.orig" "$kernel/BarchanVerify/Proof/TokenOptDecode.lean"
+    if (cd "$kernel" && LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-2}" lake build BarchanVerify.Proof.TokenOptCorrect >"$work/kernel-restore.log" 2>&1); then
       echo "ok   kernel-tokenOpt-restored: unmodified TokenOptCorrect builds cleanly" >>"$work/kernel-check.out"
     else
       echo "FAIL kernel-tokenOpt-restored: unmodified TokenOptCorrect failed to rebuild" >>"$work/kernel-check.out"
@@ -298,7 +298,7 @@ EOF
         .result == "proved" and
         .kind == "swap" and
         .profile.name == "optimized" and
-        .theorem == "RattleVerify.Proof.SwapSettlementOpt.swapXForY_opt_settlement_token_tokenAlt" and
+        .theorem == "BarchanVerify.Proof.SwapSettlementOpt.swapXForY_opt_settlement_token_tokenAlt" and
         (.theorems | length) == 10 and
         .contracts.pool.runtime_bytes == 4040 and
         .contracts.token_x.runtime_bytes == 1285 and
@@ -325,7 +325,7 @@ EOF
         .result == "proved" and
         .kind == "swap" and
         .profile.name == "optimized" and
-        .theorem == "RattleVerify.Proof.SwapSettlementOpt.swapXForY_opt_settlement_tokenAlt_token" and
+        .theorem == "BarchanVerify.Proof.SwapSettlementOpt.swapXForY_opt_settlement_tokenAlt_token" and
         (.theorems | length) == 10 and
         .contracts.token_x.crate == "token_alt" and
         .contracts.token_y.crate == "token"
@@ -397,11 +397,11 @@ for pair in "$opt_counter:counterOpt_correct:optimized" "$opt_add_two:addTwoOpt_
     set -euo pipefail
     r=$work/report-ok-$thm
     if "$here/check.sh" "${check_env_args[@]}" "$d" --out "$r" >/dev/null 2>&1 &&
-      [[ $(jq -r '.theorem + " " + .profile.name' "$r/report.json") == "RattleVerify.Proof.$thm $prof" ]]; then
+      [[ $(jq -r '.theorem + " " + .profile.name' "$r/report.json") == "BarchanVerify.Proof.$thm $prof" ]]; then
       printf 'ok   %s: unmodified %s directory proves\n' "$thm" "$prof" >"$work/job-$id.out"
       printf '0\n' >"$work/job-$id.fail"
     else
-      printf 'FAIL %s: unmodified %s directory does not bind RattleVerify.Proof.%s\n' "$thm" "$prof" "$thm" >"$work/job-$id.out"
+      printf 'FAIL %s: unmodified %s directory does not bind BarchanVerify.Proof.%s\n' "$thm" "$prof" "$thm" >"$work/job-$id.out"
       printf '1\n' >"$work/job-$id.fail"
     fi
   ) &

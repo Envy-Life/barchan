@@ -1,4 +1,4 @@
-//! Self-contained reproducer bundles (`rattle-evm.repro/1`) and standalone clean-checkout replay
+//! Self-contained reproducer bundles (`barchan.repro/1`) and standalone clean-checkout replay
 //! for RFC 0022 differential testing.
 
 use std::fs;
@@ -21,13 +21,13 @@ use crate::tools::anvil::{self, Node};
 use crate::tools::solc;
 
 /// Schema identifier for saved RFC 0022 differential reproducer bundles.
-pub const REPRO_SCHEMA: &str = "rattle-evm.repro/1";
+pub const REPRO_SCHEMA: &str = "barchan.repro/1";
 
 /// Pinned tool versions recorded alongside a reproducer bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolVersions {
-    /// `rattle-evm` Cargo package version.
-    pub rattle_evm: String,
+    /// `barchan` Cargo package version.
+    pub barchan: String,
     /// Pinned Rattle git revision (`RATTLE_REVISION`).
     pub rattle_revision: String,
     /// Pinned `solc` version string.
@@ -37,10 +37,10 @@ pub struct ToolVersions {
 }
 
 impl ToolVersions {
-    /// Captures the currently pinned tool versions compiled into `rattle-evm`.
+    /// Captures the currently pinned tool versions compiled into `barchan`.
     pub fn current() -> Self {
         Self {
-            rattle_evm: env!("CARGO_PKG_VERSION").to_owned(),
+            barchan: env!("CARGO_PKG_VERSION").to_owned(),
             rattle_revision: RATTLE_REVISION.to_owned(),
             solc: solc::VERSION.to_owned(),
             anvil: anvil::VERSION.to_owned(),
@@ -50,7 +50,7 @@ impl ToolVersions {
     /// Serializes tool versions into JSON.
     pub fn to_json(&self) -> Value {
         json!({
-            "rattle_evm": self.rattle_evm,
+            "barchan": self.barchan,
             "rattle_revision": self.rattle_revision,
             "solc": self.solc,
             "anvil": self.anvil,
@@ -60,7 +60,7 @@ impl ToolVersions {
     /// Parses tool versions from JSON.
     pub fn from_json(v: &Value) -> Result<Self> {
         Ok(Self {
-            rattle_evm: req_str(v, "rattle_evm")?.to_owned(),
+            barchan: req_str(v, "barchan")?.to_owned(),
             rattle_revision: req_str(v, "rattle_revision")?.to_owned(),
             solc: req_str(v, "solc")?.to_owned(),
             anvil: req_str(v, "anvil")?.to_owned(),
@@ -99,7 +99,7 @@ impl ReductionStats {
     }
 }
 
-/// A self-contained, replayable differential testing reproducer bundle (`rattle-evm.repro/1`).
+/// A self-contained, replayable differential testing reproducer bundle (`barchan.repro/1`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reproducer {
     /// Schema string, always [`REPRO_SCHEMA`].
@@ -124,7 +124,7 @@ pub struct Reproducer {
     pub input: SpecInput,
     /// Specification AST of the (optionally reduced) failing program.
     pub spec: SpecProgram,
-    /// Complete lowered `rattle-evm-mir` text matching `spec`.
+    /// Complete lowered `barchan-mir` text matching `spec`.
     pub mir_text: String,
     /// Optional `EVM.json` version 2 contract plan matching `spec`.
     pub plan_json: Option<String>,

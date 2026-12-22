@@ -2,8 +2,8 @@
 //!
 //! Most tests need no tools: they drive the real counter export through the wrapper's code generator, and use
 //! a fake solc to publish a schema 3 directory for the replay checks. `stored_fixtures_run_on_anvil` needs
-//! the pinned solc and Anvil (`RATTLE_EVM_SOLC`, `RATTLE_EVM_ANVIL`) and is ignored by default. It is not a
-//! proved run: use `rattle-evm test rattle/examples/stored_counter` for that.
+//! the pinned solc and Anvil (`BARCHAN_SOLC`, `BARCHAN_ANVIL`) and is ignored by default. It is not a
+//! proved run: use `barchan test rattle/examples/stored_counter` for that.
 
 mod common;
 
@@ -11,12 +11,12 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use barchan::artifacts;
+use barchan::codegen;
+use barchan::evmtest;
+use barchan::mir::export;
+use barchan::oracle::Oracle;
 use common::{fake_solc, load, manifest, publish, swap_bytecode, text, tools, wrapper, write_manifest};
-use rattle_evm::artifacts;
-use rattle_evm::codegen;
-use rattle_evm::evmtest;
-use rattle_evm::mir::export;
-use rattle_evm::oracle::Oracle;
 
 const CONFIG: &str = r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0}"#;
 
@@ -104,7 +104,7 @@ fn wrapped_builds_record_schema_3_and_replay() {
     let dir = publish(&tmp.path().join("out"), &solc, "real-counter", Some(&config));
 
     let manifest = manifest(&dir);
-    assert_eq!(manifest["schema"], "rattle-evm.build/3");
+    assert_eq!(manifest["schema"], "barchan.build/3");
     assert_eq!(manifest["wrapper"], wrapper(CONFIG).json());
     assert_eq!(
         manifest["mir"],
@@ -123,7 +123,7 @@ fn wrapped_builds_record_schema_3_and_replay() {
 
     // The same export without EVM.json is the unchanged pure contract under schema 2.
     let pure = publish(&tmp.path().join("pure"), &solc, "real-counter", None);
-    assert_eq!(common::manifest(&pure)["schema"], "rattle-evm.build/2");
+    assert_eq!(common::manifest(&pure)["schema"], "barchan.build/2");
     assert!(!pure.join("EVM.json").exists());
     assert!(artifacts::published(&pure).unwrap().wrapper.is_none());
     // A pure directory may not hold an EVM.json, not even a dangling link.
@@ -210,7 +210,7 @@ fn edited_wrapped_artifacts_fail_replay_before_deployment() {
 
 /// End to end on the pinned solc and Anvil, from the real and hand-written exports. Not a proved run.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn stored_fixtures_run_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -229,7 +229,7 @@ fn stored_fixtures_run_on_anvil() {
 /// only where an `eth_call` cannot see it, and the matrix must report it. The mutant replaces the bytecode
 /// files with their digests updated, which replay accepts because it does not recompile.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn mined_checks_catch_what_simulation_misses() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();

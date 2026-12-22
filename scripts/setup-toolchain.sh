@@ -11,7 +11,7 @@
 #                                          # solc, bazel, foundry, anvil, forge, bazelrc, rattle, lean)
 #   scripts/setup-toolchain.sh --install DIR
 #                                          # install a standalone prefix (alias --prefix DIR) with
-#                                          # rattle-evm, pinned tools, rattle/, vendor/rattle/,
+#                                          # barchan, pinned tools, rattle/, vendor/rattle/,
 #                                          # verification/, examples/foundry-first-contract/ and env.sh
 #   scripts/setup-toolchain.sh --info      # show prerequisites, pinned versions and resource expectations
 #   scripts/setup-toolchain.sh --env       # only print the environment
@@ -146,7 +146,7 @@ print_info() {
   compiler_hash=$(cat "$root/rattle/COMPILER_HASH")
   lean_toolchain=$(cat "$root/verification/lean-toolchain")
   cat <<EOF
-rattle-evm toolchain setup
+barchan toolchain setup
 
 Prerequisites:
   Platform:       Linux x86_64 (required for local EVM runs, Lean proofs and Rattle)
@@ -166,7 +166,7 @@ Bootstrap resources and time:
                   Under 1 GiB RAM; minutes (downloads ~170 MiB into .toolchain/)
   --rattle:       ~32 GiB RAM, ~6 GiB compiler + ~5 GiB Bazel output per checkout;
                   ~84 min on 28 cores (4 to 6 hours on 12 cores); cached in
-                  ${XDG_CACHE_HOME:-$HOME/.cache}/rattle-evm/rattle-$RATTLE_REVISION
+                  ${XDG_CACHE_HOME:-$HOME/.cache}/barchan/rattle-$RATTLE_REVISION
                   for reuse across checkouts; requires vendor/rattle submodule
   --lean:         ~16 GiB RAM (LEAN_NUM_THREADS=1); tens of minutes for a clean
                   proof build; unpacked into .toolchain/lean (kept off PATH)
@@ -182,13 +182,13 @@ lean=$tc/lean
 env_lines() {
   # shellcheck disable=SC2016 # $PATH expands where the output is evaluated.
   printf 'export PATH=%q:"$PATH"\n' "$bin"
-  printf 'export RATTLE_EVM_SOLC=%q\n' "$bin/solc-$SOLC_VERSION"
+  printf 'export BARCHAN_SOLC=%q\n' "$bin/solc-$SOLC_VERSION"
   if [ -x "$bin/bazel" ]; then
-    printf 'export RATTLE_EVM_BAZEL=%q\n' "$bin/bazel"
+    printf 'export BARCHAN_BAZEL=%q\n' "$bin/bazel"
   fi
-  printf 'export RATTLE_EVM_ANVIL=%q\n' "$bin/anvil"
-  printf 'export RATTLE_EVM_FORGE=%q\n' "$bin/forge"
-  printf 'export RATTLE_EVM_MODULE=%q\n' "$root/rattle"
+  printf 'export BARCHAN_ANVIL=%q\n' "$bin/anvil"
+  printf 'export BARCHAN_FORGE=%q\n' "$bin/forge"
+  printf 'export BARCHAN_MODULE=%q\n' "$root/rattle"
 }
 if $info_only; then print_info; exit 0; fi
 if $env_only; then env_lines; exit 0; fi
@@ -230,7 +230,7 @@ if [ -n "$install_prefix" ] && $only_mode; then
 fi
 
 die() { echo "setup-toolchain: $*" >&2; exit 1; }
-[ "$(uname -sm)" = "Linux x86_64" ] || die "rattle-evm needs x86-64 Linux, which Rattle targets; this is $(uname -sm)"
+[ "$(uname -sm)" = "Linux x86_64" ] || die "barchan needs x86-64 Linux, which Rattle targets; this is $(uname -sm)"
 for tool in curl tar sha256sum git; do
   command -v "$tool" > /dev/null || die "missing $tool"
 done
@@ -372,10 +372,10 @@ if $want_rattle; then
   # The bootstrap writes vendor/rattle/rattle/build/, which a fresh clone or `git clean` loses; keep a copy of
   # the compiler per revision so that another checkout can reuse it. The cache is trusted on first build: it
   # records the compiler's digest when it stores it and checks that digest when it reuses it, which detects a
-  # damaged copy but not one replaced along with its digest. `rattle-evm build` separately requires the
+  # damaged copy but not one replaced along with its digest. `barchan build` separately requires the
   # compiler's source hash to equal rattle/COMPILER_HASH.
-  cache=${XDG_CACHE_HOME:-$HOME/.cache}/rattle-evm/rattle-$RATTLE_REVISION
-  stamp=$rattle/build/rattle-evm-revision
+  cache=${XDG_CACHE_HOME:-$HOME/.cache}/barchan/rattle-$RATTLE_REVISION
+  stamp=$rattle/build/barchan-revision
   rattle_healthy=false
   if [ -x "$rattle/build/rattle" ] && [ "$(cat "$stamp" 2> /dev/null)" = "$RATTLE_REVISION" ]; then
     if [ -f "$cache/rattle.sha256" ]; then
@@ -425,12 +425,12 @@ install_standalone() {
     die "--install prefix must not be the repository checkout itself ($root)"
   fi
 
-  command -v cargo > /dev/null || die "missing cargo (needed to build rattle-evm for --install)"
-  echo "setup-toolchain: building rattle-evm (release, locked)" >&2
+  command -v cargo > /dev/null || die "missing cargo (needed to build barchan for --install)"
+  echo "setup-toolchain: building barchan (release, locked)" >&2
   (cd "$root" && cargo build --release --locked)
 
   mkdir -p "$prefix/bin" "$prefix/.toolchain/bin"
-  install -m 0755 "$root/target/release/rattle-evm" "$prefix/bin/rattle-evm"
+  install -m 0755 "$root/target/release/barchan" "$prefix/bin/barchan"
 
   local tool
   for tool in "solc-$SOLC_VERSION" bazel anvil forge cast; do
@@ -509,7 +509,7 @@ install_standalone() {
         cp -a "$f" "$prefix/verification/"
       fi
     done
-    cp -a "$root/verification/RattleVerify" "$prefix/verification/RattleVerify"
+    cp -a "$root/verification/BarchanVerify" "$prefix/verification/BarchanVerify"
     for f in "$root"/verification/*.sh; do
       if [ -f "$f" ]; then
         cp -a "$f" "$prefix/verification/"
@@ -537,31 +537,31 @@ install_standalone() {
   fi
   printf '%s%s\n' "$rev" "$status_suffix" > "$prefix/REVISION"
 
-  # Write convenience env.sh (though rattle-evm also auto-discovers tools relative to its own binary).
+  # Write convenience env.sh (though barchan also auto-discovers tools relative to its own binary).
   {
-    printf '# Source this file to add the standalone rattle-evm installation to PATH:\n'
+    printf '# Source this file to add the standalone barchan installation to PATH:\n'
     printf '#   source %q\n' "$prefix/env.sh"
     # shellcheck disable=SC2016 # $PATH expands when sourced.
     printf 'export PATH=%q:%q:"$PATH"\n' "$prefix/bin" "$prefix/.toolchain/bin"
     if [ -x "$prefix/.toolchain/bin/solc-$SOLC_VERSION" ]; then
-      printf 'export RATTLE_EVM_SOLC=%q\n' "$prefix/.toolchain/bin/solc-$SOLC_VERSION"
+      printf 'export BARCHAN_SOLC=%q\n' "$prefix/.toolchain/bin/solc-$SOLC_VERSION"
     fi
     if [ -x "$prefix/.toolchain/bin/bazel" ]; then
-      printf 'export RATTLE_EVM_BAZEL=%q\n' "$prefix/.toolchain/bin/bazel"
+      printf 'export BARCHAN_BAZEL=%q\n' "$prefix/.toolchain/bin/bazel"
     fi
     if [ -x "$prefix/.toolchain/bin/anvil" ]; then
-      printf 'export RATTLE_EVM_ANVIL=%q\n' "$prefix/.toolchain/bin/anvil"
+      printf 'export BARCHAN_ANVIL=%q\n' "$prefix/.toolchain/bin/anvil"
     fi
     if [ -x "$prefix/.toolchain/bin/forge" ]; then
-      printf 'export RATTLE_EVM_FORGE=%q\n' "$prefix/.toolchain/bin/forge"
+      printf 'export BARCHAN_FORGE=%q\n' "$prefix/.toolchain/bin/forge"
     fi
-    printf 'export RATTLE_EVM_MODULE=%q\n' "$prefix/rattle"
+    printf 'export BARCHAN_MODULE=%q\n' "$prefix/rattle"
     if [ -f "$prefix/verification/check.sh" ]; then
-      printf 'export RATTLE_EVM_VERIFICATION=%q\n' "$prefix/verification"
+      printf 'export BARCHAN_VERIFICATION=%q\n' "$prefix/verification"
     fi
   } > "$prefix/env.sh"
 
-  echo "setup-toolchain: installed standalone rattle-evm prefix in $prefix" >&2
+  echo "setup-toolchain: installed standalone barchan prefix in $prefix" >&2
   cat "$prefix/env.sh"
 }
 

@@ -2,7 +2,7 @@
 
 ## Release status
 
-rattle-evm has no releases. `Cargo.toml` sets version `0.1.0` and `publish = false`, there are no tags, and only the latest commit on `main` is supported. Nothing is published to a package registry. A dated evidence report, such as [Wave 3's](../verification/evidence/wave-3/README.md), records what one revision showed; it is not a release.
+Barchan has no releases. `Cargo.toml` sets version `0.1.0` and `publish = false`, there are no tags, and only the latest commit on `main` is supported. Nothing is published to a package registry. A dated evidence report, such as [Wave 3's](../verification/evidence/wave-3/README.md), records what one revision showed; it is not a release.
 
 The repository is private, so the clone URL in the README works only for people with access. Making it public is an owner decision; see [owner-only actions](#owner-only-actions).
 
@@ -13,12 +13,12 @@ The repository is private, so the clone URL in the README works only for people 
 | Rust | 1.89 or later (`rust-version`); CI lints with the latest stable | `Cargo.toml` | CI runs `cargo +1.89 check` |
 | Rust dependencies | Exact versions | `Cargo.lock` | `--locked` on every documented and CI command |
 | Platform | x86-64 Linux for anything beyond the fast check | `scripts/setup-toolchain.sh` | The script refuses other platforms |
-| Rattle | `3237c1496bb7566637d2bacf51c67d8c984d4e56` | The `vendor/rattle` gitlink, `RATTLE_REVISION` in `src/lib.rs` and `scripts/setup-toolchain.sh` | `rattle-evm doctor`, `setup-toolchain.sh --rattle` |
+| Rattle | `3237c1496bb7566637d2bacf51c67d8c984d4e56` | The `vendor/rattle` gitlink, `RATTLE_REVISION` in `src/lib.rs` and `scripts/setup-toolchain.sh` | `barchan doctor`, `setup-toolchain.sh --rattle` |
 | Rattle compiler source hash | `178810e5606b0129` | `rattle/COMPILER_HASH` | Every build compares it with the compiler's |
-| solc | 0.8.30 (static Linux binary) | `scripts/setup-toolchain.sh` (version and SHA-256) | The digest, `rattle-evm doctor`, and `build.json` |
-| Bazel | 9.3.1 | `rattle/.bazelversion`, digest in `setup-toolchain.sh` | `rattle-evm doctor` |
+| solc | 0.8.30 (static Linux binary) | `scripts/setup-toolchain.sh` (version and SHA-256) | The digest, `barchan doctor`, and `build.json` |
+| Bazel | 9.3.1 | `rattle/.bazelversion`, digest in `setup-toolchain.sh` | `barchan doctor` |
 | Bazel modules | Exact versions | `rattle/MODULE.bazel.lock` | `--lockfile_mode=error` in `rattle/.bazelrc` |
-| Anvil (Foundry) | 1.5.1 | `setup-toolchain.sh` (digest of the first verified download, since Foundry publishes attestations rather than digests) | `rattle-evm doctor`, `anvil-compare.sh` |
+| Anvil (Foundry) | 1.5.1 | `setup-toolchain.sh` (digest of the first verified download, since Foundry publishes attestations rather than digests) | `barchan doctor`, `anvil-compare.sh` |
 | Lean | 4.33.1 | `verification/lean-toolchain`, digest in `setup-toolchain.sh` | `verification/lib.sh` refuses any other version |
 | GitHub Actions | Commit SHAs, with the release tag in a comment | `.github/workflows/ci.yml`, `.github/workflows/anvil.yml`, `.github/workflows/full-verification.yml` | — |
 
@@ -39,18 +39,18 @@ Nothing is stable yet, but these interfaces change only deliberately and visibly
 | Interface | Versioned by | Expectation |
 | --- | --- | --- |
 | CLI subcommands and flags | — | A change may break a command or flag when that improves the design. The same PR updates the README, the scripts and the skills; no alias keeps the old form. |
-| MIR export format | `rattle-evm-mir N` (2 to 5) | The reader accepts every listed version. A new construct gets a new version, which the exporter writes only when a function needs it. |
-| `build.json` | `rattle-evm.build/2`, `/3`, `/4` | A field change gets a new schema number. `verification/` binds only the schemas it knows, and rejects an unknown one with `SCHEMA_UNKNOWN`. |
+| MIR export format | `barchan-mir N` (2 to 5) | The reader accepts every listed version. A new construct gets a new version, which the exporter writes only when a function needs it. |
+| `build.json` | `barchan.build/2`, `/3`, `/4` | A field change gets a new schema number. `verification/` binds only the schemas it knows, and rejects an unknown one with `SCHEMA_UNKNOWN`. |
 | `EVM.json` and `CONTRACT` | `version` 1 or 2; `CONTRACT` lowers to version 2 | A declared crate's published plan is pinned byte for byte by `tests/declare.rs`. |
-| Deployment records | `rattle-evm.deployment/1` | `replay.sh` requires this schema. |
-| Evidence and report files | `rattle-evm.anvil-compare/2`, `rattle-evm.opcodes/2`, `rattle-evm.replay/2`, `rattle-evm.swap-proof/1`, `rattle-evm.benchmark/1`, `rattle-evm.evidence/1` | Each `summary.json` keeps the run's revision, inputs and invocation under `provenance` and its result outside it; `evidence-report.sh` writes `report.json` (`rattle-evm.evidence/1`), `benchmark` writes `rattle-evm.benchmark/1`, and `check.sh --swap` writes `rattle-evm.swap-proof/1`. Committed evidence changes only as [its README](../verification/evidence/README.md) describes. |
-| Library API (`rattle_evm::…`) | — | Serves only this repository's CLI and tests, so it exposes what they use and nothing more. A change may move or remove a path; the same PR updates every caller, with no re-export or deprecated alias for the old one. |
+| Deployment records | `barchan.deployment/1` | `replay.sh` requires this schema. |
+| Evidence and report files | `barchan.anvil-compare/2`, `barchan.opcodes/2`, `barchan.replay/2`, `barchan.swap-proof/1`, `barchan.benchmark/1`, `barchan.evidence/1` | Each `summary.json` keeps the run's revision, inputs and invocation under `provenance` and its result outside it; `evidence-report.sh` writes `report.json` (`barchan.evidence/1`), `benchmark` writes `barchan.benchmark/1`, and `check.sh --swap` writes `barchan.swap-proof/1`. Committed evidence changes only as [its README](../verification/evidence/README.md) describes. |
+| Library API (`barchan::…`) | — | Serves only this repository's CLI and tests, so it exposes what they use and nothing more. A change may move or remove a path; the same PR updates every caller, with no re-export or deprecated alias for the old one. |
 
 ## Build integrity
 
 - **Workflows** all request read-only repository access (`permissions: contents: read`), check out without persisting credentials (`persist-credentials: false`), pin actions by commit SHA, and use no secrets. [`ci.yml`](../.github/workflows/ci.yml) (fast checks) and [`anvil.yml`](../.github/workflows/anvil.yml) (pinned `solc` 0.8.30 + Anvil 1.5.1 integration suite via `setup-toolchain.sh --evm-only`) run independently on pull requests and pushes to `main` on GitHub-hosted runners, so a fork can run them as they are. The repository is public, but only collaborators can open pull requests, so workflows run only on maintainers' branches. [`full-verification.yml`](../.github/workflows/full-verification.yml) runs `scripts/evidence-report.sh` only on `schedule` and `workflow_dispatch` on trusted revisions (`main`, never pull requests) on a dedicated self-hosted x86-64 Linux runner (`[self-hosted, linux, x64, rattle-full]`, `>= 32 GiB` RAM, `>= 50 GiB` disk, `LEAN_NUM_THREADS=1`), so untrusted PR code never runs there.
 - **Downloads.** Every tool is checked against its pinned SHA-256 before it takes its final name, and again on each run. Lean's unpacked tree is reused while `lean --version` matches.
-- **The Rattle compiler cache** (`~/.cache/rattle-evm/rattle-<revision>`) is trusted on first build. It records the compiler's SHA-256 when it stores it and checks it on each reuse; a cache entry without a digest is refused. Builds also compare the compiler's source hash with `rattle/COMPILER_HASH`.
+- **The Rattle compiler cache** (`~/.cache/barchan/rattle-<revision>`) is trusted on first build. It records the compiler's SHA-256 when it stores it and checks it on each reuse; a cache entry without a digest is refused. Builds also compare the compiler's source hash with `rattle/COMPILER_HASH`.
 - **Steps outside these digests:** `rustup target add` and Rattle's own bootstrap fetch from the network.
 
 ## Owner-only actions

@@ -174,7 +174,7 @@ impl Bazel {
     }
 
     /// The pinned Rattle revision: read from `git` when `vendor/rattle` is a Git checkout, or from
-    /// `<rattle_module>/build/rattle-evm-revision` in a standalone installed prefix (without `.git`) when
+    /// `<rattle_module>/build/barchan-revision` in a standalone installed prefix (without `.git`) when
     /// `build/rattle` is present and executable.
     pub fn rattle_revision(&self) -> Option<String> {
         let rattle = self.rattle_module();
@@ -249,7 +249,7 @@ impl Bazel {
             }
         }
         let seq = BEP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let bep_path = std::env::temp_dir().join(format!("rattle-evm-bep-{}-{seq}.json", std::process::id()));
+        let bep_path = std::env::temp_dir().join(format!("barchan-bep-{}-{seq}.json", std::process::id()));
         let _cleanup = Cleanup(bep_path.clone());
 
         let mut cmd = self.command("build");
@@ -356,8 +356,7 @@ pub struct TempOutputBase {
 impl TempOutputBase {
     /// Creates a fresh temporary `--output_base` directory bound to `module` and `bazel_program`.
     pub fn create(module: &Path, bazel_program: &Path) -> Result<Self> {
-        let dir =
-            super::ScratchDir::new("rattle-evm-nocache-").context("could not create temporary Bazel output base")?;
+        let dir = super::ScratchDir::new("barchan-nocache-").context("could not create temporary Bazel output base")?;
         let path = dir.path().join("output_base");
         fs::create_dir_all(&path).with_context(|| format!("could not create {}", path.display()))?;
         Ok(Self { _dir: dir, path, module: module.to_path_buf(), bazel_program: bazel_program.to_path_buf() })
@@ -389,7 +388,7 @@ fn resolve_abs(p: PathBuf) -> PathBuf {
     }
 }
 
-/// Reads `<rattle_module>/build/rattle-evm-revision` when `build/rattle` exists and is executable.
+/// Reads `<rattle_module>/build/barchan-revision` when `build/rattle` exists and is executable.
 fn read_rattle_revision_stamp(rattle: &Path) -> Option<String> {
     let bin = rattle.join("build/rattle");
     let meta = fs::metadata(&bin).ok()?;
@@ -403,7 +402,7 @@ fn read_rattle_revision_stamp(rattle: &Path) -> Option<String> {
             return None;
         }
     }
-    let rev = fs::read_to_string(rattle.join("build/rattle-evm-revision")).ok()?.trim().to_owned();
+    let rev = fs::read_to_string(rattle.join("build/barchan-revision")).ok()?.trim().to_owned();
     if rev.len() == 40 && rev.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) { Some(rev) } else { None }
 }
 
@@ -615,7 +614,7 @@ mod tests {
         assert_eq!(mk(None).output_base, None);
         assert_eq!(mk(Some(PathBuf::from(""))).output_base, None);
 
-        let abs = PathBuf::from("/tmp/rattle-evm-output-base");
+        let abs = PathBuf::from("/tmp/barchan-output-base");
         assert_eq!(mk(Some(abs.clone())).output_base, Some(abs));
 
         let cwd = std::env::current_dir().unwrap();

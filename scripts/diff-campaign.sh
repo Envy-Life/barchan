@@ -4,7 +4,7 @@
 #   scripts/diff-campaign.sh <OUT_DIR> [--seed SEED] [--count N] [--anvil-limit M] [--rattle-limit R]
 #
 # Defaults: --seed 20261221 --count 2500 --anvil-limit 500 --rattle-limit 12.
-# Sources scripts/setup-toolchain.sh --env when RATTLE_EVM_SOLC or RATTLE_EVM_ANVIL is unset.
+# Sources scripts/setup-toolchain.sh --env when BARCHAN_SOLC or BARCHAN_ANVIL is unset.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -66,8 +66,8 @@ done
 out_dir=$(realpath -m -- "$out_dir")
 mkdir -p "$out_dir"
 
-if [[ -z ${RATTLE_EVM_SOLC:-} || -z ${RATTLE_EVM_ANVIL:-} ]] ||
-  { ((rattle_limit > 0)) && [[ -z ${RATTLE_EVM_BAZEL:-} ]]; }; then
+if [[ -z ${BARCHAN_SOLC:-} || -z ${BARCHAN_ANVIL:-} ]] ||
+  { ((rattle_limit > 0)) && [[ -z ${BARCHAN_BAZEL:-} ]]; }; then
   eval "$("$root/scripts/setup-toolchain.sh" --env)"
 fi
 
@@ -79,15 +79,15 @@ require_tool() {
   die "missing $label ($path); run scripts/setup-toolchain.sh first"
 }
 
-require_tool solc "$RATTLE_EVM_SOLC"
-require_tool anvil "$RATTLE_EVM_ANVIL"
+require_tool solc "$BARCHAN_SOLC"
+require_tool anvil "$BARCHAN_ANVIL"
 if ((rattle_limit > 0)); then
-  require_tool bazel "$RATTLE_EVM_BAZEL"
+  require_tool bazel "$BARCHAN_BAZEL"
 fi
 
-cargo build --locked --release --bin rattle-evm
+cargo build --locked --release --bin barchan
 target_dir=${CARGO_TARGET_DIR:-$root/target}
-bin=$target_dir/release/rattle-evm
+bin=$target_dir/release/barchan
 
 # run_fault_check FAULT DIR REPRO_FILE: runs controlled fault injection, verifies detection & reduction, then replays standalone.
 run_fault_check() {

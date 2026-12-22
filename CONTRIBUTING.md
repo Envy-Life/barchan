@@ -1,19 +1,19 @@
-# Contributing to rattle-evm
+# Contributing to Barchan
 
-rattle-evm is a research compiler. A change is useful when it states what it claims and shows evidence that could have disproved it. This guide covers people and agents alike, and no step needs an AI client. Agents also read [AGENTS.md](AGENTS.md), which links here.
+Barchan is a research compiler. A change is useful when it states what it claims and shows evidence that could have disproved it. This guide covers people and agents alike, and no step needs an AI client. Agents also read [AGENTS.md](AGENTS.md), which links here.
 
 ## Before you start
 
 - Run the [fast checks](#checks), at least the [quick start](README.md#quick-start)'s `cargo test --locked` and `python3 -I scripts/check-docs.py`.
 - Read the [architecture guide](docs/architecture.md) to find the module that owns the behavior you want to change, and [what each check establishes](docs/verification-claims.md) to choose the evidence.
-- A new contract feature starts as an RFC. Follow the [RFC guide](.agents/skills/rattle-rfc/SKILL.md) and the [RFC index](docs/rfcs/README.md). A fix, a test or a documentation change needs no RFC.
+- A new contract feature starts as an RFC. Follow the [RFC guide](.agents/skills/barchan-rfc/SKILL.md) and the [RFC index](docs/rfcs/README.md). A fix, a test or a documentation change needs no RFC.
 
 ## Report a bug
 
 Open an issue with the bug template. Give:
 
 1. The revision (`git rev-parse HEAD`) and whether the tree was clean.
-2. The exact commands, starting from a clean checkout, and the tool versions (`target/debug/rattle-evm doctor` prints them).
+2. The exact commands, starting from a clean checkout, and the tool versions (`target/debug/barchan doctor` prints them).
 3. What you expected and why, independently of the compiler: an oracle line, a hand calculation or a Solidity reference.
 4. What happened: the full error, or the differing bytes, rows or digests.
 
@@ -26,9 +26,9 @@ Only the maintainers open pull requests. Anyone can fork the repository and open
 Keep a pull request to one claim. Say in its description:
 
 - **What changes**, and what deliberately does not.
-- **Evidence:** each command you ran and its observed result, such as `cargo test --locked: N passed`, `rattle-evm test rattle/examples/token: N passed, 0 failed` or `check.sh: bound to token_correct`. Copy the counts; don't paraphrase them.
+- **Evidence:** each command you ran and its observed result, such as `cargo test --locked: N passed`, `barchan test rattle/examples/token: N passed, 0 failed` or `check.sh: bound to token_correct`. Copy the counts; don't paraphrase them.
 - **Not run:** each relevant check you skipped, and why. For example, "Rattle not bootstrapped on this machine, so no checked build".
-- **Behavior changes:** a reproducer that fails before the change and passes after it. Never update an expected result, snapshot (`RATTLE_EVM_BLESS=1`) or committed evidence without explaining the difference in the PR.
+- **Behavior changes:** a reproducer that fails before the change and passes after it. Never update an expected result, snapshot (`BARCHAN_BLESS=1`) or committed evidence without explaining the difference in the PR.
 
 A PR that changes a shared compiler path (codegen, MIR reading, the plan, publication) must show every example still building to the same bytes. Run `scripts/evidence-report.sh` on the base and on the change, each in its own checkout with the same pins, then compare `digests.tsv` and `summary.tsv`.
 
@@ -36,7 +36,7 @@ A PR that changes a shared compiler path (codegen, MIR reading, the plan, public
 
 [Where a change belongs](docs/architecture.md#where-a-change-belongs) names the module, test and fixture for each kind of change. [The examples' README](rattle/examples/README.md) explains how to add an example, and [the fixtures README](tests/fixtures/README.md) the kinds of fixture and their provenance.
 
-**Generated files and output.** Tests write only to temporary directories. The CLI writes to `out/` by default, Bazel to `rattle/gen/` and `rattle/bazel-*` (or, for standalone `rattle-evm.json` projects, per-project overlays under `.rattle-evm/workspace/`), and the Lean scripts to `verification/reports/`; Git ignores all of them. Use a fresh `--out` directory outside the checkout for anything you report, so an earlier build cannot stand in for a failed one. Bazel generates packages inside the checkout for in-repo crates, so run concurrent in-repo builds in separate checkouts. [Committed evidence](verification/evidence/README.md) has its own rules.
+**Generated files and output.** Tests write only to temporary directories. The CLI writes to `out/` by default, Bazel to `rattle/gen/` and `rattle/bazel-*` (or, for standalone `barchan.json` projects, per-project overlays under `.barchan/workspace/`), and the Lean scripts to `verification/reports/`; Git ignores all of them. Use a fresh `--out` directory outside the checkout for anything you report, so an earlier build cannot stand in for a failed one. Bazel generates packages inside the checkout for in-repo crates, so run concurrent in-repo builds in separate checkouts. [Committed evidence](verification/evidence/README.md) has its own rules.
 
 ## Checks
 
@@ -62,7 +62,7 @@ Follow the [Rust standard](docs/standards/rust.md) in code you change. Document 
 
 ## Review
 
-A reviewer checks the claim, not the diff alone. The [review guide](.agents/skills/rattle-review/SKILL.md) applies to people and agents:
+A reviewer checks the claim, not the diff alone. The [review guide](.agents/skills/barchan-review/SKILL.md) applies to people and agents:
 
 - Does the evidence come from the right layer? A passing Anvil run is not a proof, and a theorem says nothing about another runtime.
 - Is the oracle still independent of the implementation?

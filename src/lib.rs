@@ -1,5 +1,5 @@
-//! rattle-evm: an experimental compiler from proved Rattle functions and contract plans to EVM bytecode via Yul.
-//! See [the architecture guide](https://github.com/Envy-Life/rattle-evm/blob/main/docs/architecture.md) for how a
+//! barchan: an experimental compiler from proved Rattle functions and contract plans to EVM bytecode via Yul.
+//! See [the architecture guide](https://github.com/Envy-Life/barchan/blob/main/docs/architecture.md) for how a
 //! declaration reaches each stage and which module owns each decision.
 //!
 //! The stages, in pipeline order:

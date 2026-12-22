@@ -8,11 +8,11 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
-use rattle_evm::artifacts;
-use rattle_evm::benchmark::{self, BENCHMARK_SCHEMA, Category, Config, MeasuredStep};
-use rattle_evm::evmtest::DEPLOYMENTS_SCHEMA;
-use rattle_evm::tools::anvil;
-use rattle_evm::tools::solc::{self, Profile};
+use barchan::artifacts;
+use barchan::benchmark::{self, BENCHMARK_SCHEMA, Category, Config, MeasuredStep};
+use barchan::evmtest::DEPLOYMENTS_SCHEMA;
+use barchan::tools::anvil;
+use barchan::tools::solc::{self, Profile};
 
 use common::{declared, fixture, manifest, publish_with, tools, write_manifest};
 
@@ -21,7 +21,7 @@ fn hex_of(b: &[u8]) -> String {
 }
 
 fn run_benchmark_cli(cfg: &Config<'_>, out: &Path, md: Option<&Path>) -> Output {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_rattle-evm"));
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_barchan"));
     cmd.arg("benchmark")
         .arg("--pool")
         .arg(cfg.pool)
@@ -200,7 +200,7 @@ fn publish_rattle_artifacts_with(tmp: &Path, solc: &Path, profile: Profile) -> (
 /// settings, still agrees with the independent model on every side, records the exact settings, and measures
 /// different bytes from the default run for every contract. A Rattle set of the other profile is refused.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn benchmark_matches_the_optimizer_settings_of_both_sides() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -278,7 +278,7 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
 /// token behind a valid optimized pool all keep every output digest, so only recompilation can tell; every
 /// case must fail before Anvil starts and write no report.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -362,10 +362,10 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
 
 /// RFC 0020: runs both equivalent-work comparisons (Rattle pool vs Solidity ReferencePool over the same Rattle
 /// tokens, and full Rattle deployment vs full Solidity deployment) on fresh Anvil deployments, verifies
-/// address/calldata/model equivalence, exercises `rattle-evm benchmark` CLI output, and verifies a repeat run
+/// address/calldata/model equivalence, exercises `barchan benchmark` CLI output, and verifies a repeat run
 /// reproduces identical artifact digests and identical deployment and transaction `gasUsed`.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn benchmark_compares_rattle_and_solidity_against_the_model() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -430,7 +430,7 @@ fn benchmark_compares_rattle_and_solidity_against_the_model() {
     // Repeat run on the same pins must reproduce identical digests and identical deployment & transaction gas.
     assert_eq!(report1, report2, "repeat run must reproduce identical digests and gasUsed");
 
-    // Verify `rattle-evm benchmark` CLI JSON + Markdown publication.
+    // Verify `barchan benchmark` CLI JSON + Markdown publication.
     assert!(
         output.status.success(),
         "CLI failed:\nstdout:\n{}\nstderr:\n{}",
@@ -446,9 +446,9 @@ fn benchmark_compares_rattle_and_solidity_against_the_model() {
 
 /// RFC 0020 negative control: a fee-free Solidity pool pays 909 Y (`0x...038d`) instead of 906 Y on the
 /// 100 X swap (where the reserve product still rises from 10,000,000 to 10,000,100). Both `benchmark::run` and
-/// `rattle-evm benchmark` must fail, refuse to overwrite or publish any output file, and name the 909 Y mismatch.
+/// `barchan benchmark` must fail, refuse to overwrite or publish any output file, and name the 909 Y mismatch.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn benchmark_rejects_fee_free_909_mutant() {
     // Paying 909 Y leaves reserves (1100, 9091), whose product still strictly increases over (1000, 10000).
     let (before_k, after_k) = (1000u64 * 10000, 1100u64 * 9091);
@@ -466,7 +466,7 @@ fn benchmark_rejects_fee_free_909_mutant() {
     std::fs::write(&mutated_pool, source.replacen(original, mutant, 1)).unwrap();
 
     let ref_token = fixture("token/ReferenceToken.sol");
-    let word_909 = hex_of(&rattle_evm::word::to_word(&909u32.into()));
+    let word_909 = hex_of(&barchan::word::to_word(&909u32.into()));
     assert_eq!(word_909, "0x000000000000000000000000000000000000000000000000000000000000038d");
 
     let cfg = Config {

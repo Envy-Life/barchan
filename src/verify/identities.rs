@@ -252,7 +252,7 @@ impl CanonicalIdentities {
 /// Renders a single-function `u8` or `u16` MIR export into canonical Lean `AutoMir.Func` terms and an
 /// op-by-op mapping against the verbatim `mir.txt` lines.
 ///
-/// Matches `RattleVerify.AutoMir.Func.render` byte-for-byte. Returns `None` for multi-function crates,
+/// Matches `BarchanVerify.AutoMir.Func.render` byte-for-byte. Returns `None` for multi-function crates,
 /// word-profile functions, or operations outside the supported `u8`/`u16` arithmetic and branch fragment.
 pub fn render_lean_mir_term(export: &Export, mir_text: &str) -> Option<LeanMirTranslation> {
     if export.functions.len() != 1 {
@@ -525,8 +525,8 @@ mod tests {
         let template = |k: u8| {
             format!(
                 "\
-rattle-evm-mir 2
-adapter rattle-evm-export 0.2.0
+barchan-mir 2
+adapter barchan-export 0.2.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate demo
@@ -574,8 +574,8 @@ end
     fn render_lean_mir_term_handles_u16_piecewise_branch() {
         let text = format!(
             "\
-rattle-evm-mir 3
-adapter rattle-evm-export 0.3.0
+barchan-mir 3
+adapter barchan-export 0.3.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate piecewise

@@ -1,4 +1,4 @@
-//! Reads the adapter's export of a crate's functions (schemas `rattle-evm-mir 2`, `3`, `4` and `5`).
+//! Reads the adapter's export of a crate's functions (schemas `barchan-mir 2`, `3`, `4` and `5`).
 //!
 //! The adapter (`rattle/export/src/main.rt`, a Rattle program linking the pinned compiler's own MIR reader)
 //! prints a strict line format. This parser consumes every line exactly, in order, and rejects unknown
@@ -6,8 +6,8 @@
 //! policy is in `validate.rs`.
 //!
 //! ```text
-//! rattle-evm-mir 2
-//! adapter rattle-evm-export 0.2.0
+//! barchan-mir 2
+//! adapter barchan-export 0.2.0
 //! compiler <16 hex: the compiler SOURCE_HASH from the .rtm header>
 //! limits max-type-depth <n>
 //! crate <name>
@@ -89,7 +89,7 @@ use anyhow::{Context, Result, anyhow, bail};
 
 use crate::mir::ir::{BinOp, Function, Local, LocalId, Mode, Op, Operand, Ty, Unsupported, is_identifier, item_id};
 
-pub const MAGIC: &str = "rattle-evm-mir";
+pub const MAGIC: &str = "barchan-mir";
 /// The schema of an export whose functions are all straight-line.
 pub const SCHEMA: u32 = 2;
 /// The schema of an export in which some function has a top-level branch (RFC 0004).
@@ -98,7 +98,7 @@ pub const SCHEMA_BRANCHING: u32 = 3;
 pub const SCHEMA_TERMS: u32 = 4;
 /// The schema of an export in which some function has a nested branch or a call (RFC 0017).
 pub const SCHEMA_NESTED: u32 = 5;
-pub const ADAPTER: &str = "rattle-evm-export";
+pub const ADAPTER: &str = "barchan-export";
 /// Each schema this translator reads, paired with the one adapter version that writes it.
 pub const SCHEMAS: &[(u32, &str)] =
     &[(SCHEMA, "0.2.0"), (SCHEMA_BRANCHING, "0.3.0"), (SCHEMA_TERMS, "0.4.0"), (SCHEMA_NESTED, "0.5.0")];

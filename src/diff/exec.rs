@@ -685,7 +685,7 @@ pub fn check_single_layer_with_probe(
         }
         Layer::RattleHost => {
             bail!(
-                "standalone replay of layer `rattle-host` requires Bazel/Rattle; use `rattle-evm diff --rattle-limit` to re-run Rattle host checks"
+                "standalone replay of layer `rattle-host` requires Bazel/Rattle; use `barchan diff --rattle-limit` to re-run Rattle host checks"
             )
         }
     }

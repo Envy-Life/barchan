@@ -1,29 +1,29 @@
-import RattleVerify
-import RattleVerify.TokenAltBytes
-import RattleVerify.TokenOptBytes
-import RattleVerify.TokenAltOptBytes
-import RattleVerify.PoolOptBytes
+import BarchanVerify
+import BarchanVerify.TokenAltBytes
+import BarchanVerify.TokenOptBytes
+import BarchanVerify.TokenAltOptBytes
+import BarchanVerify.PoolOptBytes
 
 /-!
-`rattle-verify bind <artifact-dir> <sha256sum-file>` decides which theorem covers an artifact set
+`barchan-verify bind <artifact-dir> <sha256sum-file>` decides which theorem covers an artifact set
 and prints the binding as JSON. A mismatch prints `MISMATCH <CODE>: <detail>` and exits 2.
 
-`rattle-verify run <runtime-hex> <value-decimal> <calldata-hex>` executes the model and prints
+`barchan-verify run <runtime-hex> <value-decimal> <calldata-hex>` executes the model and prints
 one outcome line: `return <hex>`, `revert <hex>`, `invalid <fault>`, `unsupported <pc> <op>` or
-`out-of-fuel`. `rattle-verify spec <k> …` prints the reference outcome in the same form, and
-`rattle-verify table <runtime-hex> <k>` prints model and reference outcomes for the whole
+`out-of-fuel`. `barchan-verify spec <k> …` prints the reference outcome in the same form, and
+`barchan-verify table <runtime-hex> <k>` prints model and reference outcomes for the whole
 comparison matrix as tab-separated `value calldata model spec` lines. `table-stored <hex> <k>` and
 `table-caller <hex> <allowed>` do the same for the RFC 0008 storage and caller runtimes, across
-initial slot values or across callers and origins. `rattle-verify opcodes` runs the conformance
-programs of `RattleVerify/Conformance.lean` as `name code model` lines, in the frame that can call
+initial slot values or across callers and origins. `barchan-verify opcodes` runs the conformance
+programs of `BarchanVerify/Conformance.lean` as `name code model` lines, in the frame that can call
 out, and `opcode-accounts` prints the `address code` lines of the accounts those programs call.
-`rattle-verify decode-facts` prints `RattleVerify/Proof/TokenDecode.lean`, the decode facts the
+`barchan-verify decode-facts` prints `BarchanVerify/Proof/TokenDecode.lean`, the decode facts the
 token theorems step through; the file is regenerated with it, and the kernel checks each fact.
 `decode-facts <hex-file>` prints the same facts for other bytes, for the token negative controls.
 `pool-decode-facts [<hex-file>]` does the same for RFC 0018's pool runtime (`Proof/PoolDecode.lean`).
 -/
 
-open RattleVerify
+open BarchanVerify
 open Lean (Json toJson)
 
 def hexOf (bs : List UInt8) : String :=
@@ -387,7 +387,7 @@ def showLogged : Evm.XTx → String
   | .revert d => s!"revert 0x{hexOf d}"
   | .failed _ => "failed"
 
-/-- `rattle-verify opcodes`: one `name code model` line per conformance program. -/
+/-- `barchan-verify opcodes`: one `name code model` line per conformance program. -/
 def opcodesCmd : IO UInt32 := do
   for (name, sig, topic) in Conformance.topics do
     unless keccakWord sig.toUTF8.toList == topic do
@@ -399,14 +399,14 @@ def opcodesCmd : IO UInt32 := do
     IO.println s!"{name}\t0x{hexOf code}\t{showLogged (Evm.runXTx 2000 code call (Conformance.env keccakWord code) (fun _ => 0))}"
   pure 0
 
-/-- `rattle-verify opcode-accounts`: the `address code` lines of the accounts `opcodes.sh` installs
+/-- `barchan-verify opcode-accounts`: the `address code` lines of the accounts `opcodes.sh` installs
 before the conformance programs. -/
 def opcodeAccountsCmd : IO UInt32 := do
   for (a, code) in Conformance.accounts do
     IO.println s!"{addrHex a.toNat}\t0x{hexOf code}"
   pure 0
 
-/-- `rattle-verify replay <creation-hex-file> <record.json> <supply-root> <balance-root> <allowance-root>`:
+/-- `barchan-verify replay <creation-hex-file> <record.json> <supply-root> <balance-root> <allowance-root>`:
 one `line text model recorded spec storage` row per recorded step, then exit 2 if any disagree, if the record deploys or calls nothing, or (`RECORD_MALFORMED`) if it does not parse. -/
 def replayCmd (creationFile recordFile : String) (roots : List Nat) : IO UInt32 := do
   let some creation := Binder.decodeHex (((← IO.FS.readFile creationFile).trimAscii.toString).dropPrefix? "0x" |>.map (·.toString) |>.getD "")
@@ -479,14 +479,14 @@ def instrTerm (code : List UInt8) (pc : Nat) : Evm.Instr → String
 
 /-- A runtime literal whose decode facts the generator prints. -/
 structure FactsTarget where
-  /-- The Lean name of the literal, under `RattleVerify`. -/
+  /-- The Lean name of the literal, under `BarchanVerify`. -/
   literal : String
   /-- The module that defines it. -/
   bytesModule : String
   /-- The module that registers the simp set, and the simp set's name. -/
   simpModule : String
   simpSet : String
-  /-- The namespace of the generated file, under `RattleVerify.Proof`. -/
+  /-- The namespace of the generated file, under `BarchanVerify.Proof`. -/
   ns : String
   title : String
   code : List UInt8
@@ -498,33 +498,33 @@ structure FactsTarget where
   chunk : Nat := 0
 
 def tokenFacts : FactsTarget :=
-  { literal := "Runtimes.token", bytesModule := "RattleVerify.TokenBytes",
-    simpModule := "RattleVerify.Proof.TokenSimp", simpSet := "token_decode", ns := "TokenDecode",
+  { literal := "Runtimes.token", bytesModule := "BarchanVerify.TokenBytes",
+    simpModule := "BarchanVerify.Proof.TokenSimp", simpSet := "token_decode", ns := "TokenDecode",
     title := "token", code := Runtimes.token }
 
 def poolFacts : FactsTarget :=
-  { literal := "Runtimes.pool", bytesModule := "RattleVerify.PoolBytes",
-    simpModule := "RattleVerify.Proof.PoolSimp", simpSet := "pool_decode", ns := "PoolDecode",
+  { literal := "Runtimes.pool", bytesModule := "BarchanVerify.PoolBytes",
+    simpModule := "BarchanVerify.Proof.PoolSimp", simpSet := "pool_decode", ns := "PoolDecode",
     title := "pool", code := Runtimes.pool }
 
 def tokenAltFacts : FactsTarget :=
-  { literal := "Runtimes.tokenAlt", bytesModule := "RattleVerify.TokenAltBytes",
-    simpModule := "RattleVerify.Proof.TokenAltSimp", simpSet := "token_alt_decode", ns := "TokenAltDecode",
+  { literal := "Runtimes.tokenAlt", bytesModule := "BarchanVerify.TokenAltBytes",
+    simpModule := "BarchanVerify.Proof.TokenAltSimp", simpSet := "token_alt_decode", ns := "TokenAltDecode",
     title := "token_alt", code := Runtimes.tokenAlt }
 
 def tokenOptFacts : FactsTarget :=
-  { literal := "Runtimes.tokenOpt", bytesModule := "RattleVerify.TokenOptBytes",
-    simpModule := "RattleVerify.Proof.TokenOptSimp", simpSet := "token_opt_decode", ns := "TokenOptDecode",
+  { literal := "Runtimes.tokenOpt", bytesModule := "BarchanVerify.TokenOptBytes",
+    simpModule := "BarchanVerify.Proof.TokenOptSimp", simpSet := "token_opt_decode", ns := "TokenOptDecode",
     title := "token_opt", code := Runtimes.tokenOpt }
 
 def tokenAltOptFacts : FactsTarget :=
-  { literal := "Runtimes.tokenAltOpt", bytesModule := "RattleVerify.TokenAltOptBytes",
-    simpModule := "RattleVerify.Proof.TokenAltOptSimp", simpSet := "token_alt_opt_decode", ns := "TokenAltOptDecode",
+  { literal := "Runtimes.tokenAltOpt", bytesModule := "BarchanVerify.TokenAltOptBytes",
+    simpModule := "BarchanVerify.Proof.TokenAltOptSimp", simpSet := "token_alt_opt_decode", ns := "TokenAltOptDecode",
     title := "token_alt_opt", code := Runtimes.tokenAltOpt }
 
 def poolOptFacts : FactsTarget :=
-  { literal := "Runtimes.poolOpt", bytesModule := "RattleVerify.PoolOptBytes",
-    simpModule := "RattleVerify.Proof.PoolOptSimp", simpSet := "pool_opt_decode", ns := "PoolOptDecode",
+  { literal := "Runtimes.poolOpt", bytesModule := "BarchanVerify.PoolOptBytes",
+    simpModule := "BarchanVerify.Proof.PoolOptSimp", simpSet := "pool_opt_decode", ns := "PoolOptDecode",
     title := "pool_opt", code := Runtimes.poolOpt }
 
 def decodeFactsCmdName (title : String) : String :=
@@ -557,9 +557,9 @@ partial def renderDestTree (arr : Array Nat) (lo hi : Nat) : String :=
     let r := renderDestTree arr (mid + 1) hi
     s!"(.node {hex4 pc} {l} {r})"
 
-def decodeFactsHeader (t : FactsTarget) : String := s!"import RattleVerify.Evm
+def decodeFactsHeader (t : FactsTarget) : String := s!"import BarchanVerify.Evm
 import {t.bytesModule}
-import RattleVerify.Proof.DecodeTree
+import BarchanVerify.Proof.DecodeTree
 
 /-!
 # The {t.title} runtime, decoded
@@ -567,10 +567,10 @@ import RattleVerify.Proof.DecodeTree
 Balanced lookup trees of every instruction boundary and `JUMPDEST` of `{t.literal}`, checked in one
 linear kernel pass (`DecodeTree.checkDecode` via `decide +kernel`, which adds no axiom), so any
 changed byte breaks `valid` rather than the proof that uses it.
-Generated by `rattle-verify {decodeFactsCmdName t.title}`; the generator is not trusted.
+Generated by `barchan-verify {decodeFactsCmdName t.title}`; the generator is not trusted.
 -/
 
-namespace RattleVerify.Proof.{t.ns}
+namespace BarchanVerify.Proof.{t.ns}
 
 open Evm DecodeTree
 
@@ -612,7 +612,7 @@ def decodeFactsCmd (t : FactsTarget) (file : Option String) : IO UInt32 := do
   IO.println s!"set_option maxHeartbeats 0 in\ntheorem valid : checkDecode {t.literal} 0 0 instrTree.toList destTree.toList = true := by\n  decide +kernel\n"
   IO.println ("theorem decode_at {pc : Nat} {ins : Instr} (h : instrTree.lookup pc = some ins) : decode " ++ t.literal ++ " pc = ins :=\n  decode_of_tree valid h\n")
   IO.println ("theorem dest_at {pc : Nat} (h : destTree.mem pc = true) : pc ∈ jumpdests " ++ t.literal ++ " :=\n  mem_dests_of_tree valid h\n")
-  IO.println s!"end RattleVerify.Proof.{t.ns}"
+  IO.println s!"end BarchanVerify.Proof.{t.ns}"
   pure 0
 
 def main : List String → IO UInt32
@@ -662,5 +662,5 @@ def main : List String → IO UInt32
     | some k, some (v, bytes) => do IO.println (showOutcome (Spec.spec k v bytes)); pure 0
     | _, _ => do IO.eprintln "usage: spec <k> <value> <calldata-hex>"; pure 1
   | _ => do
-    IO.eprintln "usage: rattle-verify bind <dir> <sha256sums> | run <hex> <value> <calldata> | spec <k> <value> <calldata>"
+    IO.eprintln "usage: barchan-verify bind <dir> <sha256sums> | run <hex> <value> <calldata> | spec <k> <value> <calldata>"
     pure 1

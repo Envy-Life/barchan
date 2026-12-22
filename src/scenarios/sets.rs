@@ -1,4 +1,4 @@
-//! RFC 0018: a crate's `SETS` file, which says where `rattle-evm test` finds each artifact set that the crate's
+//! RFC 0018: a crate's `SETS` file, which says where `barchan test` finds each artifact set that the crate's
 //! multi-contract `SCENARIOS` names.
 //!
 //! A pool's scenarios deploy the pool and the tokens it trades, so testing the pool crate needs the tokens'

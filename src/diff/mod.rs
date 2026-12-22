@@ -214,7 +214,7 @@ impl FeatureCoverage {
 /// Summary of one reduced reproducer produced during a campaign.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReproducerSummary {
-    /// Output path where the `rattle-evm.repro/1` JSON file was saved, if `out_dir` was set.
+    /// Output path where the `barchan.repro/1` JSON file was saved, if `out_dir` was set.
     pub path: Option<String>,
     /// Campaign program index that triggered the disagreement.
     pub program_index: usize,

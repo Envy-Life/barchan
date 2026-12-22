@@ -14,30 +14,30 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
-use rattle_evm::RATTLE_REVISION;
-use rattle_evm::artifacts::{self, Options};
-use rattle_evm::diagnostics::SCHEMA;
-use rattle_evm::mir::export;
-use rattle_evm::project::{self, ProjectManifest};
-use rattle_evm::tools::{anvil, forge, solc};
+use barchan::RATTLE_REVISION;
+use barchan::artifacts::{self, Options};
+use barchan::diagnostics::SCHEMA;
+use barchan::mir::export;
+use barchan::project::{self, ProjectManifest};
+use barchan::tools::{anvil, forge, solc};
 
-const BIN: &str = env!("CARGO_BIN_EXE_rattle-evm");
+const BIN: &str = env!("CARGO_BIN_EXE_barchan");
 const MOCK_BAZEL_VERSION: &str = "9.3.1";
 const MOCK_COMPILER_HASH: &str = "178810e5606b0129";
 const SCAFFOLD_FILES: [&str; 6] =
-    ["rattle-evm.json", "src/lib.rt", "proofs/Lib.antt", "ORACLE", ".gitignore", "README.md"];
+    ["barchan.json", "src/lib.rt", "proofs/Lib.antt", "ORACLE", ".gitignore", "README.md"];
 
-/// Builds a `Command` for `rattle-evm` with all `RATTLE_EVM_*` environment variables cleared so the
+/// Builds a `Command` for `barchan` with all `BARCHAN_*` environment variables cleared so the
 /// host environment never leaks into tools-free tests.
 fn cli() -> Command {
     let mut cmd = Command::new(BIN);
     for var in [
-        "RATTLE_EVM_SOLC",
-        "RATTLE_EVM_BAZEL",
-        "RATTLE_EVM_ANVIL",
-        "RATTLE_EVM_FORGE",
-        "RATTLE_EVM_MODULE",
-        "RATTLE_EVM_BAZEL_OUTPUT_BASE",
+        "BARCHAN_SOLC",
+        "BARCHAN_BAZEL",
+        "BARCHAN_ANVIL",
+        "BARCHAN_FORGE",
+        "BARCHAN_MODULE",
+        "BARCHAN_BAZEL_OUTPUT_BASE",
     ] {
         cmd.env_remove(var);
     }
@@ -116,7 +116,7 @@ impl MockToolchain {
         fs::create_dir_all(rattle_submodule.join("build")).unwrap();
         fs::create_dir_all(&bin).unwrap();
 
-        fs::write(module.join("MODULE.bazel"), "module(name = \"rattle_evm\")\n").unwrap();
+        fs::write(module.join("MODULE.bazel"), "module(name = \"barchan\")\n").unwrap();
         fs::write(module.join(".bazelversion"), format!("{MOCK_BAZEL_VERSION}\n")).unwrap();
         fs::write(module.join("COMPILER_HASH"), format!("{MOCK_COMPILER_HASH}\n")).unwrap();
         fs::write(module.join("setup.bazelrc"), "# mock bazelrc\n").unwrap();
@@ -498,10 +498,10 @@ fn usage_error_emits_structured_json_with_exit_2() {
 fn contract_syntax_error_reports_location_and_exit_4() {
     let tmp = tempfile::tempdir().unwrap();
 
-    // 1a. Malformed JSON syntax in `rattle-evm.json` fails at Stage::Config before Bazel.
+    // 1a. Malformed JSON syntax in `barchan.json` fails at Stage::Config before Bazel.
     let bad_json_proj = tmp.path().join("bad-json");
     fs::create_dir_all(&bad_json_proj).unwrap();
-    fs::write(bad_json_proj.join("rattle-evm.json"), "{ \"schema\": ").unwrap();
+    fs::write(bad_json_proj.join("barchan.json"), "{ \"schema\": ").unwrap();
 
     let out = cli()
         .args(["build", bad_json_proj.to_str().unwrap(), "--bazel", "/nonexistent/bazel", "--format", "json"])
@@ -515,12 +515,12 @@ fn contract_syntax_error_reports_location_and_exit_4() {
     assert_eq!(body["diagnostic"]["stage"], "config");
     assert_eq!(body["diagnostic"]["category"], "syntax_error");
 
-    // 1b. Invalid manifest field in `rattle-evm.json` fails at Stage::Config with `config_error`.
+    // 1b. Invalid manifest field in `barchan.json` fails at Stage::Config with `config_error`.
     let bad_field_proj = tmp.path().join("bad-field");
     fs::create_dir_all(&bad_field_proj).unwrap();
     fs::write(
-        bad_field_proj.join("rattle-evm.json"),
-        r#"{"schema":"rattle-evm.project/1","name":"UpperCase","functions":["increment"]}"#,
+        bad_field_proj.join("barchan.json"),
+        r#"{"schema":"barchan.project/1","name":"UpperCase","functions":["increment"]}"#,
     )
     .unwrap();
 

@@ -6,7 +6,7 @@
 # Binds the directory first (as check.sh does) and runs a private loopback Anvil node.
 #
 # - A pure runtime (RFC 0005) is installed at a fixed address with `anvil_setCode`, with one
-#   `eth_call` per case from `rattle-verify table`.
+#   `eth_call` per case from `barchan-verify table`.
 # - A storage or caller contract (RFC 0008) is deployed by a mined transaction of its creation.hex,
 #   and the installed code must equal runtime.hex. Each case from `table-stored` or `table-caller`
 #   sets slot 0 with `anvil_setStorageAt`, then runs `eth_call` and a mined transaction from the
@@ -65,8 +65,8 @@ cleanup() {
 trap cleanup EXIT
 
 cd "$here"
-lake build rattle-verify >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; die "lake build failed"; }
-verify=$here/.lake/build/bin/rattle-verify
+lake build barchan-verify >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; die "lake build failed"; }
+verify=$here/.lake/build/bin/barchan-verify
 (cd "$artifacts" && find . -mindepth 1 -maxdepth 1 -type f -printf '%f\0' | sort -z | xargs -0 sha256sum --) \
   >"$work/sha256sums"
 "$verify" bind "$artifacts" "$work/sha256sums" >"$work/binding.json"
@@ -151,7 +151,7 @@ with open(out_path, "w", encoding="utf-8") as fout:
             fout.write(f"{value}\t{calldata}\t{model}\t{spec}\t{outcome}\n")
 PY
   method="anvil_setCode of runtime.hex at a fixed address, then eth_call per case on loopback"
-  columns="value, calldata, model (RattleVerify.Evm.run), spec (Spec.spec k), anvil"
+  columns="value, calldata, model (BarchanVerify.Evm.run), spec (Spec.spec k), anvil"
 else
   gas=0x200000
   rich=0x56bc75e2d63100000
@@ -266,7 +266,7 @@ with open(table_path, "r", encoding="utf-8") as fin, open(out_path, "w", encodin
         fout.write(f"{slot0}\t{caller}\t{origin}\t{value}\t{calldata}\t{model}\t{spec}\t{outcome} slot0={after}\t{check}\n")
 PY
   method="mined deployment of creation.hex; per case anvil_setStorageAt of slot 0, eth_call and a mined transaction from the case's origin, through a forwarder at the caller's address when they differ; slot 0 and slot 4 read with eth_getStorageAt"
-  columns="slot0 before, caller, origin, value, calldata, model (RattleVerify.Evm.runTx), spec, anvil (eth_call outcome and slot 0 after the mined transaction), receipt check"
+  columns="slot0 before, caller, origin, value, calldata, model (BarchanVerify.Evm.runTx), spec, anvil (eth_call outcome and slot 0 after the mined transaction), receipt check"
 fi
 
 cases=$(($(wc -l <"$work/results.tsv") - 1))
@@ -290,7 +290,7 @@ jq -n --slurpfile b "$work/binding.json" --arg anvil "$anvil_version" \
   --arg cases "$cases" --arg runtime_sha "$(bytes_sha "$artifacts/runtime.hex")" \
   --argjson source "$source_rel" --arg build_sha "$build_sha" --arg revision "$revision" \
   --argjson model_clean "$model_clean" --arg method "$method" --arg columns "$columns" \
-  '{schema: "rattle-evm.anvil-compare/2", result: "agree", k: $b[0].k, kind: $b[0].kind}
+  '{schema: "barchan.anvil-compare/2", result: "agree", k: $b[0].k, kind: $b[0].kind}
     # RFC 0025: name a non-default profile as check.sh does; a default report keeps its original bytes.
     + (if $b[0].profile == "default" then {} else {profile: {name: $b[0].profile, evm: $b[0].evm}} end)
     + {crate: $b[0].crate,

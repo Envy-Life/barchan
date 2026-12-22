@@ -8,22 +8,22 @@ use std::process::Command;
 
 use num_bigint::BigUint;
 
-use rattle_evm::codegen;
-use rattle_evm::codegen::yul::object_name;
-use rattle_evm::diff::emit::emit_mir;
-use rattle_evm::diff::exec::{DisagreementKind, Fault, Layer, SYNTHETIC_COMPILER_HASH, check_program};
-use rattle_evm::diff::r#gen::{InputMode, Rng, generate_program, rename_program};
-use rattle_evm::diff::repro::{REPRO_SCHEMA, Reproducer, replay};
-use rattle_evm::diff::spec::{SpecInput, SpecOutcome, SpecProgram, distinguishing_cases};
-use rattle_evm::diff::{self, CampaignConfig};
-use rattle_evm::mir::analysis::{Domain, domain};
-use rattle_evm::mir::export::{self, Export};
-use rattle_evm::mir::interp::{interpret, interpret_all};
-use rattle_evm::mir::validate::validate_export;
-use rattle_evm::tools::anvil::{Node, Outcome};
-use rattle_evm::tools::solc;
-use rattle_evm::word::to_word;
-use rattle_evm::wrapper::Wrapper;
+use barchan::codegen;
+use barchan::codegen::yul::object_name;
+use barchan::diff::emit::emit_mir;
+use barchan::diff::exec::{DisagreementKind, Fault, Layer, SYNTHETIC_COMPILER_HASH, check_program};
+use barchan::diff::r#gen::{InputMode, Rng, generate_program, rename_program};
+use barchan::diff::repro::{REPRO_SCHEMA, Reproducer, replay};
+use barchan::diff::spec::{SpecInput, SpecOutcome, SpecProgram, distinguishing_cases};
+use barchan::diff::{self, CampaignConfig};
+use barchan::mir::analysis::{Domain, domain};
+use barchan::mir::export::{self, Export};
+use barchan::mir::interp::{interpret, interpret_all};
+use barchan::mir::validate::validate_export;
+use barchan::tools::anvil::{Node, Outcome};
+use barchan::tools::solc;
+use barchan::word::to_word;
+use barchan::wrapper::Wrapper;
 
 fn parse_and_validate(prog: &SpecProgram, crate_name: &str) -> (Export, Option<Wrapper>) {
     let emitted = emit_mir(prog, crate_name, SYNTHETIC_COMPILER_HASH).expect("emit_mir");
@@ -272,7 +272,7 @@ fn controlled_faults_are_detected_shrunk_and_replayed() {
         let path = res.repro_path.as_ref().expect("saved reproducer path");
         assert!(path.is_file(), "reproducer file missing at {}", path.display());
 
-        // Reload from `rattle-evm.repro/1` JSON and replay via library API.
+        // Reload from `barchan.repro/1` JSON and replay via library API.
         let reloaded = Reproducer::read_file(path).expect("reload reproducer");
         assert_eq!(reloaded.schema, REPRO_SCHEMA);
         assert_eq!(reloaded.fault, want_fault);
@@ -284,12 +284,12 @@ fn controlled_faults_are_detected_shrunk_and_replayed() {
         assert_eq!(lib_replay.disagreement.as_ref().map(|d| d.kind), Some(want_kind));
 
         // Replay via CLI binary with `--expect-disagreement`.
-        let ok_out = Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+        let ok_out = Command::new(env!("CARGO_BIN_EXE_barchan"))
             .arg("replay")
             .arg(path)
             .arg("--expect-disagreement")
             .output()
-            .expect("spawn rattle-evm replay");
+            .expect("spawn barchan replay");
         assert!(
             ok_out.status.success(),
             "CLI replay --expect-disagreement failed for {}:\nstdout: {}\nstderr: {}",
@@ -299,11 +299,11 @@ fn controlled_faults_are_detected_shrunk_and_replayed() {
         );
 
         // Without `--expect-disagreement`, reproducing a disagreement must exit non-zero.
-        let fail_out = Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+        let fail_out = Command::new(env!("CARGO_BIN_EXE_barchan"))
             .arg("replay")
             .arg(path)
             .output()
-            .expect("spawn rattle-evm replay without flag");
+            .expect("spawn barchan replay without flag");
         assert!(!fail_out.status.success(), "CLI replay without --expect-disagreement must fail on active bug");
     }
 }
@@ -356,13 +356,13 @@ fn repro_schema_round_trips_and_rejects_tampered_mir() {
 
     // Unsupported schema tag must be rejected on parse.
     let mut bad_schema = repro.to_json();
-    bad_schema["schema"] = serde_json::Value::String("rattle-evm.repro/999".to_owned());
+    bad_schema["schema"] = serde_json::Value::String("barchan.repro/999".to_owned());
     let schema_err = Reproducer::from_json(&bad_schema).expect_err("bad schema must be rejected");
     assert!(schema_err.to_string().contains("unsupported reproducer schema"), "unexpected error: {schema_err:#}");
 }
 
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn rfc0022_distinguishing_cases_run_on_anvil() {
     let (solc, anvil) = common::tools();
     let results = diff::run_distinguishing_cases(true, Some(&solc), Some(&anvil)).expect("anvil distinguishing cases");
@@ -420,7 +420,7 @@ fn rfc0022_distinguishing_cases_run_on_anvil() {
 }
 
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn controlled_anvil_faults_are_detected_shrunk_and_replayed() {
     let (solc, anvil) = common::tools();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -452,7 +452,7 @@ fn controlled_anvil_faults_are_detected_shrunk_and_replayed() {
         assert_eq!(reloaded.failing_layer, Layer::Anvil);
         assert_eq!(reloaded.disagreement_kind, want_kind);
 
-        let cli = Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+        let cli = Command::new(env!("CARGO_BIN_EXE_barchan"))
             .arg("replay")
             .arg(path)
             .arg("--expect-disagreement")
@@ -461,7 +461,7 @@ fn controlled_anvil_faults_are_detected_shrunk_and_replayed() {
             .arg("--anvil")
             .arg(&anvil)
             .output()
-            .expect("spawn rattle-evm replay on Anvil");
+            .expect("spawn barchan replay on Anvil");
         assert!(
             cli.status.success(),
             "CLI Anvil replay failed for {}:\nstdout: {}\nstderr: {}",
@@ -473,7 +473,7 @@ fn controlled_anvil_faults_are_detected_shrunk_and_replayed() {
 }
 
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn seeded_anvil_campaign_matches_independent_spec() {
     let (solc, anvil) = common::tools();
     let cfg = CampaignConfig {

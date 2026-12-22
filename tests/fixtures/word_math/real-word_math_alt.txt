@@ -1,5 +1,5 @@
-rattle-evm-mir 5
-adapter rattle-evm-export 0.5.0
+barchan-mir 5
+adapter barchan-export 0.5.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate word_math_alt

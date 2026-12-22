@@ -1,9 +1,9 @@
 //! Unit and integration tests for RFC 0026 Workstream A:
 //! - Standalone local prefix auto-discovery and `Bazel::rattle_revision` without `.git`
 //! - Per-project Bazel workspace overlays and concurrent same-name project builds
-//! - Hardened stale build detection (profile mismatch, broken `rattle-evm.json`, stray files, `mir_export`)
+//! - Hardened stale build detection (profile mismatch, broken `barchan.json`, stray files, `mir_export`)
 //! - MIR-to-Lean term rendering (`render_lean_mir_term` + `mir_to_lean_map`)
-//! - Portable evidence packaging (`rattle-evm evidence`) and independent 7-claim verification (`rattle-evm verify`)
+//! - Portable evidence packaging (`barchan evidence`) and independent 7-claim verification (`barchan verify`)
 //!   covering all five RFC 0026 substitutions and the two-version live Anvil deployment test.
 
 mod common;
@@ -18,29 +18,29 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
-use rattle_evm::RATTLE_REVISION;
-use rattle_evm::artifacts::{self, Options, sha256_hex};
-use rattle_evm::mir::export;
-use rattle_evm::project::{self, Freshness, ProjectManifest};
-use rattle_evm::tools::Tool;
-use rattle_evm::tools::anvil::{self, Node};
-use rattle_evm::tools::bazel::Bazel;
-use rattle_evm::tools::solc::Profile;
-use rattle_evm::verify::{self, EVIDENCE_SCHEMA, VERIFICATION_SCHEMA};
+use barchan::RATTLE_REVISION;
+use barchan::artifacts::{self, Options, sha256_hex};
+use barchan::mir::export;
+use barchan::project::{self, Freshness, ProjectManifest};
+use barchan::tools::Tool;
+use barchan::tools::anvil::{self, Node};
+use barchan::tools::bazel::Bazel;
+use barchan::tools::solc::Profile;
+use barchan::verify::{self, EVIDENCE_SCHEMA, VERIFICATION_SCHEMA};
 
-const BIN: &str = env!("CARGO_BIN_EXE_rattle-evm");
+const BIN: &str = env!("CARGO_BIN_EXE_barchan");
 
 fn cli() -> Command {
     let mut cmd = Command::new(BIN);
     for var in [
-        "RATTLE_EVM_SOLC",
-        "RATTLE_EVM_BAZEL",
-        "RATTLE_EVM_ANVIL",
-        "RATTLE_EVM_FORGE",
-        "RATTLE_EVM_MODULE",
-        "RATTLE_EVM_VERIFICATION",
-        "RATTLE_EVM_BAZEL_OUTPUT_BASE",
-        "RATTLE_EVM_NO_CACHE",
+        "BARCHAN_SOLC",
+        "BARCHAN_BAZEL",
+        "BARCHAN_ANVIL",
+        "BARCHAN_FORGE",
+        "BARCHAN_MODULE",
+        "BARCHAN_VERIFICATION",
+        "BARCHAN_BAZEL_OUTPUT_BASE",
+        "BARCHAN_NO_CACHE",
     ] {
         cmd.env_remove(var);
     }
@@ -123,8 +123,7 @@ impl ScopedOutputBase {
         fs::create_dir_all(&path).unwrap();
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let module = repo.join("rattle");
-        let bazel =
-            std::env::var_os("RATTLE_EVM_BAZEL").map(PathBuf::from).unwrap_or_else(|| Tool::Bazel.resolve(None));
+        let bazel = std::env::var_os("BARCHAN_BAZEL").map(PathBuf::from).unwrap_or_else(|| Tool::Bazel.resolve(None));
         Self { path, module, bazel }
     }
 
@@ -152,7 +151,7 @@ fn create_mock_standalone_prefix(root: &Path) -> PathBuf {
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(&verification).unwrap();
 
-    fs::write(module.join("MODULE.bazel"), "module(name = \"rattle_evm\")\n").unwrap();
+    fs::write(module.join("MODULE.bazel"), "module(name = \"barchan\")\n").unwrap();
     fs::write(module.join("MODULE.bazel.lock"), "{}\n").unwrap();
     fs::write(module.join("BUILD.bazel"), "exports_files([\"defs.bzl\"])\n").unwrap();
     fs::write(module.join("defs.bzl"), "# defs\n").unwrap();
@@ -163,10 +162,10 @@ fn create_mock_standalone_prefix(root: &Path) -> PathBuf {
     fs::write(rattle.join("MODULE.bazel"), "module(name = \"rattle\")\n").unwrap();
     fs::write(rattle.join("build/rattle"), b"#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(rattle.join("build/rattle"), fs::Permissions::from_mode(0o755)).unwrap();
-    fs::write(rattle.join("build/rattle-evm-revision"), format!("{RATTLE_REVISION}\n")).unwrap();
+    fs::write(rattle.join("build/barchan-revision"), format!("{RATTLE_REVISION}\n")).unwrap();
     fs::write(verification.join("check.sh"), "#!/bin/sh\nexit 0\n").unwrap();
     fs::set_permissions(verification.join("check.sh"), fs::Permissions::from_mode(0o755)).unwrap();
-    fs::write(bin.join("rattle-evm"), b"").unwrap();
+    fs::write(bin.join("barchan"), b"").unwrap();
     fs::write(tc_bin.join("solc-0.8.30"), b"").unwrap();
     fs::write(tc_bin.join("bazel"), b"").unwrap();
     fs::write(tc_bin.join("anvil"), b"").unwrap();
@@ -180,7 +179,7 @@ fn prefix_auto_discovery_and_rattle_revision_work_without_git() {
     let prefix = tmp.path().join("standalone-prefix");
     let module = create_mock_standalone_prefix(&prefix);
 
-    // 1. Bazel::rattle_revision reads build/rattle-evm-revision without `.git` when build/rattle is executable.
+    // 1. Bazel::rattle_revision reads build/barchan-revision without `.git` when build/rattle is executable.
     let bazel = Bazel::new(module.clone(), PathBuf::from("bazel"));
     assert_eq!(bazel.rattle_revision().as_deref(), Some(RATTLE_REVISION));
 
@@ -191,16 +190,16 @@ fn prefix_auto_discovery_and_rattle_revision_work_without_git() {
     fs::set_permissions(&rattle_bin, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(bazel.rattle_revision().as_deref(), Some(RATTLE_REVISION));
 
-    // 3. If rattle-evm-revision is not a valid 40-lowercase-hex SHA, rattle_revision returns None.
-    let stamp = prefix.join("vendor/rattle/rattle/build/rattle-evm-revision");
+    // 3. If barchan-revision is not a valid 40-lowercase-hex SHA, rattle_revision returns None.
+    let stamp = prefix.join("vendor/rattle/rattle/build/barchan-revision");
     fs::write(&stamp, "not-a-sha\n").unwrap();
     assert_eq!(bazel.rattle_revision(), None);
     fs::write(&stamp, format!("{RATTLE_REVISION}\n")).unwrap();
     assert_eq!(bazel.rattle_revision().as_deref(), Some(RATTLE_REVISION));
 
-    let exe = prefix.join("bin/rattle-evm");
+    let exe = prefix.join("bin/barchan");
     for (tc_name, fallback) in [("solc-0.8.30", "solc"), ("bazel", "bazel"), ("anvil", "anvil"), ("forge", "forge")] {
-        let got = rattle_evm::tools::resolve_tool_with(None, Some(&exe), tc_name, fallback);
+        let got = barchan::tools::resolve_tool_with(None, Some(&exe), tc_name, fallback);
         assert_eq!(got, prefix.join(".toolchain/bin").join(tc_name).canonicalize().unwrap());
     }
 
@@ -313,7 +312,7 @@ fn strict_duplicate_key_json_and_bundle_root_stray_files_are_rejected() {
     let dup_dir = tmp.path().join("dup-build");
     copy_dir_flat(&artifact_dir, &dup_dir);
     let raw = fs::read_to_string(dup_dir.join("build.json")).unwrap();
-    let dup = raw.replacen("\"schema\":", "\"schema\": \"rattle-evm.build/2\", \"schema\":", 1);
+    let dup = raw.replacen("\"schema\":", "\"schema\": \"barchan.build/2\", \"schema\":", 1);
     fs::write(dup_dir.join("build.json"), dup).unwrap();
     let err = format!("{:#}", artifacts::read_verified(&dup_dir).unwrap_err());
     assert!(err.contains("duplicate"), "{err}");
@@ -343,7 +342,7 @@ fn strict_duplicate_key_json_and_bundle_root_stray_files_are_rejected() {
     // 3. Duplicate key in evidence.json fails evidence loading cleanly.
     fs::remove_file(bundle_dir.join("stray-root.txt")).unwrap();
     let raw_ev = fs::read_to_string(bundle_dir.join("evidence.json")).unwrap();
-    let dup_ev = raw_ev.replacen("\"schema\":", "\"schema\": \"rattle-evm.portable-evidence/1\", \"schema\":", 1);
+    let dup_ev = raw_ev.replacen("\"schema\":", "\"schema\": \"barchan.portable-evidence/1\", \"schema\":", 1);
     fs::write(bundle_dir.join("evidence.json"), dup_ev).unwrap();
     let out = run_verify_json(
         &proj,
@@ -471,21 +470,21 @@ fn stale_detection_flags_profile_mismatch_broken_manifest_stray_files_and_mir_ex
     assert!(s_mir.changed_inputs.contains(&"mir.txt".to_owned()));
     fs::write(artifact_dir.join("build.json"), &orig_build_json).unwrap();
 
-    // 4. Broken `rattle-evm.json` (both invalid JSON and invalid manifest field):
-    //    `rattle-evm status` and failed `rattle-evm build` still report the preserved build as `stale`!
-    let orig_manifest = fs::read(proj.join("rattle-evm.json")).unwrap();
+    // 4. Broken `barchan.json` (both invalid JSON and invalid manifest field):
+    //    `barchan status` and failed `barchan build` still report the preserved build as `stale`!
+    let orig_manifest = fs::read(proj.join("barchan.json")).unwrap();
     for broken in [
-        "{ \"schema\": \"rattle-evm.project/1\", \"name\": \"counter\", BROKEN",
-        r#"{"schema":"rattle-evm.project/1","name":"BadName","functions":["increment"]}"#,
+        "{ \"schema\": \"barchan.project/1\", \"name\": \"counter\", BROKEN",
+        r#"{"schema":"barchan.project/1","name":"BadName","functions":["increment"]}"#,
     ] {
-        fs::write(proj.join("rattle-evm.json"), broken).unwrap();
+        fs::write(proj.join("barchan.json"), broken).unwrap();
         let st = cli().args(["status", proj.to_str().unwrap(), "--format", "json"]).output().unwrap();
         assert_eq!(st.status.code(), Some(0), "broken={broken}");
         let body = parse_json(&st);
         assert_eq!(body["artifacts"]["status"], "stale", "broken={broken}");
         assert_eq!(body["artifacts"]["preserved"], true, "broken={broken}");
         assert_eq!(body["artifacts"]["proof_status"], "proved", "broken={broken}");
-        assert_eq!(body["artifacts"]["changed_inputs"], json!(["rattle-evm.json"]), "broken={broken}");
+        assert_eq!(body["artifacts"]["changed_inputs"], json!(["barchan.json"]), "broken={broken}");
 
         let bld = cli()
             .args(["build", proj.to_str().unwrap(), "--bazel", "/nonexistent/bazel", "--format", "json"])
@@ -495,9 +494,9 @@ fn stale_detection_flags_profile_mismatch_broken_manifest_stray_files_and_mir_ex
         let bbody = parse_json(&bld);
         assert_eq!(bbody["artifacts"]["status"], "stale", "broken={broken}");
         assert_eq!(bbody["artifacts"]["preserved"], true, "broken={broken}");
-        assert_eq!(bbody["artifacts"]["changed_inputs"], json!(["rattle-evm.json"]), "broken={broken}");
+        assert_eq!(bbody["artifacts"]["changed_inputs"], json!(["barchan.json"]), "broken={broken}");
     }
-    fs::write(proj.join("rattle-evm.json"), orig_manifest).unwrap();
+    fs::write(proj.join("barchan.json"), orig_manifest).unwrap();
 }
 
 #[test]
@@ -537,7 +536,7 @@ fn mir_to_lean_term_renders_u8_u16_and_returns_none_for_multi_function_or_word_p
 fn has_full_rattle_and_lean() -> bool {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let rattle_bin = repo.join("vendor/rattle/rattle/build/rattle");
-    let bazel_ok = std::env::var_os("RATTLE_EVM_BAZEL")
+    let bazel_ok = std::env::var_os("BARCHAN_BAZEL")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo.join(".toolchain/bin/bazel"))
         .is_file();
@@ -546,16 +545,16 @@ fn has_full_rattle_and_lean() -> bool {
 }
 
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn rfc0026_two_version_table_contracts_and_eth_get_code_on_anvil() {
+    use barchan::codegen;
+    use barchan::codegen::yul::object_name;
+    use barchan::mir::validate::validate_export;
+    use barchan::tools::anvil::{self, Outcome};
+    use barchan::tools::solc;
+    use barchan::word::to_word;
+    use barchan::wrapper::Wrapper;
     use num_bigint::BigUint;
-    use rattle_evm::codegen;
-    use rattle_evm::codegen::yul::object_name;
-    use rattle_evm::mir::validate::validate_export;
-    use rattle_evm::tools::anvil::{self, Outcome};
-    use rattle_evm::tools::solc;
-    use rattle_evm::word::to_word;
-    use rattle_evm::wrapper::Wrapper;
 
     let (solc_bin, anvil_bin) = common::tools();
     let node = Node::start_without_tracing(&anvil_bin).unwrap();
@@ -583,12 +582,12 @@ fn rfc0026_two_version_table_contracts_and_eth_get_code_on_anvil() {
     // --- Row 1: Pure checked u8 addition `x + 17` vs `x + 16` ---
     let u8_mir = |k: u8| {
         format!(
-            "rattle-evm-mir 2\nadapter rattle-evm-export 0.2.0\ncompiler 178810e5606b0129\n\
+            "barchan-mir 2\nadapter barchan-export 0.2.0\ncompiler 178810e5606b0129\n\
              limits max-type-depth 128\ncrate u8_demo\ntarget //gen/project/u8_demo:u8_demo\n\
              functions 1\nfunction {} u8_demo::add_step\ngenerics 0 0\nentry start\n\
              params 1 u8\nresult u8\nlocals 2\nlocal 0 param u8\nlocal 1 var u8\nops 2\n\
              op 0 assign 1 binary add strict u8 copy 0 const u8 {k}\nop 1 return copy 1\nend\n",
-            rattle_evm::mir::ir::item_id(&["u8_demo", "add_step"])
+            barchan::mir::ir::item_id(&["u8_demo", "add_step"])
         )
     };
     let (sel_u8, comp_u8_17) = compile_mir(&u8_mir(17), None);
@@ -612,7 +611,7 @@ fn rfc0026_two_version_table_contracts_and_eth_get_code_on_anvil() {
     // --- Row 2: Piecewise u16 `x < T ? x + 3 : (x - T) * 5` for T = 7 vs T = 8 ---
     let u16_mir = |t: u16| {
         format!(
-            "rattle-evm-mir 3\nadapter rattle-evm-export 0.3.0\ncompiler 178810e5606b0129\n\
+            "barchan-mir 3\nadapter barchan-export 0.3.0\ncompiler 178810e5606b0129\n\
              limits max-type-depth 128\ncrate pw_demo\ntarget //gen/project/pw_demo:pw_demo\n\
              functions 1\nfunction {} pw_demo::quote_rule\ngenerics 0 0\nentry start\n\
              params 1 u16\nresult u16\nlocals 4\nlocal 0 param u16\nlocal 1 var u16\n\
@@ -623,7 +622,7 @@ fn rfc0026_two_version_table_contracts_and_eth_get_code_on_anvil() {
              op 1.else.0 assign 3 binary sub strict u16 copy 0 const u16 {t}\n\
              op 1.else.1 assign 1 binary mul strict u16 copy 3 const u16 5\n\
              op 2 return copy 1\nend\n",
-            rattle_evm::mir::ir::item_id(&["pw_demo", "quote_rule"])
+            barchan::mir::ir::item_id(&["pw_demo", "quote_rule"])
         )
     };
     let (sel_pw, comp_pw_7) = compile_mir(&u16_mir(7), None);

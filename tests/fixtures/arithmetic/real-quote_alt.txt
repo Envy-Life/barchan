@@ -1,5 +1,5 @@
-rattle-evm-mir 3
-adapter rattle-evm-export 0.3.0
+barchan-mir 3
+adapter barchan-export 0.3.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate quote_alt

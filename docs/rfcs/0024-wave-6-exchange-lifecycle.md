@@ -4,7 +4,7 @@
 
 A liquidity provider should be able to check that the deployed exchange accounts for their shares through deposits, trades, failed calls and withdrawals. After the last share is burned, both reserves should be empty and another provider should be able to start again.
 
-Today [the pool accounting proofs](../../verification/RattleVerify/Proof/Pool.lean) describe an abstract history. [Wave 5 settlement](../../verification/RattleVerify/Proof/SwapSettlement.lean) connects individual swaps to the three deployed runtimes. Close the gap by proving that deployment establishes the starting state and each admitted transaction leaves the next one a valid state to run from.
+Today [the pool accounting proofs](../../verification/BarchanVerify/Proof/Pool.lean) describe an abstract history. [Wave 5 settlement](../../verification/BarchanVerify/Proof/SwapSettlement.lean) connects individual swaps to the three deployed runtimes. Close the gap by proving that deployment establishes the starting state and each admitted transaction leaves the next one a valid state to run from.
 
 ## A deposit that fails halfway through
 

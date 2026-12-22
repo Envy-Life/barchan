@@ -6,16 +6,16 @@
 
 mod common;
 
+use barchan::artifacts;
+use barchan::codegen::abi::Abi;
+use barchan::guard::{guard_crate, manifest_entry, table_crate};
+use barchan::mir::analysis::{Domain, Model, Shape, shape};
+use barchan::mir::export;
+use barchan::mir::interp::interpret;
+use barchan::mir::ir::{Function, Op, Operand, item_id};
+use barchan::mir::validate::{rfc0001_subset, validate};
+use barchan::oracle::Oracle;
 use common::{example, generate, load, text, wrapper};
-use rattle_evm::artifacts;
-use rattle_evm::codegen::abi::Abi;
-use rattle_evm::guard::{guard_crate, manifest_entry, table_crate};
-use rattle_evm::mir::analysis::{Domain, Model, Shape, shape};
-use rattle_evm::mir::export;
-use rattle_evm::mir::interp::interpret;
-use rattle_evm::mir::ir::{Function, Op, Operand, item_id};
-use rattle_evm::mir::validate::{rfc0001_subset, validate};
-use rattle_evm::oracle::Oracle;
 
 const U16_MAX: u128 = 65535;
 
@@ -150,10 +150,10 @@ fn malformed_schema_3_exports_are_rejected_when_read() {
         ("cond trailing field", edited(&base, "then 1 else 2", "then 1 else 2 x"), "unexpected `x`"),
         ("schema 3 with adapter 0.2.0", edited(&base, "export 0.3.0", "export 0.2.0"), "for schema 3"),
         ("schema 2 with adapter 0.3.0", edited(&counter, "export 0.2.0", "export 0.3.0"), "for schema 2"),
-        ("unknown schema", edited(&base, "rattle-evm-mir 3", "rattle-evm-mir 4"), "schema 4"),
+        ("unknown schema", edited(&base, "barchan-mir 3", "barchan-mir 4"), "schema 4"),
         (
             "branch under schema 2",
-            edited(&edited(&base, "rattle-evm-mir 3", "rattle-evm-mir 2"), "export 0.3.0", "export 0.2.0"),
+            edited(&edited(&base, "barchan-mir 3", "barchan-mir 2"), "export 0.3.0", "export 0.2.0"),
             "`ops` takes 1 fields",
         ),
         (

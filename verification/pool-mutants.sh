@@ -32,7 +32,7 @@ require_tools jq python3 sha256sum
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
-verify=$here/.lake/build/bin/rattle-verify
+verify=$here/.lake/build/bin/barchan-verify
 failures=0
 
 # mutate <dir> <name>: rewrite runtime.hex with mutant <name>. The creation code is left as built;
@@ -62,11 +62,11 @@ literal() {
 import sys
 path, rt = sys.argv[1:]
 src = open(path).read()
-head = src[:src.index("namespace RattleVerify.Runtimes")]
+head = src[:src.index("namespace BarchanVerify.Runtimes")]
 b = bytes.fromhex(open(rt).read().strip().removeprefix("0x"))
 CH = 512
 chunks = [b[i:i + CH] for i in range(0, len(b), CH)]
-out = [head + "namespace RattleVerify.Runtimes\n"]
+out = [head + "namespace BarchanVerify.Runtimes\n"]
 for k, c in enumerate(chunks):
     rows = ",\n".join("  " + ", ".join(f"0x{x:02x}" for x in c[i:i + 16]) for i in range(0, len(c), 16))
     out.append(f"/-- Bytes {k * CH:#06x} to {k * CH + len(c) - 1:#06x} of the pool runtime. -/\n"
@@ -74,7 +74,7 @@ for k, c in enumerate(chunks):
 n = len(chunks)
 cat = " ++ (".join(f"poolChunk{k}" for k in range(n)) + ")" * (n - 1)
 out.append(f"/-- RFC 0018's `pool` runtime, {len(b)} bytes. -/\ndef pool : List UInt8 :=\n  {cat}\n\n"
-           "end RattleVerify.Runtimes\n")
+           "end BarchanVerify.Runtimes\n")
 open(path, "w").write("\n".join(out))
 PY
 }
@@ -83,22 +83,22 @@ PY
 kernel=$work/kernel
 mkdir "$kernel"
 (cd "$here" && tar --exclude=./reports --exclude=./evidence -cf - .) | (cd "$kernel" && tar -xf -)
-cp "$kernel/RattleVerify/PoolBytes.lean" "$work/PoolBytes.orig"
-literal "$kernel/RattleVerify/PoolBytes.lean" "$pool/runtime.hex"
-cmp -s "$kernel/RattleVerify/PoolBytes.lean" "$work/PoolBytes.orig" ||
+cp "$kernel/BarchanVerify/PoolBytes.lean" "$work/PoolBytes.orig"
+literal "$kernel/BarchanVerify/PoolBytes.lean" "$pool/runtime.hex"
+cmp -s "$kernel/BarchanVerify/PoolBytes.lean" "$work/PoolBytes.orig" ||
   { echo "FAIL the literal rewrite does not reproduce PoolBytes.lean" >&2; exit 1; }
-"$verify" pool-decode-facts "$pool/runtime.hex" | cmp -s - "$here/RattleVerify/Proof/PoolDecode.lean" ||
+"$verify" pool-decode-facts "$pool/runtime.hex" | cmp -s - "$here/BarchanVerify/Proof/PoolDecode.lean" ||
   { echo "FAIL pool-decode-facts does not reproduce PoolDecode.lean" >&2; exit 1; }
 
 # kernel_rejects <runtime.hex>: the swap proofs fail over these bytes. Prints the first error location.
 kernel_rejects() {
-  cp "$work/PoolBytes.orig" "$kernel/RattleVerify/PoolBytes.lean"
-  literal "$kernel/RattleVerify/PoolBytes.lean" "$1"
-  "$verify" pool-decode-facts "$1" >"$kernel/RattleVerify/Proof/PoolDecode.lean"
-  if (cd "$kernel" && lake build RattleVerify.Proof.PoolCorrect >"$work/kernel.log" 2>&1); then
+  cp "$work/PoolBytes.orig" "$kernel/BarchanVerify/PoolBytes.lean"
+  literal "$kernel/BarchanVerify/PoolBytes.lean" "$1"
+  "$verify" pool-decode-facts "$1" >"$kernel/BarchanVerify/Proof/PoolDecode.lean"
+  if (cd "$kernel" && lake build BarchanVerify.Proof.PoolCorrect >"$work/kernel.log" 2>&1); then
     return 1
   fi
-  grep -oE 'RattleVerify/[A-Za-z/]+\.lean:[0-9]+' "$work/kernel.log" | head -1
+  grep -oE 'BarchanVerify/[A-Za-z/]+\.lean:[0-9]+' "$work/kernel.log" | head -1
 }
 
 # check_code <dir>: the MISMATCH code check.sh exits 2 with, or `exit N`.

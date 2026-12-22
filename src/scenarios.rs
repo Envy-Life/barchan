@@ -26,7 +26,7 @@
 //! ```
 //!
 //! A file that declares a `contract` is a multi-contract file instead, read by `Deployments`, and a crate's `SETS`
-//! file says where `rattle-evm test` finds the artifacts of each contract it names (RFC 0018).
+//! file says where `barchan test` finds the artifacts of each contract it names (RFC 0018).
 //!
 //! Senders, holders and destinations are account names. Amounts and supplies are canonical decimals below
 //! 2²⁵⁶. Each constructor argument is one word, read as the kind the model's constructor takes at its

@@ -6,13 +6,13 @@
 //!
 //! The crates declared from the start have no hand-written plan, so `tests/fixtures/declare/published/` pins the
 //! plan each one publishes instead. A change to the declarations, the parser or the lowering that alters a step
-//! number or a value changes these bytes. `RATTLE_EVM_BLESS=1` rewrites them; only do that for a deliberate,
+//! number or a value changes these bytes. `BARCHAN_BLESS=1` rewrites them; only do that for a deliberate,
 //! reviewed change to a published plan.
 
 mod common;
 
-use rattle_evm::codegen;
-use rattle_evm::wrapper::Wrapper;
+use barchan::codegen;
+use barchan::wrapper::Wrapper;
 
 use common::{declared, fixture, load, snapshot, wrapper};
 

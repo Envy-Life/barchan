@@ -14,7 +14,7 @@ interface Vm {
     function stopBroadcast() external;
 }
 
-/// @notice Shared loader and verifier for rattle-evm artifacts (`creation.hex`, `runtime.hex`, `abi.json`).
+/// @notice Shared loader and verifier for barchan artifacts (`creation.hex`, `runtime.hex`, `abi.json`).
 /// @dev Contains no Solidity re-implementation of the contract under test; every deployment and call uses
 ///      the published creation bytes, runtime bytes, and ABI JSON directly.
 abstract contract ArtifactHarness {
@@ -31,8 +31,8 @@ abstract contract ArtifactHarness {
     }
 
     function loadArtifacts() internal view returns (ContractArtifacts memory artifacts) {
-        string memory artifactDir = trimAsciiWhitespace(vm.envString("RATTLE_EVM_ARTIFACT_DIR"));
-        require(bytes(artifactDir).length > 0, "RATTLE_EVM_ARTIFACT_DIR must be set");
+        string memory artifactDir = trimAsciiWhitespace(vm.envString("BARCHAN_ARTIFACT_DIR"));
+        require(bytes(artifactDir).length > 0, "BARCHAN_ARTIFACT_DIR must be set");
 
         artifacts.creationCode = readHexArtifact(string.concat(artifactDir, "/creation.hex"));
         artifacts.runtimeCode = readHexArtifact(string.concat(artifactDir, "/runtime.hex"));

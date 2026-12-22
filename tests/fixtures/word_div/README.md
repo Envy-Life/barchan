@@ -1,6 +1,6 @@
 # RFC 0018 division fixtures
 
-Real exports are schema `rattle-evm-mir 5` with adapter `rattle-evm-export 0.5.0`, which `src/mir/export.rs`
+Real exports are schema `barchan-mir 5` with adapter `barchan-export 0.5.0`, which `src/mir/export.rs`
 documents. `tests/word_div.rs` reads them directly; no synthetic file is kept here.
 
 | File | Provenance |

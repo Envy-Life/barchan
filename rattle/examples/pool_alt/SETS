@@ -1,4 +1,4 @@
-# RFC 0018: where `rattle-evm test` finds each artifact set that SCENARIOS deploys. The tokens are RFC 0007's two
+# RFC 0018: where `barchan test` finds each artifact set that SCENARIOS deploys. The tokens are RFC 0007's two
 # layouts, built and proved from their own crates into the same output root; the double is a hand-written token
 # that misbehaves on a chosen call (src/oracle/double.rs), and is not proved.
 set pool_alt this

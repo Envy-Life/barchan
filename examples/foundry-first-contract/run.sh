@@ -1,5 +1,5 @@
 #!/bin/bash
-# Repeatable offline Foundry interoperability check for rattle-evm artifacts (RFC 0023).
+# Repeatable offline Foundry interoperability check for barchan artifacts (RFC 0023).
 #
 # Usage:
 #   examples/foundry-first-contract/run.sh <ARTIFACT_DIR> [EXPECTED_STEP]
@@ -65,10 +65,10 @@ resolve_optional_tool() {
   fi
 }
 
-solc=$(resolve_tool RATTLE_EVM_SOLC solc-0.8.30 solc)
-anvil=$(resolve_tool RATTLE_EVM_ANVIL anvil anvil)
-forge=$(resolve_tool RATTLE_EVM_FORGE forge forge)
-cast=$(resolve_optional_tool RATTLE_EVM_CAST cast cast || true)
+solc=$(resolve_tool BARCHAN_SOLC solc-0.8.30 solc)
+anvil=$(resolve_tool BARCHAN_ANVIL anvil anvil)
+forge=$(resolve_tool BARCHAN_FORGE forge forge)
+cast=$(resolve_optional_tool BARCHAN_CAST cast cast || true)
 
 command -v python3 > /dev/null 2>&1 || die "missing python3"
 
@@ -136,7 +136,7 @@ PY
 echo "==> Running forge test against loopback Anvil ($rpc_url) [step=$expected_step]"
 (
   cd "$project_dir"
-  RATTLE_EVM_ARTIFACT_DIR="$artifact_dir" \
+  BARCHAN_ARTIFACT_DIR="$artifact_dir" \
   EXPECTED_STEP="$expected_step" \
     "$forge" test --offline --use "$solc" --fork-url "$rpc_url"
 )
@@ -148,7 +148,7 @@ echo "==> Broadcasting deployment to live loopback Anvil via forge script"
 script_json=$work/script-output.json
 (
   cd "$project_dir"
-  RATTLE_EVM_ARTIFACT_DIR="$artifact_dir" \
+  BARCHAN_ARTIFACT_DIR="$artifact_dir" \
   EXPECTED_STEP="$expected_step" \
     "$forge" script script/DeployAndVerify.s.sol:DeployAndVerify \
       --offline \

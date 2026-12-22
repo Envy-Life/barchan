@@ -3,8 +3,8 @@
 #
 #   verification/opcodes.sh --out <new-results-dir>
 #
-# `rattle-verify opcodes` prints each conformance program of RattleVerify/Conformance.lean with the
-# model's result, and `rattle-verify opcode-accounts` the accounts the call programs reach; those are
+# `barchan-verify opcodes` prints each conformance program of BarchanVerify/Conformance.lean with the
+# model's result, and `barchan-verify opcode-accounts` the accounts the call programs reach; those are
 # installed first with `anvil_setCode` at the addresses the model uses. Each program is installed at the same fixed address on a private loopback Anvil
 # node with `anvil_setCode`, then run by `eth_call` and by a mined transaction. The script compares
 # the return or revert data and, for a successful program, every log of the receipt in order: its
@@ -36,8 +36,8 @@ cleanup() {
 trap cleanup EXIT
 
 cd "$here"
-lake build rattle-verify >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; die "lake build failed"; }
-"$here/.lake/build/bin/rattle-verify" opcodes >"$work/cases.tsv"
+lake build barchan-verify >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; die "lake build failed"; }
+"$here/.lake/build/bin/barchan-verify" opcodes >"$work/cases.tsv"
 
 start_node "$work/anvil.log"
 
@@ -46,7 +46,7 @@ address=0x00000000000000000000000000000000c0ffee00
 from=0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266
 gas=0x1000000
 
-"$here/.lake/build/bin/rattle-verify" opcode-accounts >"$work/accounts.tsv"
+"$here/.lake/build/bin/barchan-verify" opcode-accounts >"$work/accounts.tsv"
 python3 - "$url" "$address" "$from" "$gas" "$work/accounts.tsv" "$work/cases.tsv" "$work/results.tsv" <<'PY'
 import http.client
 import json
@@ -140,7 +140,7 @@ with open(cases_path, "r", encoding="utf-8") as fin, open(out_path, "w", encodin
 PY
 
 cases=$(($(wc -l <"$work/results.tsv") - 1))
-[[ $cases -gt 0 ]] || die "rattle-verify printed no programs"
+[[ $cases -gt 0 ]] || die "barchan-verify printed no programs"
 if ! awk -F'\t' 'NR > 1 && $3 != $4 { print; bad = 1 } END { exit bad }' "$work/results.tsv" >"$work/disagree.tsv"; then
   echo "MISMATCH ANVIL_DISAGREES: the model and Anvil differ on these programs:" >&2
   cat "$work/disagree.tsv" >&2
@@ -152,9 +152,9 @@ stage=$out.tmp.$$
 mkdir "$stage"
 cp "$work/results.tsv" "$stage/"
 jq -n --arg anvil "$anvil_version" --arg cases "$cases" --arg revision "$revision" --argjson model_clean "$model_clean" \
-  '{schema: "rattle-evm.opcodes/2", result: "agree", cases: ($cases | tonumber), anvil: $anvil, hardfork: "cancun",
+  '{schema: "barchan.opcodes/2", result: "agree", cases: ($cases | tonumber), anvil: $anvil, hardfork: "cancun",
     method: "anvil_setCode of the called accounts and of each program at fixed addresses, then eth_call and a mined transaction on loopback",
-    columns: "name, code, model (RattleVerify.Evm.runXTx with Keccak.keccak256 and Conformance.env), anvil (eth_call outcome and receipt logs)",
+    columns: "name, code, model (BarchanVerify.Evm.runXTx with Keccak.keccak256 and Conformance.env), anvil (eth_call outcome and receipt logs)",
     provenance: {revision: $revision, verification_clean: $model_clean,
       invocation: "verification/opcodes.sh --out <new-dir>"}}' \
   >"$stage/summary.json"

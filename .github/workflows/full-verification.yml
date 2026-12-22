@@ -6,10 +6,10 @@
 # Why standard GitHub-hosted runners (7 to 16 GiB RAM) are insufficient (measured on 2026-12-21, x86-64 Linux;
 # see verification/README.md#resources and scripts/setup-toolchain.sh):
 # - Rattle compiler bootstrap (`scripts/setup-toolchain.sh --rattle`): still needs ~32 GiB RAM; 84 min on 28
-#   cores (4 to 6 hours on 12 cores), cached per revision under `~/.cache/rattle-evm/`.
-# - Clean Lean proof build (`verification/check.sh --clean`) and `leanchecker RattleVerify`: after RFC 0021's
+#   cores (4 to 6 hours on 12 cores), cached per revision under `~/.cache/barchan/`.
+# - Clean Lean proof build (`verification/check.sh --clean`) and `leanchecker BarchanVerify`: after RFC 0021's
 #   `DecodeTree` + `HStep` optimizations, clean `lake build` peaks around ~2.4 GiB (~72 s on 28 cores) and
-#   `leanchecker RattleVerify` with `LEAN_NUM_THREADS=1` peaks around ~2.2 GiB (~29 s, down from ~15 GiB;
+#   `leanchecker BarchanVerify` with `LEAN_NUM_THREADS=1` peaks around ~2.2 GiB (~29 s, down from ~15 GiB;
 #   unbounded threads peak at ~29.4 GiB). Full mutant suites still benefit from generous RAM alongside the
 #   Rattle bootstrap.
 # - Disk: Lean release (~3 GiB) and `.lake/build/lib` (~108 MiB), Bazel/Rattle caches and build outputs, plus
