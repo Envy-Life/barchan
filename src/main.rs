@@ -30,10 +30,11 @@ use rattle_evm::mir::validate::validate_export;
 use rattle_evm::oracle::Oracle;
 use rattle_evm::project::{self, ArtifactStatus, Freshness, InitConflict, ProjectManifest};
 use rattle_evm::scenarios::{Deployments, Scenarios, SetSource, Sets, sets};
-use rattle_evm::tools::bazel::{self, Bazel, BuildFailure, CrateDir};
+use rattle_evm::tools::bazel::{self, Bazel, BuildFailure, CrateDir, DiskCache, TempOutputBase};
 use rattle_evm::tools::solc::{self, Profile};
-use rattle_evm::tools::{anvil, forge};
+use rattle_evm::tools::{Tool, anvil, forge};
 use rattle_evm::vectors::Vectors;
+use rattle_evm::verify::{self, ClaimStatus, DeploymentTarget, EvidenceOptions, VerifyOptions};
 use rattle_evm::watch::{self, Snapshot, StatCache, WatchConfig, WatchTarget};
 use rattle_evm::wrapper::{Source, Wrapper, WrapperFile};
 use rattle_evm::{RATTLE_REVISION, benchmark, evmtest};
@@ -60,14 +61,14 @@ struct Cli {
 
 #[derive(Args, Clone)]
 struct Tools {
-    #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
-    solc: PathBuf,
-    #[arg(long, env = "RATTLE_EVM_BAZEL", default_value = "bazel")]
-    bazel: PathBuf,
-    #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
-    anvil: PathBuf,
-    #[arg(long, env = "RATTLE_EVM_FORGE", default_value = "forge")]
-    forge: PathBuf,
+    #[arg(long, env = "RATTLE_EVM_SOLC")]
+    solc: Option<PathBuf>,
+    #[arg(long, env = "RATTLE_EVM_BAZEL")]
+    bazel: Option<PathBuf>,
+    #[arg(long, env = "RATTLE_EVM_ANVIL")]
+    anvil: Option<PathBuf>,
+    #[arg(long, env = "RATTLE_EVM_FORGE")]
+    forge: Option<PathBuf>,
     /// Compiler `rattle/` Bazel module for standalone author projects (auto-discovered when omitted).
     #[arg(long, env = "RATTLE_EVM_MODULE")]
     module: Option<PathBuf>,
@@ -77,8 +78,98 @@ struct Tools {
 }
 
 impl Tools {
-    fn bazel_for(&self, module: &Path) -> Bazel {
-        Bazel::new(module.to_path_buf(), self.bazel.clone()).with_output_base(self.bazel_output_base.clone())
+    fn solc_path(&self) -> PathBuf {
+        Tool::Solc.resolve(self.solc.as_deref())
+    }
+
+    fn bazel_path(&self) -> PathBuf {
+        Tool::Bazel.resolve(self.bazel.as_deref())
+    }
+
+    fn anvil_path(&self) -> PathBuf {
+        Tool::Anvil.resolve(self.anvil.as_deref())
+    }
+
+    fn forge_path(&self) -> PathBuf {
+        Tool::Forge.resolve(self.forge.as_deref())
+    }
+
+    fn evm_tools(&self) -> EvmTools {
+        EvmTools { solc: self.solc_path(), anvil: self.anvil_path() }
+    }
+
+    fn bazel_for_overlay(&self, module: &Path, no_cache: bool, temp_output_base: Option<&Path>) -> Bazel {
+        let output_base = temp_output_base.map(Path::to_path_buf).or_else(|| self.bazel_output_base.clone());
+        let cache_root = project::default_bazel_cache_dir();
+        Bazel::new(module.to_path_buf(), self.bazel_path())
+            .with_output_base(output_base)
+            .with_overlay_cache(no_cache, cache_root.as_deref())
+    }
+}
+
+/// Resolved paths for EVM compilation and execution tools (`solc` and `anvil`).
+struct EvmTools {
+    solc: PathBuf,
+    anvil: PathBuf,
+}
+
+impl EvmTools {
+    fn resolve(solc: Option<&Path>, anvil: Option<&Path>) -> Self {
+        Self { solc: Tool::Solc.resolve(solc), anvil: Tool::Anvil.resolve(anvil) }
+    }
+}
+
+/// Flags controlling build cleanup and Bazel cache behavior.
+#[derive(Clone, Copy)]
+struct BuildOptions {
+    clean: bool,
+    no_cache: bool,
+}
+
+#[derive(Args)]
+struct VerifyArgs {
+    /// Committed project directory (`rattle-evm.json` project or in-repo crate).
+    project_dir: PathBuf,
+    /// Portable evidence bundle directory (`evidence.json`) or raw artifact directory (`build.json`).
+    #[arg(long)]
+    evidence: PathBuf,
+    /// Loopback or target JSON-RPC endpoint URL for live `eth_getCode` comparison.
+    #[arg(long, requires = "address", conflicts_with = "deployed_code_file")]
+    rpc_url: Option<String>,
+    /// Deployed `0x` + 40-hex contract address to query at `--rpc-url`.
+    #[arg(long, requires = "rpc_url", conflicts_with = "deployed_code_file")]
+    address: Option<String>,
+    /// Hex file holding deployed runtime bytes to compare byte-for-byte instead of querying RPC.
+    #[arg(long)]
+    deployed_code_file: Option<PathBuf>,
+    /// Disable shared Bazel disk cache (`--disk_cache=`) for zero-shared-cache reproduction.
+    #[arg(long, env = "RATTLE_EVM_NO_CACHE")]
+    no_cache: bool,
+    /// Skip `verification/check.sh` Lean runtime proof (reported as `unchecked`).
+    #[arg(long)]
+    skip_lean: bool,
+    /// Require `lean_runtime_proof` to pass (failing even for unsupported program families).
+    #[arg(long)]
+    require_lean_proof: bool,
+    /// Optional `verification/` directory holding `check.sh` (auto-discovered when omitted).
+    #[arg(long, env = "RATTLE_EVM_VERIFICATION")]
+    verification: Option<PathBuf>,
+    /// Optional path to write the structured `rattle-evm.verification/1` JSON report.
+    #[arg(long)]
+    out: Option<PathBuf>,
+    #[command(flatten)]
+    tools: Tools,
+}
+
+impl VerifyArgs {
+    fn deployment(&self) -> Option<DeploymentTarget> {
+        match (&self.rpc_url, &self.address, &self.deployed_code_file) {
+            (Some(url), Some(address), None) => {
+                Some(DeploymentTarget::Rpc { url: url.clone(), address: address.clone() })
+            }
+            (None, None, Some(path)) => Some(DeploymentTarget::CodeFile(path.clone())),
+            _ => None,
+        }
     }
 }
 
@@ -206,9 +297,12 @@ enum Cmd {
         target: Target,
         #[command(flatten)]
         tools: Tools,
-        /// Remove staged generated packages for this project before rebuilding.
+        /// Remove staged generated packages (and overlay workspace) for this project before rebuilding.
         #[arg(long)]
         clean: bool,
+        /// Disable Bazel's shared disk cache (`--disk_cache=`) and use a fresh temporary output base.
+        #[arg(long, env = "RATTLE_EVM_NO_CACHE")]
+        no_cache: bool,
     },
     /// `build`, run the functions in Rattle's interpreter, then run the call matrix on a disposable Anvil node.
     Test {
@@ -216,14 +310,35 @@ enum Cmd {
         target: Target,
         #[command(flatten)]
         tools: Tools,
-        /// Remove staged generated packages for this project before rebuilding.
+        /// Remove staged generated packages (and overlay workspace) for this project before rebuilding.
         #[arg(long)]
         clean: bool,
+        /// Disable Bazel's shared disk cache (`--disk_cache=`) and use a fresh temporary output base.
+        #[arg(long, env = "RATTLE_EVM_NO_CACHE")]
+        no_cache: bool,
         /// For a stateful contract plan (RFC 0006): write the `rattle-evm.deployment/1` record of every
         /// transaction here, outside the artifact directory, if every check passes.
         #[arg(long)]
         record: Option<PathBuf>,
     },
+    /// Package a current, proved build into a self-contained portable evidence bundle (RFC 0026).
+    Evidence {
+        /// A standalone project (`rattle-evm.json`) or an in-repo crate. Defaults to the current directory.
+        #[arg(default_value = ".")]
+        project: PathBuf,
+        /// Output directory for the new portable evidence bundle (`evidence.json` + `artifacts/<crate>/`).
+        #[arg(long)]
+        out: PathBuf,
+        /// Optional build output root override where `<build_out>/<crate>/` lives.
+        #[arg(long)]
+        build_out: Option<PathBuf>,
+        #[command(flatten)]
+        profile: ProfileArg,
+        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        solc: Option<PathBuf>,
+    },
+    /// Independently reproduce and verify all seven claims from committed sources and evidence (RFC 0026).
+    Verify(VerifyArgs),
     /// Watch source, proof and contract declarations and rebuild on every change (RFC 0023).
     Watch {
         #[command(flatten)]
@@ -249,8 +364,8 @@ enum Cmd {
         mir: PathBuf,
         #[arg(long, default_value = "out")]
         out: PathBuf,
-        #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
-        solc: PathBuf,
+        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        solc: Option<PathBuf>,
         #[command(flatten)]
         profile: ProfileArg,
     },
@@ -281,10 +396,10 @@ enum Cmd {
         /// recorded profile is still verified by recompiling its Yul with `--solc`.
         #[arg(long = "profile", value_parser = profile_parser())]
         profile: Option<Profile>,
-        #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
-        solc: PathBuf,
-        #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
-        anvil: PathBuf,
+        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        solc: Option<PathBuf>,
+        #[arg(long, env = "RATTLE_EVM_ANVIL")]
+        anvil: Option<PathBuf>,
     },
     /// RFC 0018: run a multi-contract SCENARIOS file on several artifact sets, each under its ORACLE.
     #[command(group(ArgGroup::new("artifact_sets").args(["sets", "solidity_sets"]).required(true).multiple(true)))]
@@ -304,10 +419,10 @@ enum Cmd {
         /// Write the record of every transaction here, outside every DIR, if every check passes.
         #[arg(long)]
         record: Option<PathBuf>,
-        #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
-        solc: PathBuf,
-        #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
-        anvil: PathBuf,
+        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        solc: Option<PathBuf>,
+        #[arg(long, env = "RATTLE_EVM_ANVIL")]
+        anvil: Option<PathBuf>,
         #[command(flatten)]
         profile: ProfileArg,
     },
@@ -334,10 +449,10 @@ enum Cmd {
         /// Optionally write the Markdown comparison tables here, outside every artifact directory.
         #[arg(long)]
         markdown: Option<PathBuf>,
-        #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
-        solc: PathBuf,
-        #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
-        anvil: PathBuf,
+        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        solc: Option<PathBuf>,
+        #[arg(long, env = "RATTLE_EVM_ANVIL")]
+        anvil: Option<PathBuf>,
         #[command(flatten)]
         profile: ProfileArg,
     },
@@ -355,10 +470,10 @@ enum Cmd {
         /// Succeed when the recorded disagreement reproduces (for negative/fault-injection replay checks).
         #[arg(long)]
         expect_disagreement: bool,
-        #[arg(long, env = "RATTLE_EVM_SOLC", default_value = "solc")]
-        solc: PathBuf,
-        #[arg(long, env = "RATTLE_EVM_ANVIL", default_value = "anvil")]
-        anvil: PathBuf,
+        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        solc: Option<PathBuf>,
+        #[arg(long, env = "RATTLE_EVM_ANVIL")]
+        anvil: Option<PathBuf>,
     },
 }
 
@@ -478,6 +593,8 @@ fn command_name(cmd: &Cmd) -> &'static str {
         Cmd::Status { .. } => "status",
         Cmd::Build { .. } => "build",
         Cmd::Test { .. } => "test",
+        Cmd::Evidence { .. } => "evidence",
+        Cmd::Verify(_) => "verify",
         Cmd::Watch { .. } => "watch",
         Cmd::Translate { .. } => "translate",
         Cmd::TestArtifacts { .. } => "test-artifacts",
@@ -494,6 +611,7 @@ fn module_hint(cmd: &Cmd) -> Option<PathBuf> {
         Cmd::Build { tools, .. } | Cmd::Test { tools, .. } | Cmd::Watch { tools, .. } | Cmd::Doctor { tools } => {
             tools.module.clone()
         }
+        Cmd::Verify(args) => args.tools.module.clone(),
         Cmd::Diff(args) => args.tools.module.clone(),
         _ => None,
     }
@@ -548,21 +666,30 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
     match cmd {
         Cmd::Init { dir, name } => run_init(&dir, name.as_deref(), format),
         Cmd::Status { target } => run_status(&target, format),
-        Cmd::Build { target, tools, clean } => Ok(build_success(&build(&target, &tools, clean, format)?)),
-        Cmd::Test { target, tools, clean, record } => run_test(&target, &tools, clean, record, format),
+        Cmd::Build { target, tools, clean, no_cache } => {
+            Ok(build_success(&build(&target, &tools, BuildOptions { clean, no_cache }, format)?))
+        }
+        Cmd::Test { target, tools, clean, no_cache, record } => {
+            run_test(&target, &tools, BuildOptions { clean, no_cache }, record, format)
+        }
+        Cmd::Evidence { project, out, build_out, profile: ProfileArg { profile }, solc } => {
+            run_evidence(&project, &out, build_out.as_deref(), profile, &Tool::Solc.resolve(solc.as_deref()), format)
+        }
+        Cmd::Verify(args) => run_verify(&args, format),
         Cmd::Watch { .. } => unreachable!("watch is handled in main"),
         Cmd::Translate { mir, out, solc, profile: ProfileArg { profile } } => {
-            run_translate(&mir, &out, &solc, profile, format)
+            run_translate(&mir, &out, &Tool::Solc.resolve(solc.as_deref()), profile, format)
         }
         Cmd::TestArtifacts { dir, oracle, vectors, scenarios, record, profile, solc, anvil } => run_test_artifacts(
-            &dir,
-            &oracle,
-            vectors.as_deref(),
-            scenarios.as_deref(),
-            record.as_deref(),
+            &ArtifactTestInputs {
+                dir: &dir,
+                oracle: &oracle,
+                vectors: vectors.as_deref(),
+                scenarios: scenarios.as_deref(),
+                record: record.as_deref(),
+            },
             profile,
-            &solc,
-            &anvil,
+            &EvmTools::resolve(solc.as_deref(), anvil.as_deref()),
             format,
         ),
         Cmd::TestDeployments {
@@ -573,7 +700,15 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
             solc,
             anvil,
             profile: ProfileArg { profile },
-        } => run_test_deployments(&scenarios, &sets, &solidity_sets, record.as_deref(), &solc, &anvil, profile, format),
+        } => run_test_deployments(
+            &scenarios,
+            &sets,
+            &solidity_sets,
+            record.as_deref(),
+            &EvmTools::resolve(solc.as_deref(), anvil.as_deref()),
+            profile,
+            format,
+        ),
         Cmd::Benchmark {
             pool,
             token,
@@ -585,25 +720,29 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
             solc,
             anvil,
             profile: ProfileArg { profile },
-        } => run_benchmark(
-            &benchmark::Config {
-                pool: &pool,
-                token: &token,
-                token_alt: &token_alt,
-                reference_pool: &reference_pool,
-                reference_token: &reference_token,
-                solc: &solc,
-                anvil: &anvil,
-                profile,
-            },
-            &out,
-            markdown.as_deref(),
-            format,
-        ),
+        } => {
+            let evm = EvmTools::resolve(solc.as_deref(), anvil.as_deref());
+            run_benchmark(
+                &benchmark::Config {
+                    pool: &pool,
+                    token: &token,
+                    token_alt: &token_alt,
+                    reference_pool: &reference_pool,
+                    reference_token: &reference_token,
+                    solc: &evm.solc,
+                    anvil: &evm.anvil,
+                    profile,
+                },
+                &out,
+                markdown.as_deref(),
+                format,
+            )
+        }
         Cmd::Doctor { tools } => run_doctor(&tools, format),
         Cmd::Diff(args) => run_diff(&args, format),
         Cmd::Replay { repro, expect_disagreement, solc, anvil } => {
-            run_replay(&repro, expect_disagreement, &solc, &anvil, format)
+            let evm = EvmTools::resolve(solc.as_deref(), anvil.as_deref());
+            run_replay(&repro, expect_disagreement, &evm.solc, &evm.anvil, format)
         }
     }
 }
@@ -687,35 +826,122 @@ fn run_init(dir: &Path, name: Option<&str>, format: OutputFormat) -> CmdResult {
 }
 
 /// Computes current artifact status for either a standalone project or an in-repo crate, without mutating disk.
-fn inspect_target_status(target: &Target) -> Result<(String, PathBuf, ArtifactStatus)> {
-    if project::ProjectManifest::is_project(&target.crate_dir)? {
-        let project_dir =
-            target.crate_dir.canonicalize().with_context(|| format!("no project at {}", target.crate_dir.display()))?;
-        let manifest = ProjectManifest::load(&project_dir)?;
-        let out_root = target.out.clone().unwrap_or_else(|| project_dir.join(&manifest.out));
-        let artifact_dir = out_root.join(&manifest.name);
-        let current_inputs = project::expected_source_inputs(&project_dir, &manifest)?;
-        let pkg = project::staged_package(&manifest.name);
-        let status = project::inspect_artifacts(&artifact_dir, &current_inputs, &pkg);
-        return Ok((manifest.name, artifact_dir, status));
-    }
-    let krate = bazel::locate(&target.crate_dir)?;
-    let out_root = target.out.clone().unwrap_or_else(|| PathBuf::from("out"));
-    let crate_name =
-        krate.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| krate.package.clone());
-    let artifact_dir = out_root.join(&crate_name);
-    let current_inputs = inputs::snapshot(&krate)?;
-    let status = project::inspect_artifacts(&artifact_dir, &current_inputs, &krate.package);
-    Ok((crate_name, artifact_dir, status))
+fn inspect_target_status(target: &Target) -> Result<project::TargetArtifacts> {
+    project::inspect_target(&target.crate_dir, target.out.as_deref(), Some(target.profile.profile), true)
 }
 
 fn best_effort_failure_artifacts(target: &Target) -> Option<ArtifactReport> {
-    let (_, _, status) = inspect_target_status(target).ok()?;
-    Some(artifact_report_from_status(&status))
+    let inspected = inspect_target_status(target).ok()?;
+    Some(artifact_report_from_status(&inspected.status))
+}
+
+fn run_evidence(
+    project_dir: &Path,
+    bundle_dir: &Path,
+    build_out_root: Option<&Path>,
+    profile: Profile,
+    solc_path: &Path,
+    format: OutputFormat,
+) -> CmdResult {
+    let res = verify::package_evidence(&EvidenceOptions {
+        project_dir,
+        build_out_root,
+        bundle_dir,
+        profile,
+        solc: solc_path,
+    })
+    .at_stage(Stage::Evidence)?;
+
+    if format == OutputFormat::Human {
+        println!("evidence:     {}", res.bundle_dir.display());
+        println!("manifest:     {}", res.evidence_json_path.display());
+        println!("artifacts:    {}", res.artifacts_rel);
+        println!(
+            "program:      {} (mir sha256 {})",
+            res.identities.program.crate_name, res.identities.program.mir_export_sha256
+        );
+        println!("profile:      {}", res.identities.profile.name);
+        println!(
+            "runtime:      {} bytes (sha256 {})",
+            res.identities.runtime.runtime_len, res.identities.runtime.runtime_bytes_sha256
+        );
+    }
+
+    Ok(CommandSuccess {
+        verification_layer: VerificationLayer::none(),
+        artifacts: None,
+        result: json!({
+            "bundle_dir": res.bundle_dir.display().to_string(),
+            "evidence_json": res.evidence_json_path.display().to_string(),
+            "artifact_dir": res.artifacts_rel,
+            "identities": res.identities.to_json(),
+        }),
+    })
+}
+
+fn run_verify(args: &VerifyArgs, format: OutputFormat) -> CmdResult {
+    let solc_path = args.tools.solc_path();
+    let bazel_path = args.tools.bazel_path();
+    let report = verify::verify(&VerifyOptions {
+        project_dir: &args.project_dir,
+        evidence_path: &args.evidence,
+        deployment: args.deployment(),
+        no_cache: args.no_cache,
+        skip_lean: args.skip_lean,
+        require_lean_proof: args.require_lean_proof,
+        out_report: args.out.as_deref(),
+        solc: &solc_path,
+        bazel: &bazel_path,
+        bazel_output_base: args.tools.bazel_output_base.as_deref(),
+        module: args.tools.module.as_deref(),
+        verification: args.verification.as_deref(),
+    })
+    .at_stage(Stage::Verify)?;
+
+    if format == OutputFormat::Human {
+        print!("{}", verify::format_human_summary(&report));
+        if let Some(out) = &args.out {
+            println!("report:       {}", out.display());
+        }
+    }
+
+    if !report.passed {
+        let failed = report.failed_claims.join(", ");
+        let msg = if failed.is_empty() {
+            "verification failed required claims".to_owned()
+        } else {
+            format!("verification failed claims: {failed}")
+        };
+        let diag = Diagnostic::new(
+            Category::TestFailure,
+            Stage::Verify,
+            msg,
+            "Inspect the failing verification claim codes above and re-run after fixing the discrepancy.",
+        )
+        .with_details(Some(report.json));
+        return Err(CommandFailure::from_diag(diag, None));
+    }
+
+    let lean_status = match report.claims["lean_runtime_proof"].status {
+        ClaimStatus::Pass => "proved",
+        ClaimStatus::Unchecked => "unchecked",
+        ClaimStatus::Fail => "failed",
+    };
+    let layer = VerificationLayer {
+        checked_build: report.claims["source_proof"].status == ClaimStatus::Pass
+            && report.claims["guard_proof"].status == ClaimStatus::Pass,
+        unchecked_translation: false,
+        host_run: false,
+        evm_test: false,
+        lean_proof: lean_status,
+    };
+
+    Ok(CommandSuccess { verification_layer: layer, artifacts: None, result: report.json })
 }
 
 fn run_status(target: &Target, format: OutputFormat) -> CmdResult {
-    let (name, _dir, status) = inspect_target_status(target).at_stage(Stage::Status)?;
+    let inspected = inspect_target_status(target).at_stage(Stage::Status)?;
+    let (name, status) = (inspected.name, inspected.status);
     let report = artifact_report_from_status(&status);
     if format == OutputFormat::Human {
         println!("project:      {name}");
@@ -740,10 +966,17 @@ fn run_status(target: &Target, format: OutputFormat) -> CmdResult {
     })
 }
 
-fn run_test(target: &Target, tools: &Tools, clean: bool, record: Option<PathBuf>, format: OutputFormat) -> CmdResult {
-    let proved = build(target, tools, clean, format)?;
+fn run_test(
+    target: &Target,
+    tools: &Tools,
+    build_opts: BuildOptions,
+    record: Option<PathBuf>,
+    format: OutputFormat,
+) -> CmdResult {
+    let mut proved = build(target, tools, build_opts, format)?;
     let artifacts_ok = ArtifactReport::current(&proved.built.dir, artifacts::PROVED);
     let current = || Some(artifacts_ok.clone());
+    let evm = tools.evm_tools();
 
     let oracle = read_oracle(&proved.oracle_path).at_stage_with(Stage::Config, current)?;
     let vectors_path = proved.source_dir.join("VECTORS");
@@ -754,6 +987,8 @@ fn run_test(target: &Target, tools: &Tools, clean: bool, record: Option<PathBuf>
     };
 
     if plan.is_some_and(|p| p.runner() == Runner::Scenarios) {
+        // Release the workspace lock before multi-contract builds or Anvil scenario runs.
+        proved.lock.take();
         if vectors_path.exists() || !scenarios_path.exists() {
             return Err(CommandFailure::new(
                 Stage::Config,
@@ -769,8 +1004,15 @@ fn run_test(target: &Target, tools: &Tools, clean: bool, record: Option<PathBuf>
             .with_context(|| format!("could not read {}", scenarios_path.display()))
             .at_stage_with(Stage::Config, current)?;
         if Deployments::is_multi(&text) {
-            let evm_res =
-                test_deployments(&proved, oracle, &scenarios_path, &text, target, tools, record.as_deref(), format)?;
+            let evm_res = test_deployments(
+                &proved,
+                oracle,
+                (&scenarios_path, &text, record.as_deref()),
+                target,
+                tools,
+                build_opts.no_cache,
+                format,
+            )?;
             return Ok(CommandSuccess {
                 verification_layer: VerificationLayer::checked_test(false),
                 artifacts: Some(artifacts_ok),
@@ -786,7 +1028,7 @@ fn run_test(target: &Target, tools: &Tools, clean: bool, record: Option<PathBuf>
             println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
         }
         let evm_res =
-            run_and_report_scenarios(&proved.built.dir, &tools.anvil, &oracle, &scenarios, record.as_deref(), format)
+            run_and_report_scenarios(&proved.built.dir, &evm.anvil, &oracle, &scenarios, record.as_deref(), format)
                 .at_stage_with(Stage::EvmTest, current)?;
         return Ok(CommandSuccess {
             verification_layer: VerificationLayer::checked_test(false),
@@ -819,9 +1061,10 @@ fn run_test(target: &Target, tools: &Tools, clean: bool, record: Option<PathBuf>
             ));
         }
         let vectors = read_vectors(&vectors_path).at_stage_with(Stage::Config, current)?;
-        let host =
-            word_host_table(&proved, plan, &oracle, &vectors, tools, format).at_stage_with(Stage::HostRun, current)?;
-        let result = evmtest::run_contract(&proved.built.dir, &tools.anvil, &oracle, &vectors, Some(&host))
+        // Hold `proved.lock` across `build -> word_host_table`, then release before Anvil runs.
+        let host = word_host_table(&proved, plan, &oracle, &vectors, format).at_stage_with(Stage::HostRun, current)?;
+        proved.lock.take();
+        let result = evmtest::run_contract(&proved.built.dir, &evm.anvil, &oracle, &vectors, Some(&host))
             .at_stage_with(Stage::EvmTest, current)?;
         report(result, format).at_stage_with(Stage::EvmTest, current)?
     } else {
@@ -836,9 +1079,11 @@ fn run_test(target: &Target, tools: &Tools, clean: bool, record: Option<PathBuf>
                 current(),
             ));
         }
-        let host = host_table(&proved, tools, format).at_stage_with(Stage::HostRun, current)?;
-        let result = evmtest::run(&proved.built.dir, &tools.anvil, &oracle, Some(&host))
-            .at_stage_with(Stage::EvmTest, current)?;
+        // Hold `proved.lock` across `build -> host_table`, then release before Anvil runs.
+        let host = host_table(&proved, format).at_stage_with(Stage::HostRun, current)?;
+        proved.lock.take();
+        let result =
+            evmtest::run(&proved.built.dir, &evm.anvil, &oracle, Some(&host)).at_stage_with(Stage::EvmTest, current)?;
         report(result, format).at_stage_with(Stage::EvmTest, current)?
     };
     Ok(CommandSuccess {
@@ -878,10 +1123,11 @@ fn run_watch(
     loop {
         seq += 1;
         let started = Instant::now();
+        let build_opts = BuildOptions { clean: false, no_cache: false };
         let outcome = if run_tests {
-            run_test(target, tools, false, None, format)
+            run_test(target, tools, build_opts, None, format)
         } else {
-            build(target, tools, false, format).map(|proved| build_success(&proved))
+            build(target, tools, build_opts, format).map(|proved| build_success(&proved))
         };
         let elapsed_ms = started.elapsed().as_millis() as u64;
         watch_target.oracle_rel = refresh_oracle(&watch_target.root);
@@ -1013,53 +1259,54 @@ fn run_translate(mir: &Path, out: &Path, solc_path: &Path, profile: Profile, for
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+struct ArtifactTestInputs<'a> {
+    dir: &'a Path,
+    oracle: &'a Path,
+    vectors: Option<&'a Path>,
+    scenarios: Option<&'a Path>,
+    record: Option<&'a Path>,
+}
+
 fn run_test_artifacts(
-    dir: &Path,
-    oracle_path: &Path,
-    vectors: Option<&Path>,
-    scenarios: Option<&Path>,
-    record: Option<&Path>,
+    inputs: &ArtifactTestInputs<'_>,
     profile: Option<Profile>,
-    solc_path: &Path,
-    anvil_path: &Path,
+    evm: &EvmTools,
     format: OutputFormat,
 ) -> CmdResult {
-    let oracle = read_oracle(oracle_path).at_stage(Stage::Config)?;
+    let dir = inputs.dir;
+    let oracle = read_oracle(inputs.oracle).at_stage(Stage::Config)?;
     let p = artifacts::published(dir).at_stage(Stage::EvmTest)?;
     if let Some(requested) = profile {
         artifacts::require_profile(dir, p.profile, requested).at_stage(Stage::Config)?;
     }
-    p.check_reproduced(dir, solc_path).at_stage(Stage::Solc)?;
+    p.check_reproduced(dir, &evm.solc).at_stage(Stage::Solc)?;
     if format == OutputFormat::Human {
         print_profile(p.profile);
     }
-    let evm_res = if let Some(s) = scenarios {
-        let record = record.map(|r| record_path(&[dir], r)).transpose().at_stage(Stage::Publication)?;
+    let evm_res = if let Some(s) = inputs.scenarios {
+        let record = inputs.record.map(|r| record_path(&[dir], r)).transpose().at_stage(Stage::Publication)?;
         let scenarios = read_scenarios(s).at_stage(Stage::Config)?;
-        run_and_report_scenarios(dir, anvil_path, &oracle, &scenarios, record.as_deref(), format)
+        run_and_report_scenarios(dir, &evm.anvil, &oracle, &scenarios, record.as_deref(), format)
             .at_stage(Stage::EvmTest)?
     } else {
-        let result = match vectors {
+        let result = match inputs.vectors {
             Some(v) => {
                 let vecs = read_vectors(v).at_stage(Stage::Config)?;
-                evmtest::run_contract(dir, anvil_path, &oracle, &vecs, None).at_stage(Stage::EvmTest)?
+                evmtest::run_contract(dir, &evm.anvil, &oracle, &vecs, None).at_stage(Stage::EvmTest)?
             }
-            None => evmtest::run(dir, anvil_path, &oracle, None).at_stage(Stage::EvmTest)?,
+            None => evmtest::run(dir, &evm.anvil, &oracle, None).at_stage(Stage::EvmTest)?,
         };
         report(result, format).at_stage(Stage::EvmTest)?
     };
     Ok(CommandSuccess { verification_layer: VerificationLayer::evm_only_test(), artifacts: None, result: evm_res })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn run_test_deployments(
     scenarios: &Path,
     sets: &[String],
     solidity_sets: &[String],
     record: Option<&Path>,
-    solc_path: &Path,
-    anvil_path: &Path,
+    evm: &EvmTools,
     profile: Profile,
     format: OutputFormat,
 ) -> CmdResult {
@@ -1086,7 +1333,7 @@ fn run_test_deployments(
         let dir = PathBuf::from(dir);
         let parsed_oracle = read_oracle(Path::new(oracle)).at_stage(Stage::Config)?;
         let published =
-            verified_published_set(name, &dir, &parsed_oracle, solc_path, profile).at_stage(Stage::EvmTest)?;
+            verified_published_set(name, &dir, &parsed_oracle, &evm.solc, profile).at_stage(Stage::EvmTest)?;
         add(name, published).at_stage(Stage::Config)?;
         dirs.push(dir);
     }
@@ -1098,7 +1345,7 @@ fn run_test_deployments(
                 None,
             ));
         };
-        let compiled = solidity_set(solc_path, name, Path::new(source), Path::new(oracle), profile, format)
+        let compiled = solidity_set(&evm.solc, name, Path::new(source), Path::new(oracle), profile, format)
             .at_stage(Stage::Solc)?;
         add(name, compiled).at_stage(Stage::Config)?;
     }
@@ -1107,7 +1354,7 @@ fn run_test_deployments(
     if format == OutputFormat::Human {
         print_profile(profile);
     }
-    let evm_res = run_and_report_deployments(&artifact_sets, anvil_path, &d, record.as_deref(), format)
+    let evm_res = run_and_report_deployments(&artifact_sets, &evm.anvil, &d, record.as_deref(), format)
         .at_stage(Stage::EvmTest)?;
     Ok(CommandSuccess { verification_layer: VerificationLayer::evm_only_test(), artifacts: None, result: evm_res })
 }
@@ -1149,6 +1396,9 @@ fn run_and_report_deployments(
 fn run_diff(args: &DiffArgs, format: OutputFormat) -> CmdResult {
     let fault: Fault = args.fault.into();
     let module = args.tools.module.clone().unwrap_or_else(|| PathBuf::from("rattle"));
+    let solc_path = args.tools.solc_path();
+    let anvil_path = args.tools.anvil_path();
+    let bazel_path = args.tools.bazel_path();
     let config = diff::CampaignConfig {
         seed: args.seed,
         count: args.count,
@@ -1159,9 +1409,9 @@ fn run_diff(args: &DiffArgs, format: OutputFormat) -> CmdResult {
         rattle_limit: args.rattle_limit,
         fault,
         out_dir: args.out.clone(),
-        solc: Some(args.tools.solc.clone()),
-        anvil: Some(args.tools.anvil.clone()),
-        bazel: Some(args.tools.bazel.clone()),
+        solc: Some(solc_path.clone()),
+        anvil: Some(anvil_path.clone()),
+        bazel: Some(bazel_path.clone()),
         bazel_output_base: args.tools.bazel_output_base.clone(),
         rattle_module: Some(module.clone()),
         per_program_timeout_ms: args.timeout_ms,
@@ -1170,10 +1420,10 @@ fn run_diff(args: &DiffArgs, format: OutputFormat) -> CmdResult {
     if args.rattle_limit > 0 && fault == Fault::None {
         let dc = diff::run_distinguishing_rattle_cases(
             &module,
-            &args.tools.bazel,
+            &bazel_path,
             args.tools.bazel_output_base.as_deref(),
-            &args.tools.solc,
-            &args.tools.anvil,
+            &solc_path,
+            &anvil_path,
         )
         .map_err(|e| CommandFailure::new(Stage::EvmTest, e, None))?;
         for (name, res) in &dc {
@@ -1367,10 +1617,14 @@ struct Proved {
     source_dir: PathBuf,
     oracle_path: PathBuf,
     out_root: PathBuf,
+    bazel: Bazel,
     export: Export,
     models: Vec<Model>,
     wrapper: Option<WrapperFile>,
     built: Built,
+    /// Workspace `gen/.lock` kept alive across `build -> host_table` so concurrent builds cannot race.
+    lock: Option<File>,
+    _temp_output_base: Option<TempOutputBase>,
 }
 
 /// Prepared build workspace, lock, snapshot, and parsed configuration before Bazel runs.
@@ -1385,7 +1639,8 @@ struct BuildContext {
     pin: CompilerHash,
     snapshot: Vec<(String, String)>,
     wrapper: Option<WrapperFile>,
-    _lock: File,
+    lock: File,
+    temp_output_base: Option<TempOutputBase>,
 }
 
 impl BuildContext {
@@ -1413,67 +1668,148 @@ struct CheckedExport {
     harness_label: String,
 }
 
-fn build(target: &Target, tools: &Tools, clean: bool, format: OutputFormat) -> CmdResult<Proved> {
-    let ctx = prepare_build(target, tools, clean)?;
+/// Workspace state resolved for either a standalone `rattle-evm.json` project or an in-repo crate.
+struct PreparedWorkspace {
+    krate: CrateDir,
+    source_dir: PathBuf,
+    oracle_path: PathBuf,
+    out_root: PathBuf,
+    remap_prefix: Option<String>,
+    bazel: Bazel,
+    lock: File,
+    temp_output_base: Option<TempOutputBase>,
+    precomputed_snapshot: Option<Vec<(String, String)>>,
+}
+
+fn build(target: &Target, tools: &Tools, build_opts: BuildOptions, format: OutputFormat) -> CmdResult<Proved> {
+    let ctx = prepare_build(target, tools, build_opts)?;
     let checked = export_and_validate(&ctx, target)?;
     let (guard_target, guard_theorem) = prove_guards(&ctx, &checked, target)?;
     publish_proved(ctx, checked, guard_target, guard_theorem, target, tools, format)
 }
 
-fn prepare_build(target: &Target, tools: &Tools, clean: bool) -> CmdResult<BuildContext> {
+fn prepare_standalone_workspace(
+    target: &Target,
+    tools: &Tools,
+    build_opts: BuildOptions,
+) -> CmdResult<PreparedWorkspace> {
     let fail = || best_effort_failure_artifacts(target);
-    let standalone = project::ProjectManifest::is_project(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
-
-    let (krate, source_dir, oracle_path, out_root, remap_prefix, bazel, lock, precomputed_snapshot) = if standalone {
-        let project_dir = target
-            .crate_dir
-            .canonicalize()
-            .with_context(|| format!("no project at {}", target.crate_dir.display()))
-            .at_stage_with(Stage::Config, fail)?;
-        let manifest = ProjectManifest::load(&project_dir).at_stage_with(Stage::Config, fail)?;
-        let module = project::locate_module(tools.module.as_deref()).at_stage_with(Stage::Toolchain, fail)?;
-        let bazel = tools.bazel_for(&module);
-        bazel.preflight().at_stage_with(Stage::Toolchain, fail)?;
-        let lock = guard::lock_generated(&module).at_stage_with(Stage::Toolchain, fail)?;
-        let staged = project::stage(&project_dir, &manifest, &module, clean).at_stage_with(Stage::Config, fail)?;
-        let out_root = target.out.clone().unwrap_or_else(|| project_dir.join(&manifest.out));
-        let oracle_path = project_dir.join(&manifest.oracle);
-        let prefix = format!("{}/", staged.krate.package);
-        (staged.krate, project_dir, oracle_path, out_root, Some(prefix), bazel, lock, Some(staged.inputs))
-    } else {
-        let krate = bazel::locate(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
-        let bazel = tools.bazel_for(&krate.module);
-        bazel.preflight().at_stage_with(Stage::Toolchain, fail)?;
-        let lock = guard::lock_generated(&krate.module).at_stage_with(Stage::Toolchain, fail)?;
-        if clean {
-            let name = krate.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            if !name.is_empty() {
-                let _ = fs::remove_dir_all(krate.module.join("gen").join(format!("{name}_evm_guard")));
-                let _ = fs::remove_dir_all(krate.module.join("gen").join(format!("{name}_evm_table")));
-            }
+    let project_dir = target
+        .crate_dir
+        .canonicalize()
+        .with_context(|| format!("no project at {}", target.crate_dir.display()))
+        .at_stage_with(Stage::Config, fail)?;
+    let manifest = ProjectManifest::load(&project_dir).at_stage_with(Stage::Config, fail)?;
+    let canonical_module = project::locate_module(tools.module.as_deref()).at_stage_with(Stage::Toolchain, fail)?;
+    let lock = project::lock_project(&project_dir).at_stage_with(Stage::Toolchain, fail)?;
+    let workspace_dir = project::overlay_workspace_dir(&project_dir);
+    if build_opts.clean {
+        let existing_module = workspace_dir.join("rattle");
+        if existing_module.is_dir() {
+            tools.bazel_for_overlay(&existing_module, build_opts.no_cache, None).shutdown();
         }
-        let source_dir = krate.dir.clone();
-        let oracle_path = source_dir.join("ORACLE");
-        let out_root = target.out.clone().unwrap_or_else(|| PathBuf::from("out"));
-        (krate, source_dir, oracle_path, out_root, None, bazel, lock, None)
+        if workspace_dir.symlink_metadata().is_ok() {
+            fs::remove_dir_all(&workspace_dir)
+                .with_context(|| format!("could not clean {}", workspace_dir.display()))
+                .at_stage_with(Stage::Config, fail)?;
+        }
+    }
+    let overlay_module =
+        project::prepare_workspace_overlay(&workspace_dir, &canonical_module).at_stage_with(Stage::Toolchain, fail)?;
+    let temp_output_base = if build_opts.no_cache {
+        Some(TempOutputBase::create(&overlay_module, &tools.bazel_path()).at_stage_with(Stage::Toolchain, fail)?)
+    } else {
+        None
     };
+    let bazel = tools.bazel_for_overlay(
+        &overlay_module,
+        build_opts.no_cache,
+        temp_output_base.as_ref().map(TempOutputBase::path),
+    );
+    bazel.preflight().at_stage_with(Stage::Toolchain, fail)?;
+    let staged = project::stage(&project_dir, &manifest, &overlay_module, build_opts.clean)
+        .at_stage_with(Stage::Config, fail)?;
+    let out_root = target.out.clone().unwrap_or_else(|| project_dir.join(&manifest.out));
+    let oracle_path = project_dir.join(&manifest.oracle);
+    let prefix = format!("{}/", staged.krate.package);
+    Ok(PreparedWorkspace {
+        krate: staged.krate,
+        source_dir: project_dir,
+        oracle_path,
+        out_root,
+        remap_prefix: Some(prefix),
+        bazel,
+        lock,
+        temp_output_base,
+        precomputed_snapshot: Some(staged.inputs),
+    })
+}
 
-    let pin_path = krate.module.join("COMPILER_HASH");
-    let pin = CompilerHash::read_pin(&pin_path).at_stage_with(Stage::Toolchain, fail)?;
-    let mut ctx = BuildContext {
+fn prepare_repo_workspace(target: &Target, tools: &Tools, build_opts: BuildOptions) -> CmdResult<PreparedWorkspace> {
+    let fail = || best_effort_failure_artifacts(target);
+    let krate = bazel::locate(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
+    let temp_output_base = if build_opts.no_cache {
+        Some(TempOutputBase::create(&krate.module, &tools.bazel_path()).at_stage_with(Stage::Toolchain, fail)?)
+    } else {
+        None
+    };
+    let mut bazel = Bazel::new(krate.module.clone(), tools.bazel_path()).with_output_base(
+        temp_output_base.as_ref().map(|t| t.path().to_path_buf()).or_else(|| tools.bazel_output_base.clone()),
+    );
+    if build_opts.no_cache {
+        bazel = bazel.with_disk_cache(DiskCache::Disabled);
+    }
+    bazel.preflight().at_stage_with(Stage::Toolchain, fail)?;
+    let lock = guard::lock_generated(&krate.module).at_stage_with(Stage::Toolchain, fail)?;
+    if build_opts.clean {
+        let name = krate.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if !name.is_empty() {
+            let _ = fs::remove_dir_all(krate.module.join("gen").join(format!("{name}_evm_guard")));
+            let _ = fs::remove_dir_all(krate.module.join("gen").join(format!("{name}_evm_table")));
+        }
+    }
+    let source_dir = krate.dir.clone();
+    let oracle_path = source_dir.join("ORACLE");
+    let out_root = target.out.clone().unwrap_or_else(|| PathBuf::from("out"));
+    Ok(PreparedWorkspace {
         krate,
         source_dir,
         oracle_path,
         out_root,
-        remap_prefix,
+        remap_prefix: None,
         bazel,
+        lock,
+        temp_output_base,
+        precomputed_snapshot: None,
+    })
+}
+
+fn prepare_build(target: &Target, tools: &Tools, build_opts: BuildOptions) -> CmdResult<BuildContext> {
+    let fail = || best_effort_failure_artifacts(target);
+    let standalone = project::ProjectManifest::is_project(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
+    let ws = if standalone {
+        prepare_standalone_workspace(target, tools, build_opts)?
+    } else {
+        prepare_repo_workspace(target, tools, build_opts)?
+    };
+
+    let pin_path = ws.krate.module.join("COMPILER_HASH");
+    let pin = CompilerHash::read_pin(&pin_path).at_stage_with(Stage::Toolchain, fail)?;
+    let mut ctx = BuildContext {
+        krate: ws.krate,
+        source_dir: ws.source_dir,
+        oracle_path: ws.oracle_path,
+        out_root: ws.out_root,
+        remap_prefix: ws.remap_prefix,
+        bazel: ws.bazel,
         pin_path,
         pin,
         snapshot: vec![],
         wrapper: None,
-        _lock: lock,
+        lock: ws.lock,
+        temp_output_base: ws.temp_output_base,
     };
-    let snapshot = match precomputed_snapshot {
+    let snapshot = match ws.precomputed_snapshot {
         Some(inputs) => inputs,
         None => inputs::snapshot(&ctx.krate).map_err(|e| ctx.remap_error(e)).at_stage_with(Stage::Config, fail)?,
     };
@@ -1650,12 +1986,13 @@ fn publish_proved(
             "functions": guard_functions,
         },
     });
+    let solc_path = tools.solc_path();
     let built = artifacts::build(
         &artifacts::Options {
             export: &checked.export,
             export_bytes: &checked.export_bytes,
             out_root: &ctx.out_root,
-            solc: &tools.solc,
+            solc: &solc_path,
             profile: target.profile.profile,
             proof,
             inputs,
@@ -1671,10 +2008,13 @@ fn publish_proved(
         source_dir: ctx.source_dir,
         oracle_path: ctx.oracle_path,
         out_root: ctx.out_root,
+        bazel: ctx.bazel,
         export: checked.export,
         models: checked.models,
         wrapper: ctx.wrapper,
         built,
+        lock: Some(ctx.lock),
+        _temp_output_base: ctx.temp_output_base,
     })
 }
 
@@ -1734,18 +2074,18 @@ fn verified_published_set(
 }
 
 /// RFC 0018: runs a multi-contract `SCENARIOS` file, read from `scenarios_path` as `text`, for the proved crate.
-#[allow(clippy::too_many_arguments)]
 fn test_deployments(
     proved: &Proved,
     oracle: Oracle,
-    scenarios_path: &Path,
-    text: &str,
+    scenarios_input: (&Path, &str, Option<&Path>),
     target: &Target,
     tools: &Tools,
-    record: Option<&Path>,
+    no_cache: bool,
     format: OutputFormat,
 ) -> CmdResult<Value> {
+    let (scenarios_path, text, record) = scenarios_input;
     let current = || Some(ArtifactReport::current(&proved.built.dir, artifacts::PROVED));
+    let evm = tools.evm_tools();
     let d = Deployments::parse(text)
         .with_context(|| format!("in {}", scenarios_path.display()))
         .at_stage_with(Stage::Config, current)?;
@@ -1785,15 +2125,14 @@ fn test_deployments(
                     out: target.out.clone().or_else(|| Some(proved.out_root.clone())),
                     profile: target.profile,
                 };
-                let built = build(&other, tools, false, format)?;
+                let built = build(&other, tools, BuildOptions { clean: false, no_cache }, format)?;
                 let oracle = read_oracle(&built.oracle_path).at_stage_with(Stage::Config, current)?;
                 dirs.push(built.built.dir.clone());
                 published_set(name, &built.built.dir, &oracle, profile).at_stage_with(Stage::EvmTest, current)?
             }
             SetSource::Solidity { source, oracle } => {
                 let (source, oracle) = (proved.source_dir.join(source), proved.source_dir.join(oracle));
-                solidity_set(&tools.solc, name, &source, &oracle, profile, format)
-                    .at_stage_with(Stage::Solc, current)?
+                solidity_set(&evm.solc, name, &source, &oracle, profile, format).at_stage_with(Stage::Solc, current)?
             }
         };
         artifact_sets.insert(name.clone(), set);
@@ -1803,7 +2142,7 @@ fn test_deployments(
     if format == OutputFormat::Human {
         println!("Rattle host run: none (a stateful plan's items are not run in Rattle's interpreter)");
     }
-    run_and_report_deployments(&artifact_sets, &tools.anvil, &d, record.as_deref(), format)
+    run_and_report_deployments(&artifact_sets, &evm.anvil, &d, record.as_deref(), format)
         .at_stage_with(Stage::EvmTest, current)
 }
 
@@ -1823,10 +2162,9 @@ fn read_vectors(path: &Path) -> Result<Vectors> {
     Vectors::parse(&text).with_context(|| format!("in {}", path.display()))
 }
 
-/// Writes a generated host-table crate, builds its `:table` target in Bazel, and reads its output text.
-fn run_host_table_crate(module: &Path, tools: &Tools, table_crate: &guard::GeneratedCrate) -> Result<String> {
-    let bazel = tools.bazel_for(module);
-    let _lock = guard::lock_generated(module)?;
+/// Writes a generated host-table crate, builds its `:table` target in Bazel while the caller holds
+/// `proved.lock`, and reads its output text.
+fn run_host_table_crate_locked(bazel: &Bazel, module: &Path, table_crate: &guard::GeneratedCrate) -> Result<String> {
     table_crate.write(module)?;
     let table_target = format!("{}:table", table_crate.package());
     let table_outputs = bazel.build_outputs(&table_target, &["table"])?;
@@ -1840,12 +2178,14 @@ fn word_host_table(
     plan: &Plan,
     oracle: &Oracle,
     vectors: &Vectors,
-    tools: &Tools,
     format: OutputFormat,
 ) -> Result<Vec<HostRows>> {
     let rows = word_plan::host_inputs(&proved.export, plan, oracle, vectors)?;
-    let table_text =
-        run_host_table_crate(&proved.krate.module, tools, &guard::word_table_crate(&proved.export, &rows))?;
+    let table_text = run_host_table_crate_locked(
+        &proved.bazel,
+        &proved.krate.module,
+        &guard::word_table_crate(&proved.export, &rows),
+    )?;
     let values = guard::parse_word_table(&table_text, &rows)?;
     let mut host = vec![];
     for ((f, args), results) in rows.into_iter().zip(values) {
@@ -1858,7 +2198,7 @@ fn word_host_table(
 }
 
 /// Runs each exported function in Rattle's interpreter on every input its guard admits.
-fn host_table(proved: &Proved, tools: &Tools, format: OutputFormat) -> Result<Vec<Vec<u128>>> {
+fn host_table(proved: &Proved, format: OutputFormat) -> Result<Vec<Vec<u128>>> {
     let shapes: Vec<analysis::Shape> = proved
         .models
         .iter()
@@ -1867,7 +2207,8 @@ fn host_table(proved: &Proved, tools: &Tools, format: OutputFormat) -> Result<Ve
             Model::Paths(_) => unreachable!("a word function is exported only with a contract plan"),
         })
         .collect();
-    let table_text = run_host_table_crate(&proved.krate.module, tools, &guard::table_crate(&proved.export, &shapes))?;
+    let table_text =
+        run_host_table_crate_locked(&proved.bazel, &proved.krate.module, &guard::table_crate(&proved.export, &shapes))?;
     let expected: Vec<(&str, u128)> =
         proved.export.functions.iter().zip(&shapes).map(|(f, s)| (f.name(), s.max_input())).collect();
     let values = guard::parse_table(&table_text, &expected)?;
@@ -2003,16 +2344,20 @@ impl DoctorCheck {
 fn run_doctor(tools: &Tools, format: OutputFormat) -> CmdResult {
     let module = project::locate_module(tools.module.as_deref())
         .unwrap_or_else(|_| tools.module.clone().unwrap_or_else(|| PathBuf::from("rattle")));
-    let bazel = Bazel::new(module.clone(), tools.bazel.clone());
+    let solc_path = tools.solc_path();
+    let anvil_path = tools.anvil_path();
+    let forge_path = tools.forge_path();
+    let bazel_path = tools.bazel_path();
+    let bazel = Bazel::new(module.clone(), bazel_path.clone());
     let bazel_version = bazel.pinned_version();
     let rattle_dir = bazel.rattle_module();
 
     // Run subprocess version/git checks in parallel so doctor latency is max(checks) rather than sum.
     let (revision, solc_res, anvil_res, forge_res, bazel_res) = std::thread::scope(|s| {
-        let solc_h = s.spawn(|| solc::check_version(&tools.solc));
-        let anvil_h = s.spawn(|| anvil::check_version(&tools.anvil));
-        let forge_h = s.spawn(|| forge::check_version(&tools.forge));
-        let bazel_h = s.spawn(|| bazel::check_version(&tools.bazel, &bazel_version));
+        let solc_h = s.spawn(|| solc::check_version(&solc_path));
+        let anvil_h = s.spawn(|| anvil::check_version(&anvil_path));
+        let forge_h = s.spawn(|| forge::check_version(&forge_path));
+        let bazel_h = s.spawn(|| bazel::check_version(&bazel_path, &bazel_version));
         let revision = bazel.rattle_revision();
         (
             revision,

@@ -16,10 +16,11 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::artifacts::sha256_hex;
+use crate::artifacts::{self, sha256_hex};
 use crate::inputs::{self, SOURCE_DIRS, is_ignored_entry};
 use crate::mir::ir::is_identifier;
 use crate::tools::bazel::CrateDir;
+use crate::tools::solc::Profile;
 use crate::wrapper::{self, Object, Source, take};
 
 /// The project manifest file name at the root of an external project.
@@ -27,6 +28,22 @@ pub const MANIFEST_FILE: &str = "rattle-evm.json";
 
 /// The supported schema version for `rattle-evm.json`.
 pub const SCHEMA: &str = "rattle-evm.project/1";
+
+/// Relative path inside a standalone project holding its private Bazel workspace overlay.
+pub const OVERLAY_WORKSPACE_REL: &str = ".rattle-evm/workspace";
+
+/// Files and directories symlinked from the canonical `rattle/` module into a per-project overlay when present.
+const OVERLAY_OPTIONAL_ENTRIES: [&str; 9] = [
+    "MODULE.bazel.lock",
+    "BUILD.bazel",
+    "defs.bzl",
+    "COMPILER_HASH",
+    ".bazelrc",
+    ".bazelversion",
+    "setup.bazelrc",
+    "export",
+    "user.bazelrc",
+];
 
 const DEFAULT_OUT: &str = "out";
 const DEFAULT_ORACLE: &str = "ORACLE";
@@ -398,11 +415,8 @@ fn locate_module_with(
     let resolved_exe = exe.map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
     let search_roots =
         std::iter::once(cwd).chain(resolved_exe.as_deref().into_iter().flat_map(|p| p.ancestors().skip(1)));
-    for root in search_roots {
-        let candidate = root.join("rattle");
-        if candidate.join("MODULE.bazel").is_file() {
-            return candidate.canonicalize().with_context(|| format!("could not canonicalize {}", candidate.display()));
-        }
+    if let Some(found) = find_marked_subdir(search_roots, "rattle", "MODULE.bazel")? {
+        return Ok(found);
     }
 
     bail!(
@@ -421,6 +435,207 @@ fn check_module_dir(path: &Path, source: &str) -> Result<PathBuf> {
         );
     }
     path.canonicalize().with_context(|| format!("could not canonicalize {}", path.display()))
+}
+
+/// Searches `roots` in order for the first `<root>/<subdir>` holding regular file `marker`.
+fn find_marked_subdir<'a>(
+    roots: impl IntoIterator<Item = &'a Path>,
+    subdir: &str,
+    marker: &str,
+) -> Result<Option<PathBuf>> {
+    for root in roots {
+        let candidate = root.join(subdir);
+        if candidate.join(marker).is_file() {
+            return candidate
+                .canonicalize()
+                .with_context(|| format!("could not canonicalize {}", candidate.display()))
+                .map(Some);
+        }
+    }
+    Ok(None)
+}
+
+/// Locates the `verification/` directory containing `check.sh`.
+///
+/// Checks in order: an explicit path (`--verification`), `RATTLE_EVM_VERIFICATION`, `<module>/../verification`,
+/// `./verification`, and `<ancestor>/verification` for ancestors of the running `rattle-evm` binary.
+pub fn locate_verification(explicit: Option<&Path>, module: Option<&Path>) -> Result<PathBuf> {
+    let env_dir = std::env::var_os("RATTLE_EVM_VERIFICATION");
+    let cwd = std::env::current_dir().context("could not determine current working directory")?;
+    let exe = std::env::current_exe().ok();
+    locate_verification_with(explicit, env_dir.as_deref(), module, &cwd, exe.as_deref())
+}
+
+fn locate_verification_with(
+    explicit: Option<&Path>,
+    env_dir: Option<&OsStr>,
+    module: Option<&Path>,
+    cwd: &Path,
+    exe: Option<&Path>,
+) -> Result<PathBuf> {
+    if let Some(path) = explicit {
+        return check_verification_dir(path, "--verification");
+    }
+    if let Some(raw) = env_dir
+        && !raw.is_empty()
+    {
+        return check_verification_dir(Path::new(raw), "RATTLE_EVM_VERIFICATION");
+    }
+    let module_parent = module.and_then(Path::parent);
+    let resolved_exe = exe.map(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()));
+    let search_roots = module_parent
+        .into_iter()
+        .chain(std::iter::once(cwd))
+        .chain(resolved_exe.as_deref().into_iter().flat_map(|p| p.ancestors().skip(1)));
+    if let Some(found) = find_marked_subdir(search_roots, "verification", "check.sh")? {
+        return Ok(found);
+    }
+    bail!(
+        "could not locate `verification/check.sh` (checked --verification, RATTLE_EVM_VERIFICATION, \
+         sibling of `rattle/`, {}/verification, and ancestors of the rattle-evm binary)",
+        cwd.display()
+    );
+}
+
+fn check_verification_dir(path: &Path, source: &str) -> Result<PathBuf> {
+    if !path.join("check.sh").is_file() {
+        bail!("{source} path {} is not a verification directory (missing check.sh)", path.display());
+    }
+    path.canonicalize().with_context(|| format!("could not canonicalize {}", path.display()))
+}
+
+/// Returns the per-project Bazel workspace root (`<project_dir>/.rattle-evm/workspace`).
+pub fn overlay_workspace_dir(project_dir: &Path) -> PathBuf {
+    project_dir.join(OVERLAY_WORKSPACE_REL)
+}
+
+/// Returns the per-project Bazel module root (`<project_dir>/.rattle-evm/workspace/rattle`).
+pub fn overlay_module_dir(project_dir: &Path) -> PathBuf {
+    overlay_workspace_dir(project_dir).join("rattle")
+}
+
+/// Acquires an exclusive lock at `<project_dir>/.rattle-evm/.lock` (outside the overlay workspace)
+/// so overlay creation, `--clean`, staging, and Bazel runs on the same project never race.
+pub fn lock_project(project_dir: &Path) -> Result<fs::File> {
+    let state_dir = project_dir.join(".rattle-evm");
+    ensure_real_dir(&state_dir)?;
+    let lock = fs::File::create(state_dir.join(".lock"))
+        .with_context(|| format!("could not open lock in {}", state_dir.display()))?;
+    lock.lock().with_context(|| format!("could not lock {}", state_dir.display()))?;
+    Ok(lock)
+}
+
+/// Ensures `dir` exists as a real directory (not a symlink or file), replacing any non-directory entry.
+pub(crate) fn ensure_real_dir(dir: &Path) -> Result<()> {
+    match dir.symlink_metadata() {
+        Ok(meta) if !meta.file_type().is_dir() => {
+            remove_if_exists(dir)?;
+            fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+        }
+        Err(e) => return Err(e).with_context(|| format!("could not inspect {}", dir.display())),
+    }
+    Ok(())
+}
+
+/// Creates or refreshes a private Bazel workspace overlay at `workspace_dir` pointing at `canonical_module`.
+///
+/// The overlay keeps `<workspace_dir>/vendor` symlinked to `<canonical_module>/../vendor` and symlinks every
+/// read-only Bazel definition file from `canonical_module` into `<workspace_dir>/rattle/`, while maintaining a
+/// real private `<workspace_dir>/rattle/gen/` directory so concurrent same-name projects never collide.
+pub fn prepare_workspace_overlay(workspace_dir: &Path, canonical_module: &Path) -> Result<PathBuf> {
+    let module = canonical_module
+        .canonicalize()
+        .with_context(|| format!("could not canonicalize module {}", canonical_module.display()))?;
+    let vendor_src =
+        module.parent().with_context(|| format!("module {} has no parent directory", module.display()))?.join("vendor");
+    if !vendor_src.is_dir() {
+        bail!("missing vendor directory beside {}: expected {}", module.display(), vendor_src.display());
+    }
+
+    let overlay_rattle = workspace_dir.join("rattle");
+    fs::create_dir_all(&overlay_rattle).with_context(|| format!("could not create {}", overlay_rattle.display()))?;
+    let overlay_canon = overlay_rattle
+        .canonicalize()
+        .with_context(|| format!("could not canonicalize {}", overlay_rattle.display()))?;
+    if overlay_canon == module {
+        bail!(
+            "overlay workspace {} cannot point to canonical module {} itself",
+            overlay_rattle.display(),
+            module.display()
+        );
+    }
+
+    ensure_symlink(&vendor_src, &workspace_dir.join("vendor"))?;
+
+    let mod_src = module.join("MODULE.bazel");
+    if !mod_src.is_file() {
+        bail!("canonical module {} is missing MODULE.bazel", module.display());
+    }
+    ensure_symlink(&mod_src, &overlay_rattle.join("MODULE.bazel"))?;
+
+    for entry in OVERLAY_OPTIONAL_ENTRIES {
+        let src = module.join(entry);
+        let dst = overlay_rattle.join(entry);
+        if src.symlink_metadata().is_ok() {
+            ensure_symlink(&src, &dst)?;
+        } else {
+            remove_if_exists(&dst)?;
+        }
+    }
+
+    let gen_dir = overlay_rattle.join("gen");
+    ensure_real_dir(&gen_dir)?;
+
+    Ok(overlay_rattle)
+}
+
+/// Creates or updates a symlink at `link` pointing to `target`, leaving an already-matching symlink untouched
+/// so file mtimes and Bazel's Skyframe graph are preserved across rebuilds.
+#[cfg(unix)]
+fn ensure_symlink(target: &Path, link: &Path) -> Result<()> {
+    match link.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            if fs::read_link(link).ok().as_deref() == Some(target) {
+                return Ok(());
+            }
+            fs::remove_file(link).with_context(|| format!("could not replace symlink {}", link.display()))?;
+        }
+        Ok(meta) if meta.file_type().is_dir() => {
+            fs::remove_dir_all(link).with_context(|| format!("could not remove directory {}", link.display()))?;
+        }
+        Ok(_) => {
+            fs::remove_file(link).with_context(|| format!("could not remove {}", link.display()))?;
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e).with_context(|| format!("could not inspect {}", link.display())),
+    }
+    std::os::unix::fs::symlink(target, link)
+        .with_context(|| format!("could not symlink {} -> {}", link.display(), target.display()))
+}
+
+/// Returns the default shared content-addressed Bazel cache directory for standalone overlay workspaces:
+/// `RATTLE_EVM_CACHE_DIR`, else `${XDG_CACHE_HOME}/rattle-evm/bazel-cache`, else `${HOME}/.cache/rattle-evm/bazel-cache`.
+pub fn default_bazel_cache_dir() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("RATTLE_EVM_CACHE_DIR")
+        && !explicit.is_empty()
+    {
+        return Some(PathBuf::from(explicit));
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME")
+        && !xdg.is_empty()
+    {
+        return Some(PathBuf::from(xdg).join("rattle-evm").join("bazel-cache"));
+    }
+    if let Some(home) = std::env::var_os("HOME")
+        && !home.is_empty()
+    {
+        return Some(PathBuf::from(home).join(".cache").join("rattle-evm").join("bazel-cache"));
+    }
+    None
 }
 
 /// The Bazel package path under `rattle/` where an external project named `name` is staged.
@@ -460,7 +675,8 @@ pub struct StagedProject {
 /// Syncs an external project into `<module>/gen/project/<manifest.name>` while preserving mtimes of
 /// byte-identical files.
 ///
-/// The caller must hold `guard::lock_generated(module)` for the duration of staging and building.
+/// The caller must hold [`lock_project`] (for standalone project overlays) or `guard::lock_generated(module)`
+/// (for a shared module) for the duration of staging and building.
 /// When `clean` is `true`, removes the staged package and its generated guard/table packages first.
 pub fn stage(project_dir: &Path, manifest: &ProjectManifest, module: &Path, clean: bool) -> Result<StagedProject> {
     let package = staged_package(&manifest.name);
@@ -501,37 +717,49 @@ pub fn remap_staged_path(text: &str, package: &str) -> String {
 /// Collects every file that belongs in a staged project: generated `BUILD.bazel`, optional `EVM.json`
 /// and `CONTRACT`, and non-hidden, non-backup files under `src/`, `specs/`, `lemmas/` and `proofs/`.
 fn collect_project_files(project_dir: &Path, manifest: &ProjectManifest) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    collect_crate_files(project_dir, generated_build_bazel(manifest).into_bytes())
+}
+
+/// Syncs an in-repo crate's `BUILD.bazel`, optional configuration, and source trees into `dst`,
+/// preserving mtimes of byte-identical files and refusing symlinked directories.
+pub(crate) fn stage_crate_dir(src: &Path, dst: &Path) -> Result<()> {
+    let build_bazel = read_regular_file(&src.join("BUILD.bazel"))?;
+    let files = collect_crate_files(src, build_bazel)?;
+    sync_tree(dst, &files)
+}
+
+fn collect_crate_files(dir: &Path, build_bazel: Vec<u8>) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
     let mut files = BTreeMap::new();
-    files.insert(PathBuf::from("BUILD.bazel"), generated_build_bazel(manifest).into_bytes());
+    files.insert(PathBuf::from("BUILD.bazel"), build_bazel);
 
     for source in Source::ALL {
         let name = source.file_name();
-        if wrapper::present_named(project_dir, name)? {
-            let path = project_dir.join(name);
+        if wrapper::present_named(dir, name)? {
+            let path = dir.join(name);
             files.insert(PathBuf::from(name), read_regular_file(&path)?);
         }
     }
 
     for sub in SOURCE_DIRS {
-        let dir = project_dir.join(sub);
-        let meta = match dir.symlink_metadata() {
+        let sub_dir = dir.join(sub);
+        let meta = match sub_dir.symlink_metadata() {
             Err(e) if e.kind() == ErrorKind::NotFound => continue,
-            Err(e) => return Err(e).with_context(|| format!("could not check {}", dir.display())),
+            Err(e) => return Err(e).with_context(|| format!("could not check {}", sub_dir.display())),
             Ok(meta) => meta,
         };
         if meta.file_type().is_symlink() {
-            let target =
-                fs::metadata(&dir).with_context(|| format!("dangling or unreadable symlink {}", dir.display()))?;
+            let target = fs::metadata(&sub_dir)
+                .with_context(|| format!("dangling or unreadable symlink {}", sub_dir.display()))?;
             if target.is_dir() {
                 // Do not follow symlinked directories.
                 continue;
             }
-            bail!("{} is not a directory", dir.display());
+            bail!("{} is not a directory", sub_dir.display());
         }
         if !meta.is_dir() {
-            bail!("{} is not a directory", dir.display());
+            bail!("{} is not a directory", sub_dir.display());
         }
-        walk_source_dir(project_dir, &dir, &mut files)?;
+        walk_source_dir(dir, &sub_dir, &mut files)?;
     }
 
     Ok(files)
@@ -592,15 +820,7 @@ fn remove_if_exists(path: &Path) -> Result<()> {
 /// leaves byte-identical regular files untouched to preserve their mtimes, and writes new or changed
 /// files.
 fn sync_tree(dest: &Path, expected: &BTreeMap<PathBuf, Vec<u8>>) -> Result<()> {
-    match dest.symlink_metadata() {
-        Ok(meta) if !meta.file_type().is_dir() => {
-            fs::remove_file(dest).with_context(|| format!("could not remove {}", dest.display()))?;
-        }
-        Ok(_) => {}
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => return Err(e).with_context(|| format!("could not inspect {}", dest.display())),
-    }
-    fs::create_dir_all(dest).with_context(|| format!("could not create {}", dest.display()))?;
+    ensure_real_dir(dest)?;
 
     let expected_dirs: BTreeSet<&Path> =
         expected.keys().flat_map(|rel| rel.ancestors().skip(1)).filter(|dir| !dir.as_os_str().is_empty()).collect();
@@ -709,6 +929,70 @@ pub fn expected_source_inputs(project_dir: &Path, manifest: &ProjectManifest) ->
     Ok(digest_project_files(&package, &files))
 }
 
+/// Resolved artifact directory and freshness status for a standalone project or in-repo crate.
+#[derive(Debug, Clone)]
+pub struct TargetArtifacts {
+    /// Crate or project name.
+    pub name: String,
+    /// Resolved artifact directory (`<out>/<name>`).
+    pub artifact_dir: PathBuf,
+    /// Freshness inspection outcome for `artifact_dir`.
+    pub status: ArtifactStatus,
+}
+
+/// Inspects published artifacts for either a standalone `rattle-evm.json` project or an in-repo crate,
+/// without mutating disk.
+///
+/// When `allow_broken_manifest` is `true` and `rattle-evm.json` fails to parse or validate, falls back to
+/// [`inspect_broken_project_artifacts`] so `status` and failed `build` diagnostics still report preserved builds.
+pub fn inspect_target(
+    target_dir: &Path,
+    out_override: Option<&Path>,
+    expected_profile: Option<Profile>,
+    allow_broken_manifest: bool,
+) -> Result<TargetArtifacts> {
+    if ProjectManifest::is_project(target_dir)? {
+        let project_dir =
+            target_dir.canonicalize().with_context(|| format!("no project at {}", target_dir.display()))?;
+        let manifest = match ProjectManifest::load(&project_dir) {
+            Ok(m) => m,
+            Err(err) => {
+                if allow_broken_manifest
+                    && let Some((name, artifact_dir, status)) =
+                        inspect_broken_project_artifacts(&project_dir, out_override, expected_profile)
+                {
+                    return Ok(TargetArtifacts { name, artifact_dir, status });
+                }
+                return Err(err);
+            }
+        };
+        let out_root = out_override.map(Path::to_path_buf).unwrap_or_else(|| project_dir.join(&manifest.out));
+        let artifact_dir = out_root.join(&manifest.name);
+        let current_inputs = expected_source_inputs(&project_dir, &manifest)?;
+        let pkg = staged_package(&manifest.name);
+        let status = inspect_artifacts_with_profile(&artifact_dir, &current_inputs, &pkg, expected_profile);
+        return Ok(TargetArtifacts { name: manifest.name, artifact_dir, status });
+    }
+    let krate = crate::tools::bazel::locate(target_dir)?;
+    let out_root = out_override.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("out"));
+    let name = krate.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| krate.package.clone());
+    let artifact_dir = out_root.join(&name);
+    let current_inputs = inputs::snapshot(&krate)?;
+    let status = inspect_artifacts_with_profile(&artifact_dir, &current_inputs, &krate.package, expected_profile);
+    Ok(TargetArtifacts { name, artifact_dir, status })
+}
+
+/// Reads and strictly parses `<artifact_dir>/build.json` (rejecting symlinks and duplicate JSON keys).
+pub(crate) fn load_build_json(artifact_dir: &Path) -> Result<Value> {
+    let path = artifact_dir.join("build.json");
+    let meta = path.symlink_metadata().with_context(|| format!("could not inspect {}", path.display()))?;
+    if !meta.file_type().is_file() {
+        bail!("{} must be a regular file, not a symlink or directory", path.display());
+    }
+    let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
+    wrapper::parse_strict_json(&bytes).with_context(|| format!("{} is not valid JSON", path.display()))
+}
+
 /// Inspects `artifact_dir` against `current_inputs` without modifying any file on disk.
 ///
 /// `current_inputs` is a sorted slice of `(name, sha256)` pairs in the same form `inputs::snapshot`
@@ -718,6 +1002,18 @@ pub fn inspect_artifacts(
     artifact_dir: &Path,
     current_inputs: &[(String, String)],
     package_prefix: &str,
+) -> ArtifactStatus {
+    inspect_artifacts_with_profile(artifact_dir, current_inputs, package_prefix, None)
+}
+
+/// Like [`inspect_artifacts`], additionally checking `expected_profile` against `build.json`'s `evm`
+/// object (reporting `"profile"` in `changed_inputs` on mismatch), stray files in `artifact_dir`, and
+/// `inputs.mir_export` consistency with `outputs["mir.txt"]`.
+pub fn inspect_artifacts_with_profile(
+    artifact_dir: &Path,
+    current_inputs: &[(String, String)],
+    package_prefix: &str,
+    expected_profile: Option<Profile>,
 ) -> ArtifactStatus {
     let stale_manifest = |proof_status| ArtifactStatus {
         status: Freshness::Stale,
@@ -738,14 +1034,11 @@ pub fn inspect_artifacts(
                 preserved: false,
             };
         }
-        Err(_) => return stale_manifest(None),
-        Ok(_) => {}
+        Ok(meta) if meta.file_type().is_file() => {}
+        Ok(_) | Err(_) => return stale_manifest(None),
     }
 
-    let Ok(bytes) = fs::read(&manifest_path) else {
-        return stale_manifest(None);
-    };
-    let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else {
+    let Ok(manifest) = load_build_json(artifact_dir) else {
         return stale_manifest(None);
     };
 
@@ -781,17 +1074,47 @@ pub fn inspect_artifacts(
         })
         .collect();
 
+    let outputs_intact = check_artifact_integrity(
+        artifact_dir,
+        &manifest,
+        inputs_obj,
+        outputs_obj,
+        expected_profile,
+        &mut changed_inputs,
+    );
+
+    changed_inputs.sort();
+    changed_inputs.dedup();
+
+    let status = if changed_inputs.is_empty() { Freshness::Current } else { Freshness::Stale };
+    ArtifactStatus { status, dir: artifact_dir.to_path_buf(), proof_status, changed_inputs, preserved: outputs_intact }
+}
+
+/// Checks output file digests, stray files, `mir_export` consistency, and optional profile match for an
+/// artifact directory, pushing mismatch names into `changed_inputs`. Returns `true` when the published
+/// files on disk form an intact artifact set.
+fn check_artifact_integrity(
+    artifact_dir: &Path,
+    manifest: &Value,
+    inputs_obj: &serde_json::Map<String, Value>,
+    outputs_obj: &serde_json::Map<String, Value>,
+    expected_profile: Option<Profile>,
+    changed_inputs: &mut Vec<String>,
+) -> bool {
     let mut outputs_intact = !outputs_obj.is_empty();
     if outputs_obj.is_empty() {
         changed_inputs.push("build.json".to_owned());
     }
     for (name, entry) in outputs_obj {
         let safe_name = !name.contains('/') && !name.contains('\\') && !name.starts_with('.');
+        let path = artifact_dir.join(name);
+        let is_regular = path.symlink_metadata().is_ok_and(|m| m.file_type().is_file());
         let matches = safe_name
+            && is_regular
             && entry
                 .get("sha256")
                 .and_then(Value::as_str)
-                .and_then(|sha| fs::read(artifact_dir.join(name)).ok().map(|b| sha256_hex(&b) == sha))
+                .and_then(|sha| fs::read(&path).ok().map(|b| sha256_hex(&b) == sha))
                 .unwrap_or(false);
         if !matches {
             outputs_intact = false;
@@ -799,11 +1122,149 @@ pub fn inspect_artifacts(
         }
     }
 
-    changed_inputs.sort();
-    changed_inputs.dedup();
+    // Flag extra stray files, directories or symlinks in `artifact_dir` outside `build.json` and `outputs`.
+    if !outputs_obj.is_empty()
+        && let Ok(entries) = fs::read_dir(artifact_dir)
+    {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name != "build.json" && !outputs_obj.contains_key(&name) {
+                outputs_intact = false;
+                changed_inputs.push(name);
+            }
+        }
+    }
 
-    let status = if changed_inputs.is_empty() { Freshness::Current } else { Freshness::Stale };
-    ArtifactStatus { status, dir: artifact_dir.to_path_buf(), proof_status, changed_inputs, preserved: outputs_intact }
+    // Ensure `inputs.mir_export.sha256` agrees with `outputs["mir.txt"].sha256` whenever `mir.txt` is published.
+    if let Some(mir_out) = outputs_obj.get("mir.txt") {
+        let out_sha = mir_out.get("sha256").and_then(Value::as_str);
+        let in_sha = inputs_obj.get("mir_export").and_then(|v| v.get("sha256")).and_then(Value::as_str);
+        if out_sha.is_none() || in_sha != out_sha {
+            outputs_intact = false;
+            changed_inputs.push("mir.txt".to_owned());
+        }
+    }
+
+    // Check profile against `build.json`'s `evm` object when a target profile was requested.
+    if let Some(expected) = expected_profile {
+        match artifacts::profile_of(manifest) {
+            Ok(built) if built != expected => {
+                changed_inputs.push("profile".to_owned());
+            }
+            Ok(_) => {}
+            Err(_) => {
+                outputs_intact = false;
+                changed_inputs.push("profile".to_owned());
+            }
+        }
+    }
+
+    outputs_intact
+}
+
+/// Inspects a preserved build under `out/` when `rattle-evm.json` is syntactically invalid or fails
+/// manifest validation, so broken-manifest failures still identify the last good build as `stale`.
+pub fn inspect_broken_project_artifacts(
+    project_dir: &Path,
+    out_override: Option<&Path>,
+    expected_profile: Option<Profile>,
+) -> Option<(String, PathBuf, ArtifactStatus)> {
+    let raw = fs::read_to_string(project_dir.join(MANIFEST_FILE)).ok();
+    let parsed_json = raw.as_deref().and_then(|s| serde_json::from_str::<Value>(s).ok());
+
+    let out_root = out_override.map(Path::to_path_buf).unwrap_or_else(|| {
+        parsed_json
+            .as_ref()
+            .and_then(|v| v.get("out").and_then(Value::as_str))
+            .and_then(|s| validate_rel_path(s, "out").ok())
+            .map(|rel| project_dir.join(rel))
+            .unwrap_or_else(|| project_dir.join(DEFAULT_OUT))
+    });
+
+    let candidate_name = parsed_json
+        .as_ref()
+        .and_then(|v| v.get("name").and_then(Value::as_str).map(ToOwned::to_owned))
+        .or_else(|| raw.as_deref().and_then(extract_lenient_name));
+
+    let (name, artifact_dir) = if let Some(name) = candidate_name
+        && validate_name(&name).is_ok()
+        && out_root.join(&name).join("build.json").symlink_metadata().is_ok()
+    {
+        let dir = out_root.join(&name);
+        (name, dir)
+    } else {
+        find_single_artifact_dir(&out_root)?
+    };
+
+    let mut changed_inputs = vec![MANIFEST_FILE.to_owned()];
+
+    let status = match load_build_json(&artifact_dir).ok() {
+        Some(manifest) => {
+            let proof_status = manifest.pointer("/proof/status").and_then(Value::as_str).map(ToOwned::to_owned);
+            let preserved = match (manifest["inputs"].as_object(), manifest["outputs"].as_object()) {
+                (Some(inputs_obj), Some(outputs_obj)) => check_artifact_integrity(
+                    &artifact_dir,
+                    &manifest,
+                    inputs_obj,
+                    outputs_obj,
+                    expected_profile,
+                    &mut changed_inputs,
+                ),
+                _ => {
+                    changed_inputs.push("build.json".to_owned());
+                    false
+                }
+            };
+            changed_inputs.sort();
+            changed_inputs.dedup();
+            ArtifactStatus {
+                status: Freshness::Stale,
+                dir: artifact_dir.clone(),
+                proof_status,
+                changed_inputs,
+                preserved,
+            }
+        }
+        None => {
+            changed_inputs.push("build.json".to_owned());
+            changed_inputs.sort();
+            changed_inputs.dedup();
+            ArtifactStatus {
+                status: Freshness::Stale,
+                dir: artifact_dir.clone(),
+                proof_status: None,
+                changed_inputs,
+                preserved: false,
+            }
+        }
+    };
+
+    Some((name, artifact_dir, status))
+}
+
+/// Scans raw `rattle-evm.json` text leniently for `"name": "<ident>"` even when JSON syntax is broken.
+fn extract_lenient_name(raw: &str) -> Option<String> {
+    let idx = raw.find("\"name\"")?;
+    let after_key = raw[idx + 6..].trim_start();
+    let after_colon = after_key.strip_prefix(':')?.trim_start();
+    let after_quote = after_colon.strip_prefix('"')?;
+    let end = after_quote.find('"')?;
+    let candidate = &after_quote[..end];
+    if validate_name(candidate).is_ok() { Some(candidate.to_owned()) } else { None }
+}
+
+/// Finds the unique immediate subdirectory of `out_root` holding `build.json`, if exactly one exists.
+fn find_single_artifact_dir(out_root: &Path) -> Option<(String, PathBuf)> {
+    let entries = fs::read_dir(out_root).ok()?;
+    let mut found = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() && path.join("build.json").symlink_metadata().is_ok() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            found.push((name, path));
+        }
+    }
+    if found.len() == 1 { found.pop() } else { None }
 }
 
 #[cfg(test)]

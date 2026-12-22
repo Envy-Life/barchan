@@ -178,6 +178,11 @@ impl Node {
         Self::start_with_tracing(anvil, false)
     }
 
+    /// Returns the loopback JSON-RPC URL (`http://127.0.0.1:<port>`) for this running node.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
     fn start_with_tracing(anvil: &Path, steps_tracing: bool) -> Result<Node> {
         check_version(anvil)?;
         let mut last = anyhow!("anvil did not start");
@@ -600,6 +605,44 @@ impl Node {
     fn block_number(&self) -> Result<u64> {
         quantity(&self.rpc("eth_blockNumber", json!([]))?)
     }
+}
+
+/// Fetches the deployed runtime bytecode at `address` from `rpc_url` via `eth_getCode(address, "latest")`.
+///
+/// Validates `address` as a `0x`-prefixed 40-hex EVM address (accepting lowercase or EIP-55 mixed case)
+/// before contacting the RPC endpoint.
+pub fn eth_get_code(rpc_url: &str, address: &str) -> Result<Vec<u8>> {
+    if !address.starts_with("0x") {
+        bail!("invalid EVM address `{address}`: must start with `0x`");
+    }
+    let parsed = rpc_address(address).with_context(|| format!("invalid EVM address `{address}`"))?;
+    let canonical_addr = parsed.to_string();
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).build();
+    let body = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "eth_getCode",
+        "params": [canonical_addr, "latest"],
+    });
+    let resp: Value = agent
+        .post(rpc_url)
+        .send_json(body)
+        .with_context(|| format!("JSON-RPC `eth_getCode` request to {rpc_url} failed"))?
+        .into_json()
+        .with_context(|| format!("invalid JSON response from {rpc_url}"))?;
+    if let Some(err) = resp.get("error")
+        && !err.is_null()
+    {
+        bail!("eth_getCode failed on {rpc_url}: {err}");
+    }
+    let hex_str = resp
+        .get("result")
+        .and_then(Value::as_str)
+        .with_context(|| format!("eth_getCode on {rpc_url} returned no hex string: {resp}"))?;
+    let body_hex = hex_str
+        .strip_prefix("0x")
+        .with_context(|| format!("eth_getCode on {rpc_url} returned unprefixed hex `{hex_str}`"))?;
+    hex::decode(body_hex).with_context(|| format!("eth_getCode on {rpc_url} returned invalid hex `{hex_str}`"))
 }
 
 /// A call frame of a trace: whose storage it writes, and the stores it and its returned children made.

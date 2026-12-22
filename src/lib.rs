@@ -37,6 +37,7 @@ pub mod project;
 pub mod scenarios;
 pub mod tools;
 pub mod vectors;
+pub mod verify;
 pub mod watch;
 pub mod word;
 pub mod wrapper;

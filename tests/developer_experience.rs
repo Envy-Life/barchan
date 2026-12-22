@@ -122,6 +122,7 @@ impl MockToolchain {
         fs::write(module.join("setup.bazelrc"), "# mock bazelrc\n").unwrap();
         fs::write(rattle_submodule.join("MODULE.bazel"), "module(name = \"rattle\")\n").unwrap();
         fs::write(rattle_submodule.join("build/rattle"), b"").unwrap();
+        fs::write(root.join("vendor/rattle/.git"), "gitdir: .git\n").unwrap();
 
         write_script(&bin.join("git"), &format!("#!/bin/sh\necho \"{RATTLE_REVISION}\"\n"));
 

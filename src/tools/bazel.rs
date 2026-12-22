@@ -13,7 +13,22 @@ use serde_json::Value;
 /// The pinned Rattle module, relative to our module root (`rattle/MODULE.bazel` overrides it to this path).
 const RATTLE_MODULE: &str = "../vendor/rattle/rattle";
 
+/// Default `--max_idle_secs` for temporary and overlay Bazel servers so they exit promptly when idle.
+pub const OVERLAY_MAX_IDLE_SECS: u64 = 60;
+
 static BEP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// How Bazel's `--disk_cache` flag is configured for a build invocation.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum DiskCache {
+    /// Leave Bazel's disk cache flag unset (preserves default in-repo behavior).
+    #[default]
+    Default,
+    /// Pass `--disk_cache=<dir>` to share content-addressed build outputs across workspaces.
+    Dir(PathBuf),
+    /// Pass `--disk_cache=` to explicitly disable any disk cache (for independent clean reproduction).
+    Disabled,
+}
 
 pub struct Bazel {
     /// The module root, holding MODULE.bazel.
@@ -21,6 +36,12 @@ pub struct Bazel {
     pub program: PathBuf,
     /// Optional isolated Bazel `--output_base` (e.g. for clean-build comparisons).
     pub output_base: Option<PathBuf>,
+    /// Optional Bazel server idle timeout startup flag (`--max_idle_secs=N`).
+    pub max_idle_secs: Option<u64>,
+    /// Optional shared Bazel `--repository_cache` directory.
+    pub repository_cache: Option<PathBuf>,
+    /// Disk cache configuration passed to build/query verbs.
+    pub disk_cache: DiskCache,
     exec_root: OnceCell<PathBuf>,
 }
 
@@ -45,33 +66,106 @@ impl std::error::Error for BuildFailure {}
 
 impl Bazel {
     pub fn new(module: PathBuf, program: PathBuf) -> Self {
-        Self { module, program, output_base: None, exec_root: OnceCell::new() }
+        Self {
+            module,
+            program,
+            output_base: None,
+            max_idle_secs: None,
+            repository_cache: None,
+            disk_cache: DiskCache::Default,
+            exec_root: OnceCell::new(),
+        }
     }
 
     /// Configures an explicit Bazel `--output_base` directory (startup option before the command verb).
     /// Relative paths are resolved against the current working directory so Bazel never creates an output
     /// tree inside the compiler's `rattle/` module.
     pub fn with_output_base(mut self, output_base: Option<PathBuf>) -> Self {
-        self.output_base = output_base.filter(|p| !p.as_os_str().is_empty()).map(|p| {
-            if p.is_absolute() {
-                p
-            } else if let Ok(cwd) = std::env::current_dir() {
-                cwd.join(p)
-            } else {
-                p
-            }
-        });
+        self.output_base = output_base.filter(|p| !p.as_os_str().is_empty()).map(resolve_abs);
         self
     }
 
-    fn command(&self, verb: &str) -> Command {
+    /// Configures Bazel's `--max_idle_secs` startup option so temporary project servers exit automatically.
+    pub fn with_max_idle_secs(mut self, secs: Option<u64>) -> Self {
+        self.max_idle_secs = secs;
+        self
+    }
+
+    /// Configures Bazel's `--repository_cache` directory for build and query invocations.
+    pub fn with_repository_cache(mut self, dir: Option<PathBuf>) -> Self {
+        self.repository_cache = dir.filter(|p| !p.as_os_str().is_empty()).map(resolve_abs);
+        self
+    }
+
+    /// Configures Bazel's `--disk_cache` policy (`Default`, `Dir(path)`, or `Disabled`).
+    pub fn with_disk_cache(mut self, cache: DiskCache) -> Self {
+        self.disk_cache = match cache {
+            DiskCache::Dir(p) if !p.as_os_str().is_empty() => DiskCache::Dir(resolve_abs(p)),
+            DiskCache::Dir(_) => DiskCache::Default,
+            other => other,
+        };
+        self
+    }
+
+    /// Configures idle timeout and shared repository/disk cache flags for overlay or verification workspaces.
+    ///
+    /// When `no_cache` is `true`, disables Bazel's disk cache explicitly (`--disk_cache=`). Otherwise attaches
+    /// `cache_root`'s `repo` and `disk` subdirectories when provided.
+    pub fn with_overlay_cache(mut self, no_cache: bool, cache_root: Option<&Path>) -> Self {
+        self.max_idle_secs = Some(OVERLAY_MAX_IDLE_SECS);
+        if no_cache {
+            self.disk_cache = DiskCache::Disabled;
+        } else if let Some(cache_root) = cache_root {
+            self = self
+                .with_repository_cache(Some(cache_root.join("repo")))
+                .with_disk_cache(DiskCache::Dir(cache_root.join("disk")));
+        }
+        self
+    }
+
+    fn startup_command(&self) -> Command {
         let mut c = Command::new(&self.program);
         c.current_dir(&self.module);
         if let Some(ref base) = self.output_base {
             c.arg(format!("--output_base={}", base.display()));
         }
-        c.arg(verb).arg("--color=no").arg("--curses=no");
+        if let Some(secs) = self.max_idle_secs {
+            c.arg(format!("--max_idle_secs={secs}"));
+        }
         c
+    }
+
+    fn command(&self, verb: &str) -> Command {
+        let mut c = self.startup_command();
+        c.arg(verb).arg("--color=no").arg("--curses=no");
+        if matches!(verb, "build" | "cquery") {
+            if let Some(ref repo_cache) = self.repository_cache {
+                c.arg(format!("--repository_cache={}", repo_cache.display()));
+            }
+            match &self.disk_cache {
+                DiskCache::Default => {}
+                DiskCache::Dir(dir) => {
+                    c.arg(format!("--disk_cache={}", dir.display()));
+                }
+                DiskCache::Disabled => {
+                    c.arg("--disk_cache=");
+                }
+            }
+        }
+        c
+    }
+
+    /// Shuts down this workspace's Bazel server if one is running.
+    pub fn shutdown(&self) {
+        if !self.module.is_dir() {
+            return;
+        }
+        if let Some(ref base) = self.output_base
+            && !base.join("server").exists()
+        {
+            return;
+        }
+        let _ = self.startup_command().arg("shutdown").output();
     }
 
     /// The pinned Rattle checkout, which must hold a bootstrapped compiler.
@@ -79,10 +173,20 @@ impl Bazel {
         self.module.join(RATTLE_MODULE)
     }
 
-    /// The Git commit checked out in the Rattle module, or `None` if Git cannot report one.
+    /// The pinned Rattle revision: read from `git` when `vendor/rattle` is a Git checkout, or from
+    /// `<rattle_module>/build/rattle-evm-revision` in a standalone installed prefix (without `.git`) when
+    /// `build/rattle` is present and executable.
     pub fn rattle_revision(&self) -> Option<String> {
-        let out = Command::new("git").arg("-C").arg(self.rattle_module()).args(["rev-parse", "HEAD"]).output();
-        out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        let rattle = self.rattle_module();
+        let has_git = rattle.join(".git").exists() || rattle.parent().is_some_and(|p| p.join(".git").exists());
+        if has_git {
+            let out = Command::new("git").arg("-C").arg(&rattle).args(["rev-parse", "HEAD"]).output();
+            return out
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+        }
+        read_rattle_revision_stamp(&rattle)
     }
 
     /// The Bazel version the module pins in `.bazelversion`, or an empty string if it has none.
@@ -241,6 +345,68 @@ impl Bazel {
     }
 }
 
+/// RAII guard for a temporary Bazel `--output_base`, shutting down its Bazel server on drop.
+pub struct TempOutputBase {
+    _dir: super::ScratchDir,
+    path: PathBuf,
+    module: PathBuf,
+    bazel_program: PathBuf,
+}
+
+impl TempOutputBase {
+    /// Creates a fresh temporary `--output_base` directory bound to `module` and `bazel_program`.
+    pub fn create(module: &Path, bazel_program: &Path) -> Result<Self> {
+        let dir =
+            super::ScratchDir::new("rattle-evm-nocache-").context("could not create temporary Bazel output base")?;
+        let path = dir.path().join("output_base");
+        fs::create_dir_all(&path).with_context(|| format!("could not create {}", path.display()))?;
+        Ok(Self { _dir: dir, path, module: module.to_path_buf(), bazel_program: bazel_program.to_path_buf() })
+    }
+
+    /// Path to the temporary `--output_base` directory.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempOutputBase {
+    fn drop(&mut self) {
+        Bazel::new(self.module.clone(), self.bazel_program.clone())
+            .with_output_base(Some(self.path.clone()))
+            .with_max_idle_secs(Some(OVERLAY_MAX_IDLE_SECS))
+            .shutdown();
+    }
+}
+
+/// Resolves a relative path against the current working directory.
+fn resolve_abs(p: PathBuf) -> PathBuf {
+    if p.is_absolute() {
+        p
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(p)
+    } else {
+        p
+    }
+}
+
+/// Reads `<rattle_module>/build/rattle-evm-revision` when `build/rattle` exists and is executable.
+fn read_rattle_revision_stamp(rattle: &Path) -> Option<String> {
+    let bin = rattle.join("build/rattle");
+    let meta = fs::metadata(&bin).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+    }
+    let rev = fs::read_to_string(rattle.join("build/rattle-evm-revision")).ok()?.trim().to_owned();
+    if rev.len() == 40 && rev.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) { Some(rev) } else { None }
+}
+
 /// Fails unless `program --version` reports exactly `bazel <version>`. An empty `version` never matches.
 pub fn check_version(program: &Path, version: &str) -> Result<()> {
     let out = Command::new(program)
@@ -295,7 +461,7 @@ fn parse_bep_outputs_many(
     groups: &[&str],
 ) -> Result<BTreeMap<String, BTreeMap<String, Vec<PathBuf>>>> {
     let mut sets: HashMap<String, FileSet> = HashMap::new();
-    let requested: std::collections::HashSet<&str> = targets.iter().map(|t| normalize_label(t)).collect();
+    let requested: HashSet<&str> = targets.iter().map(|t| normalize_label(t)).collect();
     let mut completed_groups: HashMap<String, BTreeMap<String, Vec<String>>> = HashMap::new();
 
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
