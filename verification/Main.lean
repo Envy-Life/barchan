@@ -1,5 +1,8 @@
 import RattleVerify
 import RattleVerify.TokenAltBytes
+import RattleVerify.TokenOptBytes
+import RattleVerify.TokenAltOptBytes
+import RattleVerify.PoolOptBytes
 
 /-!
 `rattle-verify bind <artifact-dir> <sha256sum-file>` decides which theorem covers an artifact set
@@ -195,6 +198,8 @@ private def bindThreeContractCmd
     IO.println (Json.compress (Json.mkObj [
       ("theorem", toJson b.theorem_),
       ("theorems", toJson b.theorems),
+      ("profile", toJson b.profile),
+      ("evm", b.evm),
       ("hypotheses", toJson b.hypotheses),
       ("scope", toJson b.scope),
       ("contracts", Json.mkObj [
@@ -415,6 +420,7 @@ def instrTerm (code : List UInt8) (pc : Nat) : Evm.Instr → String
   | .sub => ".sub"
   | .div => ".div"
   | .mod => ".mod"
+  | .addmod => ".addmod"
   | .address => ".address"
   | .lt => ".lt"
   | .gt => ".gt"
@@ -422,6 +428,7 @@ def instrTerm (code : List UInt8) (pc : Nat) : Evm.Instr → String
   | .iszero => ".iszero"
   | .and => ".and"
   | .or => ".or"
+  | .not_ => ".not_"
   | .shl => ".shl"
   | .shr => ".shr"
   | .keccak256 => ".keccak256"
@@ -477,9 +484,27 @@ def tokenAltFacts : FactsTarget :=
     simpModule := "RattleVerify.Proof.TokenAltSimp", simpSet := "token_alt_decode", ns := "TokenAltDecode",
     title := "token_alt", code := Runtimes.tokenAlt }
 
+def tokenOptFacts : FactsTarget :=
+  { literal := "Runtimes.tokenOpt", bytesModule := "RattleVerify.TokenOptBytes",
+    simpModule := "RattleVerify.Proof.TokenOptSimp", simpSet := "token_opt_decode", ns := "TokenOptDecode",
+    title := "token_opt", code := Runtimes.tokenOpt }
+
+def tokenAltOptFacts : FactsTarget :=
+  { literal := "Runtimes.tokenAltOpt", bytesModule := "RattleVerify.TokenAltOptBytes",
+    simpModule := "RattleVerify.Proof.TokenAltOptSimp", simpSet := "token_alt_opt_decode", ns := "TokenAltOptDecode",
+    title := "token_alt_opt", code := Runtimes.tokenAltOpt }
+
+def poolOptFacts : FactsTarget :=
+  { literal := "Runtimes.poolOpt", bytesModule := "RattleVerify.PoolOptBytes",
+    simpModule := "RattleVerify.Proof.PoolOptSimp", simpSet := "pool_opt_decode", ns := "PoolOptDecode",
+    title := "pool_opt", code := Runtimes.poolOpt }
+
 def decodeFactsCmdName (title : String) : String :=
   if title == "token" then "decode-facts"
   else if title == "token_alt" then "token-alt-decode-facts"
+  else if title == "token_opt" then "token-opt-decode-facts"
+  else if title == "token_alt_opt" then "token-alt-opt-decode-facts"
+  else if title == "pool_opt" then "pool-opt-decode-facts"
   else s!"{title}-decode-facts"
 
 /-- Renders a sorted array of `(pc, term)` pairs as a balanced `DecodeTree.InstrTree` literal. -/
@@ -571,6 +596,12 @@ def main : List String → IO UInt32
   | ["pool-decode-facts", file] => decodeFactsCmd poolFacts (some file)
   | ["token-alt-decode-facts"] => decodeFactsCmd tokenAltFacts none
   | ["token-alt-decode-facts", file] => decodeFactsCmd tokenAltFacts (some file)
+  | ["token-opt-decode-facts"] => decodeFactsCmd tokenOptFacts none
+  | ["token-opt-decode-facts", file] => decodeFactsCmd tokenOptFacts (some file)
+  | ["token-alt-opt-decode-facts"] => decodeFactsCmd tokenAltOptFacts none
+  | ["token-alt-opt-decode-facts", file] => decodeFactsCmd tokenAltOptFacts (some file)
+  | ["pool-opt-decode-facts"] => decodeFactsCmd poolOptFacts none
+  | ["pool-opt-decode-facts", file] => decodeFactsCmd poolOptFacts (some file)
   | ["replay", creation, record, s, b, a] =>
     match s.toNat?, b.toNat?, a.toNat? with
     | some s, some b, some a => replayCmd creation record [s, b, a]

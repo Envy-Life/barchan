@@ -2,7 +2,13 @@
 # Negative-control helpers shared by mutants.sh and opt-mutants.sh. Source after lib.sh, with
 # `work` (a scratch directory), `verify` (the built rattle-verify) and `failures=0` set.
 
-lean_path=$(cd "$here" && lake env printenv LEAN_PATH)
+if [[ -n ${prepared_env:-} ]]; then
+  lean_path=$(<"$prepared_env/lean_path")
+  check_env_args=(--prepared-env "$prepared_env")
+else
+  lean_path=$(cd "$here" && lake env printenv LEAN_PATH)
+  check_env_args=()
+fi
 jobs=${RATTLE_JOBS:-6}
 control_seq=0
 control_printed=0
@@ -87,11 +93,49 @@ queue_kernel_rejects() {
 # expect <name> <expected-code> <dir> [k]
 # expect <name> <expected-code> <dir> <layout> <lean-param> <table-cmd> <table-param>
 # With a layout (a bare k means `Layout k` and `table k`), the kernel must reject the runtime and
-# the model must show a counterexample against the reference. check.sh runs serially so lake build
-# never races; kernel_rejects + counterexample overlap asynchronously up to $jobs workers.
+# the model must show a counterexample against the reference. When `prepared_env` is set, check.sh
+# holds only a shared lock and runs concurrently inside the throttled worker pool up to $jobs
+# workers; otherwise check.sh runs serially while kernel_rejects + counterexample overlap.
 expect() {
-  local name=$1 code=$2 d=$3 layout=${4:-} param=${5:-} tcmd=${6:-} tparam=${7:-} err status=0
+  local name=$1 code=$2 d=$3 layout=${4:-} param=${5:-} tcmd=${6:-} tparam=${7:-}
   if [[ -n $layout && -z $param ]]; then param=$layout; layout=Layout; tcmd=table; tparam=$param; fi
+  if [[ -n ${prepared_env:-} ]]; then
+    throttle_controls
+    local id=$((++control_seq))
+    (
+      set -euo pipefail
+      local err="" status=0 got=""
+      err=$("$here/check.sh" "${check_env_args[@]}" "$d" --out "$work/report-$name" 2>&1 >/dev/null) || status=$?
+      got=$(grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2 || true)
+      local line="$name: check.sh exit $status, $got (expected $code)"
+      local ok=1
+      [[ $status -eq 2 && $got == "$code" && ! -e $work/report-$name ]] || ok=0
+      if [[ -n $layout ]]; then
+        if kernel_rejects "$d" "$layout" "$param"; then line+="; kernel rejects $layout"; else line+="; KERNEL ACCEPTS"; ok=0; fi
+        local cx
+        cx=$(counterexample "$d" "$tcmd" "$tparam")
+        if [[ -n $cx ]]; then
+          local -a f
+          IFS=$'\t' read -r -a f <<<"$cx"
+          local n=${#f[@]}
+          local cd=${f[n-3]}
+          line+="; counterexample ${f[*]:0:n-3} calldata=${cd:0:12}…${cd: -4} model '${f[n-2]}' vs spec '${f[n-1]}'"
+        else
+          line+="; NO COUNTEREXAMPLE"; ok=0
+        fi
+      fi
+      if ((ok)); then
+        printf 'ok   %s\n' "$line" >"$work/job-$id.out"
+        printf '0\n' >"$work/job-$id.fail"
+      else
+        printf 'FAIL %s\n' "$line" >"$work/job-$id.out"
+        printf '1\n' >"$work/job-$id.fail"
+      fi
+    ) &
+    control_pids+=($!)
+    return
+  fi
+  local err status=0
   err=$("$here/check.sh" "$d" --out "$work/report-$name" 2>&1 >/dev/null) || status=$?
   local got
   got=$(grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2 || true)

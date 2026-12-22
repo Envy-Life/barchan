@@ -64,12 +64,16 @@ macro_rules
   | `(tactic| xnorm $[[$ts,*]]? $[at $h]?) => do
     let extra ← ((ts.map (·.getElems)).getD #[]).mapM fun t => `(Lean.Parser.Tactic.simpLemma| $t:term)
     match h with
-    | some h => `(tactic| simp (disch := xdisch) [Nat.mod_eq_of_lt, W_lt, W_eq, W_eq_zero, W_sub_eq_zero, W_sub,
-      W_add, W_mul, W_div, W_mod, W_lo, W_lo', W_shr, W_shl, W_or_limbs, W_or_limbs', TokenAbi.calldataload_W,
-      TokenAbi.setWidth_W, Storage.set_ne, -BitVec.ofNat_toNat, $extra,*] at $h:ident)
-    | none => `(tactic| simp (disch := xdisch) [Nat.mod_eq_of_lt, W_lt, W_eq, W_eq_zero, W_sub_eq_zero, W_sub,
-      W_add, W_mul, W_div, W_mod, W_lo, W_lo', W_shr, W_shl, W_or_limbs, W_or_limbs', TokenAbi.calldataload_W,
-      TokenAbi.setWidth_W, Storage.set_ne, -BitVec.ofNat_toNat, $extra,*])
+    | some h => `(tactic| simp (disch := xdisch) [BitVec.toNat_ofNat, RattleVerify.Proof.Word.toNat_zero_word, Nat.reduceMod, Nat.reducePow,
+      Nat.mod_eq_of_lt, W_lt, W_eq, W_eq_zero, W_sub_eq_zero, W_sub,
+      W_add, W_add_wrap, W_not, W_addmod, W_mul, W_div, W_mod, W_lo, W_lo', W_lo64, W_lo64', W_shr, W_shl, W_or_limbs, W_or_limbs',
+      TokenAbi.calldataload_W, TokenAbi.setWidth_W, TokenAbi.ofBytes_toBytes, TokenAbi.ofBytes_read_word, TokenAbi.mstore_codecopy_zero,
+      TokenAbi.read_codecopy_zero, Storage.set_ne, -BitVec.ofNat_toNat, $extra,*] at $h:ident)
+    | none => `(tactic| simp (disch := xdisch) [BitVec.toNat_ofNat, RattleVerify.Proof.Word.toNat_zero_word, Nat.reduceMod, Nat.reducePow,
+      Nat.mod_eq_of_lt, W_lt, W_eq, W_eq_zero, W_sub_eq_zero, W_sub,
+      W_add, W_add_wrap, W_not, W_addmod, W_mul, W_div, W_mod, W_lo, W_lo', W_lo64, W_lo64', W_shr, W_shl, W_or_limbs, W_or_limbs',
+      TokenAbi.calldataload_W, TokenAbi.setWidth_W, TokenAbi.ofBytes_toBytes, TokenAbi.ofBytes_read_word, TokenAbi.mstore_codecopy_zero,
+      TokenAbi.read_codecopy_zero, Storage.set_ne, -BitVec.ofNat_toNat, $extra,*])
 
 /-- Hand a path to its continuation: the goal's state equals the one the continuation `k` starts
 from, word by word, after `xnorm`. -/
@@ -77,7 +81,7 @@ macro "xhand" : tactic => `(tactic| (
   refine XP.of_eq_state ‹XP _ _ _ _ _ _ _› ?_ (by omega)
   simp only [Evm.XState.mk.injEq, Evm.State.mk.injEq, List.cons.injEq, and_true, true_and]
   try and_intros
-  all_goals first | rfl | (xnorm <;> omega)))
+  all_goals first | (with_reducible rfl) | (xnorm <;> omega)))
 
 /-- `0x` and four lowercase hex digits, the offsets in fact names. -/
 def hex4 (n : Nat) : String :=
@@ -208,16 +212,19 @@ def stepOnce (ns : Name) (extra : Array Term) (rev : TSyntax `tactic) (g : MVarI
   | ``Instr.sub => simple ``XStep.x_sub
   | ``Instr.div => simple ``XStep.x_div
   | ``Instr.mod => simple ``XStep.x_mod
+  | ``Instr.addmod => simple ``XStep.x_addmod
   | ``Instr.lt => simple ``XStep.x_lt
   | ``Instr.gt => simple ``XStep.x_gt
   | ``Instr.eq => simple ``XStep.x_eq
   | ``Instr.and => simple ``XStep.x_and
   | ``Instr.or => simple ``XStep.x_or
+  | ``Instr.not_ => simple ``XStep.x_not
   | ``Instr.shl => simple ``XStep.x_shl
   | ``Instr.shr => simple ``XStep.x_shr
   | ``Instr.iszero => simple ``XStep.x_iszero
   | ``Instr.keccak256 => simple ``XStep.x_keccak256
   | ``Instr.calldataload => simple ``XStep.x_calldataload
+  | ``Instr.codecopy => simple ``XStep.x_codecopy
   | ``Instr.pop => simple ``XStep.x_pop
   | ``Instr.mload => simple ``XStep.x_mload
   | ``Instr.sload => simple ``XStep.x_sload

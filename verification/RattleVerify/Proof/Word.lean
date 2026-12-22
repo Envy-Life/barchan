@@ -19,6 +19,8 @@ abbrev W (n : Nat) : Word := BitVec.ofNat 256 n
 theorem toNat_W {n : Nat} (h : n < 2 ^ 256) : (BitVec.ofNat 256 n).toNat = n := by
   simp [BitVec.toNat_ofNat, Nat.mod_eq_of_lt h]
 
+theorem toNat_zero_word : (0 : Word).toNat = 0 := rfl
+
 theorem ofNat_toNat (w : Word) : BitVec.ofNat 256 w.toNat = w := by simp
 
 theorem W_lt {a b : Nat} (ha : a < 2 ^ 256) (hb : b < 2 ^ 256) :
@@ -58,6 +60,24 @@ theorem W_add {a b : Nat} (h : a + b < 2 ^ 256) :
   rw [BitVec.toNat_add, toNat_W (by omega), toNat_W (by omega), toNat_W h]
   omega
 
+theorem W_add_wrap {a b : Nat} (ha : a < 2 ^ 256) (hb : b < 2 ^ 256) (hw : 2 ^ 256 ≤ a + b) :
+    BitVec.ofNat 256 a + BitVec.ofNat 256 b = BitVec.ofNat 256 (a + b - 2 ^ 256) := by
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_add, toNat_W ha, toNat_W hb, toNat_W (by omega)]
+  omega
+
+theorem W_not {a : Nat} (ha : a < 2 ^ 256) :
+    ~~~(BitVec.ofNat 256 a) = BitVec.ofNat 256 (2 ^ 256 - 1 - a) := by
+  apply BitVec.eq_of_toNat_eq
+  rw [BitVec.toNat_not, toNat_W ha, toNat_W (by omega)]
+
+theorem W_addmod {a b n : Nat} (ha : a < 2 ^ 256) (hb : b < 2 ^ 256) (hn : n < 2 ^ 256) (h0 : 0 < n) :
+    waddmod (BitVec.ofNat 256 a) (BitVec.ofNat 256 b) (BitVec.ofNat 256 n) =
+      BitVec.ofNat 256 ((a + b) % n) := by
+  have hne : BitVec.ofNat 256 n ≠ 0 := by rw [ne_eq, W_eq_zero hn]; omega
+  unfold waddmod
+  rw [if_neg hne, toNat_W ha, toNat_W hb, toNat_W hn]
+
 theorem W_and_mask {a m : Nat} (k : Nat) (hm : m = 2 ^ k - 1) (hk : k ≤ 256) (ha : a < 2 ^ 256) :
     BitVec.ofNat 256 a &&& BitVec.ofNat 256 m = BitVec.ofNat 256 (a % 2 ^ k) := by
   have hm' : m < 2 ^ 256 := by
@@ -74,6 +94,15 @@ theorem W_lo {a : Nat} (ha : a < 2 ^ 256) :
 theorem W_lo' {a : Nat} (ha : a < 2 ^ 256) :
     340282366920938463463374607431768211455#256 &&& BitVec.ofNat 256 a = BitVec.ofNat 256 (a % 2 ^ 128) := by
   rw [BitVec.and_comm]; exact W_lo ha
+
+/-- `and(a, 2^64 - 1)`, the low 64-bit limb, in either operand order. -/
+theorem W_lo64 {a : Nat} (ha : a < 2 ^ 256) :
+    BitVec.ofNat 256 a &&& 18446744073709551615#256 = BitVec.ofNat 256 (a % 2 ^ 64) :=
+  W_and_mask 64 (by decide) (by decide) ha
+
+theorem W_lo64' {a : Nat} (ha : a < 2 ^ 256) :
+    18446744073709551615#256 &&& BitVec.ofNat 256 a = BitVec.ofNat 256 (a % 2 ^ 64) := by
+  rw [BitVec.and_comm]; exact W_lo64 ha
 
 theorem W_shr {a : Nat} (k : Nat) (ha : a < 2 ^ 256) :
     BitVec.ofNat 256 a >>> k = BitVec.ofNat 256 (a / 2 ^ k) := by

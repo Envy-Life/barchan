@@ -32,6 +32,11 @@ theorem h_sub {a b : Word} {r : List Word} (hd : decode code pc = .sub) (hpc : p
     Halts code dests call (k + 1) ⟨pc, a :: b :: r, m, σ, l⟩ f :=
   Halts.cons (by subst hpc; rw [step, hd]; rfl) h
 
+theorem h_addmod {a b n : Word} {r : List Word} (hd : decode code pc = .addmod) (hpc : pc + 1 = pc')
+    (h : Halts code dests call k ⟨pc', waddmod a b n :: r, m, σ, l⟩ f) :
+    Halts code dests call (k + 1) ⟨pc, a :: b :: n :: r, m, σ, l⟩ f :=
+  Halts.cons (by subst hpc; rw [step, hd]; rfl) h
+
 theorem h_lt {a b : Word} {r : List Word} (hd : decode code pc = .lt) (hpc : pc + 1 = pc')
     (h : Halts code dests call k ⟨pc', (if a < b then 1 else 0) :: r, m, σ, l⟩ f) :
     Halts code dests call (k + 1) ⟨pc, a :: b :: r, m, σ, l⟩ f :=
@@ -55,6 +60,11 @@ theorem h_and {a b : Word} {r : List Word} (hd : decode code pc = .and) (hpc : p
 theorem h_or {a b : Word} {r : List Word} (hd : decode code pc = .or) (hpc : pc + 1 = pc')
     (h : Halts code dests call k ⟨pc', (a ||| b) :: r, m, σ, l⟩ f) :
     Halts code dests call (k + 1) ⟨pc, a :: b :: r, m, σ, l⟩ f :=
+  Halts.cons (by subst hpc; rw [step, hd]; rfl) h
+
+theorem h_not {a : Word} {r : List Word} (hd : decode code pc = .not_) (hpc : pc + 1 = pc')
+    (h : Halts code dests call k ⟨pc', (~~~a) :: r, m, σ, l⟩ f) :
+    Halts code dests call (k + 1) ⟨pc, a :: r, m, σ, l⟩ f :=
   Halts.cons (by subst hpc; rw [step, hd]; rfl) h
 
 theorem h_shl {a b : Word} {r : List Word} (hd : decode code pc = .shl) (hpc : pc + 1 = pc')
