@@ -30,6 +30,7 @@ pub mod diff;
 pub mod evmtest;
 pub mod guard;
 pub mod inputs;
+pub mod lang;
 pub mod layout;
 pub mod legacy;
 pub mod mir;
