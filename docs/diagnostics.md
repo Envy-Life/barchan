@@ -26,12 +26,12 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | Field | Type | Always present | Description |
 | --- | --- | --- | --- |
 | `schema` | string | yes | Always `"barchan.diagnostic/1"`. |
-| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"doctor"`, or `"cli"` on CLI parse error). |
+| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"doctor"`, `"diff"`, `"replay"`, or `"cli"` on CLI parse error). |
 | `ok` | boolean | yes | `true` on success, `false` on failure. |
 | `exit_code` | integer | yes | Process exit code (`0` when `ok` is `true`, otherwise `1..=10`). |
 | `verification_layer` | object | yes | Which verification layers actually ran; see [Verification layer](#verification-layer). |
 | `tools` | object | yes | Pinned tool versions (`barchan`, `rattle_revision`, `solc`, `anvil`, `bazel`). |
-| `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `doctor`, `test-artifacts`, `test-deployments`, or errors before a target is resolved). |
+| `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `evidence`, `verify`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `diff`, `replay`, or errors before a target is resolved). |
 | `result` | object or `null` | yes | Command-specific structured result when `ok` is `true`; `null` on failure. |
 | `diagnostic` | object or `null` | yes | Structured error object when `ok` is `false`; `null` on success. |
 
@@ -56,7 +56,7 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `obligation` | string or `null` | Failing proof goal(s) and counterexamples for `proof_failure` and `guard_proof_failure`, when extractable. |
 | `cause` | string | Underlying error text preserved for operators and downstream checks. |
 | `next_action` | string | Concrete recovery step the author or agent can run next. |
-| `details` | object or `null` | Optional structured metadata: for Bazel/Rattle failures, `{ "target": string, "obligations"?: [{ "name", "line", "statement", "counterexample" }], "raw_excerpt": string }`; for `init_conflict`, `{ "dir": string, "conflicting": string[] }`; for `doctor`, `{ "module": string, "checks": object[] }`; for a `program_error` with notes, `{ "notes": [{ "file", "line", "column", "message" }] }`. |
+| `details` | object or `null` | Optional structured metadata: for Bazel/Rattle failures, `{ "target": string, "obligations"?: [{ "name", "line", "statement", "counterexample" }], "raw_excerpt": string }`; for `init_conflict`, `{ "dir": string, "conflicting": string[] }`; for `verify` failures, the full `barchan.verification/1` report; for `doctor`, `{ "module": string, "checks": object[] }`; for a `program_error` with notes, `{ "notes": [{ "file", "line", "column", "message" }] }`. |
 
 #### `result` payloads on success
 
@@ -72,7 +72,10 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `test`, `test-artifacts`, `test-deployments` | `{ "passed": integer, "failed": 0, "record"?: string }` |
 | `evidence` | `{ "bundle_dir", "evidence_json", "artifact_dir", "identities" }` |
 | `verify` | Full `barchan.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`). [What the claims mean for a program](specifications.md#give-the-proof-to-a-reviewer) |
+| `benchmark` | `{ "out": string, "markdown": string \| null }` |
 | `doctor` | `{ "module", "checks": [{ "check", "ok": true }] }` |
+| `diff` | Campaign summary (`seed`, `fault`, `attempted`, `distinct_valid`, `duplicates`, `rejected_by_validator`, `rejected_by_analysis`, `timeouts`, `total_inputs_checked`, `refactor_pairs_checked`, `refactor_pair_disagreements`, `disagreements_found`, `layers`, `reproducers`) |
+| `replay` | `{ "repro", "layer", "kind", "fault", "reproduced", "detail" }` |
 
 ---
 
@@ -130,7 +133,7 @@ Every process exit code in `0..=10` and every `diagnostic.category` value is sta
 | `2` | `usage` | Invalid CLI arguments, flags or command usage. |
 | `3` | `missing_tool` | A required external binary (`solc`, `bazel`, `anvil`, `forge`, `rattle`) could not be found or executed. |
 | `3` | `mismatched_tool` | An external binary, submodule revision or compiler hash does not match the pinned release. |
-| `3` | `toolchain_config` | Toolchain setup, submodule checkout, `rattle/setup.bazelrc`, or Bazel module preflight failed. |
+| `3` | `toolchain_config` | Toolchain setup, submodule checkout, `rattle/setup.bazelrc`, or Bazel module preflight failed, or Bazel could not compile the Rattle tools. |
 | `4` | `syntax_error` | Lexing, parsing or type-checking failed on Rattle source, `CONTRACT` declarations, or JSON input. |
 | `4` | `program_error` | A `.barchan` program does not compile. `location` names the file, line and column, and `cause` includes the notes. |
 | `4` | `config_error` | Contract configuration, declaration resolution, manifest validation or test input files (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`) are invalid. |
@@ -138,9 +141,9 @@ Every process exit code in `0..=10` and every `diagnostic.category` value is sta
 | `5` | `guard_proof_failure` | Generated Rattle guard proof failed because the EVM guard admits inputs outside the source function's `requires` precondition. |
 | `6` | `validation_error` | MIR validation rejected an unsupported operation, type or control-flow shape. |
 | `7` | `codegen_error` | Yul code generation or `solc` compilation failed. |
-| `8` | `test_failure` | Host interpreter run or Anvil EVM test assertions failed. |
+| `8` | `test_failure` | Host interpreter run, Anvil EVM test assertions, independent verification claim checks (`barchan verify`), or differential/replay equivalence checks (`diff`, `replay`) failed. |
 | `9` | `init_conflict` | `barchan init` refused to overwrite existing files or conflicting paths; no files were modified. |
-| `10` | `artifact_conflict` | Publication or verification refused an unsafe overwrite (such as `translate` over a `proved` directory), a record inside an artifact directory, or a tampered artifact digest. |
+| `10` | `artifact_conflict` | Publication or verification refused an unsafe overwrite (such as `translate` over a `proved` directory), a record inside an artifact directory, or a tampered artifact digest; or `barchan evidence` found no build, a stale one, or one for another profile. |
 
 ## Pipeline stages
 
@@ -225,8 +228,8 @@ Every envelope includes `verification_layer` so callers never conflate an unchec
 | `unchecked_translation` | boolean | `true` only for `translate`, which lowers a MIR export directly without checking any Rattle proof. |
 | `host_run` | boolean | `true` only when exported functions ran in Rattle's host interpreter (`test` on pure, wrapper or stateless contract-plan crates). |
 | `evm_test` | boolean | `true` only when bytecode was deployed and checked against an oracle on loopback Anvil. |
-| `lean_proof` | string | `"none"` for normal compiler/test subcommands; `"proved"` or `"unchecked"` when `barchan verify` succeeds (depending on whether `lean_runtime_proof` ran and passed, or was skipped, not supported or, for a program, without a proof). |
-| `lean_note` | string | Constant reminder: `"Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."` |
+| `lean_proof` | string | `"none"` for normal compiler/test subcommands; `"proved"` or `"unchecked"` when `barchan verify` succeeds (depending on whether `lean_runtime_proof` ran and passed or was skipped, not supported or, for a program, without a proof). |
+| `lean_note` | string | Constant reminder: `"Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."` |
 
 Values set on success by command:
 
@@ -239,8 +242,10 @@ Values set on success by command:
 | `translate` | `false` | `true` | `false` | `false` | `"none"` |
 | `test` (pure, wrapper, stateless plan) | `true` | `false` | `true` | `true` | `"none"` |
 | `test` (stateful plan / multi-contract) | `true` | `false` | `false` | `true` | `"none"` |
-| `test-artifacts`, `test-deployments` | `false` | `false` | `false` | `true` | `"none"` |
+| `test-artifacts`, `test-deployments`, `benchmark` | `false` | `false` | `false` | `true` | `"none"` |
 | `verify` | `true`, or `false` for a program without items | `false` | `false` | `false` (`deployment_check` compares installed runtime bytes rather than running an Anvil oracle matrix) | `"proved"` or `"unchecked"` |
+| `diff` | `true` when Rattle proofs ran (`--rattle-limit > 0`), else `false` | `false` | `true` when Rattle host runs executed, else `false` | `true` when Anvil executed programs, else `false` | `"none"` |
+| `replay` | `false` | `false` | `false` | `true` when the reproducer ran on Anvil, else `false` | `"none"` |
 | Any failed command (`ok: false`) | `false` | `false` | `false` | `false` | `"none"` |
 
 ## Examples
@@ -259,7 +264,7 @@ Values set on success by command:
     "host_run": false,
     "evm_test": false,
     "lean_proof": "none",
-    "lean_note": "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."
+    "lean_note": "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."
   },
   "tools": {
     "barchan": "0.1.0",
@@ -285,8 +290,8 @@ Values set on success by command:
         "selector": "0xd6b46330"
       }
     ],
-    "creation_len": 115,
-    "runtime_len": 83
+    "creation_len": 92,
+    "runtime_len": 81
   },
   "diagnostic": null
 }
@@ -308,7 +313,7 @@ Exit code: `5`.
     "host_run": false,
     "evm_test": false,
     "lean_proof": "none",
-    "lean_note": "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."
+    "lean_note": "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."
   },
   "tools": {
     "barchan": "0.1.0",
@@ -377,7 +382,7 @@ Exit code: `4`.
     "host_run": false,
     "evm_test": false,
     "lean_proof": "none",
-    "lean_note": "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."
+    "lean_note": "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."
   },
   "tools": {
     "barchan": "0.1.0",
@@ -432,7 +437,7 @@ Exit code: `3`.
     "host_run": false,
     "evm_test": false,
     "lean_proof": "none",
-    "lean_note": "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."
+    "lean_note": "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."
   },
   "tools": {
     "barchan": "0.1.0",
@@ -493,7 +498,7 @@ Emitted as a single compact JSON line per cycle (pretty-printed below for readab
     "host_run": false,
     "evm_test": false,
     "lean_proof": "none",
-    "lean_note": "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."
+    "lean_note": "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."
   },
   "tools": {
     "barchan": "0.1.0",
@@ -519,8 +524,8 @@ Emitted as a single compact JSON line per cycle (pretty-printed below for readab
         "selector": "0xd6b46330"
       }
     ],
-    "creation_len": 115,
-    "runtime_len": 83
+    "creation_len": 92,
+    "runtime_len": 81
   },
   "diagnostic": null
 }

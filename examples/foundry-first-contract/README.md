@@ -1,6 +1,6 @@
 # Foundry First-Contract Interoperability Example
 
-A self-contained, offline-capable Foundry project for [RFC 0023](../../docs/rfcs/0023-developer-experience.md) that deploys and verifies `barchan` contract artifacts without any hand-edited artifacts, external Solidity libraries (`forge-std`), or parallel Solidity implementation of the contract.
+A self-contained, offline-capable Foundry project (RFC 0023) that deploys and verifies `barchan` contract artifacts without any hand-edited artifacts, external Solidity libraries (`forge-std`), or parallel Solidity implementation of the contract.
 
 ## What It Checks
 
@@ -29,7 +29,16 @@ examples/foundry-first-contract/run.sh <ARTIFACT_DIR> [EXPECTED_STEP]
 
 Tool binaries are resolved from `BARCHAN_SOLC`, `BARCHAN_ANVIL`, `BARCHAN_FORGE` (and optionally `BARCHAN_CAST`), falling back to `.toolchain/bin` and then `PATH`.
 
-Example using unchecked artifacts from `barchan translate`:
+Example from a standalone `barchan` installation or checkout (proved artifacts from `barchan init` + `barchan build`):
+
+```bash
+tmp=$(mktemp -d)
+barchan init "$tmp/my-counter"
+barchan build "$tmp/my-counter"
+examples/foundry-first-contract/run.sh "$tmp/my-counter/out/my_counter" 1
+```
+
+Example inside the compiler repository using unchecked artifacts from `barchan translate`:
 
 ```bash
 tmp=$(mktemp -d)

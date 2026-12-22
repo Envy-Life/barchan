@@ -1,6 +1,6 @@
 # Working on Barchan
 
-This is a local compiler experiment. Use disposable loopback Anvil nodes. Keep concurrent builds in separate checkouts with fresh output directories because Bazel generates packages inside the checkout.
+This is a local compiler experiment. Use disposable loopback Anvil nodes. Keep concurrent in-repo crate builds in separate checkouts with fresh output directories because Bazel generates packages inside `rattle/gen/` (standalone `barchan.json` projects use isolated per-project `.barchan/workspace/` overlays).
 
 Each [Solidity parity branch](docs/solidity-parity.md) has one RFC. Track its milestones and evidence in that RFC. The implementing agents choose how to divide the work, including the number, scope and order of PRs. If you stack changes, make each diff reviewable against its actual parent and recheck it when the base changes. Earlier waves retain their original plans.
 

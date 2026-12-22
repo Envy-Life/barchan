@@ -2,8 +2,9 @@
 #
 # Runs independently of fast CI (ci.yml) on pull requests and pushes to main. It downloads and SHA-256-verifies
 # only the pinned solc (0.8.30) and Anvil (1.5.1) binaries via `scripts/setup-toolchain.sh --evm-only`, without
-# Bazel, Rattle or Lean, and runs `cargo test --locked -- --ignored`. The job uses no secret, so a fork can run
-# it.
+# Bazel, Rattle or Lean, and runs `cargo test --locked -- --ignored --skip full_toolchain::` so the 4 tests
+# that need Rattle or Lean (the `full_toolchain` modules of `tests/independent_verification.rs` and
+# `tests/program_verification.rs`) are reported as filtered out instead of returning early as fake passes. The job uses no secret, so a fork can run it.
 name: anvil
 
 on:
@@ -39,5 +40,5 @@ jobs:
         run: |
           "$BARCHAN_SOLC" --version
           "$BARCHAN_ANVIL" --version
-      - name: Run pinned solc and Anvil integration suite
-        run: cargo test --locked -- --ignored
+      - name: Run pinned solc and Anvil integration suite (88 EVM-only tests; 4 full-toolchain filtered out)
+        run: cargo test --locked -- --ignored --skip full_toolchain::

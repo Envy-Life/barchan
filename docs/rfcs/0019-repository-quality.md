@@ -1,6 +1,6 @@
 # RFC 0019 · Maintain rattle-evm as an open-source project
 
-**Status** Implemented on `feat/0019-repository-quality`, not merged; see [the implementation record](#implementation-record) · **Date** 2026-12-21 · **Baseline** `bfc76d8` · **Builds on** [the Wave 1 review](0009-wave-1-integration.md), [stateful verification](0008-stateful-verification.md) and [Wave 3](0017-wave-3-contract-authoring.md)
+**Status** Implemented (merged, #26–#28; private reporting route remains an [owner action](../maintenance.md#owner-only-actions), see [the implementation record](#implementation-record)) · **Date** 2026-12-21 · **Baseline** `bfc76d8` · **Builds on** [the Wave 1 review](0009-wave-1-integration.md), [stateful verification](0008-stateful-verification.md) and [Wave 3](0017-wave-3-contract-authoring.md)
 
 A first-time contributor wants to change a contract declaration. An agent in a fresh checkout needs to review it tomorrow. Can both find the rule, reproduce the same result and tell which claims the evidence supports without reading prior conversations?
 

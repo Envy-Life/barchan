@@ -26,8 +26,10 @@ scratch=$(mktemp -d)
 ```sh
 target/debug/barchan translate tests/fixtures/real-counter.txt --out "$scratch"
 target/debug/barchan test-artifacts "$scratch/counter" --oracle rattle/examples/counter/ORACLE
-cargo test --locked -- --ignored
+cargo test --locked -- --ignored --skip full_toolchain::
 ```
+
+(Pass `--skip full_toolchain::` when Rattle and Lean are not installed so Cargo reports `4 filtered out` explicitly; omit `--skip` with the full toolchain to run all 92 ignored tests.)
 
 **Checked build.** Use the affected [example](../../../rattle/examples/) and its alternate when available. A fresh root prevents replay output from masking a build failure.
 
@@ -43,6 +45,7 @@ Report source and guard proofs separately from host execution and Anvil results.
 ## Specialized checks
 
 - **First-contract journey (RFC 0023).** Run `scripts/first-contract-check.sh` after `eval "$(scripts/setup-toolchain.sh --env)"` to verify standalone project scaffolding outside the checkout, checked build and Foundry deployment on Anvil, edit/fail/repair with stale preservation, structured diagnostics, selective toolchain recovery, watch mode, portability, and incremental-vs-clean agreement. Pass `--cold-bazel` to also verify a full cold Bazel output base.
+- **Installed prefix.** Run `scripts/installed-prefix-check.sh` after changing what `setup-toolchain.sh --install` copies. It builds and verifies a new project from a fresh prefix with an empty `HOME`; every other check runs on warm Bazel state in the checkout and cannot notice a missing file.
 - **Independent reproduction (RFC 0026).** Use `barchan evidence <project> --out <bundle>` to package a current proved build with zero absolute paths, and `barchan verify <project> --evidence <bundle> --no-cache --require-lean-proof [--rpc-url <url> --address <addr>]` to reproduce source and guard proofs from committed inputs, check the `mir.txt`-to-`AutoMir.Func` correspondence, recompile bytecode under the declared profile, replay the automatic Lean runtime proof, and compare `eth_getCode` byte-for-byte. Run `verification/auto-mutants.sh` for automatic runtime proof controls and `cargo test --locked --test independent_verification -- --ignored` for concurrent same-name isolation and substitution checks.
 - **Programs against their specification (RFC 0033).** `verification/spec.sh <artifact-dir> --spec <project>/SPEC --save <new-dir>` searches for a Lean proof that a `.barchan` build does what `SPEC` says and saves it; `--proof <dir>` replays a saved one without a search. Exit 0 is a proof, and exit 2 prints one `MISMATCH <CODE>` line per reason. Package it with `barchan evidence <project> --proof <dir> --out <bundle>` and check the bundle with `barchan verify <project> --evidence <bundle> --require-lean-proof`; [the claims and codes](../../../docs/specifications.md#give-the-proof-to-a-reviewer) say what each result means. `cargo test --locked --test program_verification -- --ignored` runs the substitution, stale-proof and wrong-behavior controls, and says so when it skips a part because Lean or Rattle is absent. Report `PROOF_UNSUPPORTED` and `PROOF_EXHAUSTED` as no proof, not as a wrong contract.
 - **Build failures.** After a checked counter run, use `scripts/failure-cases.sh` alone in a disposable checkout. It clears `rattle/scratch/` and `.toolchain/failure-cases/` and changes no tracked file; check for local work in those directories first. The wrong-compiler-pin case is a unit test in `tests/translator.rs`.

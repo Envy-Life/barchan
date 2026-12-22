@@ -47,6 +47,8 @@ This note records the measured timings and resource usage from clean setups of t
 
 ## What Remains Awkward
 
+> **Update (Wave 7 / [RFC 0026 findings](rfc-0026-findings.md)):** Wave 7 resolved the first, second, and fifth items below via standalone prefix installation (`scripts/setup-toolchain.sh --install <prefix>`), per-project `.barchan/workspace/` Bazel overlays for concurrent same-name projects, and automatic kernel-checked Lean runtime proofs (`AutoMir.lean`, `Proof/AutoVerify.lean`, `barchan verify`) for default-profile pure `u8` addition, `stored-counter`, and piecewise `u16` contracts. The historical RFC 0023 notes below are preserved as recorded at `85cd1ce`.
+
 - **Local compiler checkout still required**: There is still no standalone packaged release binary; `rattle-evm` discovers the compiler's `rattle/` Bazel module via `RATTLE_EVM_MODULE`, `./rattle`, or walking up from the compiled binary inside the checkout.
 - **Shared staging namespace per compiler checkout**: Two different external projects that happen to share the exact same crate `name` serialize on `rattle/gen/.lock` and share `rattle/gen/project/<name>/`. Running them concurrently still requires separate compiler checkouts (or distinct crate names).
 - **Polling watcher**: `rattle-evm watch` polls watched files by content SHA-256 (default `200 ms` interval, `150 ms` debounce) rather than OS `inotify` events, trading ~200 ms detection latency for zero new Cargo dependencies and immunity to atomic editor save-rename races.
