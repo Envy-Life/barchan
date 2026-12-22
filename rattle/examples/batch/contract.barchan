@@ -1,0 +1,8 @@
+// A payroll: its owner holds the whole supply and is the only one who may pay a batch.
+
+import { Ledger } from "../batch_lib/ledger.barchan";
+import { Owned } from "../batch_lib/policy.barchan";
+
+contract Payroll is Ledger {
+    constructor(first: address, initial: uint256) Owned(first) Ledger(first, initial) {}
+}

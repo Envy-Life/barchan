@@ -1,0 +1,108 @@
+// A fixed-supply ledger that pays a batch of recipients, or none of them. Both `batch` and `batch_alt` import it.
+
+import { Owned } from "policy.barchan";
+
+// Proved in src/lib.rt. Each reverts with empty data when the payer's balance is too small.
+item move_balance(uint256, uint256, uint256) -> (uint256, uint256);
+item spend(uint256, uint256) -> (uint256);
+
+/// The most payments one call can make: `pay` has this many recipient and amount parameters.
+const CAPACITY: uint256 = 4;
+
+struct Payment { to: address, amount: uint256 }
+
+/// What a batch did.
+struct Tally { paid: uint256, total: uint256 }
+
+/// What a zero amount means.
+enum Mode {
+    /// It is a mistake: the whole batch reverts.
+    Strict,
+    /// It ends the batch early: the payments before it stand.
+    StopAtZero
+}
+
+interface ILedger {
+    fn totalSupply() external view -> uint256;
+    fn balanceOf(who: address) external view -> uint256;
+}
+
+abstract contract Ledger is Owned, ILedger {
+    storage private supply: uint256;
+    storage private balances: address => uint256;
+
+    event Transfer(from: address indexed, to: address indexed, value: uint256);
+    event BatchPaid(from: address indexed, mode: Mode, paid: uint256, total: uint256);
+
+    constructor(holder: address, initial: uint256) {
+        require(holder != address(0));
+        supply = initial;
+        balances[holder] = initial;
+        emit Transfer(address(0), holder, initial);
+    }
+
+    fn totalSupply() external view -> uint256 {
+        return supply;
+    }
+
+    fn balanceOf(who: address) external view -> uint256 {
+        return balances[who];
+    }
+
+    /// Pays the first `count` of the four payments from the caller's balance, in order. The rest are ignored.
+    /// Returns how many were paid and their sum.
+    fn pay(
+        mode: Mode, count: uint256,
+        to0: address, amount0: uint256,
+        to1: address, amount1: uint256,
+        to2: address, amount2: uint256,
+        to3: address, amount3: uint256
+    ) external -> (uint256, uint256) {
+        only_authorized();
+        // A longer batch must fail. Paying only the first four would report success for a payment never made.
+        require(count <= CAPACITY);
+        let batch: [Payment; CAPACITY] = [
+            Payment { to: to0, amount: amount0 },
+            Payment { to: to1, amount: amount1 },
+            Payment { to: to2, amount: amount2 },
+            Payment { to: to3, amount: amount3 }
+        ];
+        let tally = run(mode, batch, count);
+        emit BatchPaid(caller, mode, tally.paid, tally.total);
+        return (tally.paid, tally.total);
+    }
+
+    fn run(mode: Mode, batch: [Payment; CAPACITY], count: uint256) private -> Tally {
+        let mut tally = Tally { paid: 0, total: 0 };
+        for i in 0..count {
+            let payment = batch[i];
+            if payment.amount == 0 {
+                require(mode == Mode.StopAtZero);
+                break;
+            }
+            settle(caller, payment);
+            tally.paid += 1;
+            // Self-payments can sum past the supply, so this can overflow. It then undoes the whole batch.
+            tally.total += payment.amount;
+        }
+        return tally;
+    }
+
+    /// Runs before each payment. A derived contract overrides it to refuse one.
+    fn before_payment(from: address, payment: Payment) internal view virtual {
+        require(from != address(0));
+        require(payment.to != address(0));
+    }
+
+    fn settle(from: address, payment: Payment) private {
+        before_payment(from, payment);
+        let (to, amount) = (payment.to, payment.amount);
+        if to == from {
+            // The balance must cover a self-payment, which then changes nothing.
+            spend(balances[from], amount);
+        } else {
+            (balances[from], balances[to]) = move_balance(balances[from], balances[to], amount);
+        }
+        emit Transfer(from, to, amount);
+    }
+}

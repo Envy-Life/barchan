@@ -1,0 +1,69 @@
+// A treasury over the same ledger. Its operator holds the supply, may pay batches beside the owner, and is dismissed
+// when ownership moves. No single payment may exceed the cap.
+
+import { Ledger, Payment } from "../batch_lib/ledger.barchan";
+import { Owned } from "../batch_lib/policy.barchan";
+
+/// The supply is counted in units of this many tokens.
+const UNIT: uint256 = 100;
+
+abstract contract Operated is Owned {
+    storage private helper: address;
+
+    event OperatorChanged(previous: address indexed, next: address indexed);
+
+    constructor(first: address) {
+        appoint(first);
+    }
+
+    fn operator() external view -> address {
+        return helper;
+    }
+
+    fn setOperator(next: address) external {
+        only_owner();
+        appoint(next);
+    }
+
+    fn appoint(next: address) internal {
+        emit OperatorChanged(helper, next);
+        helper = next;
+    }
+
+    fn authorized(who: address) internal view virtual override -> bool {
+        return super.authorized(who) || (who != address(0) && who == helper);
+    }
+}
+
+abstract contract Capped is Ledger {
+    storage private limit: uint256;
+
+    constructor(most: uint256) {
+        limit = most;
+    }
+
+    fn cap() external view -> uint256 {
+        return limit;
+    }
+
+    fn before_payment(from: address, payment: Payment) internal view virtual override {
+        super.before_payment(from, payment);
+        require(payment.amount <= limit);
+    }
+}
+
+contract Treasury is Operated, Capped {
+    constructor(first: address, agent: address, units: uint256, most: uint256)
+        Owned(first) Operated(agent) Ledger(agent, units * UNIT) Capped(most) {}
+
+    /// Two bases reach `authorized`: `Operated`'s, and `Owned`'s through `Capped`. `super` runs the operator's.
+    fn authorized(who: address) internal view override(Operated, Owned) -> bool {
+        return super.authorized(who);
+    }
+
+    /// A new owner starts without the old owner's operator.
+    fn setOwner(next: address) public override {
+        super.setOwner(next);
+        appoint(address(0));
+    }
+}
