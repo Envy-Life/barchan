@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use num_bigint::BigUint;
 
+use barchan::artifacts;
 use barchan::evmtest;
 use barchan::mir::analysis::paths;
 use barchan::mir::export::{self, Export};
@@ -184,7 +185,7 @@ fn the_vectors_hold_the_rfc_rows() {
 fn matrix(dir: &Path, anvil: &Path, oracle: &str) -> evmtest::Report {
     let oracle = Oracle::parse(oracle).unwrap();
     let vectors = Vectors::parse(&math("VECTORS")).unwrap();
-    evmtest::run_contract(dir, anvil, &oracle, &vectors, None).unwrap()
+    evmtest::run_contract(&artifacts::published(dir).unwrap(), anvil, &oracle, &vectors, None).unwrap()
 }
 
 fn published(tmp: &Path, name: &str, solc: &Path) -> PathBuf {

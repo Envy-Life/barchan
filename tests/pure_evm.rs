@@ -133,7 +133,8 @@ fn both_profiles_agree_with_the_oracle_on_anvil() {
             .iter()
             .map(|(what, dir, example_name)| {
                 scope.spawn(|| {
-                    let report = evmtest::run(dir, &anvil, &oracle(example_name), None).unwrap();
+                    let report =
+                        evmtest::run(&artifacts::published(dir).unwrap(), &anvil, &oracle(example_name), None).unwrap();
                     (what.as_str(), report)
                 })
             })
@@ -241,7 +242,7 @@ fn each_profile_builds_the_same_bytes_in_either_order() {
 fn quote_matrix(tmp: &Path, example: &str) -> evmtest::Report {
     let (solc, anvil) = tools();
     let dir = publish(&tmp.join(example), &solc, &format!("arithmetic/real-{example}"), None);
-    evmtest::run(&dir, &anvil, &oracle(example), None).unwrap()
+    evmtest::run(&artifacts::published(&dir).unwrap(), &anvil, &oracle(example), None).unwrap()
 }
 
 /// RFC 0004 on the EVM without Rattle: both real piecewise exports agree with their `ORACLE` on every input.
@@ -318,7 +319,7 @@ fn the_quote_matrix_catches_mutant_runtimes() {
             mutant = mutant.replace(from, to);
         }
         swap_bytecode(&dir, &solc, &mutant);
-        let report = evmtest::run(&dir, &anvil, &oracle(example), None).unwrap();
+        let report = evmtest::run(&artifacts::published(&dir).unwrap(), &anvil, &oracle(example), None).unwrap();
         assert!(report.failed.iter().any(|f| f.contains(needle)), "{what}: not caught; failures {:#?}", report.failed);
     }
 }

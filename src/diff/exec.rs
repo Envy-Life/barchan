@@ -2,7 +2,7 @@
 //! verification for RFC 0022 differential testing.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -864,25 +864,15 @@ pub(crate) fn prepare_rattle_checked_batch(
         let crate_name = items[idx].crate_name;
         let files = emitted_refs[idx].expect("eligible");
         let pkg_dir = rattle_module.join("gen").join(crate_name);
-        if pkg_dir.exists() {
-            fs::remove_dir_all(&pkg_dir).with_context(|| format!("could not clean {}", pkg_dir.display()))?;
-        }
-        for (rel, content) in &files.files {
-            let full = pkg_dir.join(rel);
-            if let Some(parent) = full.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::write(&full, content).with_context(|| format!("could not write {}", full.display()))?;
-        }
+        let expected: BTreeMap<PathBuf, Vec<u8>> =
+            files.files.iter().map(|(rel, content)| (PathBuf::from(rel), content.as_bytes().to_vec())).collect();
+        crate::project::sync_tree(&pkg_dir, &expected)?;
         wrappers.push(Wrapper::load(&pkg_dir).with_context(|| format!("in gen/{crate_name}"))?);
         export_targets.push(format!("//gen/{crate_name}:evm"));
     }
 
     // 2. Build & prove ALL `:evm` targets in ONE Bazel invocation.
-    let export_outputs_map = bazel.build_outputs_many(
-        &export_targets,
-        &["export", "theorem", "verified", "harness_theorem", "mir", "harness_label"],
-    )?;
+    let export_outputs_map = bazel.build_outputs_many(&export_targets, &["export"])?;
 
     struct StagedRattleItem {
         item_idx: usize,
@@ -916,11 +906,7 @@ pub(crate) fn prepare_rattle_checked_batch(
         export.require_compiler(&pin, &pin_path)?;
         validate_export(&export)?;
 
-        let mut models = Vec::with_capacity(export.functions.len());
-        for f in &export.functions {
-            models.push(analysis::model(f, &export.functions)?);
-        }
-
+        let models = analysis::models(&export.functions)?;
         let g = guard::guard_crate(&export, &models);
         g.write(rattle_module)?;
         let guard_target = format!("{}:proved", g.package());

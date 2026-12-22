@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use barchan::artifacts::{self, sha256_hex};
 use barchan::lang::publish;
-use common::workspace::{Workspace, executable, files, proved_batch, publish_batch};
+use common::workspace::{Workspace, files, proved_batch, publish_batch};
 
 const POLICY: &str = "\
 abstract contract Owned {
@@ -470,7 +470,7 @@ fn a_standalone_crate_that_changes_while_it_is_staged_stops_the_build() {
         "#!/bin/sh\ncase \"$*\" in\n*shutdown*) echo '// other' > {lib} ;;\n*) echo '// first' > {lib}; exit 1 ;;\nesac\n",
         lib = ws.path("app/src/lib.rt").display()
     );
-    executable(&bazel, &script);
+    common::write_executable(&bazel, &script);
     let (bazel, module) = (bazel.to_str().unwrap(), ws.path("m/rattle"));
     let args = ["build", "app", "--bazel", bazel, "--module", module.to_str().unwrap()];
     let d = ws.fails(&args);

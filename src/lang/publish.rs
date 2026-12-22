@@ -375,7 +375,8 @@ fn published_inner(dir: &Path) -> Result<Published> {
     }
 
     let names = output_names(name, export.is_some());
-    artifacts::check_file_set(dir, &manifest, names.clone())?;
+    let present = fs::read_dir(dir)?.map(|e| Ok(e?.file_name().to_string_lossy().into_owned()));
+    artifacts::check_file_set(dir, &manifest, names.clone(), present.collect::<Result<Vec<_>>>()?)?;
     let files = names.into_iter().map(|n| Ok((n.clone(), read(&n)?))).collect::<Result<Vec<_>>>()?;
     ensure!(manifest["outputs"] == output_digests(&files), "build.json: `outputs` holds more than the files' digests");
     let proof_status = manifest["proof"]["status"].as_str().unwrap_or_default();
@@ -405,7 +406,7 @@ fn published_inner(dir: &Path) -> Result<Published> {
         "build.json: `tools` does not name exactly the versions of barchan and solc"
     );
     let code = |file: &str| -> Result<Vec<u8>> {
-        let code = artifacts::read_hex(&dir.join(file))?;
+        let code = artifacts::decode_hex_file(&read(file)?, &dir.join(file))?;
         ensure!(read(file)? == hex_file(&code), "{file} is not in the published form");
         Ok(code)
     };

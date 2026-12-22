@@ -1,7 +1,7 @@
 //! Independent seven-claim verification (`barchan verify`) for RFC 0026.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, File, TryLockError};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -9,24 +9,23 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
 use super::bundle::{RootEntry, ensure_no_symlinks_under, find_bundle_stray_entries, resolve_evidence_input};
-use super::identities::{
-    CanonicalIdentities, MirLeanMapping, compute_identities_from_loaded, hash_source_inputs, recorded_source_inputs,
-    render_lean_mir_term,
-};
-use super::{ClaimedManifest, LoadedArtifactDir, ScratchDir, decode_hex_file, ensure_outside_dir};
+use super::identities::{CanonicalIdentities, MirLeanMapping, compute_identities_from_loaded, render_lean_mir_term};
+use super::{ScratchDir, ensure_outside_dir};
 use crate::RATTLE_REVISION;
-use crate::artifacts::{self, PROVED, sha256_hex};
+use crate::artifacts::{
+    self, ClaimedManifest, LoadedArtifactDir, PROVED, Published, decode_hex_file, recorded_source_inputs, sha256_hex,
+};
 use crate::codegen;
 use crate::diagnostics::{Category, Diagnostic, Stage};
-use crate::guard;
-use crate::inputs::{self, digest};
+use crate::guard::{self, EarlyGuard, ProvedGuard};
+use crate::inputs::{self, digest, hash_source_inputs};
 use crate::mir::analysis::{self, Model, Shape};
 use crate::mir::export::{self, CompilerHash, Export};
 use crate::mir::ir::{IntTy, Ty};
 use crate::mir::validate::validate_export;
-use crate::project::{self, ProjectManifest};
+use crate::project::{self, VerifyWorkspace};
 use crate::tools::anvil;
-use crate::tools::bazel::{self, Bazel, BuildFailure, CrateDir};
+use crate::tools::bazel::{Bazel, BuildFailure, CrateDir};
 use crate::tools::solc::{self, Profile};
 use crate::wrapper::{self, Wrapper, WrapperFile};
 
@@ -198,142 +197,10 @@ pub struct VerifyReport {
     pub json: Value,
 }
 
-/// Bazel workspace overlay and `--output_base` for `barchan verify`.
-///
-/// When `!no_cache` and no explicit `--bazel-output-base` is given, tries a non-blocking lock on
-/// `<default_bazel_cache_dir()>/verify.lock` to reuse a warm server across sequential runs; on lock
-/// contention or `--no-cache`, falls back to an isolated ephemeral workspace shut down on drop.
-struct VerifyWorkspace {
-    _tempdir: Option<ScratchDir>,
-    _lock: Option<File>,
-    overlay_module: PathBuf,
-    output_base: PathBuf,
-    bazel_program: PathBuf,
-    no_cache: bool,
-    shutdown_on_drop: bool,
-}
-
-impl VerifyWorkspace {
-    /// The workspace of the compiler's `module`, or why there is none.
-    fn for_module(module: &Result<PathBuf>, opts: &VerifyOptions<'_>) -> std::result::Result<Self, String> {
-        match module {
-            Ok(m) => Self::acquire(m, opts.bazel, opts.no_cache, opts.bazel_output_base).map_err(|e| format!("{e:#}")),
-            Err(e) => Err(format!("{e:#}")),
-        }
-    }
-
-    fn acquire(
-        canonical_module: &Path,
-        bazel_program: &Path,
-        no_cache: bool,
-        explicit_output_base: Option<&Path>,
-    ) -> Result<Self> {
-        if !no_cache
-            && explicit_output_base.is_none()
-            && let Some(warm) = Self::try_acquire_warm(canonical_module, bazel_program)?
-        {
-            return Ok(warm);
-        }
-
-        let tempdir =
-            ScratchDir::new("barchan-verify-").context("could not create temporary verification workspace")?;
-        let workspace_dir = tempdir.path().join("workspace");
-        let overlay_module = project::prepare_workspace_overlay(&workspace_dir, canonical_module)?;
-        let (output_base, shutdown_on_drop) = match explicit_output_base.filter(|_| !no_cache) {
-            Some(base) => {
-                fs::create_dir_all(base).with_context(|| format!("could not create {}", base.display()))?;
-                (base.to_path_buf(), false)
-            }
-            None => {
-                let base = tempdir.path().join("output_base");
-                fs::create_dir_all(&base).with_context(|| format!("could not create {}", base.display()))?;
-                (base, true)
-            }
-        };
-
-        Ok(Self {
-            _tempdir: Some(tempdir),
-            _lock: None,
-            overlay_module,
-            output_base,
-            bazel_program: bazel_program.to_path_buf(),
-            no_cache,
-            shutdown_on_drop,
-        })
-    }
-
-    fn try_acquire_warm(canonical_module: &Path, bazel_program: &Path) -> Result<Option<Self>> {
-        let Some(cache_root) = project::default_bazel_cache_dir() else {
-            return Ok(None);
-        };
-        project::ensure_real_dir(&cache_root)?;
-        let lock_path = cache_root.join("verify.lock");
-        let lock = File::create(&lock_path).with_context(|| format!("could not open {}", lock_path.display()))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Ok(None),
-            Err(TryLockError::Error(e)) => {
-                return Err(e).with_context(|| format!("could not lock {}", lock_path.display()));
-            }
-        }
-
-        let workspace_dir = cache_root.join("verify-workspace");
-        let overlay_module = project::prepare_workspace_overlay(&workspace_dir, canonical_module)?;
-        clean_dir_contents(&overlay_module.join("gen"))?;
-        let output_base = cache_root.join("verify-output-base");
-        project::ensure_real_dir(&output_base)?;
-
-        Ok(Some(Self {
-            _tempdir: None,
-            _lock: Some(lock),
-            overlay_module,
-            output_base,
-            bazel_program: bazel_program.to_path_buf(),
-            no_cache: false,
-            shutdown_on_drop: false,
-        }))
-    }
-
-    fn bazel(&self) -> Bazel {
-        let cache_root = project::default_bazel_cache_dir();
-        Bazel::new(self.overlay_module.clone(), self.bazel_program.clone())
-            .with_output_base(Some(self.output_base.clone()))
-            .with_overlay_cache(self.no_cache, cache_root.as_deref())
-    }
-}
-
-impl Drop for VerifyWorkspace {
-    fn drop(&mut self) {
-        if self.shutdown_on_drop {
-            Bazel::new(self.overlay_module.clone(), self.bazel_program.clone())
-                .with_output_base(Some(self.output_base.clone()))
-                .with_max_idle_secs(Some(bazel::OVERLAY_MAX_IDLE_SECS))
-                .shutdown();
-        }
-    }
-}
-
-fn clean_dir_contents(dir: &Path) -> Result<()> {
-    if !dir.is_dir() {
-        return Ok(());
-    }
-    for entry in fs::read_dir(dir).with_context(|| format!("could not read {}", dir.display()))? {
-        let entry = entry.with_context(|| format!("could not read entry in {}", dir.display()))?;
-        let path = entry.path();
-        if entry.file_type()?.is_dir() {
-            fs::remove_dir_all(&path).with_context(|| format!("could not remove {}", path.display()))?;
-        } else {
-            fs::remove_file(&path).with_context(|| format!("could not remove {}", path.display()))?;
-        }
-    }
-    Ok(())
-}
-
-/// Pre-built guard outputs produced speculatively during Claim 2's single-Bazel batch.
-struct PreBuiltGuard {
-    target: String,
-    spec_files: Vec<(&'static str, String)>,
-    outputs: BTreeMap<String, Vec<PathBuf>>,
+/// The workspace of the compiler's `module`, or why there is none.
+fn workspace_for(module: &Result<PathBuf>, opts: &VerifyOptions<'_>) -> std::result::Result<VerifyWorkspace, String> {
+    let acquire = |m: &PathBuf| VerifyWorkspace::acquire(m, opts.bazel, opts.no_cache, opts.bazel_output_base);
+    module.as_ref().map_err(|e| format!("{e:#}")).and_then(|m| acquire(m).map_err(|e| format!("{e:#}")))
 }
 
 /// Fresh Rattle source build outputs held in memory across claims 2 through 5.
@@ -346,7 +213,7 @@ struct FreshBuild {
     verified_mir_sha256: String,
     models: Vec<Model>,
     wrapper: Option<WrapperFile>,
-    pre_built_guard: Option<PreBuiltGuard>,
+    proved_guard: Option<ProvedGuard>,
 }
 
 /// Captured output of a read-only `verification/check.sh` subprocess invocation.
@@ -469,7 +336,7 @@ fn check_contract(
 
     // Resolve canonical compiler module and verification Bazel workspace.
     let canonical_module = project::locate_module(opts.module);
-    let workspace = VerifyWorkspace::for_module(&canonical_module, opts);
+    let workspace = workspace_for(&canonical_module, opts);
     let stage = |overlay: &Path| stage_contract(opts.project_dir, overlay);
 
     // Run read-only `verification/check.sh` concurrently with Bazel + `solc` reproduction (Claims 2–5).
@@ -481,7 +348,7 @@ fn check_contract(
                 s.spawn(move || run_lean_subprocess(opts, module_ref, artifact_dir_ref))
             });
 
-            // Claim 2: source_proof (with speculative guard batching)
+            // Claim 2: source_proof
             let (claim_source, fresh_build) = check_source_proof(&stage, workspace.as_ref(), opts.no_cache, loaded);
 
             // Claim 3: verdict_mir_correspondence
@@ -555,16 +422,11 @@ fn check_artifact_integrity_inner(
     loaded: &LoadedArtifactDir,
     identities_out: &mut Option<CanonicalIdentities>,
 ) -> ClaimStep {
-    let manifest = loaded.manifest().ok_or_else(|| {
-        ClaimOutcome::fail_err(
-            "DIGEST_MISMATCH",
-            loaded
-                .manifest_err
-                .clone()
-                .unwrap_or_else(|| format!("missing or unparseable {}/build.json", loaded.dir.display())),
-            json!({}),
-        )
-    })?;
+    let manifest = loaded
+        .manifest
+        .as_ref()
+        .map(ClaimedManifest)
+        .map_err(|reason| ClaimOutcome::fail_err("DIGEST_MISMATCH", reason, json!({})))?;
 
     let schema = &manifest.value()["schema"];
     if *schema != artifacts::SCHEMA_2 && *schema != artifacts::SCHEMA_3 && *schema != artifacts::SCHEMA_4 {
@@ -601,7 +463,7 @@ fn check_artifact_integrity_inner(
 
     // Recompute canonical identities from the already-loaded artifacts (required to succeed for Claim 1).
     let recomputed = (|| -> Result<CanonicalIdentities> {
-        let mir_text = loaded.mir_text.as_deref().context("mir.txt is missing or not UTF-8")?;
+        let mir_text = loaded.file_text("mir.txt").context("mir.txt is missing or not UTF-8")?;
         let export = export::parse(mir_text)?;
         validate_export(&export)?;
         let wrapper = match loaded.file_bytes(wrapper::FILE) {
@@ -810,32 +672,6 @@ fn check_source_proof(
     }
 }
 
-struct SpeculativeGuard {
-    guard_crate: guard::GeneratedCrate,
-    target: String,
-}
-
-fn prepare_speculative_guard(
-    claimed_mir_text: Option<&str>,
-    package: &str,
-    overlay_module: &Path,
-) -> Option<SpeculativeGuard> {
-    let text = claimed_mir_text?;
-    let claimed_export = export::parse(text).ok()?;
-    if claimed_export.package() != package {
-        return None;
-    }
-    validate_export(&claimed_export).ok()?;
-    let mut models = Vec::with_capacity(claimed_export.functions.len());
-    for f in &claimed_export.functions {
-        models.push(analysis::model(f, &claimed_export.functions).ok()?);
-    }
-    let guard_crate = guard::guard_crate(&claimed_export, &models);
-    guard_crate.write(overlay_module).ok()?;
-    let target = format!("{}:proved", guard_crate.package());
-    Some(SpeculativeGuard { guard_crate, target })
-}
-
 fn format_bazel_error(err: &anyhow::Error) -> String {
     match err.downcast_ref::<BuildFailure>() {
         Some(bf) => format!("{bf}: {}", bf.output.lines().take(20).collect::<Vec<_>>().join("\n")),
@@ -884,46 +720,19 @@ fn check_source_proof_inner(
         .map_err(|err| ClaimOutcome::fail_err("SOURCE_PROOF_FAILED", format!("{err:#}"), json!({})))?;
 
     let export_target = format!("//{}:{EXPORT_TARGET}", krate.package);
-    let export_groups = ["export", "verified", "mir", "harness_label", "theorem", "harness_theorem"];
 
-    // Speculatively batch export + guard proof into one Bazel invocation when claimed MIR looks valid;
-    // on failure fall back to building only `export_target` so Claim 2 diagnostics are never polluted.
-    let spec = prepare_speculative_guard(loaded.mir_text.as_deref(), &item_package, &ws.overlay_module);
-    let (export_outputs, pre_built_guard) = if let Some(spec) = spec {
-        let targets = [export_target.clone(), spec.target.clone()];
-        let batch_groups = ["export", "verified", "mir", "harness_label", "theorem", "harness_theorem"];
-        match bazel.build_outputs_many(&targets, &batch_groups) {
-            Ok(mut all) => {
-                let exp = all.remove(&export_target).unwrap_or_default();
-                let pre = all.remove(&spec.target).map(|outputs| PreBuiltGuard {
-                    target: spec.target,
-                    spec_files: spec.guard_crate.files,
-                    outputs,
-                });
-                (exp, pre)
-            }
-            Err(_) => {
-                let _ = fs::remove_dir_all(ws.overlay_module.join("gen").join(&spec.guard_crate.name));
-                let exp = bazel.build_outputs(&export_target, &export_groups).map_err(|err| {
-                    ClaimOutcome::fail_err(
-                        "SOURCE_PROOF_FAILED",
-                        format_bazel_error(&err),
-                        json!({ "target": export_target, "no_cache": no_cache }),
-                    )
-                })?;
-                (exp, None)
-            }
-        }
-    } else {
-        let exp = bazel.build_outputs(&export_target, &export_groups).map_err(|err| {
-            ClaimOutcome::fail_err(
-                "SOURCE_PROOF_FAILED",
-                format_bazel_error(&err),
-                json!({ "target": export_target, "no_cache": no_cache }),
-            )
-        })?;
-        (exp, None)
-    };
+    // Prove the claimed MIR's guard in the same Bazel run when it is valid.
+    let early = loaded
+        .file_text("mir.txt")
+        .and_then(|text| export::parse(text).ok())
+        .and_then(|claimed| EarlyGuard::stage(&claimed, &item_package, &ws.overlay_module));
+    let (export_outputs, proved_guard) = guard::build_export(&bazel, &export_target, early).map_err(|err| {
+        ClaimOutcome::fail_err(
+            "SOURCE_PROOF_FAILED",
+            format_bazel_error(&err),
+            json!({ "target": export_target, "no_cache": no_cache }),
+        )
+    })?;
 
     struct ParsedExport {
         export: Export,
@@ -964,10 +773,7 @@ fn check_source_proof_inner(
         );
         export.require_compiler(&pin, &pin_path)?;
         validate_export(&export)?;
-        let mut models = Vec::with_capacity(export.functions.len());
-        for f in &export.functions {
-            models.push(analysis::model(f, &export.functions)?);
-        }
+        let models = analysis::models(&export.functions)?;
         Ok(ParsedExport {
             export,
             export_bytes,
@@ -992,7 +798,7 @@ fn check_source_proof_inner(
         verified_mir_sha256: parsed.verified_mir_sha256,
         models: parsed.models,
         wrapper,
-        pre_built_guard,
+        proved_guard,
     });
 
     // Compare committed sources, compiler provenance, and `proof.crate` bindings against claimed `build.json`.
@@ -1022,7 +828,7 @@ fn check_source_proof_inner(
         ));
     }
 
-    let claimed_sources = recorded_source_inputs(manifest);
+    let claimed_sources = recorded_source_inputs(manifest.value());
     let diff = inputs::changed(&claimed_sources, &snapshot);
     if !diff.is_empty() {
         return Err(ClaimOutcome::fail_err(
@@ -1105,20 +911,9 @@ fn check_source_proof_inner(
     ))
 }
 
-/// Stages either a standalone `barchan.json` project or an in-repo crate into `overlay_module`.
+/// Copies a plan's or a pure contract's crate into the workspace.
 fn stage_contract(project_dir: &Path, overlay_module: &Path) -> Result<Staged> {
-    if ProjectManifest::is_project(project_dir)? {
-        let canon = project_dir.canonicalize().with_context(|| format!("no project at {}", project_dir.display()))?;
-        let manifest = ProjectManifest::load(&canon)?;
-        let staged = project::stage(&canon, &manifest, overlay_module, false)?;
-        let item_package = staged.krate.package.clone();
-        return Ok(Staged { krate: staged.krate, item_package, snapshot: staged.inputs });
-    }
-    let orig = bazel::locate(project_dir)?;
-    let dest = overlay_module.join(&orig.package);
-    project::stage_crate_dir(&orig.dir, &dest)?;
-    let krate = CrateDir { dir: dest, module: overlay_module.to_path_buf(), package: orig.package };
-    let snapshot = inputs::snapshot(&krate)?;
+    let (krate, snapshot) = project::stage_target(project_dir, overlay_module)?;
     Ok(Staged { item_package: krate.package.clone(), krate, snapshot })
 }
 
@@ -1213,13 +1008,12 @@ fn check_guard_proof(fresh: Option<&FreshBuild>, claimed_manifest: Option<Claime
     })?;
 
     let guard_crate = guard::guard_crate(&fresh.export, &fresh.models);
-    let guard_target = format!("{}:proved", guard_crate.package());
+    let guard_target = guard_crate.proved_target();
 
-    // Accept the speculatively batched guard theorem ONLY when the fresh guard crate is byte-for-byte identical.
     let guard_outputs_owned;
-    let guard_outputs = match &fresh.pre_built_guard {
-        Some(pre) if pre.target == guard_target && pre.spec_files == guard_crate.files => &pre.outputs,
-        _ => {
+    let guard_outputs = match fresh.proved_guard.as_ref().and_then(|proved| proved.outputs_for(&guard_crate)) {
+        Some(outputs) => outputs,
+        None => {
             guard_crate
                 .write(&fresh.overlay_module)
                 .map_err(|err| ClaimOutcome::fail_err("GUARD_PROOF_FAILED", format!("{err:#}"), json!({})))?;
@@ -1420,9 +1214,18 @@ fn check_artifact_reproduction_inner(
         Some((other.runtime, other.creation))
     })?;
 
-    // Finally check full manifest-to-derived consistency (schema, contract, functions/endpoints, mir items, wrapper).
-    artifacts::published(&loaded.dir)
-        .map_err(|err| ClaimOutcome::fail_err("MANIFEST_DERIVED_MISMATCH", format!("{err:#}"), json!({})))?;
+    // Finally check full manifest-to-derived consistency in memory (schema, contract, functions/endpoints, mir items, wrapper).
+    let derived_check = if loaded.file_bytes("mir.txt") == Some(fresh.export_bytes.as_slice()) {
+        loaded.verify_and_check_derived(
+            &fresh.export,
+            fresh.wrapper.as_ref().map(|w| &w.wrapper),
+            &fresh_abi,
+            &fresh_yul,
+        )
+    } else {
+        Published::from_loaded(loaded).map(|_| ())
+    };
+    derived_check.map_err(|err| ClaimOutcome::fail_err("MANIFEST_DERIVED_MISMATCH", format!("{err:#}"), json!({})))?;
 
     Ok(ClaimOutcome::pass(
         format!(
@@ -1470,8 +1273,8 @@ fn check_bytecode(
     expected_creation: &[u8],
     compile_other: impl FnOnce(Profile) -> Option<(Vec<u8>, Vec<u8>)>,
 ) -> ClaimStep<()> {
-    let claimed_runtime = loaded.runtime_bytes.as_deref();
-    let claimed_creation = loaded.creation_bytes.as_deref();
+    let claimed_runtime = loaded.runtime.as_ref().map(|c| c.bytes.as_slice());
+    let claimed_creation = loaded.creation.as_ref().map(|c| c.bytes.as_slice());
     let runtime_matches = claimed_runtime == Some(expected_runtime);
     let creation_matches = claimed_creation == Some(expected_creation);
 
@@ -1496,7 +1299,7 @@ fn check_bytecode(
                     "declared_profile": profile.name(),
                     "actual_matching_profile": other_profile.name(),
                     "expected_runtime_bytes_sha256": sha256_hex(expected_runtime),
-                    "claimed_runtime_bytes_sha256": loaded.runtime_bytes_sha256,
+                    "claimed_runtime_bytes_sha256": loaded.runtime.as_ref().map(|c| &c.sha256),
                 }),
             ));
         }
@@ -1513,7 +1316,7 @@ fn check_bytecode(
                 json!({
                     "profile": profile.name(),
                     "expected_runtime_bytes_sha256": sha256_hex(expected_runtime),
-                    "claimed_runtime_bytes_sha256": loaded.runtime_bytes_sha256,
+                    "claimed_runtime_bytes_sha256": loaded.runtime.as_ref().map(|c| &c.sha256),
                     "expected_len": expected_runtime.len(),
                     "claimed_len": claimed_runtime.map(<[u8]>::len),
                     "first_diff_offset": diff_offset,
@@ -1531,7 +1334,7 @@ fn check_bytecode(
             json!({
                 "profile": profile.name(),
                 "expected_creation_bytes_sha256": sha256_hex(expected_creation),
-                "claimed_creation_bytes_sha256": loaded.creation_bytes_sha256,
+                "claimed_creation_bytes_sha256": loaded.creation.as_ref().map(|c| &c.sha256),
             }),
         ));
     }
@@ -1670,7 +1473,7 @@ fn finalize_lean_runtime_proof(
             match audit_lean_report(
                 &report_val,
                 loaded.file_sha256("mir.txt"),
-                loaded.runtime_bytes_sha256.as_deref(),
+                loaded.runtime.as_ref().map(|c| c.sha256.as_str()),
                 fresh.map(|f| sha256_hex(&f.export_bytes)),
                 reproduced_runtime_bytes.map(sha256_hex),
             ) {
@@ -1969,7 +1772,7 @@ fn check_deployment(
         )
     })?;
 
-    let claimed_bytes = loaded.runtime_bytes.as_deref().ok_or_else(|| {
+    let claimed_bytes = loaded.runtime.as_ref().map(|c| c.bytes.as_slice()).ok_or_else(|| {
         ClaimOutcome::fail_err("DEPLOYMENT_CODE_MISMATCH", "could not read or decode claimed runtime.hex", json!({}))
     })?;
 
@@ -2026,7 +1829,7 @@ fn check_deployment(
             json!({
                 "source": source_json,
                 "expected_runtime_bytes_sha256": expected_sha,
-                "claimed_runtime_bytes_sha256": loaded.runtime_bytes_sha256,
+                "claimed_runtime_bytes_sha256": loaded.runtime.as_ref().map(|c| &c.sha256),
                 "observed_deployed_bytes_sha256": observed_sha,
             }),
         ));

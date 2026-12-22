@@ -366,12 +366,10 @@ fn a_failed_rebuild_keeps_the_previous_artifacts() {
     let tmp = tempfile::tempdir().unwrap();
     let good_solc = fake_solc(tmp.path());
     let failing_solc = tmp.path().join("failing-solc");
-    std::fs::write(
+    common::write_executable(
         &failing_solc,
         "#!/bin/sh\n[ \"$1\" = --version ] && { echo \"Version: 0.8.30+commit.73712a01.Linux.g++\"; exit; }\ncat >/dev/null\necho '{\"errors\":[{\"severity\":\"error\",\"formattedMessage\":\"injected failure\"}]}'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&failing_solc, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    );
     let missing_solc = tmp.path().join("missing-solc");
 
     for config in [None, Some(CONFIG)] {
@@ -539,6 +537,24 @@ fn schema_2_published_rejects_tampered_files_and_file_set() {
         assert_eq!(manifest(&dir)["schema"], artifacts::SCHEMA_2);
         dir
     };
+
+    // A build from before the Barchan rename names the migration guide.
+    let legacy = fresh("legacy");
+    let mut m = manifest(&legacy);
+    m["schema"] = "rattle-evm.build/2".into();
+    write_manifest(&legacy, &m);
+    let err = format!("{:#}", artifacts::published(&legacy).err().expect("legacy schema"));
+    assert!(err.contains("docs/migrating-to-barchan.md"), "{err}");
+
+    // Another build published to the directory after this one was loaded: intact, but not the build under test.
+    let replaced = fresh("replaced");
+    let loaded = artifacts::published(&replaced).unwrap();
+    loaded.check_current().unwrap();
+    let mut m = manifest(&replaced);
+    m["proof"]["note"] = "another build".into();
+    write_manifest(&replaced, &m);
+    let err = format!("{:#}", loaded.check_current().unwrap_err());
+    assert!(err.contains("another build replaced"), "{err}");
 
     // Missing file (dropped from both disk and build.json outputs).
     let missing = fresh("missing");

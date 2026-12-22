@@ -4,12 +4,14 @@
 //! and any difference between the two stops the build, so the proofs, the export and the fingerprints describe
 //! one state of the crate.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
+use sha2::{Digest, Sha256};
 
 use crate::artifacts::sha256_hex;
 use crate::lang::{self, ast, load, syntax};
@@ -31,46 +33,119 @@ pub fn digest(path: &Path) -> Result<String> {
     Ok(sha256_hex(&fs::read(path).with_context(|| format!("could not read {}", path.display()))?))
 }
 
-/// The crate's own inputs and their SHA-256 digests, sorted by name: BUILD.bazel, EVM.json and CONTRACT if
-/// present, and the files under src/, specs/, lemmas/ and proofs/. Hidden and editor backup files
-/// are skipped, and symlinked directories are not followed. Names are `<package>/<path in the crate>`.
-pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
-    let mut files = vec![krate.dir.join("BUILD.bazel")];
-    for source in Source::ALL {
-        if wrapper::present_named(&krate.dir, source.file_name())? {
-            files.push(krate.dir.join(source.file_name()));
-        }
+/// Reads `path` after verifying it resolves to a regular file (rejecting directories, FIFOs, and dangling symlinks).
+pub(crate) fn read_regular_file(path: &Path) -> Result<Vec<u8>> {
+    let meta = fs::metadata(path).with_context(|| format!("could not read {}", path.display()))?;
+    if !meta.is_file() {
+        bail!("{} is not a regular file", path.display());
     }
-    files.extend(crate_sources(&krate.dir)?);
-    let mut out = vec![];
-    for path in files {
-        let rel = path.strip_prefix(&krate.dir)?.to_string_lossy().into_owned();
-        out.push((format!("{}/{rel}", krate.package), digest(&path)?));
-    }
-    out.sort();
-    Ok(out)
+    fs::read(path).with_context(|| format!("could not read {}", path.display()))
 }
 
-/// The files under `dir`'s source directories.
-fn crate_sources(dir: &Path) -> Result<Vec<PathBuf>> {
-    fn walk(d: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-        for e in fs::read_dir(d).with_context(|| format!("could not read {}", d.display()))? {
-            let e = e?;
-            if is_ignored_entry(&e.file_name()) {
-                continue;
-            }
-            if e.file_type()?.is_dir() { walk(&e.path(), out)? } else { out.push(e.path()) }
+const SYMLINKED_DIR: &str = "source directories must be real directories";
+
+/// Collects every regular file belonging to a crate or project at `dir`: `BUILD.bazel` (using `build_bazel`
+/// when supplied, else reading `<dir>/BUILD.bazel`), optional `EVM.json` and `CONTRACT`, and non-hidden,
+/// non-backup files under `src/`, `specs/`, `lemmas/`, and `proofs/`. Symlinked directories, dangling symlinks and
+/// non-regular files fail: Bazel's globs follow a symlinked directory, so skipping one would leave an input of the
+/// proof out of `build.json` and out of the staleness check.
+pub(crate) fn collect_crate_files(dir: &Path, build_bazel: Option<Vec<u8>>) -> Result<BTreeMap<PathBuf, Vec<u8>>> {
+    let mut files = BTreeMap::new();
+    let build_bytes = match build_bazel {
+        Some(bytes) => bytes,
+        None => read_regular_file(&dir.join("BUILD.bazel"))?,
+    };
+    files.insert(PathBuf::from("BUILD.bazel"), build_bytes);
+
+    for source in Source::ALL {
+        let name = source.file_name();
+        if wrapper::present_named(dir, name)? {
+            files.insert(PathBuf::from(name), read_regular_file(&dir.join(name))?);
         }
-        Ok(())
     }
-    let mut files = vec![];
-    for sub in SOURCE_DIRS {
-        let d = dir.join(sub);
-        if d.is_dir() {
-            walk(&d, &mut files)?;
-        }
+
+    for path in source_files(dir)? {
+        let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
+        files.insert(path.strip_prefix(dir)?.to_path_buf(), bytes);
     }
     Ok(files)
+}
+
+/// The non-hidden, non-backup regular files under `dir`'s source directories. Fails on a symlinked directory, a
+/// dangling symlink or any other non-regular file.
+fn source_files(dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut files = vec![];
+    for sub in SOURCE_DIRS {
+        let sub_dir = dir.join(sub);
+        let meta = match sub_dir.symlink_metadata() {
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(e).with_context(|| format!("could not check {}", sub_dir.display())),
+            Ok(meta) => meta,
+        };
+        ensure!(!meta.file_type().is_symlink(), "{} is a symlink; {SYMLINKED_DIR}", sub_dir.display());
+        ensure!(meta.is_dir(), "{} is not a directory", sub_dir.display());
+        walk_source_dir(&sub_dir, &mut files)?;
+    }
+    Ok(files)
+}
+
+fn walk_source_dir(current: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in fs::read_dir(current).with_context(|| format!("could not read {}", current.display()))? {
+        let entry = entry.with_context(|| format!("could not read entry in {}", current.display()))?;
+        if is_ignored_entry(&entry.file_name()) {
+            continue;
+        }
+        let path = entry.path();
+        let ft = entry.file_type().with_context(|| format!("could not inspect {}", path.display()))?;
+        if ft.is_dir() {
+            walk_source_dir(&path, out)?;
+            continue;
+        }
+        if ft.is_symlink() {
+            let target =
+                fs::metadata(&path).with_context(|| format!("dangling or unreadable symlink {}", path.display()))?;
+            ensure!(!target.is_dir(), "{} is a symlink; {SYMLINKED_DIR}", path.display());
+            if !target.is_file() {
+                bail!("{} is not a regular file", path.display());
+            }
+        } else if !ft.is_file() {
+            bail!("{} is not a regular file", path.display());
+        }
+        out.push(path);
+    }
+    Ok(())
+}
+
+/// Computes sorted `("<package>/<rel>", sha256)` pairs from collected crate files.
+pub(crate) fn digest_files(package: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Vec<(String, String)> {
+    let mut out = Vec::with_capacity(files.len());
+    for (rel, bytes) in files {
+        out.push((format!("{package}/{}", rel.to_string_lossy()), sha256_hex(bytes)));
+    }
+    out.sort();
+    out
+}
+
+/// Computes a canonical SHA-256 digest over sorted `(name, sha256)` source input pairs.
+pub fn hash_source_inputs(inputs: &[(String, String)]) -> String {
+    let mut sorted = inputs.to_vec();
+    sorted.sort();
+    let mut hasher = Sha256::new();
+    for (name, sha) in &sorted {
+        hasher.update(name.as_bytes());
+        hasher.update([0]);
+        hasher.update(sha.as_bytes());
+        hasher.update(b"\n");
+    }
+    hex::encode(hasher.finalize())
+}
+
+/// The crate's own inputs and their SHA-256 digests, sorted by name: BUILD.bazel, EVM.json and CONTRACT if
+/// present, and the files under src/, specs/, lemmas/ and proofs/. Hidden and editor backup files
+/// are skipped, and a symlinked directory is an error. Names are `<package>/<path in the crate>`.
+pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
+    let files = collect_crate_files(&krate.dir, None)?;
+    Ok(digest_files(&krate.package, &files))
 }
 
 /// The files that the program in `dir`, a canonical path, is built from, by path relative to `dir`: every source
@@ -97,11 +172,11 @@ pub fn program_files(dir: &Path) -> Result<BTreeSet<String>> {
     }
     let mut files = vec![];
     if standalone {
-        files = crate_sources(dir)?;
+        files = source_files(dir)?;
     } else {
         names.insert("BUILD.bazel".to_owned());
         if let Ok(krate) = item_crate(dir) {
-            files = crate_sources(&krate.dir)?;
+            files = source_files(&krate.dir)?;
             files.push(krate.dir.join("BUILD.bazel"));
         }
     }
@@ -301,6 +376,32 @@ mod tests {
         // A dangling EVM.json is still an input, so the snapshot fails instead of leaving it out.
         fs::remove_file(dir.join("EVM.json")).unwrap();
         std::os::unix::fs::symlink(dir.join("nowhere"), dir.join("EVM.json")).unwrap();
+        assert!(snapshot(&krate).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn snapshot_rejects_symlinked_directories_and_dangling_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("krate");
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(dir.join("BUILD.bazel"), "b").unwrap();
+        fs::write(dir.join("src/lib.rt"), "l").unwrap();
+        let krate = CrateDir { dir: dir.clone(), module: dir.clone(), package: "p".into() };
+        assert_eq!(snapshot(&krate).unwrap().len(), 2);
+
+        // Bazel would follow either link, so a snapshot without its files would call a stale proof current.
+        for link in ["specs", "src/linked_dir"] {
+            std::os::unix::fs::symlink(&outside, dir.join(link)).unwrap();
+            let e = format!("{:#}", snapshot(&krate).unwrap_err());
+            assert!(e.contains(link) && e.contains("is a symlink"), "{e}");
+            fs::remove_file(dir.join(link)).unwrap();
+        }
+
+        // Dangling symlink inside `src/` fails cleanly rather than being silently dropped.
+        std::os::unix::fs::symlink(dir.join("missing.rt"), dir.join("src/dangling.rt")).unwrap();
         assert!(snapshot(&krate).is_err());
     }
 }

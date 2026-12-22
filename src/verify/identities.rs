@@ -5,12 +5,11 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
-use super::{ClaimedManifest, LoadedArtifactDir};
 use crate::RATTLE_REVISION;
-use crate::artifacts::{self, sha256_hex};
+use crate::artifacts::{self, ClaimedManifest, LoadedArtifactDir, recorded_source_inputs, sha256_hex};
 use crate::codegen::abi::Abi;
+use crate::inputs::hash_source_inputs;
 use crate::lang::publish::{Published, SOURCES_FILE};
 use crate::mir::export::Export;
 use crate::mir::ir::{BinOp, IntTy, Loc, Mode, Op, Operand, Ty};
@@ -364,37 +363,6 @@ fn render_op(
     }
 }
 
-/// Computes a canonical SHA-256 digest over sorted `(name, sha256)` source input pairs.
-pub fn hash_source_inputs(inputs: &[(String, String)]) -> String {
-    let mut sorted = inputs.to_vec();
-    sorted.sort();
-    let mut hasher = Sha256::new();
-    for (name, sha) in &sorted {
-        hasher.update(name.as_bytes());
-        hasher.update([0]);
-        hasher.update(sha.as_bytes());
-        hasher.update(b"\n");
-    }
-    hex::encode(hasher.finalize())
-}
-
-/// Extracts sorted source `(name, sha256)` pairs from `build.json["inputs"]`, excluding `mir_export`,
-/// `crate_mir`, and top-level `EVM.json`.
-pub(crate) fn recorded_source_inputs(manifest: ClaimedManifest<'_>) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    if let Some(obj) = manifest.value()["inputs"].as_object() {
-        for (key, entry) in obj {
-            if matches!(key.as_str(), "mir_export" | "crate_mir" | wrapper::FILE) {
-                continue;
-            }
-            let sha = entry.get("sha256").and_then(Value::as_str).unwrap_or_default().to_owned();
-            out.push((key.clone(), sha));
-        }
-    }
-    out.sort();
-    out
-}
-
 /// Computes all five canonical identities from a published artifact directory and its decoded components.
 pub fn compute_identities(
     artifact_dir: &Path,
@@ -419,7 +387,7 @@ pub(crate) fn compute_identities_from_loaded(
     wrapper: Option<&Wrapper>,
     profile: Profile,
 ) -> Result<CanonicalIdentities> {
-    let source_inputs = recorded_source_inputs(manifest);
+    let source_inputs = recorded_source_inputs(manifest.value());
     let sources_sha256 = hash_source_inputs(&source_inputs);
     let verified_mir_sha256 = manifest.str("/proof/crate/verified_mir/sha256").map(ToOwned::to_owned);
     let mir_export_sha256 =
@@ -489,20 +457,18 @@ fn runtime_identity(loaded: &LoadedArtifactDir, yul_name: &str) -> Result<Runtim
         .file_sha256("runtime.hex")
         .with_context(|| format!("missing regular file {}", loaded.dir.join("runtime.hex").display()))?
         .to_owned();
-    let runtime_bytes = loaded
-        .runtime_bytes
-        .as_deref()
+    let runtime_code = loaded
+        .runtime
+        .as_ref()
         .with_context(|| format!("{} is not valid hex", loaded.dir.join("runtime.hex").display()))?;
-    let runtime_bytes_sha256 = loaded.runtime_bytes_sha256.clone().expect("present with runtime_bytes");
     let creation_file_sha256 = loaded
         .file_sha256("creation.hex")
         .with_context(|| format!("missing regular file {}", loaded.dir.join("creation.hex").display()))?
         .to_owned();
-    let creation_bytes = loaded
-        .creation_bytes
-        .as_deref()
+    let creation_code = loaded
+        .creation
+        .as_ref()
         .with_context(|| format!("{} is not valid hex", loaded.dir.join("creation.hex").display()))?;
-    let creation_bytes_sha256 = loaded.creation_bytes_sha256.clone().expect("present with creation_bytes");
     let yul_sha256 = loaded
         .file_sha256(yul_name)
         .with_context(|| format!("missing regular file {}", loaded.dir.join(yul_name).display()))?
@@ -510,11 +476,11 @@ fn runtime_identity(loaded: &LoadedArtifactDir, yul_name: &str) -> Result<Runtim
 
     Ok(RuntimeIdentity {
         runtime_file_sha256,
-        runtime_bytes_sha256,
-        runtime_len: runtime_bytes.len(),
+        runtime_bytes_sha256: runtime_code.sha256.clone(),
+        runtime_len: runtime_code.bytes.len(),
         creation_file_sha256,
-        creation_bytes_sha256,
-        creation_len: creation_bytes.len(),
+        creation_bytes_sha256: creation_code.sha256.clone(),
+        creation_len: creation_code.bytes.len(),
         yul_sha256,
     })
 }
@@ -542,7 +508,7 @@ pub(crate) fn program_identities(
             "name": published.name,
             "contract": published.program.name,
             "items": items,
-            "sources_sha256": hash_source_inputs(&recorded_source_inputs(manifest)),
+            "sources_sha256": hash_source_inputs(&recorded_source_inputs(manifest.value())),
             "sources_file_sha256": loaded.file_sha256(SOURCES_FILE),
             "mir_export_sha256": published.mir_sha256,
             "verified_mir_sha256": manifest.str("/proof/crate/verified_mir/sha256"),

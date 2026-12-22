@@ -17,7 +17,7 @@ use barchan::artifacts::{self, sha256_hex};
 use barchan::tools::anvil::Node;
 use barchan::tools::solc::Profile;
 use barchan::verify::PROGRAM_EVIDENCE_SCHEMA;
-use common::workspace::{Workspace, executable, proved_batch};
+use common::workspace::{Workspace, proved_batch};
 
 const RATTLE_CLAIMS: [&str; 3] = ["source_proof", "verdict_mir_correspondence", "guard_proof"];
 
@@ -54,7 +54,7 @@ impl Tariff {
         write_tariff(&ws);
         ws.ok(&["build", "tariff"]);
         ws.write("lean/check.sh", "");
-        executable(&ws.path("lean/spec.sh"), STAND_IN);
+        common::write_executable(&ws.path("lean/spec.sh"), STAND_IN);
         let t = Tariff(ws);
         t.prove("out/tariff");
         t
@@ -313,7 +313,7 @@ fn links_and_pipes_in_a_bundle_fail_its_integrity_and_never_reach_lean() {
     t.package();
     // The stand-in fails if it is given anything but regular files.
     let script = STAND_IN.replacen("\n", "\n[ -z \"$(find \"$1\" \"$5\" -mindepth 1 ! -type f)\" ] || exit 1\n", 1);
-    executable(&t.0.path("lean/spec.sh"), &script);
+    common::write_executable(&t.0.path("lean/spec.sh"), &script);
     for dir in ["artifacts/tariff", "proof"] {
         let extra = t.0.path("bundle").join(dir).join("extra");
         let link = || std::os::unix::fs::symlink("/etc/hostname", &extra).unwrap();
@@ -528,7 +528,7 @@ fn the_proof_of_a_tariff_holds_for_it_alone() {
     // The first run of spec.sh in a checkout checks the whole Lean project, which takes minutes. Later ones reuse that.
     let verification = first.path("lean");
     first.write("lean/check.sh", "");
-    executable(
+    common::write_executable(
         &verification.join("spec.sh"),
         &format!("#!/bin/sh\nexec '{}' \"$@\" --jobs 2\n", common::repo("verification/spec.sh").display()),
     );

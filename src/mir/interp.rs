@@ -122,14 +122,9 @@ fn binary(op: BinOp, mode: Option<Mode>, ty: &Ty, a: u128, b: u128) -> Option<u1
     match (mode, exact) {
         (Some(Mode::Strict), Some(v)) if v <= max => Some(v),
         (Some(Mode::Strict), _) => None,
-        (Some(Mode::Wrapping), _) => Some(
-            match op {
-                BinOp::Add => a.wrapping_add(b),
-                BinOp::Sub => a.wrapping_sub(b),
-                BinOp::Mul => a.wrapping_mul(b),
-                _ => unreachable!("only arithmetic has a mode"),
-            } & max,
-        ),
-        _ => unreachable!("validated: strict or wrapping arithmetic"),
+        (Some(Mode::Wrapping | Mode::Saturating | Mode::AnyNan), _) => {
+            unreachable!("validated MIR permits only strict arithmetic")
+        }
+        (None, _) => unreachable!("validated: arithmetic carries a mode"),
     }
 }

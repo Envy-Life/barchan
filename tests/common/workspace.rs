@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -81,11 +80,6 @@ pub fn cli() -> Command {
     cmd
 }
 
-pub fn executable(path: &Path, script: &str) {
-    fs::write(path, script).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 /// A solc whose bytecode is the digest of its input, for any file and object name.
 pub fn fake_solc(dir: &Path) -> PathBuf {
     let path = dir.join("solc");
@@ -98,7 +92,7 @@ code=$(printf '%s' "$input" | sha256sum | cut -c1-64)
 printf '{"contracts":{"%s":{"%s":{"evm":{"bytecode":{"object":"60%s"},"deployedBytecode":{"object":"%s"}}}}}}' \
   "$file" "$object" "$code" "$code"
 "#;
-    executable(&path, script);
+    super::write_executable(&path, script);
     path
 }
 

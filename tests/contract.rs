@@ -481,7 +481,7 @@ fn the_example_vectors_cover_the_rfc_rows() {
 fn run(dir: &Path, anvil: &Path, oracle: &str, host: Option<&[HostRows]>) -> evmtest::Report {
     let oracle = Oracle::parse(oracle).unwrap();
     let vectors = Vectors::parse(&example("balance_math", "VECTORS")).unwrap();
-    evmtest::run_contract(dir, anvil, &oracle, &vectors, host).unwrap()
+    evmtest::run_contract(&artifacts::published(dir).unwrap(), anvil, &oracle, &vectors, host).unwrap()
 }
 
 fn published(tmp: &Path, name: &str, fixture: &str, solc: &Path) -> PathBuf {

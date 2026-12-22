@@ -11,6 +11,7 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use barchan::address::Address;
+use barchan::artifacts;
 use barchan::codegen;
 use barchan::codegen::abi::{keccak256, word};
 use barchan::evmtest::{self, Report};
@@ -116,7 +117,7 @@ fn published(tmp: &Path, name: &str, example_name: &str, solc: &Path) -> PathBuf
 fn scenarios(dir: &Path, anvil: &Path, example_name: &str) -> Report {
     let oracle = Oracle::parse(&example(example_name, "ORACLE")).unwrap();
     let scenarios = Scenarios::parse(&example(example_name, "SCENARIOS")).unwrap();
-    evmtest::run_scenarios_report(dir, anvil, &oracle, &scenarios).unwrap()
+    evmtest::run_scenarios_report(&artifacts::published(dir).unwrap(), anvil, &oracle, &scenarios).unwrap()
 }
 
 #[test]
@@ -134,8 +135,8 @@ fn the_ledger_scenarios_run_on_anvil() {
     let dir = tmp.path().join("ledger").join("balance_math");
     let oracle = Oracle::parse(&example("ledger", "ORACLE")).unwrap();
     let s = Scenarios::parse(&example("ledger", "SCENARIOS")).unwrap();
-    let (_, first) = evmtest::run_scenarios(&dir, &anvil, &oracle, &s).unwrap();
-    let (_, second) = evmtest::run_scenarios(&dir, &anvil, &oracle, &s).unwrap();
+    let (_, first) = evmtest::run_scenarios(&artifacts::published(&dir).unwrap(), &anvil, &oracle, &s).unwrap();
+    let (_, second) = evmtest::run_scenarios(&artifacts::published(&dir).unwrap(), &anvil, &oracle, &s).unwrap();
     assert_eq!(first, second);
     assert_eq!(first["schema"], "barchan.deployment/1");
     assert_eq!(first["steps"].as_array().unwrap().len(), s.steps.len());
@@ -226,7 +227,7 @@ fn nested_maps_and_late_reverts_run_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
     let dir = publish(tmp.path(), &solc, MATH, Some(&plan));
-    let creation = barchan::artifacts::published(&dir).unwrap().creation;
+    let creation = artifacts::published(&dir).unwrap().creation;
     let node = Node::start(&anvil).unwrap();
     let (a, b) = (
         Address::parse("0x1111111111111111111111111111111111111111").unwrap(),

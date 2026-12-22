@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use num_bigint::BigUint;
 use serde_json::{Value, json};
 
+use barchan::artifacts;
 use barchan::codegen;
 use barchan::evmtest;
 use barchan::mir::analysis::{admission, paths};
@@ -191,7 +192,7 @@ fn the_vectors_hold_the_rfc_rows() {
 fn run(dir: &Path, anvil: &Path, oracle: &str) -> evmtest::Report {
     let oracle = Oracle::parse(oracle).unwrap();
     let vectors = Vectors::parse(&example("word_div", "VECTORS")).unwrap();
-    evmtest::run_contract(dir, anvil, &oracle, &vectors, None).unwrap()
+    evmtest::run_contract(&artifacts::published(dir).unwrap(), anvil, &oracle, &vectors, None).unwrap()
 }
 
 fn published(tmp: &Path, name: &str, fixture: &str, crate_name: &str, solc: &Path) -> PathBuf {

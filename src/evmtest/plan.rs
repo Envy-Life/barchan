@@ -20,7 +20,7 @@ use crate::oracle::Oracle;
 use crate::oracle::words::Words;
 use crate::tools::anvil::{Node, Outcome};
 use crate::vectors::{self, Vectors};
-use crate::word::{from_limbs, limbs, max_of};
+use crate::word::{from_limbs, limbs, max_of, to_word};
 
 /// Rattle's host run of one item: each row's limb arguments and result scalars.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,14 +103,14 @@ fn endpoint(c: &Context, e: &Endpoint, report: &mut Report) -> Result<()> {
             });
             continue;
         }
-        let data: Vec<u8> = selector.iter().copied().chain(args.iter().flat_map(word)).collect();
+        let data: Vec<u8> = selector.iter().copied().chain(args.iter().flat_map(to_word)).collect();
         pending.push((args, independent, data));
     }
     let calls: Vec<(&[u8], u64)> = pending.iter().map(|(_, _, data)| (data.as_slice(), 0)).collect();
     let outcomes = c.node.call_batch(c.address, &calls)?;
     for ((args, independent, _), got) in pending.into_iter().zip(outcomes) {
         let want = match &independent {
-            Some(words) => Outcome::Returned(words.iter().flat_map(word).collect()),
+            Some(words) => Outcome::Returned(words.iter().flat_map(to_word).collect()),
             None => Outcome::Reverted(vec![]),
         };
         if got == want {
@@ -324,14 +324,6 @@ fn item_words(layout: &ItemLayout, scalars: &[u128]) -> Vec<BigUint> {
             }
         })
         .collect()
-}
-
-/// One 32-byte big-endian ABI word.
-fn word(v: &BigUint) -> [u8; 32] {
-    let bytes = v.to_bytes_be();
-    let mut w = [0u8; 32];
-    w[32 - bytes.len()..].copy_from_slice(&bytes);
-    w
 }
 
 fn show(args: &[BigUint]) -> String {

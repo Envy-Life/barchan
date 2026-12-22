@@ -8,7 +8,6 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -59,12 +58,6 @@ fn parse_json(out: &Output) -> Value {
             out.status.code()
         )
     })
-}
-
-/// Writes an executable shell script at `path`.
-fn write_script(path: &Path, body: &str) {
-    fs::write(path, body).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// Reads every file in `dir` (non-recursively) into a sorted `(filename -> bytes)` snapshot.
@@ -129,23 +122,29 @@ impl MockToolchain {
         fs::write(rattle_submodule.join("build/rattle"), b"").unwrap();
         fs::write(root.join("vendor/rattle/.git"), "gitdir: .git\n").unwrap();
 
-        write_script(&bin.join("git"), &format!("#!/bin/sh\necho \"{RATTLE_REVISION}\"\n"));
+        common::write_executable(&bin.join("git"), &format!("#!/bin/sh\necho \"{RATTLE_REVISION}\"\n"));
 
         let solc_ok = common::fake_solc(&bin);
         let solc_wrong = bin.join("solc-wrong");
-        write_script(
+        common::write_executable(
             &solc_wrong,
             "#!/bin/sh\necho \"solc, the solidity compiler commandline interface\"\necho \"Version: 0.8.29+commit.ab55807c.Linux.g++\"\n",
         );
 
         let anvil_bin = bin.join("anvil");
-        write_script(&anvil_bin, &format!("#!/bin/sh\necho \"anvil Version: {v}-v{v}\"\n", v = anvil::VERSION));
+        common::write_executable(
+            &anvil_bin,
+            &format!("#!/bin/sh\necho \"anvil Version: {v}-v{v}\"\n", v = anvil::VERSION),
+        );
 
         let forge_bin = bin.join("forge");
-        write_script(&forge_bin, &format!("#!/bin/sh\necho \"forge Version: {v}-v{v}\"\n", v = forge::VERSION));
+        common::write_executable(
+            &forge_bin,
+            &format!("#!/bin/sh\necho \"forge Version: {v}-v{v}\"\n", v = forge::VERSION),
+        );
 
         let bazel_bin = bin.join("bazel");
-        write_script(&bazel_bin, &format!("#!/bin/sh\necho \"bazel {MOCK_BAZEL_VERSION}\"\n"));
+        common::write_executable(&bazel_bin, &format!("#!/bin/sh\necho \"bazel {MOCK_BAZEL_VERSION}\"\n"));
 
         Self { module, bin, solc_ok, solc_wrong, anvil: anvil_bin, forge: forge_bin, bazel: bazel_bin }
     }

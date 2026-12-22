@@ -200,7 +200,9 @@ fn edited_wrapped_artifacts_fail_replay_before_deployment() {
     for (i, (what, tamper, needle)) in cases.iter().enumerate() {
         let dir = publish(&tmp.path().join(format!("case{i}")), &solc, "real-counter", Some(CONFIG));
         tamper.apply(&dir);
-        let err = match evmtest::run(&dir, Path::new("/nonexistent/anvil"), &oracle, None) {
+        let err = match artifacts::published(&dir)
+            .and_then(|p| evmtest::run(&p, Path::new("/nonexistent/anvil"), &oracle, None))
+        {
             Ok(_) => panic!("{what}: replay passed"),
             Err(e) => format!("{e:#}"),
         };
@@ -217,7 +219,7 @@ fn stored_fixtures_run_on_anvil() {
     for (fixture, k) in [("real-counter", 1), ("add_two", 2)] {
         let dir = publish(&tmp.path().join(fixture), &solc, fixture, Some(CONFIG));
         let oracle = Oracle::parse(&format!("increment add {k}")).unwrap();
-        let report = evmtest::run(&dir, &anvil, &oracle, None).unwrap();
+        let report = evmtest::run(&artifacts::published(&dir).unwrap(), &anvil, &oracle, None).unwrap();
         for p in &report.passed {
             println!("{fixture}: PASS {p}");
         }
@@ -255,7 +257,7 @@ fn mined_checks_catch_what_simulation_misses() {
         let yul = std::fs::read_to_string(dir.join("counter.yul")).unwrap();
         assert_eq!(yul.matches(from).count(), 1, "{what}: `{from}` must occur once");
         swap_bytecode(&dir, &solc, &yul.replace(from, to));
-        let report = evmtest::run(&dir, &anvil, &oracle, None).unwrap();
+        let report = evmtest::run(&artifacts::published(&dir).unwrap(), &anvil, &oracle, None).unwrap();
         assert!(report.failed.iter().any(|f| f.contains(needle)), "{what}: not caught; failures {:#?}", report.failed);
     }
 }

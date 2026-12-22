@@ -188,7 +188,9 @@ fn replay_rejects_a_policy_that_does_not_match_the_build() {
     m["outputs"]["EVM.json"]["sha256"] = json!(artifacts::sha256_hex(config(B).as_bytes()));
     write_manifest(&dir, &m);
     let oracle = Oracle::parse("increment add 1").unwrap();
-    let err = match evmtest::run(&dir, Path::new("/nonexistent/anvil"), &oracle, None) {
+    let err = match artifacts::published(&dir)
+        .and_then(|p| evmtest::run(&p, Path::new("/nonexistent/anvil"), &oracle, None))
+    {
         Ok(_) => panic!("replay passed with another policy"),
         Err(e) => format!("{e:#}"),
     };
@@ -205,7 +207,7 @@ fn caller_policies_run_on_anvil() {
     let mut runtimes = vec![];
     for (name, allowed) in [("a", A), ("b", B), ("c", "0x3333333333333333333333333333333333333333")] {
         let dir = publish(&tmp.path().join(name), &solc, &config(allowed));
-        let report = evmtest::run(&dir, &anvil, &oracle, None).unwrap();
+        let report = evmtest::run(&artifacts::published(&dir).unwrap(), &anvil, &oracle, None).unwrap();
         for p in &report.passed {
             println!("{name}: PASS {p}");
         }
@@ -251,7 +253,7 @@ fn the_matrix_catches_partial_and_hidden_policies() {
         let yul = std::fs::read_to_string(dir.join("counter.yul")).unwrap();
         assert_eq!(yul.matches(from).count(), 1, "{what}: `{from}` must occur once");
         swap_bytecode(&dir, &solc, &yul.replace(from, to));
-        let report = evmtest::run(&dir, &anvil, &oracle, None).unwrap();
+        let report = evmtest::run(&artifacts::published(&dir).unwrap(), &anvil, &oracle, None).unwrap();
         assert!(report.failed.iter().any(|f| f.contains(needle)), "{what}: not caught; failures {:#?}", report.failed);
     }
 }
