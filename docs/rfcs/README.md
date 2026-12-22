@@ -2,6 +2,8 @@
 
 Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) and run it as an Ethereum contract without losing what the proof says? Each RFC answers one narrower question with a small contract, a second fixture that changes the expected result, and evidence kept separate by layer.
 
+The [Solidity parity roadmap](../solidity-parity.md) proposes independent feature branches after the seven research waves. Each branch has its own wave numbers.
+
 ## Series
 
 | RFC | Question | Status | Depends on | Extended by | Evidence |
