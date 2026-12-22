@@ -1,0 +1,8 @@
+load("//:defs.bzl", "barchan_export")
+
+# contract.barchan imports the shared ledger, whose items are functions of the shared proved crate.
+barchan_export(
+    name = "evm",
+    crate = "//examples/batch_lib:batch_lib",
+    functions = ["move_balance", "spend"],
+)

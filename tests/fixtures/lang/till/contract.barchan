@@ -1,0 +1,121 @@
+// A joint till: two owners, a pause that either may set but only both may lift, and a quota for each recipient. It
+// was written after the language and the two example projects, by someone who had not written either.
+
+import { Ledger as Book, Payment } from "../batch_lib/ledger.barchan";
+import { Owned } from "../batch_lib/policy.barchan";
+
+enum Phase { Open, Paused, Lifting }
+
+abstract contract Joint is Owned {
+    storage private partner: address;
+
+    event PartnerChanged(next: address indexed);
+
+    constructor(second: address) {
+        require(second != address(0));
+        partner = second;
+        emit PartnerChanged(second);
+    }
+
+    fn authorized(who: address) internal view virtual override -> bool {
+        return who == partner || super.authorized(who);
+    }
+
+    fn partnerOf() external view -> address {
+        return partner;
+    }
+
+    fn setPartner(next: address) external {
+        require(caller == partner);
+        partner = next;
+        emit PartnerChanged(next);
+    }
+}
+
+abstract contract Pausable is Owned {
+    storage private phase: Phase;
+    storage private lifter: address;
+
+    event PhaseChanged(from: Phase, to: Phase indexed, by: address);
+
+    fn move_to(next: Phase) private {
+        let old = phase;
+        phase = next;
+        emit PhaseChanged(old, next, caller);
+    }
+
+    fn authorized(who: address) internal view virtual override -> bool {
+        return phase == Phase.Open && super.authorized(who);
+    }
+
+    /// Whether `who` may pause: the policy without the pause.
+    fn member(who: address) internal view virtual -> bool;
+
+    fn pause() external {
+        require(member(caller));
+        require(phase != Phase.Paused);
+        move_to(Phase.Paused);
+        lifter = address(0);
+    }
+
+    /// The first call asks to lift the pause. Another member's call then lifts it.
+    fn lift() external {
+        require(member(caller));
+        if phase == Phase.Paused {
+            lifter = caller;
+            move_to(Phase.Lifting);
+            return;
+        }
+        require(phase == Phase.Lifting && caller != lifter);
+        move_to(Phase.Open);
+    }
+
+    fn phaseOf() external view -> Phase {
+        return phase;
+    }
+}
+
+abstract contract Quota is Book {
+    storage private used: address => uint16;
+    storage private most: uint16;
+
+    constructor(m: uint16) {
+        most = m;
+    }
+
+    fn before_payment(from: address, payment: Payment) internal view virtual override {
+        super.before_payment(from, payment);
+        assert(payment.to != this);
+        require(payment.to == from || uint256(used[payment.to]) + payment.amount <= most_wide());
+    }
+
+    fn most_wide() private view -> uint256 {
+        return most;
+    }
+
+    fn charge(to: address, by: uint16) external {
+        only_owner();
+        used[to] += by;
+    }
+
+    fn usedBy(to: address) external view -> uint16 {
+        return used[to];
+    }
+}
+
+contract Till is Joint, Pausable, Quota {
+    constructor(a: address, b: address, supply: uint256, most: uint16) Owned(a) Joint(b) Book(b, supply) Quota(most) { }
+
+    fn authorized(who: address) internal view override(Joint, Pausable, Owned) -> bool {
+        return super.authorized(who);
+    }
+
+    fn member(who: address) internal view override -> bool {
+        return Joint.authorized(who);
+    }
+
+    fn setOwner(next: address) public override {
+        require(next != caller);
+        super.setOwner(next);
+    }
+}

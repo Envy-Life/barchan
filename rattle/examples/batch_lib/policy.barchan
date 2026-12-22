@@ -1,0 +1,43 @@
+// Who may use a contract. Both `batch` and `batch_alt` import this file.
+
+interface IOwned {
+    fn owner() external view -> address;
+    fn setOwner(next: address) external;
+}
+
+/// One owner. A derived contract widens `authorized` to admit other callers; `only_owner` stays the owner's alone.
+abstract contract Owned is IOwned {
+    storage private admin: address;
+
+    event OwnerChanged(previous: address indexed, next: address indexed);
+
+    constructor(first: address) {
+        require(first != address(0));
+        admin = first;
+        emit OwnerChanged(address(0), first);
+    }
+
+    fn owner() external view -> address {
+        return admin;
+    }
+
+    /// The policy: whether `who` may use the functions that `only_authorized` guards.
+    fn authorized(who: address) internal view virtual -> bool {
+        return who == admin;
+    }
+
+    fn only_authorized() internal view {
+        require(authorized(caller));
+    }
+
+    fn only_owner() internal view {
+        require(caller == admin);
+    }
+
+    fn setOwner(next: address) public virtual {
+        only_owner();
+        require(next != address(0));
+        emit OwnerChanged(admin, next);
+        admin = next;
+    }
+}

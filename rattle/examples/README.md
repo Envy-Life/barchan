@@ -6,7 +6,7 @@ Each directory is one Rattle crate that `barchan` builds and tests as a contract
 - `src/` and `proofs/`, the Rattle source and its proofs;
 - `ORACLE`, the independent expectation, one line per function or endpoint;
 - `VECTORS` or `SCENARIOS`, for a contract plan whose inputs cannot be enumerated;
-- an optional configuration: `EVM.json` or `CONTRACT`, never both;
+- an optional configuration: one of `EVM.json`, `CONTRACT` and `contract.barchan`;
 - for a multi-contract `SCENARIOS` file, a `SETS` file that names where each contract's artifacts come from.
 
 | Configuration | Contract | Reference |
@@ -18,10 +18,17 @@ Each directory is one Rattle crate that `barchan` builds and tests as a contract
 | `CONTRACT` and `SCENARIOS` | A stateful plan with storage, events and a constructor, tested by transactions ([RFC 0006](../../docs/rfcs/0006-stateful-contracts.md), [0007](../../docs/rfcs/0007-erc20.md), [0017](../../docs/rfcs/0017-wave-3-contract-authoring.md)) | [`ledger`](ledger), [`token`](token), [`managed_token`](managed_token) |
 | `CONTRACT` with `divmod`, and `VECTORS` | Division by any nonzero `uint256`: the unproved `divmod` builtin computes a certificate that a proved item checks ([RFC 0018](../../docs/rfcs/0018-wave-4-amm.md)) | [`word_div`](word_div) |
 | `CONTRACT` with `extern`, `SETS` and a multi-contract `SCENARIOS` | A contract that calls other deployed contracts, tested with them in one world ([RFC 0018](../../docs/rfcs/0018-wave-4-amm.md)) | [`pool`](pool) |
+| `contract.barchan` | A program in one or more files, with whole values, structs, loops and inheritance ([RFC 0030](../../docs/rfcs/0030-lang.md), [language](../../docs/language.md)) | [`batch`](batch), importing [`batch_lib`](batch_lib) |
 
 The formats are documented with the code that reads them: `ORACLE` in [`src/oracle/mod.rs`](../../src/oracle/mod.rs), `VECTORS` in [`src/vectors.rs`](../../src/vectors.rs), `SCENARIOS` in [`src/scenarios.rs`](../../src/scenarios.rs) and `CONTRACT` in [`src/declare/mod.rs`](../../src/declare/mod.rs). A multi-contract `SCENARIOS` file is documented in [`src/scenarios/deployments.rs`](../../src/scenarios/deployments.rs) and `SETS` in [`src/scenarios/sets.rs`](../../src/scenarios/sets.rs).
 
 Every example needs a `<name>_alt` crate that changes the expected result, so a check that ignores the change fails. `scripts/evidence-report.sh` picks up every directory here; there is no list to update.
+
+## Programs (RFC 0030)
+
+[`batch`](batch) and [`batch_alt`](batch_alt) pay up to four recipients in one call, or none of them. Both import the ledger and the access policy from [`batch_lib`](batch_lib) and export its two proved functions, so neither copies any source. `batch_alt` widens the policy, caps each payment and changes what an owner change does.
+
+`build` proves the functions a program declares as `item`, and lists the program functions that have no proof. `test` refuses a program, since there is no `ORACLE` for one. The Solidity peers, the independent model and the replay command are in [`tests/fixtures/lang/`](../../tests/fixtures/lang/README.md).
 
 ## Several contracts (RFC 0018)
 

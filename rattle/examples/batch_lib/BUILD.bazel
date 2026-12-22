@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The functions that ledger.barchan calls. Each project that imports the ledger exports them from this one proved
+# crate, so this package has no `evm` target of its own.
+rattle_library(
+    name = "batch_lib",
+    visibility = ["//visibility:public"],
+)
