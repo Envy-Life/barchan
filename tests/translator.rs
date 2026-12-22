@@ -149,6 +149,19 @@ fn corrupt_and_mismatched_exports_are_rejected() {
     assert!(err.contains("exported twice"), "{err}");
 }
 
+/// RFC 0028: an export from before the rename names the migration guide, for both the header and the adapter.
+#[test]
+fn a_pre_rename_export_points_to_the_migration_guide() {
+    let good = text("counter");
+    let header = format!("{:#}", export::parse(&good.replace("barchan-mir", "rattle-evm-mir")).unwrap_err());
+    assert!(
+        header.contains("predates the Barchan rename") && header.contains("docs/migrating-to-barchan.md"),
+        "{header}"
+    );
+    let adapter = format!("{:#}", export::parse(&good.replace("barchan-export", "rattle-evm-export")).unwrap_err());
+    assert!(adapter.contains("unsupported adapter"), "{adapter}");
+}
+
 #[test]
 fn outside_the_subset_is_rejected_after_parsing() {
     let good = text("counter");

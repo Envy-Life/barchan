@@ -146,6 +146,7 @@ known_checks+=(
   shellcheck
   rustdoc
   check-docs
+  check-names
   translate-counter
   translate-add_two
   lean-translated-counter
@@ -238,7 +239,7 @@ category_of() {
     test-* | build-json-binding | failure-cases | first-contract) echo compiler ;;
     lean-* | *-mutants | replay-* | opcodes | anvil-* | compare-evidence) echo proof ;;
     deployments-* | benchmark-* | cargo-test-ignored) echo evm ;;
-    doctor | cargo-* | shellcheck | rustdoc | check-docs | translate-*) echo translator ;;
+    doctor | cargo-* | shellcheck | rustdoc | check-docs | check-names | translate-*) echo translator ;;
     *) die "no category defined for check $1" ;;
   esac
 }
@@ -627,6 +628,7 @@ check shellcheck shellcheck -x scripts/*.sh verification/*.sh examples/foundry-f
   verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh
 check rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 check check-docs python3 -I scripts/check-docs.py
+check check-names python3 -I scripts/check-names.py
 
 # 3. Lean: the RFC 0005 theorems on translated and on proved runtimes.
 translated=$out/translated

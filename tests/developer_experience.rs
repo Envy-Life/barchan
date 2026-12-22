@@ -41,6 +41,11 @@ fn cli() -> Command {
     ] {
         cmd.env_remove(var);
     }
+    for (var, _) in std::env::vars_os() {
+        if var.to_string_lossy().starts_with("RATTLE_EVM_") {
+            cmd.env_remove(var);
+        }
+    }
     cmd
 }
 
@@ -715,4 +720,44 @@ fn diagnostic_edge_cases_avoid_false_positive_categories() {
     let body = parse_json(&out);
     assert_eq!(body["artifacts"]["status"], "stale");
     assert_eq!(body["artifacts"]["preserved"], false);
+}
+
+/// RFC 0028: a project, schema or environment from before the Barchan rename is rejected with a pointer to
+/// the migration guide, before any file is written.
+#[test]
+fn legacy_names_are_rejected_before_anything_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let legacy = r#"{"schema":"rattle-evm.project/1","name":"counter","functions":["increment"]}"#;
+    let current = r#"{"schema":"barchan.project/1","name":"counter","functions":["increment"]}"#;
+    let cases: [(&str, &[(&str, &str)], &str); 3] = [
+        ("only_legacy", &[("rattle-evm.json", legacy)], "rename it to barchan.json"),
+        ("both", &[("rattle-evm.json", legacy), ("barchan.json", current)], "both exist"),
+        ("mixed_schema", &[("barchan.json", legacy)], "predates the Barchan rename"),
+    ];
+    for (name, files, expected) in cases {
+        let proj = tmp.path().join(name);
+        fs::create_dir_all(&proj).unwrap();
+        fs::write(proj.join("ORACLE"), "increment 1 -> 2\n").unwrap();
+        for (file, body) in files {
+            fs::write(proj.join(file), body).unwrap();
+        }
+        let before = snapshot_dir(&proj);
+        for args in [&["status"][..], &["build"][..], &["init"][..]] {
+            if args[0] == "init" && name == "mixed_schema" {
+                continue;
+            }
+            let out = cli().args(args).arg(&proj).output().unwrap();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(!out.status.success(), "{name} {args:?} should fail");
+            assert!(stderr.contains(expected), "{name} {args:?}: expected `{expected}` in:\n{stderr}");
+            assert!(stderr.contains("docs/migrating-to-barchan.md"), "{name} {args:?}:\n{stderr}");
+            assert_eq!(snapshot_dir(&proj), before, "{name} {args:?} changed the project");
+        }
+    }
+
+    let out = cli().env("RATTLE_EVM_SOLC", "/nowhere/solc").args(["--format", "json", "doctor"]).output().unwrap();
+    assert!(!out.status.success());
+    let report = parse_json(&out);
+    let text = report.to_string();
+    assert!(text.contains("RATTLE_EVM_SOLC -> BARCHAN_SOLC"), "{text}");
 }

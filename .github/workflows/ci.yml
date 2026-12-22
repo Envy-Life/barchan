@@ -44,4 +44,5 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       - run: shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh
       - run: python3 -I scripts/check-docs.py
+      - run: python3 -I scripts/check-names.py
       - run: scripts/test-evidence-report.sh

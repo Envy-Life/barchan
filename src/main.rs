@@ -527,6 +527,9 @@ fn main() -> ExitCode {
     let format = cli.format;
     let command_name = command_name(&cli.command);
     let module_hint = module_hint(&cli.command);
+    if let Err(fail) = barchan::legacy::check_env().at_stage(Stage::Config) {
+        return emit_failure(format, command_name, module_hint.as_deref(), fail);
+    }
 
     if let Cmd::Watch { target, tools, test, interval_ms, debounce_ms, max_runs } = cli.command {
         let cfg = WatchConfig {

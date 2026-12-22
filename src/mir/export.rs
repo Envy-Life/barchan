@@ -236,6 +236,11 @@ pub fn parse(text: &str) -> Result<Export> {
 }
 
 fn parse_lines(l: &mut Lines) -> Result<Export> {
+    if let Some((_, first)) = l.lines.clone().next()
+        && crate::legacy::is_legacy_id(first)
+    {
+        bail!("the export header `{first}` is not `{MAGIC}`{}", crate::legacy::schema_note(first));
+    }
     let schema: u32 = decimal(l.exactly(MAGIC, 1)?[0])?;
     let Some((_, version)) = SCHEMAS.iter().find(|(s, _)| *s == schema) else {
         let known: Vec<String> = SCHEMAS.iter().map(|(s, _)| s.to_string()).collect();

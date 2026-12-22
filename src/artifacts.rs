@@ -426,7 +426,12 @@ pub fn read_verified(dir: &Path) -> Result<Value> {
     let manifest =
         wrapper::parse_strict_json(&bytes).with_context(|| format!("{} is not valid JSON", path.display()))?;
     if manifest["schema"] != SCHEMA_2 && !layered(&manifest["schema"]) {
-        bail!("{} has schema {}, expected {SCHEMA_2}, {SCHEMA_3} or {SCHEMA_4}", path.display(), manifest["schema"]);
+        bail!(
+            "{} has schema {}, expected {SCHEMA_2}, {SCHEMA_3} or {SCHEMA_4}{}",
+            path.display(),
+            manifest["schema"],
+            crate::legacy::schema_note(&manifest["schema"].to_string())
+        );
     }
     let outputs = manifest["outputs"].as_object().with_context(|| format!("{} lists no outputs", path.display()))?;
     for (name, entry) in outputs {
