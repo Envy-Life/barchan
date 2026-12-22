@@ -2,23 +2,25 @@
 
 Pass `--format json` to any `rattle-evm` subcommand to emit structured JSON on `stdout` instead of terminal prose. This contract lets coding agents, CI scripts and automated harnesses inspect failures, artifact freshness and verification coverage without scraping human text.
 
-`--format` is a global flag (`human` by default, or `json`). All JSON schemas and classifications live in [`src/diagnostics.rs`](../src/diagnostics.rs) and [`src/project.rs`](../src/project.rs).
+`--format` is a global flag (`human` by default, or `json`). All JSON schemas and classifications live in [`src/diagnostics.rs`](../src/diagnostics.rs), [`src/project.rs`](../src/project.rs) and [`src/verify/`](../src/verify/).
 
 ## Schemas
 
-`rattle-evm` defines three versioned JSON schemas for developer workflows:
+`rattle-evm` defines five versioned JSON schemas for developer and reviewer workflows:
 
 | Schema | Producer / file | Purpose |
 | --- | --- | --- |
 | `rattle-evm.diagnostic/1` | Every non-watch CLI subcommand with `--format json` (including CLI usage errors) | Single-object result or failure envelope |
 | `rattle-evm.watch-event/1` | `rattle-evm watch --format json` | Newline-delimited JSON (NDJSON) stream, one object per build cycle |
 | `rattle-evm.project/1` | `rattle-evm.json` in a standalone author project | Standalone project manifest |
+| `rattle-evm.portable-evidence/1` | `evidence.json` written by `rattle-evm evidence --out <dir>` | Path-free portable evidence bundle with five canonical recomputable identities |
+| `rattle-evm.verification/1` | `rattle-evm verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
 
 ---
 
 ### Command envelope (`rattle-evm.diagnostic/1`)
 
-Every non-watch subcommand (`init`, `status`, `build`, `test`, `translate`, `test-artifacts`, `test-deployments`, `doctor`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `rattle-evm` emits the same envelope with `command: "cli"` and `exit_code: 2`.
+Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `verify`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `diff`, `replay`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `rattle-evm` emits the same envelope with `command: "cli"` and `exit_code: 2`.
 
 | Field | Type | Always present | Description |
 | --- | --- | --- | --- |
@@ -47,7 +49,7 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `translate`, `tes
 | Field | Type | Description |
 | --- | --- | --- |
 | `category` | string | One of the 14 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
-| `stage` | string | One of the 15 pipeline stages in [Pipeline stages](#pipeline-stages). |
+| `stage` | string | One of the 17 pipeline stages in [Pipeline stages](#pipeline-stages). |
 | `message` | string | Concise summary of the failure. |
 | `location` | object or `null` | `{ "file": string, "line": integer|null, "column": integer|null }` (1-indexed line and column when known). Staged paths such as `gen/project/<name>/` are stripped so `file` names the author's own file. |
 | `obligation` | string or `null` | Failing proof goal(s) and counterexamples for `proof_failure` and `guard_proof_failure`, when extractable. |
@@ -63,6 +65,8 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `translate`, `tes
 | `status` | `{ "project", "status", "dir", "proof_status", "changed_inputs": string[] }` |
 | `build`, `translate` | `{ "crate", "target", "dir", "functions": [{ "signature", "selector" }], "creation_len", "runtime_len" }` |
 | `test`, `test-artifacts`, `test-deployments` | `{ "passed": integer, "failed": 0, "record"?: string }` |
+| `evidence` | `{ "bundle_dir", "evidence_json", "artifact_dir", "identities" }` |
+| `verify` | Full `rattle-evm.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`) |
 | `doctor` | `{ "module", "checks": [{ "check", "ok": true }] }` |
 
 ---
@@ -134,7 +138,7 @@ Every process exit code in `0..=10` and every `diagnostic.category` value is sta
 
 ## Pipeline stages
 
-Every `diagnostic.stage` names one of 15 `snake_case` stages matching [`src/diagnostics.rs`](../src/diagnostics.rs) and the pipeline in [`docs/architecture.md`](architecture.md#the-pipeline):
+Every `diagnostic.stage` names one of 17 `snake_case` stages matching [`src/diagnostics.rs`](../src/diagnostics.rs) and the pipeline in [`docs/architecture.md`](architecture.md#the-pipeline):
 
 | Stage | Description |
 | --- | --- |
@@ -152,6 +156,8 @@ Every `diagnostic.stage` names one of 15 `snake_case` stages matching [`src/diag
 | `publication` | Re-checking input snapshots, writing `build.json` and atomically publishing `<out>/<crate>/` (or checking `--record` placement). |
 | `host_run` | Executing exported functions in Rattle's host interpreter. |
 | `evm_test` | Deploying and checking bytecode on a disposable loopback Anvil node. |
+| `evidence` | Packaging a current proved build into a portable evidence bundle (`rattle-evm evidence`). |
+| `verify` | Independently reproducing and verifying claims from committed sources and evidence (`rattle-evm verify`). |
 | `watch` | Capturing snapshots and waiting for edits in `rattle-evm watch`. |
 
 ## Artifact status semantics
@@ -186,19 +192,20 @@ Every envelope includes `verification_layer` so callers never conflate an unchec
 | `unchecked_translation` | boolean | `true` only for `translate`, which lowers a MIR export directly without checking any Rattle proof. |
 | `host_run` | boolean | `true` only when exported functions ran in Rattle's host interpreter (`test` on pure, wrapper or stateless contract-plan crates). |
 | `evm_test` | boolean | `true` only when bytecode was deployed and checked against an oracle on loopback Anvil. |
-| `lean_proof` | string | Always `"none"` from the `rattle-evm` CLI. |
+| `lean_proof` | string | `"none"` for normal compiler/test subcommands; `"proved"` or `"unchecked"` when `rattle-evm verify` succeeds (depending on whether `lean_runtime_proof` ran and passed or was skipped/outside the supported single-contract families). |
 | `lean_note` | string | Constant reminder: `"Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."` |
 
 Values set on success by command:
 
 | Command | `checked_build` | `unchecked_translation` | `host_run` | `evm_test` | `lean_proof` |
 | --- | --- | --- | --- | --- | --- |
-| `init`, `doctor`, `status` | `false` | `false` | `false` | `false` | `"none"` |
+| `init`, `doctor`, `status`, `evidence` | `false` | `false` | `false` | `false` | `"none"` |
 | `build` | `true` | `false` | `false` | `false` | `"none"` |
 | `translate` | `false` | `true` | `false` | `false` | `"none"` |
 | `test` (pure, wrapper, stateless plan) | `true` | `false` | `true` | `true` | `"none"` |
 | `test` (stateful plan / multi-contract) | `true` | `false` | `false` | `true` | `"none"` |
 | `test-artifacts`, `test-deployments` | `false` | `false` | `false` | `true` | `"none"` |
+| `verify` | `true` | `false` | `false` | `false` (`deployment_check` compares installed runtime bytes rather than running an Anvil oracle matrix) | `"proved"` or `"unchecked"` |
 | Any failed command (`ok: false`) | `false` | `false` | `false` | `false` | `"none"` |
 
 ## Examples

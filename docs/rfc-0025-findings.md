@@ -2,7 +2,9 @@
 
 **Date** 2026-12-21 · **Baseline** `7bf9b85` · **RFC** [0025 · Verified optimization](rfcs/0025-verified-optimization.md) · **Evidence** [`verification/evidence/rfc-0025/`](../verification/evidence/rfc-0025/README.md)
 
-This report answers RFC 0025's question for the opt-in `optimized` profile, which runs solc 0.8.30 on Cancun with `"optimizer": {"enabled": true, "runs": 200}`. It covers which optimized bytes Lean checked, what guarantees carry over and what the profile costs. The [evidence README](../verification/evidence/rfc-0025/README.md) has every command, table and digest. This page states the conclusions and their limits.
+This report answers RFC 0025's question for the opt-in `optimized` profile, which runs solc 0.8.30 on Cancun with `"optimizer": {"enabled": true, "runs": 200}`. It covers which optimized bytes Lean checked, what guarantees carry over and what the profile costs. The [evidence README](../verification/evidence/rfc-0025/README.md) has every command, table and digest. This page states the conclusions and their limits at baseline `7bf9b85`.
+
+> **Update (Wave 7 / [RFC 0026 findings](rfc-0026-findings.md)):** RFC 0026 subsequently added `ADDMOD` (`0x08`) and `NOT` (`0x19`) to `Evm.lean` (with 28 new Anvil conformance programs) and proved Wave 5 three-contract swap settlement on the exact optimized `pool` (`4,040` B), `token` (`1,285` B) and `token_alt` (`1,286` B) runtimes in both swap directions and both token orders (`Proof/SwapSettlementOpt.lean`, bound via `verification/check.sh --swap`). The recommendation to keep `default` as the default profile remains unchanged because creation proofs, full Wave 6 lifecycle proofs (`check.sh --exchange`), and Wave 7 automatic single-contract proofs cover only the default profile.
 
 ## Recommendation
 
