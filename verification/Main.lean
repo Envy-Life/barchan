@@ -216,6 +216,19 @@ def bindExchangeCmd (poolDir poolSums xDir xSums yDir ySums : System.FilePath)
     (poolAddr xAddr yAddr : String) : IO UInt32 :=
   bindThreeContractCmd Binder.bindExchange poolDir poolSums xDir xSums yDir ySums poolAddr xAddr yAddr
 
+private def renderAutoAudit (theorems : List String) : String :=
+  let names := ", ".intercalate (theorems.map fun t => "``" ++ t)
+  "import Lean\n" ++
+  "import AutoProof\n\n" ++
+  "open Lean Elab Command in\n" ++
+  "#eval show CommandElabM Unit from do\n" ++
+  "  let allowed := [``propext, ``Classical.choice, ``Quot.sound]\n" ++
+  "  for n in [" ++ names ++ "] do\n" ++
+  "    let axs ← liftCoreM (collectAxioms n)\n" ++
+  "    IO.println s!\"AXIOMS {n} {axs.toList}\"\n" ++
+  "    for a in axs do\n" ++
+  "      unless allowed.contains a do throwError \"FORBIDDEN axiom {a} in {n}\"\n"
+
 def bindCmd (dir : System.FilePath) (digestFile : System.FilePath) : IO UInt32 := do
   let some digests := parseDigests (← IO.FS.readFile digestFile)
     | mismatch "DIGEST_MISMATCH" "the directory holds a file whose name cannot be digested plainly"
@@ -239,8 +252,9 @@ def bindCmd (dir : System.FilePath) (digestFile : System.FilePath) : IO UInt32 :
   match Binder.bindArtifacts inputs with
   | .error m => mismatch m.code m.detail
   | .ok b =>
-    IO.println (Json.compress (Json.mkObj [
+    let baseFields : List (String × Json) := [
       ("k", toJson b.k), ("kind", toJson b.kind), ("theorem", toJson b.theorem_),
+      ("proof_mode", toJson b.proofMode),
       ("creation_theorem", toJson b.creationTheorem), ("allowed", toJson b.allowed), ("crate", toJson b.crate),
       ("target", toJson b.target), ("compiler", toJson b.compiler),
       ("profile", toJson b.profile), ("evm", b.evm),
@@ -248,7 +262,21 @@ def bindCmd (dir : System.FilePath) (digestFile : System.FilePath) : IO UInt32 :
         ("status", b.sourceProof.getObjValD "status"),
         ("verified_here", false),
         ("basis", "claimed by build.json; this checker does not re-run the Rattle source or guard proofs"),
-        ("manifest", b.sourceProof)])]))
+        ("manifest", b.sourceProof)])]
+    let autoFields : List (String × Json) :=
+      if b.proofMode == "automatic" then
+        let thms := b.theorems.getD [b.theorem_]
+        [("family", toJson b.family),
+         ("lean_mir_term", toJson b.leanMirTerm),
+         ("theorems", toJson thms),
+         ("assumptions", toJson (b.assumptions.getD [])),
+         ("auto_proof_source", toJson b.autoProofSource),
+         ("auto_audit_source", toJson (renderAutoAudit thms))]
+      else
+        match b.leanMirTerm with
+        | some t => [("lean_mir_term", toJson t)]
+        | none => []
+    IO.println (Json.compress (Json.mkObj (baseFields ++ autoFields)))
     pure 0
 
 /-- The comparison matrix: all 256 canonical arguments with zero value, then malformed calls. -/

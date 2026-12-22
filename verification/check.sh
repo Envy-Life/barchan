@@ -131,6 +131,7 @@ forbidden_re='\bsorry\b|native_decide|bv_decide|(^|[[:space:]])(private[[:space:
 cd "$here"
 mkdir -p .lake
 exec 9>>.lake/.check.lock
+cached_lean_path=""
 if [[ -n $prepared_env ]]; then
   [[ -d $prepared_env ]] || die "--prepared-env $prepared_env is not a directory"
   for f in axioms.txt environment leanchecker_result lean_path unbound.json; do
@@ -143,6 +144,7 @@ if [[ -n $prepared_env ]]; then
   cp "$prepared_env/axioms.txt" "$work/axioms.txt"
   environment=$(<"$prepared_env/environment")
   leanchecker_result=$(<"$prepared_env/leanchecker_result")
+  cached_lean_path=$(<"$prepared_env/lean_path")
 else
   if command -v flock >/dev/null 2>&1; then
     flock 9
@@ -394,6 +396,139 @@ digest_dir "$artifacts" "$work/sha256sums"
 
 theorem=$(jq -r .theorem "$work/binding.json")
 kind=$(jq -r .kind "$work/binding.json")
+proof_mode=$(jq -r '.proof_mode // "registered"' "$work/binding.json")
+
+# --- Automatic kernel-checked proof (RFC 0026). -------------------------------------------------
+if [[ $proof_mode == automatic ]]; then
+  [[ -z $deployment ]] || die "--deployment applies only to a token build"
+  jq -r .auto_proof_source "$work/binding.json" >"$work/AutoProof.lean"
+  jq -r .auto_audit_source "$work/binding.json" >"$work/AutoAudit.lean"
+  auto_scan=0
+  grep -rnE "$forbidden_re" "$work/AutoProof.lean" >"$work/auto-forbidden.txt" || auto_scan=$?
+  case $auto_scan in
+    0) cat "$work/auto-forbidden.txt" >&2; mismatch AXIOM_FORBIDDEN "the generated AutoProof.lean uses a forbidden construct" ;;
+    1) ;;
+    *) die "could not scan generated AutoProof.lean" ;;
+  esac
+  if [[ -z $cached_lean_path ]]; then
+    cached_lean_path=$(lake env printenv LEAN_PATH)
+  fi
+  LEAN_PATH="$cached_lean_path" lean -R "$work" -o "$work/AutoProof.olean" "$work/AutoProof.lean" >"$work/autoproof.log" 2>&1 || {
+    cat "$work/autoproof.log" >&2
+    mismatch KERNEL_CHECK "generated AutoProof.lean failed Lean kernel checking"
+  }
+  LEAN_PATH="$work:$cached_lean_path" leanchecker AutoProof >"$work/auto-leanchecker.log" 2>&1 &
+  lc_pid=$!
+  LEAN_PATH="$work:$cached_lean_path" lean "$work/AutoAudit.lean" >"$work/auto-axioms.txt" 2>&1 &
+  audit_pid=$!
+  lc_rc=0
+  audit_rc=0
+  wait "$lc_pid" || lc_rc=$?
+  wait "$audit_pid" || audit_rc=$?
+  if ((lc_rc != 0)); then
+    cat "$work/auto-leanchecker.log" >&2
+    mismatch KERNEL_CHECK "leanchecker rejected generated AutoProof.olean"
+  fi
+  if ((audit_rc != 0)); then
+    cat "$work/auto-axioms.txt" >&2
+    mismatch AXIOM_FORBIDDEN "a generated AutoProof theorem depends on a non-standard axiom"
+  fi
+  cat "$work/auto-axioms.txt" >>"$work/axioms.txt"
+
+  mapfile -t auto_theorems < <(jq -r '.theorems[]' "$work/binding.json")
+  ((${#auto_theorems[@]} > 0)) || die "automatic binding returned no theorems"
+  auto_axioms_json=$(axioms_json "${auto_theorems[@]}") || die "missing axiom audit line for a generated theorem"
+  axioms=$(axioms_of "$theorem")
+  load_unbound_json
+  creation_theorem=$(jq -r '.creation_theorem // empty' "$work/binding.json")
+  creation_axioms=""
+  creation_sha=""
+  if [[ -n $creation_theorem ]]; then
+    creation_axioms=$(axioms_of "$creation_theorem")
+    creation_sha=$(bytes_sha "$artifacts/creation.hex")
+  fi
+  runtime_sha=$(bytes_sha "$artifacts/runtime.hex")
+  model_revision
+  auto_leanchecker="$leanchecker_result; ok: AutoProof.olean"
+
+  jq -n \
+    --slurpfile b "$work/binding.json" \
+    --arg toolchain "$(cat lean-toolchain)" \
+    --arg lean "$lean_version" \
+    --arg revision "$revision" \
+    --arg axioms "$axioms" \
+    --arg runtime_sha "$runtime_sha" \
+    --arg creation_axioms "$creation_axioms" \
+    --arg creation_sha "$creation_sha" \
+    --arg dir "$artifacts" \
+    --arg leanchecker "$auto_leanchecker" \
+    --arg environment "$environment" \
+    --arg unbound_scope "$unbound_scope" \
+    --argjson theorem_axioms "$auto_axioms_json" \
+    --argjson unbound "$unbound_json" \
+    --rawfile sums "$work/sha256sums" \
+    'def list: ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0));
+    ($b[0].family) as $family |
+    {
+      schema: "rattle-evm.runtime-proof/1",
+      result: "proved",
+      proof_mode: "automatic",
+      family: $family,
+      theorem: $b[0].theorem,
+      theorems: $b[0].theorems,
+      theorem_axioms: $theorem_axioms,
+      lean_mir_term: $b[0].lean_mir_term,
+      mir_link: "RattleVerify.AutoMir.analyze_sound",
+      k: $b[0].k,
+      kind: $b[0].kind,
+      profile: { name: $b[0].profile, evm: $b[0].evm },
+      kernel_check: {
+        lake_build: "ok",
+        leanchecker: $leanchecker,
+        environment_sha256: $environment,
+        axioms: ([$theorem_axioms[].axioms[]] | unique)
+      },
+      toolchain: $toolchain,
+      lean: $lean,
+      model_revision: $revision,
+      artifact: {
+        dir: $dir, crate: $b[0].crate, target: $b[0].target, compiler: $b[0].compiler,
+        files: ($sums | split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add),
+        runtime_bytes_sha256: $runtime_sha
+      },
+      source_proof: $b[0].source_proof,
+      hypotheses: $b[0].assumptions,
+      assumptions: $b[0].assumptions,
+      scope: (if $family == "stored-counter" then
+        "Automatic kernel-checked RFC 0026 proof over these exact runtime and creation bytes on the RattleVerify.Evm Cancun-subset model (runTx with fuel 256, create with fuel 8). Proves exact agreement with AutoMir.ofStoredMir on every valid single-frame call (get() and increment(), invalid slot values ≥ 256, nonzero value, malformed calldata), read-only get(), untouched slots k ≠ 0, full rollback on revert, and multi-call sequence preservation of CounterRel. Excludes gas accounting (including EIP-2200 SSTORE stipend), multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
+      elif $family == "pure-u16-piecewise" then
+        "Automatic kernel-checked RFC 0026 proof over these exact runtime and creation bytes on the RattleVerify.Evm Cancun-subset model (runTx with fuel 256, create with fuel 8). Proves exact agreement with AutoMir.ofPureMir derived directly from the operational semantics of the exported piecewise u16 MIR function (including strict overflow/underflow reverts, short-circuit branch evaluation, canonical 36-byte ABI decoding, untouched storage on every slot, and empty logs). Excludes gas accounting, multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
+      else
+        "Automatic kernel-checked RFC 0026 proof over these exact runtime bytes on the RattleVerify.Evm Cancun-subset model (runTx with fuel 256). Proves exact agreement with AutoMir.ofPureMir derived directly from the operational semantics of the exported MIR function (including strict overflow reverts, canonical 36-byte ABI decoding, untouched storage on every slot, and empty logs). Excludes gas accounting, multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
+      end),
+      trusted: [
+        "RattleVerify.Binder.parseAutoMir: unproved mapping of mir.txt text to an AutoMir.Func term",
+        "RattleVerify.Binder.selectorOf: Keccak-256 ABI selector derivation checked against build.json and abi.json",
+        "compiled execution of the binder (manifest, ABI and digest comparisons)",
+        "sha256sum for integrity digests",
+        "the RattleVerify.Evm model as a description of Cancun for these opcodes",
+        "profile (evm) is claimed by build.json; automatic proofs verify runtime.hex directly and do not re-run solc",
+        "source proof status is claimed by build.json and is not re-checked here"
+      ],
+      unbound_theorems: { scope: $unbound_scope, theorems: $unbound }
+    }
+    + (if ($b[0].creation_theorem // "") != "" then {
+        creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha }
+      } else {} end)
+    + (if $family == "stored-counter" then {
+        configuration: { kind: "stored-counter", slot: 0 }
+      } else {} end)' >"$work/report.json"
+  publish_report "$work/report.json"
+  echo "proved: $theorem${creation_theorem:+ and $creation_theorem} (automatic, family=$(jq -r .family "$work/binding.json"); source proof claimed $(jq -r .source_proof.status "$work/binding.json") by build.json, not re-checked)"
+  echo "report: $out/report.json"
+  exit 0
+fi
+
 # --- A token build: its deployment record must agree with the model and the specification. ----
 replay_steps=0
 if [[ $kind == token ]]; then
@@ -478,7 +613,7 @@ jq -n \
       "These exact runtime and creation bytes on the RattleVerify.Evm Cancun-subset model, as one single-frame transaction (runTx): for any call value, any calldata shorter than 2^256 bytes, any caller, origin, address and initial storage, the runtime halts within 64 instructions with exactly the reference effect (" + (if $kind == "caller" then "Spec.callerStep for the bound address: storage unchanged, no logs, origin ignored" else "Spec.stored k: return or revert data and the committed slot 0, every other slot unchanged, no logs" end) + "), and a revert restores the initial storage; the creation code returns exactly these runtime bytes, writes no storage and emits no logs. Excludes gas (including the EIP-2200 SSTORE stipend check), multi-frame execution, deployment transactions and account state beyond one storage map, the compiler in general, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
     end),
     trusted: ([
-      "RattleVerify.Binder.parseMir: unproved mapping of mir.txt text to a Mir.Op term",
+      "RattleVerify.Binder.parseAutoMir: unproved mapping of mir.txt text to an AutoMir.Func term",
       "RattleVerify.Binder.Profile.evm, literalFor and theoremFor: the tables tying the manifest\u0027s solc profile and MIR constant to a runtime theorem",
       "compiled execution of the binder (byte and field comparisons)",
       "sha256sum for integrity digests",
@@ -494,6 +629,7 @@ jq -n \
     ] end))
   }
   + { unbound_theorems: { scope: $unbound_scope, theorems: $unbound } }
+  + (if ($b[0].lean_mir_term // "") != "" then { lean_mir_term: $b[0].lean_mir_term } else {} end)
   + (if $kind == "token" then {
       creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha },
       lifecycle_theorems: (if $b[0].crate == "token_alt" then

@@ -53,3 +53,5 @@ import RattleVerify.Proof.SwapSettlementOpt
 import RattleVerify.Proof.LiquiditySettlement
 import RattleVerify.Proof.ExchangeLifecycle
 import RattleVerify.Proof.Lowering
+import RattleVerify.AutoMir
+import RattleVerify.Proof.AutoVerify
