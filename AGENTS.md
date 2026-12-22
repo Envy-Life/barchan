@@ -18,7 +18,13 @@ Use [verify](.agents/skills/verify/SKILL.md) for commands and tool prerequisites
 
 Run focused checks as you edit and complete the [required checks](CONTRIBUTING.md#checks) on the final change. Stop when the evidence covers the claim. Repeat a passing check when an input or dependency changes, a result is uncertain or the measurement needs repetition. For performance work, measure the baseline first and compare equivalent workloads.
 
+Run the full evidence report (`scripts/evidence-report.sh`) once on the final commit, after reviews are finished and their fixes are in. Until then, run only the checks the change affects. If the code changes after a full run, finish all the remaining changes before you repeat it. A comparison with the base still needs its own run there.
+
 For a migration or a change to proof coverage, take a second pass with a concrete case that should fail. When independent review is available, give the reviewer the objective and original inputs. Test objections against the code and evidence, fix confirmed issues and explain unresolved disagreements.
+
+## Hand back pull requests
+
+Don't watch PRs or wait for their CI. After you push, hand back with the PR links and the state of the checks at that moment.
 
 ## Resume from a handoff
 
