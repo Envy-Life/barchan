@@ -230,7 +230,17 @@ open Lean Elab Command in
             ``RattleVerify.Proof.SwapSettlementOpt.example_opt_swapX_allow99_revert,
             ``RattleVerify.Proof.SwapSettlementOpt.example_opt_swapY_100_9,
             ``RattleVerify.Proof.SwapSettlementOpt.example_opt_swapX_pow80_997,
-            ``RattleVerify.Proof.SwapSettlementOpt.example_opt_swapX_pow80_sub1_996] do
+            ``RattleVerify.Proof.SwapSettlementOpt.example_opt_swapX_pow80_sub1_996,
+            -- RFC 0026: general MIR analyzer and automatic reflective runtime verifier.
+            ``RattleVerify.AutoMir.analyze_sound,
+            ``RattleVerify.Proof.AutoVerify.verifyPure_sound,
+            ``RattleVerify.Proof.AutoVerify.verifyStored_sound,
+            ``RattleVerify.Proof.AutoVerify.verifyStored_seq,
+            ``RattleVerify.Proof.AutoVerify.verifyStored_untouched,
+            ``RattleVerify.Proof.AutoVerify.verifyStored_get_readonly,
+            ``RattleVerify.Proof.AutoVerify.verifyStored_invalid_slot,
+            ``RattleVerify.Proof.AutoVerify.verifyStored_rollback,
+            ``RattleVerify.Proof.AutoVerify.verifyCreate_sound] do
     let axs ← liftCoreM (collectAxioms n)
     IO.println s!"AXIOMS {n} {axs.toList}"
     for a in axs do

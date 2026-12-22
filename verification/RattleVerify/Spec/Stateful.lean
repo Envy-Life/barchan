@@ -1,4 +1,5 @@
 import RattleVerify.Spec
+import RattleVerify.Evm
 
 /-!
 # Reference behaviour of the Wave 1 storage and caller contracts
@@ -37,6 +38,17 @@ inductive Effect where
   | ret (data : List UInt8) (slot0 : Option Nat)
   | revert (data : List UInt8)
   deriving Repr, DecidableEq
+
+/-- The transaction a pure reference outcome describes: storage unchanged, no logs. -/
+def pureTx (σ : Evm.Storage) : Outcome → Evm.Tx
+  | .ret d => .ok d σ []
+  | .revert d => .revert d
+
+/-- The transaction a reference effect describes, starting from storage `σ`. -/
+def effectToTx (σ : Evm.Storage) : Effect → Evm.Tx
+  | .ret d none => .ok d σ []
+  | .ret d (some n) => .ok d (σ.set 0 (BitVec.ofNat 256 n)) []
+  | .revert d => .revert d
 
 /-- The stored counter that adds `k`, given call value, calldata and the value of slot 0. -/
 def stored (k : Nat) (value : Nat) (cd : List UInt8) (slot0 : Nat) : Effect :=

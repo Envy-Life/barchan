@@ -155,6 +155,9 @@ known_checks+=(
   lean-proved-counter-optimized
   lean-proved-add_two-optimized
   opt-mutants
+  lean-proved-quote
+  lean-proved-quote_alt
+  auto-mutants
 )
 for e in "${wave1[@]}"; do
   known_checks+=("lean-proved-$e")
@@ -243,7 +246,7 @@ category_of() {
 # check_needs_bin CHECK: whether the check invokes target/debug/rattle-evm.
 check_needs_bin() {
   case $1 in
-    doctor | test-* | deployments-* | benchmark-run-* | benchmark-optimized-run-* | translate-* | failure-cases | first-contract) return 0 ;;
+    doctor | test-* | deployments-* | benchmark-run-* | benchmark-optimized-run-* | translate-* | auto-mutants | failure-cases | first-contract) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -385,7 +388,7 @@ detail() {
     failure-cases | first-contract) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
     lean-translated-* | lean-proved-*) last_line '^proved:' "$2" ;;
     opcodes) last_line '^agree:' "$2" ;;
-    lean-mutants | token-mutants | pool-mutants | swap-mutants | exchange-mutants | opt-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
+    lean-mutants | token-mutants | pool-mutants | swap-mutants | exchange-mutants | opt-mutants | auto-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
     # Cargo's own summary lines (could not compile, build failed, N warnings generated) are not lints.
     cargo-clippy)
       echo "$(grep -E '^(warning|error)(\[|: )' "$2" |
@@ -646,6 +649,11 @@ for e in counter add_two; do
 done
 check opt-mutants verification/opt-mutants.sh "$opt/counter" "$opt/add_two" "$out/artifacts/counter" \
   "$out/artifacts/add_two" "$art/pool" "$art/token" "$art/token_alt" "$opt/pool" "$opt/token" "$opt/token_alt"
+
+# 3c. Lean, RFC 0026: automatic kernel-checked runtime proofs across pure u8, stored-counter, and piecewise u16.
+check lean-proved-quote verification/check.sh "$out/artifacts/quote" --out "$out/lean/proved-quote"
+check lean-proved-quote_alt verification/check.sh "$out/artifacts/quote_alt" --out "$out/lean/proved-quote_alt"
+check auto-mutants verification/auto-mutants.sh
 
 # 4. Lean, RFC 0008: the Wave 1 runtimes and the token on proved builds, the negative controls for RFC 0005 and
 # Wave 1 together, the model against Anvil, the token deployments replayed, and the regenerated evidence
