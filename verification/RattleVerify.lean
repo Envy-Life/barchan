@@ -6,8 +6,11 @@ import RattleVerify.Conformance
 import RattleVerify.TokenBytes
 import RattleVerify.TokenAltBytes
 import RattleVerify.TokenAltCreateBytes
+import RattleVerify.TokenOptBytes
+import RattleVerify.TokenAltOptBytes
 import RattleVerify.PoolBytes
 import RattleVerify.PoolCreateBytes
+import RattleVerify.PoolOptBytes
 import RattleVerify.TokenManifest
 import RattleVerify.Spec.Token
 import RattleVerify.Replay
@@ -15,6 +18,8 @@ import RattleVerify.Proof.Exec
 import RattleVerify.Proof.TokenCreate
 import RattleVerify.Proof.TokenAltCorrect
 import RattleVerify.Proof.TokenAltCreate
+import RattleVerify.Proof.TokenOptCorrect
+import RattleVerify.Proof.TokenAltOptCorrect
 import RattleVerify.Spec
 import RattleVerify.Mir
 import RattleVerify.Runtimes
@@ -42,7 +47,9 @@ import RattleVerify.Proof.PoolSeed
 import RattleVerify.Proof.PoolAdd
 import RattleVerify.Proof.PoolRemove
 import RattleVerify.Proof.PoolCorrect
+import RattleVerify.Proof.PoolOptCorrect
 import RattleVerify.Proof.SwapSettlement
+import RattleVerify.Proof.SwapSettlementOpt
 import RattleVerify.Proof.LiquiditySettlement
 import RattleVerify.Proof.ExchangeLifecycle
 import RattleVerify.Proof.Lowering

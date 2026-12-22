@@ -42,12 +42,14 @@ def decode0 : List UInt8 → Instr
       | 0x03 => .sub
       | 0x04 => .div
       | 0x06 => .mod
+      | 0x08 => .addmod
       | 0x10 => .lt
       | 0x11 => .gt
       | 0x14 => .eq
       | 0x15 => .iszero
       | 0x16 => .and
       | 0x17 => .or
+      | 0x19 => .not_
       | 0x1b => .shl
       | 0x1c => .shr
       | 0x20 => .keccak256
