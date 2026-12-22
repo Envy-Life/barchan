@@ -14,11 +14,17 @@ For each capability record **matched**, **partial**, **missing** or **deliberate
 
 The first target is application parity on the suite below. Require every mandatory reference case to pass unchanged. Count a skipped case or a changed assertion as a gap. Publish remaining differences against the Solidity language and toolchain, including any limits on loops, composition, low-level operations or inline assembly. A passing vault alone cannot establish full Solidity parity.
 
+## Shared cases
+
+Use a stable case ID across branches. Retain the reference source and build settings, profile, initial state, caller, transaction sequence, independent expectations and replay command. Record actual results and artifact identities for both builds. COMPAT owns conformance decisions. GAS attaches measurements to the same cases. LANG and DX can contribute examples using existing fixtures while the common runner develops.
+
+Freeze which cases are mandatory before scoring. A capability is **matched** when all its required observations agree, **partial** when supported behavior falls short of the reference, **missing** when unavailable and **deliberately different** when an explicit design decision explains the divergence. Keep a failed run distinct from a missing feature. Neither can count as a pass.
+
 ## Eight branch RFCs
 
 When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-rfc) and include its ID in the title. Define the end-to-end outcome, the three milestones below and the evidence needed to close the branch. Keep milestones independently testable and update their status in that RFC. Leave implementation order and PR boundaries to the agents.
 
-For example, the **GAS** RFC covers the benchmark (`GAS1`), improvements (`GAS2`) and final comparison (`GAS3`). COMPAT can use the benchmark while tuning continues. A reproducible benchmark satisfies `GAS1` alone. The branch stays open until the remaining results are accounted for.
+The first four proposals can start together. Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md) and [0032 GAS](rfcs/0032-gas.md).
 
 ### LANG · Language and contract authoring
 
