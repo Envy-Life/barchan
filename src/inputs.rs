@@ -4,15 +4,17 @@
 //! and any difference between the two stops the build, so the proofs, the export and the fingerprints describe
 //! one state of the crate.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 
 use crate::artifacts::sha256_hex;
-use crate::tools::bazel::CrateDir;
+use crate::lang::{self, ast, load, syntax};
+use crate::project;
+use crate::tools::bazel::{self, CrateDir};
 use crate::wrapper::{self, Source};
 
 /// Standard source subdirectories scanned inside a crate or external project.
@@ -33,6 +35,24 @@ pub fn digest(path: &Path) -> Result<String> {
 /// present, and the files under src/, specs/, lemmas/ and proofs/. Hidden and editor backup files
 /// are skipped, and symlinked directories are not followed. Names are `<package>/<path in the crate>`.
 pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
+    let mut files = vec![krate.dir.join("BUILD.bazel")];
+    for source in Source::ALL {
+        if wrapper::present_named(&krate.dir, source.file_name())? {
+            files.push(krate.dir.join(source.file_name()));
+        }
+    }
+    files.extend(crate_sources(&krate.dir)?);
+    let mut out = vec![];
+    for path in files {
+        let rel = path.strip_prefix(&krate.dir)?.to_string_lossy().into_owned();
+        out.push((format!("{}/{rel}", krate.package), digest(&path)?));
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The files under `dir`'s source directories.
+fn crate_sources(dir: &Path) -> Result<Vec<PathBuf>> {
     fn walk(d: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         for e in fs::read_dir(d).with_context(|| format!("could not read {}", d.display()))? {
             let e = e?;
@@ -43,25 +63,140 @@ pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
         }
         Ok(())
     }
-    let mut files = vec![krate.dir.join("BUILD.bazel")];
-    for source in Source::ALL {
-        if wrapper::present_named(&krate.dir, source.file_name())? {
-            files.push(krate.dir.join(source.file_name()));
-        }
-    }
+    let mut files = vec![];
     for sub in SOURCE_DIRS {
-        let d = krate.dir.join(sub);
+        let d = dir.join(sub);
         if d.is_dir() {
             walk(&d, &mut files)?;
         }
     }
-    let mut out = vec![];
-    for path in files {
-        let rel = path.strip_prefix(&krate.dir)?.to_string_lossy().into_owned();
-        out.push((format!("{}/{rel}", krate.package), digest(&path)?));
+    Ok(files)
+}
+
+/// The files that the program in `dir`, a canonical path, is built from, by path relative to `dir`: every source
+/// file, inside `dir` or not, and, when the program declares items, the files that define the items' crate. A file
+/// that an import names but that doesn't exist is included, so `watch` sees it appear. Files of the crate's own
+/// Bazel dependencies are not.
+pub fn program_files(dir: &Path) -> Result<BTreeSet<String>> {
+    let (mut names, has_items): (BTreeSet<String>, bool) = match load::load(&dir.join(lang::FILE)) {
+        Ok(l) => (l.sources.files.into_iter().map(|f| f.path).collect(), l.files.iter().any(declares_item)),
+        Err(_) => reachable_files(dir),
+    };
+    // A second configuration is an error, so its appearance makes a build stale.
+    for source in Source::ALL {
+        if wrapper::present_named(dir, source.file_name())? {
+            names.insert(source.file_name().to_owned());
+        }
     }
-    out.sort();
+    let standalone = project::ProjectManifest::is_project(dir)?;
+    if standalone {
+        names.insert(project::MANIFEST_FILE.to_owned());
+    }
+    if !has_items {
+        return Ok(names);
+    }
+    let mut files = vec![];
+    if standalone {
+        files = crate_sources(dir)?;
+    } else {
+        names.insert("BUILD.bazel".to_owned());
+        if let Ok(krate) = item_crate(dir) {
+            files = crate_sources(&krate.dir)?;
+            files.push(krate.dir.join("BUILD.bazel"));
+        }
+    }
+    names.extend(files.iter().map(|f| load::relative(dir, f)));
+    Ok(names)
+}
+
+fn declares_item(file: &ast::File) -> bool {
+    file.decls.iter().any(|d| matches!(d, ast::Decl::Item(_)))
+}
+
+/// The files of a program that doesn't load, as far as its imports can be followed, and whether any of them declares
+/// an item.
+fn reachable_files(dir: &Path) -> (BTreeSet<String>, bool) {
+    let mut names = BTreeSet::new();
+    let mut has_items = false;
+    let mut pending = vec![lang::FILE.to_owned()];
+    while let Some(name) = pending.pop() {
+        if !names.insert(name.clone()) {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(dir.join(&name)) else { continue };
+        let Ok(file) = syntax::parse(0, &text) else { continue };
+        has_items |= declares_item(&file);
+        let readable = file.imports.iter().filter(|i| load::check_import_path(&i.path).is_ok());
+        pending.extend(readable.map(|i| load::resolve(&name, &i.path)));
+    }
+    (names, has_items)
+}
+
+/// The crate whose functions the `evm` target of `dir`'s BUILD.bazel exports. It may be another package's.
+pub fn item_crate(dir: &Path) -> Result<CrateDir> {
+    let own = bazel::locate_package(dir)?;
+    let path = own.dir.join("BUILD.bazel");
+    let text = fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?;
+    let label = exported_label(&text).with_context(|| {
+        format!(
+            "{} has no `barchan_export` with `name = \"evm\"` and a literal `crate = \"//package:name\"`",
+            path.display()
+        )
+    })?;
+    let package = match label.strip_prefix("//") {
+        Some(rest) => rest.split(':').next().unwrap_or_default().to_owned(),
+        None => own.package.clone(),
+    };
+    let krate = bazel::locate(&own.module.join(&package))
+        .with_context(|| format!("{} exports the crate {label}", path.display()))?;
+    // A build's record finds the crate's files by its label.
+    ensure!(krate.package == package, "the directory of {label} is the package //{}; export that one", krate.package);
+    Ok(krate)
+}
+
+/// The `crate` label of the `barchan_export` rule named `evm`.
+fn exported_label(build: &str) -> Option<String> {
+    let code: String = build.lines().map(|l| l.split('#').next().unwrap_or_default()).collect::<Vec<_>>().join("\n");
+    code.split("barchan_export(").skip(1).find_map(|call| {
+        let call = call.split(')').next()?;
+        let string = |key: &str| {
+            let words: Vec<&str> = call.split([',', '\n']).map(str::trim).collect();
+            words.iter().find_map(|w| {
+                let (k, v) = w.split_once('=')?;
+                (k.trim() == key).then(|| v.trim().strip_prefix('"')?.strip_suffix('"').map(str::to_owned))?
+            })
+        };
+        (string("name")? == "evm").then(|| string("crate"))?
+    })
+}
+
+/// The program's files and their digests, sorted by path relative to `dir`, a canonical path. `recorded` names files
+/// that an earlier build read, so a file that no longer loads still shows as changed. A missing file is left out.
+pub fn program_snapshot(dir: &Path, recorded: &[String]) -> Result<Vec<(String, String)>> {
+    let mut names = program_files(dir)?;
+    names.extend(recorded.iter().cloned());
+    let mut out = vec![];
+    for name in names {
+        let path = dir.join(&name);
+        if path.is_file() {
+            out.push((name, digest(&path)?));
+        }
+    }
     Ok(out)
+}
+
+/// The crate files whose staged copy in `package` differs from the program's `snapshot`. `staged` holds the digests
+/// of a standalone project's copy, by staged path. Bazel proves the copy, so it must be the snapshot's.
+pub fn staged_changes(snapshot: &[(String, String)], staged: &[(String, String)], package: &str) -> Vec<String> {
+    let in_crate = |name: &str| name.split_once('/').is_some_and(|(top, _)| SOURCE_DIRS.contains(&top));
+    let own: Vec<_> = snapshot.iter().filter(|(name, _)| in_crate(name)).cloned().collect();
+    let prefix = format!("{package}/");
+    let copy: Vec<_> = staged
+        .iter()
+        .filter_map(|(name, sha)| Some((name.strip_prefix(&prefix)?.to_owned(), sha.clone())))
+        .filter(|(name, _)| in_crate(name))
+        .collect();
+    changed(&own, &copy)
 }
 
 /// The names of inputs added, removed or changed between two `snapshot`s.
@@ -90,6 +225,56 @@ mod tests {
         let after = [entry("p/BUILD.bazel", "a"), entry("p/src/lib.rt", "d"), entry("p/src/new.rt", "e")];
         assert_eq!(changed(&before, &after), ["p/EVM.json", "p/src/lib.rt", "p/src/new.rt"]);
         assert!(changed(&before, &before).is_empty());
+    }
+
+    #[test]
+    fn the_exported_crate_is_read_from_the_evm_target() {
+        let shared = "barchan_export(\n    name = \"evm\",\n    crate = \"//examples/lib:lib\",  # shared\n    functions = [\"f\"],\n)\n";
+        assert_eq!(exported_label(shared).as_deref(), Some("//examples/lib:lib"));
+        let one_line = "barchan_export(name = \"evm\", crate = \":own\", functions = [\"f\"])";
+        assert_eq!(exported_label(one_line).as_deref(), Some(":own"));
+        for none in [
+            shared.replace("\"evm\"", "\"other\""),
+            shared.replace("\"//examples/lib:lib\"", "LIB"),
+            format!("# {}", one_line),
+            String::new(),
+        ] {
+            assert_eq!(exported_label(&none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_broken_program_covers_only_imports_that_the_loader_would_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().canonicalize().unwrap();
+        fs::write(dir.join("notes.txt"), "").unwrap();
+        fs::write(dir.join("a.barchan"), "").unwrap();
+        let outside = dir.join("a.barchan");
+        let program = format!(
+            "import {{ A }} from \"a.barchan\"; import {{ B }} from \"notes.txt\"; import {{ C }} from \"{}\"; \
+             import {{ D }} from \"later.barchan\";",
+            outside.display()
+        );
+        fs::write(dir.join(lang::FILE), program).unwrap();
+        let names: Vec<String> = program_files(&dir).unwrap().into_iter().collect();
+        assert_eq!(names, ["a.barchan", "contract.barchan", "later.barchan"]);
+    }
+
+    #[test]
+    fn a_staged_copy_must_hold_the_files_of_the_snapshot() {
+        let entry = |name: &str, sha: &str| (name.to_owned(), sha.to_owned());
+        let snapshot = [
+            entry("../shared/policy.barchan", "p"),
+            entry("contract.barchan", "c"),
+            entry("proofs/Lib.antt", "a"),
+            entry("barchan.json", "m"),
+            entry("src/lib.rt", "l"),
+        ];
+        let staged = [entry("gen/project/x/proofs/Lib.antt", "a"), entry("gen/project/x/src/lib.rt", "l")];
+        assert!(staged_changes(&snapshot, &staged, "gen/project/x").is_empty());
+        let edited = [entry("gen/project/x/proofs/New.antt", "n"), entry("gen/project/x/src/lib.rt", "other")];
+        let changed = staged_changes(&snapshot, &edited, "gen/project/x");
+        assert_eq!(changed, ["proofs/Lib.antt", "proofs/New.antt", "src/lib.rt"]);
     }
 
     #[test]

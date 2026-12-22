@@ -89,6 +89,15 @@ else
   artifacts=$(cd "$artifacts" && pwd -P)
 fi
 
+require_tools jq
+# A program's own functions have no Rattle proof and no runtime theorem, so refuse it before the proof build.
+for d in "$artifacts" "$pool_dir" "$token_x_dir" "$token_y_dir"; do
+  [[ -n $d ]] || continue
+  if [[ $(jq -r '.schema?' "$d/build.json" 2>/dev/null) == barchan.build/5 ]]; then
+    mismatch SCHEMA_UNKNOWN "$d holds a program (barchan.build/5): no Lean theorem covers its functions' bytecode"
+  fi
+done
+
 use_pinned_lean
 require_tools sha256sum jq xxd realpath
 if [[ -z $prepare_env ]] && ((!multi_mode)); then

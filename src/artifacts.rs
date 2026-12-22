@@ -25,6 +25,8 @@ pub const SCHEMA_2: &str = "barchan.build/2";
 pub const SCHEMA_3: &str = "barchan.build/3";
 /// The manifest schema of a contract plan (RFC 0010): schema 3's layout, with `wrapper` holding the plan.
 pub const SCHEMA_4: &str = "barchan.build/4";
+/// The manifest schema of a program (RFC 0030), which `lang::publish` writes and reads.
+pub const SCHEMA_5: &str = "barchan.build/5";
 
 /// Whether a manifest has schema 3's layout: ordered endpoints, source items and the saved wrapper.
 fn layered(schema: &Value) -> bool {
@@ -63,6 +65,44 @@ pub fn crate_proof(theorem: &Recorded, verified_mir: &Recorded, harness: &Record
         "verified_mir": { "target": verified_mir.target, "file": verified_mir.file, "sha256": verified_mir.sha256 },
         "harness": { "target": harness.target, "proof_file": harness.file, "sha256": harness.sha256 },
     })
+}
+
+/// `build.json`'s `proof` for a checked build: the crate's proof, then the theorem of the guard crate and its
+/// `functions`, each a `guard::manifest_entry`.
+pub fn proved_record(crate_proof: Value, guard: &Recorded, functions: Vec<Value>) -> Value {
+    json!({
+        "status": PROVED,
+        "checked": "off",
+        "crate": crate_proof,
+        "guard": {
+            "target": guard.target,
+            "proof_file": guard.file,
+            "sha256": guard.sha256,
+            "functions": functions,
+        },
+    })
+}
+
+/// How much of a build Rattle proved, from least to most. A build never replaces one that proves more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Proved {
+    Nothing,
+    /// The items of a program, but not its own functions.
+    Items,
+    Contract,
+}
+
+impl Proved {
+    /// What `build.json` records.
+    pub fn of(manifest: &Value) -> Proved {
+        if manifest["proof"]["status"] != PROVED {
+            Proved::Nothing
+        } else if manifest["schema"] == SCHEMA_5 {
+            Proved::Items
+        } else {
+            Proved::Contract
+        }
+    }
 }
 
 pub struct Options<'a> {
@@ -172,7 +212,7 @@ pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
     files.push(("build.json".into(), pretty(&manifest)));
 
     let dir = opts.out_root.join(&export.crate_name);
-    publish(&dir, &files, opts.proof["status"] == PROVED)?;
+    publish(&dir, &files, Proved::of(&manifest))?;
     Ok(Built {
         dir,
         functions: abi.functions.iter().map(|a| (a.signature(), a.selector_hex())).collect(),
@@ -262,7 +302,7 @@ fn source_item(f: &Function) -> Value {
 }
 
 /// The exported MIR items, in export order, as schema 3 records them under `mir.items`.
-fn source_items(export: &Export) -> Value {
+pub(crate) fn source_items(export: &Export) -> Value {
     export.functions.iter().map(source_item).collect()
 }
 
@@ -317,9 +357,9 @@ pub fn pretty(v: &Value) -> Vec<u8> {
 /// Writes every file to a sibling staging directory, then swaps it into place.
 ///
 /// A lock file beside `dir` serializes publishers. An existing `dir` is replaced only if it is an artifact
-/// directory, and a proved one only by another proved build. The previous artifacts are deleted only after
-/// the new ones are in place, and restored if the swap fails.
-pub fn publish(dir: &Path, files: &[(String, Vec<u8>)], proved: bool) -> Result<()> {
+/// directory that proves no more than `files`. The previous artifacts are deleted only after the new ones are in
+/// place, and restored if the swap fails.
+pub fn publish(dir: &Path, files: &[(String, Vec<u8>)], proved: Proved) -> Result<()> {
     let parent = dir.parent().context("artifact directory has no parent")?;
     let leaf = dir.file_name().context("artifact directory has no name")?.to_string_lossy().into_owned();
     fs::create_dir_all(parent).with_context(|| format!("could not create {}", parent.display()))?;
@@ -333,19 +373,33 @@ pub fn publish(dir: &Path, files: &[(String, Vec<u8>)], proved: bool) -> Result<
     result.with_context(|| format!("could not publish {}", dir.display()))
 }
 
-fn swap(dir: &Path, staging: &Path, old: &Path, files: &[(String, Vec<u8>)], proved: bool) -> Result<()> {
-    if dir.exists() {
-        let manifest = dir.join("build.json");
-        if !manifest.is_file() {
-            bail!("{} exists and is not a barchan artifact directory; refusing to replace it", dir.display());
-        }
-        let previous: Value = serde_json::from_slice(&fs::read(&manifest)?).unwrap_or(Value::Null);
-        if previous["proof"]["status"] == PROVED && !proved {
-            bail!("{} holds a proved build; refusing to replace it with unchecked output", dir.display());
-        }
-        if is_published_up_to_date(dir, files) {
-            return Ok(());
-        }
+/// Fails if a build that proves `proved` must not replace what `dir` holds.
+pub fn require_replaceable(dir: &Path, proved: Proved) -> Result<()> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    let manifest = dir.join("build.json");
+    if !manifest.is_file() {
+        bail!("{} exists and is not a barchan artifact directory; refusing to replace it", dir.display());
+    }
+    let previous: Value = serde_json::from_slice(&fs::read(&manifest)?).unwrap_or(Value::Null);
+    if Proved::of(&previous) <= proved {
+        return Ok(());
+    }
+    let (held, new) = match proved {
+        Proved::Items => ("contract", "a program, of which only the items are proved"),
+        _ => ("build", "unchecked output"),
+    };
+    bail!(
+        "{} holds a proved {held}; refusing to replace it with {new}. Delete it, or choose another --out",
+        dir.display()
+    )
+}
+
+fn swap(dir: &Path, staging: &Path, old: &Path, files: &[(String, Vec<u8>)], proved: Proved) -> Result<()> {
+    require_replaceable(dir, proved)?;
+    if dir.exists() && is_published_up_to_date(dir, files) {
+        return Ok(());
     }
     if old.exists() {
         fs::remove_dir_all(old)?; // Left by a crash after a successful swap.
@@ -419,13 +473,26 @@ fn is_published_up_to_date(dir: &Path, files: &[(String, Vec<u8>)]) -> bool {
 /// Reads `build.json` and checks that every output it lists has the recorded digest, so a test never runs
 /// on a mixed or edited directory.
 pub fn read_verified(dir: &Path) -> Result<Value> {
+    let manifest = read_digests(dir)?;
+    if manifest["schema"] == SCHEMA_5 {
+        bail!(
+            "{} holds a program ({SCHEMA_5}): its own functions have no proof and no independent oracle, so only \
+             `build`, `check`, `status` and `trace` read it",
+            dir.display()
+        );
+    }
+    Ok(manifest)
+}
+
+/// `read_verified` for every schema, a program's included.
+pub fn read_digests(dir: &Path) -> Result<Value> {
     let path = dir.join("build.json");
     let meta = path.symlink_metadata().with_context(|| format!("could not read {}", path.display()))?;
     ensure!(meta.file_type().is_file(), "{} must be a regular file, not a symlink or directory", path.display());
     let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
     let manifest =
         wrapper::parse_strict_json(&bytes).with_context(|| format!("{} is not valid JSON", path.display()))?;
-    if manifest["schema"] != SCHEMA_2 && !layered(&manifest["schema"]) {
+    if manifest["schema"] != SCHEMA_2 && manifest["schema"] != SCHEMA_5 && !layered(&manifest["schema"]) {
         bail!(
             "{} has schema {}, expected {SCHEMA_2}, {SCHEMA_3} or {SCHEMA_4}{}",
             path.display(),
@@ -449,7 +516,7 @@ pub fn read_verified(dir: &Path) -> Result<Value> {
     Ok(manifest)
 }
 
-fn read_hex(path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn read_hex(path: &Path) -> Result<Vec<u8>> {
     let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
     Ok(hex::decode(text.trim().trim_start_matches("0x"))?)
 }
@@ -567,13 +634,11 @@ fn read_wrapper(dir: &Path, manifest: &Value) -> Result<Option<Wrapper>> {
     Ok(Some(w))
 }
 
-/// Checks a published directory against what the translator derives from its `mir.txt` and wrapper: for every
-/// schema, exactly the expected files and the saved Yul and ABI; for layered schemas, also the recorded
-/// endpoints and MIR items.
-fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: &str, wrapped: bool) -> Result<()> {
+/// Fails unless `manifest` lists exactly the `expected` outputs and `dir` holds exactly those and `build.json`.
+pub(crate) fn check_file_set(dir: &Path, manifest: &Value, expected: Vec<String>) -> Result<()> {
     let build_json = dir.join("build.json");
     let at = build_json.display();
-    let expected: BTreeSet<String> = output_names(&export.crate_name, wrapped).into_iter().collect();
+    let expected: BTreeSet<String> = expected.into_iter().collect();
     let listed: BTreeSet<String> =
         manifest["outputs"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
     let mut present = BTreeSet::new();
@@ -587,6 +652,16 @@ fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: 
         listed == expected && present == expected,
         "{at}: expected exactly the outputs {expected:?}; build.json lists {listed:?} and the directory holds {present:?}"
     );
+    Ok(())
+}
+
+/// Checks a published directory against what the translator derives from its `mir.txt` and wrapper: for every
+/// schema, exactly the expected files and the saved Yul and ABI; for layered schemas, also the recorded
+/// endpoints and MIR items.
+fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: &str, wrapped: bool) -> Result<()> {
+    check_file_set(dir, manifest, output_names(&export.crate_name, wrapped))?;
+    let build_json = dir.join("build.json");
+    let at = build_json.display();
     ensure!(manifest["contract"] == contract_meta(export), "{at}: `contract` metadata does not match mir.txt");
     if layered(&manifest["schema"]) {
         ensure!(
@@ -646,33 +721,33 @@ mod tests {
         let proved_manifest = pretty(&json!({ "proof": { "status": PROVED } }));
         let files = vec![("abi.json".into(), b"[]\n".to_vec()), ("build.json".into(), proved_manifest.clone())];
 
-        publish(&dir, &files, true).unwrap();
+        publish(&dir, &files, Proved::Contract).unwrap();
         let meta1 = fs::metadata(dir.join("build.json")).unwrap();
         let dir_ino1 = fs::metadata(&dir).unwrap().ino();
 
         // Byte-identical publish skips atomic replacement and preserves inode and mtime.
-        publish(&dir, &files, true).unwrap();
+        publish(&dir, &files, Proved::Contract).unwrap();
         let meta2 = fs::metadata(dir.join("build.json")).unwrap();
         assert_eq!(meta2.ino(), meta1.ino());
         assert_eq!(meta2.modified().unwrap(), meta1.modified().unwrap());
         assert_eq!(fs::metadata(&dir).unwrap().ino(), dir_ino1);
 
         // Unchecked build must never replace a proved directory, even with identical files.
-        assert!(publish(&dir, &files, false).is_err());
+        assert!(publish(&dir, &files, Proved::Nothing).is_err());
         let changed = vec![("abi.json".into(), b"[1]\n".to_vec()), ("build.json".into(), proved_manifest.clone())];
-        assert!(publish(&dir, &changed, false).is_err());
+        assert!(publish(&dir, &changed, Proved::Nothing).is_err());
         assert_eq!(fs::read(dir.join("abi.json")).unwrap(), b"[]\n");
 
         // Adding a stray file triggers full atomic replacement and removes the stray file.
         let stray = dir.join("stray.txt");
         fs::write(&stray, b"extra").unwrap();
-        publish(&dir, &files, true).unwrap();
+        publish(&dir, &files, Proved::Contract).unwrap();
         assert!(!stray.exists());
         let meta3 = fs::metadata(dir.join("build.json")).unwrap();
         assert_ne!(meta3.ino(), meta1.ino());
 
         // Changing any byte triggers full atomic replacement.
-        publish(&dir, &changed, true).unwrap();
+        publish(&dir, &changed, Proved::Contract).unwrap();
         assert_eq!(fs::read(dir.join("abi.json")).unwrap(), b"[1]\n");
         let meta4 = fs::metadata(dir.join("build.json")).unwrap();
         assert_ne!(meta4.ino(), meta3.ino());

@@ -24,6 +24,7 @@ use barchan::evmtest::ArtifactSet;
 use barchan::evmtest::plan::{self as word_plan, HostRows};
 use barchan::guard;
 use barchan::inputs::{self, digest};
+use barchan::lang::{self, publish};
 use barchan::mir::analysis::{self, Model};
 use barchan::mir::export::{self, CompilerHash, Export};
 use barchan::mir::validate::validate_export;
@@ -37,7 +38,9 @@ use barchan::vectors::Vectors;
 use barchan::verify::{self, ClaimStatus, DeploymentTarget, EvidenceOptions, VerifyOptions};
 use barchan::watch::{self, Snapshot, StatCache, WatchConfig, WatchTarget};
 use barchan::wrapper::{Source, Wrapper, WrapperFile};
-use barchan::{RATTLE_REVISION, benchmark, evmtest};
+use barchan::{RATTLE_REVISION, benchmark, evmtest, wrapper};
+
+mod program;
 
 /// The `barchan_export` target that each crate's BUILD.bazel declares.
 const EXPORT_TARGET: &str = "evm";
@@ -339,6 +342,27 @@ enum Cmd {
     },
     /// Independently reproduce and verify all seven claims from committed sources and evidence (RFC 0026).
     Verify(VerifyArgs),
+    /// Check a program (`contract.barchan`) without external tools: what each entry point runs, and what has no proof.
+    Check {
+        /// The program's directory.
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Trace a function of a built program: its source digest, the entry points that reach it, and its proof status.
+    Trace {
+        /// An artifact directory that `build` or `translate --program` wrote for a program.
+        artifact_dir: PathBuf,
+        /// A function's qualified name, such as `Owned.only_owner`, or its last part if only one matches, after
+        /// `file:` if several files have one; or an item.
+        function: String,
+        /// Compare the function and the program with the sources in this directory now.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// The pinned solc, which checks the bytecode against the published Yul. Without it, the trace says that the
+        /// bytecode was not checked.
+        #[arg(long, env = "BARCHAN_SOLC")]
+        solc: Option<PathBuf>,
+    },
     /// Watch source, proof and contract declarations and rebuild on every change (RFC 0023).
     Watch {
         #[command(flatten)]
@@ -362,6 +386,9 @@ enum Cmd {
     Translate {
         /// The adapter's export of a crate.
         mir: PathBuf,
+        /// Build the program (`contract.barchan`) in this directory, with the export's functions as its items.
+        #[arg(long)]
+        program: Option<PathBuf>,
         #[arg(long, default_value = "out")]
         out: PathBuf,
         #[arg(long, env = "BARCHAN_SOLC")]
@@ -481,16 +508,16 @@ enum Cmd {
 struct CommandFailure {
     stage: Stage,
     error: anyhow::Error,
-    artifacts: Option<ArtifactReport>,
+    artifacts: Option<Box<ArtifactReport>>,
 }
 
 impl CommandFailure {
     fn new(stage: Stage, error: anyhow::Error, artifacts: Option<ArtifactReport>) -> Self {
-        Self { stage, error, artifacts }
+        Self { stage, error, artifacts: artifacts.map(Box::new) }
     }
 
     fn from_diag(diag: Diagnostic, artifacts: Option<ArtifactReport>) -> Self {
-        Self { stage: diag.stage, error: diag.into(), artifacts }
+        Self { stage: diag.stage, error: diag.into(), artifacts: artifacts.map(Box::new) }
     }
 }
 
@@ -598,6 +625,8 @@ fn command_name(cmd: &Cmd) -> &'static str {
         Cmd::Test { .. } => "test",
         Cmd::Evidence { .. } => "evidence",
         Cmd::Verify(_) => "verify",
+        Cmd::Check { .. } => "check",
+        Cmd::Trace { .. } => "trace",
         Cmd::Watch { .. } => "watch",
         Cmd::Translate { .. } => "translate",
         Cmd::TestArtifacts { .. } => "test-artifacts",
@@ -645,10 +674,10 @@ fn emit_failure(format: OutputFormat, command: &str, module_hint: Option<&Path>,
     let exit_code = diag.category.exit_code();
     match format {
         OutputFormat::Human => {
-            eprint!("{}", diagnostics::format_human_error(&diag, fail.artifacts.as_ref()));
+            eprint!("{}", diagnostics::format_human_error(&diag, fail.artifacts.as_deref()));
         }
         OutputFormat::Json => {
-            let report = Report::failure(command, tool_versions(module_hint), fail.artifacts, diag);
+            let report = Report::failure(command, tool_versions(module_hint), fail.artifacts.map(|a| *a), diag);
             print_json(&report.json());
         }
     }
@@ -662,6 +691,7 @@ fn artifact_report_from_status(status: &ArtifactStatus) -> ArtifactReport {
         proof_status: status.proof_status.clone(),
         changed_inputs: status.changed_inputs.clone(),
         preserved: status.preserved,
+        unproved: status.unproved.clone(),
     }
 }
 
@@ -670,7 +700,7 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
         Cmd::Init { dir, name } => run_init(&dir, name.as_deref(), format),
         Cmd::Status { target } => run_status(&target, format),
         Cmd::Build { target, tools, clean, no_cache } => {
-            Ok(build_success(&build(&target, &tools, BuildOptions { clean, no_cache }, format)?))
+            build_any(&target, &tools, BuildOptions { clean, no_cache }, format)
         }
         Cmd::Test { target, tools, clean, no_cache, record } => {
             run_test(&target, &tools, BuildOptions { clean, no_cache }, record, format)
@@ -680,8 +710,17 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
         }
         Cmd::Verify(args) => run_verify(&args, format),
         Cmd::Watch { .. } => unreachable!("watch is handled in main"),
-        Cmd::Translate { mir, out, solc, profile: ProfileArg { profile } } => {
-            run_translate(&mir, &out, &Tool::Solc.resolve(solc.as_deref()), profile, format)
+        Cmd::Check { dir } => program::check(&dir, format),
+        Cmd::Trace { artifact_dir, function, source, solc } => {
+            let solc = Tool::Solc.resolve(solc.as_deref());
+            program::trace(&artifact_dir, &function, source.as_deref(), &solc, format)
+        }
+        Cmd::Translate { mir, program, out, solc, profile: ProfileArg { profile } } => {
+            let solc = Tool::Solc.resolve(solc.as_deref());
+            match program {
+                Some(dir) => program::translate(&mir, &dir, &out, &solc, profile, format),
+                None => run_translate(&mir, &out, &solc, profile, format),
+            }
         }
         Cmd::TestArtifacts { dir, oracle, vectors, scenarios, record, profile, solc, anvil } => run_test_artifacts(
             &ArtifactTestInputs {
@@ -748,6 +787,15 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
             run_replay(&repro, expect_disagreement, &evm.solc, &evm.anvil, format)
         }
     }
+}
+
+/// Builds a program, or else a crate or project with a plan, a wrapper or neither.
+fn build_any(target: &Target, tools: &Tools, build_opts: BuildOptions, format: OutputFormat) -> CmdResult {
+    let fail = || best_effort_failure_artifacts(target);
+    if wrapper::is_program(&target.crate_dir).at_stage_with(Stage::Config, fail)? {
+        return program::build(target, tools, build_opts, format).map(|b| b.success());
+    }
+    build(target, tools, build_opts, format).map(|proved| build_success(&proved))
 }
 
 fn build_success(proved: &Proved) -> CommandSuccess {
@@ -953,21 +1001,24 @@ fn run_status(target: &Target, format: OutputFormat) -> CmdResult {
         if let Some(proof) = &status.proof_status {
             println!("proof status: {proof}");
         }
+        if let Some(unproved) = &status.unproved {
+            println!("coverage:     {unproved}");
+        }
         if !status.changed_inputs.is_empty() {
             println!("changed:      {}", status.changed_inputs.join(", "));
         }
     }
-    Ok(CommandSuccess {
-        verification_layer: VerificationLayer::none(),
-        artifacts: Some(report),
-        result: json!({
-            "project": name,
-            "status": status.status.as_str(),
-            "dir": status.dir.display().to_string(),
-            "proof_status": status.proof_status,
-            "changed_inputs": status.changed_inputs,
-        }),
-    })
+    let mut result = json!({
+        "project": name,
+        "status": status.status.as_str(),
+        "dir": status.dir.display().to_string(),
+        "proof_status": status.proof_status,
+        "changed_inputs": status.changed_inputs,
+    });
+    if let Some(unproved) = status.unproved {
+        result["unproved"] = unproved.into();
+    }
+    Ok(CommandSuccess { verification_layer: VerificationLayer::none(), artifacts: Some(report), result })
 }
 
 fn run_test(
@@ -977,6 +1028,9 @@ fn run_test(
     record: Option<PathBuf>,
     format: OutputFormat,
 ) -> CmdResult {
+    if wrapper::is_program(&target.crate_dir).at_stage(Stage::Config)? {
+        return Err(CommandFailure::from_diag(program::refuse_test(&target.crate_dir), None));
+    }
     let mut proved = build(target, tools, build_opts, format)?;
     let artifacts_ok = ArtifactReport::current(&proved.built.dir, artifacts::PROVED);
     let current = || Some(artifacts_ok.clone());
@@ -1131,7 +1185,7 @@ fn run_watch(
         let outcome = if run_tests {
             run_test(target, tools, build_opts, None, format)
         } else {
-            build(target, tools, build_opts, format).map(|proved| build_success(&proved))
+            build_any(target, tools, build_opts, format)
         };
         let elapsed_ms = started.elapsed().as_millis() as u64;
         watch_target.oracle_rel = refresh_oracle(&watch_target.root);
@@ -1154,10 +1208,10 @@ fn run_watch(
             }
             Err(mut fail) => {
                 if superseded {
-                    mark_superseded(fail.artifacts.as_mut(), &changed_during);
+                    mark_superseded(fail.artifacts.as_deref_mut(), &changed_during);
                 }
                 let diag = diagnostics::classify_error(fail.stage, &fail.error);
-                Report::failure(watch_cmd, tool_versions(tools.module.as_deref()), fail.artifacts, diag)
+                Report::failure(watch_cmd, tool_versions(tools.module.as_deref()), fail.artifacts.map(|a| *a), diag)
             }
         };
         emit_watch_event(&report, seq, &current.digest, elapsed_ms, superseded, format);
@@ -1222,7 +1276,7 @@ fn preserved_unchecked_artifact(dir: &Path) -> Option<ArtifactReport> {
     if !dir.join("build.json").is_file() {
         return None;
     }
-    let intact = artifacts::read_verified(dir).ok();
+    let intact = artifacts::read_digests(dir).ok().filter(|m| !project::is_broken_program(dir, m));
     let proof_status = intact.as_ref().and_then(|v| v["proof"]["status"].as_str().map(ToOwned::to_owned));
     Some(ArtifactReport {
         status: Freshness::Stale.as_str(),
@@ -1230,6 +1284,7 @@ fn preserved_unchecked_artifact(dir: &Path) -> Option<ArtifactReport> {
         proof_status,
         changed_inputs: vec![],
         preserved: intact.is_some(),
+        unproved: intact.as_ref().and_then(publish::unproved_summary),
     })
 }
 
@@ -1634,6 +1689,8 @@ struct Proved {
 /// Prepared build workspace, lock, snapshot, and parsed configuration before Bazel runs.
 struct BuildContext {
     krate: CrateDir,
+    /// The package of the exported crate: `krate`'s own, except that a program may export a shared crate.
+    item_package: String,
     source_dir: PathBuf,
     oracle_path: PathBuf,
     out_root: PathBuf,
@@ -1643,6 +1700,8 @@ struct BuildContext {
     pin: CompilerHash,
     snapshot: Vec<(String, String)>,
     wrapper: Option<WrapperFile>,
+    /// The program whose items the crate exports (RFC 0030). It has no wrapper.
+    program: Option<program::Source>,
     lock: File,
     temp_output_base: Option<TempOutputBase>,
 }
@@ -1672,6 +1731,29 @@ struct CheckedExport {
     harness_label: String,
 }
 
+impl BuildContext {
+    /// The build in `ws`, before its sources are read. Fails if the module's compiler pin is unreadable.
+    fn new(ws: PreparedWorkspace) -> Result<BuildContext> {
+        let pin_path = ws.krate.module.join("COMPILER_HASH");
+        Ok(BuildContext {
+            pin: CompilerHash::read_pin(&pin_path)?,
+            pin_path,
+            item_package: ws.krate.package.clone(),
+            krate: ws.krate,
+            source_dir: ws.source_dir,
+            oracle_path: ws.oracle_path,
+            out_root: ws.out_root,
+            remap_prefix: ws.remap_prefix,
+            bazel: ws.bazel,
+            snapshot: vec![],
+            wrapper: None,
+            program: None,
+            lock: ws.lock,
+            temp_output_base: ws.temp_output_base,
+        })
+    }
+}
+
 /// Workspace state resolved for either a standalone `barchan.json` project or an in-repo crate.
 struct PreparedWorkspace {
     krate: CrateDir,
@@ -1696,6 +1778,7 @@ fn prepare_standalone_workspace(
     target: &Target,
     tools: &Tools,
     build_opts: BuildOptions,
+    items: &[String],
 ) -> CmdResult<PreparedWorkspace> {
     let fail = || best_effort_failure_artifacts(target);
     let project_dir = target
@@ -1703,7 +1786,10 @@ fn prepare_standalone_workspace(
         .canonicalize()
         .with_context(|| format!("no project at {}", target.crate_dir.display()))
         .at_stage_with(Stage::Config, fail)?;
-    let manifest = ProjectManifest::load(&project_dir).at_stage_with(Stage::Config, fail)?;
+    let mut manifest = ProjectManifest::load(&project_dir).at_stage_with(Stage::Config, fail)?;
+    if manifest.functions.is_empty() {
+        manifest.functions = items.to_vec();
+    }
     let canonical_module = project::locate_module(tools.module.as_deref()).at_stage_with(Stage::Toolchain, fail)?;
     let lock = project::lock_project(&project_dir).at_stage_with(Stage::Toolchain, fail)?;
     let workspace_dir = project::overlay_workspace_dir(&project_dir);
@@ -1749,9 +1835,17 @@ fn prepare_standalone_workspace(
     })
 }
 
-fn prepare_repo_workspace(target: &Target, tools: &Tools, build_opts: BuildOptions) -> CmdResult<PreparedWorkspace> {
+/// `item_crate` is the crate that a program's package exports, which may be another package's. Without one, the target
+/// is the exported crate itself.
+fn prepare_repo_workspace(
+    target: &Target,
+    tools: &Tools,
+    build_opts: BuildOptions,
+    item_crate: Option<&CrateDir>,
+) -> CmdResult<PreparedWorkspace> {
     let fail = || best_effort_failure_artifacts(target);
-    let krate = bazel::locate(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
+    let locate = if item_crate.is_some() { bazel::locate_package } else { bazel::locate };
+    let krate = locate(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
     let temp_output_base = if build_opts.no_cache {
         Some(TempOutputBase::create(&krate.module, &tools.bazel_path()).at_stage_with(Stage::Toolchain, fail)?)
     } else {
@@ -1766,7 +1860,9 @@ fn prepare_repo_workspace(target: &Target, tools: &Tools, build_opts: BuildOptio
     bazel.preflight().at_stage_with(Stage::Toolchain, fail)?;
     let lock = guard::lock_generated(&krate.module).at_stage_with(Stage::Toolchain, fail)?;
     if build_opts.clean {
-        let name = krate.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        // The generated packages are named after the exported crate.
+        let exported = item_crate.unwrap_or(&krate);
+        let name = exported.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if !name.is_empty() {
             let _ = fs::remove_dir_all(krate.module.join("gen").join(format!("{name}_evm_guard")));
             let _ = fs::remove_dir_all(krate.module.join("gen").join(format!("{name}_evm_table")));
@@ -1791,29 +1887,14 @@ fn prepare_repo_workspace(target: &Target, tools: &Tools, build_opts: BuildOptio
 fn prepare_build(target: &Target, tools: &Tools, build_opts: BuildOptions) -> CmdResult<BuildContext> {
     let fail = || best_effort_failure_artifacts(target);
     let standalone = project::ProjectManifest::is_project(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
-    let ws = if standalone {
-        prepare_standalone_workspace(target, tools, build_opts)?
+    let mut ws = if standalone {
+        prepare_standalone_workspace(target, tools, build_opts, &[])?
     } else {
-        prepare_repo_workspace(target, tools, build_opts)?
+        prepare_repo_workspace(target, tools, build_opts, None)?
     };
-
-    let pin_path = ws.krate.module.join("COMPILER_HASH");
-    let pin = CompilerHash::read_pin(&pin_path).at_stage_with(Stage::Toolchain, fail)?;
-    let mut ctx = BuildContext {
-        krate: ws.krate,
-        source_dir: ws.source_dir,
-        oracle_path: ws.oracle_path,
-        out_root: ws.out_root,
-        remap_prefix: ws.remap_prefix,
-        bazel: ws.bazel,
-        pin_path,
-        pin,
-        snapshot: vec![],
-        wrapper: None,
-        lock: ws.lock,
-        temp_output_base: ws.temp_output_base,
-    };
-    let snapshot = match ws.precomputed_snapshot {
+    let precomputed_snapshot = ws.precomputed_snapshot.take();
+    let mut ctx = BuildContext::new(ws).at_stage_with(Stage::Toolchain, fail)?;
+    let snapshot = match precomputed_snapshot {
         Some(inputs) => inputs,
         None => inputs::snapshot(&ctx.krate).map_err(|e| ctx.remap_error(e)).at_stage_with(Stage::Config, fail)?,
     };
@@ -1873,10 +1954,10 @@ fn export_and_validate(ctx: &BuildContext, target: &Target) -> CmdResult<Checked
 
     let export = parse_export(&export_bytes, &export_path).at_stage_with(Stage::MirExport, fail)?;
     export.require_compiler(&ctx.pin, &ctx.pin_path).at_stage_with(Stage::Toolchain, fail)?;
-    if export.package() != ctx.krate.package {
+    if export.package() != ctx.item_package {
         return Err(CommandFailure::new(
             Stage::MirExport,
-            anyhow!("{export_target} exported {}, which is not in {}", export.target, ctx.krate.package),
+            anyhow!("{export_target} exported {}, which is not in {}", export.target, ctx.item_package),
             fail(),
         ));
     }
@@ -1885,20 +1966,16 @@ fn export_and_validate(ctx: &BuildContext, target: &Target) -> CmdResult<Checked
     for f in &export.functions {
         models.push(analysis::model(f, &export.functions).at_stage_with(Stage::Validation, fail)?);
     }
-    // The contract's endpoints must resolve against the export before a second proof is spent on it.
-    codegen::contract(&export, ctx.wrapper.as_ref().map(|w| &w.wrapper))
-        .with_context(|| match &ctx.wrapper {
-            Some(w) if w.source == Source::Declared => {
-                format!(
-                    "in {}: the plan declared in {} does not fit the export",
-                    ctx.krate.package,
-                    Source::Declared.file_name()
-                )
-            }
-            _ => format!("in {}", ctx.krate.package),
-        })
-        .map_err(|e| ctx.remap_error(e))
-        .at_stage_with(Stage::Codegen, fail)?;
+    // The contract must fit the export before a second proof is spent on it.
+    match &ctx.program {
+        Some(source) => {
+            publish::check_items(&source.program, &export)
+                .map_err(anyhow::Error::from)
+                .at_stage_with(Stage::Config, fail)?;
+            lang::yul::generate(&source.program, Some(&export)).at_stage_with(Stage::Codegen, fail)?;
+        }
+        None => require_plan_fits(ctx, &export).at_stage_with(Stage::Codegen, fail)?,
+    }
 
     Ok(CheckedExport {
         export_target,
@@ -1911,6 +1988,23 @@ fn export_and_validate(ctx: &BuildContext, target: &Target) -> CmdResult<Checked
         crate_mir,
         harness_label,
     })
+}
+
+/// Fails unless the crate's configuration, or the pure ABI, resolves against `export`.
+fn require_plan_fits(ctx: &BuildContext, export: &Export) -> Result<()> {
+    codegen::contract(export, ctx.wrapper.as_ref().map(|w| &w.wrapper))
+        .with_context(|| match &ctx.wrapper {
+            Some(w) if w.source == Source::Declared => {
+                format!(
+                    "in {}: the plan declared in {} does not fit the export",
+                    ctx.krate.package,
+                    Source::Declared.file_name()
+                )
+            }
+            _ => format!("in {}", ctx.krate.package),
+        })
+        .map_err(|e| ctx.remap_error(e))?;
+    Ok(())
 }
 
 fn prove_guards(ctx: &BuildContext, checked: &CheckedExport, target: &Target) -> CmdResult<(String, PathBuf)> {
@@ -1927,29 +2021,15 @@ fn prove_guards(ctx: &BuildContext, checked: &CheckedExport, target: &Target) ->
     Ok((guard_target, guard_theorem))
 }
 
-fn publish_proved(
-    ctx: BuildContext,
-    checked: CheckedExport,
+/// Rechecks the export step's outputs, reports the proofs, and returns `build.json`'s `proof`.
+fn proof_record(
+    checked: &CheckedExport,
     guard_target: String,
-    guard_theorem: PathBuf,
+    guard_theorem: &Path,
     target: &Target,
-    tools: &Tools,
     format: OutputFormat,
-) -> CmdResult<Proved> {
+) -> CmdResult<Value> {
     let fail = || best_effort_failure_artifacts(target);
-    let after_snapshot = inputs::snapshot(&ctx.krate).at_stage_with(Stage::Publication, fail)?;
-    let changed = inputs::changed(&ctx.snapshot, &after_snapshot);
-    if !changed.is_empty() {
-        return Err(CommandFailure::new(
-            Stage::Publication,
-            anyhow!(
-                "the sources of {} changed during the build ({}); run it again",
-                ctx.krate.package,
-                changed.join(", ")
-            ),
-            fail(),
-        ));
-    }
     for f in [&checked.theorem, &checked.verified_mir, &checked.harness_theorem, &checked.crate_mir] {
         f.recheck(&checked.export.target).at_stage_with(Stage::Publication, fail)?;
     }
@@ -1976,20 +2056,38 @@ fn publish_proved(
     let crate_proof = artifacts::crate_proof(
         &checked.theorem.recorded(checked.export_target.clone()),
         &checked.verified_mir.recorded(checked.export_target.clone()),
-        &checked.harness_theorem.recorded(checked.harness_label),
+        &checked.harness_theorem.recorded(checked.harness_label.clone()),
     );
+    let sha256 = digest(guard_theorem).at_stage_with(Stage::Publication, fail)?;
+    let guard = artifacts::Recorded { target: guard_target, file: file_name(guard_theorem), sha256 };
+    Ok(artifacts::proved_record(crate_proof, &guard, guard_functions))
+}
+
+fn publish_proved(
+    ctx: BuildContext,
+    checked: CheckedExport,
+    guard_target: String,
+    guard_theorem: PathBuf,
+    target: &Target,
+    tools: &Tools,
+    format: OutputFormat,
+) -> CmdResult<Proved> {
+    let fail = || best_effort_failure_artifacts(target);
+    let after_snapshot = inputs::snapshot(&ctx.krate).at_stage_with(Stage::Publication, fail)?;
+    let changed = inputs::changed(&ctx.snapshot, &after_snapshot);
+    if !changed.is_empty() {
+        return Err(CommandFailure::new(
+            Stage::Publication,
+            anyhow!(
+                "the sources of {} changed during the build ({}); run it again",
+                ctx.krate.package,
+                changed.join(", ")
+            ),
+            fail(),
+        ));
+    }
+    let proof = proof_record(&checked, guard_target, &guard_theorem, target, format)?;
     let inputs = std::iter::once(("crate_mir".to_owned(), checked.crate_mir.sha256)).chain(ctx.snapshot).collect();
-    let proof = json!({
-        "status": artifacts::PROVED,
-        "checked": "off",
-        "crate": crate_proof,
-        "guard": {
-            "target": guard_target,
-            "proof_file": file_name(&guard_theorem),
-            "sha256": digest(&guard_theorem).at_stage_with(Stage::Publication, fail)?,
-            "functions": guard_functions,
-        },
-    });
     let solc_path = tools.solc_path();
     let built = artifacts::build(
         &artifacts::Options {

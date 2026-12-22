@@ -13,6 +13,7 @@ pub mod check;
 pub mod interp;
 pub mod ir;
 pub mod load;
+pub mod publish;
 pub mod source;
 pub mod syntax;
 pub mod yul;

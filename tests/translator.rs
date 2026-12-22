@@ -289,19 +289,19 @@ fn published_tag(dir: &Path) -> String {
 fn publication_replaces_only_artifacts() {
     let out = tempfile::tempdir().unwrap();
     let dir = out.path().join("counter");
-    artifacts::publish(&dir, &artifact_files("one", "unchecked"), false).unwrap();
+    artifacts::publish(&dir, &artifact_files("one", "unchecked"), artifacts::Proved::Nothing).unwrap();
     assert_eq!(published_tag(&dir), "one");
-    artifacts::publish(&dir, &artifact_files("two", "proved"), true).unwrap();
+    artifacts::publish(&dir, &artifact_files("two", "proved"), artifacts::Proved::Contract).unwrap();
     assert_eq!(published_tag(&dir), "two");
 
-    let err = artifacts::publish(&dir, &artifact_files("three", "unchecked"), false).unwrap_err();
+    let err = artifacts::publish(&dir, &artifact_files("three", "unchecked"), artifacts::Proved::Nothing).unwrap_err();
     assert!(format!("{err:#}").contains("refusing to replace it with unchecked output"), "{err:#}");
     assert_eq!(published_tag(&dir), "two");
 
     let other = out.path().join("notes");
     std::fs::create_dir(&other).unwrap();
     std::fs::write(other.join("keep.txt"), "mine").unwrap();
-    let err = artifacts::publish(&other, &artifact_files("x", "proved"), true).unwrap_err();
+    let err = artifacts::publish(&other, &artifact_files("x", "proved"), artifacts::Proved::Contract).unwrap_err();
     assert!(format!("{err:#}").contains("not a barchan artifact directory"), "{err:#}");
     assert_eq!(std::fs::read_to_string(other.join("keep.txt")).unwrap(), "mine");
 
@@ -429,7 +429,7 @@ fn edited_artifacts_fail_verification() {
         "outputs": { "runtime.hex": { "sha256": artifacts::sha256_hex(&runtime) } },
     });
     let files = vec![("runtime.hex".to_owned(), runtime), ("build.json".to_owned(), manifest.to_string().into_bytes())];
-    artifacts::publish(&dir, &files, false).unwrap();
+    artifacts::publish(&dir, &files, artifacts::Proved::Nothing).unwrap();
     artifacts::read_verified(&dir).unwrap();
     std::fs::write(dir.join("runtime.hex"), "0x01\n").unwrap();
     let err = artifacts::read_verified(&dir).unwrap_err().to_string();

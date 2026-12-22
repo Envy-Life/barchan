@@ -48,14 +48,14 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `category` | string | One of the 14 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
+| `category` | string | One of the 15 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
 | `stage` | string | One of the 17 pipeline stages in [Pipeline stages](#pipeline-stages). |
 | `message` | string | Concise summary of the failure. |
 | `location` | object or `null` | `{ "file": string, "line": integer|null, "column": integer|null }` (1-indexed line and column when known). Staged paths such as `gen/project/<name>/` are stripped so `file` names the author's own file. |
 | `obligation` | string or `null` | Failing proof goal(s) and counterexamples for `proof_failure` and `guard_proof_failure`, when extractable. |
 | `cause` | string | Underlying error text preserved for operators and downstream checks. |
 | `next_action` | string | Concrete recovery step the author or agent can run next. |
-| `details` | object or `null` | Optional structured metadata: for Bazel/Rattle failures, `{ "target": string, "obligations"?: [{ "name", "line", "statement", "counterexample" }], "raw_excerpt": string }`; for `init_conflict`, `{ "dir": string, "conflicting": string[] }`; for `doctor`, `{ "module": string, "checks": object[] }`. |
+| `details` | object or `null` | Optional structured metadata: for Bazel/Rattle failures, `{ "target": string, "obligations"?: [{ "name", "line", "statement", "counterexample" }], "raw_excerpt": string }`; for `init_conflict`, `{ "dir": string, "conflicting": string[] }`; for `doctor`, `{ "module": string, "checks": object[] }`; for a `program_error` with notes, `{ "notes": [{ "file", "line", "column", "message" }] }`. |
 
 #### `result` payloads on success
 
@@ -64,6 +64,10 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `init` | `{ "dir", "name", "created": string[] }` |
 | `status` | `{ "project", "status", "dir", "proof_status", "changed_inputs": string[] }` |
 | `build`, `translate` | `{ "crate", "target", "dir", "functions": [{ "signature", "selector" }], "creation_len", "runtime_len" }` |
+| `build`, `translate --program` of a program | The same with `name` as `crate`, plus `{ "contract", "proof_status", "coverage" }` |
+| `check` | `{ "name", "contract", "linearization", "storage", "endpoints", "constructor", "functions", "coverage" }`, as `build.json` records them. Each entry of `functions` has the digest of its text (`sha256`) and of its meaning (`meaning_sha256`) |
+| `trace` of a function | `{ "build", "kind": "function", "implementation", "file_sha256", "proof": "unproved", "reached_from", "calls", "source" }`; see [Trace](#trace) |
+| `trace` of an item | `{ "build", "kind": "item", "crate", "mir_sha256", "proof", "reached_from" }`; see [Trace](#trace) |
 | `test`, `test-artifacts`, `test-deployments` | `{ "passed": integer, "failed": 0, "record"?: string }` |
 | `evidence` | `{ "bundle_dir", "evidence_json", "artifact_dir", "identities" }` |
 | `verify` | Full `barchan.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`) |
@@ -96,7 +100,7 @@ Standalone author projects live outside the compiler checkout and are identified
 | --- | --- | --- | --- | --- |
 | `schema` | string | yes | — | Must equal `"barchan.project/1"`. |
 | `name` | string | yes | — | Lowercase ASCII crate/package name matching `[a-z][a-z0-9_]*`. Must not end with reserved generated suffixes `_evm_guard`, `_evm_table`, or `_evm_checked`. |
-| `functions` | array of strings | yes | — | Non-empty list of distinct valid identifiers naming exported Rattle source functions, in ABI order. |
+| `functions` | array of strings | yes, except for a program | — | Non-empty list of distinct valid identifiers naming exported Rattle source functions, in ABI order. A program (`contract.barchan`) may omit it or leave it empty, and then exports the items it declares. |
 | `out` | string | no | `"out"` | Non-empty relative path inside the project (no leading `/`, no `..`, no NUL bytes, not `.`). Artifacts are written to `<out>/<name>/`. |
 | `oracle` | string | no | `"ORACLE"` | Non-empty relative path inside the project to the independent test oracle file (same relative-path rules as `out`). |
 
@@ -127,6 +131,7 @@ Every process exit code in `0..=10` and every `diagnostic.category` value is sta
 | `3` | `mismatched_tool` | An external binary, submodule revision or compiler hash does not match the pinned release. |
 | `3` | `toolchain_config` | Toolchain setup, submodule checkout, `rattle/setup.bazelrc`, or Bazel module preflight failed. |
 | `4` | `syntax_error` | Lexing, parsing or type-checking failed on Rattle source, `CONTRACT` declarations, or JSON input. |
+| `4` | `program_error` | A `.barchan` program does not compile. `location` names the file, line and column, and `cause` includes the notes. |
 | `4` | `config_error` | Contract configuration, declaration resolution, manifest validation or test input files (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`) are invalid. |
 | `5` | `proof_failure` | Rattle source proof, verdict MIR binding or proof-provider check failed. |
 | `5` | `guard_proof_failure` | Generated Rattle guard proof failed because the EVM guard admits inputs outside the source function's `requires` precondition. |
@@ -168,9 +173,10 @@ The `artifacts` object reports the freshness of `<out>/<crate>/` relative to cur
 | --- | --- | --- |
 | `status` | string | `"absent"`, `"current"`, or `"stale"`. |
 | `dir` | string or `null` | Path to the published artifact directory (`<out>/<crate>`), when known. |
-| `proof_status` | string or `null` | `proof.status` recorded in `build.json` (`"proved"` or `"unchecked"`), or `null` if absent/unreadable. |
+| `proof_status` | string or `null` | `proof.status` recorded in `build.json` (`"proved"`, `"unchecked"`, or `"unproved"` for a program that declares no proved function), or `null` if absent/unreadable. |
 | `changed_inputs` | array of strings | Project-relative input or output files whose digests differ from `build.json` (sorted, deduplicated). For standalone projects, changes to the generated `BUILD.bazel` are mapped back to `"barchan.json"`. |
 | `preserved` | boolean | Whether an existing published build was left untouched on disk. |
+| `unproved` | string | Only for a program: what `proof_status` leaves unproved, and, for a `proved` build read from disk, that its proofs were [not checked again](#recorded-proofs). `status` repeats it in `result`. |
 
 Status meanings:
 
@@ -179,8 +185,34 @@ Status meanings:
 - **`stale`**: Artifacts exist on disk, but at least one source file, manifest field, or output file differs from `build.json` (or `build.json` is unreadable/corrupt), or a watch build was superseded by a mid-build edit.
   - When a build fails after an earlier good build, `status` is `"stale"`, `preserved` is `true`, and `changed_inputs` lists what changed since that good build.
   - On `barchan status`, if an output file inside `<out>/<crate>/` was deleted or tampered with, `status` is `"stale"`, `changed_inputs` includes that output filename, and `preserved` is `false`.
+  - A program's build must also follow from its own `sources.json` and `mir.txt`. If it doesn't, `status` is `"stale"`, `changed_inputs` includes `"build.json"`, `preserved` is `false`, `proof_status` is `null` and `unproved` is absent.
+  - `translate --program` records only the `.barchan` files and the export, so a later edit to the items' crate doesn't make its output stale.
 
-**Non-mutation guarantee:** Publication writes to a staging directory and renames it into `<out>/<crate>/` only after every stage succeeds. A failed `build`, `test`, `translate`, or `watch` cycle never mutates or deletes an existing `<out>/<crate>/`. In addition, an unchecked `translate` refuses to overwrite an existing `proved` directory and exits with code `10` (`artifact_conflict`).
+**Non-mutation guarantee:** Publication writes to a staging directory and renames it into `<out>/<crate>/` only after every stage succeeds. A failed `build`, `test`, `translate`, or `watch` cycle never mutates or deletes an existing `<out>/<crate>/`. In addition, an unchecked `translate`, and a `build` of a program without items, refuses to overwrite an existing `proved` directory and exits with code `10` (`artifact_conflict`). By the same rule a program with items, whose proofs cover only those items, refuses to overwrite the `proved` build of a plan, wrapper or pure crate. `build` checks this before it proves anything.
+
+### Recorded proofs
+
+For a program, `status` and `trace` read what the build recorded about the source and guard proofs of its items. They don't check those proofs again. The proof files aren't published, and someone who can write to the directory can change `mir.txt`, derive every other file from it and keep the old `proof` record. For example, a `mir.txt` whose `move_balance` returns the payer and the recipient swapped has the same guard, so the directory still reads as `current` and `proved`.
+
+To check a directory, build the same sources again with the same `--profile` and a new `--out`, then compare the two directories, for example with `diff -r`. That build proves the items again. If `mir.txt`, `sources.json`, `creation.hex` and `runtime.hex` are the same, its proofs cover the old directory too.
+
+## Trace
+
+`barchan trace <artifact_dir> <function>` reads a program's build and checks it against its own sources first. A name is looked up as a whole function name (`Contract.function`), then as an item, then as the last part of a function's name. Write `file:name` when several files declare a function of that name.
+
+| Field | Description |
+| --- | --- |
+| `build.unproved` | As in [`artifacts`](#artifact-status-semantics): what is unproved, and that recorded proofs were [not checked again](#recorded-proofs). |
+| `build.bytecode` | `{ "status", "note" }`. `"reproduced"` if the pinned solc compiled the published Yul to exactly this bytecode, or `"not checked"` if that solc isn't available. A difference is an `artifact_conflict`. |
+| `implementation` | `function`, `file` and `line`, with `sha256` of the declaration's text and `meaning_sha256` of its checked form and that of everything it calls. Comments and line numbers don't change the meaning. |
+| `proof` | `"unproved"` for a program's function. For an item, `"recorded as proved, not checked again"` or `"unchecked"`. |
+| `source.function`, `source.meaning` | With `--source`: whether the text and the meaning are `"same"`, `"changed"` or `"not reached"` now. |
+| `source.changed_calls` | The functions it reaches whose own text or meaning changed. |
+| `source.items`, `source.changed_item_files` | Whether the files of the items' crate changed. `"none"` if the function reaches no item, and `"unknown"` with a `null` list if the build came from a saved export. |
+| `source.program`, `source.changed_files` | Whether any `.barchan` file changed, and which. |
+| `source.current_implementation`, `source.sources_sha256` | The function and the digest of all sources now. |
+
+An unknown or ambiguous name is a `usage` error, a directory without a program's build is a `config_error`, and a changed build is an `artifact_conflict`.
 
 ## Verification layer
 
@@ -199,8 +231,10 @@ Values set on success by command:
 
 | Command | `checked_build` | `unchecked_translation` | `host_run` | `evm_test` | `lean_proof` |
 | --- | --- | --- | --- | --- | --- |
-| `init`, `doctor`, `status`, `evidence` | `false` | `false` | `false` | `false` | `"none"` |
+| `init`, `doctor`, `status`, `evidence`, `check`, `trace` | `false` | `false` | `false` | `false` | `"none"` |
 | `build` | `true` | `false` | `false` | `false` | `"none"` |
+| `build` of a program with items (its own functions stay unproved) | `true` | `false` | `false` | `false` | `"none"` |
+| `build` of a program without items | `false` | `false` | `false` | `false` | `"none"` |
 | `translate` | `false` | `true` | `false` | `false` | `"none"` |
 | `test` (pure, wrapper, stateless plan) | `true` | `false` | `true` | `true` | `"none"` |
 | `test` (stateful plan / multi-contract) | `true` | `false` | `false` | `true` | `"none"` |

@@ -436,6 +436,16 @@ pub fn locate(crate_dir: &Path) -> Result<CrateDir> {
     if !dir.join("BUILD.bazel").is_file() || !dir.join("src/lib.rt").is_file() {
         bail!("{} is not a Rattle library crate (it needs BUILD.bazel and src/lib.rt)", dir.display());
     }
+    locate_package(&dir)
+}
+
+/// Finds the module and package of a directory with a BUILD.bazel. A program's package need not hold a crate: it may
+/// export functions of another one (RFC 0030).
+pub fn locate_package(package_dir: &Path) -> Result<CrateDir> {
+    let dir = package_dir.canonicalize().with_context(|| format!("no package at {}", package_dir.display()))?;
+    if !dir.join("BUILD.bazel").is_file() {
+        bail!("{} has no BUILD.bazel", dir.display());
+    }
     let module = dir
         .ancestors()
         .skip(1)

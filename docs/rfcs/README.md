@@ -33,7 +33,7 @@ The [Solidity parity roadmap](../solidity-parity.md) groups the work after the s
 | [0027 · Repository closeout](0027-repository-closeout.md) | Can we remove drift and reduce maintenance and execution costs while preserving the evidence? | Proposed | 0019, 0021, 0026 | — | Ownership and layout review, regression checks, matched measurements and independent replay |
 | [0028 · Barchan](0028-barchan.md) | Can authors and reviewers use Barchan throughout the toolchain while preserving contract behavior and proof coverage? | Implemented | 0023, 0026 | — | [RFC 0028 evidence](../../verification/evidence/rfc-0028/README.md): migration of a pre-rename project, clean installation and clean-reviewer verification for all three automatic-proof families, and byte-identical contracts in both profiles |
 | [0029 · COMPAT](0029-compat.md) | Can a Solidity team replace a dependency and reproduce every observable difference? | Proposed | 0020, 0022 | — | Paired references, unchanged clients and independent replay |
-| [0030 · LANG](0030-lang.md) | Can authors express and reuse a batch transfer with Solidity-compatible semantics? | Proposed | 0017, 0022 | — | Boundary values, atomic batches and shared policies |
+| [0030 · LANG](0030-lang.md) | Can authors express and reuse a batch transfer with Solidity-compatible semantics? | Implemented; the port and the COMPAT run are open | 0017, 0022 | — | [Language](../language.md), `batch` and `batch_alt`, `tests/lang_*.rs`, [cases](../../tests/fixtures/lang/README.md) |
 | [0031 · DX](0031-dx.md) | Can a newcomer debug a contract and hand a reproducible workspace to a teammate? | Proposed | 0023, 0026 | — | Timed first edit, source-level debugging and clean verification |
 | [0032 · GAS](0032-gas.md) | Can deployment and every named hot call match or beat optimized Solidity? | Proposed | 0020, 0021, 0026 | — | Matched receipts, equivalent state changes and current proof bindings |
 
@@ -112,7 +112,7 @@ Each row names the RFC that deferred it and any RFC that has since taken it up.
 | Constructor arguments, reset, packing, external calls | 0002 | 0006 adds constructor arguments. [0018](0018-wave-4-amm.md) adds typed external calls to `address`, `uint256` and `bool` signatures, which the pool makes to two tokens. Reset and packing remain open |
 | Events | 0001, 0002 | 0006, for non-anonymous events of word fields |
 | Address-valued Rattle variables, mutable owner, `tx.origin`, signatures, roles, mappings | 0003 | 0006 adds address-keyed mappings and `caller` as a plan value. 0017 adds a fixed owner and one minter permission in the managed token. Transferring ownership, general roles and the rest are open |
-| Mixed widths, signed or wrapping arithmetic, loops | 0001, 0004 | [0030](0030-lang.md) proposes typed values, explicit arithmetic modes and iteration. |
+| Mixed widths, signed or wrapping arithmetic, loops | 0001, 0004 | [0030](0030-lang.md) adds typed values, explicit arithmetic modes and iteration in `.barchan` programs. |
 | Nested branches | 0001, 0004, 0010 (P7) | 0017, in word-profile functions at any depth (`mir 5`). `u8` and `u16` functions keep one top-level branch |
 | Calls, pointers, foreign functions, system calls | 0001 | 0017 adds calls between word-profile functions of one export, acyclic and by item id. Method, generic and indirect calls, pointers, foreign functions and system calls are open |
 | General AnTT preconditions as runtime guards | 0001 | Open |

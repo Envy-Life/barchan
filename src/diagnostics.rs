@@ -6,6 +6,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::lang::source::{LangError, Place};
 use crate::tools::bazel::BuildFailure;
 
 /// JSON schema identifier for command diagnostic and result envelopes.
@@ -53,6 +54,8 @@ pub enum Category {
     ToolchainConfig,
     /// Lexing, parsing, or type-checking failed on source or contract declarations.
     SyntaxError,
+    /// A program (`contract.barchan`) does not compile: its syntax, names, types or items are wrong (RFC 0030).
+    ProgramError,
     /// Contract configuration, declaration resolution, or test input files are invalid.
     ConfigError,
     /// Rattle source proof, verdict binding, or proof-provider check failed.
@@ -82,6 +85,7 @@ impl Category {
             Category::MismatchedTool => "mismatched_tool",
             Category::ToolchainConfig => "toolchain_config",
             Category::SyntaxError => "syntax_error",
+            Category::ProgramError => "program_error",
             Category::ConfigError => "config_error",
             Category::ProofFailure => "proof_failure",
             Category::GuardProofFailure => "guard_proof_failure",
@@ -100,7 +104,7 @@ impl Category {
             Category::InternalError => 1,
             Category::Usage => 2,
             Category::MissingTool | Category::MismatchedTool | Category::ToolchainConfig => 3,
-            Category::SyntaxError | Category::ConfigError => 4,
+            Category::SyntaxError | Category::ProgramError | Category::ConfigError => 4,
             Category::ProofFailure | Category::GuardProofFailure => 5,
             Category::ValidationError => 6,
             Category::CodegenError => 7,
@@ -421,6 +425,8 @@ pub struct ArtifactReport {
     pub changed_inputs: Vec<String>,
     /// Whether a previously published build was left untouched after a failure.
     pub preserved: bool,
+    /// For a program, what its proof status leaves unproved.
+    pub unproved: Option<String>,
 }
 
 impl ArtifactReport {
@@ -432,18 +438,23 @@ impl ArtifactReport {
             proof_status: Some(proof_status.to_owned()),
             changed_inputs: Vec::new(),
             preserved: false,
+            unproved: None,
         }
     }
 
     /// Serializes this artifact status report as a JSON object.
     pub fn json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "status": self.status,
             "dir": self.dir,
             "proof_status": self.proof_status,
             "changed_inputs": self.changed_inputs,
             "preserved": self.preserved,
-        })
+        });
+        if let Some(unproved) = &self.unproved {
+            v["unproved"] = unproved.as_str().into();
+        }
+        v
     }
 
     /// Formats a single-line human summary of artifact freshness, or `None` when no artifacts exist.
@@ -467,6 +478,7 @@ impl ArtifactReport {
         if let Some(proof) = &self.proof_status {
             meta.push(format!("proof: {proof}"));
         }
+        meta.extend(self.unproved.clone());
         if !self.changed_inputs.is_empty() {
             meta.push(format!("changed: {}", self.changed_inputs.join(", ")));
         }
@@ -744,10 +756,36 @@ const CLASSIFY_RULES: &[ClassifyRule] = &[
     },
 ];
 
+/// A program's compile error. Paths are relative to the program's directory.
+fn program_error(stage: Stage, e: &LangError) -> Diagnostic {
+    let location = |at: &Place| Location { file: at.path.clone(), line: Some(at.line), column: Some(at.column) };
+    let notes: Vec<Value> = e
+        .notes
+        .iter()
+        .map(|(at, text)| {
+            let mut v = location(at).json();
+            v["message"] = text.as_str().into();
+            v
+        })
+        .collect();
+    Diagnostic::new(
+        Category::ProgramError,
+        stage,
+        e.message.clone(),
+        "Fix the program at the reported location, then re-run the command. docs/language.md defines the language.",
+    )
+    .with_location(Some(location(&e.at)))
+    .with_cause(if notes.is_empty() { e.message.clone() } else { e.to_string() })
+    .with_details((!notes.is_empty()).then(|| json!({ "notes": notes })))
+}
+
 /// Classifies an arbitrary `anyhow::Error` from `stage` into a structured [`Diagnostic`].
 pub fn classify_error(stage: Stage, err: &anyhow::Error) -> Diagnostic {
     if let Some(diag) = err.downcast_ref::<Diagnostic>() {
         return diag.clone();
+    }
+    if let Some(e) = err.downcast_ref::<LangError>() {
+        return program_error(stage, e);
     }
     if let Some(bf) = err.downcast_ref::<BuildFailure>() {
         return parse_bazel_rattle_failure(&bf.output, stage, &bf.target, None);
@@ -1725,6 +1763,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
             proof_status: Some("proved".into()),
             changed_inputs: vec!["src/lib.rt".into()],
             preserved: true,
+            unproved: None,
         };
         let human = artifacts.human_line().expect("stale preserved artifacts have a human line");
         assert!(human.contains("stale"));
@@ -1737,6 +1776,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
             proof_status: None,
             changed_inputs: vec![],
             preserved: false,
+            unproved: None,
         };
         assert_eq!(absent.human_line(), None);
 
@@ -1796,6 +1836,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
             proof_status: Some("proved".into()),
             changed_inputs: vec!["src/lib.rt".into()],
             preserved: true,
+            unproved: None,
         };
         let rendered = format_human_error(&diag, Some(&stale));
         assert!(rendered.contains("error[proof_failure] (stage: source_proof): proof failed"));

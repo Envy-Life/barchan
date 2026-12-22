@@ -20,6 +20,23 @@ This guide follows one crate from its declarations to a published, tested and re
 
 `src/main.rs` orchestrates these stages. Separately from single-crate builds, [`diff`](../src/diff/) implements RFC 0022's differential testing engine (`barchan diff` and `barchan replay`), generating structurally distinct pure and word-profile programs, evaluating them with an independent spec, checking them across validation, analysis, `mir::interp`, Yul, `solc`, Anvil, and representative Rattle proofs, and shrinking disagreements into standalone `barchan.repro/1` bundles.
 
+## Programs (RFC 0030)
+
+A crate with a `contract.barchan` holds a program in [the Barchan language](language.md) instead of a plan. [`lang`](../src/lang/mod.rs) replaces stage 1 and most of stage 4; the proof, export, guard, solc and publication stages are the same code.
+
+| Step | Owner | Decides |
+| --- | --- | --- |
+| Parse | `lang::syntax` | One file's grammar |
+| Load | `lang::load` | Imports, their paths and cycles |
+| Check | `lang::check` | Names, types, conversions, visibility, mutability and inheritance. The result, `lang::ir`, is fully explicit |
+| Lower | `lang::yul` | The Yul object, using `codegen::body` for the proved items |
+| Publish | `lang::publish` | `build/5`: the sources, the entry table, the digests of each function's text and meaning, and what has no proof |
+| Run on the host | `lang::interp` | A second implementation of the language, for tests only |
+
+`src/program.rs` holds the commands: `check`, `trace` and the program side of `build`. A published directory holds every source file in `sources.json`. Reading it back checks that the sources and `mir.txt` still produce the published ABI, Yul and manifest. `trace` answers which build used a helper, and whether its text or its meaning has changed since. The meaning is a digest of the checked form of the function and of everything it calls, so it also changes with a constant, a struct's layout, a storage slot, an event or an override. It names a Rattle item but doesn't cover its body. `trace` compares the files of the item's crate separately, if the build recorded them. It checks the bytecode against the Yul only when the pinned solc is available, and says so when it isn't.
+
+Program code has no Rattle or Lean proof. Only its `item`s do. `evidence`, `verify` and `verification/check.sh` refuse a `build/5` directory for that reason.
+
 ## Trace one field: `balances` in the token
 
 [`rattle/examples/token/CONTRACT`](../rattle/examples/token/CONTRACT) declares `storage balances: address => uint256 @ 1`.
@@ -39,10 +56,12 @@ A failed build never replaces the last good `out/<crate>`: publication happens o
 | --- | --- | --- | --- |
 | `CONTRACT` syntax | `declare::syntax` | a unit test in `src/declare/mod.rs` | — |
 | A naming or scoping rule | `declare::resolve` | `bad_declarations_name_the_conflict` | — |
+| Program syntax or a typing rule | [`docs/language.md`](language.md), then `lang::syntax` or `lang::check` | `tests/lang_check.rs`, compared with solc where Solidity has the rule | — |
+| Program semantics | [`docs/language.md`](language.md), then both `lang::yul` and `lang::interp` | `tests/lang_yul.rs`, `tests/lang_interp.rs`, `tests/lang_diff.rs` | a paired case in `tests/fixtures/lang/` |
 | A plan rule (any spelling) | `contract` | `tests/contract.rs` | a changed `EVM.json` in the test |
 | A MIR construct | `mir::export`, `mir::validate` | `tests/translator.rs`, `tests/arithmetic.rs`, `tests/word_math.rs` | a **real** export under `tests/fixtures/`, with provenance in its README |
 | Generated code | `codegen` | the crate's `tests/*.rs`, then the ignored Anvil test | an example crate and its alternate in `rattle/examples/` |
-| An example | `rattle/examples/<name>/` and its `<name>_alt`, as [the examples' README](../rattle/examples/README.md) describes | `barchan test` | none: `scripts/evidence-report.sh` runs every example |
+| An example | `rattle/examples/<name>/` and its `<name>_alt`, as [the examples' README](../rattle/examples/README.md) describes | `barchan test`, which refuses a program: a program's example needs its own test, like `tests/lang_batch.rs` | none: `scripts/evidence-report.sh` runs every example |
 | An oracle model | `oracle` | the crate's tests | the example's `ORACLE` |
 | A build failure diagnostic | where the input is read, [`diagnostics`](../src/diagnostics.rs) | `tests/developer_experience.rs`, `scripts/failure-cases.sh` | a scratch crate in the script |
 | Standalone project workflow, watch mode, or Foundry interop | [`project`](../src/project.rs), [`watch`](../src/watch.rs), [`examples/foundry-first-contract/`](../examples/foundry-first-contract/README.md) | `tests/developer_experience.rs`, `scripts/first-contract-check.sh` | a temp project outside the checkout |
