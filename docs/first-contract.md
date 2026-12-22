@@ -50,6 +50,18 @@ rattle-evm doctor
 
 `--only` also accepts `anvil`, `forge` and `lean`. Re-run `rattle-evm doctor` (or `rattle-evm doctor --format json`) to confirm every check passes.
 
+### Standalone prefix installation without a compiler checkout (RFC 0026)
+
+If you want to author or review standalone projects without maintaining a `rattle-evm` Git checkout, install the CLI, pinned tools, Rattle module, and Lean runtime verifier into a self-contained prefix once:
+
+```sh
+scripts/setup-toolchain.sh --install "$HOME/.local/share/rattle-evm" --lean
+source "$HOME/.local/share/rattle-evm/env.sh"
+rattle-evm doctor
+```
+
+`--install <prefix>` (alias `--prefix <prefix>`) builds and copies `bin/rattle-evm`, pinned `.toolchain/bin/{solc-0.8.30,bazel,anvil,forge,cast}`, `.toolchain/lean` (when `--lean` is passed, prebuilding `verification/`), clean `rattle/` and `vendor/rattle/` trees without `.git` metadata, `examples/foundry-first-contract/`, `REVISION`, and `env.sh`. From `<prefix>/bin/rattle-evm`, tool binaries, `rattle/` and `verification/` are discovered automatically relative to the executable even without sourcing `env.sh`.
+
 ## Step 1: Create a standalone project
 
 Scaffold a contract in your own directory outside the `rattle-evm` checkout:
@@ -73,7 +85,7 @@ cd /tmp/my-counter
 | `VECTORS`, `SCENARIOS` (optional) | **Commit** | Input vectors or stateful transaction histories for contract plans. |
 | `.gitignore`, `README.md` | **Commit** | Ignore rules and project usage notes. |
 | `out/` (`out/<name>/`) | **Regenerate** (`rattle-evm build`) | Published artifacts: `abi.json`, `creation.hex`, `runtime.hex`, `<name>.yul`, `mir.txt`, `build.json` (and `EVM.json` when configured). Listed in `.gitignore`. |
-| `.rattle-evm/` | **Ignore** | Reserved for local compiler metadata and caches (ignored if created; standalone staging currently uses the compiler checkout's `rattle/gen/`). Listed in `.gitignore`. |
+| `.rattle-evm/` | **Ignore** | Local per-project Bazel workspace overlay (`.rattle-evm/workspace/{rattle,vendor}`) and build lock so concurrent standalone projects—even two projects with the same crate name and different constants—never collide. Listed in `.gitignore`. |
 
 A second checkout with only the committed files reproduces the checked build without copying local caches, absolute paths or generated artifacts from the first.
 
@@ -103,7 +115,7 @@ Keep the verification layers distinct (see [What each check establishes](verific
 
 - **Checked build (`rattle-evm build`):** Rattle proves that the source function `increment` satisfies its `ensures` postcondition under its `requires` precondition, binds the exported MIR to the verdict that checked it, and proves via a generated guard crate that every input the EVM dispatcher admits lies inside `requires`. The exporter, translator, `solc` and EVM are outside these proofs.
 - **Test (`rattle-evm test`):** Runs `build`, evaluates `increment` on every admitted `u8` input (`0..=254`) in Rattle's host interpreter (host run), and executes the call matrix (all 256 `u8` inputs plus malformed calls) on a disposable loopback Anvil node against the independent `ORACLE`.
-- **Lean runtime proofs:** **None** are run or established for custom author contracts. The Lean theorems in [`verification/`](../verification/README.md) cover only the named repository runtimes listed in [`docs/verification-claims.md`](verification-claims.md#exact-runtime-bytes-in-lean).
+- **Lean runtime proofs:** For the three single-function default-profile families covered by [RFC 0026](rfcs/0026-wave-7-independent-verification.md) — pure checked `u8` addition (`x + K`), `stored-counter` wrappers (`step K` on slot 0), and pure checked `u16` piecewise branches (`x < T ? x + A : (x - T) * M`) across any valid constants and arbitrary crate/endpoint names — `verification/check.sh` and `rattle-evm verify` automatically construct, compile, `leanchecker`-replay and axiom-audit a kernel-checked Lean runtime proof (`AutoMir.lean`, `Proof/AutoVerify.lean`). Multi-function contracts and custom word-profile plans remain outside automatic Lean proofs unless named in [`docs/verification-claims.md`](verification-claims.md#exact-runtime-bytes-in-lean).
 
 ## Step 3: Deploy and call from Foundry
 
@@ -240,6 +252,28 @@ Watch mode tracks content hashes across:
 - test inputs (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`) when `--test` is enabled.
 
 When you edit one file, `rattle-evm` preserves modification times on unchanged staged files so Bazel reuses cached Rattle `core` proofs and unchanged targets instead of rebuilding from scratch. If another edit arrives while a build is still running, watch mode marks the finished result as `stale` (never `current`) and immediately starts a fresh rebuild on the settled inputs.
+
+## Step 6: Package portable evidence and verify independently (RFC 0026)
+
+Package a current proved build into a self-contained portable evidence bundle containing zero absolute paths and all five recomputable identities (`program`, `abi`, `configuration`, `profile` and `runtime`):
+
+```sh
+rattle-evm evidence . --out /tmp/my-counter-evidence
+```
+
+A second person starting only from your committed project files (`rattle-evm.json`, `src/`, `proofs/`, `ORACLE`, and optional `EVM.json`) and `/tmp/my-counter-evidence`—without your Bazel cache or compiler checkout—can reproduce the Rattle source and guard proofs, check the op-by-op `mir.txt`-to-`AutoMir.Func` correspondence, recompile the ABI and runtime under the declared profile, replay the automatic Lean runtime proof, and compare `runtime.hex` byte-for-byte against a live Anvil deployment (`eth_getCode`):
+
+```sh
+rattle-evm verify /tmp/my-counter \
+  --evidence /tmp/my-counter-evidence \
+  --no-cache \
+  --require-lean-proof \
+  --rpc-url http://127.0.0.1:8545 \
+  --address 0x5FbDB2315678afecb367f032d93F642f64180aa3 \
+  --out /tmp/my-counter-verify.json
+```
+
+See [RFC 0026 findings](rfc-0026-findings.md) for the complete seven-claim report structure and adversarial substitution checks.
 
 ## Automated check
 
