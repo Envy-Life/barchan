@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::codegen::abi::{Abi, AbiFunction, AbiType};
+use crate::codegen::abi::{Abi, AbiType};
 use crate::codegen::{self, yul};
 use crate::mir::export::{self, Export};
 use crate::mir::ir::Function;
@@ -143,19 +143,10 @@ pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
     let mut put = |key: &str, value: Value| manifest.insert(key.to_owned(), value);
     let schema = schema_for(export, wrapper.map(|w| &w.wrapper));
     put("schema", json!(schema));
-    put(
-        "contract",
-        json!({ "crate": export.crate_name, "target": export.target, "object": yul::object_name(&export.crate_name) }),
-    );
+    put("contract", contract_meta(export));
     match (schema, wrapper) {
         (SCHEMA_2, _) => {
-            let function = |a: &AbiFunction| {
-                let mut v = source_item(a.backing(export).expect("a pure endpoint has its function"));
-                v["signature"] = a.signature().into();
-                v["selector"] = a.selector_hex().into();
-                v
-            };
-            put("functions", abi.functions.iter().map(function).collect());
+            put("functions", schema2_functions(export, &abi));
         }
         _ => {
             put("mir", json!({ "schema": export.schema, "items": source_items(export) }));
@@ -273,6 +264,28 @@ fn source_item(f: &Function) -> Value {
 /// The exported MIR items, in export order, as schema 3 records them under `mir.items`.
 fn source_items(export: &Export) -> Value {
     export.functions.iter().map(source_item).collect()
+}
+
+/// The pure function entries as schema 2 records them under `functions`.
+fn schema2_functions(export: &Export, abi: &Abi) -> Value {
+    abi.functions
+        .iter()
+        .map(|a| {
+            let mut v = source_item(a.backing(export).expect("a pure endpoint has its function"));
+            v["signature"] = a.signature().into();
+            v["selector"] = a.selector_hex().into();
+            v
+        })
+        .collect()
+}
+
+/// The `contract` metadata object recorded in `build.json`.
+fn contract_meta(export: &Export) -> Value {
+    json!({
+        "crate": export.crate_name,
+        "target": export.target,
+        "object": yul::object_name(&export.crate_name),
+    })
 }
 
 /// The ordered public endpoints as `build.json` records them. Each names its backing source item, if any.
@@ -407,18 +420,22 @@ fn is_published_up_to_date(dir: &Path, files: &[(String, Vec<u8>)]) -> bool {
 /// on a mixed or edited directory.
 pub fn read_verified(dir: &Path) -> Result<Value> {
     let path = dir.join("build.json");
-    let manifest: Value =
-        serde_json::from_slice(&fs::read(&path).with_context(|| format!("could not read {}", path.display()))?)
-            .with_context(|| format!("{} is not JSON", path.display()))?;
+    let meta = path.symlink_metadata().with_context(|| format!("could not read {}", path.display()))?;
+    ensure!(meta.file_type().is_file(), "{} must be a regular file, not a symlink or directory", path.display());
+    let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
+    let manifest =
+        wrapper::parse_strict_json(&bytes).with_context(|| format!("{} is not valid JSON", path.display()))?;
     if manifest["schema"] != SCHEMA_2 && !layered(&manifest["schema"]) {
         bail!("{} has schema {}, expected {SCHEMA_2}, {SCHEMA_3} or {SCHEMA_4}", path.display(), manifest["schema"]);
     }
     let outputs = manifest["outputs"].as_object().with_context(|| format!("{} lists no outputs", path.display()))?;
     for (name, entry) in outputs {
-        if name.contains('/') || name.starts_with('.') {
+        if name.contains('/') || name.contains('\\') || name.starts_with('.') {
             bail!("{} lists an output `{name}` outside the directory", path.display());
         }
         let file = dir.join(name);
+        let file_meta = file.symlink_metadata().with_context(|| format!("could not read {}", file.display()))?;
+        ensure!(file_meta.file_type().is_file(), "{} must be a regular file", file.display());
         let bytes = fs::read(&file).with_context(|| format!("could not read {}", file.display()))?;
         if entry["sha256"] != sha256_hex(&bytes) {
             bail!("{} does not match its digest in build.json", file.display());
@@ -565,6 +582,7 @@ fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: 
         listed == expected && present == expected,
         "{at}: expected exactly the outputs {expected:?}; build.json lists {listed:?} and the directory holds {present:?}"
     );
+    ensure!(manifest["contract"] == contract_meta(export), "{at}: `contract` metadata does not match mir.txt");
     if layered(&manifest["schema"]) {
         ensure!(
             manifest["endpoints"] == endpoints(export, abi),
@@ -573,6 +591,11 @@ fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: 
         ensure!(
             manifest["mir"] == json!({ "schema": export.schema, "items": source_items(export) }),
             "{at}: `mir` does not describe mir.txt"
+        );
+    } else if manifest["schema"] == SCHEMA_2 {
+        ensure!(
+            manifest["functions"] == schema2_functions(export, abi),
+            "{at}: `functions` differ from those derived from mir.txt"
         );
     }
     let yul_name = format!("{}.yul", export.crate_name);

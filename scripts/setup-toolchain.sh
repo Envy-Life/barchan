@@ -9,12 +9,16 @@
 #   scripts/setup-toolchain.sh --lean      # also the Lean release pinned in verification/lean-toolchain
 #   scripts/setup-toolchain.sh --only TOOL # install/recover only TOOL (repeatable or comma-separated:
 #                                          # solc, bazel, foundry, anvil, forge, bazelrc, rattle, lean)
+#   scripts/setup-toolchain.sh --install DIR
+#                                          # install a standalone prefix (alias --prefix DIR) with
+#                                          # rattle-evm, pinned tools, rattle/, vendor/rattle/,
+#                                          # verification/, examples/foundry-first-contract/ and env.sh
 #   scripts/setup-toolchain.sh --info      # show prerequisites, pinned versions and resource expectations
 #   scripts/setup-toolchain.sh --env       # only print the environment
 #
 # Then: eval "$(scripts/setup-toolchain.sh --env)"
 set -euo pipefail
-root=$(cd "$(dirname "$0")/.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd -P)
 tc=$root/.toolchain
 bin=$tc/bin
 
@@ -47,6 +51,7 @@ info_only=false
 with_rattle=false
 with_lean=false
 only_mode=false
+install_prefix=
 want_solc=false
 want_bazel=false
 want_anvil=false
@@ -107,13 +112,31 @@ while [ $# -gt 0 ]; do
     --only=*)
       select_only "${1#--only=}"
       ;;
+    --install | --prefix)
+      shift
+      [ $# -gt 0 ] || { echo "setup-toolchain: --install requires a prefix directory" >&2; usage >&2; exit 2; }
+      install_prefix=$1
+      ;;
+    --install=*)
+      install_prefix=${1#--install=}
+      [ -n "$install_prefix" ] || { echo "setup-toolchain: --install requires a prefix directory" >&2; usage >&2; exit 2; }
+      ;;
+    --prefix=*)
+      install_prefix=${1#--prefix=}
+      [ -n "$install_prefix" ] || { echo "setup-toolchain: --prefix requires a prefix directory" >&2; usage >&2; exit 2; }
+      ;;
     -h | --help) usage; exit 0 ;;
     *) echo "unknown option $1" >&2; usage >&2; exit 2 ;;
   esac
   shift
 done
-if $evm_only && { $with_rattle || $with_lean || $only_mode; }; then
-  echo "setup-toolchain: --evm-only cannot be combined with --rattle, --lean or --only" >&2
+if $evm_only && { $with_rattle || $with_lean || $only_mode || [ -n "$install_prefix" ]; }; then
+  echo "setup-toolchain: --evm-only cannot be combined with --rattle, --lean, --only or --install" >&2
+  usage >&2
+  exit 2
+fi
+if [ -n "$install_prefix" ] && { $env_only || $info_only; }; then
+  echo "setup-toolchain: --install cannot be combined with --env or --info" >&2
   usage >&2
   exit 2
 fi
@@ -180,11 +203,30 @@ elif ! $only_mode; then
   want_forge=true
   want_cast=true
   want_bazelrc=true
-  want_rattle=$with_rattle
-  want_lean=$with_lean
+  if [ -n "$install_prefix" ]; then
+    want_rattle=true
+    want_lean=true
+  else
+    want_rattle=$with_rattle
+    want_lean=$with_lean
+  fi
 else
   if $with_rattle; then want_rattle=true; fi
   if $with_lean; then want_lean=true; fi
+fi
+
+if [ -n "$install_prefix" ] && $only_mode; then
+  missing_install=()
+  $want_solc || missing_install+=(solc)
+  $want_bazel || missing_install+=(bazel)
+  { $want_anvil && $want_forge && $want_cast; } || missing_install+=(foundry)
+  $want_bazelrc || missing_install+=(bazelrc)
+  $want_rattle || missing_install+=(rattle)
+  if [ "${#missing_install[@]}" -gt 0 ]; then
+    echo "setup-toolchain: --install with --only requires solc, bazel, foundry, bazelrc and rattle (missing: ${missing_install[*]})" >&2
+    usage >&2
+    exit 2
+  fi
 fi
 
 die() { echo "setup-toolchain: $*" >&2; exit 1; }
@@ -258,10 +300,12 @@ fi
 if $want_lean; then
   [ "$(cat "$root/verification/lean-toolchain")" = "leanprover/lean4:v$LEAN_VERSION" ] ||
     die "verification/lean-toolchain does not name Lean $LEAN_VERSION"
-  mkdir -p "$tc/dl"
-  archive=$tc/dl/lean-$LEAN_VERSION-linux.tar.zst
-  fetch "https://github.com/leanprover/lean4/releases/download/v$LEAN_VERSION/lean-$LEAN_VERSION-linux.tar.zst" "$archive" "$LEAN_SHA256"
   lean_ver=$("$lean/bin/lean" --version 2> /dev/null || true)
+  archive=$tc/dl/lean-$LEAN_VERSION-linux.tar.zst
+  if [ -f "$archive" ] || [[ "$lean_ver" != *"version $LEAN_VERSION,"* ]]; then
+    mkdir -p "$tc/dl"
+    fetch "https://github.com/leanprover/lean4/releases/download/v$LEAN_VERSION/lean-$LEAN_VERSION-linux.tar.zst" "$archive" "$LEAN_SHA256"
+  fi
   if [[ "$lean_ver" != *"version $LEAN_VERSION,"* ]]; then
     command -v zstd > /dev/null || die "missing zstd, which unpacks the Lean release"
     rm -rf "$lean" "$tc/dl/lean-$LEAN_VERSION-linux"
@@ -372,4 +416,157 @@ if $want_rattle; then
     mv "$part" "$cache/rattle"
   fi
 fi
-env_lines
+
+install_standalone() {
+  local prefix=$1
+  mkdir -p "$prefix"
+  prefix=$(cd "$prefix" && pwd -P)
+  if [ "$prefix" = "$root" ]; then
+    die "--install prefix must not be the repository checkout itself ($root)"
+  fi
+
+  command -v cargo > /dev/null || die "missing cargo (needed to build rattle-evm for --install)"
+  echo "setup-toolchain: building rattle-evm (release, locked)" >&2
+  (cd "$root" && cargo build --release --locked)
+
+  mkdir -p "$prefix/bin" "$prefix/.toolchain/bin"
+  install -m 0755 "$root/target/release/rattle-evm" "$prefix/bin/rattle-evm"
+
+  local tool
+  for tool in "solc-$SOLC_VERSION" bazel anvil forge cast; do
+    if [ -x "$bin/$tool" ]; then
+      install -m 0755 "$bin/$tool" "$prefix/.toolchain/bin/$tool"
+    fi
+  done
+  if [ -x "$prefix/.toolchain/bin/solc-$SOLC_VERSION" ]; then
+    ln -sfn "solc-$SOLC_VERSION" "$prefix/.toolchain/bin/solc"
+    ln -sfn "../.toolchain/bin/solc-$SOLC_VERSION" "$prefix/bin/solc"
+  fi
+
+  # Mirror GNU coreutils wrapper directory inside the prefix when host `ls` is not GNU coreutils.
+  local prefix_gnupath=/usr/bin:/bin
+  local prefix_gnubin=$prefix/.toolchain/gnubin
+  # shellcheck disable=SC2010 # This asks which `ls` is installed, not what a directory holds.
+  if ! ls --version 2> /dev/null | grep -q 'GNU coreutils'; then
+    rm -rf "$prefix_gnubin"
+    mkdir -p "$prefix_gnubin"
+    local name
+    for name in $COREUTILS; do
+      if [ -x "/usr/bin/gnu$name" ]; then ln -s "/usr/bin/gnu$name" "$prefix_gnubin/$name"; fi
+    done
+    "$prefix_gnubin/ls" --version 2> /dev/null | grep -q 'GNU coreutils' || die "GNU coreutils not found"
+    prefix_gnupath=$prefix_gnubin:/usr/bin:/bin
+  fi
+
+  # Copy Lean release when present/requested so verification/check.sh works offline in the prefix.
+  if [ -x "$lean/bin/lean" ] && { ! $only_mode || $want_lean; }; then
+    echo "setup-toolchain: installing pinned Lean into $prefix/.toolchain/lean" >&2
+    rm -rf "$prefix/.toolchain/lean"
+    mkdir -p "$prefix/.toolchain/lean"
+    cp -a --reflink=auto "$lean/." "$prefix/.toolchain/lean/"
+  fi
+
+  # Install clean rattle/ Bazel module (omitting gen/, bazel-* and examples/).
+  rm -rf "$prefix/rattle"
+  mkdir -p "$prefix/rattle"
+  local f
+  for f in MODULE.bazel MODULE.bazel.lock BUILD.bazel defs.bzl .bazelrc .bazelversion COMPILER_HASH; do
+    cp -a "$root/rattle/$f" "$prefix/rattle/$f"
+  done
+  cp -a "$root/rattle/export" "$prefix/rattle/export"
+  printf '# Written by scripts/setup-toolchain.sh for this machine. Put your own settings in user.bazelrc.\nbuild --action_env=PATH=%s\n' \
+    "$prefix_gnupath" > "$prefix/rattle/setup.bazelrc"
+
+  # Install vendor/rattle/{rattle,antt,x86-model} preserving internal symlinks and build/rattle, omitting .git and cargo targets.
+  if [ -f "$root/vendor/rattle/rattle/MODULE.bazel" ] && { ! $only_mode || $want_rattle; }; then
+    echo "setup-toolchain: installing vendor/rattle into $prefix/vendor/rattle" >&2
+    rm -rf "$prefix/vendor/rattle"
+    mkdir -p "$prefix/vendor/rattle"
+    tar -C "$root/vendor/rattle" --anchored --exclude='.git' --exclude='rattle/bazel-*' --exclude='rattle/build/rattle' --exclude='antt/target' -cf - rattle antt x86-model |
+      tar -C "$prefix/vendor/rattle" -xf -
+    if [ -f "$root/vendor/rattle/rattle/build/rattle" ]; then
+      mkdir -p "$prefix/vendor/rattle/rattle/build"
+      cp -a --reflink=auto "$root/vendor/rattle/rattle/build/rattle" "$prefix/vendor/rattle/rattle/build/rattle"
+    fi
+    for f in LICENSE NOTICE README.md; do
+      if [ -f "$root/vendor/rattle/$f" ]; then
+        cp -a "$root/vendor/rattle/$f" "$prefix/vendor/rattle/$f"
+      fi
+    done
+  fi
+
+  # Install clean verification/ proof sources and prebuild with Lean when installed.
+  if [ -d "$root/verification" ]; then
+    rm -rf "$prefix/verification"
+    mkdir -p "$prefix/verification"
+    for f in lean-toolchain lakefile.toml lake-manifest.json; do
+      if [ -f "$root/verification/$f" ]; then
+        cp -a "$root/verification/$f" "$prefix/verification/$f"
+      fi
+    done
+    for f in "$root"/verification/*.lean; do
+      if [ -f "$f" ]; then
+        cp -a "$f" "$prefix/verification/"
+      fi
+    done
+    cp -a "$root/verification/RattleVerify" "$prefix/verification/RattleVerify"
+    for f in "$root"/verification/*.sh; do
+      if [ -f "$f" ]; then
+        cp -a "$f" "$prefix/verification/"
+      fi
+    done
+    if [ -x "$prefix/.toolchain/lean/bin/lake" ]; then
+      echo "setup-toolchain: prebuilding Lean verification proofs in $prefix/verification" >&2
+      (cd "$prefix/verification" && LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-1}" PATH="$prefix/.toolchain/lean/bin:$PATH" lake build)
+    fi
+  fi
+
+  # Install Foundry interoperability example cleanly (excluding out/, cache/, broadcast/).
+  if [ -d "$root/examples/foundry-first-contract" ]; then
+    rm -rf "$prefix/examples/foundry-first-contract"
+    mkdir -p "$prefix/examples/foundry-first-contract"
+    tar -C "$root/examples/foundry-first-contract" --anchored --exclude='./out' --exclude='./cache' --exclude='./broadcast' -cf - . |
+      tar -C "$prefix/examples/foundry-first-contract" -xf -
+  fi
+
+  # Record installed compiler checkout revision.
+  local rev status_suffix=""
+  rev=$(git -C "$root" rev-parse HEAD 2> /dev/null || echo unknown)
+  if [ -n "$(git -C "$root" status --porcelain 2> /dev/null || true)" ]; then
+    status_suffix="+dirty"
+  fi
+  printf '%s%s\n' "$rev" "$status_suffix" > "$prefix/REVISION"
+
+  # Write convenience env.sh (though rattle-evm also auto-discovers tools relative to its own binary).
+  {
+    printf '# Source this file to add the standalone rattle-evm installation to PATH:\n'
+    printf '#   source %q\n' "$prefix/env.sh"
+    # shellcheck disable=SC2016 # $PATH expands when sourced.
+    printf 'export PATH=%q:%q:"$PATH"\n' "$prefix/bin" "$prefix/.toolchain/bin"
+    if [ -x "$prefix/.toolchain/bin/solc-$SOLC_VERSION" ]; then
+      printf 'export RATTLE_EVM_SOLC=%q\n' "$prefix/.toolchain/bin/solc-$SOLC_VERSION"
+    fi
+    if [ -x "$prefix/.toolchain/bin/bazel" ]; then
+      printf 'export RATTLE_EVM_BAZEL=%q\n' "$prefix/.toolchain/bin/bazel"
+    fi
+    if [ -x "$prefix/.toolchain/bin/anvil" ]; then
+      printf 'export RATTLE_EVM_ANVIL=%q\n' "$prefix/.toolchain/bin/anvil"
+    fi
+    if [ -x "$prefix/.toolchain/bin/forge" ]; then
+      printf 'export RATTLE_EVM_FORGE=%q\n' "$prefix/.toolchain/bin/forge"
+    fi
+    printf 'export RATTLE_EVM_MODULE=%q\n' "$prefix/rattle"
+    if [ -f "$prefix/verification/check.sh" ]; then
+      printf 'export RATTLE_EVM_VERIFICATION=%q\n' "$prefix/verification"
+    fi
+  } > "$prefix/env.sh"
+
+  echo "setup-toolchain: installed standalone rattle-evm prefix in $prefix" >&2
+  cat "$prefix/env.sh"
+}
+
+if [ -n "$install_prefix" ]; then
+  install_standalone "$install_prefix"
+else
+  env_lines
+fi
