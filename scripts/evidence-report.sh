@@ -1,5 +1,5 @@
 #!/bin/bash
-# RFC 0017, RFC 0018, RFC 0019, RFC 0020, RFC 0023, RFC 0024 and RFC 0025: run every check on one revision and record what each layer
+# RFC 0017–0027: run every check on one revision and record what each layer
 # showed, with artifact digests, tool versions, hardware/cache state, timings, peak memory and benchmarks.
 #
 #   eval "$(scripts/setup-toolchain.sh --env)"
@@ -217,6 +217,7 @@ known_checks+=(
   spec-replay
   failure-cases
   first-contract
+  installed-prefix
 )
 
 declare -A known_check_set=()
@@ -265,7 +266,7 @@ skipped_required=0
 # category_of CHECK: map each check to compiler, proof, evm, or translator.
 category_of() {
   case $1 in
-    test-* | build-* | failure-cases | first-contract) echo compiler ;;
+    test-* | build-* | failure-cases | first-contract | installed-prefix) echo compiler ;;
     lean-* | *-mutants | replay-* | spec-replay | opcodes | anvil-* | compare-evidence) echo proof ;;
     deployments-* | benchmark-* | cargo-test-ignored) echo evm ;;
     doctor | cargo-* | shellcheck | rustdoc | check-docs | check-names | translate-*) echo translator ;;
@@ -416,10 +417,19 @@ last_line() {
 detail() {
   case $1 in
     cargo-test | cargo-test-ignored) cargo_totals "$2" ;;
-    failure-cases | first-contract) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
+    failure-cases | first-contract | installed-prefix) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
     lean-translated-* | lean-proved-*) last_line '^proved:' "$2" ;;
     opcodes) last_line '^agree:' "$2" ;;
-    lean-mutants | token-mutants | pool-mutants | swap-mutants | exchange-mutants | vault-mutants | opt-mutants | auto-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
+    lean-mutants | token-mutants | pool-mutants | swap-mutants | exchange-mutants | vault-mutants | opt-mutants | auto-mutants)
+      local n_ok n_skip n_fail
+      n_ok=$(grep -c '^ok ' "$2" || true)
+      n_skip=$(grep -c '^skip ' "$2" || true)
+      n_fail=$(grep -c '^FAIL' "$2" || true)
+      if [ "$n_skip" -gt 0 ]; then
+        echo "$n_ok ok, $n_skip skip, $n_fail FAIL"
+      else
+        echo "$n_ok ok, $n_fail FAIL"
+      fi ;;
     # Cargo's own summary lines (could not compile, build failed, N warnings generated) are not lints.
     cargo-clippy)
       echo "$(grep -E '^(warning|error)(\[|: )' "$2" |
@@ -747,30 +757,22 @@ check lean-proved-pool verification/check.sh "$art/pool" --out "$out/lean/proved
 check pool-mutants verification/pool-mutants.sh "$art/pool" "$art/pool_alt" "$art/token"
 
 # 5b. Lean, RFC 0020: three-contract swap settlement on the proved pool and tokens, in both token orders,
-# bound to the measured deployment addresses from the benchmark / pool deployment record (falling back to
-# distinct synthetic addresses if those earlier checks were skipped or failed), plus the swap negative controls.
+# bound to the measured deployment addresses from the pool deployment record (falling back to distinct
+# synthetic addresses only if `deployments-pool` was skipped or failed), plus the swap negative controls.
 pool_addr=""
 token_x_addr=""
 token_y_addr=""
-if [ -f "$out/benchmarks/run1.json" ]; then
-  pool_addr=$(jq -r '(.contracts[]? | select(.name == "pool") | .address) // empty' "$out/benchmarks/run1.json" 2>/dev/null || true)
-  token_x_addr=$(jq -r '(.contracts[]? | select(.name == "token") | .address) // empty' "$out/benchmarks/run1.json" 2>/dev/null || true)
-  token_y_addr=$(jq -r '(.contracts[]? | select(.name == "token_alt") | .address) // empty' "$out/benchmarks/run1.json" 2>/dev/null || true)
-fi
 if [ -f "$out/records/pool-deployment.json" ]; then
-  if [ -z "$pool_addr" ]; then
-    pool_addr=$(jq -r '[.steps[] | select(.kind == "deploy" and .contract == "P" and .address != null)][0].address // empty' "$out/records/pool-deployment.json" 2>/dev/null || true)
-  fi
-  if [ -z "$token_x_addr" ]; then
-    token_x_addr=$(jq -r '[.steps[] | select(.kind == "deploy" and .contract == "X" and .address != null)][0].address // empty' "$out/records/pool-deployment.json" 2>/dev/null || true)
-  fi
-  if [ -z "$token_y_addr" ]; then
-    token_y_addr=$(jq -r '[.steps[] | select(.kind == "deploy" and .contract == "Y" and .address != null)][0].address // empty' "$out/records/pool-deployment.json" 2>/dev/null || true)
-  fi
+  pool_addr=$(jq -r '[.steps[] | select(.kind == "deploy" and .contract == "P" and .address != null)][0].address // empty' "$out/records/pool-deployment.json" 2>/dev/null || true)
+  token_x_addr=$(jq -r '[.steps[] | select(.kind == "deploy" and .contract == "X" and .address != null)][0].address // empty' "$out/records/pool-deployment.json" 2>/dev/null || true)
+  token_y_addr=$(jq -r '[.steps[] | select(.kind == "deploy" and .contract == "Y" and .address != null)][0].address // empty' "$out/records/pool-deployment.json" 2>/dev/null || true)
 fi
-: "${pool_addr:=0x1111111111111111111111111111111111111111}"
-: "${token_x_addr:=0x2222222222222222222222222222222222222222}"
-: "${token_y_addr:=0x3333333333333333333333333333333333333333}"
+if [ -z "$pool_addr" ] || [ -z "$token_x_addr" ] || [ -z "$token_y_addr" ]; then
+  echo "note: records/pool-deployment.json addresses unavailable; falling back to synthetic swap/exchange addresses" >&2
+  : "${pool_addr:=0x1111111111111111111111111111111111111111}"
+  : "${token_x_addr:=0x2222222222222222222222222222222222222222}"
+  : "${token_y_addr:=0x3333333333333333333333333333333333333333}"
+fi
 
 check lean-proved-swap verification/check.sh --swap "$art/pool" "$art/token" "$art/token_alt" \
   --pool-addr "$pool_addr" --token-x-addr "$token_x_addr" --token-y-addr "$token_y_addr" \
@@ -831,6 +833,9 @@ check spec-replay verification/spec-replay.sh "${specified_builds[@]}" --out "$o
 # 6. Rejections: broken inputs, substituted MIR and declarations, plus RFC 0023 standalone workflow.
 check failure-cases scripts/failure-cases.sh
 check first-contract scripts/first-contract-check.sh
+
+# 7. A clean installation, outside the checkout and without its caches.
+check installed-prefix scripts/installed-prefix-check.sh
 
 # The digests of everything each build published.
 printf 'example\tfile\tsha256\n' > "$out/digests.tsv"
