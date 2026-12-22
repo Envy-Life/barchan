@@ -1,0 +1,40 @@
+check	status	detail
+install	pass	5c8dcf9675ca6c8470b54e3358135778601b5a4b
+install-reviewer	pass	separate prefix for the clean reviewer
+author-init	pass	barchan init my-counter
+author-files	pass	barchan.json and /.barchan/ in .gitignore
+author-build	pass	barchan build
+author-test	pass	barchan test
+author-evidence	pass	barchan evidence . --out ../counter-evidence
+legacy-project-build	pass	refused with `is a project manifest from before the Barchan rename`; nothing changed
+legacy-project-status	pass	refused with `is a project manifest from before the Barchan rename`; nothing changed
+legacy-project-test	pass	refused with `is a project manifest from before the Barchan rename`; nothing changed
+legacy-project-evidence	pass	refused with `is a project manifest from before the Barchan rename`; nothing changed
+legacy-project-init	pass	refused with `is a project manifest from before the Barchan rename`; nothing changed
+migrate	pass	manifest, schema and .gitignore moved with docs/migrating-to-barchan.md
+concurrent-build	pass	both same-name projects built at once
+concurrent-matches-isolated	pass	first project's build.json, mir.txt, Yul, ABI, creation and runtime match its isolated build
+second-test	pass	barchan test on the migrated project
+deploy-my-counter	pass	0x5fbdb2315678afecb367f032d93f642f64180aa3
+deploy-my-counter-two	pass	0xe7f1725e7734ce288f8367e1bb143e90bb3f0512
+first-at-254	pass	increment(254) = 255
+second-at-254	pass	increment(254) reverts
+reviewer-u8-own-deployment	pass	7 pass
+reviewer-u8-other-deployment	pass	1 fail, 6 pass
+conflict-both-manifests	pass	refused with `both exist`; nothing changed
+mixed-schema	pass	refused with `predates the Barchan rename`; nothing changed
+stale-environment	pass	refused with `RATTLE_EVM_SOLC -> BARCHAN_SOLC`; nothing changed
+last-good-build-intact	pass	status reports the second project's build current
+u16-build	pass	barchan build
+u16-test	pass	barchan test
+u16-evidence	pass	barchan evidence
+stored-build	pass	barchan build
+stored-test	pass	barchan test
+stored-evidence	pass	barchan evidence
+deploy-rfc-u16-branch	pass	0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0
+deploy-rfc-stored-counter	pass	0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9
+u16-live	pass	quote(6) = 9, quote(13114) = 65535, quote(13115) reverts
+stored-live	pass	15 increments reach 255 and the 16th reverts
+reviewer-u16-own-deployment	pass	7 pass
+reviewer-stored-own-deployment	pass	7 pass
+generated-names	fail	check-names over projects, builds, bundles and reports (see logs/generated-names.txt)

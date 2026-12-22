@@ -1,0 +1,242 @@
+{
+  "schema": "barchan.verification/1",
+  "verdict": "pass",
+  "no_cache": false,
+  "identities": {
+    "program": {
+      "crate_name": "rfc_u16_branch",
+      "item": "rfc_u16_branch::quote",
+      "item_id": "13016662010751292918",
+      "items": [
+        {
+          "item": "rfc_u16_branch::quote",
+          "item_id": "13016662010751292918"
+        }
+      ],
+      "sources_sha256": "67b5b26185b828ad2faf16b5166e123399bca0ce29e352ab6646b162cbb87083",
+      "verified_mir_sha256": "721d0576d23616b9e129b3a3ac7878022d0599963902ea6bed8775847413d8ec",
+      "mir_export_sha256": "4e3323fe2552c78062d30f0e1756e10d4b4cc88cb3906b965251fee8838a7e52",
+      "lean_mir_term": "{ ty := .u16, ops := [.assignBin 2 .lt .u16 (.copy 0) (.const .u16 7), .cond (.copy 2) [.assignBin 1 .addStrict .u16 (.copy 0) (.const .u16 3)] [.assignBin 3 .subStrict .u16 (.copy 0) (.const .u16 7), .assignBin 1 .mulStrict .u16 (.copy 3) (.const .u16 5)], .ret (.copy 1)] }",
+      "lean_mir_term_sha256": "3b7c8485c8b224a86f2aa7de4eaec080210deb529c6b70e87366263abe2507a3",
+      "mir_to_lean_map": [
+        {
+          "loc": "op 0",
+          "mir_line": "op 0 assign 2 binary lt - u16 copy 0 const u16 7",
+          "lean_term": ".assignBin 2 .lt .u16 (.copy 0) (.const .u16 7)"
+        },
+        {
+          "loc": "op 1",
+          "mir_line": "op 1 cond copy 2 then 1 else 2",
+          "lean_term": ".cond (.copy 2) [.assignBin 1 .addStrict .u16 (.copy 0) (.const .u16 3)] [.assignBin 3 .subStrict .u16 (.copy 0) (.const .u16 7), .assignBin 1 .mulStrict .u16 (.copy 3) (.const .u16 5)]"
+        },
+        {
+          "loc": "op 1.then.0",
+          "mir_line": "op 1.then.0 assign 1 binary add strict u16 copy 0 const u16 3",
+          "lean_term": ".assignBin 1 .addStrict .u16 (.copy 0) (.const .u16 3)"
+        },
+        {
+          "loc": "op 1.else.0",
+          "mir_line": "op 1.else.0 assign 3 binary sub strict u16 copy 0 const u16 7",
+          "lean_term": ".assignBin 3 .subStrict .u16 (.copy 0) (.const .u16 7)"
+        },
+        {
+          "loc": "op 1.else.1",
+          "mir_line": "op 1.else.1 assign 1 binary mul strict u16 copy 3 const u16 5",
+          "lean_term": ".assignBin 1 .mulStrict .u16 (.copy 3) (.const .u16 5)"
+        },
+        {
+          "loc": "op 2",
+          "mir_line": "op 2 return copy 1",
+          "lean_term": ".ret (.copy 1)"
+        }
+      ]
+    },
+    "abi": {
+      "abi_sha256": "f9584c7c804f36655965411a652f9b6d8e37ceb4881a18e05be1d7623c9e91b4",
+      "endpoints": [
+        {
+          "name": "quote",
+          "signature": "quote(uint16)",
+          "selector": "0x4e8df16d",
+          "mutability": "pure"
+        }
+      ]
+    },
+    "configuration": {
+      "kind": "pure",
+      "wrapper_sha256": null,
+      "declare_sha256": null
+    },
+    "profile": {
+      "name": "default",
+      "evm": {
+        "target": "cancun",
+        "optimizer": false
+      },
+      "solc_version": "0.8.30+commit.73712a01",
+      "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+      "compiler_source_hash": "178810e5606b0129"
+    },
+    "runtime": {
+      "runtime_file_sha256": "afb1f0a42bf7e4f5fd66fda59a122eb257ac66041ce359fa66069b92173ab898",
+      "runtime_bytes_sha256": "c8a24127edb7131ebf1829a725971353c74d010af28fed4f959b6302fd74b7a1",
+      "runtime_len": 127,
+      "creation_file_sha256": "37405e2dadcbba56367f937646eb567c245d0fc317ee687c3a6f99cdc3429693",
+      "creation_bytes_sha256": "d8ab3a987c9fefa5650514eec8a863b39d5e62395e71cd999529d502e26c7f45",
+      "creation_len": 138,
+      "yul_sha256": "7372ab71e85f713eb46d4c52dbdf45823f69e10077686a0fcb901c7e0de1a5e5"
+    }
+  },
+  "failed_claims": [],
+  "unchecked_claims": [],
+  "claims": {
+    "artifact_integrity": {
+      "status": "pass",
+      "code": null,
+      "detail": "build.json schema, 5 output digests, and `default` profile verified",
+      "details": {
+        "schema": "barchan.build/3",
+        "profile": "default",
+        "outputs_checked": 5,
+        "bundle_checked": true
+      }
+    },
+    "source_proof": {
+      "status": "pass",
+      "code": null,
+      "detail": "fresh Rattle source proof passed for //gen/project/rfc_u16_branch:rfc_u16_branch and matched committed sources",
+      "details": {
+        "target": "//gen/project/rfc_u16_branch:rfc_u16_branch",
+        "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+        "compiler_source_hash": "178810e5606b0129",
+        "sources_sha256": "67b5b26185b828ad2faf16b5166e123399bca0ce29e352ab6646b162cbb87083",
+        "no_cache": false
+      }
+    },
+    "verdict_mir_correspondence": {
+      "status": "pass",
+      "code": null,
+      "detail": "fresh Rattle verdict verified_mir and mir.txt match claimed artifacts byte-for-byte",
+      "details": {
+        "fresh_verified_mir_sha256": "721d0576d23616b9e129b3a3ac7878022d0599963902ea6bed8775847413d8ec",
+        "claimed_verified_mir_sha256": "721d0576d23616b9e129b3a3ac7878022d0599963902ea6bed8775847413d8ec",
+        "fresh_mir_export_sha256": "4e3323fe2552c78062d30f0e1756e10d4b4cc88cb3906b965251fee8838a7e52",
+        "claimed_mir_export_sha256": "4e3323fe2552c78062d30f0e1756e10d4b4cc88cb3906b965251fee8838a7e52",
+        "lean_mir_term": "{ ty := .u16, ops := [.assignBin 2 .lt .u16 (.copy 0) (.const .u16 7), .cond (.copy 2) [.assignBin 1 .addStrict .u16 (.copy 0) (.const .u16 3)] [.assignBin 3 .subStrict .u16 (.copy 0) (.const .u16 7), .assignBin 1 .mulStrict .u16 (.copy 3) (.const .u16 5)], .ret (.copy 1)] }",
+        "lean_mir_term_sha256": "3b7c8485c8b224a86f2aa7de4eaec080210deb529c6b70e87366263abe2507a3",
+        "mir_to_lean_map": [
+          {
+            "loc": "op 0",
+            "mir_line": "op 0 assign 2 binary lt - u16 copy 0 const u16 7",
+            "lean_term": ".assignBin 2 .lt .u16 (.copy 0) (.const .u16 7)"
+          },
+          {
+            "loc": "op 1",
+            "mir_line": "op 1 cond copy 2 then 1 else 2",
+            "lean_term": ".cond (.copy 2) [.assignBin 1 .addStrict .u16 (.copy 0) (.const .u16 3)] [.assignBin 3 .subStrict .u16 (.copy 0) (.const .u16 7), .assignBin 1 .mulStrict .u16 (.copy 3) (.const .u16 5)]"
+          },
+          {
+            "loc": "op 1.then.0",
+            "mir_line": "op 1.then.0 assign 1 binary add strict u16 copy 0 const u16 3",
+            "lean_term": ".assignBin 1 .addStrict .u16 (.copy 0) (.const .u16 3)"
+          },
+          {
+            "loc": "op 1.else.0",
+            "mir_line": "op 1.else.0 assign 3 binary sub strict u16 copy 0 const u16 7",
+            "lean_term": ".assignBin 3 .subStrict .u16 (.copy 0) (.const .u16 7)"
+          },
+          {
+            "loc": "op 1.else.1",
+            "mir_line": "op 1.else.1 assign 1 binary mul strict u16 copy 3 const u16 5",
+            "lean_term": ".assignBin 1 .mulStrict .u16 (.copy 3) (.const .u16 5)"
+          },
+          {
+            "loc": "op 2",
+            "mir_line": "op 2 return copy 1",
+            "lean_term": ".ret (.copy 1)"
+          }
+        ],
+        "lean_report_mir_term": "{ ty := .u16, ops := [.assignBin 2 .lt .u16 (.copy 0) (.const .u16 7), .cond (.copy 2) [.assignBin 1 .addStrict .u16 (.copy 0) (.const .u16 3)] [.assignBin 3 .subStrict .u16 (.copy 0) (.const .u16 7), .assignBin 1 .mulStrict .u16 (.copy 3) (.const .u16 5)], .ret (.copy 1)] }",
+        "lean_report_mir_term_exact_match": true
+      }
+    },
+    "guard_proof": {
+      "status": "pass",
+      "code": null,
+      "detail": "freshly generated EVM guard crate proved in Rattle and matched claimed guard specification",
+      "details": {
+        "target": "//gen/rfc_u16_branch_evm_guard:proved",
+        "fresh_guard_theorem_sha256": "e0bcf482976f9149c4ad797c1b60b9f19e82a850b6e7bf67ca7a500742dd1e53",
+        "functions": [
+          {
+            "function": "rfc_u16_branch::quote",
+            "requires_max": "13114",
+            "ensures_piecewise": {
+              "threshold": "7",
+              "add": "3",
+              "multiplier": "5"
+            }
+          }
+        ]
+      }
+    },
+    "artifact_reproduction": {
+      "status": "pass",
+      "code": null,
+      "detail": "ABI, configuration, Yul, creation (138 bytes), and runtime (127 bytes) reproduced byte-for-byte under `default` profile",
+      "details": {
+        "profile": "default",
+        "solc": "0.8.30+commit.73712a01",
+        "creation_bytes_sha256": "d8ab3a987c9fefa5650514eec8a863b39d5e62395e71cd999529d502e26c7f45",
+        "runtime_bytes_sha256": "c8a24127edb7131ebf1829a725971353c74d010af28fed4f959b6302fd74b7a1",
+        "creation_len": 138,
+        "runtime_len": 127
+      }
+    },
+    "lean_runtime_proof": {
+      "status": "pass",
+      "code": null,
+      "detail": "Lean runtime proof kernel-checked (AutoProof.runtime_correct)",
+      "details": {
+        "theorem": "AutoProof.runtime_correct",
+        "theorems": [
+          "AutoProof.runtime_correct",
+          "AutoProof.create_correct"
+        ],
+        "creation_theorem": "AutoProof.create_correct",
+        "axioms": [
+          "Classical.choice",
+          "Quot.sound",
+          "propext"
+        ],
+        "leanchecker": "ok: every BarchanVerify module, replayed earlier for this environment; ok: AutoProof.olean",
+        "toolchain": "leanprover/lean4:v4.33.1",
+        "scope": "Automatic kernel-checked RFC 0026 proof over these exact runtime and creation bytes on the BarchanVerify.Evm Cancun-subset model (runTx with fuel 256, create with fuel 8). Proves exact agreement with AutoMir.ofPureMir derived directly from the operational semantics of the exported piecewise u16 MIR function (including strict overflow/underflow reverts, short-circuit branch evaluation, canonical 36-byte ABI decoding, untouched storage on every slot, and empty logs). Excludes gas accounting, multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation.",
+        "assumptions": [
+          "single-frame execution on BarchanVerify.Evm Cancun-subset model with fuel = 256",
+          "call.Valid: call.calldata.length < 2^256 (arbitrary call value, caller, origin, address, keccak, and initial storage)",
+          "ABI selector 0x4e8df16d derived independently by Keccak-256 of `quote(uint16)` and checked against build.json and abi.json",
+          "excludes gas accounting, multi-frame execution, external calls, and checked-to-exported MIR correspondence",
+          "creation code runs with fuel = 8 and returns exact runtime bytes with untouched storage and empty logs"
+        ],
+        "lean_mir_term": "{ ty := .u16, ops := [.assignBin 2 .lt .u16 (.copy 0) (.const .u16 7), .cond (.copy 2) [.assignBin 1 .addStrict .u16 (.copy 0) (.const .u16 3)] [.assignBin 3 .subStrict .u16 (.copy 0) (.const .u16 7), .assignBin 1 .mulStrict .u16 (.copy 3) (.const .u16 5)], .ret (.copy 1)] }"
+      }
+    },
+    "deployment_check": {
+      "status": "pass",
+      "code": null,
+      "detail": "deployed bytecode matches expected runtime byte-for-byte (127 bytes)",
+      "details": {
+        "source": {
+          "kind": "rpc",
+          "rpc_url": "http://127.0.0.1:22744",
+          "address": "0x9fe46736679d2d9a65f0992f2272de9f3c7fa6e0"
+        },
+        "expected_runtime_bytes_sha256": "c8a24127edb7131ebf1829a725971353c74d010af28fed4f959b6302fd74b7a1",
+        "observed_deployed_bytes_sha256": "c8a24127edb7131ebf1829a725971353c74d010af28fed4f959b6302fd74b7a1",
+        "expected_len": 127,
+        "observed_len": 127
+      }
+    }
+  }
+}
