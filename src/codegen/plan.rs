@@ -36,7 +36,7 @@ use crate::mir::ir::{Function, IntTy, Ty};
 use crate::mir::validate::is_word_profile;
 use crate::wrapper::FILE;
 
-const LIMB_MASK: u128 = u128::MAX;
+pub(crate) const LIMB_MASK: u128 = u128::MAX;
 
 /// A plan lowered to Yul pieces for `yul::assemble_contract_with_helpers`.
 #[derive(Debug, Clone)]
@@ -147,7 +147,8 @@ fn function<'e>(export: &'e Export, item: &str) -> Result<&'e Function> {
     })
 }
 
-fn check_layout(layout: &ItemLayout, export: &Export) -> Result<()> {
+/// Fails unless the exported function takes and returns the layout's limbs.
+pub(crate) fn check_layout(layout: &ItemLayout, export: &Export) -> Result<()> {
     let f = function(export, &layout.item)?;
     let who = f.qualified_name();
     if !is_word_profile(f) {

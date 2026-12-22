@@ -1,0 +1,33 @@
+enum Mode { Off, On, Auto }
+struct S { a: uint8, b: int16, c: bytes4 }
+struct Q { s: S, xs: [uint128; 3], m: Mode, f: [[int8; 2]; 2], on: bool }
+fn h0(v1: [S; 2], mut v2: Q) pure -> S {
+    let mut v3: S = (((~bytes16(0x6af36570563befe7cf0cf8844f612231)) >= bytes16(v2.xs[1])) ? S { c: v2.s.c, a: (~v1[0].a), b: (int16(-2) / (v2.s.b | 1)) } : S { c: bytes4(bytes2(0x7d18)), a: v1[1].a, b: (v1[(uint64(0) *% uint64(2)) % 2].b | v2.s.b) });
+    let mut v4: S = v2.s;
+    return S { b: (v2.on ? v4.b : v1[(uint256(67849359572143201305787377660646988358) -% uint256(1)) % 2].b), c: bytes4(bytes20(0xd4dfa834d8fd2491a664f7ae6b3d62d3eca82176)), a: (v1[uint64(1) % 2].a << v3.a) };
+}
+fn h1(mut v5: [S; 2]) pure -> (bytes1, [S; 2]) {
+    return (((bytes1(0x17) | bytes1(0xae)) ^ bytes1(bytes16(0x3626d33c2dc58c3d053538ec35f7e722))), [S { c: v5[0].c, a: v5[1].a, b: v5[1].b }, S { b: v5[1].b, c: v5[(uint256(2) * uint256(2)) % 2].c, a: v5[0].a }]);
+}
+contract Fuzz {
+    storage small: uint8;
+    storage mode: Mode;
+    storage tag: bytes4;
+    storage total: uint256;
+    storage by: uint16 => uint128;
+    event Tick(k: uint8);
+    fn tick(k: uint8) internal -> uint8 { emit Tick(k); total = (total *% 31) +% k; return k; }
+    fn g0(v20: uint8, v21: Q, v22: uint120) internal -> (Q, bytes1) {
+        let v23: Q = Q { on: ((v21.s.b -% int16(0)) > (v21.s.b +% v21.s.b)), s: S { c: v21.s.c, a: small, b: v21.s.b }, xs: [v21.xs[0], v21.xs[1], (v21.on ? by[(uint16(1) /% (v21.s.a | 1))] : uint128(3338029459379782777830405))], m: mode, f: v21.f };
+        let (mut v24, v25) = h1([v23.s, v23.s]);
+        if ((uint64(18446744073709551613) & uint64(0)) >= uint64(2)) {
+            let v27: [S; 2] = [h0([v21.s, v25[total % 2]], Q { s: S { b: v23.s.b, c: v23.s.c, a: uint8(1) }, xs: v23.xs, m: v23.m, f: v21.f, on: true }), h0([v25[0], v25[1]], v23)];
+        }
+        by[tick((v23.s.a + tick(v25[uint64(2) % 2].a)))] = tick((v25[tick((v20 << 256)) % 2].a *% small));
+        return (Q { f: [v21.f[tick(uint8(2)) % 2], v23.f[tick((v20 / (tick(small) | 1))) % 2]], on: (int64(1) <= int64.max), s: v21.s, xs: [by[(~uint16(65533))], v21.xs[1], v21.xs[0]], m: Mode(uint256(2) % 3) }, ((uint64.max != uint64.max) ? v24 : (v24 ^ v24)));
+    }
+    fn f1(v39: uint256, mut v40: bytes1) external -> int64 {
+        let (mut v41, v42) = g0(tick(tick(tick(small))), Q { s: S { a: small, b: int16(0), c: tag }, xs: [by[uint16(int16(2))], by[uint16(1)], uint128(12684)], m: mode, f: [[int8(-2); 2], [int8(127); 2]], on: false }, uint120(2));
+        return (int64(uint64(254)) + (int64(-9223372036854775808) & int64(2)));
+    }
+}

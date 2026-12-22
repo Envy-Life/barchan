@@ -1,0 +1,27 @@
+enum Mode { Off, On, Auto }
+struct S { a: uint8, b: int16, c: bytes4 }
+struct Q { s: S, xs: [uint128; 3], m: Mode, f: [[int8; 2]; 2], on: bool }
+contract Fuzz {
+    storage small: uint8;
+    storage wide: int256;
+    storage mode: Mode;
+    storage tag: bytes4;
+    storage total: uint256;
+    storage by: uint16 => uint128;
+    event Tick(k: uint8);
+    event Four(a: uint8, b: int256, c: address, d: bytes2);
+    fn unit(k: uint8, q: Q) internal { emit Four(k, wide, this, bytes2(q.s.c)); small = q.s.a; }
+    fn tick(k: uint8) internal -> uint8 { emit Tick(k); total = (total *% 31) +% k; return k; }
+    fn f1(v54: uint136, v55: Mode) external -> (uint120, uint64, bool, bool) {
+        let mut v56: [Mode; 2] = [v55; 2];
+        let mut v57: bool = (v56[small] != Mode.Auto);
+        let mut v58: uint8 = 0;
+        if v57 {
+        } else {
+            let v59: Q = Q { f: [([Q { on: v57, s: S { b: int16(2), c: tag, a: small }, xs: [uint128(0); 3], m: Mode.On, f: [[int8(-128), int8.max], [int8.min, int8.min]] }, Q { f: [[int8(0); 2], [int8(2), int8(-127)]], on: v57, s: S { c: bytes4(0x8be9a7e3), a: uint8(0), b: int16.min }, xs: [uint128(2), by[uint16(v54)], uint128.max], m: v56[0] }])[0].f[0], (v57 ? [int8(2), int8(-2)] : [int8(-128), int8(-2)])], on: ((int128(1) - int128.max) <= (int128(170141183460469231731687303715884105725) +% int16(-3))), s: (Q { m: mode, f: [[int8(-127), int8(127)], [int8(2), int8(1)]], on: true, s: S { b: int16(32765), c: tag, a: tick(small) }, xs: [uint128(0), by[(uint16(2) -% small)], by[(uint16(2) + uint8(1))]] }).s, xs: [(Q { m: mode, f: [[int8(-1), int8(0)], [int8(2), int8(-3)]], on: v57, s: S { a: small, b: int16(0), c: tag }, xs: [uint128(1); 3] }).xs[tick(small) % 3], uint128(46328324879414771116), by[uint16(v55)]], m: Mode.Off };
+        }
+        assert(v58 == 1);
+        let mut v60: Q = Q { f: [(Q { s: S { a: small, b: int16.min, c: tag }, xs: [by[uint16(bytes2(0x35f0))], by[(small | uint16(2))], by[(uint16(0) | uint16(1))]], m: mode, f: [[int8.max, int8(2)], [int8(2); 2]], on: v57 }).f[tick(small) % 2]; 2], on: ((uint64(2) << total) >= (uint64.max << 300)), s: S { b: (S { c: tag, a: small, b: int16.min }).b, c: (true ? tag : tag), a: (small *% small) }, xs: [uint128(bytes16(0x9bfa183e642f874161ea4aaca5f9d0ad)), by[(v57 ? uint16(1) : uint16(0))], uint128(v55)], m: Mode((total & uint256(1)) % 3) };
+        return ((uint120(mode) +% (uint120.min -% uint120(0))), ((uint64(13) ^ uint64(1)) + (true ? uint64(0) : uint64(2))), ((uint160(1) / (uint160(0) | 1)) <= (uint160(1) >> total)), ((v60.on && false) && (v57 || v60.on)));
+    }
+}

@@ -1,0 +1,119 @@
+barchan-mir 4
+adapter barchan-export 0.4.0
+compiler 178810e5606b0129
+limits max-type-depth 128
+crate batch_lib
+target //examples/batch_lib:batch_lib
+functions 2
+function 16102477226766077179 batch_lib::move_balance
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 4 0 0 0 0
+entry start
+params 6 u128 u128 u128 u128 u128 u128
+result term.1
+locals 31
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 var term.1
+local 7 var bool
+local 8 var u128
+local 9 var u128
+local 10 var bool
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var u128
+local 20 var u128
+local 21 var u128
+local 22 var u128
+local 23 var non-null
+local 24 var non-null
+local 25 var usize
+local 26 var u32
+local 27 var unit
+local 28 var raw-pointer
+local 29 var non-null
+local 30 var non-null
+ops 10 26
+op 0 assign 7 binary lt - u128 copy 0 copy 4
+op 1 cond copy 7 then 4 else 1
+op 1.then.0 assign 15 operand wide-const u128 340282366920938463463374607431768211455
+op 1.then.1 assign 14 binary sub strict u128 copy 15 copy 4
+op 1.then.2 assign 13 binary add strict u128 copy 0 copy 14
+op 1.then.3 assign 8 binary add strict u128 copy 13 const u128 1
+op 1.else.0 assign 8 binary sub strict u128 copy 0 copy 4
+op 2 cond copy 7 then 2 else 1
+op 2.then.0 assign 16 binary sub strict u128 copy 1 copy 5
+op 2.then.1 assign 9 binary sub strict u128 copy 16 const u128 1
+op 2.else.0 assign 9 binary sub strict u128 copy 1 copy 5
+op 3 assign 18 operand wide-const u128 340282366920938463463374607431768211455
+op 4 assign 17 binary sub strict u128 copy 18 copy 4
+op 5 assign 10 binary gt - u128 copy 2 copy 17
+op 6 cond copy 10 then 4 else 1
+op 6.then.0 assign 21 operand wide-const u128 340282366920938463463374607431768211455
+op 6.then.1 assign 20 binary sub strict u128 copy 21 copy 4
+op 6.then.2 assign 19 binary sub strict u128 copy 2 copy 20
+op 6.then.3 assign 11 binary sub strict u128 copy 19 const u128 1
+op 6.else.0 assign 11 binary add strict u128 copy 2 copy 4
+op 7 cond copy 10 then 2 else 1
+op 7.then.0 assign 22 binary add strict u128 copy 3 copy 5
+op 7.then.1 assign 12 binary add strict u128 copy 22 const u128 1
+op 7.else.0 assign 12 binary add strict u128 copy 3 copy 5
+op 8 assign 6 construct term.1 0 4 copy 8 copy 9 copy 11 copy 12
+op 9 return copy 6
+end
+function 7919124164882952929 batch_lib::spend
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 4 u128 u128 u128 u128
+result term.1
+locals 20
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 var term.1
+local 5 var bool
+local 6 var u128
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var non-null
+local 13 var non-null
+local 14 var usize
+local 15 var u32
+local 16 var unit
+local 17 var raw-pointer
+local 18 var non-null
+local 19 var non-null
+ops 5 13
+op 0 assign 5 binary lt - u128 copy 0 copy 2
+op 1 cond copy 5 then 4 else 1
+op 1.then.0 assign 10 operand wide-const u128 340282366920938463463374607431768211455
+op 1.then.1 assign 9 binary sub strict u128 copy 10 copy 2
+op 1.then.2 assign 8 binary add strict u128 copy 0 copy 9
+op 1.then.3 assign 6 binary add strict u128 copy 8 const u128 1
+op 1.else.0 assign 6 binary sub strict u128 copy 0 copy 2
+op 2 cond copy 5 then 2 else 1
+op 2.then.0 assign 11 binary sub strict u128 copy 1 copy 3
+op 2.then.1 assign 7 binary sub strict u128 copy 11 const u128 1
+op 2.else.0 assign 7 binary sub strict u128 copy 1 copy 3
+op 3 assign 4 construct term.1 0 2 copy 6 copy 7
+op 4 return copy 4
+end

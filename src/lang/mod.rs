@@ -15,6 +15,7 @@ pub mod ir;
 pub mod load;
 pub mod source;
 pub mod syntax;
+pub mod yul;
 
 /// The root file's name, in the crate's directory.
 pub const FILE: &str = "contract.barchan";
