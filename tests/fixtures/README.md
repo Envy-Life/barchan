@@ -10,6 +10,7 @@ Every fixture is one of three kinds. Keep the kind visible in its file name or i
 | --- | --- | --- |
 | this directory | Real `real-counter.txt`; synthetic `counter.txt`, `add_two.txt`, `wrapping.txt`, `call.txt`, `steps.txt` (below) | `tests/translator.rs`, `verification/` |
 | [`arithmetic/`](arithmetic/README.md) | Real `mir 3` exports of `quote` and `quote_alt`, and edits of them (RFC 0004) | `tests/arithmetic.rs` |
+| `benchmark/` | Independent: `AccessHarness.sol`, a hand-written Solidity contract that makes one call twice in a transaction and measures each. The same bytes measure both sides (RFC 0032) | `tests/benchmark.rs`, `scripts/evidence-report.sh` |
 | [`caller/`](caller/README.md) | The forwarder contract's provenance (RFC 0003) | `tests/caller.rs` |
 | [`contract/`](contract/README.md) | Real `mir 4` exports of `balance_math` and `balance_math_alt`, and edits of them (RFC 0010) | `tests/contract.rs` |
 | [`external/`](external/README.md) | Synthetic: a hand-written plan and a token-like callee in Yul for external calls (RFC 0018) | `tests/external.rs` |

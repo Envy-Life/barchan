@@ -369,7 +369,7 @@ enum Cmd {
         #[arg(long, env = "BARCHAN_NO_CACHE")]
         no_cache: bool,
         /// For a stateful contract plan: writes a `barchan.deployment/1` record for single-contract
-        /// scenarios or `barchan.deployments/1` for multi-contract `SETS` scenarios, outside the artifact
+        /// scenarios or `barchan.deployments/2` for multi-contract `SETS` scenarios, outside the artifact
         /// directory, if every check passes.
         #[arg(long)]
         record: Option<PathBuf>,
@@ -501,7 +501,7 @@ enum Cmd {
         /// tests/fixtures/pool/double.ORACLE`. Like a `set <name> solidity <file> <ORACLE>` line of `SETS`.
         #[arg(long = "solidity-set", num_args = 3, value_names = ["NAME", "FILE", "ORACLE"])]
         solidity_sets: Vec<String>,
-        /// Writes a `barchan.deployments/1` record of every transaction here, outside every DIR, if every
+        /// Writes a `barchan.deployments/2` record of every transaction here, outside every DIR, if every
         /// check passes.
         #[arg(long)]
         record: Option<PathBuf>,
@@ -512,15 +512,15 @@ enum Cmd {
         #[command(flatten)]
         profile: ProfileArg,
     },
-    /// RFC 0020: benchmark the Rattle pool and tokens against Solidity reference contracts on fresh Anvil nodes.
+    /// RFC 0020, RFC 0032: benchmark the Barchan pool and tokens against Solidity reference contracts on fresh Anvil nodes.
     Benchmark {
-        /// Published artifact directory for the Rattle `pool` contract.
+        /// Published artifact directory for the Barchan `pool` contract.
         #[arg(long)]
         pool: PathBuf,
-        /// Published artifact directory for the Rattle `token` contract (`X`).
+        /// Published artifact directory for the Barchan `token` contract (`X`).
         #[arg(long)]
         token: PathBuf,
-        /// Published artifact directory for the alternate-layout Rattle `token_alt` contract (`Y`).
+        /// Published artifact directory for the alternate-layout Barchan `token_alt` contract (`Y`).
         #[arg(long)]
         token_alt: PathBuf,
         /// Hand-written Solidity reference pool (`ReferencePool.sol`).
@@ -529,6 +529,9 @@ enum Cmd {
         /// Hand-written Solidity reference token (`ReferenceToken.sol`).
         #[arg(long)]
         reference_token: PathBuf,
+        /// Solidity harness that makes each repeated call twice in one transaction (`AccessHarness.sol`).
+        #[arg(long)]
+        access_harness: PathBuf,
         /// Write the structured JSON benchmark report here, outside every artifact directory, if all checks pass.
         #[arg(long)]
         out: PathBuf,
@@ -858,6 +861,7 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
             token_alt,
             reference_pool,
             reference_token,
+            access_harness,
             out,
             markdown,
             solc,
@@ -872,6 +876,7 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
                     token_alt: &token_alt,
                     reference_pool: &reference_pool,
                     reference_token: &reference_token,
+                    access_harness: &access_harness,
                     solc: &evm.solc,
                     anvil: &evm.anvil,
                     profile,

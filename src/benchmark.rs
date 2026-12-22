@@ -1,24 +1,32 @@
-//! RFC 0020: equivalent-work gas benchmark comparing the Rattle pool and tokens against Solidity references on
+//! RFC 0020 and RFC 0032: equivalent-work gas benchmark comparing the Barchan pool and tokens against Solidity references on
 //! fresh Anvil deployments.
 //!
 //! Two comparisons run on the same multi-contract `SCENARIOS` script (`suite`) under pinned `solc` (`0.8.30`,
 //! `cancun`) and Anvil (`1.5.1`), with one solc profile (RFC 0025) for every contract on both sides: by default
 //! `optimizer: false`, and under `Profile::Optimized` the Solidity references get the same optimizer settings
-//! as the Rattle artifacts:
+//! as the Barchan artifacts:
 //!
-//! 1. `pool_over_rattle_tokens`: Rattle `pool` vs Solidity `ReferencePool` over the same Rattle tokens
+//! 1. `pool_over_barchan_tokens`: Barchan `pool` vs Solidity `ReferencePool` over the same Barchan tokens
 //!    (`token` and `token_alt`).
-//! 2. `full_deployment`: Rattle `(pool, token, token_alt)` vs Solidity `(ReferencePool, ReferenceToken,
+//! 2. `full_deployment`: Barchan `(pool, token, token_alt)` vs Solidity `(ReferencePool, ReferenceToken,
 //!    ReferenceToken)`.
 //!
 //! Every side runs through `evmtest::run_deployments` against the independent `oracle::world::World` model.
 //! Any model disagreement — such as a fee-free pool paying 909 Y instead of 906 Y — fails the run and refuses
 //! to publish a comparison. Before building the comparison tables, `compare_records` explicitly checks that
 //! chain metadata, deployed contract addresses, constructor argument byte strings, call targets, calldata,
-//! return data and emitted logs matched between the two sides.
+//! return data, emitted logs and the storage after every step matched between the two sides. Storage is compared
+//! by meaning, since `token_alt` and `ReferenceToken` use different layouts.
+//!
+//! `access` measures the same call twice in one transaction, cold then warm, and `targets` scores RFC 0032's
+//! named rows. Receipt gas is what a transaction pays, after refunds. Each operation also records its gross gas
+//! and its refund: a call that clears a slot, such as a swap that uses up its exact allowance, gets 4,800 back,
+//! so its receipt understates the execution. Setup transactions are summed apart from the measured ones.
 
+mod access;
 mod report;
 mod suite;
+mod targets;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -33,10 +41,12 @@ use crate::scenarios::Deployments;
 use crate::tools::anvil;
 use crate::tools::solc::{self, Profile};
 
+pub use access::{AccessComparison, AccessRun, compare_accesses};
 pub use suite::{MeasuredStep, Suite, suite};
+pub use targets::{Target, Targets, Verdict};
 
 /// The schema of the structured JSON report written by `barchan benchmark`.
-pub const BENCHMARK_SCHEMA: &str = "barchan.benchmark/1";
+pub const BENCHMARK_SCHEMA: &str = "barchan.benchmark/2";
 
 /// Independent RFC 0018 oracle for the pool and `ReferencePool.sol`.
 pub const POOL_ORACLE: &str = "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5";
@@ -44,6 +54,14 @@ pub const POOL_ORACLE: &str = "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 tota
 pub const TOKEN_ORACLE: &str = "token supply 0 balances 1 allowances 2";
 /// Independent RFC 0007 oracle for `token_alt`.
 pub const TOKEN_ALT_ORACLE: &str = "token supply 7 balances 3 allowances 5";
+
+/// Named accounts of the benchmark. `a` is the LP and deployer, `b` the trader and second LP, and `c` the
+/// third-party spender for standalone ERC-20 `transferFrom` measurements.
+const ACCOUNTS: [(&str, &str); 3] = [
+    ("a", "0x1111111111111111111111111111111111111111"),
+    ("b", "0x2222222211111111111111111111111111111111"),
+    ("c", "0x3333333333333333333333333333333333333333"),
+];
 
 const SET_POOL: &str = "pool";
 const SET_TOKEN: &str = "token";
@@ -55,21 +73,23 @@ const DEPLOY_POOL: &str = "deploy_pool";
 
 /// Inputs for running the RFC 0020 benchmark suite.
 pub struct Config<'a> {
-    /// Published artifact directory for the Rattle `pool` contract.
+    /// Published artifact directory for the Barchan `pool` contract.
     pub pool: &'a Path,
-    /// Published artifact directory for the Rattle `token` contract (`X`).
+    /// Published artifact directory for the Barchan `token` contract (`X`).
     pub token: &'a Path,
-    /// Published artifact directory for the alternate-layout Rattle `token_alt` contract (`Y`).
+    /// Published artifact directory for the alternate-layout Barchan `token_alt` contract (`Y`).
     pub token_alt: &'a Path,
     /// Path to `ReferencePool.sol`.
     pub reference_pool: &'a Path,
     /// Path to `ReferenceToken.sol`.
     pub reference_token: &'a Path,
+    /// Path to `AccessHarness.sol`, which measures repeated accesses on both sides.
+    pub access_harness: &'a Path,
     /// Path to the pinned `solc` binary.
     pub solc: &'a Path,
     /// Path to the pinned `anvil` binary.
     pub anvil: &'a Path,
-    /// The solc profile every Rattle artifact must record and the Solidity references are compiled with.
+    /// The solc profile every Barchan artifact must record and the Solidity references are compiled with.
     pub profile: Profile,
 }
 
@@ -120,12 +140,36 @@ impl Category {
     }
 }
 
+/// The gas of the same work on both sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GasPair {
+    pub barchan: u64,
+    pub solidity: u64,
+}
+
+impl GasPair {
+    /// Signed difference `barchan - solidity`.
+    pub fn delta(&self) -> i64 {
+        self.barchan as i64 - self.solidity as i64
+    }
+
+    /// `barchan / solidity` to four decimal places, for display. Decide with [`GasPair::at_most_reference`].
+    pub fn ratio(&self) -> f64 {
+        ((self.barchan as f64 / self.solidity as f64) * 10_000.0).round() / 10_000.0
+    }
+
+    /// Whether Barchan used at most the reference's gas, by exact comparison.
+    pub fn at_most_reference(&self) -> bool {
+        self.barchan <= self.solidity
+    }
+}
+
 /// Bytecode size, digests and deployment gas for one measured contract.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContractMetrics {
     /// Contract name (`pool`, `token`, `token_alt`, `ReferencePool`, `ReferenceToken`).
     pub name: String,
-    /// Implementation kind (`rattle` or `solidity`).
+    /// Implementation kind (`barchan` or `solidity`).
     pub language: String,
     /// Deployed contract address from Case 1 (identical across both compared sides).
     pub address: String,
@@ -141,8 +185,18 @@ pub struct ContractMetrics {
     pub deploy_gas: u64,
 }
 
-/// Receipt `gasUsed` comparison for one benchmarked operation.
-#[derive(Debug, Clone, PartialEq)]
+/// Size and digests of the harness that measured both sides.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarnessMetrics {
+    pub name: String,
+    pub creation_bytes: usize,
+    pub runtime_bytes: usize,
+    pub creation_sha256: String,
+    pub runtime_sha256: String,
+}
+
+/// Gas comparison for one benchmarked operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepComparison {
     /// Stable identifier from `MeasuredStep::id`.
     pub id: String,
@@ -156,16 +210,18 @@ pub struct StepComparison {
     pub line: usize,
     /// Scenario step text.
     pub text: String,
-    /// Expected transaction status (`true` = success, `false` = revert).
-    pub expected_success: bool,
-    /// Receipt `gasUsed` on the Rattle side.
-    pub rattle_gas: u64,
-    /// Receipt `gasUsed` on the Solidity side.
-    pub solidity_gas: u64,
-    /// Signed gas difference (`rattle_gas - solidity_gas`).
-    pub delta: i64,
-    /// Ratio `rattle_gas / solidity_gas`, rounded to four decimal places.
-    pub ratio: f64,
+    /// The contract created or called, at the same address on both sides.
+    pub address: String,
+    /// Transaction status on both sides, which is also the expected one (`true` = success, `false` = revert).
+    pub success: bool,
+    /// Receipt `gasUsed`: what the transaction paid, after its refund.
+    pub receipt: GasPair,
+    /// Gas before the refund.
+    pub gross: GasPair,
+    /// The refund granted for cleared storage.
+    pub refund: GasPair,
+    /// Receipt gas of the unmeasured transactions since the previous measured one.
+    pub setup: GasPair,
 }
 
 /// Verification summary proving both sides ran equivalent work against the independent model.
@@ -179,8 +235,10 @@ pub struct EquivalenceProof {
     pub calldata_matched: bool,
     /// Every receipt status, return/revert data and log list matched byte-for-byte.
     pub outcomes_matched: bool,
-    /// Independent-model checks passed on the Rattle side.
-    pub rattle_checks_passed: usize,
+    /// Every modelled storage word after every step held the same value, compared by meaning.
+    pub storage_matched: bool,
+    /// Independent-model checks passed on the Barchan side.
+    pub barchan_checks_passed: usize,
     /// Independent-model checks passed on the Solidity side.
     pub solidity_checks_passed: usize,
     /// Total independent-model failures across both sides (must be 0 to publish).
@@ -188,20 +246,21 @@ pub struct EquivalenceProof {
 }
 
 impl EquivalenceProof {
-    fn verified(steps_compared: usize, rattle_checks_passed: usize, solidity_checks_passed: usize) -> Self {
+    fn verified(steps_compared: usize, barchan_checks_passed: usize, solidity_checks_passed: usize) -> Self {
         Self {
             steps_compared,
             addresses_matched: true,
             calldata_matched: true,
             outcomes_matched: true,
-            rattle_checks_passed,
+            storage_matched: true,
+            barchan_checks_passed,
             solidity_checks_passed,
             model_failures: 0,
         }
     }
 }
 
-/// One side-by-side gas comparison (`pool_over_rattle_tokens` or `full_deployment`).
+/// One side-by-side gas comparison (`pool_over_barchan_tokens` or `full_deployment`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comparison {
     /// Comparison key.
@@ -212,9 +271,11 @@ pub struct Comparison {
     pub equivalence: EquivalenceProof,
     /// Per-operation gas measurements.
     pub operations: Vec<StepComparison>,
+    /// Cold and repeated warm calls within one transaction.
+    pub accesses: Vec<AccessComparison>,
 }
 
-/// Complete RFC 0020 benchmark output covering both comparisons and per-contract bytecode metrics.
+/// Complete benchmark output: both comparisons, the scored targets and per-contract bytecode metrics.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BenchmarkReport {
     /// Schema version (`BENCHMARK_SCHEMA`).
@@ -231,10 +292,14 @@ pub struct BenchmarkReport {
     pub chain_id: u64,
     /// Bytecode sizes, digests and deployment gas per contract.
     pub contracts: Vec<ContractMetrics>,
-    /// Comparison 1: Rattle `pool` vs Solidity `ReferencePool` over the same Rattle tokens.
-    pub pool_over_rattle_tokens: Comparison,
-    /// Comparison 2: full Rattle deployment vs full Solidity deployment.
+    /// The harness of every `accesses` measurement.
+    pub harness: HarnessMetrics,
+    /// Comparison 1: Barchan `pool` vs Solidity `ReferencePool` over the same Barchan tokens.
+    pub pool_over_barchan_tokens: Comparison,
+    /// Comparison 2: full Barchan deployment vs full Solidity deployment.
     pub full_deployment: Comparison,
+    /// RFC 0032's named rows, scored on `full_deployment`.
+    pub targets: Targets,
 }
 
 /// Runs both RFC 0020 benchmark comparisons on fresh Anvil deployments, checks every side against the
@@ -245,66 +310,75 @@ pub fn run(cfg: &Config<'_>) -> Result<BenchmarkReport> {
     anvil::check_version(cfg.anvil)?;
     check_published_settings(&[cfg.pool, cfg.token, cfg.token_alt], cfg.profile)?;
 
-    // "Match optimizer settings for any Solidity comparison" (RFC 0025): the references get the Rattle profile.
+    // "Match optimizer settings for any Solidity comparison" (RFC 0025): the references get the Barchan profile.
+    let compile = |path: &Path| {
+        solc::compile_solidity(cfg.solc, path, cfg.profile)
+            .with_context(|| format!("could not compile {}", path.display()))
+    };
     let reference = |path: &Path, oracle_spec: &str| -> Result<ArtifactSet> {
         let oracle = Oracle::parse(oracle_spec).expect("built-in benchmark oracle is valid");
-        let compiled = solc::compile_solidity(cfg.solc, path, cfg.profile)
-            .with_context(|| format!("could not compile {}", path.display()))?;
+        let compiled = compile(path)?;
         ArtifactSet::bytecode(compiled.creation, compiled.runtime, &oracle, cfg.profile)
     };
-    let (rattle_pool, rattle_token, rattle_token_alt, sol_pool, sol_token) =
+    let (barchan_pool, barchan_token, barchan_token_alt, sol_pool, sol_token) =
         std::thread::scope(|scope| -> Result<_> {
-            let pool = scope.spawn(|| load_rattle_set(cfg, cfg.pool, SET_POOL, POOL_ORACLE));
-            let token = scope.spawn(|| load_rattle_set(cfg, cfg.token, SET_TOKEN, TOKEN_ORACLE));
-            let token_alt = scope.spawn(|| load_rattle_set(cfg, cfg.token_alt, SET_TOKEN_ALT, TOKEN_ALT_ORACLE));
+            let pool = scope.spawn(|| load_barchan_set(cfg, cfg.pool, SET_POOL, POOL_ORACLE));
+            let token = scope.spawn(|| load_barchan_set(cfg, cfg.token, SET_TOKEN, TOKEN_ORACLE));
+            let token_alt = scope.spawn(|| load_barchan_set(cfg, cfg.token_alt, SET_TOKEN_ALT, TOKEN_ALT_ORACLE));
             let sol_pool = scope.spawn(|| reference(cfg.reference_pool, POOL_ORACLE));
             let sol_token = scope.spawn(|| reference(cfg.reference_token, TOKEN_ORACLE));
             Ok((join(pool)?, join(token)?, join(token_alt)?, join(sol_pool)?, join(sol_token)?))
         })?;
 
+    let harness = compile(cfg.access_harness)?;
     let s = suite();
 
     // Run all three fresh Anvil comparisons concurrently, unwrapping results in fixed order.
-    let rattle_sets = deployment_sets(rattle_pool, rattle_token.clone(), rattle_token_alt.clone());
-    let mixed_sets = deployment_sets(sol_pool.clone(), rattle_token, rattle_token_alt);
+    let barchan_sets = deployment_sets(barchan_pool, barchan_token.clone(), barchan_token_alt.clone());
+    let mixed_sets = deployment_sets(sol_pool.clone(), barchan_token, barchan_token_alt);
     let sol_full_sets = deployment_sets(sol_pool, sol_token.clone(), sol_token);
-    let ((rattle_passed, rattle_record), (mixed_passed, mixed_record), (sol_full_passed, sol_full_record)) =
-        std::thread::scope(|scope| -> Result<_> {
-            let rattle =
-                scope.spawn(|| run_side("rattle (pool + token + token_alt)", &rattle_sets, cfg.anvil, &s.deployments));
-            let mixed = scope.spawn(|| {
-                run_side("solidity (ReferencePool over Rattle tokens)", &mixed_sets, cfg.anvil, &s.deployments)
-            });
-            let sol_full = scope.spawn(|| {
-                run_side("solidity (ReferencePool + ReferenceToken)", &sol_full_sets, cfg.anvil, &s.deployments)
-            });
-            Ok((join(rattle)?, join(mixed)?, join(sol_full)?))
-        })?;
+    let sides = [
+        ("barchan (pool + token + token_alt)", &barchan_sets),
+        ("solidity (ReferencePool over Barchan tokens)", &mixed_sets),
+        ("solidity (ReferencePool + ReferenceToken)", &sol_full_sets),
+    ];
+    let (records, accesses) = std::thread::scope(|scope| -> Result<_> {
+        let (s, harness) = (&s, &harness);
+        let records = sides.map(|(label, sets)| scope.spawn(move || run_side(label, sets, cfg.anvil, &s.deployments)));
+        let accesses = sides.map(|(label, sets)| scope.spawn(move || access::measure(label, sets, harness, cfg.anvil)));
+        let records = records.into_iter().map(join).collect::<Result<Vec<_>>>()?;
+        Ok((records, accesses.into_iter().map(join).collect::<Result<Vec<_>>>()?))
+    })?;
+    let [(barchan_passed, barchan_record), (mixed_passed, mixed_record), (sol_full_passed, sol_full_record)] =
+        <[_; 3]>::try_from(records).expect("one record per side");
 
-    let pool_over_rattle_tokens = compare_records(
-        "pool_over_rattle_tokens",
-        "Rattle pool vs Solidity ReferencePool over the same Rattle tokens (token and token_alt)",
+    let mut pool_over_barchan_tokens = compare_records(
+        "pool_over_barchan_tokens",
+        "Barchan pool vs Solidity ReferencePool over the same Barchan tokens (token and token_alt)",
         &s.measured,
-        rattle_passed,
-        &rattle_record,
+        barchan_passed,
+        &barchan_record,
         mixed_passed,
         &mixed_record,
     )?;
-    let full_deployment = compare_records(
+    pool_over_barchan_tokens.accesses = compare_accesses("pool_over_barchan_tokens", &accesses[0], &accesses[1])?;
+    let mut full_deployment = compare_records(
         "full_deployment",
-        "Full Rattle deployment (pool, token, token_alt) vs full Solidity deployment (ReferencePool, ReferenceToken)",
+        "Full Barchan deployment (pool, token, token_alt) vs full Solidity deployment (ReferencePool, ReferenceToken)",
         &s.measured,
-        rattle_passed,
-        &rattle_record,
+        barchan_passed,
+        &barchan_record,
         sol_full_passed,
         &sol_full_record,
     )?;
+    full_deployment.accesses = compare_accesses("full_deployment", &accesses[0], &accesses[2])?;
+    let targets = Targets::score(&full_deployment, cfg.profile)?;
 
-    let chain_id = req_u64(&rattle_record["chain"], "id", "rattle record chain")?;
+    let chain_id = req_u64(&barchan_record["chain"], "id", "barchan record chain")?;
     let contract_specs = [
-        ("pool", "rattle", &rattle_record, SET_POOL, DEPLOY_POOL),
-        ("token", "rattle", &rattle_record, SET_TOKEN, DEPLOY_TOKEN_X),
-        ("token_alt", "rattle", &rattle_record, SET_TOKEN_ALT, DEPLOY_TOKEN_Y),
+        ("pool", "barchan", &barchan_record, SET_POOL, DEPLOY_POOL),
+        ("token", "barchan", &barchan_record, SET_TOKEN, DEPLOY_TOKEN_X),
+        ("token_alt", "barchan", &barchan_record, SET_TOKEN_ALT, DEPLOY_TOKEN_Y),
         ("ReferencePool", "solidity", &sol_full_record, SET_POOL, DEPLOY_POOL),
         ("ReferenceToken", "solidity", &sol_full_record, SET_TOKEN, DEPLOY_TOKEN_X),
     ];
@@ -321,51 +395,60 @@ pub fn run(cfg: &Config<'_>) -> Result<BenchmarkReport> {
         anvil_version: anvil::VERSION.to_owned(),
         chain_id,
         contracts,
-        pool_over_rattle_tokens,
+        harness: HarnessMetrics {
+            name: "AccessHarness".to_owned(),
+            creation_bytes: harness.creation.len(),
+            runtime_bytes: harness.runtime.len(),
+            creation_sha256: artifacts::sha256_hex(&harness.creation),
+            runtime_sha256: artifacts::sha256_hex(&harness.runtime),
+        },
+        pool_over_barchan_tokens,
         full_deployment,
+        targets,
     })
 }
 
-/// Checks that two `barchan.deployments/1` records ran identical chain metadata, addresses, constructor
-/// arguments, calldata, statuses, outputs and logs on every step, and builds the per-operation gas comparison.
+/// Checks that two `barchan.deployments/2` records ran identical chain metadata, addresses, constructor
+/// arguments, calldata, statuses, outputs, logs and storage on every step, and builds the per-operation gas
+/// comparison. The caller adds the repeated accesses, which these records do not hold.
 pub fn compare_records(
     name: &str,
     description: &str,
     measured: &[MeasuredStep],
-    rattle_passed: usize,
-    rattle_record: &Value,
+    barchan_passed: usize,
+    barchan_record: &Value,
     solidity_passed: usize,
     solidity_record: &Value,
 ) -> Result<Comparison> {
     ensure!(
-        rattle_record["schema"] == DEPLOYMENTS_SCHEMA && solidity_record["schema"] == DEPLOYMENTS_SCHEMA,
+        barchan_record["schema"] == DEPLOYMENTS_SCHEMA && solidity_record["schema"] == DEPLOYMENTS_SCHEMA,
         "{name}: expected {DEPLOYMENTS_SCHEMA} records"
     );
     ensure!(
-        rattle_record["chain"].is_object() && rattle_record["chain"] == solidity_record["chain"],
-        "{name}: chain metadata differs or is missing (rattle {}, solidity {})",
-        rattle_record["chain"],
+        barchan_record["chain"].is_object() && barchan_record["chain"] == solidity_record["chain"],
+        "{name}: chain metadata differs or is missing (barchan {}, solidity {})",
+        barchan_record["chain"],
         solidity_record["chain"]
     );
-    let r_profile = record_profile(rattle_record, name, "rattle")?;
+    let r_profile = record_profile(barchan_record, name, "barchan")?;
     let s_profile = record_profile(solidity_record, name, "solidity")?;
     ensure!(
         r_profile == s_profile,
-        "{name}: profile mismatch between records (rattle {}, solidity {})",
+        "{name}: profile mismatch between records (barchan {}, solidity {})",
         r_profile.unwrap_or("default"),
         s_profile.unwrap_or("default")
     );
     ensure!(
-        rattle_passed > 0 && solidity_passed > 0,
-        "{name}: expected positive model check counts (rattle {rattle_passed}, solidity {solidity_passed})"
+        barchan_passed > 0 && solidity_passed > 0,
+        "{name}: expected positive model check counts (barchan {barchan_passed}, solidity {solidity_passed})"
     );
-    let r_steps = rattle_record["steps"].as_array().with_context(|| format!("{name}: rattle record has no steps"))?;
+    let r_steps = barchan_record["steps"].as_array().with_context(|| format!("{name}: barchan record has no steps"))?;
     let s_steps =
         solidity_record["steps"].as_array().with_context(|| format!("{name}: solidity record has no steps"))?;
     ensure!(!r_steps.is_empty(), "{name}: benchmark records contain no steps");
     ensure!(
         r_steps.len() == s_steps.len(),
-        "{name}: step count mismatch (rattle {}, solidity {})",
+        "{name}: step count mismatch (barchan {}, solidity {})",
         r_steps.len(),
         s_steps.len()
     );
@@ -374,13 +457,22 @@ pub fn compare_records(
         check_step_equivalent(name, i, r, s)?;
     }
 
-    let operations = measured.iter().map(|m| measure_step(name, m, r_steps, s_steps)).collect::<Result<Vec<_>>>()?;
+    let mut previous = 0;
+    let operations = measured
+        .iter()
+        .map(|m| {
+            let operation = measure_step(name, m, previous, r_steps, s_steps);
+            previous = m.step_index + 1;
+            operation
+        })
+        .collect::<Result<Vec<_>>>()?;
 
     Ok(Comparison {
         name: name.to_owned(),
         description: description.to_owned(),
-        equivalence: EquivalenceProof::verified(r_steps.len(), rattle_passed, solidity_passed),
+        equivalence: EquivalenceProof::verified(r_steps.len(), barchan_passed, solidity_passed),
         operations,
+        accesses: vec![],
     })
 }
 
@@ -414,22 +506,22 @@ fn join<T>(handle: std::thread::ScopedJoinHandle<'_, Result<T>>) -> Result<T> {
     handle.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
-/// Loads the Rattle set `label` from `dir` under the benchmark's profile. Before any node starts, its published
+/// Loads the Barchan set `label` from `dir` under the benchmark's profile. Before any node starts, its published
 /// Yul must recompile to exactly its bytecode under that profile, so the benchmark never trusts `evm` alone.
-fn load_rattle_set(cfg: &Config<'_>, dir: &Path, label: &str, oracle_spec: &str) -> Result<ArtifactSet> {
+fn load_barchan_set(cfg: &Config<'_>, dir: &Path, label: &str, oracle_spec: &str) -> Result<ArtifactSet> {
     let oracle = Oracle::parse(oracle_spec).expect("built-in benchmark oracle is valid");
     let p = artifacts::published(dir)
-        .with_context(|| format!("could not load Rattle {label} artifacts from {}", dir.display()))?;
+        .with_context(|| format!("could not load Barchan {label} artifacts from {}", dir.display()))?;
     p.check_reproduced(cfg.solc)?;
     ArtifactSet::from_published(p, &oracle, cfg.profile)
-        .with_context(|| format!("could not load Rattle {label} artifacts from {}", dir.display()))
+        .with_context(|| format!("could not load Barchan {label} artifacts from {}", dir.display()))
 }
 
 fn deployment_sets(pool: ArtifactSet, token: ArtifactSet, token_alt: ArtifactSet) -> BTreeMap<String, ArtifactSet> {
     BTreeMap::from([(SET_POOL.to_owned(), pool), (SET_TOKEN.to_owned(), token), (SET_TOKEN_ALT.to_owned(), token_alt)])
 }
 
-/// Checks that every published Rattle artifact directory in `dirs` was built with the pinned compiler and the
+/// Checks that every published Barchan artifact directory in `dirs` was built with the pinned compiler and the
 /// benchmark's `profile`, so every contract on both sides uses matching `solc`, `evmVersion` and optimizer
 /// settings. Since each directory must record `profile`, a mixed set is rejected.
 fn check_published_settings(dirs: &[&Path], profile: Profile) -> Result<()> {
@@ -474,7 +566,7 @@ fn check_step_equivalent(name: &str, i: usize, r: &Value, s: &Value) -> Result<(
     for field in ["line", "text", "kind", "contract", "from", "value", "status"] {
         ensure!(
             r[field] == s[field],
-            "{name}: step {i} `{field}` differs (rattle {}, solidity {})",
+            "{name}: step {i} `{field}` differs (barchan {}, solidity {})",
             r[field],
             s[field]
         );
@@ -483,13 +575,13 @@ fn check_step_equivalent(name: &str, i: usize, r: &Value, s: &Value) -> Result<(
         Some("deploy") => {
             ensure!(
                 r["args"].is_string() && r["args"] == s["args"],
-                "{name}: step {i} constructor args differ (rattle {}, solidity {})",
+                "{name}: step {i} constructor args differ (barchan {}, solidity {})",
                 r["args"],
                 s["args"]
             );
             ensure!(
                 r["address"].is_string() && r["address"] == s["address"],
-                "{name}: step {i} deployed address differs (rattle {}, solidity {})",
+                "{name}: step {i} deployed address differs (barchan {}, solidity {})",
                 r["address"],
                 s["address"]
             );
@@ -497,19 +589,19 @@ fn check_step_equivalent(name: &str, i: usize, r: &Value, s: &Value) -> Result<(
         Some("call") => {
             ensure!(
                 r["to"].is_string() && r["to"] == s["to"],
-                "{name}: step {i} target address differs (rattle {}, solidity {})",
+                "{name}: step {i} target address differs (barchan {}, solidity {})",
                 r["to"],
                 s["to"]
             );
             ensure!(
                 r["data"].is_string() && r["data"] == s["data"],
-                "{name}: step {i} calldata differs (rattle {}, solidity {})",
+                "{name}: step {i} calldata differs (barchan {}, solidity {})",
                 r["data"],
                 s["data"]
             );
             ensure!(
                 r["output"].is_string() && r["output"] == s["output"],
-                "{name}: step {i} output differs (rattle {}, solidity {})",
+                "{name}: step {i} output differs (barchan {}, solidity {})",
                 r["output"],
                 s["output"]
             );
@@ -518,16 +610,45 @@ fn check_step_equivalent(name: &str, i: usize, r: &Value, s: &Value) -> Result<(
     }
     ensure!(
         r["logs"].is_array() && r["logs"] == s["logs"],
-        "{name}: step {i} logs differ (rattle {}, solidity {})",
+        "{name}: step {i} logs differ (barchan {}, solidity {})",
         r["logs"],
         s["logs"]
     );
-    let _ = step_gas(r, name, i, "rattle")?;
+    check_storage_equivalent(name, i, r, s)?;
+    let _ = step_gas(r, name, i, "barchan")?;
     let _ = step_gas(s, name, i, "solidity")?;
     Ok(())
 }
 
-fn measure_step(name: &str, m: &MeasuredStep, r_steps: &[Value], s_steps: &[Value]) -> Result<StepComparison> {
+/// Checks that every contract holds the same words after step `i`, keyed by meaning rather than position.
+fn check_storage_equivalent(name: &str, i: usize, r: &Value, s: &Value) -> Result<()> {
+    let (Some(r), Some(s)) = (r["storage_after"].as_object(), s["storage_after"].as_object()) else {
+        bail!("{name}: step {i} records no storage")
+    };
+    ensure!(r.keys().eq(s.keys()), "{name}: step {i} storage covers different contracts");
+    for (contract, r) in r {
+        let (r, s) = (r["state"].as_object(), s[contract]["state"].as_object());
+        let (Some(r), Some(s)) = (r, s) else { bail!("{name}: step {i} records no storage of {contract}") };
+        ensure!(r.keys().eq(s.keys()), "{name}: step {i} storage of {contract} covers different words");
+        for (what, word) in r {
+            ensure!(
+                word.is_string() && *word == s[what],
+                "{name}: step {i} storage differs at {contract}.{what} (barchan {word}, solidity {})",
+                s[what]
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Pairs the gas of the measured step `m`, with every step from `setup_from` up to it as its setup.
+fn measure_step(
+    name: &str,
+    m: &MeasuredStep,
+    setup_from: usize,
+    r_steps: &[Value],
+    s_steps: &[Value],
+) -> Result<StepComparison> {
     let r = r_steps
         .get(m.step_index)
         .with_context(|| format!("{name}: measured step `{}` index {} out of range", m.id, m.step_index))?;
@@ -540,11 +661,23 @@ fn measure_step(name: &str, m: &MeasuredStep, r_steps: &[Value], s_steps: &[Valu
         "{name}: measured step `{}` had status {got_status}, expected {want_status}",
         m.id
     );
-    let rattle_gas = step_gas(r, name, m.step_index, "rattle")?;
-    let solidity_gas = step_gas(s, name, m.step_index, "solidity")?;
-    let delta = i64::try_from(rattle_gas).context("rattle gas fits i64")?
-        - i64::try_from(solidity_gas).context("solidity gas fits i64")?;
-    let ratio = ((rattle_gas as f64 / solidity_gas as f64) * 10_000.0).round() / 10_000.0;
+    let pair = |field| {
+        Ok::<_, anyhow::Error>(GasPair { barchan: req_u64(r, field, &ctx)?, solidity: req_u64(s, field, &ctx)? })
+    };
+    let (receipt, gross, refund) = (pair("gas_used")?, pair("gas_gross")?, pair("gas_refund")?);
+    for (paid, gross, refund) in
+        [(receipt.barchan, gross.barchan, refund.barchan), (receipt.solidity, gross.solidity, refund.solidity)]
+    {
+        ensure!(gross.checked_sub(refund) == Some(paid), "{ctx}: gross gas {gross} less refund {refund} is not {paid}");
+    }
+    let setup_steps = setup_from..m.step_index;
+    let sum = |steps: &[Value], side| -> Result<u64> {
+        let steps =
+            steps.get(setup_steps.clone()).with_context(|| format!("{ctx}: measured steps are out of order"))?;
+        steps.iter().zip(setup_from..).map(|(step, i)| step_gas(step, name, i, side)).sum()
+    };
+    let setup = GasPair { barchan: sum(r_steps, "barchan")?, solidity: sum(s_steps, "solidity")? };
+    let address = req_str(r, if r["kind"] == "deploy" { "address" } else { "to" }, &ctx)?.to_owned();
     let line = req_usize(r, "line", &ctx)?;
     let text = req_str(r, "text", &ctx)?.to_owned();
     Ok(StepComparison {
@@ -554,11 +687,12 @@ fn measure_step(name: &str, m: &MeasuredStep, r_steps: &[Value], s_steps: &[Valu
         step_index: m.step_index,
         line,
         text,
-        expected_success: m.expected_success,
-        rattle_gas,
-        solidity_gas,
-        delta,
-        ratio,
+        address,
+        success: m.expected_success,
+        receipt,
+        gross,
+        refund,
+        setup,
     })
 }
 
@@ -623,6 +757,7 @@ mod tests {
     use super::*;
 
     fn synthetic_record(deploy_addr: &str, call_data: &str, call_gas: u64) -> Value {
+        let storage = json!({ "P": { "address": deploy_addr, "words": {}, "state": { "reserveX slot": "0x01" } } });
         json!({
             "schema": DEPLOYMENTS_SCHEMA,
             "chain": { "id": 31337, "hardfork": "cancun", "anvil": "1.5.1" },
@@ -634,13 +769,15 @@ mod tests {
                     "line": 1, "text": "deploy P a X Y", "kind": "deploy", "contract": "P",
                     "from": "0x1111111111111111111111111111111111111111", "value": 0,
                     "args": "0x01", "address": deploy_addr,
-                    "status": 1, "gas_used": 250000, "output": "0x", "logs": []
+                    "status": 1, "gas_used": 250000, "gas_gross": 250000, "gas_refund": 0, "output": "0x", "logs": [],
+                    "storage_after": storage
                 },
                 {
                     "line": 2, "text": "swap-x-for-y P b 100 906", "kind": "call", "contract": "P",
                     "from": "0x2222222211111111111111111111111111111111", "value": 0,
                     "to": deploy_addr, "data": call_data,
-                    "status": 1, "gas_used": call_gas, "output": "0x038a", "logs": []
+                    "status": 1, "gas_used": call_gas, "gas_gross": call_gas + 4800, "gas_refund": 4800,
+                    "output": "0x038a", "logs": [], "storage_after": storage
                 }
             ]
         })
@@ -744,8 +881,17 @@ mod tests {
         assert!(cmp.equivalence.calldata_matched);
         assert!(cmp.equivalence.outcomes_matched);
         assert_eq!(cmp.equivalence.model_failures, 0);
-        assert_eq!(cmp.operations[1].delta, 50_000);
-        assert_eq!(cmp.operations[1].ratio, 1.5);
+        let swap = &cmp.operations[1];
+        assert_eq!(
+            (swap.receipt.delta(), swap.receipt.ratio(), swap.receipt.at_most_reference()),
+            (50_000, 1.5, false)
+        );
+        assert_eq!((swap.gross.solidity, swap.refund.solidity, swap.setup.solidity), (104_800, 4_800, 0));
+        assert_eq!(swap.address, a);
+        // An unmeasured deployment counts as the swap's setup, never as its cost.
+        let only_swap = compare_records("test", "desc", &measured[1..], 10, &r, 10, &s).unwrap();
+        assert_eq!(only_swap.operations[0].setup, GasPair { barchan: 250_000, solidity: 250_000 });
+        assert_eq!(only_swap.operations[0].receipt, swap.receipt);
 
         // Mismatched deployed address is rejected.
         let bad_addr = synthetic_record(b, "0xdeadbeef", 100_000);
@@ -787,7 +933,12 @@ mod tests {
 
         // Null == Null on args, output or logs cannot silently pass.
         type Mutate = fn(&mut Value);
-        let null_cases: [(&str, Mutate); 3] = [
+        let null_cases: [(&str, Mutate); 6] = [
+            ("records no storage", |v| v["steps"][1]["storage_after"] = Value::Null),
+            ("records no storage of P", |v| v["steps"][1]["storage_after"]["P"]["state"] = Value::Null),
+            ("storage differs at P.reserveX slot", |v| {
+                v["steps"][1]["storage_after"]["P"]["state"]["reserveX slot"] = Value::Null
+            }),
             ("constructor args differ", |v| v["steps"][0]["args"] = Value::Null),
             ("output differs", |v| v["steps"][1]["output"] = Value::Null),
             ("logs differ", |v| v["steps"][1]["logs"] = Value::Null),
@@ -810,7 +961,7 @@ mod tests {
             chain_id: 31337,
             contracts: vec![ContractMetrics {
                 name: "pool".to_owned(),
-                language: "rattle".to_owned(),
+                language: "barchan".to_owned(),
                 address: a.to_owned(),
                 creation_bytes: 100,
                 runtime_bytes: 80,
@@ -818,23 +969,41 @@ mod tests {
                 runtime_sha256: "bb".to_owned(),
                 deploy_gas: 250_000,
             }],
-            pool_over_rattle_tokens: cmp.clone(),
-            full_deployment: cmp,
+            harness: HarnessMetrics {
+                name: "AccessHarness".to_owned(),
+                creation_bytes: 10,
+                runtime_bytes: 5,
+                creation_sha256: "cc".to_owned(),
+                runtime_sha256: "dd".to_owned(),
+            },
+            pool_over_barchan_tokens: cmp.clone(),
+            full_deployment: cmp.clone(),
+            targets: Targets {
+                mandatory: vec![
+                    Target { id: "swap".into(), label: "Swap".into(), gas: Ok(swap.receipt) },
+                    Target { id: "vault".into(), label: "Vault".into(), gas: Err("no reference") },
+                ],
+                failures: vec![],
+            },
         };
         let json = report.json();
         assert_eq!(json["schema"], BENCHMARK_SCHEMA);
-        // The default toolchain keeps RFC 0020's shape exactly; the optimized one records solc's settings object.
         assert_eq!(
             json["toolchain"],
-            json!({ "solc": solc::VERSION, "evm_version": "cancun", "optimizer": false, "anvil": anvil::VERSION, "chain_id": 31337 })
+            json!({
+                "solc": solc::VERSION, "evm_version": "cancun", "profile": "default",
+                "optimizer": { "enabled": false }, "anvil": anvil::VERSION, "chain_id": 31337
+            })
         );
-        assert!(report.markdown().contains("(`evmVersion: cancun`, `optimizer: false`)\n"));
+        assert_eq!(json["targets"]["all_met"], false);
+        assert_eq!(json["targets"]["mandatory"][0]["verdict"], "missed");
+        assert_eq!(json["targets"]["mandatory"][1]["verdict"], "unavailable");
+        assert_eq!(json["targets"]["mandatory"][1]["reason"], "no reference");
+        assert_eq!(json["comparisons"]["full_deployment"]["operations"][1]["refund"]["barchan"], 4_800);
         let optimized = BenchmarkReport { profile: Profile::Optimized, ..report.clone() };
         let toolchain = &optimized.json()["toolchain"];
         assert_eq!(toolchain["optimizer"], json!({ "enabled": true, "runs": 200 }));
         assert_eq!(toolchain["profile"], "optimized");
-        let keys: Vec<&String> = toolchain.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["solc", "evm_version", "optimizer", "profile", "anvil", "chain_id"]);
         assert!(
             optimized.markdown().contains(
                 "(`evmVersion: cancun`, `optimizer: {\"enabled\":true,\"runs\":200}`, `profile: optimized`)\n"
@@ -845,5 +1014,6 @@ mod tests {
         assert!(md.contains("swapXForY(100, 906)"));
         assert!(md.contains("+50000"));
         assert!(md.contains("1.5000x"));
+        assert!(md.contains("| Vault | - | - | - | - | unavailable: no reference |"), "{md}");
     }
 }

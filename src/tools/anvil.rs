@@ -35,6 +35,10 @@ const TX_GAS: u64 = 1_000_000;
 /// Explicit gas for mined creations: enough for RFC 0018's unoptimized Solidity reference pool, whose code
 /// deposit alone exceeds `TX_GAS`.
 const CREATE_GAS: u64 = 10_000_000;
+/// The gas a creation pays per byte of installed runtime, after its last opcode.
+const CODE_DEPOSIT_GAS: u64 = 200;
+/// EIP-3529: a transaction gets back at most this fraction of its gross gas.
+const MAX_REFUND_QUOTIENT: u64 = 5;
 const RECEIPT_WAIT: Duration = Duration::from_secs(5);
 const POLL_INTERVAL: Duration = Duration::from_millis(5);
 const RPC_BATCH_LIMIT: usize = 512;
@@ -194,6 +198,33 @@ pub struct Trace {
     pub failed: bool,
     /// The return data, or the revert data of a failed transaction.
     pub output: Vec<u8>,
+    /// Gas left after the last opcode, before a creation pays for its code, or 0 if that opcode ran out.
+    gas_left: u64,
+    /// The refund counter after the last opcode, before the EIP-3529 cap.
+    refund_counter: u64,
+}
+
+/// A transaction's gas before and after storage refunds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gas {
+    /// Intrinsic, execution and code-deposit gas, before any refund.
+    pub gross: u64,
+    /// The refund granted, after the EIP-3529 cap. The receipt's `gasUsed` is `gross - refund`.
+    pub refund: u64,
+}
+
+impl Trace {
+    /// The gross gas and refund of the traced transaction, whose gas limit was `limit`. They must account for the
+    /// receipt's `gasUsed` exactly. `installed` is the length of the runtime it installed, or 0.
+    fn gas(&self, mined: &Mined, limit: u64, installed: usize) -> Result<Gas> {
+        let deposit = CODE_DEPOSIT_GAS * installed as u64;
+        let gross = limit.checked_sub(self.gas_left).context("a trace has more gas left than its limit")? + deposit;
+        let refund = if self.failed { 0 } else { self.refund_counter.min(gross / MAX_REFUND_QUOTIENT) };
+        if gross - refund != mined.gas_used {
+            bail!("{}: gross gas {gross} less refund {refund} is not the receipt's {}", mined.hash, mined.gas_used);
+        }
+        Ok(Gas { gross, refund })
+    }
 }
 
 /// What an `eth_call` did.
@@ -645,6 +676,17 @@ impl Node {
         Ok(receipt)
     }
 
+    /// The gross gas and refund of a call that this node mined and traced.
+    pub fn call_gas(&self, mined: &Mined, trace: &Trace) -> Result<Gas> {
+        trace.gas(mined, self.call_gas, 0)
+    }
+
+    /// The gross gas and refund of a creation that this node mined and traced, which installed `installed` bytes,
+    /// or 0 if it failed.
+    pub fn creation_gas(&self, mined: &Mined, trace: &Trace, installed: usize) -> Result<Gas> {
+        trace.gas(mined, CREATE_GAS, installed)
+    }
+
     /// The opcode trace of a mined transaction. Fails on an empty trace, which would hide every SSTORE.
     pub fn trace(&self, hash: &str) -> Result<Trace> {
         let req = format!(
@@ -657,9 +699,9 @@ impl Node {
             bail!("debug_traceTransaction failed: {e}");
         }
         let t = env.result.with_context(|| format!("no trace result for {hash}"))?;
-        if t.struct_logs.is_empty() {
-            bail!("no opcode trace for {hash}");
-        }
+        let Some(last) = t.struct_logs.last() else { bail!("no opcode trace for {hash}") };
+        let gas_left = last.gas.saturating_sub(last.gas_cost);
+        let refund_counter = last.refund;
         let output =
             parse_bytes_str(&t.return_value).with_context(|| format!("trace of {hash} has no return value"))?;
         let mut stores = vec![];
@@ -672,7 +714,7 @@ impl Node {
             if t.failed { vec![] } else { committed(&t.struct_logs).with_context(|| format!("trace of {hash}"))? };
         let payees = payees(&t.struct_logs).with_context(|| format!("trace of {hash}"))?;
         let calls = t.struct_logs.iter().any(|s| matches!(s.op, TraceOp::Call | TraceOp::KeepFrame | TraceOp::Create));
-        Ok(Trace { stores, committed, payees, calls, failed: t.failed, output })
+        Ok(Trace { stores, committed, payees, calls, failed: t.failed, output, gas_left, refund_counter })
     }
 
     /// The raw word in `slot` of `address` at the latest block.
@@ -786,9 +828,16 @@ struct RawTrace {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawStep {
     op: TraceOp,
     depth: u64,
+    /// Gas before the opcode, and what it costs.
+    gas: u64,
+    gas_cost: u64,
+    /// The transaction's refund counter, which Anvil omits while it is zero.
+    #[serde(default)]
+    refund: u64,
     /// The top `STACK_READ` words, or all if there are fewer, with the top last.
     #[serde(deserialize_with = "top_words")]
     stack: Vec<[u8; 32]>,
@@ -1014,7 +1063,8 @@ mod tests {
 
     /// One opcode step at `depth` with `stack`, top last.
     fn step(depth: u64, op: &str, stack: &[&str]) -> RawStep {
-        serde_json::from_str(&json!({ "depth": depth, "op": op, "stack": stack }).to_string()).unwrap()
+        let step = json!({ "depth": depth, "op": op, "gas": 0, "gasCost": 0, "stack": stack });
+        serde_json::from_str(&step.to_string()).unwrap()
     }
 
     /// A store in a reverted child is dropped, a DELEGATECALL writes its caller's storage, a call to an account
@@ -1092,6 +1142,33 @@ mod tests {
         assert_eq!(payees(&steps).unwrap(), BTreeSet::from(want));
     }
 
+    /// The receipts and traces that Anvil 1.5.1 gave for clearing a slot and for creating that contract, whose
+    /// runtime is 6 bytes, then the refund cap and a revert, which grants none.
+    #[test]
+    fn gross_gas_and_refund_account_for_the_receipt() {
+        let trace = |gas_left, refund_counter, failed| Trace {
+            stores: vec![],
+            committed: vec![],
+            payees: BTreeSet::new(),
+            calls: false,
+            failed,
+            output: vec![],
+            gas_left,
+            refund_counter,
+        };
+        let mined = |gas_used| Mined { hash: "0x".into(), success: true, gas_used, fee: 0, logs: vec![] };
+        for (t, receipt, (limit, installed), gross, refund) in [
+            (trace(973_994, 4_800, false), 21_206, (TX_GAS, 0), 26_006, 4_800),
+            (trace(9_924_572, 0, false), 76_628, (CREATE_GAS, 6), 76_628, 0),
+            (trace(970_000, 9_600, false), 24_000, (TX_GAS, 0), 30_000, 6_000),
+            (trace(970_000, 9_600, true), 30_000, (TX_GAS, 0), 30_000, 0),
+            (trace(7_970_000, 0, false), 30_000, (8_000_000, 0), 30_000, 0),
+        ] {
+            assert_eq!(t.gas(&mined(receipt), limit, installed).unwrap(), Gas { gross, refund });
+            assert!(t.gas(&mined(receipt + 1), limit, installed).is_err());
+        }
+    }
+
     #[test]
     fn trace_envelope_skips_unneeded_fields_and_parses_stack_words() {
         let json = r#"{
@@ -1104,13 +1181,15 @@ mod tests {
                 "structLogs": [
                     {"pc": 0, "op": "PUSH1", "gas": 29000, "gasCost": 3, "depth": 1, "stack": ["0x1"], "memory": ["00"]},
                     {"pc": 4, "op": "SSTORE", "gas": 28000, "gasCost": 20000, "depth": 1, "stack": ["0x2a", "0x5"], "storage": {"0x5": "0x2a"}},
-                    {"pc": 5, "op": "STOP", "gas": 8000, "gasCost": 0, "depth": 1, "stack": []}
+                    {"pc": 5, "op": "STOP", "gas": 8000, "gasCost": 0, "depth": 1, "stack": [], "refund": 4800}
                 ]
             }
         }"#;
         let env: TraceEnvelope = serde_json::from_str(json).unwrap();
         let raw = env.result.unwrap();
         assert_eq!(raw.struct_logs.len(), 3);
+        let last = &raw.struct_logs[2];
+        assert_eq!((last.gas, last.gas_cost, last.refund), (8000, 0, 4800));
         let stores = committed(&raw.struct_logs).unwrap();
         assert_eq!(stores.len(), 1);
         assert_eq!(stores[0].store.slot[31], 0x5);
@@ -1122,18 +1201,23 @@ mod tests {
     fn a_step_keeps_the_top_of_its_stack_and_refuses_what_it_cannot_read() {
         let parse = |json: &str| serde_json::from_str::<RawStep>(json);
         let read = |json: &str| parse(json).unwrap().stack.iter().map(|w| w[31]).collect::<Vec<u8>>();
-        assert_eq!(read(r#"{"op":"ADD","depth":1,"stack":["0x1","0x2","0x3","0x4","0x5"]}"#), [3, 4, 5]);
-        assert_eq!(read(r#"{"op":"ADD","depth":1,"stack":["0x1","0x2"]}"#), [1, 2]);
+        assert_eq!(
+            read(r#"{"op":"ADD","depth":1,"gas":9,"gasCost":3,"stack":["0x1","0x2","0x3","0x4","0x5"]}"#),
+            [3, 4, 5]
+        );
+        assert_eq!(read(r#"{"op":"ADD","depth":1,"gas":9,"gasCost":3,"stack":["0x1","0x2"]}"#), [1, 2]);
         for bad in [
-            r#"{"depth":1,"stack":[]}"#,
-            r#"{"op":null,"depth":1,"stack":[]}"#,
-            r#"{"op":"SSTORE","stack":["0x1","0x2"]}"#,
-            r#"{"op":"SSTORE","depth":1}"#,
-            r#"{"op":"SSTORE","depth":1,"stack":null}"#,
-            r#"{"op":"SSTORE","depth":1,"stack":["0x1","2"]}"#,
-            r#"{"op":"SSTORE","depth":1,"stack":["0x1","0xzz"]}"#,
-            r#"{"op":"SSTORE","depth":1,"stack":["0x1",null]}"#,
-            r#"{"op":"SSTORE","depth":1,"stack":[1,"0x1","0x2","0x3"]}"#,
+            r#"{"depth":1,"gas":9,"gasCost":3,"stack":[]}"#,
+            r#"{"op":null,"depth":1,"gas":9,"gasCost":3,"stack":[]}"#,
+            r#"{"op":"SSTORE","gas":9,"gasCost":3,"stack":["0x1","0x2"]}"#,
+            r#"{"op":"SSTORE","depth":1,"gas":9,"gasCost":3}"#,
+            r#"{"op":"SSTORE","depth":1,"gas":9,"gasCost":3,"stack":null}"#,
+            r#"{"op":"SSTORE","depth":1,"gas":9,"gasCost":3,"stack":["0x1","2"]}"#,
+            r#"{"op":"SSTORE","depth":1,"gas":9,"gasCost":3,"stack":["0x1","0xzz"]}"#,
+            r#"{"op":"SSTORE","depth":1,"gas":9,"gasCost":3,"stack":["0x1",null]}"#,
+            r#"{"op":"SSTORE","depth":1,"gas":9,"gasCost":3,"stack":[1,"0x1","0x2","0x3"]}"#,
+            r#"{"op":"SSTORE","depth":1,"gasCost":3,"stack":["0x1","0x2"]}"#,
+            r#"{"op":"SSTORE","depth":1,"gas":9,"stack":["0x1","0x2"]}"#,
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
