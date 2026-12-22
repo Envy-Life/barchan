@@ -7,10 +7,24 @@ description: Write or revise a rattle-evm wave RFC that agents can implement fro
 
 From Wave 3 onward, write one RFC per wave. Read the [index](../../../docs/rfcs/README.md) and check the current interfaces. Use the next unused four-digit number, counting absorbed proposals as used. Keep the number on revisions. Include status, date and relevant dependencies, and link new proposals from the index.
 
-Lead with what a contract author should be able to do and why it matters. Show the smallest observable example. Explain any compatibility, trust or scope constraint that would change a reasonable implementation. Label proposed behavior and flag unresolved choices that change what users see or what a proof establishes.
+## Give the implementer the whole problem
 
-Define success in terms an independent reviewer can check. Include a success, a boundary failure with its expected effects, and a variation that defeats a hard-coded implementation. Say which evidence establishes each claim. Link [existing checks](../verify/SKILL.md) and identify any missing test or negative control. Keep proposed criteria unchecked until evidence exists.
+Lead with what the user should be able to do, why it matters and what must stay true. Show the smallest observable example. Link the original failing fixture, trace, benchmark or annotated screenshot when available. Flag conflicts between sources and distinguish observed behavior from the proposal. State compatibility, trust and scope constraints that affect the design.
 
 For parallel work, describe what must agree across implementations and which results depend on others. Leave the design, task breakdown and PR stack to the implementing agents. A dependency on a shared format or artifact belongs here. Branch names, PR counts, merge sequences and agent assignments belong outside the RFC.
 
+## Make success independently checkable
+
+Give the implementer a way to check each claim while working. Include a success, a boundary failure with its expected effects, and a variation that defeats a hard-coded implementation. Link [existing checks](../verify/SKILL.md) and identify any missing test or negative control. Keep proposed criteria unchecked until evidence exists.
+
+For example, [Wave 7](../../../docs/rfcs/0026-wave-7-independent-verification.md#try-to-break-the-claim) pairs two valid builds. Deploy `x + 16` and submit the evidence and source for `x + 17`. The [integration test](../../../tests/independent_verification.rs) requires six claims to pass and only the deployment check to fail with `DEPLOYMENT_CODE_MISMATCH`. Checking the exit code alone would let a broken source checker pass the exercise.
+
+State what evidence is enough to finish. Include time, hardware or review limits when the task sets them. For performance work, name the workload, baseline, metric and behavior to preserve. Say what result would justify keeping the change.
+
+## Revise against the same criteria
+
+On follow-up, identify what changed and preserve unaffected criteria. Update the examples and checks that depend on the change. Reopen a checked item if its evidence no longer applies. Flag unresolved decisions that change user-visible behavior or proof scope.
+
 Read the draft as a fresh agent. Could two different implementations pass the same acceptance tests? Would a plausible incorrect one fail? Remove process detail that answers neither question. Keep run logs and progress reports with the implementation.
+
+For the rationale behind outcome-based briefs and bounded review, see [Getting the most out of Opus 5.6](https://claude.dev/blog/getting-the-most-out-of-opus-5-6/).
