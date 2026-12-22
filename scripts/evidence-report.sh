@@ -625,7 +625,7 @@ check cargo-clippy cargo clippy --locked --all-targets -- -D warnings
 check cargo-test cargo test --locked
 check cargo-test-ignored cargo test --locked -- --ignored
 check shellcheck shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh \
-  verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh
+  verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh verification/evidence/rfc-0028/*.sh
 check rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 check check-docs python3 -I scripts/check-docs.py
 check check-names python3 -I scripts/check-names.py

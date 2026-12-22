@@ -37,6 +37,7 @@ ALLOWED = [
     (re.compile(r"^src/legacy\.rs$"), "rejects former names"),
     (re.compile(r"^tests/(developer_experience|translator)\.rs$"), "rejection tests"),
     (re.compile(r"^docs/migrating-to-barchan\.md$"), "migration guide"),
+    (re.compile(r"^verification/evidence/rfc-0028/"), "migration acceptance run, which feeds Barchan the former names"),
     (re.compile(r"^scripts/check-names\.py$"), "this check"),
 ]
 
