@@ -142,6 +142,10 @@ pub enum Stage {
     HostRun,
     /// Deploying and checking bytecode on a disposable Anvil node.
     EvmTest,
+    /// Packaging portable verification evidence (`evidence`).
+    Evidence,
+    /// Independently reproducing and verifying claims (`verify`).
+    Verify,
     /// Watching project inputs for incremental rebuilds.
     Watch,
 }
@@ -164,6 +168,8 @@ impl Stage {
             Stage::Publication => "publication",
             Stage::HostRun => "host_run",
             Stage::EvmTest => "evm_test",
+            Stage::Evidence => "evidence",
+            Stage::Verify => "verify",
             Stage::Watch => "watch",
         }
     }
@@ -790,10 +796,10 @@ pub fn classify_error(stage: Stage, err: &anyhow::Error) -> Diagnostic {
         Stage::Codegen | Stage::Solc => {
             (Category::CodegenError, "Inspect the code generation or `solc` output and re-run `rattle-evm build`.")
         }
-        Stage::HostRun | Stage::EvmTest => {
-            (Category::TestFailure, "Inspect the host run or Anvil test output and re-run `rattle-evm test`.")
+        Stage::HostRun | Stage::EvmTest | Stage::Verify => {
+            (Category::TestFailure, "Inspect the failing verification or test checks above and re-run the command.")
         }
-        Stage::Init | Stage::Status | Stage::Publication | Stage::Watch => {
+        Stage::Init | Stage::Status | Stage::Publication | Stage::Evidence | Stage::Watch => {
             (Category::InternalError, "Inspect the error details above and re-run the command.")
         }
     };

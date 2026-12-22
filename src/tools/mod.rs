@@ -1,16 +1,52 @@
 //! The external programs rattle-evm drives: Bazel (and through it Rattle), solc, Anvil and Forge.
 
 use std::collections::HashSet;
+use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::SystemTime;
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
 
 pub mod anvil;
 pub mod bazel;
 pub mod forge;
 pub mod solc;
+
+/// Exclusive temporary directory created with `mkdir` (atomic on POSIX) and removed on drop.
+pub struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    /// Creates a new uniquely named directory under the system temp directory.
+    pub fn new(prefix: &str) -> Result<Self> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let pid = std::process::id();
+        let base = std::env::temp_dir();
+        for _ in 0..1024 {
+            let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let candidate = base.join(format!("{prefix}{pid}-{seq}"));
+            match fs::create_dir(&candidate) {
+                Ok(()) => return Ok(Self(candidate)),
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e).with_context(|| format!("could not create {}", candidate.display())),
+            }
+        }
+        bail!("could not allocate a unique temporary directory under {}", base.display());
+    }
+
+    /// Path to the created temporary directory.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 type VersionKey = (PathBuf, Option<SystemTime>, u64);
 
@@ -39,8 +75,136 @@ impl VersionCache {
     }
 }
 
+/// External tools invoked by `rattle-evm`, each with its pinned `.toolchain/bin/` name and `PATH` fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    Solc,
+    Bazel,
+    Anvil,
+    Forge,
+}
+
+impl Tool {
+    /// Expected binary name inside `<prefix>/.toolchain/bin/`.
+    pub fn toolchain_name(self) -> &'static str {
+        match self {
+            Tool::Solc => "solc-0.8.30",
+            Tool::Bazel => "bazel",
+            Tool::Anvil => "anvil",
+            Tool::Forge => "forge",
+        }
+    }
+
+    /// Bare program name used as a fallback on `PATH`.
+    pub fn fallback_name(self) -> &'static str {
+        match self {
+            Tool::Solc => "solc",
+            Tool::Bazel => "bazel",
+            Tool::Anvil => "anvil",
+            Tool::Forge => "forge",
+        }
+    }
+
+    /// Resolves this tool from an optional explicit override, then `<ancestor>/.toolchain/bin/`, then `PATH`.
+    pub fn resolve(self, explicit: Option<&Path>) -> PathBuf {
+        resolve_tool(explicit, self.toolchain_name(), self.fallback_name())
+    }
+}
+
+fn cached_current_exe() -> Option<&'static Path> {
+    static CURRENT_EXE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    CURRENT_EXE.get_or_init(|| std::env::current_exe().ok().map(|p| p.canonicalize().unwrap_or(p))).as_deref()
+}
+
+/// Resolves an external tool path when no explicit flag or `RATTLE_EVM_*` environment variable was given.
+///
+/// Search order:
+/// 1. `explicit` (from CLI flag or `RATTLE_EVM_*` env var), if non-empty.
+/// 2. `<ancestor>/.toolchain/bin/<toolchain_name>` for each ancestor of the running `rattle-evm` binary
+///    (supporting both `<prefix>/bin/rattle-evm` standalone installations and `<checkout>/target/{debug,release}/rattle-evm`).
+/// 3. Bare `fallback` program name resolved on `PATH`.
+pub fn resolve_tool(explicit: Option<&Path>, toolchain_name: &str, fallback: &str) -> PathBuf {
+    resolve_tool_with(explicit, cached_current_exe(), toolchain_name, fallback)
+}
+
+/// Pure helper backing [`resolve_tool`] for deterministic unit testing with a synthetic executable path.
+pub fn resolve_tool_with(explicit: Option<&Path>, exe: Option<&Path>, toolchain_name: &str, fallback: &str) -> PathBuf {
+    if let Some(p) = explicit
+        && !p.as_os_str().is_empty()
+    {
+        return p.to_path_buf();
+    }
+    if let Some(exe_path) = exe {
+        let resolved = exe_path.canonicalize().unwrap_or_else(|_| exe_path.to_path_buf());
+        for ancestor in resolved.ancestors().skip(1) {
+            let candidate = ancestor.join(".toolchain").join("bin").join(toolchain_name);
+            if candidate.is_file() {
+                return candidate;
+            }
+        }
+    }
+    PathBuf::from(fallback)
+}
+
 fn cache_key(program: &Path) -> Option<VersionKey> {
     let canonical = program.canonicalize().ok()?;
     let meta = std::fs::metadata(&canonical).ok()?;
     Some((canonical, meta.modified().ok(), meta.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    #[test]
+    fn resolve_tool_prefers_explicit_then_prefix_toolchain_then_fallback() {
+        let tmp = tempfile::tempdir().unwrap();
+        let prefix = tmp.path().join("prefix");
+        let bin_dir = prefix.join("bin");
+        let tc_bin = prefix.join(".toolchain/bin");
+        fs::create_dir_all(&bin_dir).unwrap();
+        fs::create_dir_all(&tc_bin).unwrap();
+
+        let exe = bin_dir.join("rattle-evm");
+        let solc = tc_bin.join("solc-0.8.30");
+        fs::write(&exe, b"").unwrap();
+        fs::write(&solc, b"").unwrap();
+
+        // Explicit always wins.
+        let explicit = PathBuf::from("/custom/solc");
+        assert_eq!(resolve_tool_with(Some(&explicit), Some(&exe), "solc-0.8.30", "solc"), explicit);
+
+        // Standalone prefix `<prefix>/bin/rattle-evm` finds `<prefix>/.toolchain/bin/solc-0.8.30`.
+        assert_eq!(resolve_tool_with(None, Some(&exe), "solc-0.8.30", "solc"), solc.canonicalize().unwrap());
+
+        // Empty explicit falls through to prefix discovery.
+        assert_eq!(
+            resolve_tool_with(Some(Path::new("")), Some(&exe), "solc-0.8.30", "solc"),
+            solc.canonicalize().unwrap()
+        );
+
+        // Missing tool in prefix falls back to bare name on PATH.
+        assert_eq!(resolve_tool_with(None, Some(&exe), "anvil", "anvil"), PathBuf::from("anvil"));
+
+        // Checkout `<checkout>/target/release/rattle-evm` finds `<checkout>/.toolchain/bin/bazel`.
+        let checkout = tmp.path().join("checkout");
+        let checkout_exe = checkout.join("target/release/rattle-evm");
+        let checkout_bazel = checkout.join(".toolchain/bin/bazel");
+        fs::create_dir_all(checkout_exe.parent().unwrap()).unwrap();
+        fs::create_dir_all(checkout_bazel.parent().unwrap()).unwrap();
+        fs::write(&checkout_exe, b"").unwrap();
+        fs::write(&checkout_bazel, b"").unwrap();
+        assert_eq!(
+            resolve_tool_with(None, Some(&checkout_exe), "bazel", "bazel"),
+            checkout_bazel.canonicalize().unwrap()
+        );
+    }
+
+    #[test]
+    fn solc_toolchain_name_matches_pinned_version() {
+        let semver = solc::VERSION.split('+').next().expect("solc::VERSION has semver prefix");
+        assert_eq!(Tool::Solc.toolchain_name(), format!("solc-{semver}"));
+    }
 }

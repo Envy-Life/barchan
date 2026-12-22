@@ -222,6 +222,13 @@ pub(crate) fn take(fields: &mut BTreeMap<String, Value>, name: &str) -> Result<V
     fields.remove(name).ok_or_else(|| anyhow!("field `{name}`: missing"))
 }
 
+/// Parses JSON bytes into a `serde_json::Value`, rejecting duplicate object keys at every depth.
+pub(crate) fn parse_strict_json(bytes: &[u8]) -> Result<Value> {
+    let text = std::str::from_utf8(bytes).context("not UTF-8")?;
+    let Strict(val) = serde_json::from_str(text).context("not valid JSON")?;
+    Ok(val)
+}
+
 /// A JSON object whose keys are distinct, at every depth. `serde_json::Value` would silently keep the last of
 /// two.
 pub(crate) struct Object(pub(crate) BTreeMap<String, Value>);
@@ -288,9 +295,15 @@ impl<'de> Deserialize<'de> for Strict {
                 }
                 Ok(Strict(Value::Array(out)))
             }
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> std::result::Result<Strict, A::Error> {
-                let Object(fields) = Object::deserialize(serde::de::value::MapAccessDeserializer::new(map))?;
-                Ok(Strict(Value::Object(fields.into_iter().collect())))
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> std::result::Result<Strict, A::Error> {
+                let mut out = serde_json::Map::new();
+                while let Some((k, Strict(v))) = map.next_entry::<String, Strict>()? {
+                    if out.contains_key(&k) {
+                        return Err(serde::de::Error::custom(format!("field `{k}`: duplicate")));
+                    }
+                    out.insert(k, v);
+                }
+                Ok(Strict(Value::Object(out)))
             }
         }
         d.deserialize_any(V)
