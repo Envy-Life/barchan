@@ -218,7 +218,10 @@ impl Reproducer {
     pub fn from_json(v: &Value) -> Result<Self> {
         let schema = req_str(v, "schema")?.to_owned();
         if schema != REPRO_SCHEMA {
-            bail!("unsupported reproducer schema `{schema}`; expected `{REPRO_SCHEMA}`");
+            bail!(
+                "unsupported reproducer schema `{schema}`; expected `{REPRO_SCHEMA}`{}",
+                crate::legacy::schema_note(&schema)
+            );
         }
         let plan_json = match v.get("plan_json") {
             None | Some(Value::Null) => None,
@@ -313,7 +316,11 @@ pub struct ReplayResult {
 /// executes `repro.failing_layer` with `repro.fault`.
 pub fn replay(repro: &Reproducer, solc: Option<&Path>, anvil: Option<&Path>) -> Result<ReplayResult> {
     if repro.schema != REPRO_SCHEMA {
-        bail!("unsupported reproducer schema `{}`; expected `{REPRO_SCHEMA}`", repro.schema);
+        bail!(
+            "unsupported reproducer schema `{}`; expected `{REPRO_SCHEMA}`{}",
+            repro.schema,
+            crate::legacy::schema_note(&repro.schema)
+        );
     }
 
     // 1. Parse and validate the recorded MIR text, and verify it matches `emit_mir(&repro.spec)`.

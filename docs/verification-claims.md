@@ -77,6 +77,7 @@ The commands are the [fast checks](../CONTRIBUTING.md#checks).
 | Formatting, lints, rustdoc and the minimum Rust version | `ci.yml` |
 | Shell scripts pass shellcheck | `ci.yml` |
 | Relative links and anchors resolve, and the Claude and Codex entry points share one set of instructions | `ci.yml` |
+| No tracked file outside the listed historical records and rejection code uses the project's former name (`scripts/check-names.py`, RFC 0028) | `ci.yml` |
 
 ## Not established anywhere
 

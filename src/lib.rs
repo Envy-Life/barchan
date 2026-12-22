@@ -31,6 +31,7 @@ pub mod evmtest;
 pub mod guard;
 pub mod inputs;
 pub mod layout;
+pub mod legacy;
 pub mod mir;
 pub mod oracle;
 pub mod project;

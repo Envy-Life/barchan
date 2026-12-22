@@ -2,7 +2,7 @@
 
 Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) and run it as an Ethereum contract without losing what the proof says?
 
-Barchan is an **experimental compiler**, built for local research. It translates proved Rattle functions, and contract plans that call them, to EVM bytecode via Yul. Then it tests the bytecode on a disposable local Anvil node against an independent model. Nothing here is audited, deployed or meant for real funds. There are no releases. [Maintenance](docs/maintenance.md) describes the supported versions and what may change.
+Barchan is an **experimental compiler**, built for local research. It translates proved Rattle functions, and contract plans that call them, to EVM bytecode via Yul. Then it tests the bytecode on a disposable local Anvil node against an independent model. Nothing here is audited, deployed or meant for real funds. There are no releases. [Maintenance](docs/maintenance.md) describes the supported versions and what may change. [RFC 0028](docs/rfcs/0028-barchan.md) gave the project its current name; [migrating to Barchan](docs/migrating-to-barchan.md) moves a project from before the rename.
 
 The [example contracts](rattle/examples/README.md) range from a counter that returns 42 for 41 and reverts for 255 to a pool that swaps two ERC-20 tokens in one transaction.
 

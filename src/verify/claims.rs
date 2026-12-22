@@ -506,11 +506,12 @@ fn check_artifact_integrity_inner(
         return Err(ClaimOutcome::fail_err(
             "DIGEST_MISMATCH",
             format!(
-                "{}/build.json has schema {schema}, expected {}, {} or {}",
+                "{}/build.json has schema {schema}, expected {}, {} or {}{}",
                 loaded.dir.display(),
                 artifacts::SCHEMA_2,
                 artifacts::SCHEMA_3,
-                artifacts::SCHEMA_4
+                artifacts::SCHEMA_4,
+                crate::legacy::schema_note(&schema.to_string())
             ),
             json!({ "schema": schema }),
         ));
@@ -628,7 +629,11 @@ fn check_bundle_integrity(
     if bundle["schema"] != super::bundle::EVIDENCE_SCHEMA {
         return Err(ClaimOutcome::fail_err(
             "EVIDENCE_IDENTITY_MISMATCH",
-            format!("unsupported evidence.json schema {}", bundle["schema"]),
+            format!(
+                "unsupported evidence.json schema {}{}",
+                bundle["schema"],
+                crate::legacy::schema_note(&bundle["schema"].to_string())
+            ),
             json!({ "schema": bundle["schema"] }),
         ));
     }

@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::artifacts::{self, sha256_hex};
 use crate::inputs::{self, SOURCE_DIRS, is_ignored_entry};
+use crate::legacy;
 use crate::mir::ir::is_identifier;
 use crate::tools::bazel::CrateDir;
 use crate::tools::solc::Profile;
@@ -69,7 +70,9 @@ impl ProjectManifest {
     ///
     /// Uses `symlink_metadata`, so a dangling symlink or directory is reported as present and fails
     /// cleanly when loaded rather than being silently ignored.
+    /// Fails on a manifest from before the Barchan rename ([`legacy::check_project_dir`]).
     pub fn is_project(dir: &Path) -> Result<bool> {
+        legacy::check_project_dir(dir, MANIFEST_FILE)?;
         wrapper::present_named(dir, MANIFEST_FILE)
     }
 
@@ -87,7 +90,10 @@ impl ProjectManifest {
 
         let schema = take(&mut fields, "schema")?;
         if schema.as_str() != Some(SCHEMA) {
-            bail!("field `schema`: unsupported schema {schema}; expected \"{SCHEMA}\"");
+            bail!(
+                "field `schema`: unsupported schema {schema}; expected \"{SCHEMA}\"{}",
+                legacy::schema_note(&schema.to_string())
+            );
         }
 
         let name_val = take(&mut fields, "name")?;
@@ -266,6 +272,7 @@ pub fn init(dir: &Path, name_override: Option<&str>) -> Result<InitResult> {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => return Err(e).with_context(|| format!("could not check {}", dir.display())),
     }
+    legacy::check_project_dir(dir, MANIFEST_FILE)?;
 
     let files = scaffold_files(&name);
     let mut conflicting = Vec::new();

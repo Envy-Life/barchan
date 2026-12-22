@@ -44,6 +44,7 @@ Nothing is stable yet, but these interfaces change only deliberately and visibly
 | `EVM.json` and `CONTRACT` | `version` 1 or 2; `CONTRACT` lowers to version 2 | A declared crate's published plan is pinned byte for byte by `tests/declare.rs`. |
 | Deployment records | `barchan.deployment/1` | `replay.sh` requires this schema. |
 | Evidence and report files | `barchan.anvil-compare/2`, `barchan.opcodes/2`, `barchan.replay/2`, `barchan.swap-proof/1`, `barchan.benchmark/1`, `barchan.evidence/1` | Each `summary.json` keeps the run's revision, inputs and invocation under `provenance` and its result outside it; `evidence-report.sh` writes `report.json` (`barchan.evidence/1`), `benchmark` writes `barchan.benchmark/1`, and `check.sh --swap` writes `barchan.swap-proof/1`. Committed evidence changes only as [its README](../verification/evidence/README.md) describes. |
+| Names from before [RFC 0028](rfcs/0028-barchan.md) | — | Every reader rejects the former manifest, schemas, MIR header and environment variables, writes nothing, and names [the migration guide](migrating-to-barchan.md). `scripts/check-names.py` keeps the former name out of the tree. |
 | Library API (`barchan::…`) | — | Serves only this repository's CLI and tests, so it exposes what they use and nothing more. A change may move or remove a path; the same PR updates every caller, with no re-export or deprecated alias for the old one. |
 
 ## Build integrity
