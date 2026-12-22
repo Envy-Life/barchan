@@ -4,7 +4,7 @@
 # constants, custom endpoint names, boundary inputs, boundary-rejection/overflow-admission
 # mutants, swapped runtimes, and unsupported contracts.
 #
-#   verification/auto-mutants.sh [--rattle-evm <bin>] [--solc <bin>]
+#   verification/auto-mutants.sh [--barchan <bin>] [--solc <bin>]
 #
 # Exit 0 only when every positive and negative control behaves as expected.
 set -euo pipefail
@@ -12,31 +12,31 @@ set -euo pipefail
 # shellcheck source=verification/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-rattle_evm=""
+barchan=""
 solc_bin=""
 while (($#)); do
   case "$1" in
-    --rattle-evm) rattle_evm=${2:?--rattle-evm needs a path}; shift 2 ;;
+    --barchan) barchan=${2:?--barchan needs a path}; shift 2 ;;
     --solc) solc_bin=${2:?--solc needs a path}; shift 2 ;;
-    *) die "usage: verification/auto-mutants.sh [--rattle-evm <bin>] [--solc <bin>]" ;;
+    *) die "usage: verification/auto-mutants.sh [--barchan <bin>] [--solc <bin>]" ;;
   esac
 done
 
-if [[ -z $rattle_evm ]]; then
-  if [[ -x $repo/target/debug/rattle-evm ]]; then
-    rattle_evm=$repo/target/debug/rattle-evm
-  elif [[ -x $repo/target/release/rattle-evm ]]; then
-    rattle_evm=$repo/target/release/rattle-evm
-  elif command -v rattle-evm >/dev/null 2>&1; then
-    rattle_evm=$(command -v rattle-evm)
+if [[ -z $barchan ]]; then
+  if [[ -x $repo/target/debug/barchan ]]; then
+    barchan=$repo/target/debug/barchan
+  elif [[ -x $repo/target/release/barchan ]]; then
+    barchan=$repo/target/release/barchan
+  elif command -v barchan >/dev/null 2>&1; then
+    barchan=$(command -v barchan)
   else
-    die "rattle-evm binary not found; build with 'cargo build --locked' or pass --rattle-evm"
+    die "barchan binary not found; build with 'cargo build --locked' or pass --barchan"
   fi
 fi
 
 if [[ -z $solc_bin ]]; then
-  if [[ -n ${RATTLE_EVM_SOLC:-} && -x $RATTLE_EVM_SOLC ]]; then
-    solc_bin=$RATTLE_EVM_SOLC
+  if [[ -n ${BARCHAN_SOLC:-} && -x $BARCHAN_SOLC ]]; then
+    solc_bin=$BARCHAN_SOLC
   elif [[ -x $repo/.toolchain/bin/solc ]]; then
     solc_bin=$repo/.toolchain/bin/solc
   elif command -v solc >/dev/null 2>&1; then
@@ -115,15 +115,15 @@ print(h)
 PY
 }
 
-# Build a pure u8 schema 2 artifact directory via `rattle-evm translate`.
+# Build a pure u8 schema 2 artifact directory via `barchan translate`.
 build_pure_u8() {
   local crate=$1 fn=$2 op_body=$3 out_root=$4
   local id mir
   id=$(item_id "${crate}::${fn}")
   mir=$work/mir-${crate}.txt
   cat >"$mir" <<EOF
-rattle-evm-mir 2
-adapter rattle-evm-export 0.2.0
+barchan-mir 2
+adapter barchan-export 0.2.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate $crate
@@ -141,18 +141,18 @@ local 2 var u8
 $op_body
 end
 EOF
-  "$rattle_evm" translate "$mir" --out "$out_root" --solc "$solc_bin" >/dev/null
+  "$barchan" translate "$mir" --out "$out_root" --solc "$solc_bin" >/dev/null
 }
 
-# Build a piecewise u16 schema 3 artifact directory via `rattle-evm translate`.
+# Build a piecewise u16 schema 3 artifact directory via `barchan translate`.
 build_piecewise() {
   local crate=$1 fn=$2 t=$3 a=$4 m=$5 out_root=$6
   local id mir
   id=$(item_id "${crate}::${fn}")
   mir=$work/mir-${crate}.txt
   cat >"$mir" <<EOF
-rattle-evm-mir 3
-adapter rattle-evm-export 0.3.0
+barchan-mir 3
+adapter barchan-export 0.3.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate $crate
@@ -177,7 +177,7 @@ op 1.else.1 assign 1 binary mul strict u16 copy 3 const u16 $m
 op 2 return copy 1
 end
 EOF
-  "$rattle_evm" translate "$mir" --out "$out_root" --solc "$solc_bin" >/dev/null
+  "$barchan" translate "$mir" --out "$out_root" --solc "$solc_bin" >/dev/null
 }
 
 # Build a stored-counter schema 3 artifact directory with arbitrary u8 step K and step name,
@@ -189,8 +189,8 @@ build_stored() {
   dir=$out_root/$crate
   mkdir -p "$dir"
   cat >"$dir/mir.txt" <<EOF
-rattle-evm-mir 2
-adapter rattle-evm-export 0.2.0
+barchan-mir 2
+adapter barchan-export 0.2.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate $crate
@@ -289,7 +289,7 @@ EOF
     --arg yul "${crate}.yul" \
     --arg step "$fn" \
     '{
-      schema: "rattle-evm.build/3",
+      schema: "barchan.build/3",
       contract: { crate: $crate, target: $target, object: "Stored" },
       mir: { schema: 2, items: [{ item: $item, item_id: $item_id }] },
       endpoints: [
@@ -300,7 +300,7 @@ EOF
       rattle: { revision: "3237c1496bb7566637d2bacf51c67d8c984d4e56", compiler_source_hash: "178810e5606b0129", max_type_depth: 128, adapter_version: "0.2.0" },
       proof: { status: "unchecked", note: "synthetic stored-counter test build" },
       inputs: { mir_export: { sha256: "" }, "EVM.json": { sha256: "" } },
-      tools: { rattle_evm: "0.1.0", solc: "0.8.30+commit.73712a01" },
+      tools: { barchan: "0.1.0", solc: "0.8.30+commit.73712a01" },
       evm: { target: "cancun", optimizer: false },
       outputs: {
         ($yul): { sha256: "" },
@@ -325,7 +325,7 @@ expect_ok() {
     local r=$work/report-ok-$name
     if "$here/check.sh" --prepared-env "$prepared_env" "$dir" --out "$r" >"$work/ok-$name.log" 2>&1; then
       if jq -e --arg fam "$family" '
-        .schema == "rattle-evm.runtime-proof/1" and
+        .schema == "barchan.runtime-proof/1" and
         .result == "proved" and
         .proof_mode == "automatic" and
         .family == $fam and
@@ -471,9 +471,9 @@ run_build build_piecewise price_a price 7 3 5 "$out_root"
 run_build build_piecewise price_b price 8 3 5 "$out_root"
 run_build build_piecewise pw_edge1 edge1 1 0 1 "$out_root"
 run_build build_piecewise pw_edge2 edge2 65535 1 65535 "$out_root"
-run_build "$rattle_evm" translate "$repo/tests/fixtures/arithmetic/real-quote.txt" --out "$out_root" --solc "$solc_bin" >/dev/null
-run_build "$rattle_evm" translate "$repo/tests/fixtures/arithmetic/real-quote_alt.txt" --out "$out_root" --solc "$solc_bin" >/dev/null
-run_build "$rattle_evm" translate "$repo/tests/fixtures/arithmetic/real-quote.txt" --out "$work/opt-out" --solc "$solc_bin" --profile optimized >/dev/null
+run_build "$barchan" translate "$repo/tests/fixtures/arithmetic/real-quote.txt" --out "$out_root" --solc "$solc_bin" >/dev/null
+run_build "$barchan" translate "$repo/tests/fixtures/arithmetic/real-quote_alt.txt" --out "$out_root" --solc "$solc_bin" >/dev/null
+run_build "$barchan" translate "$repo/tests/fixtures/arithmetic/real-quote.txt" --out "$work/opt-out" --solc "$solc_bin" --profile optimized >/dev/null
 
 # 3. Stored-counter RFC 0026 pair (step 17 vs step 16, non-increment step name) and boundaries (0, 255).
 run_build build_stored stored17 bump 17 "$out_root"
@@ -482,7 +482,7 @@ run_build build_stored stored0 id 0 "$out_root"
 run_build build_stored stored255 maxk 255 "$out_root"
 
 # 4. Unsupported multi-function pure contract (steps.txt).
-run_build "$rattle_evm" translate "$repo/tests/fixtures/steps.txt" --out "$out_root" --solc "$solc_bin" >/dev/null
+run_build "$barchan" translate "$repo/tests/fixtures/steps.txt" --out "$out_root" --solc "$solc_bin" >/dev/null
 
 wait_builds
 if ! wait "$prep_pid"; then

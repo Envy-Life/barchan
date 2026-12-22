@@ -1,6 +1,6 @@
 # shellcheck shell=bash disable=SC2154 # work, verify and here come from the sourcing script.
 # Negative-control helpers shared by mutants.sh and opt-mutants.sh. Source after lib.sh, with
-# `work` (a scratch directory), `verify` (the built rattle-verify) and `failures=0` set.
+# `work` (a scratch directory), `verify` (the built barchan-verify) and `failures=0` set.
 
 if [[ -n ${prepared_env:-} ]]; then
   lean_path=$(<"$prepared_env/lean_path")
@@ -27,10 +27,10 @@ patch_byte() {
 
 layout_module() {
   case $1 in
-    Layout) echo RattleVerify.Proof.Layout ;;
-    OptLayout) echo RattleVerify.Proof.OptCorrect ;;
-    StoredLayout|CallerLayout) echo RattleVerify.Proof.StatefulLayout ;;
-    *) echo RattleVerify ;;
+    Layout) echo BarchanVerify.Proof.Layout ;;
+    OptLayout) echo BarchanVerify.Proof.OptCorrect ;;
+    StoredLayout|CallerLayout) echo BarchanVerify.Proof.StatefulLayout ;;
+    *) echo BarchanVerify ;;
   esac
 }
 
@@ -39,7 +39,7 @@ kernel_rejects() {
   local d=$1 layout=$2 param=$3 bytes mod
   bytes=$(sed 's/^0x//' "$d/runtime.hex" | tr -d '\n' | sed -E 's/(..)/0x\1, /g; s/, $//')
   mod=$(layout_module "$layout")
-  ! (printf 'import %s\nopen RattleVerify Proof\nset_option maxRecDepth 100000\ndef mutant : List UInt8 := [%s]\ntheorem t : %s mutant %s := by constructor <;> decide\n' \
+  ! (printf 'import %s\nopen BarchanVerify Proof\nset_option maxRecDepth 100000\ndef mutant : List UInt8 := [%s]\ntheorem t : %s mutant %s := by constructor <;> decide\n' \
     "$mod" "$bytes" "$layout" "$param" | (cd "$here" && LEAN_PATH="$lean_path" lean --stdin >/dev/null 2>&1))
 }
 

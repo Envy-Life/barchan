@@ -34,7 +34,7 @@ use crate::tools::solc::{self, Profile};
 use crate::wrapper::Wrapper;
 
 /// The schema of the record `run_deployments` returns.
-pub const DEPLOYMENTS_SCHEMA: &str = "rattle-evm.deployments/1";
+pub const DEPLOYMENTS_SCHEMA: &str = "barchan.deployments/1";
 
 /// Stands for a creation's address in the model when the chain reports none, which only decides whether the
 /// model expected the creation to succeed.

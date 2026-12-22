@@ -1,4 +1,4 @@
-//! The external programs rattle-evm drives: Bazel (and through it Rattle), solc, Anvil and Forge.
+//! The external programs barchan drives: Bazel (and through it Rattle), solc, Anvil and Forge.
 
 use std::collections::HashSet;
 use std::fs;
@@ -75,7 +75,7 @@ impl VersionCache {
     }
 }
 
-/// External tools invoked by `rattle-evm`, each with its pinned `.toolchain/bin/` name and `PATH` fallback.
+/// External tools invoked by `barchan`, each with its pinned `.toolchain/bin/` name and `PATH` fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Solc,
@@ -116,12 +116,12 @@ fn cached_current_exe() -> Option<&'static Path> {
     CURRENT_EXE.get_or_init(|| std::env::current_exe().ok().map(|p| p.canonicalize().unwrap_or(p))).as_deref()
 }
 
-/// Resolves an external tool path when no explicit flag or `RATTLE_EVM_*` environment variable was given.
+/// Resolves an external tool path when no explicit flag or `BARCHAN_*` environment variable was given.
 ///
 /// Search order:
-/// 1. `explicit` (from CLI flag or `RATTLE_EVM_*` env var), if non-empty.
-/// 2. `<ancestor>/.toolchain/bin/<toolchain_name>` for each ancestor of the running `rattle-evm` binary
-///    (supporting both `<prefix>/bin/rattle-evm` standalone installations and `<checkout>/target/{debug,release}/rattle-evm`).
+/// 1. `explicit` (from CLI flag or `BARCHAN_*` env var), if non-empty.
+/// 2. `<ancestor>/.toolchain/bin/<toolchain_name>` for each ancestor of the running `barchan` binary
+///    (supporting both `<prefix>/bin/barchan` standalone installations and `<checkout>/target/{debug,release}/barchan`).
 /// 3. Bare `fallback` program name resolved on `PATH`.
 pub fn resolve_tool(explicit: Option<&Path>, toolchain_name: &str, fallback: &str) -> PathBuf {
     resolve_tool_with(explicit, cached_current_exe(), toolchain_name, fallback)
@@ -167,7 +167,7 @@ mod tests {
         fs::create_dir_all(&bin_dir).unwrap();
         fs::create_dir_all(&tc_bin).unwrap();
 
-        let exe = bin_dir.join("rattle-evm");
+        let exe = bin_dir.join("barchan");
         let solc = tc_bin.join("solc-0.8.30");
         fs::write(&exe, b"").unwrap();
         fs::write(&solc, b"").unwrap();
@@ -176,7 +176,7 @@ mod tests {
         let explicit = PathBuf::from("/custom/solc");
         assert_eq!(resolve_tool_with(Some(&explicit), Some(&exe), "solc-0.8.30", "solc"), explicit);
 
-        // Standalone prefix `<prefix>/bin/rattle-evm` finds `<prefix>/.toolchain/bin/solc-0.8.30`.
+        // Standalone prefix `<prefix>/bin/barchan` finds `<prefix>/.toolchain/bin/solc-0.8.30`.
         assert_eq!(resolve_tool_with(None, Some(&exe), "solc-0.8.30", "solc"), solc.canonicalize().unwrap());
 
         // Empty explicit falls through to prefix discovery.
@@ -188,9 +188,9 @@ mod tests {
         // Missing tool in prefix falls back to bare name on PATH.
         assert_eq!(resolve_tool_with(None, Some(&exe), "anvil", "anvil"), PathBuf::from("anvil"));
 
-        // Checkout `<checkout>/target/release/rattle-evm` finds `<checkout>/.toolchain/bin/bazel`.
+        // Checkout `<checkout>/target/release/barchan` finds `<checkout>/.toolchain/bin/bazel`.
         let checkout = tmp.path().join("checkout");
-        let checkout_exe = checkout.join("target/release/rattle-evm");
+        let checkout_exe = checkout.join("target/release/barchan");
         let checkout_bazel = checkout.join(".toolchain/bin/bazel");
         fs::create_dir_all(checkout_exe.parent().unwrap()).unwrap();
         fs::create_dir_all(checkout_bazel.parent().unwrap()).unwrap();

@@ -1,4 +1,4 @@
-# Rust standard for rattle-evm
+# Rust standard for Barchan
 
 Apply these conventions to new and changed Rust in this edition 2024 package. Keep unrelated cleanup separate.
 

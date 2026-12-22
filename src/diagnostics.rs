@@ -9,10 +9,10 @@ use serde_json::{Value, json};
 use crate::tools::bazel::BuildFailure;
 
 /// JSON schema identifier for command diagnostic and result envelopes.
-pub const SCHEMA: &str = "rattle-evm.diagnostic/1";
+pub const SCHEMA: &str = "barchan.diagnostic/1";
 
 /// JSON schema identifier for newline-delimited watch-mode events.
-pub const WATCH_EVENT_SCHEMA: &str = "rattle-evm.watch-event/1";
+pub const WATCH_EVENT_SCHEMA: &str = "barchan.watch-event/1";
 
 /// Note explaining the separate scope of Lean runtime proofs in every verification layer report.
 const LEAN_NOTE: &str = "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`.";
@@ -25,7 +25,7 @@ const MIR_MISMATCH_PATTERNS: &[&str] = &[
     "differs from the mir that the verdict checked",
     "isn't a file of mir that a verdict wrote",
     "doesn't cover the theorem of",
-    "rattle-evm needs every proof checked here",
+    "barchan needs every proof checked here",
 ];
 
 /// Substrings indicating a crate or dependency lacks required Rattle proof providers.
@@ -383,8 +383,8 @@ impl VerificationLayer {
 /// Pinned tool versions recorded in diagnostic and result envelopes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolVersions {
-    /// Package version of `rattle-evm`.
-    pub rattle_evm: &'static str,
+    /// Package version of `barchan`.
+    pub barchan: &'static str,
     /// Pinned Git revision of `vendor/rattle`.
     pub rattle_revision: &'static str,
     /// Pinned `solc` version string.
@@ -399,7 +399,7 @@ impl ToolVersions {
     /// Serializes these pinned tool versions as a JSON object.
     pub fn json(&self) -> Value {
         json!({
-            "rattle_evm": self.rattle_evm,
+            "barchan": self.barchan,
             "rattle_revision": self.rattle_revision,
             "solc": self.solc,
             "anvil": self.anvil,
@@ -634,7 +634,7 @@ pub fn extract_location(text: &str) -> Option<Location> {
     None
 }
 
-/// Classifies a single `rattle-evm doctor` check failure into a toolchain error category.
+/// Classifies a single `barchan doctor` check failure into a toolchain error category.
 pub fn classify_doctor_check(err_text: &str, is_tool: bool) -> Category {
     let lower = err_text.to_ascii_lowercase();
     if is_tool && contains_any(&lower, &["could not run", "no such file", "is missing", "not found"]) {
@@ -660,31 +660,31 @@ const CLASSIFY_RULES: &[ClassifyRule] = &[
         matches: is_missing_tool,
         category: Category::MissingTool,
         resolve_stage: |_, s| toolchain_stage(s),
-        next_action: "Install the missing tool or pass its path via --solc/--anvil/--bazel (or RATTLE_EVM_*), then run `rattle-evm doctor`.",
+        next_action: "Install the missing tool or pass its path via --solc/--anvil/--bazel (or BARCHAN_*), then run `barchan doctor`.",
     },
     ClassifyRule {
         matches: |l, _| is_mismatched_tool(l),
         category: Category::MismatchedTool,
         resolve_stage: |_, s| toolchain_stage(s),
-        next_action: "Install the pinned tool version reported by `rattle-evm doctor`, or run `scripts/setup-toolchain.sh`.",
+        next_action: "Install the pinned tool version reported by `barchan doctor`, or run `scripts/setup-toolchain.sh`.",
     },
     ClassifyRule {
         matches: is_toolchain_config,
         category: Category::ToolchainConfig,
         resolve_stage: |_, s| toolchain_stage(s),
-        next_action: "Run `scripts/setup-toolchain.sh` (and `git submodule update --init` if vendor/rattle is missing), then verify with `rattle-evm doctor`.",
+        next_action: "Run `scripts/setup-toolchain.sh` (and `git submodule update --init` if vendor/rattle is missing), then verify with `barchan doctor`.",
     },
     ClassifyRule {
         matches: is_init_conflict,
         category: Category::InitConflict,
         resolve_stage: |_, _| Stage::Init,
-        next_action: "Choose an empty directory or move the conflicting files before running `rattle-evm init`.",
+        next_action: "Choose an empty directory or move the conflicting files before running `barchan init`.",
     },
     ClassifyRule {
         matches: |l, _| is_artifact_conflict(l),
         category: Category::ArtifactConflict,
         resolve_stage: |_, s| if s == Stage::EvmTest { s } else { Stage::Publication },
-        next_action: "Choose a fresh --out directory, rebuild cleanly with `rattle-evm build`, or write records outside the artifact directory.",
+        next_action: "Choose a fresh --out directory, rebuild cleanly with `barchan build`, or write records outside the artifact directory.",
     },
     ClassifyRule {
         matches: |l, _| l.contains("could not publish "),
@@ -696,7 +696,7 @@ const CLASSIFY_RULES: &[ClassifyRule] = &[
         matches: is_guard_proof_failure,
         category: Category::GuardProofFailure,
         resolve_stage: |_, _| Stage::GuardProof,
-        next_action: "Align the function's `requires` precondition with the inputs admitted by the EVM guard, then re-run `rattle-evm build`.",
+        next_action: "Align the function's `requires` precondition with the inputs admitted by the EVM guard, then re-run `barchan build`.",
     },
     ClassifyRule {
         matches: |l, _| is_source_proof_failure(l),
@@ -704,7 +704,7 @@ const CLASSIFY_RULES: &[ClassifyRule] = &[
         resolve_stage: |l, s| {
             if contains_any(l, &["differs from the mir", "file of mir"]) { Stage::MirExport } else { s }
         },
-        next_action: "Inspect the failing specification or proof in `src/` and `proofs/`, update the implementation or proof, and re-run `rattle-evm build`.",
+        next_action: "Inspect the failing specification or proof in `src/` and `proofs/`, update the implementation or proof, and re-run `barchan build`.",
     },
     ClassifyRule {
         matches: |l, _| is_solc_or_codegen_error(l),
@@ -722,7 +722,7 @@ const CLASSIFY_RULES: &[ClassifyRule] = &[
         matches: |l, _| is_validation_error(l),
         category: Category::ValidationError,
         resolve_stage: |_, _| Stage::Validation,
-        next_action: "Rewrite the exported function to stay within the supported rattle-evm MIR subset, then re-run `rattle-evm build`.",
+        next_action: "Rewrite the exported function to stay within the supported barchan MIR subset, then re-run `barchan build`.",
     },
     ClassifyRule {
         matches: |l, _| is_config_error(l),
@@ -734,13 +734,13 @@ const CLASSIFY_RULES: &[ClassifyRule] = &[
         matches: is_test_failure,
         category: Category::TestFailure,
         resolve_stage: |_, s| s,
-        next_action: "Inspect the failing test cases against `ORACLE`/`SCENARIOS`/`VECTORS`, fix the contract or test expectation, and re-run `rattle-evm test`.",
+        next_action: "Inspect the failing test cases against `ORACLE`/`SCENARIOS`/`VECTORS`, fix the contract or test expectation, and re-run `barchan test`.",
     },
     ClassifyRule {
         matches: |l, _| is_usage_error(l),
         category: Category::Usage,
         resolve_stage: |_, s| s,
-        next_action: "Check the command arguments and file paths with `rattle-evm --help`.",
+        next_action: "Check the command arguments and file paths with `barchan --help`.",
     },
 ];
 
@@ -770,31 +770,27 @@ pub fn classify_error(stage: Stage, err: &anyhow::Error) -> Diagnostic {
     }
 
     let (category, next_action) = match stage {
-        Stage::Doctor | Stage::Toolchain => (
-            Category::ToolchainConfig,
-            "Run `rattle-evm doctor` to inspect the toolchain and follow its recovery hints.",
-        ),
+        Stage::Doctor | Stage::Toolchain => {
+            (Category::ToolchainConfig, "Run `barchan doctor` to inspect the toolchain and follow its recovery hints.")
+        }
         Stage::Config => (
             Category::ConfigError,
             "Check `CONTRACT`, `EVM.json`, and project configuration files, then re-run the command.",
         ),
-        Stage::SourceProof => {
-            (Category::ProofFailure, "Inspect the Rattle proof output and re-run `rattle-evm build`.")
+        Stage::SourceProof => (Category::ProofFailure, "Inspect the Rattle proof output and re-run `barchan build`."),
+        Stage::MirExport => {
+            (Category::ConfigError, "Check the MIR export file path and format, or re-export it with `barchan build`.")
         }
-        Stage::MirExport => (
-            Category::ConfigError,
-            "Check the MIR export file path and format, or re-export it with `rattle-evm build`.",
-        ),
         Stage::Validation => (
             Category::ValidationError,
-            "Adjust the exported function to stay within the supported MIR subset and re-run `rattle-evm build`.",
+            "Adjust the exported function to stay within the supported MIR subset and re-run `barchan build`.",
         ),
         Stage::GuardProof => (
             Category::GuardProofFailure,
-            "Align the function's `requires` precondition with the EVM guard and re-run `rattle-evm build`.",
+            "Align the function's `requires` precondition with the EVM guard and re-run `barchan build`.",
         ),
         Stage::Codegen | Stage::Solc => {
-            (Category::CodegenError, "Inspect the code generation or `solc` output and re-run `rattle-evm build`.")
+            (Category::CodegenError, "Inspect the code generation or `solc` output and re-run `barchan build`.")
         }
         Stage::HostRun | Stage::EvmTest | Stage::Verify => {
             (Category::TestFailure, "Inspect the failing verification or test checks above and re-run the command.")
@@ -870,7 +866,7 @@ fn classify_bazel_failure(
             Category::ProofFailure,
             stage,
             format!("{target} depends on an unproved crate or missing ProofInfo provider"),
-            "Enable proofs on the crate and its dependencies (remove `proved = False` or `unproved` modules) and re-run `rattle-evm build`.",
+            "Enable proofs on the crate and its dependencies (remove `proved = False` or `unproved` modules) and re-run `barchan build`.",
         );
     }
 
@@ -880,7 +876,7 @@ fn classify_bazel_failure(
             Category::SyntaxError,
             stage,
             format!("Rattle failed to parse or type-check {target}"),
-            "Fix the syntax or type error at the reported source location and re-run `rattle-evm build`.",
+            "Fix the syntax or type error at the reported source location and re-run `barchan build`.",
         );
     }
 
@@ -898,7 +894,7 @@ fn classify_bazel_failure(
             Category::ConfigError,
             Stage::Config,
             format!("crate configuration or target error for {target}"),
-            "Check `rattle-evm.json` (`functions`), `BUILD.bazel`, and `src/lib.rt`, then re-run `rattle-evm build`.",
+            "Check `barchan.json` (`functions`), `BUILD.bazel`, and `src/lib.rt`, then re-run `barchan build`.",
         );
     }
 
@@ -907,7 +903,7 @@ fn classify_bazel_failure(
             Category::GuardProofFailure,
             Stage::GuardProof,
             format!("EVM guard proof failed for {target}"),
-            "The EVM guard admits inputs outside the function's `requires` precondition; relax `requires` or add an EVM-visible check, then re-run `rattle-evm build`.",
+            "The EVM guard admits inputs outside the function's `requires` precondition; relax `requires` or add an EVM-visible check, then re-run `barchan build`.",
         );
     }
 
@@ -916,7 +912,7 @@ fn classify_bazel_failure(
             Category::TestFailure,
             Stage::HostRun,
             format!("Rattle host interpreter run failed for {target}"),
-            "Inspect the host interpreter output for the failing input and re-run `rattle-evm test`.",
+            "Inspect the host interpreter output for the failing input and re-run `barchan test`.",
         );
     }
 
@@ -937,7 +933,7 @@ fn classify_bazel_failure(
             Category::ProofFailure,
             stage,
             format!("Rattle source proof failed for {target}"),
-            "Inspect the failing proof goals and counterexamples, align the function body, `requires`/`ensures`, or `proofs/` file, and re-run `rattle-evm build`.",
+            "Inspect the failing proof goals and counterexamples, align the function body, `requires`/`ensures`, or `proofs/` file, and re-run `barchan build`.",
         );
     }
 
@@ -945,7 +941,7 @@ fn classify_bazel_failure(
         Category::InternalError,
         stage,
         format!("Bazel build failed for {target}"),
-        "Inspect the Bazel output in details and re-run `rattle-evm build`.",
+        "Inspect the Bazel output in details and re-run `barchan build`.",
     )
 }
 
@@ -1750,7 +1746,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
             exit_code: 0,
             verification_layer: VerificationLayer::checked_build(),
             tools: ToolVersions {
-                rattle_evm: "0.1.0",
+                barchan: "0.1.0",
                 rattle_revision: "3237c1496bb7566637d2bacf51c67d8c984d4e56",
                 solc: "0.8.30+commit.73712a01",
                 anvil: "1.5.1",
@@ -1815,7 +1811,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
         let bf = BuildFailure {
             target: "//scratch/unproved:evm".into(),
             status: "exit status: 1".into(),
-            output: "ERROR: BUILD.bazel:10:19: in crate attribute of _rattle_evm_export rule //scratch/unproved:evm: '//scratch/unproved:unproved' does not have mandatory providers: 'ProofInfo'".into(),
+            output: "ERROR: BUILD.bazel:10:19: in crate attribute of _barchan_export rule //scratch/unproved:evm: '//scratch/unproved:unproved' does not have mandatory providers: 'ProofInfo'".into(),
         };
         let err: anyhow::Error = bf.into();
         let diag = classify_error(Stage::SourceProof, &err);
@@ -1951,7 +1947,7 @@ error: counter.rtm has no function counter::does_not_exist
         );
 
         let tools = ToolVersions {
-            rattle_evm: "0.1.0",
+            barchan: "0.1.0",
             rattle_revision: "abc",
             solc: "0.8.30",
             anvil: "1.5.1",

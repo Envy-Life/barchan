@@ -1,5 +1,5 @@
-//! Portable verification evidence packaging (`rattle-evm evidence`) and independent multi-claim
-//! verification (`rattle-evm verify`) for RFC 0026.
+//! Portable verification evidence packaging (`barchan evidence`) and independent multi-claim
+//! verification (`barchan verify`) for RFC 0026.
 //!
 //! A reviewer starts from committed project sources and a portable evidence bundle (or raw artifact
 //! directory) and independently checks seven distinct claims without trusting manifest assertions or

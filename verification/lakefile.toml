@@ -1,10 +1,10 @@
-name = "rattle-verify"
+name = "barchan-verify"
 version = "0.1.0"
-defaultTargets = ["RattleVerify", "rattle-verify"]
+defaultTargets = ["BarchanVerify", "barchan-verify"]
 
 [[lean_lib]]
-name = "RattleVerify"
+name = "BarchanVerify"
 
 [[lean_exe]]
-name = "rattle-verify"
+name = "barchan-verify"
 root = "Main"

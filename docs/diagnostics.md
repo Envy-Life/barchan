@@ -1,35 +1,35 @@
 # Machine-readable diagnostics, exit codes and schemas
 
-Pass `--format json` to any `rattle-evm` subcommand to emit structured JSON on `stdout` instead of terminal prose. This contract lets coding agents, CI scripts and automated harnesses inspect failures, artifact freshness and verification coverage without scraping human text.
+Pass `--format json` to any `barchan` subcommand to emit structured JSON on `stdout` instead of terminal prose. This contract lets coding agents, CI scripts and automated harnesses inspect failures, artifact freshness and verification coverage without scraping human text.
 
 `--format` is a global flag (`human` by default, or `json`). All JSON schemas and classifications live in [`src/diagnostics.rs`](../src/diagnostics.rs), [`src/project.rs`](../src/project.rs) and [`src/verify/`](../src/verify/).
 
 ## Schemas
 
-`rattle-evm` defines five versioned JSON schemas for developer and reviewer workflows:
+`barchan` defines five versioned JSON schemas for developer and reviewer workflows:
 
 | Schema | Producer / file | Purpose |
 | --- | --- | --- |
-| `rattle-evm.diagnostic/1` | Every non-watch CLI subcommand with `--format json` (including CLI usage errors) | Single-object result or failure envelope |
-| `rattle-evm.watch-event/1` | `rattle-evm watch --format json` | Newline-delimited JSON (NDJSON) stream, one object per build cycle |
-| `rattle-evm.project/1` | `rattle-evm.json` in a standalone author project | Standalone project manifest |
-| `rattle-evm.portable-evidence/1` | `evidence.json` written by `rattle-evm evidence --out <dir>` | Path-free portable evidence bundle with five canonical recomputable identities |
-| `rattle-evm.verification/1` | `rattle-evm verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
+| `barchan.diagnostic/1` | Every non-watch CLI subcommand with `--format json` (including CLI usage errors) | Single-object result or failure envelope |
+| `barchan.watch-event/1` | `barchan watch --format json` | Newline-delimited JSON (NDJSON) stream, one object per build cycle |
+| `barchan.project/1` | `barchan.json` in a standalone author project | Standalone project manifest |
+| `barchan.portable-evidence/1` | `evidence.json` written by `barchan evidence --out <dir>` | Path-free portable evidence bundle with five canonical recomputable identities |
+| `barchan.verification/1` | `barchan verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
 
 ---
 
-### Command envelope (`rattle-evm.diagnostic/1`)
+### Command envelope (`barchan.diagnostic/1`)
 
-Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `verify`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `diff`, `replay`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `rattle-evm` emits the same envelope with `command: "cli"` and `exit_code: 2`.
+Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `verify`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `diff`, `replay`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
 
 | Field | Type | Always present | Description |
 | --- | --- | --- | --- |
-| `schema` | string | yes | Always `"rattle-evm.diagnostic/1"`. |
+| `schema` | string | yes | Always `"barchan.diagnostic/1"`. |
 | `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"doctor"`, or `"cli"` on CLI parse error). |
 | `ok` | boolean | yes | `true` on success, `false` on failure. |
 | `exit_code` | integer | yes | Process exit code (`0` when `ok` is `true`, otherwise `1..=10`). |
 | `verification_layer` | object | yes | Which verification layers actually ran; see [Verification layer](#verification-layer). |
-| `tools` | object | yes | Pinned tool versions (`rattle_evm`, `rattle_revision`, `solc`, `anvil`, `bazel`). |
+| `tools` | object | yes | Pinned tool versions (`barchan`, `rattle_revision`, `solc`, `anvil`, `bazel`). |
 | `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `doctor`, `test-artifacts`, `test-deployments`, or errors before a target is resolved). |
 | `result` | object or `null` | yes | Command-specific structured result when `ok` is `true`; `null` on failure. |
 | `diagnostic` | object or `null` | yes | Structured error object when `ok` is `false`; `null` on success. |
@@ -38,7 +38,7 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `rattle_evm` | string | `rattle-evm` crate version (for example `"0.1.0"`). |
+| `barchan` | string | `barchan` crate version (for example `"0.1.0"`). |
 | `rattle_revision` | string | Pinned Git commit SHA of `vendor/rattle`. |
 | `solc` | string | Pinned `solc` version string (for example `"0.8.30+commit.73712a01"`). |
 | `anvil` | string | Pinned Anvil version string (for example `"1.5.1"`). |
@@ -66,45 +66,45 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `build`, `translate` | `{ "crate", "target", "dir", "functions": [{ "signature", "selector" }], "creation_len", "runtime_len" }` |
 | `test`, `test-artifacts`, `test-deployments` | `{ "passed": integer, "failed": 0, "record"?: string }` |
 | `evidence` | `{ "bundle_dir", "evidence_json", "artifact_dir", "identities" }` |
-| `verify` | Full `rattle-evm.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`) |
+| `verify` | Full `barchan.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`) |
 | `doctor` | `{ "module", "checks": [{ "check", "ok": true }] }` |
 
 ---
 
-### Watch events (`rattle-evm.watch-event/1`)
+### Watch events (`barchan.watch-event/1`)
 
-`rattle-evm watch --format json` emits one compact JSON object per line (NDJSON) to `stdout` after each build cycle and flushes immediately.
+`barchan watch --format json` emits one compact JSON object per line (NDJSON) to `stdout` after each build cycle and flushes immediately.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `schema` | string | Always `"rattle-evm.watch-event/1"`. |
+| `schema` | string | Always `"barchan.watch-event/1"`. |
 | `sequence` | integer | 1-indexed cycle counter for this watch session. |
 | `input_digest` | string | Combined SHA-256 hex digest over all watched input files at the start of the cycle. |
 | `elapsed_ms` | integer | Wall-clock duration of the cycle in milliseconds. |
 | `command` | string | `"watch"` (build only) or `"watch-test"` (when `--test` is passed). |
-| `ok`, `exit_code`, `verification_layer`, `tools`, `artifacts`, `result`, `diagnostic` | same as above | Identical structure to `rattle-evm.diagnostic/1`. |
+| `ok`, `exit_code`, `verification_layer`, `tools`, `artifacts`, `result`, `diagnostic` | same as above | Identical structure to `barchan.diagnostic/1`. |
 
 If an input file changes while a cycle is running, `watch` detects the diff immediately afterward, marks the completed cycle's `artifacts.status` as `"stale"` (with `artifacts.preserved: true` and `artifacts.changed_inputs` naming the edited paths), and triggers a new rebuild once edits settle. Outdated inputs are never reported as `"current"`.
 
 ---
 
-### Project manifest (`rattle-evm.project/1`)
+### Project manifest (`barchan.project/1`)
 
-Standalone author projects live outside the compiler checkout and are identified by a root `rattle-evm.json` file parsed by [`src/project.rs`](../src/project.rs). The parser rejects duplicate keys and unknown fields.
+Standalone author projects live outside the compiler checkout and are identified by a root `barchan.json` file parsed by [`src/project.rs`](../src/project.rs). The parser rejects duplicate keys and unknown fields.
 
 | Field | Type | Required | Default | Rules |
 | --- | --- | --- | --- | --- |
-| `schema` | string | yes | — | Must equal `"rattle-evm.project/1"`. |
+| `schema` | string | yes | — | Must equal `"barchan.project/1"`. |
 | `name` | string | yes | — | Lowercase ASCII crate/package name matching `[a-z][a-z0-9_]*`. Must not end with reserved generated suffixes `_evm_guard`, `_evm_table`, or `_evm_checked`. |
 | `functions` | array of strings | yes | — | Non-empty list of distinct valid identifiers naming exported Rattle source functions, in ABI order. |
 | `out` | string | no | `"out"` | Non-empty relative path inside the project (no leading `/`, no `..`, no NUL bytes, not `.`). Artifacts are written to `<out>/<name>/`. |
 | `oracle` | string | no | `"ORACLE"` | Non-empty relative path inside the project to the independent test oracle file (same relative-path rules as `out`). |
 
-Example `rattle-evm.json`:
+Example `barchan.json`:
 
 ```json
 {
-  "schema": "rattle-evm.project/1",
+  "schema": "barchan.project/1",
   "name": "my_counter",
   "functions": [
     "increment"
@@ -133,7 +133,7 @@ Every process exit code in `0..=10` and every `diagnostic.category` value is sta
 | `6` | `validation_error` | MIR validation rejected an unsupported operation, type or control-flow shape. |
 | `7` | `codegen_error` | Yul code generation or `solc` compilation failed. |
 | `8` | `test_failure` | Host interpreter run or Anvil EVM test assertions failed. |
-| `9` | `init_conflict` | `rattle-evm init` refused to overwrite existing files or conflicting paths; no files were modified. |
+| `9` | `init_conflict` | `barchan init` refused to overwrite existing files or conflicting paths; no files were modified. |
 | `10` | `artifact_conflict` | Publication or verification refused an unsafe overwrite (such as `translate` over a `proved` directory), a record inside an artifact directory, or a tampered artifact digest. |
 
 ## Pipeline stages
@@ -142,11 +142,11 @@ Every `diagnostic.stage` names one of 17 `snake_case` stages matching [`src/diag
 
 | Stage | Description |
 | --- | --- |
-| `init` | Project scaffolding (`rattle-evm init`). |
-| `doctor` | Toolchain diagnostics (`rattle-evm doctor`). |
-| `status` | Read-only project and artifact freshness inspection (`rattle-evm status`). |
+| `init` | Project scaffolding (`barchan init`). |
+| `doctor` | Toolchain diagnostics (`barchan doctor`). |
+| `status` | Read-only project and artifact freshness inspection (`barchan status`). |
 | `toolchain` | Binary discovery, version checks, `COMPILER_HASH` pin check, and Bazel preflight. |
-| `config` | Reading and resolving `rattle-evm.json`, `CONTRACT`, `EVM.json`, and test inputs (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`). |
+| `config` | Reading and resolving `barchan.json`, `CONTRACT`, `EVM.json`, and test inputs (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`). |
 | `source_proof` | Proving the Rattle crate and its dependencies with Bazel. |
 | `mir_export` | Exporting and reading the verdict-checked MIR. |
 | `validation` | Validating exported MIR against the supported EVM subset and modeling domains/paths. |
@@ -156,9 +156,9 @@ Every `diagnostic.stage` names one of 17 `snake_case` stages matching [`src/diag
 | `publication` | Re-checking input snapshots, writing `build.json` and atomically publishing `<out>/<crate>/` (or checking `--record` placement). |
 | `host_run` | Executing exported functions in Rattle's host interpreter. |
 | `evm_test` | Deploying and checking bytecode on a disposable loopback Anvil node. |
-| `evidence` | Packaging a current proved build into a portable evidence bundle (`rattle-evm evidence`). |
-| `verify` | Independently reproducing and verifying claims from committed sources and evidence (`rattle-evm verify`). |
-| `watch` | Capturing snapshots and waiting for edits in `rattle-evm watch`. |
+| `evidence` | Packaging a current proved build into a portable evidence bundle (`barchan evidence`). |
+| `verify` | Independently reproducing and verifying claims from committed sources and evidence (`barchan verify`). |
+| `watch` | Capturing snapshots and waiting for edits in `barchan watch`. |
 
 ## Artifact status semantics
 
@@ -169,7 +169,7 @@ The `artifacts` object reports the freshness of `<out>/<crate>/` relative to cur
 | `status` | string | `"absent"`, `"current"`, or `"stale"`. |
 | `dir` | string or `null` | Path to the published artifact directory (`<out>/<crate>`), when known. |
 | `proof_status` | string or `null` | `proof.status` recorded in `build.json` (`"proved"` or `"unchecked"`), or `null` if absent/unreadable. |
-| `changed_inputs` | array of strings | Project-relative input or output files whose digests differ from `build.json` (sorted, deduplicated). For standalone projects, changes to the generated `BUILD.bazel` are mapped back to `"rattle-evm.json"`. |
+| `changed_inputs` | array of strings | Project-relative input or output files whose digests differ from `build.json` (sorted, deduplicated). For standalone projects, changes to the generated `BUILD.bazel` are mapped back to `"barchan.json"`. |
 | `preserved` | boolean | Whether an existing published build was left untouched on disk. |
 
 Status meanings:
@@ -178,7 +178,7 @@ Status meanings:
 - **`current`**: `build.json`, every recorded source input digest, and every listed output file match the current project state (`changed_inputs: []`). On a freshly published `build` or `translate`, `preserved` is `false`; on `status`, `preserved` is `true` because the intact directory is already on disk.
 - **`stale`**: Artifacts exist on disk, but at least one source file, manifest field, or output file differs from `build.json` (or `build.json` is unreadable/corrupt), or a watch build was superseded by a mid-build edit.
   - When a build fails after an earlier good build, `status` is `"stale"`, `preserved` is `true`, and `changed_inputs` lists what changed since that good build.
-  - On `rattle-evm status`, if an output file inside `<out>/<crate>/` was deleted or tampered with, `status` is `"stale"`, `changed_inputs` includes that output filename, and `preserved` is `false`.
+  - On `barchan status`, if an output file inside `<out>/<crate>/` was deleted or tampered with, `status` is `"stale"`, `changed_inputs` includes that output filename, and `preserved` is `false`.
 
 **Non-mutation guarantee:** Publication writes to a staging directory and renames it into `<out>/<crate>/` only after every stage succeeds. A failed `build`, `test`, `translate`, or `watch` cycle never mutates or deletes an existing `<out>/<crate>/`. In addition, an unchecked `translate` refuses to overwrite an existing `proved` directory and exits with code `10` (`artifact_conflict`).
 
@@ -192,7 +192,7 @@ Every envelope includes `verification_layer` so callers never conflate an unchec
 | `unchecked_translation` | boolean | `true` only for `translate`, which lowers a MIR export directly without checking any Rattle proof. |
 | `host_run` | boolean | `true` only when exported functions ran in Rattle's host interpreter (`test` on pure, wrapper or stateless contract-plan crates). |
 | `evm_test` | boolean | `true` only when bytecode was deployed and checked against an oracle on loopback Anvil. |
-| `lean_proof` | string | `"none"` for normal compiler/test subcommands; `"proved"` or `"unchecked"` when `rattle-evm verify` succeeds (depending on whether `lean_runtime_proof` ran and passed or was skipped/outside the supported single-contract families). |
+| `lean_proof` | string | `"none"` for normal compiler/test subcommands; `"proved"` or `"unchecked"` when `barchan verify` succeeds (depending on whether `lean_runtime_proof` ran and passed or was skipped/outside the supported single-contract families). |
 | `lean_note` | string | Constant reminder: `"Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."` |
 
 Values set on success by command:
@@ -210,11 +210,11 @@ Values set on success by command:
 
 ## Examples
 
-### 1. Successful checked build (`rattle-evm build --format json`)
+### 1. Successful checked build (`barchan build --format json`)
 
 ```json
 {
-  "schema": "rattle-evm.diagnostic/1",
+  "schema": "barchan.diagnostic/1",
   "command": "build",
   "ok": true,
   "exit_code": 0,
@@ -227,7 +227,7 @@ Values set on success by command:
     "lean_note": "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."
   },
   "tools": {
-    "rattle_evm": "0.1.0",
+    "barchan": "0.1.0",
     "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
     "solc": "0.8.30+commit.73712a01",
     "anvil": "1.5.1",
@@ -257,13 +257,13 @@ Values set on success by command:
 }
 ```
 
-### 2. Proof failure with stale preserved artifacts (`rattle-evm build --format json`)
+### 2. Proof failure with stale preserved artifacts (`barchan build --format json`)
 
 Exit code: `5`.
 
 ```json
 {
-  "schema": "rattle-evm.diagnostic/1",
+  "schema": "barchan.diagnostic/1",
   "command": "build",
   "ok": false,
   "exit_code": 5,
@@ -276,7 +276,7 @@ Exit code: `5`.
     "lean_note": "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."
   },
   "tools": {
-    "rattle_evm": "0.1.0",
+    "barchan": "0.1.0",
     "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
     "solc": "0.8.30+commit.73712a01",
     "anvil": "1.5.1",
@@ -303,7 +303,7 @@ Exit code: `5`.
     },
     "obligation": "goal overflow_add-result, line 8 : (args.x + 2) < (2 ^ 8) (at `known.args.x` = `254`); goal returns, line 8 : ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 2 (at `known.args.x` = `0`)",
     "cause": "ERROR: .../BUILD.bazel:5:15: Checking the theorem of //gen/project/my_counter:my_counter failed: (Exit 1): rattle failed\nerror: `increment` has goals that its tactic doesn't prove",
-    "next_action": "Inspect the failing proof goals and counterexamples, align the function body, `requires`/`ensures`, or `proofs/` file, and re-run `rattle-evm build`.",
+    "next_action": "Inspect the failing proof goals and counterexamples, align the function body, `requires`/`ensures`, or `proofs/` file, and re-run `barchan build`.",
     "details": {
       "target": "//gen/project/my_counter:evm",
       "obligations": [
@@ -326,13 +326,13 @@ Exit code: `5`.
 }
 ```
 
-### 3. Syntax error (`rattle-evm build --format json`)
+### 3. Syntax error (`barchan build --format json`)
 
 Exit code: `4`.
 
 ```json
 {
-  "schema": "rattle-evm.diagnostic/1",
+  "schema": "barchan.diagnostic/1",
   "command": "build",
   "ok": false,
   "exit_code": 4,
@@ -345,7 +345,7 @@ Exit code: `4`.
     "lean_note": "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."
   },
   "tools": {
-    "rattle_evm": "0.1.0",
+    "barchan": "0.1.0",
     "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
     "solc": "0.8.30+commit.73712a01",
     "anvil": "1.5.1",
@@ -372,7 +372,7 @@ Exit code: `4`.
     },
     "obligation": null,
     "cause": "ERROR: .../BUILD.bazel:5:15: Running the mir step of //gen/project/my_counter:my_counter failed: (Exit 1): rattle failed\nerror: expected an expression",
-    "next_action": "Fix the syntax or type error at the reported source location and re-run `rattle-evm build`.",
+    "next_action": "Fix the syntax or type error at the reported source location and re-run `barchan build`.",
     "details": {
       "target": "//gen/project/my_counter:evm",
       "raw_excerpt": "ERROR: .../BUILD.bazel:5:15: Running the mir step of //gen/project/my_counter:my_counter failed: (Exit 1): rattle failed\nerror: expected an expression\n --> src/lib.rt:8:1\n  |\n8 | }\n  | ^"
@@ -381,13 +381,13 @@ Exit code: `4`.
 }
 ```
 
-### 4. Missing tool (`rattle-evm doctor --format json`)
+### 4. Missing tool (`barchan doctor --format json`)
 
 Exit code: `3`.
 
 ```json
 {
-  "schema": "rattle-evm.diagnostic/1",
+  "schema": "barchan.diagnostic/1",
   "command": "doctor",
   "ok": false,
   "exit_code": 3,
@@ -400,7 +400,7 @@ Exit code: `3`.
     "lean_note": "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."
   },
   "tools": {
-    "rattle_evm": "0.1.0",
+    "barchan": "0.1.0",
     "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
     "solc": "0.8.30+commit.73712a01",
     "anvil": "1.5.1",
@@ -415,9 +415,9 @@ Exit code: `3`.
     "location": null,
     "obligation": null,
     "cause": "solc is 0.8.30+commit.73712a01: could not run /no/such/solc: No such file or directory (os error 2)",
-    "next_action": "Run `scripts/setup-toolchain.sh --only solc` then re-run `rattle-evm doctor`.",
+    "next_action": "Run `scripts/setup-toolchain.sh --only solc` then re-run `barchan doctor`.",
     "details": {
-      "module": "/path/to/rattle-evm/rattle",
+      "module": "/path/to/barchan/rattle",
       "checks": [
         { "check": "vendor/rattle is at 3237c1496bb7566637d2bacf51c67d8c984d4e56", "ok": true },
         { "check": "Rattle compiler is bootstrapped", "ok": true },
@@ -439,13 +439,13 @@ Exit code: `3`.
 }
 ```
 
-### 5. Watch event (`rattle-evm watch --format json`)
+### 5. Watch event (`barchan watch --format json`)
 
 Emitted as a single compact JSON line per cycle (pretty-printed below for readability):
 
 ```json
 {
-  "schema": "rattle-evm.watch-event/1",
+  "schema": "barchan.watch-event/1",
   "sequence": 2,
   "input_digest": "9b1e6f4a8d7c2e0f5b3a1c9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f",
   "elapsed_ms": 1840,
@@ -461,7 +461,7 @@ Emitted as a single compact JSON line per cycle (pretty-printed below for readab
     "lean_note": "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."
   },
   "tools": {
-    "rattle_evm": "0.1.0",
+    "barchan": "0.1.0",
     "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
     "solc": "0.8.30+commit.73712a01",
     "anvil": "1.5.1",
@@ -493,9 +493,9 @@ Emitted as a single compact JSON line per cycle (pretty-printed below for readab
 
 ## Consuming diagnostics in automated harnesses and RFC 0022 reproducers
 
-Automated harnesses, coding agents and [RFC 0022](rfcs/0022-compiler-correctness.md) differential-testing reproducers can treat `rattle-evm.diagnostic/1` as their sole interface without parsing terminal output:
+Automated harnesses, coding agents and [RFC 0022](rfcs/0022-compiler-correctness.md) differential-testing reproducers can treat `barchan.diagnostic/1` as their sole interface without parsing terminal output:
 
-1. **Check the schema and outcome first.** Verify `schema == "rattle-evm.diagnostic/1"` (or `"rattle-evm.watch-event/1"` in watch mode), then branch on `ok` and `exit_code`.
+1. **Check the schema and outcome first.** Verify `schema == "barchan.diagnostic/1"` (or `"barchan.watch-event/1"` in watch mode), then branch on `ok` and `exit_code`.
 2. **Classify failures by `diagnostic.category` and `diagnostic.stage`.** For example, an RFC 0022 reducer can distinguish a rejected program (`validation_error`, exit `6`) or broken generated source (`syntax_error`, exit `4`; `proof_failure` / `guard_proof_failure`, exit `5`) from a genuine execution disagreement (`test_failure` at `host_run` or `evm_test`, exit `8`) or an environment issue (exit `3`) without matching error strings.
-3. **Preserve provenance directly from the envelope.** Record `tools` (`rattle_evm`, `rattle_revision`, `solc`, `anvil`, `bazel`), `verification_layer`, `diagnostic.stage`, `diagnostic.category`, `diagnostic.location` and `diagnostic.obligation` (or `diagnostic.details.obligations`) alongside the reduced program and input so a reproducer replays cleanly from a fresh checkout.
-4. **Never read stale outputs as current.** Before deploying or comparing files in `artifacts.dir`, verify `ok == true` and `artifacts.status == "current"`. On failure, `artifacts.status` distinguishes three cases: `stale` with `artifacts.preserved == true` when a prior intact build exists on disk, `absent` with `artifacts.preserved == false` on a first-build failure before any build was published, and `current` with `artifacts.preserved == false` if `rattle-evm test` fails *after* `build` already published fresh artifacts for the current inputs (unless superseded by a newer edit during `watch --test`, in which case `artifacts.status` is `stale`).
+3. **Preserve provenance directly from the envelope.** Record `tools` (`barchan`, `rattle_revision`, `solc`, `anvil`, `bazel`), `verification_layer`, `diagnostic.stage`, `diagnostic.category`, `diagnostic.location` and `diagnostic.obligation` (or `diagnostic.details.obligations`) alongside the reduced program and input so a reproducer replays cleanly from a fresh checkout.
+4. **Never read stale outputs as current.** Before deploying or comparing files in `artifacts.dir`, verify `ok == true` and `artifacts.status == "current"`. On failure, `artifacts.status` distinguishes three cases: `stale` with `artifacts.preserved == true` when a prior intact build exists on disk, `absent` with `artifacts.preserved == false` on a first-build failure before any build was published, and `current` with `artifacts.preserved == false` if `barchan test` fails *after* `build` already published fresh artifacts for the current inputs (unless superseded by a newer edit during `watch --test`, in which case `artifacts.status` is `stale`).

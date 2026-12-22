@@ -8,7 +8,7 @@
 # OUT must not exist, and must lie outside the checkout unless Git ignores it. The script builds and tests
 # every example with Rattle into OUT/artifacts, recording the token and pool deployments in OUT/records, runs
 # the pools' multi-contract SCENARIOS through test-deployments (RFC 0018/0024) and the full Solidity reference
-# deployment, and runs two equivalent-work `rattle-evm benchmark` passes to check reproducibility (RFC 0020).
+# deployment, and runs two equivalent-work `barchan benchmark` passes to check reproducibility (RFC 0020).
 # It runs the translator suites, the ignored Anvil suites, the documentation check, every Lean check of
 # verification/README.md#commands including token-mutants.sh, pool-mutants.sh, check.sh --swap (both token
 # orders), swap-mutants.sh, check.sh --exchange (both token orders) and exchange-mutants.sh, and
@@ -29,9 +29,9 @@
 #   digests.tsv    SHA-256 of every published artifact file
 #   digests-optimized.tsv  The same for OUT/artifacts-optimized
 #   bytes-optimized.tsv    SHA-256 and length of the decoded creation and runtime bytes of each optimized build
-#   benchmarks/    `run1.json`, `run1.md`, `run2.json` from `rattle-evm benchmark`, and `optimized-run1.json`,
-#                  `optimized-run1.md`, `optimized-run2.json` from `rattle-evm benchmark --profile optimized`
-#   report.json    Structured `rattle-evm.evidence/1` summary with counts, verdict, skips and category rollups
+#   benchmarks/    `run1.json`, `run1.md`, `run2.json` from `barchan benchmark`, and `optimized-run1.json`,
+#                  `optimized-run1.md`, `optimized-run2.json` from `barchan benchmark --profile optimized`
+#   report.json    Structured `barchan.evidence/1` summary with counts, verdict, skips and category rollups
 #   logs/          Full stdout+stderr (or skip note) for every check
 #
 # Every check in the report is required. Passing `--skip CHECK[:REASON]` or `--only CHECK` skips the
@@ -212,7 +212,7 @@ rev_compiler_hash=$(cat rattle/COMPILER_HASH 2>/dev/null || echo unavailable)
 rev_lean=$(cat verification/lean-toolchain 2>/dev/null || echo unavailable)
 rev_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-cache_rattle_compiler_path="${XDG_CACHE_HOME:-$HOME/.cache}/rattle-evm/rattle-$rev_rattle"
+cache_rattle_compiler_path="${XDG_CACHE_HOME:-$HOME/.cache}/barchan/rattle-$rev_rattle"
 if [ -d "$root/verification/.lake/build" ]; then cache_lake_build=true; else cache_lake_build=false; fi
 if [ -d "$cache_rattle_compiler_path" ]; then cache_rattle_compiler=true; else cache_rattle_compiler=false; fi
 if [ -d "$root/rattle/gen" ]; then cache_rattle_gen=true; else cache_rattle_gen=false; fi
@@ -226,7 +226,7 @@ trap 'rm -rf "$work"' EXIT
 logs=$out/logs
 summary=$out/summary.tsv
 timings=$out/timings.tsv
-bin=$root/target/debug/rattle-evm
+bin=$root/target/debug/barchan
 passed=0
 failed=0
 skipped=0
@@ -243,7 +243,7 @@ category_of() {
   esac
 }
 
-# check_needs_bin CHECK: whether the check invokes target/debug/rattle-evm.
+# check_needs_bin CHECK: whether the check invokes target/debug/barchan.
 check_needs_bin() {
   case $1 in
     doctor | test-* | deployments-* | benchmark-run-* | benchmark-optimized-run-* | translate-* | auto-mutants | failure-cases | first-contract) return 0 ;;
@@ -290,9 +290,9 @@ lean_tool_version() {
   fi
 }
 
-solc_bin=${RATTLE_EVM_SOLC:-solc}
-anvil_bin=${RATTLE_EVM_ANVIL:-anvil}
-bazel_bin=${RATTLE_EVM_BAZEL:-bazel}
+solc_bin=${BARCHAN_SOLC:-solc}
+anvil_bin=${BARCHAN_ANVIL:-anvil}
+bazel_bin=${BARCHAN_BAZEL:-bazel}
 
 tool_rustc=$(tool_version rustc --version)
 tool_cargo=$(tool_version cargo --version)
@@ -476,9 +476,9 @@ benchmark_reproducibility() {
   jq -e -n --slurpfile a "$r1" --slurpfile b "$r2" --arg profile "$profile" '
     ($a[0]) as $x | ($b[0]) as $y |
     $x == $y and
-    $x.schema == "rattle-evm.benchmark/1" and
+    $x.schema == "barchan.benchmark/1" and
     ($x.toolchain.profile // "default") == $profile and
-    $y.schema == "rattle-evm.benchmark/1" and
+    $y.schema == "barchan.benchmark/1" and
     $x.toolchain == $y.toolchain and
     ($x.contracts | length) > 0 and
     $x.contracts == $y.contracts and
@@ -644,7 +644,7 @@ for e in counter add_two; do
   # shellcheck disable=SC2016 # the inner shell expands them
   check "lean-proved-$e-optimized" bash -c 'r=$(verification/check.sh "$1" --out "$2") || exit
     printf "%s\n" "$r"
-    grep -q "^proved: RattleVerify.Proof.$3 " <<< "$r" || { echo "expected proved: RattleVerify.Proof.$3"; exit 1; }' \
+    grep -q "^proved: BarchanVerify.Proof.$3 " <<< "$r" || { echo "expected proved: BarchanVerify.Proof.$3"; exit 1; }' \
     _ "$opt/$e" "$out/lean/proved-$e-optimized" "${optimized_theorem[$e]}"
 done
 check opt-mutants verification/opt-mutants.sh "$opt/counter" "$opt/add_two" "$out/artifacts/counter" \
@@ -850,7 +850,7 @@ jq -n \
   --argjson bench_opt_run1_md_present "$bench_opt_run1_md_present" \
   --argjson bench_opt_run2_present "$bench_opt_run2_present" \
   '{
-    schema: "rattle-evm.evidence/1",
+    schema: "barchan.evidence/1",
     verdict: $verdict,
     counts: {
       total: ($results | length),

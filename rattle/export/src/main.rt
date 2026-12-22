@@ -1,4 +1,4 @@
-//! Prints functions of a crate's MIR in rattle-evm's export format (see src/mir/export.rs). An export whose
+//! Prints functions of a crate's MIR in barchan's export format (see src/mir/export.rs). An export whose
 //! functions are straight-line uses schema 2 with adapter 0.2.0, byte for byte as before; one with a top-level
 //! branch uses schema 3 with adapter 0.3.0 (RFC 0004). One in which some function has terms, such as a tuple
 //! result, uses schema 4 with adapter 0.4.0 (RFC 0010): it prints each function's term table, names a term
@@ -6,7 +6,7 @@
 //! non-generic function, uses schema 5 with adapter 0.5.0 (RFC 0017): it prints arms at every depth, each call
 //! of a non-generic function by its item id, and `Extract`.
 //!
-//!     rattle_evm_export --crate NAME --target LABEL --function NAME... [--max-type-depth N] --verified FILE
+//!     barchan_export --crate NAME --target LABEL --function NAME... [--max-type-depth N] --verified FILE
 //!         --output PATH FILE.rtm
 //!
 //! It reads the file with the compiler's own reader, which refuses a damaged file, another compiler's file,
@@ -14,8 +14,8 @@
 //! `rattle verdict --mir` wrote after checking the crate's theorem, and every item of FILE.rtm must be in it,
 //! with the same MIR, or nothing is exported. Unlike FILE.rtm, `--verified` is decoded without checking its header
 //! or type depth: it is trusted as the output of the `rattle verdict --mir` action that rattle/defs.bzl declares.
-//! It prints every statement, and names the ones that rattle-evm can't translate instead of leaving them out.
-//! Deciding what to accept is rattle-evm's job.
+//! It prints every statement, and names the ones that barchan can't translate instead of leaving them out.
+//! Deciding what to accept is barchan's job.
 
 #![targets("x86_64-linux")]
 
@@ -30,16 +30,16 @@ use mir::{BinaryOp, Body, Entry, FunctionRef, IntTy, Mode, Operand, PackedFuncti
 use mir_library::Foreign;
 use std::process::ExitCode;
 
-const ADAPTER_V2: &str = "rattle-evm-export 0.2.0";
-const ADAPTER_V3: &str = "rattle-evm-export 0.3.0";
-const ADAPTER_V4: &str = "rattle-evm-export 0.4.0";
-const ADAPTER_V5: &str = "rattle-evm-export 0.5.0";
+const ADAPTER_V2: &str = "barchan-export 0.2.0";
+const ADAPTER_V3: &str = "barchan-export 0.3.0";
+const ADAPTER_V4: &str = "barchan-export 0.4.0";
+const ADAPTER_V5: &str = "barchan-export 0.5.0";
 
 /// The compiler's default, as `rattle --help` gives it.
 const DEFAULT_MAX_TYPE_DEPTH: u32 = 128;
 
 const USAGE: &str =
-    "usage: rattle_evm_export --crate NAME --target LABEL --function NAME... [--max-type-depth N] --verified FILE --output PATH FILE.rtm";
+    "usage: barchan_export --crate NAME --target LABEL --function NAME... [--max-type-depth N] --verified FILE --output PATH FILE.rtm";
 
 #[unconfined]
 fn main() -> ExitCode {
@@ -168,16 +168,16 @@ fn run(words: &[String]) -> Result<(), String> {
 
     let mut out = String::new();
     if nested {
-        line(&mut out, String::from("rattle-evm-mir 5"));
+        line(&mut out, String::from("barchan-mir 5"));
         line(&mut out, format!("adapter {ADAPTER_V5}"));
     } else if terms {
-        line(&mut out, String::from("rattle-evm-mir 4"));
+        line(&mut out, String::from("barchan-mir 4"));
         line(&mut out, format!("adapter {ADAPTER_V4}"));
     } else if branches {
-        line(&mut out, String::from("rattle-evm-mir 3"));
+        line(&mut out, String::from("barchan-mir 3"));
         line(&mut out, format!("adapter {ADAPTER_V3}"));
     } else {
-        line(&mut out, String::from("rattle-evm-mir 2"));
+        line(&mut out, String::from("barchan-mir 2"));
         line(&mut out, format!("adapter {ADAPTER_V2}"));
     }
     line(&mut out, format!("compiler {compiler}"));

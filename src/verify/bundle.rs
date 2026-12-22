@@ -1,4 +1,4 @@
-//! Portable evidence bundle packaging (`rattle-evm evidence`) and bundle path/layout validation.
+//! Portable evidence bundle packaging (`barchan evidence`) and bundle path/layout validation.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -14,12 +14,12 @@ use crate::project::{self, Freshness};
 use crate::tools::solc::Profile;
 use crate::wrapper;
 
-/// JSON schema identifier for portable evidence bundles produced by `rattle-evm evidence`.
-pub const EVIDENCE_SCHEMA: &str = "rattle-evm.portable-evidence/1";
+/// JSON schema identifier for portable evidence bundles produced by `barchan evidence`.
+pub const EVIDENCE_SCHEMA: &str = "barchan.portable-evidence/1";
 
-/// Inputs for packaging a portable evidence bundle (`rattle-evm evidence`).
+/// Inputs for packaging a portable evidence bundle (`barchan evidence`).
 pub struct EvidenceOptions<'a> {
-    /// Source project directory (standalone `rattle-evm.json` project or in-repo crate).
+    /// Source project directory (standalone `barchan.json` project or in-repo crate).
     pub project_dir: &'a Path,
     /// Optional override for the artifact output root (`--out` on build).
     pub build_out_root: Option<&'a Path>,
@@ -57,7 +57,7 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
     match status.status {
         Freshness::Absent => {
             bail!(
-                "no published artifacts at {}; run `rattle-evm build --profile {}` before packaging evidence",
+                "no published artifacts at {}; run `barchan build --profile {}` before packaging evidence",
                 artifact_dir.display(),
                 opts.profile.name()
             );
@@ -69,7 +69,7 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
                 status.changed_inputs.join(", ")
             };
             bail!(
-                "artifacts at {} are stale (changed: {changed}); run `rattle-evm build --profile {}` before packaging evidence",
+                "artifacts at {} are stale (changed: {changed}); run `barchan build --profile {}` before packaging evidence",
                 artifact_dir.display(),
                 opts.profile.name()
             );
@@ -140,8 +140,8 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
         "identities": identities.to_json(),
         "guard": guard_summary,
         "replay": {
-            "verify_offline": "rattle-evm verify <project-dir> --evidence <bundle-dir> --no-cache",
-            "verify_deployed": "rattle-evm verify <project-dir> --evidence <bundle-dir> --no-cache --rpc-url <rpc-url> --address <0x-contract-address>",
+            "verify_offline": "barchan verify <project-dir> --evidence <bundle-dir> --no-cache",
+            "verify_deployed": "barchan verify <project-dir> --evidence <bundle-dir> --no-cache --rpc-url <rpc-url> --address <0x-contract-address>",
         },
     });
 

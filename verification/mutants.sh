@@ -30,7 +30,7 @@ use_pinned_lean
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
-verify=$here/.lake/build/bin/rattle-verify
+verify=$here/.lake/build/bin/barchan-verify
 failures=0
 
 # shellcheck source=verification/controls.sh
@@ -46,7 +46,7 @@ if ((stateful)); then
 fi
 wait_templates
 
-# --- Runtime bytes (offsets from the layout in RattleVerify/Proof/Layout.lean). -----------------
+# --- Runtime bytes (offsets from the layout in BarchanVerify/Proof/Layout.lean). -----------------
 d=$(fresh guard "$counter"); patch_byte "$d" 42 fe fd; reseal "$d"
 expect guard-limit RUNTIME_NOT_PROVED "$d" 1
 d=$(fresh guard-up "$counter"); patch_byte "$d" 42 fe ff; reseal "$d"
@@ -95,7 +95,7 @@ expect stale-digest DIGEST_MISMATCH "$d"
 d=$(fresh extra "$counter"); echo extra >"$d/notes.txt"
 expect extra-file DIGEST_MISMATCH "$d"
 d=$(fresh schema "$counter")
-jq '.schema = "rattle-evm.build/9"' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"
+jq '.schema = "barchan.build/9"' "$d/build.json" >"$d/b" && mv "$d/b" "$d/build.json"
 expect unknown-schema SCHEMA_UNKNOWN "$d"
 
 # --- Files and source proof status. ---------------------------------------------------------------

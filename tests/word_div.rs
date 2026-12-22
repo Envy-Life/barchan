@@ -1,9 +1,9 @@
 //! RFC 0018: full-width division from the `divmod` builtin and the proved `div_check` certificate item, from
 //! the real `mir 5` exports of `rattle/examples/word_div{,_alt}` to the call matrix.
 //!
-//! Most tests need no tools. The `#[ignore]`d tests need the pinned solc and Anvil (`RATTLE_EVM_SOLC`,
-//! `RATTLE_EVM_ANVIL`): they run both examples' matrices and mutant runtimes whose `divmod` is wrong, which must
-//! revert rather than return a wrong word. They are not proved runs: use `rattle-evm test rattle/examples/word_div`.
+//! Most tests need no tools. The `#[ignore]`d tests need the pinned solc and Anvil (`BARCHAN_SOLC`,
+//! `BARCHAN_ANVIL`): they run both examples' matrices and mutant runtimes whose `divmod` is wrong, which must
+//! revert rather than return a wrong word. They are not proved runs: use `barchan test rattle/examples/word_div`.
 
 mod common;
 
@@ -12,17 +12,17 @@ use std::path::{Path, PathBuf};
 use num_bigint::BigUint;
 use serde_json::{Value, json};
 
+use barchan::codegen;
+use barchan::evmtest;
+use barchan::mir::analysis::{admission, paths};
+use barchan::mir::export::{self, Export};
+use barchan::mir::interp::interpret_all;
+use barchan::mir::ir::Function;
+use barchan::mir::validate::validate_export;
+use barchan::oracle::Oracle;
+use barchan::vectors::Vectors;
+use barchan::word::limbs;
 use common::{declared, example, publish, swap_bytecode, text, tools, wrapper};
-use rattle_evm::codegen;
-use rattle_evm::evmtest;
-use rattle_evm::mir::analysis::{admission, paths};
-use rattle_evm::mir::export::{self, Export};
-use rattle_evm::mir::interp::interpret_all;
-use rattle_evm::mir::ir::Function;
-use rattle_evm::mir::validate::validate_export;
-use rattle_evm::oracle::Oracle;
-use rattle_evm::vectors::Vectors;
-use rattle_evm::word::limbs;
 
 const DIV: &str = "word_div/real-word_div";
 const ALT: &str = "word_div/real-word_div_alt";
@@ -200,7 +200,7 @@ fn published(tmp: &Path, name: &str, fixture: &str, crate_name: &str, solc: &Pat
 
 /// End to end from the real exports. Not a proved run.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_examples_run_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -216,7 +216,7 @@ fn the_examples_run_on_anvil() {
 
 /// The alternate contract returns the remainder first, so it fails the `divmod` model on the RFC row.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_alt_crate_fails_the_divmod_model() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -231,7 +231,7 @@ fn the_alt_crate_fails_the_divmod_model() {
 /// expect. Without the zero-divisor check the EVM's `div` and `mod` give 0 and 0, and `div_check` still refuses
 /// them because no remainder is below 0, so that mutant passes the matrix.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn a_wrong_divmod_reverts_instead_of_returning() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();

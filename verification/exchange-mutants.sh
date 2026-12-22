@@ -6,22 +6,22 @@
 #
 # Verifies:
 #   1. Both token orders (`(pool, token, token_alt)` and `(pool, token_alt, token)`) bind cleanly
-#      with exact creation and runtime bytes, reporting `schema: "rattle-evm.exchange-proof/1"`.
+#      with exact creation and runtime bytes, reporting `schema: "barchan.exchange-proof/1"`.
 #   2. A changed pool constructor (dropping the `x != y` duplicate-token check, resealed with
 #      fresh SHA-256 digests in `build.json`) is rejected by both `check.sh --exchange`
-#      (`CREATION_MISMATCH`) and the Lean kernel (`lake build RattleVerify.Proof.PoolCreate`)
+#      (`CREATION_MISMATCH`) and the Lean kernel (`lake build BarchanVerify.Proof.PoolCreate`)
 #      even after updating `PoolCreateBytes.lean` and regenerating the constructor decode tree.
 #   3. A changed `addLiquidity` rounding rule (`join_terms`: `total - 2` instead of `total - 1`,
 #      resealed) is rejected by both `check.sh --exchange` (`RUNTIME_NOT_PROVED`) and the Lean
-#      kernel (`lake build RattleVerify.Proof.PoolLiqFns`) even after updating `PoolBytes.lean`
+#      kernel (`lake build BarchanVerify.Proof.PoolLiqFns`) even after updating `PoolBytes.lean`
 #      and regenerating `PoolDecode.lean`.
 #   4. A changed share debit (`debit_shares`: `ADD` instead of `SUB`, resealed) is rejected by
 #      both `check.sh --exchange` (`RUNTIME_NOT_PROVED`) and the Lean kernel
-#      (`lake build RattleVerify.Proof.PoolLiqFns`) even after updating `PoolBytes.lean` and
+#      (`lake build BarchanVerify.Proof.PoolLiqFns`) even after updating `PoolBytes.lean` and
 #      regenerating `PoolDecode.lean`.
 #   5. A changed `token_alt` constructor (supply root `7 -> 8`, resealed) is rejected by both
 #      `check.sh --exchange` (`CREATION_MISMATCH`) and the Lean kernel
-#      (`lake build RattleVerify.Proof.TokenAltCreate`) even after updating
+#      (`lake build BarchanVerify.Proof.TokenAltCreate`) even after updating
 #      `TokenAltCreateBytes.lean` and regenerating the constructor decode tree.
 #   6. Additional creation/runtime/ABI/address/plan/digest/output-path negative controls.
 #
@@ -41,7 +41,7 @@ use_pinned_lean
 require_tools jq sha256sum xxd python3
 
 (cd "$here" && lake build >/dev/null)
-verify=$here/.lake/build/bin/rattle-verify
+verify=$here/.lake/build/bin/barchan-verify
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -100,7 +100,7 @@ run_kernel_mutant() {
     report 0 "$label: binder=$got; KERNEL ACCEPTS"
     return
   fi
-  at=$(grep -E 'error:' "$log" | grep -oE 'RattleVerify/[A-Za-z0-9_/]+\.lean:[0-9]+' | head -1 || true)
+  at=$(grep -E 'error:' "$log" | grep -oE 'BarchanVerify/[A-Za-z0-9_/]+\.lean:[0-9]+' | head -1 || true)
   if [[ -z $at || ${at%%:*} != "$expected_file" ]]; then
     cat "$log" >&2
     report 0 "$label: binder=$got; kernel build failed unexpectedly (got '${at:-none}', expected '$expected_file')"
@@ -140,7 +140,7 @@ for k, c in enumerate(chunks):
 n = len(chunks)
 cat = " ++ (".join(f"poolChunk{k}" for k in range(n)) + ")" * (n - 1)
 out.append(f"/-- RFC 0018's `pool` runtime, {len(b)} bytes. -/\ndef pool : List UInt8 :=\n  {cat}\n\n"
-           "end RattleVerify.Runtimes\n")
+           "end BarchanVerify.Runtimes\n")
 open(path, "w").write("\n".join(out))
 PY
 }
@@ -234,10 +234,10 @@ if "$here/check.sh" --exchange "$pool" "$token" "$token_alt" \
   ok=1
   jq -e \
     --arg ap "$addr_p" --arg ax "$addr_x" --arg ay "$addr_y" \
-    '.schema == "rattle-evm.exchange-proof/1"
+    '.schema == "barchan.exchange-proof/1"
      and .result == "proved"
      and .kind == "exchange"
-     and .theorem == "RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle_token_tokenAlt"
+     and .theorem == "BarchanVerify.Proof.ExchangeLifecycle.exchange_lifecycle_token_tokenAlt"
      and (.theorems | length) >= 20
      and .contracts.pool.crate == "pool"
      and .contracts.pool.address == $ap
@@ -263,9 +263,9 @@ if "$here/check.sh" --exchange "$pool" "$token_alt" "$token" \
   ok=1
   jq -e \
     --arg ap "$addr_p" --arg ax "$addr_y" --arg ay "$addr_x" \
-    '.schema == "rattle-evm.exchange-proof/1"
+    '.schema == "barchan.exchange-proof/1"
      and .result == "proved"
-     and .theorem == "RattleVerify.Proof.ExchangeLifecycle.exchange_lifecycle_tokenAlt_token"
+     and .theorem == "BarchanVerify.Proof.ExchangeLifecycle.exchange_lifecycle_tokenAlt_token"
      and .contracts.pool.address == $ap
      and .contracts.token_x.crate == "token_alt"
      and .contracts.token_x.address == $ax
@@ -283,12 +283,12 @@ kernel=$work/kernel
 mkdir "$kernel"
 (cd "$here" && tar --exclude=./reports --exclude=./evidence \
   --exclude=./.lake/build/bin --exclude='*.c.o.export*' -cf - .) | (cd "$kernel" && tar -xf -)
-cp "$kernel/RattleVerify/PoolBytes.lean" "$work/PoolBytes.orig"
-cp "$kernel/RattleVerify/Proof/PoolDecode.lean" "$work/PoolDecode.orig"
-cp "$kernel/RattleVerify/PoolCreateBytes.lean" "$work/PoolCreateBytes.orig"
-cp "$kernel/RattleVerify/Proof/PoolCreate.lean" "$work/PoolCreate.orig"
-cp "$kernel/RattleVerify/TokenAltCreateBytes.lean" "$work/TokenAltCreateBytes.orig"
-cp "$kernel/RattleVerify/Proof/TokenAltCreate.lean" "$work/TokenAltCreate.orig"
+cp "$kernel/BarchanVerify/PoolBytes.lean" "$work/PoolBytes.orig"
+cp "$kernel/BarchanVerify/Proof/PoolDecode.lean" "$work/PoolDecode.orig"
+cp "$kernel/BarchanVerify/PoolCreateBytes.lean" "$work/PoolCreateBytes.orig"
+cp "$kernel/BarchanVerify/Proof/PoolCreate.lean" "$work/PoolCreate.orig"
+cp "$kernel/BarchanVerify/TokenAltCreateBytes.lean" "$work/TokenAltCreateBytes.orig"
+cp "$kernel/BarchanVerify/Proof/TokenAltCreate.lean" "$work/TokenAltCreate.orig"
 
 # Verify byte-identical round-trip rewrites on unmodified files before mutating anything.
 cp "$work/PoolBytes.orig" "$work/PoolBytes.rt"
@@ -324,12 +324,12 @@ cp -r "$pool" "$d_ctor"
 patch_byte "$d_ctor/creation.hex" 0x3c 0x14 0x10
 reseal "$d_ctor"
 got=$(exchange_check_code "$d_ctor" "$token" "$token_alt" "$addr_p" "$addr_x" "$addr_y")
-rewrite_prefix_and_trees "$kernel/RattleVerify/PoolCreateBytes.lean" "$kernel/RattleVerify/Proof/PoolCreate.lean" \
+rewrite_prefix_and_trees "$kernel/BarchanVerify/PoolCreateBytes.lean" "$kernel/BarchanVerify/Proof/PoolCreate.lean" \
   poolCreationPrefix "$d_ctor/creation.hex" 111
-run_kernel_mutant RattleVerify.Proof.PoolCreate RattleVerify/Proof/PoolCreate.lean "$work/k-ctor.log" \
+run_kernel_mutant BarchanVerify.Proof.PoolCreate BarchanVerify/Proof/PoolCreate.lean "$work/k-ctor.log" \
   "changed-constructor (pool creation EQ->LT)" "$got" CREATION_MISMATCH
-cp "$work/PoolCreateBytes.orig" "$kernel/RattleVerify/PoolCreateBytes.lean"
-cp "$work/PoolCreate.orig" "$kernel/RattleVerify/Proof/PoolCreate.lean"
+cp "$work/PoolCreateBytes.orig" "$kernel/BarchanVerify/PoolCreateBytes.lean"
+cp "$work/PoolCreate.orig" "$kernel/BarchanVerify/Proof/PoolCreate.lean"
 
 # 3d. Changed token_alt constructor: byte 0x2e supply root 0x07 -> 0x08.
 d_talt_ctor=$work/mut-talt-constructor
@@ -337,16 +337,16 @@ cp -r "$token_alt" "$d_talt_ctor"
 patch_byte "$d_talt_ctor/creation.hex" 0x2e 0x07 0x08
 reseal "$d_talt_ctor"
 got=$(bind_exchange_code "$pool" "$token" "$d_talt_ctor" "$addr_p" "$addr_x" "$addr_y")
-rewrite_prefix_and_trees "$kernel/RattleVerify/TokenAltCreateBytes.lean" "$kernel/RattleVerify/Proof/TokenAltCreate.lean" \
+rewrite_prefix_and_trees "$kernel/BarchanVerify/TokenAltCreateBytes.lean" "$kernel/BarchanVerify/Proof/TokenAltCreate.lean" \
   tokenAltCreationPrefix "$d_talt_ctor/creation.hex" 141
-run_kernel_mutant RattleVerify.Proof.TokenAltCreate RattleVerify/Proof/TokenAltCreate.lean "$work/k-talt.log" \
+run_kernel_mutant BarchanVerify.Proof.TokenAltCreate BarchanVerify/Proof/TokenAltCreate.lean "$work/k-talt.log" \
   "changed-token_alt-constructor (root 7->8)" "$got" CREATION_MISMATCH
-cp "$work/TokenAltCreateBytes.orig" "$kernel/RattleVerify/TokenAltCreateBytes.lean"
-cp "$work/TokenAltCreate.orig" "$kernel/RattleVerify/Proof/TokenAltCreate.lean"
+cp "$work/TokenAltCreateBytes.orig" "$kernel/BarchanVerify/TokenAltCreateBytes.lean"
+cp "$work/TokenAltCreate.orig" "$kernel/BarchanVerify/Proof/TokenAltCreate.lean"
 
 # Verify clean rebuild of both restored constructor proof targets before runtime mutants dirty PoolBytes.
 # (PoolLiqFns was already built clean in $here and cmp -s verified exact PoolBytes/PoolDecode round-trip.)
-if (cd "$kernel" && lake build RattleVerify.Proof.PoolCreate RattleVerify.Proof.TokenAltCreate >"$work/k-restore.log" 2>&1); then
+if (cd "$kernel" && lake build BarchanVerify.Proof.PoolCreate BarchanVerify.Proof.TokenAltCreate >"$work/k-restore.log" 2>&1); then
   report 1 "kernel-restored: unmodified PoolCreate and TokenAltCreate rebuild cleanly"
 else
   cat "$work/k-restore.log" >&2
@@ -359,12 +359,12 @@ cp -r "$pool" "$d_round"
 patch_byte "$d_round/runtime.hex" 0x0f94 0x01 0x02
 reseal "$d_round"
 got=$(bind_exchange_code "$d_round" "$token" "$token_alt" "$addr_p" "$addr_x" "$addr_y")
-rewrite_pool_runtime "$kernel/RattleVerify/PoolBytes.lean" "$d_round/runtime.hex"
-"$verify" pool-decode-facts "$d_round/runtime.hex" >"$kernel/RattleVerify/Proof/PoolDecode.lean"
-run_kernel_mutant RattleVerify.Proof.PoolLiqFns RattleVerify/Proof/PoolLiqFns.lean "$work/k-round.log" \
+rewrite_pool_runtime "$kernel/BarchanVerify/PoolBytes.lean" "$d_round/runtime.hex"
+"$verify" pool-decode-facts "$d_round/runtime.hex" >"$kernel/BarchanVerify/Proof/PoolDecode.lean"
+run_kernel_mutant BarchanVerify.Proof.PoolLiqFns BarchanVerify/Proof/PoolLiqFns.lean "$work/k-round.log" \
   "changed-rounding-rule (join_terms 0x0f94 1->2)" "$got" RUNTIME_NOT_PROVED
-cp "$work/PoolBytes.orig" "$kernel/RattleVerify/PoolBytes.lean"
-cp "$work/PoolDecode.orig" "$kernel/RattleVerify/Proof/PoolDecode.lean"
+cp "$work/PoolBytes.orig" "$kernel/BarchanVerify/PoolBytes.lean"
+cp "$work/PoolDecode.orig" "$kernel/BarchanVerify/Proof/PoolDecode.lean"
 
 # 3c. Changed share debit: debit_shares byte 0x1304 SUB (0x03) -> ADD (0x01) (credits instead of debits).
 d_debit=$work/mut-share-debit
@@ -372,12 +372,12 @@ cp -r "$pool" "$d_debit"
 patch_byte "$d_debit/runtime.hex" 0x1304 0x03 0x01
 reseal "$d_debit"
 got=$(bind_exchange_code "$d_debit" "$token" "$token_alt" "$addr_p" "$addr_x" "$addr_y")
-rewrite_pool_runtime "$kernel/RattleVerify/PoolBytes.lean" "$d_debit/runtime.hex"
-"$verify" pool-decode-facts "$d_debit/runtime.hex" >"$kernel/RattleVerify/Proof/PoolDecode.lean"
-run_kernel_mutant RattleVerify.Proof.PoolLiqFns RattleVerify/Proof/PoolLiqFns.lean "$work/k-debit.log" \
+rewrite_pool_runtime "$kernel/BarchanVerify/PoolBytes.lean" "$d_debit/runtime.hex"
+"$verify" pool-decode-facts "$d_debit/runtime.hex" >"$kernel/BarchanVerify/Proof/PoolDecode.lean"
+run_kernel_mutant BarchanVerify.Proof.PoolLiqFns BarchanVerify/Proof/PoolLiqFns.lean "$work/k-debit.log" \
   "changed-share-debit (debit_shares 0x1304 SUB->ADD)" "$got" RUNTIME_NOT_PROVED
-cp "$work/PoolBytes.orig" "$kernel/RattleVerify/PoolBytes.lean"
-cp "$work/PoolDecode.orig" "$kernel/RattleVerify/Proof/PoolDecode.lean"
+cp "$work/PoolBytes.orig" "$kernel/BarchanVerify/PoolBytes.lean"
+cp "$work/PoolDecode.orig" "$kernel/BarchanVerify/Proof/PoolDecode.lean"
 
 # --- 4. Additional creation, runtime, ABI, address, plan, digest & output controls --------------
 d=$work/mut-token-constructor

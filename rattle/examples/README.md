@@ -1,8 +1,8 @@
 # Example crates
 
-Each directory is one Rattle crate that `rattle-evm` builds and tests as a contract. It holds:
+Each directory is one Rattle crate that `barchan` builds and tests as a contract. It holds:
 
-- `BUILD.bazel`, with a `rattle_evm_export` target named `evm` that exports the crate's functions;
+- `BUILD.bazel`, with a `barchan_export` target named `evm` that exports the crate's functions;
 - `src/` and `proofs/`, the Rattle source and its proofs;
 - `ORACLE`, the independent expectation, one line per function or endpoint;
 - `VECTORS` or `SCENARIOS`, for a contract plan whose inputs cannot be enumerated;
@@ -32,7 +32,7 @@ The crate's `SETS` file has one line per set: `set <name> this` for the crate it
 Test one example with a fresh output root, after the [full setup](../../README.md#run-the-full-experiment):
 
 ```sh
-target/debug/rattle-evm test rattle/examples/token --out "$(mktemp -d)"
+target/debug/barchan test rattle/examples/token --out "$(mktemp -d)"
 ```
 
 `build` publishes a declared crate's plan as `EVM.json` in its output. Don't hand-edit that plan: [`tests/declare.rs`](../../tests/declare.rs) pins it byte for byte.

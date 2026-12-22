@@ -2,23 +2,23 @@
 //!
 //! The tools-free tests lower the plan that `rattle/examples/ledger/CONTRACT` declares over the real `balance_math` export, which has the
 //! same two items, and check the Yul and ABI. The `#[ignore]`d tests need the pinned solc and Anvil
-//! (`RATTLE_EVM_SOLC`, `RATTLE_EVM_ANVIL`): they run the example's `SCENARIOS` against the ledger model and
+//! (`BARCHAN_SOLC`, `BARCHAN_ANVIL`): they run the example's `SCENARIOS` against the ledger model and
 //! check that the runner rejects mutant runtimes. They are not proved runs: use
-//! `rattle-evm test rattle/examples/ledger`.
+//! `barchan test rattle/examples/ledger`.
 
 mod common;
 
 use std::path::{Path, PathBuf};
 
-use rattle_evm::address::Address;
-use rattle_evm::codegen;
-use rattle_evm::codegen::abi::{keccak256, word};
-use rattle_evm::evmtest::{self, Report};
-use rattle_evm::layout;
-use rattle_evm::oracle::Oracle;
-use rattle_evm::scenarios::Scenarios;
-use rattle_evm::tools::anvil::{Node, Outcome};
-use rattle_evm::wrapper::Wrapper;
+use barchan::address::Address;
+use barchan::codegen;
+use barchan::codegen::abi::{keccak256, word};
+use barchan::evmtest::{self, Report};
+use barchan::layout;
+use barchan::oracle::Oracle;
+use barchan::scenarios::Scenarios;
+use barchan::tools::anvil::{Node, Outcome};
+use barchan::wrapper::Wrapper;
 
 use common::{declared, example, load, publish, swap_bytecode, tools, wrapper};
 
@@ -120,7 +120,7 @@ fn scenarios(dir: &Path, anvil: &Path, example_name: &str) -> Report {
 }
 
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_ledger_scenarios_run_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -137,14 +137,14 @@ fn the_ledger_scenarios_run_on_anvil() {
     let (_, first) = evmtest::run_scenarios(&dir, &anvil, &oracle, &s).unwrap();
     let (_, second) = evmtest::run_scenarios(&dir, &anvil, &oracle, &s).unwrap();
     assert_eq!(first, second);
-    assert_eq!(first["schema"], "rattle-evm.deployment/1");
+    assert_eq!(first["schema"], "barchan.deployment/1");
     assert_eq!(first["steps"].as_array().unwrap().len(), s.steps.len());
 }
 
 /// Negative controls: each mutant runtime differs from the generated Yul in one place, and the runner must
 /// report it on the named step.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_runner_catches_mutant_runtimes() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -200,7 +200,7 @@ fn the_runner_catches_mutant_runtimes() {
 /// each owner-spender entry at the Solidity position, so exchanging the keys moves it. A write and a log
 /// followed by a failing check leave neither behind.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn nested_maps_and_late_reverts_run_on_anvil() {
     let plan = serde_json::json!({
         "version": 2, "kind": "contract", "items": [],
@@ -226,7 +226,7 @@ fn nested_maps_and_late_reverts_run_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
     let dir = publish(tmp.path(), &solc, MATH, Some(&plan));
-    let creation = rattle_evm::artifacts::published(&dir).unwrap().creation;
+    let creation = barchan::artifacts::published(&dir).unwrap().creation;
     let node = Node::start(&anvil).unwrap();
     let (a, b) = (
         Address::parse("0x1111111111111111111111111111111111111111").unwrap(),

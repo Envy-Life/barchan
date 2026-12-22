@@ -62,7 +62,7 @@ if run_expect_nonzero "only-cargo-fmt" "$work/only-cargo-fmt.log" \
     fi
   done
   if jq -e '
-    .schema == "rattle-evm.evidence/1" and
+    .schema == "barchan.evidence/1" and
     .verdict == "fail" and
     .counts.passed == 1 and
     .counts.failed == 0 and
@@ -158,7 +158,7 @@ out3=$work/deliberate-failure
 if run_expect_nonzero "deliberate-failure" "$work/deliberate-failure.log" \
   scripts/evidence-report.sh "$out3" --only build-json-binding; then
   if jq -e '
-    .schema == "rattle-evm.evidence/1" and
+    .schema == "barchan.evidence/1" and
     .verdict == "fail" and
     .counts.failed >= 1 and
     (.results[] | select(.check == "build-json-binding") | .status == "fail" and .category == "compiler" and .required == true)

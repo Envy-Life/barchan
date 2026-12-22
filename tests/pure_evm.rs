@@ -2,20 +2,20 @@
 //! RFC 0005 proves (`real-counter`, `add_two`) and their RFC 0025 optimized counterparts, and the RFC 0004
 //! matrix over every `u16` input of `quote` and `quote_alt`, with mutant runtimes it must reject.
 //!
-//! Every test here needs `RATTLE_EVM_SOLC` and `RATTLE_EVM_ANVIL` and is ignored by default. None is a proved
-//! run: use `rattle-evm test rattle/examples/quote` for that.
+//! Every test here needs `BARCHAN_SOLC` and `BARCHAN_ANVIL` and is ignored by default. None is a proved
+//! run: use `barchan test rattle/examples/quote` for that.
 
 mod common;
 
 use std::path::Path;
 
+use barchan::artifacts;
+use barchan::codegen::abi::keccak256;
+use barchan::evmtest;
+use barchan::oracle::Oracle;
+use barchan::tools::anvil::{Node, Outcome};
+use barchan::tools::solc::Profile;
 use common::{example, fixture, manifest, publish, publish_with, swap_bytecode, tools};
-use rattle_evm::artifacts;
-use rattle_evm::codegen::abi::keccak256;
-use rattle_evm::evmtest;
-use rattle_evm::oracle::Oracle;
-use rattle_evm::tools::anvil::{Node, Outcome};
-use rattle_evm::tools::solc::Profile;
 
 /// The real pure exports whose runtimes are proved, with the example whose `ORACLE` describes each.
 const PROVED: [(&str, &str); 2] = [("real-counter", "counter"), ("add_two", "add_two")];
@@ -36,7 +36,7 @@ fn hex_file(dir: &Path, name: &str) -> Vec<u8> {
 /// moves one byte fails here instead of only as a failed binding in `verification/check.sh`. RFC 0025's
 /// optimized runtimes (solc 0.8.30, `cancun`, runs 200) are pinned the same way, by their full bytes.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn proved_runtimes_are_unchanged() {
     let (solc, _) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -101,7 +101,7 @@ fn word(v: u8) -> Vec<u8> {
 /// for 255, and `add_two` reverts at 254 and returns 255 at 253. Then the full pure matrix of each example runs
 /// against its independent `ORACLE` under both profiles.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn both_profiles_agree_with_the_oracle_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -151,18 +151,18 @@ fn both_profiles_agree_with_the_oracle_on_anvil() {
 /// which profile was built first. Translating through the CLI into fresh roots in both orders, and over a
 /// directory of the other profile, gives the same bytes per profile, and every manifest names the last build.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn each_profile_builds_the_same_bytes_in_either_order() {
     let (solc, _) = tools();
     let tmp = tempfile::tempdir().unwrap();
     let translate = |fixture_name: &str, out: &Path, profile: Profile| {
-        let run = std::process::Command::new(env!("CARGO_BIN_EXE_rattle-evm"))
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_barchan"))
             .arg("translate")
             .arg(fixture(&format!("{fixture_name}.txt")))
             .arg("--out")
             .arg(out)
             .args(["--profile", profile.name()])
-            .env("RATTLE_EVM_SOLC", &solc)
+            .env("BARCHAN_SOLC", &solc)
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&run.stdout);
@@ -246,7 +246,7 @@ fn quote_matrix(tmp: &Path, example: &str) -> evmtest::Report {
 
 /// RFC 0004 on the EVM without Rattle: both real piecewise exports agree with their `ORACLE` on every input.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn quote_fixtures_run_on_anvil() {
     let tmp = tempfile::tempdir().unwrap();
     // The last admitted input and how many inputs return, from the ORACLE: x < T returns x + a, and
@@ -272,7 +272,7 @@ type Edit = (&'static str, &'static str);
 /// interpreter and the oracle still agree, so only the chain can disagree, and the matrix must name the
 /// input where it does.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_quote_matrix_catches_mutant_runtimes() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();

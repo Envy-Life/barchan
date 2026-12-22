@@ -1,5 +1,5 @@
-rattle-evm-mir 4
-adapter rattle-evm-export 0.4.0
+barchan-mir 4
+adapter barchan-export 0.4.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate managed_token

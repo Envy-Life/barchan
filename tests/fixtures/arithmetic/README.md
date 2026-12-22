@@ -1,6 +1,6 @@
 # RFC 0004 arithmetic fixtures
 
-Real exports are schema `rattle-evm-mir 3` with adapter `rattle-evm-export 0.3.0`, which `src/mir/export.rs`
+Real exports are schema `barchan-mir 3` with adapter `barchan-export 0.3.0`, which `src/mir/export.rs`
 documents. `tests/arithmetic.rs` derives every synthetic input as a named textual edit of these real exports;
 no synthetic file is kept here.
 

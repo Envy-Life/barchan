@@ -37,7 +37,7 @@ require_tools jq python3 sha256sum realpath
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
-verify=$here/.lake/build/bin/rattle-verify
+verify=$here/.lake/build/bin/barchan-verify
 failures=0
 
 addr_p="0x1111111111111111111111111111111111111111"
@@ -101,7 +101,7 @@ got=$(swap_check_code "$pool" "$token" "$token_alt" "$addr_p" "$addr_x" "$addr_y
 ok=0
 if [[ $got == "exit 0" ]] && jq -e '
   .result == "proved" and
-  .theorem == "RattleVerify.Proof.SwapSettlement.swapXForY_settlement_token_tokenAlt" and
+  .theorem == "BarchanVerify.Proof.SwapSettlement.swapXForY_settlement_token_tokenAlt" and
   (.theorems | length) == 10 and
   .contracts.pool.crate == "pool" and
   .contracts.token_x.crate == "token" and
@@ -119,7 +119,7 @@ got=$(swap_check_code "$pool" "$token_alt" "$token" "$addr_p" "$addr_x" "$addr_y
 ok=0
 if [[ $got == "exit 0" ]] && jq -e '
   .result == "proved" and
-  .theorem == "RattleVerify.Proof.SwapSettlement.swapXForY_settlement_tokenAlt_token" and
+  .theorem == "BarchanVerify.Proof.SwapSettlement.swapXForY_settlement_tokenAlt_token" and
   (.theorems | length) == 10 and
   .contracts.token_x.crate == "token_alt" and
   .contracts.token_y.crate == "token"
@@ -201,30 +201,30 @@ report "$([[ $got == RUNTIME_NOT_PROVED ]] && echo 1 || echo 0)" \
 kernel=$work/kernel
 mkdir "$kernel"
 (cd "$here" && tar --exclude=./reports --exclude=./evidence -cf - .) | (cd "$kernel" && tar -xf -)
-cp "$kernel/RattleVerify/TokenAltBytes.lean" "$work/TokenAltBytes.orig"
-cp "$kernel/RattleVerify/Proof/TokenAltDecode.lean" "$work/TokenAltDecode.orig"
+cp "$kernel/BarchanVerify/TokenAltBytes.lean" "$work/TokenAltBytes.orig"
+cp "$kernel/BarchanVerify/Proof/TokenAltDecode.lean" "$work/TokenAltDecode.orig"
 
 # Verify literal rewrite and token-alt-decode-facts round-trip cleanly before mutating.
-literal_token_alt "$kernel/RattleVerify/TokenAltBytes.lean" "$token_alt/runtime.hex"
-cmp -s "$kernel/RattleVerify/TokenAltBytes.lean" "$work/TokenAltBytes.orig" ||
+literal_token_alt "$kernel/BarchanVerify/TokenAltBytes.lean" "$token_alt/runtime.hex"
+cmp -s "$kernel/BarchanVerify/TokenAltBytes.lean" "$work/TokenAltBytes.orig" ||
   { echo "FAIL literal_token_alt does not reproduce TokenAltBytes.lean" >&2; exit 1; }
 "$verify" token-alt-decode-facts "$token_alt/runtime.hex" | cmp -s - "$work/TokenAltDecode.orig" ||
   { echo "FAIL token-alt-decode-facts does not reproduce TokenAltDecode.lean" >&2; exit 1; }
 
 # Apply the 1-byte token_alt mutation (balance root 0x03 -> 0x04 in transfer) and rebuild.
-literal_token_alt "$kernel/RattleVerify/TokenAltBytes.lean" "$d_alt_mut/runtime.hex"
-"$verify" token-alt-decode-facts "$d_alt_mut/runtime.hex" >"$kernel/RattleVerify/Proof/TokenAltDecode.lean"
-if (cd "$kernel" && lake build RattleVerify.Proof.TokenAltCorrect >"$work/kernel-mut.log" 2>&1); then
+literal_token_alt "$kernel/BarchanVerify/TokenAltBytes.lean" "$d_alt_mut/runtime.hex"
+"$verify" token-alt-decode-facts "$d_alt_mut/runtime.hex" >"$kernel/BarchanVerify/Proof/TokenAltDecode.lean"
+if (cd "$kernel" && lake build BarchanVerify.Proof.TokenAltCorrect >"$work/kernel-mut.log" 2>&1); then
   report 0 "kernel-token_alt-mutated: KERNEL ACCEPTS (expected failure)"
 else
-  at=$(grep -oE 'error: RattleVerify/[A-Za-z/]+\.lean:[0-9]+' "$work/kernel-mut.log" | head -1 | sed 's/^error: //' || true)
+  at=$(grep -oE 'error: BarchanVerify/[A-Za-z/]+\.lean:[0-9]+' "$work/kernel-mut.log" | head -1 | sed 's/^error: //' || true)
   report 1 "kernel-token_alt-mutated: kernel rejects (${at:-error logged})"
 fi
 
 # Restore unmodified files in the isolated copy and verify TokenAltCorrect builds cleanly again.
-cp "$work/TokenAltBytes.orig" "$kernel/RattleVerify/TokenAltBytes.lean"
-cp "$work/TokenAltDecode.orig" "$kernel/RattleVerify/Proof/TokenAltDecode.lean"
-if (cd "$kernel" && lake build RattleVerify.Proof.TokenAltCorrect >"$work/kernel-restore.log" 2>&1); then
+cp "$work/TokenAltBytes.orig" "$kernel/BarchanVerify/TokenAltBytes.lean"
+cp "$work/TokenAltDecode.orig" "$kernel/BarchanVerify/Proof/TokenAltDecode.lean"
+if (cd "$kernel" && lake build BarchanVerify.Proof.TokenAltCorrect >"$work/kernel-restore.log" 2>&1); then
   report 1 "kernel-token_alt-restored: unmodified TokenAltCorrect builds cleanly"
 else
   cat "$work/kernel-restore.log" >&2

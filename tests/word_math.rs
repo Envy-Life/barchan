@@ -1,9 +1,9 @@
 //! RFC 0017: checked `uint256` multiplication and division, nested branches and calls, from the real `mir 5`
 //! exports of `rattle/examples/word_math{,_alt}` to the call matrix.
 //!
-//! Most tests need no tools. The `#[ignore]`d tests need the pinned solc and Anvil (`RATTLE_EVM_SOLC`,
-//! `RATTLE_EVM_ANVIL`): they run both examples' matrices and the mutant runtimes the matrix must reject. They
-//! are not proved runs: use `rattle-evm test rattle/examples/word_math`.
+//! Most tests need no tools. The `#[ignore]`d tests need the pinned solc and Anvil (`BARCHAN_SOLC`,
+//! `BARCHAN_ANVIL`): they run both examples' matrices and the mutant runtimes the matrix must reject. They
+//! are not proved runs: use `barchan test rattle/examples/word_math`.
 
 mod common;
 
@@ -12,18 +12,18 @@ use std::path::{Path, PathBuf};
 use num_bigint::BigUint;
 use serde_json::json;
 
+use barchan::artifacts;
+use barchan::codegen;
+use barchan::evmtest;
+use barchan::guard::guard_crate;
+use barchan::mir::analysis::{Model, admission, model, paths};
+use barchan::mir::export::{self, Export};
+use barchan::mir::interp::interpret_all;
+use barchan::mir::ir::{Local, Op, Operand, item_id};
+use barchan::mir::validate::{validate, validate_export};
+use barchan::oracle::Oracle;
+use barchan::vectors::Vectors;
 use common::{declared, example, publish, swap_bytecode, text, tools, wrapper};
-use rattle_evm::artifacts;
-use rattle_evm::codegen;
-use rattle_evm::evmtest;
-use rattle_evm::guard::guard_crate;
-use rattle_evm::mir::analysis::{Model, admission, model, paths};
-use rattle_evm::mir::export::{self, Export};
-use rattle_evm::mir::interp::interpret_all;
-use rattle_evm::mir::ir::{Local, Op, Operand, item_id};
-use rattle_evm::mir::validate::{validate, validate_export};
-use rattle_evm::oracle::Oracle;
-use rattle_evm::vectors::Vectors;
 
 const MATH: &str = "word_math/real-word_math";
 const ALT: &str = "word_math/real-word_math_alt";
@@ -44,7 +44,7 @@ fn export_err(text: &str) -> String {
     }
 }
 
-fn function<'e>(e: &'e Export, name: &str) -> &'e rattle_evm::mir::ir::Function {
+fn function<'e>(e: &'e Export, name: &str) -> &'e barchan::mir::ir::Function {
     e.function(name).unwrap()
 }
 
@@ -105,7 +105,7 @@ fn the_admission_predicate_inlines_calls() {
     assert!(div.contains("((p1 % p2) * 18446744073709551616 ≤ 340282366920938463463374607431768211455)"), "{div}");
     let choose = paths(function(&e, "choose"), &e.functions).unwrap();
     // Eight multiplication paths under `k < 2 ∧ k = 0`, one division path and the pass-through.
-    let tests = |p: &rattle_evm::mir::analysis::WordPath| p.tests.iter().map(|(_, t)| *t).collect::<Vec<_>>();
+    let tests = |p: &barchan::mir::analysis::WordPath| p.tests.iter().map(|(_, t)| *t).collect::<Vec<_>>();
     assert_eq!(choose.iter().filter(|p| tests(p).starts_with(&[true, true])).count(), 8);
     assert_eq!(choose.iter().filter(|p| tests(p) == [true, false]).count(), 1);
     let rest = choose.iter().find(|p| tests(p) == [false]).unwrap();
@@ -181,13 +181,13 @@ fn schema_5_forms_are_checked() {
         (
             "a schema 5 header without nesting or calls",
             text("contract/real-balance_math")
-                .replace("rattle-evm-mir 4", "rattle-evm-mir 5")
-                .replace("rattle-evm-export 0.4.0", "rattle-evm-export 0.5.0"),
+                .replace("barchan-mir 4", "barchan-mir 5")
+                .replace("barchan-export 0.4.0", "barchan-export 0.5.0"),
             "no nested branch and no call",
         ),
         (
             "a nested branch under schema 4",
-            real.replace("rattle-evm-mir 5", "rattle-evm-mir 4").replace("0.5.0", "0.4.0"),
+            real.replace("barchan-mir 5", "barchan-mir 4").replace("0.5.0", "0.4.0"),
             "unknown op `call`",
         ),
     ];
@@ -203,8 +203,8 @@ fn schema_5_forms_are_checked() {
 /// A tuple local built on one arm of a branch and built again after it; the nested branch in `op 2.then` only makes
 /// the export schema 5, which `extract` needs. Had the Yul generator kept the first `construct` past its arm, it
 /// would return (9, 9) for (9, 5), where the MIR returns (5, 9).
-const REBUILT: &str = "rattle-evm-mir 5
-adapter rattle-evm-export 0.5.0
+const REBUILT: &str = "barchan-mir 5
+adapter barchan-export 0.5.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate probe
@@ -256,8 +256,8 @@ fn a_tuple_rebuilt_after_one_arm_reads_its_own_fields() {
 /// A tuple local built on the `then` arm and read there, and built with its fields swapped only inside a nested arm
 /// of the `else` arm. The Yul emits the `else` arm first; had it kept that arm's tuple, the `then` arm would read
 /// p1 where the MIR reads p0.
-const SWAPPED: &str = "rattle-evm-mir 5
-adapter rattle-evm-export 0.5.0
+const SWAPPED: &str = "barchan-mir 5
+adapter barchan-export 0.5.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate probe
@@ -308,8 +308,8 @@ fn a_tuple_built_in_one_arm_stays_in_it() {
 fn reassigned() -> String {
     let id = item_id(&["probe", "reassigned"]);
     format!(
-        "rattle-evm-mir 5
-adapter rattle-evm-export 0.5.0
+        "barchan-mir 5
+adapter barchan-export 0.5.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate probe
@@ -353,7 +353,7 @@ fn a_reassigned_test_local_is_decided_again() {
     let f = function(&e, "reassigned");
     assert_eq!(interpret_all(f, &e.functions, &[1, 5]), Some(vec![7]));
     let all = paths(f, &e.functions).unwrap();
-    let arms = |p: &rattle_evm::mir::analysis::WordPath| p.tests.iter().map(|(_, t)| *t).collect::<Vec<_>>();
+    let arms = |p: &barchan::mir::analysis::WordPath| p.tests.iter().map(|(_, t)| *t).collect::<Vec<_>>();
     let path = all.iter().find(|p| arms(p) == [true, true, false]).expect("a < b, then b ≥ a");
     assert!(path.guards.is_empty(), "{:?}", path.guards);
     let names = ["p0".to_owned(), "p1".to_owned()];
@@ -364,7 +364,7 @@ fn a_reassigned_test_local_is_decided_again() {
 fn chain(n: usize) -> String {
     let id = |i: usize| item_id(&["probe".to_owned(), format!("f{i}")]);
     let mut s = format!(
-        "rattle-evm-mir 5\nadapter rattle-evm-export 0.5.0\ncompiler 178810e5606b0129\nlimits max-type-depth 128\n\
+        "barchan-mir 5\nadapter barchan-export 0.5.0\ncompiler 178810e5606b0129\nlimits max-type-depth 128\n\
          crate probe\ntarget //scratch/probe:probe\nfunctions {}\n",
         n + 1
     );
@@ -394,7 +394,7 @@ fn a_doubly_calling_chain_is_checked_in_linear_time() {
     validate_export(&e).unwrap();
     let p = paths(&e.functions[0], &e.functions).unwrap();
     assert_eq!(p.len(), 1);
-    assert_eq!(p[0].results, [rattle_evm::mir::analysis::Expr::Param(0)]);
+    assert_eq!(p[0].results, [barchan::mir::analysis::Expr::Param(0)]);
 }
 
 /// `wide_mul` calling `mul_words` would close a cycle through `mul_words`'s own call.
@@ -470,7 +470,7 @@ fn published(tmp: &Path, name: &str, fixture: &str, crate_name: &str, solc: &Pat
 
 /// End to end from the real exports. Not a proved run.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_examples_run_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -489,7 +489,7 @@ fn the_examples_run_on_anvil() {
 
 /// The alternate crate selects the other helper, so it fails the `select` model on the RFC's nested rows.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_alt_crate_fails_the_select_model() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -508,7 +508,7 @@ type Mutant = (&'static str, Box<dyn Fn(&str) -> String>, String);
 /// addition, `+ (0 - bh)`, still rejects any sum above a limb. The two mutants that remove guards of that arm
 /// therefore remove the last one with another.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_matrix_catches_mutant_runtimes() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();

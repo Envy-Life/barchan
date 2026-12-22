@@ -3,7 +3,7 @@
 //! `tests/fixtures/external/CONTRACT` calls a token-like contract by address. The plan has no items, so it lowers
 //! over the hand-written `counter` export, whose functions it never calls. The tests without tools check the
 //! JSON round trip, the plan-level diagnostics and the order of the lowered call. The ignored test needs the
-//! pinned solc and Anvil (`RATTLE_EVM_SOLC`, `RATTLE_EVM_ANVIL`): it runs the plan against every answer of
+//! pinned solc and Anvil (`BARCHAN_SOLC`, `BARCHAN_ANVIL`): it runs the plan against every answer of
 //! `Double.yul` and a target without code, and expects success only for canonical return data.
 
 mod common;
@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use rattle_evm::address::Address;
-use rattle_evm::codegen::{self, abi::Mutability, abi::keccak256, abi::word, yul::object_name};
-use rattle_evm::contract::{Plan, PlanValue, Runner, Step};
-use rattle_evm::tools::anvil::{Mined, Node, Outcome};
-use rattle_evm::tools::solc::{self, Profile};
-use rattle_evm::wrapper::Wrapper;
+use barchan::address::Address;
+use barchan::codegen::{self, abi::Mutability, abi::keccak256, abi::word, yul::object_name};
+use barchan::contract::{Plan, PlanValue, Runner, Step};
+use barchan::tools::anvil::{Mined, Node, Outcome};
+use barchan::tools::solc::{self, Profile};
+use barchan::wrapper::Wrapper;
 
 use common::{load, tools};
 
@@ -170,7 +170,7 @@ fn storage(node: &Node, caller: &str, double: &str) -> Vec<[u8; 32]> {
 }
 
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn only_canonical_answers_succeed_on_anvil() {
     let (solc_path, anvil) = tools();
     let export = load(EXPORT);

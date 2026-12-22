@@ -13,7 +13,7 @@
 #   verification/check.sh --prepare-env <env-dir> [--clean]
 #   verification/check.sh --prepared-env <env-dir> <normal-args...>
 #
-# A token build needs `--deployment`: the record `rattle-evm test --record` wrote for these exact
+# A token build needs `--deployment`: the record `barchan test --record` wrote for these exact
 # artifacts. Every step of it must agree with the model and the specification (replay.sh), or the
 # check stops with DEPLOYMENT_MISMATCH.
 #
@@ -95,7 +95,7 @@ if [[ -z $prepare_env ]] && ((!multi_mode)); then
   # A token build cannot pass without its record, so refuse it before the proof build. A schema 4
   # build is the token's when it lists the token's six selectors; the pool needs no record.
   token_selectors='["0x18160ddd","0x70a08231","0xdd62ed3e","0xa9059cbb","0x095ea7b3","0x23b872dd"]'
-  if [[ -z $deployment && $(jq -c 'select(.schema? == "rattle-evm.build/4") | [.endpoints[]?.selector]' \
+  if [[ -z $deployment && $(jq -c 'select(.schema? == "barchan.build/4") | [.endpoints[]?.selector]' \
     "$artifacts/build.json" 2>/dev/null) == "$token_selectors" ]]; then
     die "a token build needs --deployment <record.json>"
   fi
@@ -153,13 +153,13 @@ else
   lake build >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; mismatch KERNEL_CHECK "lake build failed"; }
   scan=0
   grep -rnE "$forbidden_re" \
-    RattleVerify RattleVerify.lean >"$work/forbidden.txt" || scan=$?
+    BarchanVerify BarchanVerify.lean >"$work/forbidden.txt" || scan=$?
   case $scan in
     0) cat "$work/forbidden.txt" >&2; mismatch AXIOM_FORBIDDEN "the proof sources use a forbidden construct" ;;
     1) ;;
     *) die "could not scan the proof sources" ;;
   esac
-  # Replays every declaration of every RattleVerify module in the kernel, not only the final file. The replay
+  # Replays every declaration of every BarchanVerify module in the kernel, not only the final file. The replay
   # and axiom audit depend only on the built environment (and Audit.lean), so each is recorded against the
   # digest of every .olean file and the Lean version, and skipped when this checkout already checked exactly
   # that environment: mutants.sh calls check.sh once per control on the same proofs. `--clean` deletes the
@@ -179,12 +179,12 @@ else
   fi
   replayed=.lake/leanchecker-replayed
   if [[ $(cat "$replayed" 2>/dev/null) == "$environment" ]]; then
-    leanchecker_result="ok: every RattleVerify module, replayed earlier for this environment"
+    leanchecker_result="ok: every BarchanVerify module, replayed earlier for this environment"
   else
-    LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-4}" lake env leanchecker RattleVerify >"$work/leanchecker.log" 2>&1 || {
+    LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-4}" lake env leanchecker BarchanVerify >"$work/leanchecker.log" 2>&1 || {
       cat "$work/leanchecker.log" >&2; mismatch KERNEL_CHECK "leanchecker rejected the proof environment"; }
     echo "$environment" >"$replayed"
-    leanchecker_result="ok: every RattleVerify module"
+    leanchecker_result="ok: every BarchanVerify module"
   fi
   # Downgrade to a shared lock held until exit: allows concurrent readers while blocking `--clean`.
   if command -v flock >/dev/null 2>&1; then
@@ -246,23 +246,23 @@ publish_report() {
 
 # RFC 0018/0020/0022/0024: theorems over the model, Spec.Pool, and MIR-to-Yul lowering that no single
 # artifact binds. Each must pass the audit; the report lists them apart from the binding.
-unbound=(RattleVerify.Proof.DivMod.divmod_certificate RattleVerify.Proof.DivMod.certificate_unique
-  RattleVerify.Proof.DivMod.exec_divmod_certificate RattleVerify.Proof.Pool.swap_admitted
-  RattleVerify.Proof.Pool.accounting RattleVerify.Proof.Pool.accounting_fresh RattleVerify.Proof.Pool.final_burn
-  RattleVerify.Proof.Pool.approve_pool_admitted
-  RattleVerify.Evm.xrunFrom_of_runFrom RattleVerify.Proof.XExec.XHalts.ext_call
-  RattleVerify.Proof.Lowering.add_guard_2var_iff RattleVerify.Proof.Lowering.sub_guard_2var_iff
-  RattleVerify.Proof.Lowering.mul_guard_2var_iff RattleVerify.Proof.Lowering.div_rem_guard_iff
-  RattleVerify.Proof.Lowering.add_guard_const_iff RattleVerify.Proof.Lowering.sub_guard_const_iff
-  RattleVerify.Proof.Lowering.mul_guard_const_iff
-  RattleVerify.Proof.Lowering.lowerFn_eval RattleVerify.Proof.Lowering.lowerFn_correct
-  RattleVerify.Proof.Lowering.admits_iff_eval_some RattleVerify.Proof.Lowering.admits_iff_yul_returns
-  RattleVerify.Proof.Lowering.admitted_path_computes_result
-  RattleVerify.Proof.Lowering.inlineHelper_wf RattleVerify.Proof.Lowering.call_inlining_preserves_mir
-  RattleVerify.Proof.Lowering.call_inlining_preserves
-  RattleVerify.Proof.Lowering.mul_guard_fails_at_256
-  RattleVerify.Proof.Lowering.eager_arm_fails_short_circuit)
-unbound_scope="RFC 0018/0020/0022/0024: proved over RattleVerify.Evm, RattleVerify.Calls, Spec.Pool, and Proof.Lowering, checked in this run; listed apart from this binding"
+unbound=(BarchanVerify.Proof.DivMod.divmod_certificate BarchanVerify.Proof.DivMod.certificate_unique
+  BarchanVerify.Proof.DivMod.exec_divmod_certificate BarchanVerify.Proof.Pool.swap_admitted
+  BarchanVerify.Proof.Pool.accounting BarchanVerify.Proof.Pool.accounting_fresh BarchanVerify.Proof.Pool.final_burn
+  BarchanVerify.Proof.Pool.approve_pool_admitted
+  BarchanVerify.Evm.xrunFrom_of_runFrom BarchanVerify.Proof.XExec.XHalts.ext_call
+  BarchanVerify.Proof.Lowering.add_guard_2var_iff BarchanVerify.Proof.Lowering.sub_guard_2var_iff
+  BarchanVerify.Proof.Lowering.mul_guard_2var_iff BarchanVerify.Proof.Lowering.div_rem_guard_iff
+  BarchanVerify.Proof.Lowering.add_guard_const_iff BarchanVerify.Proof.Lowering.sub_guard_const_iff
+  BarchanVerify.Proof.Lowering.mul_guard_const_iff
+  BarchanVerify.Proof.Lowering.lowerFn_eval BarchanVerify.Proof.Lowering.lowerFn_correct
+  BarchanVerify.Proof.Lowering.admits_iff_eval_some BarchanVerify.Proof.Lowering.admits_iff_yul_returns
+  BarchanVerify.Proof.Lowering.admitted_path_computes_result
+  BarchanVerify.Proof.Lowering.inlineHelper_wf BarchanVerify.Proof.Lowering.call_inlining_preserves_mir
+  BarchanVerify.Proof.Lowering.call_inlining_preserves
+  BarchanVerify.Proof.Lowering.mul_guard_fails_at_256
+  BarchanVerify.Proof.Lowering.eager_arm_fails_short_circuit)
+unbound_scope="RFC 0018/0020/0022/0024: proved over BarchanVerify.Evm, BarchanVerify.Calls, Spec.Pool, and Proof.Lowering, checked in this run; listed apart from this binding"
 unbound_json=""
 load_unbound_json() {
   if [[ -n $prepared_env ]]; then
@@ -289,20 +289,20 @@ if ((multi_mode)); then
   digest_dir "$token_y_dir" "$work/token_y.sums"
   if ((exchange_mode)); then
     subcmd=bind-exchange
-    report_schema="rattle-evm.exchange-proof/1"
+    report_schema="barchan.exchange-proof/1"
     report_kind="exchange"
-    binder_desc="RattleVerify.Binder.bindExchange: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans, creation bytes and runtime bytes across all three artifact directories"
-    cli_desc="compiled execution of rattle-verify bind-exchange"
+    binder_desc="BarchanVerify.Binder.bindExchange: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans, creation bytes and runtime bytes across all three artifact directories"
+    cli_desc="compiled execution of barchan-verify bind-exchange"
     label="3-contract exchange lifecycle"
   else
     subcmd=bind-swap
-    report_schema="rattle-evm.swap-proof/1"
+    report_schema="barchan.swap-proof/1"
     report_kind="swap"
-    binder_desc="RattleVerify.Binder.bindSwap: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans and runtime bytes across all three artifact directories"
-    cli_desc="compiled execution of rattle-verify bind-swap"
+    binder_desc="BarchanVerify.Binder.bindSwap: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans and runtime bytes across all three artifact directories"
+    cli_desc="compiled execution of barchan-verify bind-swap"
     label="3-contract swap"
   fi
-  .lake/build/bin/rattle-verify "$subcmd" \
+  .lake/build/bin/barchan-verify "$subcmd" \
     "$pool_dir" "$work/pool.sums" \
     "$token_x_dir" "$work/token_x.sums" \
     "$token_y_dir" "$work/token_y.sums" \
@@ -375,7 +375,7 @@ if ((multi_mode)); then
         $binder_desc,
         $cli_desc,
         "sha256sum for artifact file integrity digests",
-        "the RattleVerify.Evm and RattleVerify.Multi Cancun-subset multi-contract model as a description of Cancun for these opcodes",
+        "the BarchanVerify.Evm and BarchanVerify.Multi Cancun-subset multi-contract model as a description of Cancun for these opcodes",
         "source proofs are claimed by each build.json and are not re-checked here"
       ],
       unbound_theorems: {
@@ -392,7 +392,7 @@ fi
 
 # --- Bind the artifacts. Digests are integrity checks; the binder compares the whole runtime. ---
 digest_dir "$artifacts" "$work/sha256sums"
-.lake/build/bin/rattle-verify bind "$artifacts" "$work/sha256sums" >"$work/binding.json"
+.lake/build/bin/barchan-verify bind "$artifacts" "$work/sha256sums" >"$work/binding.json"
 
 theorem=$(jq -r .theorem "$work/binding.json")
 kind=$(jq -r .kind "$work/binding.json")
@@ -470,7 +470,7 @@ if [[ $proof_mode == automatic ]]; then
     'def list: ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0));
     ($b[0].family) as $family |
     {
-      schema: "rattle-evm.runtime-proof/1",
+      schema: "barchan.runtime-proof/1",
       result: "proved",
       proof_mode: "automatic",
       family: $family,
@@ -478,7 +478,7 @@ if [[ $proof_mode == automatic ]]; then
       theorems: $b[0].theorems,
       theorem_axioms: $theorem_axioms,
       lean_mir_term: $b[0].lean_mir_term,
-      mir_link: "RattleVerify.AutoMir.analyze_sound",
+      mir_link: "BarchanVerify.AutoMir.analyze_sound",
       k: $b[0].k,
       kind: $b[0].kind,
       profile: { name: $b[0].profile, evm: $b[0].evm },
@@ -500,18 +500,18 @@ if [[ $proof_mode == automatic ]]; then
       hypotheses: $b[0].assumptions,
       assumptions: $b[0].assumptions,
       scope: (if $family == "stored-counter" then
-        "Automatic kernel-checked RFC 0026 proof over these exact runtime and creation bytes on the RattleVerify.Evm Cancun-subset model (runTx with fuel 256, create with fuel 8). Proves exact agreement with AutoMir.ofStoredMir on every valid single-frame call (get() and increment(), invalid slot values ≥ 256, nonzero value, malformed calldata), read-only get(), untouched slots k ≠ 0, full rollback on revert, and multi-call sequence preservation of CounterRel. Excludes gas accounting (including EIP-2200 SSTORE stipend), multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
+        "Automatic kernel-checked RFC 0026 proof over these exact runtime and creation bytes on the BarchanVerify.Evm Cancun-subset model (runTx with fuel 256, create with fuel 8). Proves exact agreement with AutoMir.ofStoredMir on every valid single-frame call (get() and increment(), invalid slot values ≥ 256, nonzero value, malformed calldata), read-only get(), untouched slots k ≠ 0, full rollback on revert, and multi-call sequence preservation of CounterRel. Excludes gas accounting (including EIP-2200 SSTORE stipend), multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
       elif $family == "pure-u16-piecewise" then
-        "Automatic kernel-checked RFC 0026 proof over these exact runtime and creation bytes on the RattleVerify.Evm Cancun-subset model (runTx with fuel 256, create with fuel 8). Proves exact agreement with AutoMir.ofPureMir derived directly from the operational semantics of the exported piecewise u16 MIR function (including strict overflow/underflow reverts, short-circuit branch evaluation, canonical 36-byte ABI decoding, untouched storage on every slot, and empty logs). Excludes gas accounting, multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
+        "Automatic kernel-checked RFC 0026 proof over these exact runtime and creation bytes on the BarchanVerify.Evm Cancun-subset model (runTx with fuel 256, create with fuel 8). Proves exact agreement with AutoMir.ofPureMir derived directly from the operational semantics of the exported piecewise u16 MIR function (including strict overflow/underflow reverts, short-circuit branch evaluation, canonical 36-byte ABI decoding, untouched storage on every slot, and empty logs). Excludes gas accounting, multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
       else
-        "Automatic kernel-checked RFC 0026 proof over these exact runtime bytes on the RattleVerify.Evm Cancun-subset model (runTx with fuel 256). Proves exact agreement with AutoMir.ofPureMir derived directly from the operational semantics of the exported MIR function (including strict overflow reverts, canonical 36-byte ABI decoding, untouched storage on every slot, and empty logs). Excludes gas accounting, multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
+        "Automatic kernel-checked RFC 0026 proof over these exact runtime bytes on the BarchanVerify.Evm Cancun-subset model (runTx with fuel 256). Proves exact agreement with AutoMir.ofPureMir derived directly from the operational semantics of the exported MIR function (including strict overflow reverts, canonical 36-byte ABI decoding, untouched storage on every slot, and empty logs). Excludes gas accounting, multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
       end),
       trusted: [
-        "RattleVerify.Binder.parseAutoMir: unproved mapping of mir.txt text to an AutoMir.Func term",
-        "RattleVerify.Binder.selectorOf: Keccak-256 ABI selector derivation checked against build.json and abi.json",
+        "BarchanVerify.Binder.parseAutoMir: unproved mapping of mir.txt text to an AutoMir.Func term",
+        "BarchanVerify.Binder.selectorOf: Keccak-256 ABI selector derivation checked against build.json and abi.json",
         "compiled execution of the binder (manifest, ABI and digest comparisons)",
         "sha256sum for integrity digests",
-        "the RattleVerify.Evm model as a description of Cancun for these opcodes",
+        "the BarchanVerify.Evm model as a description of Cancun for these opcodes",
         "profile (evm) is claimed by build.json; automatic proofs verify runtime.hex directly and do not re-run solc",
         "source proof status is claimed by build.json and is not re-checked here"
       ],
@@ -580,10 +580,10 @@ jq -n \
   'def list: ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0));
   ($b[0].kind) as $kind |
   {
-    schema: "rattle-evm.runtime-proof/1",
+    schema: "barchan.runtime-proof/1",
     result: "proved",
     theorem: $b[0].theorem,
-    mir_link: "RattleVerify.Proof.mir_agrees",
+    mir_link: "BarchanVerify.Proof.mir_agrees",
     k: $b[0].k,
     kind: $kind,
     profile: { name: $b[0].profile, evm: $b[0].evm },
@@ -604,28 +604,28 @@ jq -n \
       else
         { tag: "", note: "", roots: "roots", pfx: "token" }
       end) as $t |
-      "These exact \($t.tag)runtime and creation bytes on the RattleVerify.Evm Cancun-subset model, as single-frame transactions (runTx, create), for any hash function keccak, call value, caller, origin and address\($t.note). \($t.pfx)_create: the creation code with any constructor arguments shorter than 2^255 bytes performs Spec.Token.deploy within 200 instructions: it installs exactly the runtime, writes the supply and the holder balance and emits the issuance Transfer log, or reverts with empty data. \($t.pfx)_step: for storage that represents a ledger L on the account list K (R keccak \($t.roots) K σ L), with every account the call names in K, calldata shorter than 2^256 bytes and Distinct keccak \($t.roots) K, the runtime halts within 2000 instructions with exactly Spec.Token.tx (return or revert data, committed storage, ordered logs); the post-state represents the next ledger on K, and every slot outside the write list of the call is unchanged. \($t.pfx)_conservation and \($t.pfx)_lifecycle: over any finite sequence of such calls under one hash, after deployment on fresh storage, the balance slots of K sum to the deployed supply. Excludes gas, multi-frame execution, account state beyond one storage map, Keccak collision resistance (assumed only through Distinct), the compiler in general, MIR-to-runtime correspondence for the token, and agreement between the model and every EVM implementation beyond the replayed record."
+      "These exact \($t.tag)runtime and creation bytes on the BarchanVerify.Evm Cancun-subset model, as single-frame transactions (runTx, create), for any hash function keccak, call value, caller, origin and address\($t.note). \($t.pfx)_create: the creation code with any constructor arguments shorter than 2^255 bytes performs Spec.Token.deploy within 200 instructions: it installs exactly the runtime, writes the supply and the holder balance and emits the issuance Transfer log, or reverts with empty data. \($t.pfx)_step: for storage that represents a ledger L on the account list K (R keccak \($t.roots) K σ L), with every account the call names in K, calldata shorter than 2^256 bytes and Distinct keccak \($t.roots) K, the runtime halts within 2000 instructions with exactly Spec.Token.tx (return or revert data, committed storage, ordered logs); the post-state represents the next ledger on K, and every slot outside the write list of the call is unchanged. \($t.pfx)_conservation and \($t.pfx)_lifecycle: over any finite sequence of such calls under one hash, after deployment on fresh storage, the balance slots of K sum to the deployed supply. Excludes gas, multi-frame execution, account state beyond one storage map, Keccak collision resistance (assumed only through Distinct), the compiler in general, MIR-to-runtime correspondence for the token, and agreement between the model and every EVM implementation beyond the replayed record."
     elif $kind == "pool" then
-      "These exact pool creation and runtime bytes on the RattleVerify.Evm and RattleVerify.Calls models (one frame that calls out, the environment answering every call). pool_create: within 200 instructions, creation with any arguments shorter than 2^255 bytes installs Runtimes.pool and writes distinct nonzero tokenX and tokenY to slots 0 and 1 without touching other slots or emitting logs, reverting with empty data on nonzero value, wrong argument length, dirty addresses, zero token or duplicate tokens. Views (tokenX, tokenY, reserves, totalShares, sharesOf) and dispatch/value/length reverts: within 200 instructions, views return storage without writes or logs and malformed calls revert. swapXForY, swapYForX (within 2000 instructions) and seed, addLiquidity, removeLiquidity (within 5000 instructions): from storage holding token addresses below 2^160 at slots 0 and 1, reserves and totalShares at most CAP = 2^112 - 1, and distinct mapping slots, each endpoint matches Spec.Pool.step (return/revert data, reserve and share writes, ordered Deposit/Withdraw/Swap logs, and ordered transferFrom/transfer calls). Excludes gas, the bound token runtimes (use check.sh --exchange or --swap to discharge Env against the actual token bytecodes in Multi.lean), reentrancy, Keccak collision resistance, pool_alt, the compiler in general, MIR-to-runtime correspondence, and agreement between the model and every EVM implementation."
+      "These exact pool creation and runtime bytes on the BarchanVerify.Evm and BarchanVerify.Calls models (one frame that calls out, the environment answering every call). pool_create: within 200 instructions, creation with any arguments shorter than 2^255 bytes installs Runtimes.pool and writes distinct nonzero tokenX and tokenY to slots 0 and 1 without touching other slots or emitting logs, reverting with empty data on nonzero value, wrong argument length, dirty addresses, zero token or duplicate tokens. Views (tokenX, tokenY, reserves, totalShares, sharesOf) and dispatch/value/length reverts: within 200 instructions, views return storage without writes or logs and malformed calls revert. swapXForY, swapYForX (within 2000 instructions) and seed, addLiquidity, removeLiquidity (within 5000 instructions): from storage holding token addresses below 2^160 at slots 0 and 1, reserves and totalShares at most CAP = 2^112 - 1, and distinct mapping slots, each endpoint matches Spec.Pool.step (return/revert data, reserve and share writes, ordered Deposit/Withdraw/Swap logs, and ordered transferFrom/transfer calls). Excludes gas, the bound token runtimes (use check.sh --exchange or --swap to discharge Env against the actual token bytecodes in Multi.lean), reentrancy, Keccak collision resistance, pool_alt, the compiler in general, MIR-to-runtime correspondence, and agreement between the model and every EVM implementation."
     elif $kind == "pure" then
-      "These exact runtime bytes on the RattleVerify.Evm Cancun-subset model: for any call value, any calldata shorter than 2^256 bytes, any caller, origin, address and initial storage, execution from pc 0 with an empty stack and zeroed memory halts within 64 instructions with exactly Spec.spec k, the initial storage and no logs. Excludes gas, creation code, deployment, the compiler in general, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
+      "These exact runtime bytes on the BarchanVerify.Evm Cancun-subset model: for any call value, any calldata shorter than 2^256 bytes, any caller, origin, address and initial storage, execution from pc 0 with an empty stack and zeroed memory halts within 64 instructions with exactly Spec.spec k, the initial storage and no logs. Excludes gas, creation code, deployment, the compiler in general, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
     else
-      "These exact runtime and creation bytes on the RattleVerify.Evm Cancun-subset model, as one single-frame transaction (runTx): for any call value, any calldata shorter than 2^256 bytes, any caller, origin, address and initial storage, the runtime halts within 64 instructions with exactly the reference effect (" + (if $kind == "caller" then "Spec.callerStep for the bound address: storage unchanged, no logs, origin ignored" else "Spec.stored k: return or revert data and the committed slot 0, every other slot unchanged, no logs" end) + "), and a revert restores the initial storage; the creation code returns exactly these runtime bytes, writes no storage and emits no logs. Excludes gas (including the EIP-2200 SSTORE stipend check), multi-frame execution, deployment transactions and account state beyond one storage map, the compiler in general, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
+      "These exact runtime and creation bytes on the BarchanVerify.Evm Cancun-subset model, as one single-frame transaction (runTx): for any call value, any calldata shorter than 2^256 bytes, any caller, origin, address and initial storage, the runtime halts within 64 instructions with exactly the reference effect (" + (if $kind == "caller" then "Spec.callerStep for the bound address: storage unchanged, no logs, origin ignored" else "Spec.stored k: return or revert data and the committed slot 0, every other slot unchanged, no logs" end) + "), and a revert restores the initial storage; the creation code returns exactly these runtime bytes, writes no storage and emits no logs. Excludes gas (including the EIP-2200 SSTORE stipend check), multi-frame execution, deployment transactions and account state beyond one storage map, the compiler in general, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation."
     end),
     trusted: ([
-      "RattleVerify.Binder.parseAutoMir: unproved mapping of mir.txt text to an AutoMir.Func term",
-      "RattleVerify.Binder.Profile.evm, literalFor and theoremFor: the tables tying the manifest\u0027s solc profile and MIR constant to a runtime theorem",
+      "BarchanVerify.Binder.parseAutoMir: unproved mapping of mir.txt text to an AutoMir.Func term",
+      "BarchanVerify.Binder.Profile.evm, literalFor and theoremFor: the tables tying the manifest\u0027s solc profile and MIR constant to a runtime theorem",
       "compiled execution of the binder (byte and field comparisons)",
       "sha256sum for integrity digests",
-      "the RattleVerify.Evm model as a description of Cancun for these opcodes"
+      "the BarchanVerify.Evm model as a description of Cancun for these opcodes"
     ] + (if $kind == "token" then [
-      "RattleVerify.Binder.bindToken: unproved comparison of EVM.json, the storage plan and the endpoints with the proved token configuration",
-      "replay.sh and rattle-verify replay: compiled comparison of the deployment record with the model and the specification"
+      "BarchanVerify.Binder.bindToken: unproved comparison of EVM.json, the storage plan and the endpoints with the proved token configuration",
+      "replay.sh and barchan-verify replay: compiled comparison of the deployment record with the model and the specification"
     ] elif $kind == "pool" then [
-      "RattleVerify.Binder.bindPool: unproved comparison of EVM.json, the storage plan and the endpoint list with the configuration the pool theorems read"
+      "BarchanVerify.Binder.bindPool: unproved comparison of EVM.json, the storage plan and the endpoint list with the configuration the pool theorems read"
     ] elif $kind == "pure" then [] else [
-      "RattleVerify.Binder.storedFor and callerFor: the tables tying the MIR constant and the configured address to a runtime theorem",
-      "RattleVerify.Binder.bindWrapped: unproved comparison of EVM.json, endpoints and abi.json with the proved configuration"
+      "BarchanVerify.Binder.storedFor and callerFor: the tables tying the MIR constant and the configured address to a runtime theorem",
+      "BarchanVerify.Binder.bindWrapped: unproved comparison of EVM.json, endpoints and abi.json with the proved configuration"
     ] end))
   }
   + { unbound_theorems: { scope: $unbound_scope, theorems: $unbound } }
@@ -633,11 +633,11 @@ jq -n \
   + (if $kind == "token" then {
       creation: { theorem: $b[0].creation_theorem, axioms: ($creation_axioms | list), creation_bytes_sha256: $creation_sha },
       lifecycle_theorems: (if $b[0].crate == "token_alt" then
-        ["RattleVerify.Proof.TokenAltCorrect.tokenAlt_correct", "RattleVerify.Proof.TokenAltCorrect.tokenAlt_conservation",
-         "RattleVerify.Proof.TokenAltCreate.create_R_alt", "RattleVerify.Proof.TokenAltCreate.tokenAlt_lifecycle"]
+        ["BarchanVerify.Proof.TokenAltCorrect.tokenAlt_correct", "BarchanVerify.Proof.TokenAltCorrect.tokenAlt_conservation",
+         "BarchanVerify.Proof.TokenAltCreate.create_R_alt", "BarchanVerify.Proof.TokenAltCreate.tokenAlt_lifecycle"]
       else
-        ["RattleVerify.Proof.TokenCorrect.token_correct", "RattleVerify.Proof.TokenStep.token_conservation",
-         "RattleVerify.Proof.TokenCreate.create_R", "RattleVerify.Proof.TokenCreate.token_lifecycle"]
+        ["BarchanVerify.Proof.TokenCorrect.token_correct", "BarchanVerify.Proof.TokenStep.token_conservation",
+         "BarchanVerify.Proof.TokenCreate.create_R", "BarchanVerify.Proof.TokenCreate.token_lifecycle"]
       end),
       hypotheses: [
         "token_step / tokenAlt_step: 2000 ≤ fuel",
@@ -651,18 +651,18 @@ jq -n \
         "token_lifecycle / tokenAlt_lifecycle: fresh storage, zero call value, deployArgs and Ledger.create succeed, holder ∈ K, K has no duplicates"
       ],
       deployment: { record: $deployment, record_sha256: $deployment_sha, replayed_steps: ($replay_steps | tonumber),
-        result: "every step agrees with RattleVerify.Evm and Spec.Token" },
+        result: "every step agrees with BarchanVerify.Evm and Spec.Token" },
       configuration: { kind: $kind, roots: (if $b[0].crate == "token_alt" then { supply: 7, balances: 3, allowances: 5 } else { supply: 0, balances: 1, allowances: 2 } end) }
     } elif $kind == "pool" then {
-      pool_theorems: ["RattleVerify.Proof.PoolCreate.pool_create",
-        "RattleVerify.Proof.PoolCorrect.swapXForY_correct", "RattleVerify.Proof.PoolCorrect.swapYForX_correct",
-        "RattleVerify.Proof.PoolCorrect.swapOk_iff_step", "RattleVerify.Proof.PoolCorrect.swapXForY_refines",
-        "RattleVerify.Proof.PoolCorrect.swapYForX_refines",
-        "RattleVerify.Proof.PoolSeed.seed_correct", "RattleVerify.Proof.PoolAdd.addLiquidity_correct",
-        "RattleVerify.Proof.PoolRemove.removeLiquidity_correct",
-        "RattleVerify.Proof.PoolViews.tokenX_correct", "RattleVerify.Proof.PoolViews.tokenY_correct",
-        "RattleVerify.Proof.PoolViews.reserves_correct", "RattleVerify.Proof.PoolViews.totalShares_correct",
-        "RattleVerify.Proof.PoolViews.sharesOf_correct"],
+      pool_theorems: ["BarchanVerify.Proof.PoolCreate.pool_create",
+        "BarchanVerify.Proof.PoolCorrect.swapXForY_correct", "BarchanVerify.Proof.PoolCorrect.swapYForX_correct",
+        "BarchanVerify.Proof.PoolCorrect.swapOk_iff_step", "BarchanVerify.Proof.PoolCorrect.swapXForY_refines",
+        "BarchanVerify.Proof.PoolCorrect.swapYForX_refines",
+        "BarchanVerify.Proof.PoolSeed.seed_correct", "BarchanVerify.Proof.PoolAdd.addLiquidity_correct",
+        "BarchanVerify.Proof.PoolRemove.removeLiquidity_correct",
+        "BarchanVerify.Proof.PoolViews.tokenX_correct", "BarchanVerify.Proof.PoolViews.tokenY_correct",
+        "BarchanVerify.Proof.PoolViews.reserves_correct", "BarchanVerify.Proof.PoolViews.totalShares_correct",
+        "BarchanVerify.Proof.PoolViews.sharesOf_correct"],
       hypotheses: [
         "pool_create: 200 ≤ fuel, args.length < 2^255",
         "views & dispatch reverts: 200 ≤ fuel, call.calldata.length < 2^256",

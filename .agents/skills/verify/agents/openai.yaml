@@ -1,4 +1,4 @@
 interface:
-  display_name: "Verify Rattle-EVM"
-  short_description: "Check Rattle-EVM claims against real outputs"
+  display_name: "Verify Barchan"
+  short_description: "Check Barchan claims against real outputs"
   default_prompt: "Use $verify to check the changed compiler behavior and identify any remaining gaps."

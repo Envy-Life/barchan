@@ -3,7 +3,7 @@ pragma solidity 0.8.30;
 
 import {ArtifactHarness} from "./ArtifactHarness.sol";
 
-/// @notice Verifies rattle-evm published artifacts (creation.hex, runtime.hex, abi.json)
+/// @notice Verifies barchan published artifacts (creation.hex, runtime.hex, abi.json)
 ///         for both step=1 (`x + 1`, `x < 255`) and step=2 (`x + 2`, `x < 254`).
 contract FirstContractTest is ArtifactHarness {
     ContractArtifacts internal artifacts;

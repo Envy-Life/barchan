@@ -1,12 +1,12 @@
 //! Pins the pure (wrapper-less) output byte for byte. RFC 0005 proves properties of these exact runtimes, so
-//! the shared dispatch refactor of RFC 0002 must leave them unchanged. `RATTLE_EVM_BLESS=1` rewrites the
+//! the shared dispatch refactor of RFC 0002 must leave them unchanged. `BARCHAN_BLESS=1` rewrites the
 //! snapshots; only do that for a deliberate, reviewed change to the pure output.
 
 mod common;
 
-use rattle_evm::codegen;
-use rattle_evm::mir::export;
-use rattle_evm::mir::validate::validate;
+use barchan::codegen;
+use barchan::mir::export;
+use barchan::mir::validate::validate;
 
 use common::{snapshot, text};
 

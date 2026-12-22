@@ -1,6 +1,6 @@
-"""Exports proved functions' MIR for rattle-evm: schema 2 (RFC 0001), or 3 to 5 as the functions need (see rattle/export).
+"""Exports proved functions' MIR for barchan: schema 2 (RFC 0001), or 3 to 5 as the functions need (see rattle/export).
 
-`rattle_evm_export` exports the MIR that Rattle checked. It declares a harness crate, NAME's crate with
+`barchan_export` exports the MIR that Rattle checked. It declares a harness crate, NAME's crate with
 `_evm_checked` appended, whose only item is an empty `main` (export/harness.rt), and runs `rattle verdict --mir`
 over the harness's theorems. A verdict reads only theorem files, and antt compares the MIR in them with what
 they prove, so the verdict's file holds the crate as its theorem has it. The exporter prints that crate, and
@@ -30,14 +30,14 @@ def _max_type_depth(words):
 
 def _require_checked(ctx):
     if ctx.var.get("checked", "off") != "off":
-        fail("rattle-evm needs every proof checked here; drop --define checked=%s" % ctx.var["checked"])
+        fail("barchan needs every proof checked here; drop --define checked=%s" % ctx.var["checked"])
 
 def _export_impl(ctx):
     _require_checked(ctx)
     crate = ctx.attr.crate
     label = crate.label
     if label.repo_name != "":
-        fail("rattle-evm exports crates of this module only, not %s" % label)
+        fail("barchan exports crates of this module only, not %s" % label)
     if len(ctx.attr.functions) != len({f: None for f in ctx.attr.functions}):
         fail("functions lists a name twice: %s" % ctx.attr.functions)
     own = [f for f in crate[CrateInfo].mir.to_list() if f.owner == label and f.extension == "rtm"]
@@ -71,7 +71,7 @@ def _export_impl(ctx):
         # The theorem is an input, so the export waits for this crate's proof even if proves_on_build is False.
         inputs = [own[0], verified, proof.theorem],
         outputs = [out],
-        mnemonic = "RattleEvmExport",
+        mnemonic = "BarchanExport",
         progress_message = "Exporting %s for the EVM" % label,
     )
     return [
@@ -114,14 +114,14 @@ def _verdict_mir(ctx, program, theorems):
         outputs = [verified, cache],
         env = MALLOC_TUNING,
         execution_requirements = {"cpu:2": "", "resources:memory:4000": ""},
-        mnemonic = "RattleEvmVerdict",
+        mnemonic = "BarchanVerdict",
         progress_message = "Checking the verdict over %s" % ctx.attr.crate.label,
     )
     return verified
 
 def _no_unproved_modules_impl(target, ctx):
     if getattr(ctx.rule.attr, "unproved", []):
-        fail("//%s:%s lists unproved modules; rattle-evm needs a fully proved crate" % (
+        fail("//%s:%s lists unproved modules; barchan needs a fully proved crate" % (
             target.label.package,
             target.label.name,
         ))
@@ -129,37 +129,37 @@ def _no_unproved_modules_impl(target, ctx):
 
 _no_unproved_modules = aspect(implementation = _no_unproved_modules_impl)
 
-_rattle_evm_export = rule(
-    doc = "Functions of a proved crate, in rattle-evm's MIR export format, as a verdict checked them.",
+_barchan_export = rule(
+    doc = "Functions of a proved crate, in barchan's MIR export format, as a verdict checked them.",
     implementation = _export_impl,
     attrs = LIMIT_ATTRIBUTES | {
         # Requiring ProofInfo refuses `proved = False` crates, which don't provide it.
         "crate": attr.label(mandatory = True, providers = [CrateInfo, ProofInfo], aspects = [_no_unproved_modules]),
         "functions": attr.string_list(mandatory = True, allow_empty = False),
         "harness": attr.label(mandatory = True, providers = [ProofInfo]),
-        "_exporter": attr.label(default = "//export:rattle_evm_export", executable = True, cfg = "exec"),
+        "_exporter": attr.label(default = "//export:barchan_export", executable = True, cfg = "exec"),
         # A verdict takes our Linux logic; upstream's verdict step does the same for a crate with the default logic.
         "_logic": attr.label(default = "@rattle//bazel:checked_linux_logic", providers = [LogicInfo]),
         "_rattle": attr.label(default = "@rattle//bazel:rattle", executable = True, cfg = "exec"),
     },
 )
 
-def rattle_evm_export(name, crate, functions, harness = None, **kwargs):
-    """Functions of a proved crate, in rattle-evm's MIR export format, as a verdict checked them.
+def barchan_export(name, crate, functions, harness = None, **kwargs):
+    """Functions of a proved crate, in barchan's MIR export format, as a verdict checked them.
 
     Also declares the harness crate `<crate>_evm_checked` in this package, which the verdict needs. So a package
     can export a crate only once: a second export of the same crate declares that target again and fails when
     the package loads. Pass `harness` to one of them to share the first one's harness.
 
     Args:
-      name: the target's name; rattle-evm reads the one named `evm`.
+      name: the target's name; barchan reads the one named `evm`.
       crate: the proved rattle_library to export.
       functions: the names of the functions to export.
       harness: another harness crate, for scripts/failure-cases.sh. It must still cover the crate's theorem.
       **kwargs: other attributes of the export rule.
     """
     if harness:
-        _rattle_evm_export(name = name, crate = crate, functions = functions, harness = harness, **kwargs)
+        _barchan_export(name = name, crate = crate, functions = functions, harness = harness, **kwargs)
         return
     harness = native.package_relative_label(crate).name + "_evm_checked"
     rattle_library(
@@ -171,7 +171,7 @@ def rattle_evm_export(name, crate, functions, harness = None, **kwargs):
         deps = [crate],
         visibility = ["//visibility:private"],
     )
-    _rattle_evm_export(name = name, crate = crate, functions = functions, harness = ":" + harness, **kwargs)
+    _barchan_export(name = name, crate = crate, functions = functions, harness = ":" + harness, **kwargs)
 
 def _proved_impl(ctx):
     _require_checked(ctx)
@@ -181,7 +181,7 @@ def _proved_impl(ctx):
         OutputGroupInfo(theorem = depset([proof.theorem])),
     ]
 
-rattle_evm_proved = rule(
+barchan_proved = rule(
     doc = "The theorem of a proved crate, built only if it and everything below it proved.",
     implementation = _proved_impl,
     attrs = {"crate": attr.label(mandatory = True, providers = [ProofInfo])},
@@ -201,12 +201,12 @@ head -n 1 "$3" | grep -qx 'returned 0' || { echo "the host harness ended with: $
         inputs = mir,
         tools = [rattle],
         outputs = [table, outcome],
-        mnemonic = "RattleEvmTable",
+        mnemonic = "BarchanTable",
         progress_message = "Running %s in Rattle's interpreter" % program.label,
     )
     return [DefaultInfo(files = depset([table])), OutputGroupInfo(table = depset([table]))]
 
-rattle_evm_table = rule(
+barchan_table = rule(
     doc = "Runs a program's MIR in Rattle's interpreter, and keeps what it prints.",
     implementation = _table_impl,
     attrs = LIMIT_ATTRIBUTES | {

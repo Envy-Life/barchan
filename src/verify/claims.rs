@@ -1,4 +1,4 @@
-//! Independent seven-claim verification (`rattle-evm verify`) for RFC 0026.
+//! Independent seven-claim verification (`barchan verify`) for RFC 0026.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
@@ -29,8 +29,8 @@ use crate::tools::bazel::{self, Bazel, BuildFailure, CrateDir};
 use crate::tools::solc::{self, Profile};
 use crate::wrapper::{self, Wrapper, WrapperFile};
 
-/// JSON schema identifier for multi-claim verification reports produced by `rattle-evm verify`.
-pub const VERIFICATION_SCHEMA: &str = "rattle-evm.verification/1";
+/// JSON schema identifier for multi-claim verification reports produced by `barchan verify`.
+pub const VERIFICATION_SCHEMA: &str = "barchan.verification/1";
 
 /// Ordered names of the seven independent verification claims.
 pub const CLAIM_NAMES: [&str; 7] = [
@@ -64,7 +64,7 @@ const UNSUPPORTED_LEAN_CODES: [&str; 13] = [
     "MIR_LOCALS",
 ];
 
-/// The `rattle_evm_export` target name built in every crate's `BUILD.bazel`.
+/// The `barchan_export` target name built in every crate's `BUILD.bazel`.
 const EXPORT_TARGET: &str = "evm";
 
 /// Outcome state of one independent verification claim.
@@ -150,9 +150,9 @@ pub enum DeploymentTarget {
     CodeFile(PathBuf),
 }
 
-/// Configuration for independent multi-claim verification (`rattle-evm verify`).
+/// Configuration for independent multi-claim verification (`barchan verify`).
 pub struct VerifyOptions<'a> {
-    /// Committed project directory (standalone `rattle-evm.json` project or in-repo crate).
+    /// Committed project directory (standalone `barchan.json` project or in-repo crate).
     pub project_dir: &'a Path,
     /// Portable evidence bundle directory (with `evidence.json`) or raw artifact directory (with `build.json`).
     pub evidence_path: &'a Path,
@@ -164,7 +164,7 @@ pub struct VerifyOptions<'a> {
     pub skip_lean: bool,
     /// Fail overall verdict unless `lean_runtime_proof` passes (even for unsupported program families).
     pub require_lean_proof: bool,
-    /// Optional path to write the structured `rattle-evm.verification/1` JSON report.
+    /// Optional path to write the structured `barchan.verification/1` JSON report.
     pub out_report: Option<&'a Path>,
     /// Path to pinned `solc`.
     pub solc: &'a Path,
@@ -178,7 +178,7 @@ pub struct VerifyOptions<'a> {
     pub verification: Option<&'a Path>,
 }
 
-/// Complete structured outcome of `rattle-evm verify`.
+/// Complete structured outcome of `barchan verify`.
 #[derive(Debug, Clone)]
 pub struct VerifyReport {
     /// Overall verdict: `true` iff every checked claim passed and every required claim passed.
@@ -191,11 +191,11 @@ pub struct VerifyReport {
     pub failed_claims: Vec<&'static str>,
     /// Names of claims with status `"unchecked"`.
     pub unchecked_claims: Vec<&'static str>,
-    /// Full `rattle-evm.verification/1` JSON report.
+    /// Full `barchan.verification/1` JSON report.
     pub json: Value,
 }
 
-/// Bazel workspace overlay and `--output_base` for `rattle-evm verify`.
+/// Bazel workspace overlay and `--output_base` for `barchan verify`.
 ///
 /// When `!no_cache` and no explicit `--bazel-output-base` is given, tries a non-blocking lock on
 /// `<default_bazel_cache_dir()>/verify.lock` to reuse a warm server across sequential runs; on lock
@@ -225,7 +225,7 @@ impl VerifyWorkspace {
         }
 
         let tempdir =
-            ScratchDir::new("rattle-evm-verify-").context("could not create temporary verification workspace")?;
+            ScratchDir::new("barchan-verify-").context("could not create temporary verification workspace")?;
         let workspace_dir = tempdir.path().join("workspace");
         let overlay_module = project::prepare_workspace_overlay(&workspace_dir, canonical_module)?;
         let (output_base, shutdown_on_drop) = match explicit_output_base.filter(|_| !no_cache) {
@@ -1003,7 +1003,7 @@ fn check_source_proof_inner(
     ))
 }
 
-/// Stages either a standalone `rattle-evm.json` project or an in-repo crate into `overlay_module`.
+/// Stages either a standalone `barchan.json` project or an in-repo crate into `overlay_module`.
 fn stage_into_workspace(project_dir: &Path, overlay_module: &Path) -> Result<(CrateDir, Vec<(String, String)>)> {
     if ProjectManifest::is_project(project_dir)? {
         let canon = project_dir.canonicalize().with_context(|| format!("no project at {}", project_dir.display()))?;
@@ -1495,7 +1495,7 @@ fn run_lean_subprocess(
     })?;
 
     let check_sh = verification_dir.join("check.sh");
-    let report_parent = ScratchDir::new("rattle-evm-lean-").map_err(|err| {
+    let report_parent = ScratchDir::new("barchan-lean-").map_err(|err| {
         ClaimOutcome::fail_err("LEAN_CHECK_ERROR", format!("could not create temp dir: {err:#}"), json!({}))
     })?;
     let report_dir = report_parent.path().join("report");

@@ -1,20 +1,20 @@
 //! RFC 0006: storage positions and the Anvil transaction tools that stateful contracts rely on.
 //!
 //! `layout_matches_the_recorded_vectors` needs no tools: it checks `layout::nested` against `layout.txt`.
-//! The ignored tests need the pinned solc and Anvil (`RATTLE_EVM_SOLC`, `RATTLE_EVM_ANVIL`).
+//! The ignored tests need the pinned solc and Anvil (`BARCHAN_SOLC`, `BARCHAN_ANVIL`).
 //! `layout_vectors_come_from_solc` records where solc's own layout (`Layout.sol`) stores each entry and
-//! compares it with `layout.txt`; `RATTLE_EVM_BLESS=1` rewrites the file. `transactions_from_any_sender`
+//! compares it with `layout.txt`; `BARCHAN_BLESS=1` rewrites the file. `transactions_from_any_sender`
 //! exercises impersonated senders, logs, late reverts, failed creation and 32-byte slots with `Probe.yul`.
 
 mod common;
 
 use std::path::Path;
 
-use rattle_evm::address::Address;
-use rattle_evm::codegen::abi::{keccak256, word};
-use rattle_evm::layout;
-use rattle_evm::tools::anvil::Node;
-use rattle_evm::tools::solc::{self, Profile};
+use barchan::address::Address;
+use barchan::codegen::abi::{keccak256, word};
+use barchan::layout;
+use barchan::tools::anvil::Node;
+use barchan::tools::solc::{self, Profile};
 
 use common::{fixture, snapshot};
 
@@ -70,7 +70,7 @@ fn compile_layout(solc_path: &Path) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn layout_vectors_come_from_solc() {
     let (solc, anvil) = common::tools();
     let node = Node::start(&anvil).unwrap();
@@ -100,7 +100,7 @@ fn layout_vectors_come_from_solc() {
 }
 
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn transactions_from_any_sender() {
     let yul =
         std::fs::read_to_string(fixture("stateful/Probe.yul")).unwrap().replace("__MAP_SLOT__", layout::MAP_SLOT_YUL);

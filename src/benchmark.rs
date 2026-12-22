@@ -35,8 +35,8 @@ use crate::tools::solc::{self, Profile};
 
 pub use suite::{MeasuredStep, Suite, suite};
 
-/// The schema of the structured JSON report written by `rattle-evm benchmark`.
-pub const BENCHMARK_SCHEMA: &str = "rattle-evm.benchmark/1";
+/// The schema of the structured JSON report written by `barchan benchmark`.
+pub const BENCHMARK_SCHEMA: &str = "barchan.benchmark/1";
 
 /// Independent RFC 0018 oracle for the pool and `ReferencePool.sol`.
 pub const POOL_ORACLE: &str = "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5";
@@ -326,7 +326,7 @@ pub fn run(cfg: &Config<'_>) -> Result<BenchmarkReport> {
     })
 }
 
-/// Checks that two `rattle-evm.deployments/1` records ran identical chain metadata, addresses, constructor
+/// Checks that two `barchan.deployments/1` records ran identical chain metadata, addresses, constructor
 /// arguments, calldata, statuses, outputs and logs on every step, and builds the per-operation gas comparison.
 pub fn compare_records(
     name: &str,

@@ -5,9 +5,9 @@
 //! holds that phase's pure `CONTRACT`, which passes each quotient's certificate as arguments, its `ORACLE` of
 //! word models and its `VECTORS`. The pool crate itself is now the stateful contract, tested by its `SCENARIOS`.
 //!
-//! Most tests need no tools. The `#[ignore]`d tests need the pinned solc and Anvil (`RATTLE_EVM_SOLC`,
-//! `RATTLE_EVM_ANVIL`): they run the pure plan's matrix over the real export, the fee-less mutant model and
-//! mutant runtimes that the matrix must reject. They are not proved runs: `rattle-evm test
+//! Most tests need no tools. The `#[ignore]`d tests need the pinned solc and Anvil (`BARCHAN_SOLC`,
+//! `BARCHAN_ANVIL`): they run the pure plan's matrix over the real export, the fee-less mutant model and
+//! mutant runtimes that the matrix must reject. They are not proved runs: `barchan test
 //! rattle/examples/pool` proves the items and runs them inside the pool contract.
 
 mod common;
@@ -16,15 +16,15 @@ use std::path::{Path, PathBuf};
 
 use num_bigint::BigUint;
 
+use barchan::evmtest;
+use barchan::mir::analysis::paths;
+use barchan::mir::export::{self, Export};
+use barchan::mir::interp::interpret_all;
+use barchan::mir::validate::validate_export;
+use barchan::oracle::Oracle;
+use barchan::vectors::Vectors;
+use barchan::wrapper::Wrapper;
 use common::{edit_fn, publish, swap_bytecode, text, tools};
-use rattle_evm::evmtest;
-use rattle_evm::mir::analysis::paths;
-use rattle_evm::mir::export::{self, Export};
-use rattle_evm::mir::interp::interpret_all;
-use rattle_evm::mir::validate::validate_export;
-use rattle_evm::oracle::Oracle;
-use rattle_evm::vectors::Vectors;
-use rattle_evm::wrapper::Wrapper;
 
 const POOL: &str = "pool/real-pool";
 const CAP: u128 = (1 << 112) - 1;
@@ -193,7 +193,7 @@ fn published(tmp: &Path, name: &str, solc: &Path) -> PathBuf {
 
 /// End to end from the real export. Not a proved run.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_pure_plan_runs_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -208,7 +208,7 @@ fn the_pure_plan_runs_on_anvil() {
 /// A fee-less quote pays 909 on the first row, and the vectors tell it apart from the contract on that row
 /// and the 906 row: the contract rejects the fee-less certificate and accepts the true one.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_feeless_model_fails_the_matrix() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -224,7 +224,7 @@ type Mutant = (&'static str, Box<dyn Fn(&str) -> String>, &'static str);
 
 /// Mutant runtimes: each drops or changes one check, and the matrix must report the named call.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_matrix_catches_mutant_runtimes() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();

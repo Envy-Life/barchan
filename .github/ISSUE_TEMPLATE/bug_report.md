@@ -8,7 +8,7 @@ labels: bug
 
 **Commands:** every command from a clean checkout, in order.
 
-**Tools:** the output of `target/debug/rattle-evm doctor`, or which tools you skipped.
+**Tools:** the output of `target/debug/barchan doctor`, or which tools you skipped.
 
 **Expected:** what should happen, and how you derived it without the compiler (an oracle line, a hand calculation, a Solidity reference).
 

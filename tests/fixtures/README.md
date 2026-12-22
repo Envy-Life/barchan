@@ -4,7 +4,7 @@ Every fixture is one of three kinds. Keep the kind visible in its file name or i
 
 - **Real exports** (`real-*.txt`) came from the pinned Rattle through `rattle/export`. Their header records the compiler hash, and their README gives the command that produced them. Only a real export shows that the exporter and the translator agree. Regenerate them when the format, the exporter or the Rattle pin changes.
 - **Synthetic inputs** are hand-written, or derived from a real export by a named textual edit in the test. They exercise the parser and the translator on cases Rattle does not produce, and show nothing about the exporter.
-- **Independent expectations** are not compiler output: a Solidity reference, values recorded with solc or `cast`, or a snapshot of output that was reviewed once and must not change silently. Snapshots are rewritten only by `RATTLE_EVM_BLESS=1 cargo test --locked --test <name>` for a deliberate, explained change.
+- **Independent expectations** are not compiler output: a Solidity reference, values recorded with solc or `cast`, or a snapshot of output that was reviewed once and must not change silently. Snapshots are rewritten only by `BARCHAN_BLESS=1 cargo test --locked --test <name>` for a deliberate, explained change.
 
 | Directory | Kind | Used by |
 | --- | --- | --- |
@@ -24,7 +24,7 @@ Every fixture is one of three kinds. Keep the kind visible in its file name or i
 
 ## The files in this directory
 
-These files are in the adapter's export format, schema `rattle-evm-mir 2`, which `src/mir/export.rs` documents.
+These files are in the adapter's export format, schema `barchan-mir 2`, which `src/mir/export.rs` documents.
 
 | File | Provenance |
 |---|---|
@@ -33,4 +33,4 @@ These files are in the adapter's export format, schema `rattle-evm-mir 2`, which
 
 Only the real export shows that the adapter and the translator agree. The hand-written files are not `.rtm` output and do not satisfy the RFC's "a real `.rtm` fixture drives code generation" criterion.
 
-`pure/` holds the Yul and ABI that the translator generates from `counter.txt`, `add_two.txt`, `steps.txt` and `real-counter.txt`, captured at `6f3a979` before the RFC 0002 dispatch refactor. `tests/pure_output.rs` keeps the pure output byte-identical for RFC 0005. Rewrite them with `RATTLE_EVM_BLESS=1 cargo test --locked --test pure_output` only for a deliberate change to the pure output.
+`pure/` holds the Yul and ABI that the translator generates from `counter.txt`, `add_two.txt`, `steps.txt` and `real-counter.txt`, captured at `6f3a979` before the RFC 0002 dispatch refactor. `tests/pure_output.rs` keeps the pure output byte-identical for RFC 0005. Rewrite them with `BARCHAN_BLESS=1 cargo test --locked --test pure_output` only for a deliberate change to the pure output.

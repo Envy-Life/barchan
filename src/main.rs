@@ -10,36 +10,36 @@ use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-use rattle_evm::artifacts::{self, Built, sha256_hex};
-use rattle_evm::codegen;
-use rattle_evm::contract::{Plan, Runner};
-use rattle_evm::diagnostics::{
+use barchan::artifacts::{self, Built, sha256_hex};
+use barchan::codegen;
+use barchan::contract::{Plan, Runner};
+use barchan::diagnostics::{
     self, ArtifactReport, Category, Diagnostic, OutputFormat, Report, Stage, ToolVersions, VerificationLayer,
 };
-use rattle_evm::diff;
-use rattle_evm::diff::exec::Fault;
-use rattle_evm::diff::r#gen::InputMode;
-use rattle_evm::diff::repro::Reproducer;
-use rattle_evm::evmtest::ArtifactSet;
-use rattle_evm::evmtest::plan::{self as word_plan, HostRows};
-use rattle_evm::guard;
-use rattle_evm::inputs::{self, digest};
-use rattle_evm::mir::analysis::{self, Model};
-use rattle_evm::mir::export::{self, CompilerHash, Export};
-use rattle_evm::mir::validate::validate_export;
-use rattle_evm::oracle::Oracle;
-use rattle_evm::project::{self, ArtifactStatus, Freshness, InitConflict, ProjectManifest};
-use rattle_evm::scenarios::{Deployments, Scenarios, SetSource, Sets, sets};
-use rattle_evm::tools::bazel::{self, Bazel, BuildFailure, CrateDir, DiskCache, TempOutputBase};
-use rattle_evm::tools::solc::{self, Profile};
-use rattle_evm::tools::{Tool, anvil, forge};
-use rattle_evm::vectors::Vectors;
-use rattle_evm::verify::{self, ClaimStatus, DeploymentTarget, EvidenceOptions, VerifyOptions};
-use rattle_evm::watch::{self, Snapshot, StatCache, WatchConfig, WatchTarget};
-use rattle_evm::wrapper::{Source, Wrapper, WrapperFile};
-use rattle_evm::{RATTLE_REVISION, benchmark, evmtest};
+use barchan::diff;
+use barchan::diff::exec::Fault;
+use barchan::diff::r#gen::InputMode;
+use barchan::diff::repro::Reproducer;
+use barchan::evmtest::ArtifactSet;
+use barchan::evmtest::plan::{self as word_plan, HostRows};
+use barchan::guard;
+use barchan::inputs::{self, digest};
+use barchan::mir::analysis::{self, Model};
+use barchan::mir::export::{self, CompilerHash, Export};
+use barchan::mir::validate::validate_export;
+use barchan::oracle::Oracle;
+use barchan::project::{self, ArtifactStatus, Freshness, InitConflict, ProjectManifest};
+use barchan::scenarios::{Deployments, Scenarios, SetSource, Sets, sets};
+use barchan::tools::bazel::{self, Bazel, BuildFailure, CrateDir, DiskCache, TempOutputBase};
+use barchan::tools::solc::{self, Profile};
+use barchan::tools::{Tool, anvil, forge};
+use barchan::vectors::Vectors;
+use barchan::verify::{self, ClaimStatus, DeploymentTarget, EvidenceOptions, VerifyOptions};
+use barchan::watch::{self, Snapshot, StatCache, WatchConfig, WatchTarget};
+use barchan::wrapper::{Source, Wrapper, WrapperFile};
+use barchan::{RATTLE_REVISION, benchmark, evmtest};
 
-/// The `rattle_evm_export` target that each crate's BUILD.bazel declares.
+/// The `barchan_export` target that each crate's BUILD.bazel declares.
 const EXPORT_TARGET: &str = "evm";
 
 /// Error substrings from `project::validate_name` / `derive_name` that indicate invalid CLI usage.
@@ -61,19 +61,19 @@ struct Cli {
 
 #[derive(Args, Clone)]
 struct Tools {
-    #[arg(long, env = "RATTLE_EVM_SOLC")]
+    #[arg(long, env = "BARCHAN_SOLC")]
     solc: Option<PathBuf>,
-    #[arg(long, env = "RATTLE_EVM_BAZEL")]
+    #[arg(long, env = "BARCHAN_BAZEL")]
     bazel: Option<PathBuf>,
-    #[arg(long, env = "RATTLE_EVM_ANVIL")]
+    #[arg(long, env = "BARCHAN_ANVIL")]
     anvil: Option<PathBuf>,
-    #[arg(long, env = "RATTLE_EVM_FORGE")]
+    #[arg(long, env = "BARCHAN_FORGE")]
     forge: Option<PathBuf>,
     /// Compiler `rattle/` Bazel module for standalone author projects (auto-discovered when omitted).
-    #[arg(long, env = "RATTLE_EVM_MODULE")]
+    #[arg(long, env = "BARCHAN_MODULE")]
     module: Option<PathBuf>,
     /// Optional isolated Bazel `--output_base` directory (for clean-build checks without touching the warm cache).
-    #[arg(long, env = "RATTLE_EVM_BAZEL_OUTPUT_BASE")]
+    #[arg(long, env = "BARCHAN_BAZEL_OUTPUT_BASE")]
     bazel_output_base: Option<PathBuf>,
 }
 
@@ -128,7 +128,7 @@ struct BuildOptions {
 
 #[derive(Args)]
 struct VerifyArgs {
-    /// Committed project directory (`rattle-evm.json` project or in-repo crate).
+    /// Committed project directory (`barchan.json` project or in-repo crate).
     project_dir: PathBuf,
     /// Portable evidence bundle directory (`evidence.json`) or raw artifact directory (`build.json`).
     #[arg(long)]
@@ -143,7 +143,7 @@ struct VerifyArgs {
     #[arg(long)]
     deployed_code_file: Option<PathBuf>,
     /// Disable shared Bazel disk cache (`--disk_cache=`) for zero-shared-cache reproduction.
-    #[arg(long, env = "RATTLE_EVM_NO_CACHE")]
+    #[arg(long, env = "BARCHAN_NO_CACHE")]
     no_cache: bool,
     /// Skip `verification/check.sh` Lean runtime proof (reported as `unchecked`).
     #[arg(long)]
@@ -152,9 +152,9 @@ struct VerifyArgs {
     #[arg(long)]
     require_lean_proof: bool,
     /// Optional `verification/` directory holding `check.sh` (auto-discovered when omitted).
-    #[arg(long, env = "RATTLE_EVM_VERIFICATION")]
+    #[arg(long, env = "BARCHAN_VERIFICATION")]
     verification: Option<PathBuf>,
-    /// Optional path to write the structured `rattle-evm.verification/1` JSON report.
+    /// Optional path to write the structured `barchan.verification/1` JSON report.
     #[arg(long)]
     out: Option<PathBuf>,
     #[command(flatten)]
@@ -175,7 +175,7 @@ impl VerifyArgs {
 
 #[derive(Args, Clone)]
 struct Target {
-    /// A standalone project (`rattle-evm.json`) or a Rattle library crate inside `rattle/` (e.g.
+    /// A standalone project (`barchan.json`) or a Rattle library crate inside `rattle/` (e.g.
     /// `rattle/examples/counter`). Defaults to the current directory.
     #[arg(default_value = ".")]
     crate_dir: PathBuf,
@@ -262,7 +262,7 @@ struct DiffArgs {
     /// Controlled opt-in fault injection for disposable self-checks.
     #[arg(long, value_enum, default_value_t = FaultArg::None)]
     fault: FaultArg,
-    /// Output directory for `report.json`, `report.md`, and saved `rattle-evm.repro/1` bundles.
+    /// Output directory for `report.json`, `report.md`, and saved `barchan.repro/1` bundles.
     #[arg(long)]
     out: Option<PathBuf>,
     /// Skip `solc` and Anvil execution, running only spec, validator, analysis, interpreter, and Yul codegen.
@@ -282,7 +282,7 @@ enum Cmd {
         /// Directory to initialize (defaults to the current directory).
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// Crate name to write into `rattle-evm.json` (defaults to the directory name).
+        /// Crate name to write into `barchan.json` (defaults to the directory name).
         #[arg(long)]
         name: Option<String>,
     },
@@ -301,7 +301,7 @@ enum Cmd {
         #[arg(long)]
         clean: bool,
         /// Disable Bazel's shared disk cache (`--disk_cache=`) and use a fresh temporary output base.
-        #[arg(long, env = "RATTLE_EVM_NO_CACHE")]
+        #[arg(long, env = "BARCHAN_NO_CACHE")]
         no_cache: bool,
     },
     /// `build`, run the functions in Rattle's interpreter, then run the call matrix on a disposable Anvil node.
@@ -314,16 +314,16 @@ enum Cmd {
         #[arg(long)]
         clean: bool,
         /// Disable Bazel's shared disk cache (`--disk_cache=`) and use a fresh temporary output base.
-        #[arg(long, env = "RATTLE_EVM_NO_CACHE")]
+        #[arg(long, env = "BARCHAN_NO_CACHE")]
         no_cache: bool,
-        /// For a stateful contract plan (RFC 0006): write the `rattle-evm.deployment/1` record of every
+        /// For a stateful contract plan (RFC 0006): write the `barchan.deployment/1` record of every
         /// transaction here, outside the artifact directory, if every check passes.
         #[arg(long)]
         record: Option<PathBuf>,
     },
     /// Package a current, proved build into a self-contained portable evidence bundle (RFC 0026).
     Evidence {
-        /// A standalone project (`rattle-evm.json`) or an in-repo crate. Defaults to the current directory.
+        /// A standalone project (`barchan.json`) or an in-repo crate. Defaults to the current directory.
         #[arg(default_value = ".")]
         project: PathBuf,
         /// Output directory for the new portable evidence bundle (`evidence.json` + `artifacts/<crate>/`).
@@ -334,7 +334,7 @@ enum Cmd {
         build_out: Option<PathBuf>,
         #[command(flatten)]
         profile: ProfileArg,
-        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        #[arg(long, env = "BARCHAN_SOLC")]
         solc: Option<PathBuf>,
     },
     /// Independently reproduce and verify all seven claims from committed sources and evidence (RFC 0026).
@@ -364,7 +364,7 @@ enum Cmd {
         mir: PathBuf,
         #[arg(long, default_value = "out")]
         out: PathBuf,
-        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        #[arg(long, env = "BARCHAN_SOLC")]
         solc: Option<PathBuf>,
         #[command(flatten)]
         profile: ProfileArg,
@@ -388,7 +388,7 @@ enum Cmd {
         /// A SCENARIOS file with the transactions for a stateful contract plan (RFC 0006).
         #[arg(long)]
         scenarios: Option<PathBuf>,
-        /// With `--scenarios`: write the `rattle-evm.deployment/1` record here, outside DIR, if every check
+        /// With `--scenarios`: write the `barchan.deployment/1` record here, outside DIR, if every check
         /// passes. `verification/replay.sh` replays a record through the Lean model.
         #[arg(long, requires = "scenarios")]
         record: Option<PathBuf>,
@@ -396,9 +396,9 @@ enum Cmd {
         /// recorded profile is still verified by recompiling its Yul with `--solc`.
         #[arg(long = "profile", value_parser = profile_parser())]
         profile: Option<Profile>,
-        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        #[arg(long, env = "BARCHAN_SOLC")]
         solc: Option<PathBuf>,
-        #[arg(long, env = "RATTLE_EVM_ANVIL")]
+        #[arg(long, env = "BARCHAN_ANVIL")]
         anvil: Option<PathBuf>,
     },
     /// RFC 0018: run a multi-contract SCENARIOS file on several artifact sets, each under its ORACLE.
@@ -419,9 +419,9 @@ enum Cmd {
         /// Write the record of every transaction here, outside every DIR, if every check passes.
         #[arg(long)]
         record: Option<PathBuf>,
-        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        #[arg(long, env = "BARCHAN_SOLC")]
         solc: Option<PathBuf>,
-        #[arg(long, env = "RATTLE_EVM_ANVIL")]
+        #[arg(long, env = "BARCHAN_ANVIL")]
         anvil: Option<PathBuf>,
         #[command(flatten)]
         profile: ProfileArg,
@@ -449,9 +449,9 @@ enum Cmd {
         /// Optionally write the Markdown comparison tables here, outside every artifact directory.
         #[arg(long)]
         markdown: Option<PathBuf>,
-        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        #[arg(long, env = "BARCHAN_SOLC")]
         solc: Option<PathBuf>,
-        #[arg(long, env = "RATTLE_EVM_ANVIL")]
+        #[arg(long, env = "BARCHAN_ANVIL")]
         anvil: Option<PathBuf>,
         #[command(flatten)]
         profile: ProfileArg,
@@ -463,16 +463,16 @@ enum Cmd {
     },
     /// RFC 0022: run a seeded differential testing campaign across generated programs and compiler layers.
     Diff(DiffArgs),
-    /// RFC 0022: replay a saved `rattle-evm.repro/1` bundle standalone without running the original search.
+    /// RFC 0022: replay a saved `barchan.repro/1` bundle standalone without running the original search.
     Replay {
-        /// Path to a `rattle-evm.repro/1` JSON file.
+        /// Path to a `barchan.repro/1` JSON file.
         repro: PathBuf,
         /// Succeed when the recorded disagreement reproduces (for negative/fault-injection replay checks).
         #[arg(long)]
         expect_disagreement: bool,
-        #[arg(long, env = "RATTLE_EVM_SOLC")]
+        #[arg(long, env = "BARCHAN_SOLC")]
         solc: Option<PathBuf>,
-        #[arg(long, env = "RATTLE_EVM_ANVIL")]
+        #[arg(long, env = "BARCHAN_ANVIL")]
         anvil: Option<PathBuf>,
     },
 }
@@ -567,7 +567,7 @@ fn handle_cli_parse_error(err: clap::Error) -> ExitCode {
             Category::Usage,
             Stage::Config,
             "invalid command-line arguments",
-            "Run `rattle-evm --help` to see valid commands and options.",
+            "Run `barchan --help` to see valid commands and options.",
         )
         .with_cause(err.to_string().trim());
         let report = Report::failure("cli", tool_versions(None), None, diag);
@@ -624,7 +624,7 @@ fn tool_versions(explicit_module: Option<&Path>) -> ToolVersions {
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| include_str!("../rattle/.bazelversion").trim().to_owned());
     ToolVersions {
-        rattle_evm: env!("CARGO_PKG_VERSION"),
+        barchan: env!("CARGO_PKG_VERSION"),
         rattle_revision: RATTLE_REVISION,
         solc: solc::VERSION,
         anvil: anvil::VERSION,
@@ -775,11 +775,11 @@ fn run_init(dir: &Path, name: Option<&str>, format: OutputFormat) -> CmdResult {
     match project::init(dir, name) {
         Ok(res) => {
             if format == OutputFormat::Human {
-                println!("Initialized rattle-evm project `{}` in {}", res.name, res.dir.display());
+                println!("Initialized barchan project `{}` in {}", res.name, res.dir.display());
                 for file in &res.created {
                     println!("  created {}", file.display());
                 }
-                println!("next: run `rattle-evm build` or `rattle-evm test` in {}", res.dir.display());
+                println!("next: run `barchan build` or `barchan test` in {}", res.dir.display());
             }
             let created: Vec<String> = res.created.iter().map(|p| p.display().to_string()).collect();
             Ok(CommandSuccess {
@@ -799,7 +799,7 @@ fn run_init(dir: &Path, name: Option<&str>, format: OutputFormat) -> CmdResult {
                     Category::InitConflict,
                     Stage::Init,
                     format!("refused to overwrite existing files in {}", conflict.dir.display()),
-                    "Choose an empty directory or move the conflicting files before running `rattle-evm init`.",
+                    "Choose an empty directory or move the conflicting files before running `barchan init`.",
                 )
                 .with_location(files.first().map(|f| diagnostics::Location {
                     file: f.clone(),
@@ -1504,7 +1504,7 @@ fn run_diff(args: &DiffArgs, format: OutputFormat) -> CmdResult {
     Ok(CommandSuccess { verification_layer: VerificationLayer::none(), artifacts: None, result: report.to_json() })
 }
 
-/// RFC 0022: replays a saved `rattle-evm.repro/1` bundle standalone.
+/// RFC 0022: replays a saved `barchan.repro/1` bundle standalone.
 fn run_replay(repro: &Path, expect_disagreement: bool, solc: &Path, anvil: &Path, format: OutputFormat) -> CmdResult {
     let bundle = Reproducer::read_file(repro).map_err(|e| CommandFailure::new(Stage::EvmTest, e, None))?;
     let res = diff::repro::replay(&bundle, Some(solc), Some(anvil))
@@ -1668,7 +1668,7 @@ struct CheckedExport {
     harness_label: String,
 }
 
-/// Workspace state resolved for either a standalone `rattle-evm.json` project or an in-repo crate.
+/// Workspace state resolved for either a standalone `barchan.json` project or an in-repo crate.
 struct PreparedWorkspace {
     krate: CrateDir,
     source_dir: PathBuf,
@@ -2150,7 +2150,7 @@ fn read_scenarios(path: &Path) -> Result<Scenarios> {
     let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
     if Deployments::is_multi(&text) {
         bail!(
-            "{} declares contracts (RFC 0018); run it with `rattle-evm test-deployments` and an artifact set for each",
+            "{} declares contracts (RFC 0018); run it with `barchan test-deployments` and an artifact set for each",
             path.display()
         );
     }
@@ -2464,7 +2464,7 @@ fn run_doctor(tools: &Tools, format: OutputFormat) -> CmdResult {
             first_category,
             Stage::Doctor,
             format!("{failed} toolchain check(s) failed"),
-            format!("Run `{}` then re-run `rattle-evm doctor`.", actions.join(" && ")),
+            format!("Run `{}` then re-run `barchan doctor`.", actions.join(" && ")),
         )
         .with_cause(failed_summary.join("\n"))
         .with_details(Some(json!({ "module": module.display().to_string(), "checks": check_json })));

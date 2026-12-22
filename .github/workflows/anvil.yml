@@ -33,11 +33,11 @@ jobs:
           scripts/setup-toolchain.sh --evm-only
           eval "$(scripts/setup-toolchain.sh --env)"
           printf '%s\n' "$PWD/.toolchain/bin" >> "$GITHUB_PATH"
-          printf 'RATTLE_EVM_SOLC=%s\n' "$RATTLE_EVM_SOLC" >> "$GITHUB_ENV"
-          printf 'RATTLE_EVM_ANVIL=%s\n' "$RATTLE_EVM_ANVIL" >> "$GITHUB_ENV"
+          printf 'BARCHAN_SOLC=%s\n' "$BARCHAN_SOLC" >> "$GITHUB_ENV"
+          printf 'BARCHAN_ANVIL=%s\n' "$BARCHAN_ANVIL" >> "$GITHUB_ENV"
       - name: Print pinned tool versions
         run: |
-          "$RATTLE_EVM_SOLC" --version
-          "$RATTLE_EVM_ANVIL" --version
+          "$BARCHAN_SOLC" --version
+          "$BARCHAN_ANVIL" --version
       - name: Run pinned solc and Anvil integration suite
         run: cargo test --locked -- --ignored

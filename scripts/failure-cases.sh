@@ -2,15 +2,15 @@
 # RFC 0001–0003 and later acceptance: each broken input must exit nonzero with a diagnostic and publish no
 # artifacts.
 #
-# Run after `eval "$(scripts/setup-toolchain.sh --env)"`, with no other rattle-evm run in progress. It builds
+# Run after `eval "$(scripts/setup-toolchain.sh --env)"`, with no other barchan run in progress. It builds
 # throwaway crates under rattle/scratch/ and works in .toolchain/failure-cases/, deleting both. It changes no
 # tracked file. A wrong compiler pin is covered by `the_compiler_pin_admits_only_its_compiler` in
 # tests/translator.rs.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 1
-bazel=${RATTLE_EVM_BAZEL:-bazel}
-bin=$root/target/debug/rattle-evm
+bazel=${BARCHAN_BAZEL:-bazel}
+bin=$root/target/debug/barchan
 scratch=$root/rattle/scratch
 work=$root/.toolchain/failure-cases
 out=$work/out # must stay empty: no case may publish artifacts
@@ -151,9 +151,9 @@ pub fn increment(x: u8) -> u8
 substituted() { # NAME MIR-FROM PROOF-FROM
   mkdir -p "$scratch/$1/src"
   cp rattle/examples/counter/src/lib.rt "$scratch/$1/src/"
-  printf '%s\n' 'load("//:defs.bzl", "rattle_evm_export")' 'load("//scratch/subst:defs.bzl", "substituted")' '' \
+  printf '%s\n' 'load("//:defs.bzl", "barchan_export")' 'load("//scratch/subst:defs.bzl", "substituted")' '' \
     "substituted(name = \"counter\", mir_from = \"$2\", proof_from = \"$3\")" '' \
-    'rattle_evm_export(name = "evm", crate = ":counter", functions = ["increment"])' > "$scratch/$1/BUILD.bazel"
+    'barchan_export(name = "evm", crate = ":counter", functions = ["increment"])' > "$scratch/$1/BUILD.bazel"
 }
 substituted subst_mir //scratch/subst_donor:counter //examples/counter:counter
 expect_failure "MIR substituted after the check" 'counter::increment in .*differs from the MIR that the verdict checked' "$bin" build rattle/scratch/subst_mir --out "$out"
@@ -369,10 +369,10 @@ rtm=$(cd rattle && "$bazel" cquery --output=files --output_groups=mir //examples
 rtm=$root/rattle/$rtm
 verified=$(cd rattle && "$bazel" cquery --output=files --output_groups=verified //examples/counter:evm 2> /dev/null | head -1)
 verified=$root/rattle/$verified
-exporter=$(cd rattle && "$bazel" cquery --output=files 'filter("^//export:rattle_evm_export$", deps(//examples/counter:evm))' 2> /dev/null)
+exporter=$(cd rattle && "$bazel" cquery --output=files 'filter("^//export:barchan_export$", deps(//examples/counter:evm))' 2> /dev/null)
 exporter=$root/rattle/$exporter
 if [ ! -f "$rtm" ] || [ ! -f "$verified" ] || [ "$(printf '%s\n' "$exporter" | wc -l)" -ne 1 ] || [ ! -x "$exporter" ]; then
-  fail "could not find the counter's .rtm ($rtm), verified MIR ($verified) or the exporter ($exporter); run \`rattle-evm build rattle/examples/counter\` first"
+  fail "could not find the counter's .rtm ($rtm), verified MIR ($verified) or the exporter ($exporter); run \`barchan build rattle/examples/counter\` first"
 else
   export_args=(--crate counter --target //examples/counter:counter --function increment --verified "$verified" --output "$work/x")
   head -c 100 "$rtm" > "$work/truncated.rtm"

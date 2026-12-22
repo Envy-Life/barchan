@@ -18,13 +18,13 @@ use crate::tools::solc::{self, Profile};
 use crate::wrapper::{self, Wrapper, WrapperFile};
 
 /// The manifest schema of a pure contract built from a schema 2 export (RFC 0001).
-pub const SCHEMA_2: &str = "rattle-evm.build/2";
+pub const SCHEMA_2: &str = "barchan.build/2";
 /// The manifest schema of every other build: a contract with a storage (RFC 0002) or caller (RFC 0003) wrapper,
 /// or a pure contract from a schema 3 MIR export (RFC 0004). It records ordered endpoints, source items and the
 /// wrapper, `null` for the pure ABI.
-pub const SCHEMA_3: &str = "rattle-evm.build/3";
+pub const SCHEMA_3: &str = "barchan.build/3";
 /// The manifest schema of a contract plan (RFC 0010): schema 3's layout, with `wrapper` holding the plan.
-pub const SCHEMA_4: &str = "rattle-evm.build/4";
+pub const SCHEMA_4: &str = "barchan.build/4";
 
 /// Whether a manifest has schema 3's layout: ordered endpoints, source items and the saved wrapper.
 fn layered(schema: &Value) -> bool {
@@ -165,7 +165,7 @@ pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
     );
     put("proof", opts.proof.clone());
     put("inputs", inputs.into());
-    put("tools", json!({ "rattle_evm": env!("CARGO_PKG_VERSION"), "solc": solc::VERSION }));
+    put("tools", json!({ "barchan": env!("CARGO_PKG_VERSION"), "solc": solc::VERSION }));
     put("evm", evm(opts.profile));
     put("outputs", outputs.into());
     let manifest = Value::Object(manifest);
@@ -337,7 +337,7 @@ fn swap(dir: &Path, staging: &Path, old: &Path, files: &[(String, Vec<u8>)], pro
     if dir.exists() {
         let manifest = dir.join("build.json");
         if !manifest.is_file() {
-            bail!("{} exists and is not a rattle-evm artifact directory; refusing to replace it", dir.display());
+            bail!("{} exists and is not a barchan artifact directory; refusing to replace it", dir.display());
         }
         let previous: Value = serde_json::from_slice(&fs::read(&manifest)?).unwrap_or(Value::Null);
         if previous["proof"]["status"] == PROVED && !proved {
@@ -619,7 +619,7 @@ mod tests {
         fn new(tag: &str) -> Self {
             static COUNTER: AtomicU64 = AtomicU64::new(0);
             let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let dir = std::env::temp_dir().join(format!("rattle-evm-artifacts-{tag}-{}-{n}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("barchan-artifacts-{tag}-{}-{n}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             Self(dir)
         }

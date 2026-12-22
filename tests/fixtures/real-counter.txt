@@ -1,5 +1,5 @@
-rattle-evm-mir 2
-adapter rattle-evm-export 0.2.0
+barchan-mir 2
+adapter barchan-export 0.2.0
 compiler 178810e5606b0129
 limits max-type-depth 128
 crate counter

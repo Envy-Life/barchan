@@ -1,12 +1,12 @@
-rattle-evm
-Copyright 2026 the rattle-evm contributors
+barchan
+Copyright 2026 the barchan contributors
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 This repository includes Rattle as a Git submodule at vendor/rattle
 (https://github.com/anthropics/rattle, pinned at 3237c1496bb7566637d2bacf51c67d8c984d4e56).
 Rattle is Copyright 2026 Anthropic PBC and licensed under the Apache License, Version 2.0; its own
-NOTICE file lists its third-party notices. rattle-evm does not modify or redistribute Rattle's files.
+NOTICE file lists its third-party notices. barchan does not modify or redistribute Rattle's files.
 
 scripts/setup-toolchain.sh downloads solc, Bazel, Anvil (Foundry) and Lean from their projects' release
 pages at pinned versions. They are not part of this repository and keep their own licenses.

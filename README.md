@@ -1,8 +1,8 @@
-# rattle-evm
+# Barchan
 
 Can we prove a small function in [Rattle](https://github.com/anthropics/rattle) and run it as an Ethereum contract without losing what the proof says?
 
-rattle-evm is an **experimental compiler**, built for local research. It translates proved Rattle functions, and contract plans that call them, to EVM bytecode via Yul. Then it tests the bytecode on a disposable local Anvil node against an independent model. Nothing here is audited, deployed or meant for real funds. There are no releases. [Maintenance](docs/maintenance.md) describes the supported versions and what may change.
+Barchan is an **experimental compiler**, built for local research. It translates proved Rattle functions, and contract plans that call them, to EVM bytecode via Yul. Then it tests the bytecode on a disposable local Anvil node against an independent model. Nothing here is audited, deployed or meant for real funds. There are no releases. [Maintenance](docs/maintenance.md) describes the supported versions and what may change.
 
 The [example contracts](rattle/examples/README.md) range from a counter that returns 42 for 41 and reverts for 255 to a pool that swaps two ERC-20 tokens in one transaction.
 
@@ -15,8 +15,8 @@ For your first standalone contract outside this checkout (scaffolding, checked b
 The fast check needs only Rust 1.89 or later, `git` and `python3`. It runs the translator's tests on checked-in MIR exports, without Rattle, solc or Anvil, and takes seconds after Cargo has fetched its dependencies.
 
 ```sh
-git clone https://github.com/Envy-Life/rattle-evm.git
-cd rattle-evm
+git clone https://github.com/Envy-Life/barchan.git
+cd barchan
 cargo test --locked                # translator tests; 55 tests that need solc and Anvil are ignored
 python3 -I scripts/check-docs.py   # documentation links and agent entry points
 ```
@@ -32,7 +32,7 @@ Neither command changes a tracked file: Cargo writes only to its target director
 | Runtime proofs | Lean theorems, binding (including `--swap` and `--exchange`) and negative controls ([verification README](verification/README.md#commands)) | x86-64 Linux | Tens of minutes for a clean proof build; reruns reuse it | About 16 GiB with `LEAN_NUM_THREADS=1` ([measured](verification/README.md#resources)) | Not needed |
 | Full checked build | Rattle source and guard proofs for every example; `scripts/evidence-report.sh` (also scheduled on `main` in [`full-verification.yml`](.github/workflows/full-verification.yml)) | x86-64 Linux with GNU coreutils 8.31 or later | 84 minutes to bootstrap Rattle on 28 cores (upstream budgets 4 to 6 hours on 12), then minutes per example | About 32 GiB of memory; about 6 GiB for the compiler and 5 GiB of Bazel output per checkout (`>= 50 GiB` disk for full verification) | `vendor/rattle` |
 
-`scripts/setup-toolchain.sh` installs every pinned tool into the checkout's git-ignored `.toolchain/` (or into a standalone prefix outside any checkout via `scripts/setup-toolchain.sh --install <prefix>`) and checks each download against its digest. Outside the checkout or prefix it writes only a reusable copy of the compiler in `~/.cache/rattle-evm/`, and with `--rattle` it adds rustup's musl target for the bootstrap. Bazel keeps its output under `~/.cache/bazel/`.
+`scripts/setup-toolchain.sh` installs every pinned tool into the checkout's git-ignored `.toolchain/` (or into a standalone prefix outside any checkout via `scripts/setup-toolchain.sh --install <prefix>`) and checks each download against its digest. Outside the checkout or prefix it writes only a reusable copy of the compiler in `~/.cache/barchan/`, and with `--rattle` it adds rustup's musl target for the bootstrap. Bazel keeps its output under `~/.cache/bazel/`.
 
 ## Repository layout
 
@@ -50,25 +50,25 @@ Neither command changes a tracked file: Cargo writes only to its target director
 
 ## Run the full experiment
 
-You need x86-64 Linux, rustup (Rust 1.89 or later), `curl`, `git`, `python3`, GNU coreutils 8.31 or later and about 32 GiB of memory. Run `scripts/setup-toolchain.sh --info` to inspect prerequisites, pinned versions and bootstrap costs before downloading anything. Fetch the Rattle submodule first: clone with `--recurse-submodules`, or run `git submodule update --init --recursive` in an existing clone. Rattle has no prebuilt releases, so the first step [bootstraps the compiler](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source). The script keeps a copy of the compiler in `~/.cache/rattle-evm/`, so another checkout of the same revision reuses it. Running it again skips a compiler that is already built, and `--only <tool>` recovers a single missing or mismatched tool without reinstalling unrelated ones.
+You need x86-64 Linux, rustup (Rust 1.89 or later), `curl`, `git`, `python3`, GNU coreutils 8.31 or later and about 32 GiB of memory. Run `scripts/setup-toolchain.sh --info` to inspect prerequisites, pinned versions and bootstrap costs before downloading anything. Fetch the Rattle submodule first: clone with `--recurse-submodules`, or run `git submodule update --init --recursive` in an existing clone. Rattle has no prebuilt releases, so the first step [bootstraps the compiler](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/README.md#building-from-source). The script keeps a copy of the compiler in `~/.cache/barchan/`, so another checkout of the same revision reuses it. Running it again skips a compiler that is already built, and `--only <tool>` recovers a single missing or mismatched tool without reinstalling unrelated ones.
 
 ```sh
 git submodule update --init --recursive
 scripts/setup-toolchain.sh --rattle      # pinned solc, Bazel and Anvil (checksummed), then Rattle
 eval "$(scripts/setup-toolchain.sh --env)"
 cargo build --locked
-target/debug/rattle-evm doctor            # checks the checkout, the compiler and the tools
+target/debug/barchan doctor            # checks the checkout, the compiler and the tools
 out=$(mktemp -d)
-for e in rattle/examples/*/; do target/debug/rattle-evm test "${e%/}" --out "$out"; done
+for e in rattle/examples/*/; do target/debug/barchan test "${e%/}" --out "$out"; done
 scripts/failure-cases.sh
 ```
 
 The first `test` also proves Rattle's `core` library and builds the exporter, which takes a few minutes. Each run prints the Rattle proof result, the host run and the EVM results separately. `cargo test --locked` covers the translator without Rattle. The runtime proofs need Lean instead of Rattle; see the [verification README](verification/README.md).
 
-[The examples' README](rattle/examples/README.md) explains what a crate holds and how to add one. `test --record <file>` writes a `rattle-evm.deployment/1` record of every transaction, which `verification/replay.sh` replays through the Lean model. `test-artifacts --scenarios <file>` runs a `SCENARIOS` file against an existing artifact directory without Rattle, and `test-deployments` runs a multi-contract one against several ([RFC 0018](docs/rfcs/0018-wave-4-amm.md)). `rattle-evm benchmark` measures equivalent-work gas costs of Rattle `pool`, `token` and `token_alt` against `ReferencePool.sol` and `ReferenceToken.sol` on fresh Anvil deployments gated on the independent world model ([RFC 0020](docs/rfcs/0020-wave-5-swap-verification.md)). `--profile optimized` on `build`, `test`, `translate`, `test-artifacts`, `test-deployments` and `benchmark` enables solc's optimizer (or enforces it on loaded artifacts) and records it in `build.json`; Lean theorems cover the optimized `counter` and `add_two` runtimes ([RFC 0025 findings](docs/rfc-0025-findings.md)) and optimized three-contract Wave 5 swap settlement across `(pool, token, token_alt)` ([RFC 0026 findings](docs/rfc-0026-findings.md)). `rattle-evm evidence` packages a proved build into a path-free portable bundle, and `rattle-evm verify` independently reproduces source, guard, MIR-to-Lean, bytecode, Lean runtime proof and live `eth_getCode` claims from committed sources. `translate` builds only the pure contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
+[The examples' README](rattle/examples/README.md) explains what a crate holds and how to add one. `test --record <file>` writes a `barchan.deployment/1` record of every transaction, which `verification/replay.sh` replays through the Lean model. `test-artifacts --scenarios <file>` runs a `SCENARIOS` file against an existing artifact directory without Rattle, and `test-deployments` runs a multi-contract one against several ([RFC 0018](docs/rfcs/0018-wave-4-amm.md)). `barchan benchmark` measures equivalent-work gas costs of Rattle `pool`, `token` and `token_alt` against `ReferencePool.sol` and `ReferenceToken.sol` on fresh Anvil deployments gated on the independent world model ([RFC 0020](docs/rfcs/0020-wave-5-swap-verification.md)). `--profile optimized` on `build`, `test`, `translate`, `test-artifacts`, `test-deployments` and `benchmark` enables solc's optimizer (or enforces it on loaded artifacts) and records it in `build.json`; Lean theorems cover the optimized `counter` and `add_two` runtimes ([RFC 0025 findings](docs/rfc-0025-findings.md)) and optimized three-contract Wave 5 swap settlement across `(pool, token, token_alt)` ([RFC 0026 findings](docs/rfc-0026-findings.md)). `barchan evidence` packages a proved build into a path-free portable bundle, and `barchan verify` independently reproduces source, guard, MIR-to-Lean, bytecode, Lean runtime proof and live `eth_getCode` claims from committed sources. `translate` builds only the pure contract. Machine settings go to `rattle/setup.bazelrc`, which the setup script writes; put your own Bazel settings in `rattle/user.bazelrc`.
 
 ## Contributing, security and license
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how to report a bug, propose a change and supply test evidence, and what review expects. Everyone who takes part follows the [code of conduct](CODE_OF_CONDUCT.md). Do not report a security concern in a public issue; [SECURITY.md](SECURITY.md) explains how to report one. Agents start from [AGENTS.md](AGENTS.md).
 
-rattle-evm is an independent research project for local experiments only. It is licensed under the [Apache License 2.0](LICENSE); [NOTICE](NOTICE) covers Rattle and the downloaded tools.
+Barchan is an independent research project for local experiments only. It is licensed under the [Apache License 2.0](LICENSE); [NOTICE](NOTICE) covers Rattle and the downloaded tools.

@@ -2,8 +2,8 @@
 //!
 //! Most tests need no tools: they read the real exports of `rattle/examples/balance_math{,_alt}`, check the
 //! reader, validator, path analysis and guard crate, and lower the example plan. The `#[ignore]`d tests need the
-//! pinned solc and Anvil (`RATTLE_EVM_SOLC`, `RATTLE_EVM_ANVIL`). They run the example matrix and the negative
-//! controls the RFC asks for. They are not proved runs: use `rattle-evm test rattle/examples/balance_math`.
+//! pinned solc and Anvil (`BARCHAN_SOLC`, `BARCHAN_ANVIL`). They run the example matrix and the negative
+//! controls the RFC asks for. They are not proved runs: use `barchan test rattle/examples/balance_math`.
 
 mod common;
 
@@ -11,22 +11,22 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
+use barchan::artifacts;
+use barchan::codegen;
+use barchan::codegen::abi::AbiType;
+use barchan::contract::Runner;
+use barchan::evmtest::{self, plan::HostRows, plan::host_inputs};
+use barchan::guard::{guard_crate, manifest_entry, parse_word_table, word_table_crate};
+use barchan::mir::analysis::{MAX_PATHS, Model, admission, model, paths};
+use barchan::mir::export;
+use barchan::mir::interp::interpret_all;
+use barchan::mir::ir::{BinOp, IntTy, Local, Op, Operand, Ty};
+use barchan::mir::validate::validate;
+use barchan::oracle::Oracle;
+use barchan::vectors::Vectors;
+use barchan::word::limbs;
+use barchan::wrapper::Wrapper;
 use common::{example, publish, swap_bytecode, text, tools, wrapper};
-use rattle_evm::artifacts;
-use rattle_evm::codegen;
-use rattle_evm::codegen::abi::AbiType;
-use rattle_evm::contract::Runner;
-use rattle_evm::evmtest::{self, plan::HostRows, plan::host_inputs};
-use rattle_evm::guard::{guard_crate, manifest_entry, parse_word_table, word_table_crate};
-use rattle_evm::mir::analysis::{MAX_PATHS, Model, admission, model, paths};
-use rattle_evm::mir::export;
-use rattle_evm::mir::interp::interpret_all;
-use rattle_evm::mir::ir::{BinOp, IntTy, Local, Op, Operand, Ty};
-use rattle_evm::mir::validate::validate;
-use rattle_evm::oracle::Oracle;
-use rattle_evm::vectors::Vectors;
-use rattle_evm::word::limbs;
-use rattle_evm::wrapper::Wrapper;
 
 const MATH: &str = "contract/real-balance_math";
 const ALT: &str = "contract/real-balance_math_alt";
@@ -111,7 +111,7 @@ fn schema_4_forms_are_checked() {
             edit(&real, "op 9 return copy 6", "op 9 return copy 8"),
             "op 9: returns a u128, but the function returns (u128, u128, u128, u128)",
         ),
-        ("a schema 3 header", edit(&real, "rattle-evm-mir 4", "rattle-evm-mir 3"), "adapter"),
+        ("a schema 3 header", edit(&real, "barchan-mir 4", "barchan-mir 3"), "adapter"),
         (
             "a wrapping multiplication",
             edit(
@@ -490,7 +490,7 @@ fn published(tmp: &Path, name: &str, fixture: &str, solc: &Path) -> PathBuf {
 
 /// End to end from the real exports. Not a proved run.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_examples_run_on_anvil() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -509,7 +509,7 @@ fn the_examples_run_on_anvil() {
 
 /// The second fixture changes the expected result: `balance_math_alt` fails against `transfer`.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_alt_crate_fails_the_transfer_model() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -527,7 +527,7 @@ fn the_alt_crate_fails_the_transfer_model() {
 
 /// Mutant runtimes: each differs from the published Yul in one place and the matrix must report it.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn the_matrix_catches_mutant_runtimes() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
@@ -569,7 +569,7 @@ fn the_matrix_catches_mutant_runtimes() {
 
 /// A host table with one value changed is rejected, and the unchanged one passes.
 #[test]
-#[ignore = "needs the pinned solc and Anvil in RATTLE_EVM_SOLC and RATTLE_EVM_ANVIL"]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn a_changed_host_row_is_rejected() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();

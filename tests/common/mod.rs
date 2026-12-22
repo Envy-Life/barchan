@@ -9,13 +9,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use rattle_evm::artifacts::{self, Options};
-use rattle_evm::codegen::abi::Abi;
-use rattle_evm::codegen::yul;
-use rattle_evm::mir::export::{self, Export};
-use rattle_evm::mir::validate::validate;
-use rattle_evm::tools::solc::Profile;
-use rattle_evm::wrapper::{Source, Wrapper, WrapperFile};
+use barchan::artifacts::{self, Options};
+use barchan::codegen::abi::Abi;
+use barchan::codegen::yul;
+use barchan::mir::export::{self, Export};
+use barchan::mir::validate::validate;
+use barchan::tools::solc::Profile;
+use barchan::wrapper::{Source, Wrapper, WrapperFile};
 
 /// The path of `<rel>` in the repository.
 pub fn repo(rel: &str) -> PathBuf {
@@ -44,14 +44,14 @@ pub fn text(name: &str) -> String {
 }
 
 /// Asserts that `actual` equals the snapshot at `<rel>` in the repository, after rewriting the snapshot when
-/// `RATTLE_EVM_BLESS` is set. Bless only a deliberate, reviewed change.
+/// `BARCHAN_BLESS` is set. Bless only a deliberate, reviewed change.
 pub fn snapshot(rel: &str, actual: &str) {
     let file = repo(rel);
-    if std::env::var_os("RATTLE_EVM_BLESS").is_some() {
+    if std::env::var_os("BARCHAN_BLESS").is_some() {
         std::fs::write(&file, actual).unwrap();
     }
     let expected = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
-    assert!(expected == actual, "{rel} changed; if that is intended, rerun with RATTLE_EVM_BLESS=1:\n{actual}");
+    assert!(expected == actual, "{rel} changed; if that is intended, rerun with BARCHAN_BLESS=1:\n{actual}");
 }
 
 /// The parsed fixture `name`.
@@ -135,10 +135,10 @@ pub fn write_manifest(dir: &Path, manifest: &Value) {
     std::fs::write(dir.join("build.json"), serde_json::to_string_pretty(manifest).unwrap()).unwrap();
 }
 
-/// The pinned solc and Anvil from `RATTLE_EVM_SOLC` and `RATTLE_EVM_ANVIL`.
+/// The pinned solc and Anvil from `BARCHAN_SOLC` and `BARCHAN_ANVIL`.
 pub fn tools() -> (PathBuf, PathBuf) {
-    let solc = PathBuf::from(std::env::var("RATTLE_EVM_SOLC").expect("RATTLE_EVM_SOLC"));
-    let anvil = PathBuf::from(std::env::var("RATTLE_EVM_ANVIL").expect("RATTLE_EVM_ANVIL"));
+    let solc = PathBuf::from(std::env::var("BARCHAN_SOLC").expect("BARCHAN_SOLC"));
+    let anvil = PathBuf::from(std::env::var("BARCHAN_ANVIL").expect("BARCHAN_ANVIL"));
     (solc, anvil)
 }
 
@@ -149,7 +149,7 @@ pub fn swap_bytecode(dir: &Path, solc: &Path, yul: &str) {
     let contract = &m["contract"];
     let (file, object) = (format!("{}.yul", contract["crate"].as_str().unwrap()), contract["object"].as_str().unwrap());
     let profile = artifacts::profile_of(&m).unwrap();
-    let compiled = rattle_evm::tools::solc::compile(solc, &file, object, yul, profile).unwrap();
+    let compiled = barchan::tools::solc::compile(solc, &file, object, yul, profile).unwrap();
     for (name, code) in [("creation.hex", &compiled.creation), ("runtime.hex", &compiled.runtime)] {
         let text = format!("0x{}\n", hex::encode(code));
         std::fs::write(dir.join(name), &text).unwrap();

@@ -140,7 +140,7 @@ In the same `scripts/diff-campaign.sh` run (`seed = 20261221`), disposable runs 
 
 ## 4. Reusable Proof Investigation
 
-[`verification/RattleVerify/Proof/Lowering.lean`](../verification/RattleVerify/Proof/Lowering.lean) formalizes and proves a recurring translation rule across a whole family of programs rather than a single compiled binary.
+[`verification/RattleVerify/Proof/Lowering.lean`](../verification/BarchanVerify/Proof/Lowering.lean) formalizes and proves a recurring translation rule across a whole family of programs rather than a single compiled binary.
 
 ### 4.1 Property & Preconditions
 

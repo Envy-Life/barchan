@@ -1,4 +1,4 @@
-# Working on rattle-evm
+# Working on Barchan
 
 This is a local compiler experiment. Use disposable loopback Anvil nodes. Keep concurrent builds in separate checkouts with fresh output directories because Bazel generates packages inside the checkout.
 
@@ -27,8 +27,8 @@ Start from the revision, the expected result and the known gaps the handoff name
 ## Task guides
 
 - [Find the module that owns a decision](docs/architecture.md)
-- [Propose or revise an RFC](.agents/skills/rattle-rfc/SKILL.md) · [RFC index and glossary](docs/rfcs/README.md)
-- [Review a change or design](.agents/skills/rattle-review/SKILL.md)
-- [Rust standard](docs/standards/rust.md) · [Simplify Rust without changing behavior](.agents/skills/rattle-cognitive-rust/SKILL.md)
+- [Propose or revise an RFC](.agents/skills/barchan-rfc/SKILL.md) · [RFC index and glossary](docs/rfcs/README.md)
+- [Review a change or design](.agents/skills/barchan-review/SKILL.md)
+- [Rust standard](docs/standards/rust.md) · [Simplify Rust without changing behavior](.agents/skills/barchan-cognitive-rust/SKILL.md)
 - [Runtime proofs and negative controls](verification/README.md) · [Committed evidence](verification/evidence/README.md)
 - [Pins, updates and owner-only actions](docs/maintenance.md)

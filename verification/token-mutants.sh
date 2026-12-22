@@ -33,7 +33,7 @@ token_alt=$(cd "$3" && pwd); record_alt=$(realpath -- "$4")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 (cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
-verify=$here/.lake/build/bin/rattle-verify
+verify=$here/.lake/build/bin/barchan-verify
 failures=0
 
 # mutate <dir> <name>: write runtime.hex and creation.hex of mutant <name> into <dir>.
@@ -94,20 +94,20 @@ EOF
 kernel=$work/kernel
 mkdir "$kernel"
 (cd "$here" && tar --exclude=./reports --exclude=./evidence -cf - .) | (cd "$kernel" && tar -xf -)
-cp "$kernel/RattleVerify/TokenBytes.lean" "$work/TokenBytes.orig"
-literal "$kernel/RattleVerify/TokenBytes.lean" "$token/runtime.hex" "$token/creation.hex"
-cmp -s "$kernel/RattleVerify/TokenBytes.lean" "$work/TokenBytes.orig" ||
+cp "$kernel/BarchanVerify/TokenBytes.lean" "$work/TokenBytes.orig"
+literal "$kernel/BarchanVerify/TokenBytes.lean" "$token/runtime.hex" "$token/creation.hex"
+cmp -s "$kernel/BarchanVerify/TokenBytes.lean" "$work/TokenBytes.orig" ||
   { echo "FAIL the literal rewrite does not reproduce TokenBytes.lean" >&2; exit 1; }
 
 # kernel_rejects <dir>: the token proofs fail over these bytes. Prints the first error location.
 kernel_rejects() {
-  cp "$work/TokenBytes.orig" "$kernel/RattleVerify/TokenBytes.lean"
-  literal "$kernel/RattleVerify/TokenBytes.lean" "$1/runtime.hex" "$1/creation.hex"
-  "$verify" decode-facts "$1/runtime.hex" >"$kernel/RattleVerify/Proof/TokenDecode.lean"
-  if (cd "$kernel" && lake build RattleVerify.Proof.TokenCreate >"$work/kernel.log" 2>&1); then
+  cp "$work/TokenBytes.orig" "$kernel/BarchanVerify/TokenBytes.lean"
+  literal "$kernel/BarchanVerify/TokenBytes.lean" "$1/runtime.hex" "$1/creation.hex"
+  "$verify" decode-facts "$1/runtime.hex" >"$kernel/BarchanVerify/Proof/TokenDecode.lean"
+  if (cd "$kernel" && lake build BarchanVerify.Proof.TokenCreate >"$work/kernel.log" 2>&1); then
     return 1
   fi
-  grep -oE 'RattleVerify/[A-Za-z/]+\.lean:[0-9]+' "$work/kernel.log" | head -1
+  grep -oE 'BarchanVerify/[A-Za-z/]+\.lean:[0-9]+' "$work/kernel.log" | head -1
 }
 
 # replay_disagrees <dir>: the model, run on these bytes, disagrees with the token record.

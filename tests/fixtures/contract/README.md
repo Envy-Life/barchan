@@ -1,6 +1,6 @@
 # RFC 0010 word fixtures
 
-Real exports are schema `rattle-evm-mir 4` with adapter `rattle-evm-export 0.4.0`, which `src/mir/export.rs`
+Real exports are schema `barchan-mir 4` with adapter `barchan-export 0.4.0`, which `src/mir/export.rs`
 documents. `tests/contract.rs` derives every synthetic input as a named textual edit of these real exports;
 no synthetic file is kept here.
 
