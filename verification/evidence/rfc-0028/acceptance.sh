@@ -3,17 +3,21 @@
 #
 #   verification/evidence/rfc-0028/acceptance.sh OUT
 #
-# OUT must not exist. The script needs the Rattle compiler in ~/.cache/barchan (run
-# `scripts/setup-toolchain.sh --rattle --lean` once) and writes only under OUT. It:
+# OUT must not exist. Run `scripts/setup-toolchain.sh --rattle --lean` in the checkout first: installing a
+# prefix builds `barchan` there and copies the Rattle compiler from ~/.cache/barchan. The author's builds use
+# Bazel's default output bases and ~/.cache/barchan/bazel-cache; the reviewer's use only OUT. It:
 #
-#   1. installs a prefix with `scripts/setup-toolchain.sh --install OUT/prefix --rattle --lean`;
+#   1. installs an author prefix and a separate reviewer prefix with
+#      `scripts/setup-toolchain.sh --install DIR --rattle --lean`;
 #   2. runs the author workflow: `barchan init my-counter`, build, test and evidence;
 #   3. writes a second project with the same crate name and a step of two in the pre-rename form
 #      (`rattle-evm.json`, schema `rattle-evm.project/1`, `/.rattle-evm/` ignored), checks that every
 #      command refuses it without changing a file, then migrates it with the guide's commands;
-#   4. builds both projects concurrently and checks that the first project's bytes match its isolated build;
+#   4. deletes the first project's build and overlay, builds both projects concurrently, and checks that the
+#      first project's published files match its isolated build;
 #   5. deploys both to one loopback Anvil node: 254 gives 255 on the first and reverts on the second;
-#   6. as a clean reviewer (`env -i`, empty HOME and cache, `--no-cache --require-lean-proof`), verifies the
+#   6. as a clean reviewer (its own prefix, `env -i`, empty HOME and cache, `--no-cache --require-lean-proof`),
+#      verifies the
 #      first project's evidence against its deployment (all seven claims) and against the second deployment
 #      (only `deployment_check` fails);
 #   7. checks that a second manifest, a pre-rename schema or a `RATTLE_EVM_*` variable fails the second
@@ -21,6 +25,9 @@
 #   8. repeats build, evidence, deployment and clean-reviewer verification for the other two automatic-proof
 #      families: a piecewise `u16` quote and a stored counter;
 #   9. runs scripts/check-names.py over every project, build, bundle and report it produced.
+#
+# The exchange lifecycle and optimized swap proofs, their negative controls, and the byte comparison with the
+# baseline revision are checks of `scripts/evidence-report.sh`; the RFC 0028 README reports both runs.
 #
 # Each step appends `check<TAB>pass|fail<TAB>detail` to OUT/results.tsv; logs go to OUT/logs/. Exits 1 if any
 # check failed.
@@ -69,13 +76,24 @@ refuses() {
     pass "$name" "refused with \`$expected\`; nothing changed"
   fi
 }
-tree_digest() { (cd "$1" && find . -type f ! -path './.barchan/*' ! -path './.rattle-evm/*' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1); }
+# tree_digest DIR: digest of every entry's type, mode, path and symlink target, and every regular file's bytes.
+tree_digest() {
+  (
+    cd "$1"
+    find . -printf '%y %m %p %l\n' | LC_ALL=C sort
+    find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum
+  ) | sha256sum | cut -d' ' -f1
+}
 
 # 1. Install the prefix.
 prefix=$out/prefix
 "$root/scripts/setup-toolchain.sh" --install "$prefix" --rattle --lean > "$out/logs/install.txt" 2>&1 ||
   die "prefix install failed; see $out/logs/install.txt"
 pass install "$(cat "$prefix/REVISION")"
+reviewer_prefix=$out/reviewer-prefix
+"$root/scripts/setup-toolchain.sh" --install "$reviewer_prefix" --rattle --lean > "$out/logs/install-reviewer.txt" 2>&1 ||
+  die "reviewer prefix install failed; see $out/logs/install-reviewer.txt"
+pass install-reviewer "separate prefix for the clean reviewer"
 # shellcheck source=/dev/null
 source "$prefix/env.sh"
 bz=$(command -v barchan)
@@ -125,15 +143,17 @@ done
 refuses legacy-project-init "is a project manifest from before the Barchan rename" "$p2" barchan init "$p2"
 
 # The guide's commands (with mv for git mv: this project is not a repository).
-(
-  cd "$p2"
+check migrate "manifest, schema and .gitignore moved with docs/migrating-to-barchan.md" bash -c "
+  set -e
+  cd '$p2'
   mv rattle-evm.json barchan.json
-  sed -i 's|"rattle-evm.project/1"|"barchan.project/1"|' barchan.json
-  sed -i 's|^/\.rattle-evm/$|/.barchan/|' .gitignore
+  sed -i 's|\"rattle-evm.project/1\"|\"barchan.project/1\"|' barchan.json
+  sed -i 's|^/\\.rattle-evm/\$|/.barchan/|' .gitignore
   rm -rf .rattle-evm out
-) && pass migrate "manifest, schema and .gitignore moved with docs/migrating-to-barchan.md"
+  grep -q 'barchan.project/1' barchan.json && grep -qx '/.barchan/' .gitignore"
 
-# 4. Concurrent builds of both same-name projects.
+# 4. Concurrent builds of both same-name projects, the first from scratch.
+rm -rf "$p1/out" "$p1/.barchan"
 (cd "$p1" && barchan build) > "$out/logs/concurrent-1.txt" 2>&1 &
 c1=$!
 (cd "$p2" && barchan build) > "$out/logs/concurrent-2.txt" 2>&1 &
@@ -161,11 +181,17 @@ deploy() {
   "$cast_bin" send --rpc-url "$rpc" --private-key "$key" --json --create "0x$(tr -d '\n' < "$1/creation.hex" | sed 's/^0x//')" |
     jq -r .contractAddress
 }
-a1=$(deploy "$p1/out/my_counter")
-a2=$(deploy "$p2/out/my_counter")
+# deployed NAME ADDRESS: records whether a deployment produced an address.
+deployed() {
+  if [[ $2 =~ ^0x[0-9a-fA-F]{40}$ ]]; then pass "deploy-$1" "$2"; else fail "deploy-$1" "no address"; fi
+}
+a1=$(deploy "$p1/out/my_counter" 2> "$out/logs/deploy-my-counter.txt" || true)
+deployed my-counter "$a1"
+a2=$(deploy "$p2/out/my_counter" 2> "$out/logs/deploy-my-counter-two.txt" || true)
+deployed my-counter-two "$a2"
 echo "my-counter $a1" > "$out/deployments.txt"
 echo "my-counter-two $a2" >> "$out/deployments.txt"
-r1=$("$cast_bin" call --rpc-url "$rpc" "$a1" 'increment(uint8)(uint8)' 254 2>&1 || true)
+r1=$("$cast_bin" call --rpc-url "$rpc" "$a1" 'increment(uint8)(uint8)' 254 2> /dev/null || echo reverted)
 if [ "$r1" = 255 ]; then pass first-at-254 "increment(254) = 255"; else fail first-at-254 "increment(254) gave $r1"; fi
 if "$cast_bin" call --rpc-url "$rpc" "$a2" 'increment(uint8)(uint8)' 254 > "$out/logs/second-at-254.txt" 2>&1; then
   fail second-at-254 "increment(254) returned $(cat "$out/logs/second-at-254.txt")"
@@ -176,7 +202,7 @@ fi
 # 6. Clean reviewer verification.
 reviewer() {
   env -i HOME="$out/reviewer-home" XDG_CACHE_HOME="$out/reviewer-cache" \
-    PATH="$prefix/bin:$prefix/.toolchain/bin:/usr/bin:/bin" "$prefix/bin/barchan" "$@"
+    PATH="$reviewer_prefix/bin:$reviewer_prefix/.toolchain/bin:/usr/bin:/bin" "$reviewer_prefix/bin/barchan" "$@"
 }
 mkdir -p "$out/reviewer-home" "$out/reports"
 claims=(artifact_integrity source_proof verdict_mir_correspondence guard_proof artifact_reproduction lean_runtime_proof deployment_check)
@@ -251,18 +277,22 @@ echo 'increment add 17' > "$s/ORACLE"
 echo '{"version":1,"kind":"stored-counter","step":"increment","slot":0}' > "$s/EVM.json"
 family stored "$s"
 
-aq=$(deploy "$q/out/rfc_u16_branch")
-as=$(deploy "$s/out/rfc_stored_counter")
+aq=$(deploy "$q/out/rfc_u16_branch" 2> "$out/logs/deploy-u16.txt" || true)
+deployed rfc-u16-branch "$aq"
+as=$(deploy "$s/out/rfc_stored_counter" 2> "$out/logs/deploy-stored.txt" || true)
+deployed rfc-stored-counter "$as"
 echo "rfc-u16-branch $aq" >> "$out/deployments.txt"
 echo "rfc-stored-counter $as" >> "$out/deployments.txt"
-got=$("$cast_bin" call --rpc-url "$rpc" "$aq" 'quote(uint16)(uint16)' 6),$("$cast_bin" call --rpc-url "$rpc" "$aq" 'quote(uint16)(uint16)' 13114)
+# cast prints values of 10,000 and more with a trailing `[6.553e4]`; keep the number.
+quote() { "$cast_bin" call --rpc-url "$rpc" "$aq" 'quote(uint16)(uint16)' "$1" 2> /dev/null | awk '{print $1}'; }
+got=$(quote 6),$(quote 13114)
 if [ "$got" = "9,65535" ] && ! "$cast_bin" call --rpc-url "$rpc" "$aq" 'quote(uint16)(uint16)' 13115 > /dev/null 2>&1; then
   pass u16-live "quote(6) = 9, quote(13114) = 65535, quote(13115) reverts"
 else
   fail u16-live "got $got"
 fi
-for _ in $(seq 15); do "$cast_bin" send --rpc-url "$rpc" --private-key "$key" "$as" 'increment()' > /dev/null; done
-got=$("$cast_bin" call --rpc-url "$rpc" "$as" 'get()(uint8)')
+for _ in $(seq 15); do "$cast_bin" send --rpc-url "$rpc" --private-key "$key" "$as" 'increment()' > /dev/null 2>&1 || true; done
+got=$("$cast_bin" call --rpc-url "$rpc" "$as" 'get()(uint8)' 2> /dev/null || echo none)
 if [ "$got" = 255 ] && ! "$cast_bin" send --rpc-url "$rpc" --private-key "$key" "$as" 'increment()' > /dev/null 2>&1; then
   pass stored-live "15 increments reach 255 and the 16th reverts"
 else

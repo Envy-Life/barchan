@@ -41,6 +41,16 @@ pub fn schema_note(found: &str) -> String {
 /// Checked before a project is loaded, scaffolded or built, so a failure leaves every file as it was.
 pub fn check_project_dir(dir: &Path, new_manifest: &str) -> Result<()> {
     if !wrapper::present_named(dir, MANIFEST_FILE)? {
+        // A manifest that kept the former schema would otherwise reach readers that tolerate a broken
+        // manifest, such as `status`, and be reported as merely stale.
+        if let Ok(text) = std::fs::read_to_string(dir.join(new_manifest))
+            && text.contains("\"rattle-evm.project/")
+        {
+            bail!(
+                "{}: schema `rattle-evm.project/1` predates the Barchan rename; set it to \"barchan.project/1\" (see {GUIDE})",
+                dir.join(new_manifest).display()
+            );
+        }
         return Ok(());
     }
     let legacy = dir.join(MANIFEST_FILE);

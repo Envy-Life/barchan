@@ -41,6 +41,8 @@ barchan build
 barchan test
 ```
 
+A project scaffolded before the rename also names the old command in comments in `README.md` and `.gitignore`; compare them with a fresh `barchan init` and update them by hand.
+
 If the build fails, the project's authored files are as you left them. Fix the reported problem and run `barchan build` again.
 
 Barchan refuses to run, and writes nothing, when:
@@ -59,7 +61,7 @@ Artifacts, deployment records, reproducers and portable evidence bundles name th
 
 ## Caches and installations
 
-`scripts/setup-toolchain.sh` now keeps the Rattle compiler in `~/.cache/barchan/`, so the first run after the rename bootstraps Rattle again (about 84 minutes on 28 cores; see the [README](../README.md)). Once nothing needs the old revision, delete `~/.cache/rattle-evm/` and any old prefix such as `~/.local/share/rattle-evm/`. Re-run `scripts/setup-toolchain.sh --install <prefix>` for a prefix installation.
+`scripts/setup-toolchain.sh` now keeps the Rattle compiler in `~/.cache/barchan/`, so the first run after the rename bootstraps Rattle again (about 84 minutes on 28 cores; see the [README](../README.md)). The compiler itself did not change. To skip the bootstrap, copy the old entry first, `cp -a ~/.cache/rattle-evm/rattle-<revision> ~/.cache/barchan/`: the script checks the entry's recorded SHA-256 on reuse, but trusts it as first stored, as before. Once nothing needs the old revision, delete `~/.cache/rattle-evm/` and any old prefix such as `~/.local/share/rattle-evm/`. Re-run `scripts/setup-toolchain.sh --install <prefix>` for a prefix installation.
 
 ## Records from before the rename
 

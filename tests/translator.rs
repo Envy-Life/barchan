@@ -159,7 +159,7 @@ fn a_pre_rename_export_points_to_the_migration_guide() {
         "{header}"
     );
     let adapter = format!("{:#}", export::parse(&good.replace("barchan-export", "rattle-evm-export")).unwrap_err());
-    assert!(adapter.contains("unsupported adapter"), "{adapter}");
+    assert!(adapter.contains("predates the Barchan rename"), "{adapter}");
 }
 
 #[test]

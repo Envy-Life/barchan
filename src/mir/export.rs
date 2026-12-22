@@ -236,10 +236,12 @@ pub fn parse(text: &str) -> Result<Export> {
 }
 
 fn parse_lines(l: &mut Lines) -> Result<Export> {
-    if let Some((_, first)) = l.lines.clone().next()
-        && crate::legacy::is_legacy_id(first)
-    {
-        bail!("the export header `{first}` is not `{MAGIC}`{}", crate::legacy::schema_note(first));
+    for (_, line) in l.lines.clone().take(2) {
+        if let Some(word) =
+            line.split(' ').nth(usize::from(line.starts_with("adapter "))).filter(|w| crate::legacy::is_legacy_id(w))
+        {
+            bail!("the export line `{line}` names `{word}`{}", crate::legacy::schema_note(word));
+        }
     }
     let schema: u32 = decimal(l.exactly(MAGIC, 1)?[0])?;
     let Some((_, version)) = SCHEMAS.iter().find(|(s, _)| *s == schema) else {

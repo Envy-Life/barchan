@@ -729,7 +729,8 @@ fn legacy_names_are_rejected_before_anything_is_written() {
     let tmp = tempfile::tempdir().unwrap();
     let legacy = r#"{"schema":"rattle-evm.project/1","name":"counter","functions":["increment"]}"#;
     let current = r#"{"schema":"barchan.project/1","name":"counter","functions":["increment"]}"#;
-    let cases: [(&str, &[(&str, &str)], &str); 3] = [
+    type Files<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(&str, Files, &str); 3] = [
         ("only_legacy", &[("rattle-evm.json", legacy)], "rename it to barchan.json"),
         ("both", &[("rattle-evm.json", legacy), ("barchan.json", current)], "both exist"),
         ("mixed_schema", &[("barchan.json", legacy)], "predates the Barchan rename"),
@@ -754,6 +755,28 @@ fn legacy_names_are_rejected_before_anything_is_written() {
             assert_eq!(snapshot_dir(&proj), before, "{name} {args:?} changed the project");
         }
     }
+
+    // A preserved build must not turn a mixed-schema manifest into a mere "stale" status.
+    let built = tmp.path().join("mixed_with_build");
+    fs::create_dir_all(built.join("out/counter")).unwrap();
+    fs::write(built.join("barchan.json"), legacy).unwrap();
+    fs::write(built.join("out/counter/build.json"), "{}\n").unwrap();
+    let out = cli().args(["status"]).arg(&built).output().unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("predates the Barchan rename"), "{stderr}");
+
+    // `verify` refuses a pre-rename project before it reads evidence or writes a report.
+    let report = tmp.path().join("verify-report.json");
+    let out = cli()
+        .arg("verify")
+        .arg(tmp.path().join("only_legacy"))
+        .args(["--evidence", "/nonexistent", "--skip-lean", "--out"])
+        .arg(&report)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success() && stderr.contains("docs/migrating-to-barchan.md"), "{stderr}");
+    assert!(!report.exists(), "verify wrote a report for a refused project");
 
     let out = cli().env("RATTLE_EVM_SOLC", "/nowhere/solc").args(["--format", "json", "doctor"]).output().unwrap();
     assert!(!out.status.success());

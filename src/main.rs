@@ -883,6 +883,7 @@ fn run_evidence(
 }
 
 fn run_verify(args: &VerifyArgs, format: OutputFormat) -> CmdResult {
+    barchan::legacy::check_project_dir(&args.project_dir, project::MANIFEST_FILE).at_stage(Stage::Config)?;
     let solc_path = args.tools.solc_path();
     let bazel_path = args.tools.bazel_path();
     let report = verify::verify(&VerifyOptions {

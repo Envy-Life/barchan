@@ -3,8 +3,8 @@
 
     python3 -I scripts/check-names.py [DIR]...
 
-With no argument, scans every tracked path and tracked text file outside the Rattle submodule. Each DIR (for
-example an evidence report's `artifacts/`) is scanned in full: generated output has no historical records.
+With no argument, scans every tracked path, symlink target and text file outside the Rattle submodule. Each DIR (for
+example an evidence report's `artifacts/`) is scanned in full, with paths taken relative to DIR: generated output has no historical records.
 
 The former names are `rattle-evm` in any spelling (`rattle_evm`, `RATTLE_EVM`, `RattleEvm`, `rattle evm`), the
 Lean library `RattleVerify` and `rattle-verify`, and the old skill names `rattle-rfc`, `rattle-review` and
@@ -71,11 +71,15 @@ def main(args):
         for top in args:
             for dirpath, dirnames, filenames in os.walk(top):
                 for name in dirnames + filenames:
-                    rel = os.path.join(dirpath, name)
-                    if FORMER.search(name):
-                        problems.append(f"{rel}: former name in path")
-                    if name in filenames:
-                        problems.extend(scan_file(rel, rel))
+                    full = os.path.join(dirpath, name)
+                    rel = os.path.relpath(full, top)
+                    label = os.path.join(top, rel)
+                    if FORMER.search(rel):
+                        problems.append(f"{label}: former name in path")
+                    if os.path.islink(full) and FORMER.search(os.readlink(full)):
+                        problems.append(f"{label}: former name in symlink target")
+                    elif name in filenames:
+                        problems.extend(scan_file(full, label))
     else:
         for rel in tracked():
             if any(pattern.match(rel) for pattern, _ in ALLOWED):
@@ -83,7 +87,10 @@ def main(args):
             if FORMER.search(rel):
                 problems.append(f"{rel}: former name in path")
             full = os.path.join(ROOT, rel)
-            if not os.path.islink(full):
+            if os.path.islink(full):
+                if FORMER.search(os.readlink(full)):
+                    problems.append(f"{rel}: former name in symlink target")
+            else:
                 problems.extend(scan_file(full, rel))
     if problems:
         print("\n".join(problems))
