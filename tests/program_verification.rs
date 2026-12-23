@@ -247,6 +247,82 @@ fn every_reason_for_no_proof_has_its_own_code() {
     }
 }
 
+/// A specification has one value per storage slot and one word per argument, and its events have a signature topic. The
+/// reviewer's sources say that a program has something else, whatever the evidence and a saved proof are about.
+fn assert_no_lean_proof(clause: &str, member: &str, reason: &str) {
+    let t = Tariff::new();
+    t.package();
+    t.0.edit("tariff/contract.barchan", "contract Tariff {", &format!("contract Tariff {clause}{{\n    {member}"));
+    for evidence in ["out/tariff", "bundle"] {
+        assert_eq!(t.claim(evidence, &[], "lean_runtime_proof"), is("unchecked", "PROOF_UNSUPPORTED"), "{reason}");
+        let required = t.claim(evidence, &["--require-lean-proof"], "lean_runtime_proof");
+        assert_eq!(required, is("fail", "PROOF_UNSUPPORTED"), "{reason}: {evidence}");
+    }
+    let text = t.verify("out/tariff", &[])["claims"]["lean_runtime_proof"].to_string();
+    assert!(text.contains(reason), "{reason}: {text}");
+    assert!(!t.0.path("lean/args").exists(), "{reason}: spec.sh is never asked");
+}
+
+#[test]
+fn a_partial_slot_or_an_anonymous_event_has_no_lean_proof() {
+    assert_no_lean_proof("layout packed ", "storage s: bytes4;", "the field `s`");
+    let anonymous = "event E(a: uint8) anonymous;\n    fn more() external { emit E(1); }";
+    assert_no_lean_proof("", anonymous, "the event `E(uint8)` is anonymous");
+}
+
+#[test]
+#[ignore = "needs the pinned solc in BARCHAN_SOLC"]
+fn a_transient_or_compound_shape_has_no_lean_proof() {
+    assert_no_lean_proof("", "storage s: string;", "the field `s` holds `string`");
+    assert_no_lean_proof("", "storage transient s: uint256;", "the field `s` is transient");
+    let array = "fn more(a: [uint8; 2]) external { require(a[0] > 0); }";
+    assert_no_lean_proof("", array, "`more(uint8[2])` takes or returns");
+}
+
+/// No function uses the fields, so only the layout tells the contracts apart.
+#[test]
+fn evidence_for_another_layout_is_stale() {
+    let t = Tariff::new();
+    let source = t.0.path("tariff/contract.barchan");
+    let text = fs::read_to_string(&source).unwrap();
+    let laid = |clause: &str| {
+        let fields = "layout {} {\n    storage a: uint256;\n    storage b: bytes4;\n".replace("{}", clause);
+        let (before, after) = text.split_once("contract Tariff {\n").unwrap();
+        fs::write(&source, format!("{before}contract Tariff {fields}{after}")).unwrap();
+    };
+    laid("whole");
+    t.0.ok(&["build", "tariff"]);
+    t.prove("out/tariff");
+    t.package();
+    let claims = |evidence: &str| {
+        let report = t.verify(evidence, &["--require-lean-proof"]);
+        ["artifact_integrity", "artifact_reproduction", "lean_runtime_proof"].map(|c| outcome(&report, c))
+    };
+    let pass = || is("pass", "");
+    assert_eq!(claims("bundle"), [pass(), pass(), pass()]);
+    laid("whole at 3");
+    assert_eq!(claims("bundle")[..2], [pass(), is("fail", "STALE_SOURCES")]);
+    laid("packed");
+    assert_eq!(claims("bundle"), [pass(), is("fail", "STALE_SOURCES"), is("fail", "PROOF_UNSUPPORTED")]);
+
+    // Evidence that calls the old layout by the new name, or leaves the rule out, does not follow from its sources.
+    laid("whole");
+    for edit in [
+        |m: &mut Value| m["layout"]["rule"] = "packed".into(),
+        |m: &mut Value| {
+            m.as_object_mut().unwrap().remove("layout");
+        },
+    ] {
+        let dir = t.0.path("edited");
+        let _ = fs::remove_dir_all(&dir);
+        copy_flat(&t.0.path("out/tariff"), &dir);
+        let mut m = common::manifest(&dir);
+        edit(&mut m);
+        common::write_manifest(&dir, &m);
+        assert_eq!(claims("edited")[0], is("fail", "MANIFEST_DERIVED_MISMATCH"));
+    }
+}
+
 /// A specification says that value and unknown selectors revert. A program that does something else with them is
 /// refused by the reviewer's own sources, whatever the evidence says about itself and with any saved proof.
 #[test]

@@ -127,6 +127,51 @@ fn functions_with_one_name_are_told_apart_by_file() {
 }
 
 #[test]
+fn overloads_are_told_apart_by_their_parameter_types() {
+    let ws = vault_and_gate();
+    let contract = |first: &str, second: &str| {
+        let both = "fn both() external pure -> uint256 { return pick(true) * 10 + pick(address(7)); }";
+        format!("contract Picks {{\n    {first}\n    {second}\n    {both}\n}}\n")
+    };
+    let by_flag = "fn pick(a: bool) internal pure -> uint256 { return a ? 1 : 2; }";
+    let by_account = "fn pick(a: address) internal pure -> uint256 { return a == address(0) ? 3 : 4; }";
+    ws.write("picks/contract.barchan", &contract(by_flag, by_account));
+    ws.ok(&["build", "picks"]);
+    // Every list of functions shows the types of an overload, and a name of its own as it is.
+    let m = common::manifest(&ws.path("out/picks"));
+    let mut names: Vec<&str> =
+        m["functions"].as_array().unwrap().iter().map(|f| f["function"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    let expected = ["Picks.both", "Picks.pick(address)", "Picks.pick(bool)"];
+    assert_eq!(names, expected);
+    assert_eq!(m["endpoints"][0]["implementation"]["function"], "Picks.both");
+    assert_eq!(m["endpoints"][0]["reaches"]["functions"], json!(expected));
+    let mut unproved: Vec<&str> =
+        m["coverage"]["program_code"]["functions"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect();
+    unproved.sort_unstable();
+    assert_eq!(unproved, expected);
+    // The first of a name keeps that name in the IR, so moving the functions must not swap them.
+    ws.write("picks/contract.barchan", &contract(&by_account.replace(": 4", ": 5"), by_flag));
+    let trace = |query: &str| ws.ok(&["trace", "out/picks", query, "--source", "picks"]);
+    for (types, line, own) in [("bool", 2, "same"), ("address", 3, "changed")] {
+        for query in [format!("Picks.pick({types})"), format!("contract.barchan:Picks.pick({types})")] {
+            let t = trace(&query);
+            assert_eq!(t["implementation"]["line"], line, "{t:#}");
+            assert_eq!((&t["source"]["function"], &t["source"]["meaning"]), (&json!(own), &json!(own)), "{t:#}");
+        }
+    }
+    let t = trace("both");
+    assert_eq!((&t["source"]["function"], &t["source"]["meaning"]), (&json!("same"), &json!("changed")), "{t:#}");
+    assert_eq!(t["source"]["changed_calls"], json!(["Picks.pick(address)"]), "{t:#}");
+    for query in ["Picks.pick", "pick"] {
+        let d = ws.fails(&["trace", "out/picks", query]);
+        assert_eq!(d["category"], "usage", "{d:#}");
+        let message = d["message"].as_str().unwrap();
+        assert!(message.contains("Picks.pick(bool)") && message.contains("Picks.pick(address)"), "{message}");
+    }
+}
+
+#[test]
 fn created_contracts_with_one_name_are_told_apart_by_file() {
     let ws = vault_and_gate();
     let child = |n: u8| format!("contract V {{ fn who() external pure -> uint8 {{ return {n}; }} }}\n");
@@ -167,6 +212,7 @@ fn a_trace_explains_a_name_or_directory_it_cannot_use() {
         ("Added", "is an event in contract.barchan"),
         ("spare", "that no entry point reaches"),
         ("only_ownr", "is not in it"),
+        ("only_owner(uint8)", "has other parameter types, or no entry point reaches it"),
         ("contract.barchan:Owned.only_owner", "is not in it"),
     ] {
         let d = ws.fails(&["trace", "out/vault", name]);

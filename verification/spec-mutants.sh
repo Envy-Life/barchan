@@ -625,6 +625,41 @@ refused_till till-receive 'receive. takes calls without calldata, and a specific
 refused_till till-fallback 'fallback. takes calls that no entry point does, and a specification says' 'any other selector' \
   "$rejecting" "$deposit" 'fallback() external { total += 1; }'
 
+# --- 5c. Shapes that a specification has no words for. -------------------------------------------
+# A field is the value of a whole slot, and an event's first topic is its signature. A field with a part of its slot and
+# an anonymous event are refused by name. If the manifest hides them, the bytes still differ from the specification.
+shape() { # NAME CLAUSE ANONYMOUS
+  contract "$1" "contract Shape $2{
+    storage total: uint128;
+    event Set(amount: uint128)$3;
+    fn put(amount: uint128) external { total = amount; }
+    fn tell(amount: uint128) external { emit Set(amount); }
+}" 'specification Shape
+field total: uint128
+event Set(uint128)
+create() { }
+call put(amount: uint128) { total := amount }
+call tell(amount: uint128) { emit Set(amount) }'
+  build "$1"
+}
+refused_shape() { # NAME BECAUSE CASE CLAUSE ANONYMOUS
+  shape "$1" "$4" "$5"
+  control "$1" 'PROOF_UNSUPPORTED: ' "$2" "$work/$1/default/c" "$work/shape/c/SPEC"
+  cp -r "$work/$1/default/c" "$work/$1-hidden"
+  jq 'del(.coverage.lean_runtime_theorem.unmodelled)' "$work/$1/default/c/build.json" >"$work/$1-hidden/build.json"
+  control "$1-hidden" "PROOF_DIFFERS: $3: " . "$work/$1-hidden" "$work/shape/c/SPEC"
+}
+shape shape '' ''
+control shape proved . "$work/shape/default/c" "$work/shape/c/SPEC"
+refused_shape shape-packed 'the field .total. has only a part of its slot' put 'layout packed ' ''
+refused_shape shape-anonymous 'the event .Set\(uint128\). is anonymous' tell '' ' anonymous'
+for storage in 'transient lock: uint256' 'note: string'; do
+  name=shape-${storage%%:*} name=${name/ /-}
+  contract "$name" "contract Shape { storage $storage; }" "$(<"$work/shape/c/SPEC")"
+  build "$name"
+  control "$name" 'PROOF_UNSUPPORTED: ' 'the field .(lock. is transient|note. holds .string.)' "$work/$name/default/c" "$work/shape/c/SPEC"
+done
+
 # --- 6. Saved proofs that are for something else or are damaged. ---------------------------------
 "$prover" search "$work/allowance_token/c/SPEC" "$token" "$work/token-proof" >/dev/null
 # The constructor checks `first` twice, so only the creation bytes differ, and the specification is still right.

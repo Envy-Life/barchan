@@ -7,20 +7,23 @@ use std::collections::{BTreeMap, BTreeSet};
 use num_bigint::BigUint;
 use serde_json::{Map, Value, json};
 
+use super::layout::{self, is_partial};
 use super::meaning::{contract_meaning, meanings};
 use crate::artifacts::sha256_hex;
 use crate::codegen::abi::selector;
 use crate::lang::ir::{
-    Builtin, ErrorDef, Expr, ExprKind, FnId, Function, Mutability, Place, Program, Projection, Stmt, StmtKind, Ty,
+    Builtin, ErrorDef, Expr, ExprKind, FnId, Function, Mutability, Place, Program, Projection, Region, Stmt, StmtKind,
+    Ty,
 };
 
-/// The functions and items that code can call, and the contracts that it can create or whose creation code it reads, by
-/// index.
+/// The functions and items that code can call, the contracts it can create or whose creation code it reads, and the
+/// events it can log, by index.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Calls {
     pub functions: BTreeSet<FnId>,
     pub items: BTreeSet<usize>,
     pub children: BTreeSet<usize>,
+    pub events: BTreeSet<usize>,
 }
 
 impl Calls {
@@ -41,6 +44,7 @@ impl Calls {
                 pending.extend(direct.functions);
                 out.items.extend(direct.items);
                 out.children.extend(direct.children);
+                out.events.extend(direct.events);
             }
         }
         out
@@ -93,7 +97,10 @@ impl Calls {
                 self.block(body);
             }
             StmtKind::Return(value) => value.iter().for_each(|e| self.expr(e)),
-            StmtKind::Emit { args, .. } => self.exprs(args),
+            StmtKind::Emit { event, args } => {
+                self.events.insert(*event);
+                self.exprs(args);
+            }
             StmtKind::Break | StmtKind::Continue | StmtKind::Revert => {}
         }
     }
@@ -162,23 +169,45 @@ fn params(f: &Function) -> impl Iterator<Item = (&str, &Ty)> {
     f.params.iter().map(|p| (f.locals[*p].name.as_str(), &f.locals[*p].ty))
 }
 
-/// A word type as the program spells it: an enum by its name.
+/// A stored type: a word as the program spells it, an enum by its name, and any other type as solc labels it.
 fn spelled(program: &Program, ty: &Ty) -> String {
     match ty {
         Ty::Enum(i) => program.enums[*i].name.clone(),
+        word if word.is_word() => program.abi_name(word),
+        compound => program.internal_name(compound),
+    }
+}
+
+/// A type as the ABI JSON spells it: a struct is a `tuple`, and its fields are in `components`.
+fn json_type(program: &Program, ty: &Ty) -> String {
+    match ty {
+        Ty::Struct(_) => "tuple".to_owned(),
+        Ty::Array(element, len) => format!("{}[{len}]", json_type(program, element)),
+        Ty::List(element) => format!("{}[]", json_type(program, element)),
         other => program.abi_name(other),
     }
 }
 
+/// One parameter, result, field or component of the ABI JSON.
+fn abi_param(program: &Program, name: &str, ty: &Ty) -> Value {
+    let mut out = json!({ "name": name, "type": json_type(program, ty), "internalType": program.internal_name(ty) });
+    let mut element = ty;
+    while let Ty::Array(inner, _) | Ty::List(inner) = element {
+        element = inner;
+    }
+    if let Ty::Struct(i) = element {
+        let fields = program.structs[*i].fields.iter();
+        out["components"] = fields.map(|(name, ty)| abi_param(program, name, ty)).collect();
+    }
+    out
+}
+
 /// The Solidity ABI JSON: the errors, which solc puts first too, the entry points, then the constructor, events,
-/// `receive` and `fallback` if any. Unlike a plan's, it names the parameters. As in solc's, the errors are those that
-/// the contract or a base declares or that its own code reverts with; an error of a contract that it creates or calls
-/// is not among them.
+/// `receive` and `fallback` if any. Unlike a plan's, it names the parameters, but as in solc's those of a getter have no
+/// names. The errors are those that the contract or a base declares or that its own code reverts with; an error of a
+/// contract that it creates or calls is not among them.
 pub fn abi(program: &Program) -> Value {
-    let param = |name: &str, ty: &Ty| {
-        let (abi, internal) = (program.abi_name(ty), program.internal_name(ty));
-        json!({ "name": name, "type": abi, "internalType": internal })
-    };
+    let param = |name: &str, ty: &Ty| abi_param(program, name, ty);
     let inputs = |f: &Function| params(f).map(|(name, ty)| param(name, ty)).collect::<Vec<_>>();
     let error = |e: &ErrorDef| {
         let fields: Vec<Value> = e.fields.iter().map(|(name, ty)| param(name, ty)).collect();
@@ -187,12 +216,18 @@ pub fn abi(program: &Program) -> Value {
     let mut out: Vec<Value> = program.errors.iter().map(error).collect();
     out.extend(program.entries.iter().map(|e| {
         let f = &program.functions[e.function];
-        let outputs: Vec<Value> = f.result.components().iter().map(|t| param("", t)).collect();
+        let inputs = match &e.getter {
+            Some(_) => params(f).map(|(_, ty)| param("", ty)).collect(),
+            None => inputs(f),
+        };
+        let mut names = e.getter.iter().flatten().map(String::as_str);
+        let results = f.result.components().iter();
+        let outputs: Vec<Value> = results.map(|t| param(names.next().unwrap_or_default(), t)).collect();
         json!({
             "type": "function",
             "name": e.name,
             "stateMutability": e.mutability.keyword(),
-            "inputs": inputs(f),
+            "inputs": inputs,
             "outputs": outputs,
         })
     }));
@@ -211,7 +246,7 @@ pub fn abi(program: &Program) -> Value {
                 p
             })
             .collect();
-        out.push(json!({ "type": "event", "name": e.name, "inputs": fields, "anonymous": false }));
+        out.push(json!({ "type": "event", "name": e.name, "inputs": fields, "anonymous": e.anonymous }));
     }
     if program.receive.is_some() {
         out.push(json!({ "type": "receive", "stateMutability": Mutability::Payable.keyword() }));
@@ -239,11 +274,34 @@ pub fn selectors(program: &Program) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The types of the function's parameters, which tell overloads apart, as `(uint256,Side)`.
+pub fn parameter_types(program: &Program, f: FnId) -> String {
+    let types: Vec<String> = params(&program.functions[f]).map(|(_, ty)| program.internal_name(ty)).collect();
+    format!("({})", types.join(","))
+}
+
+/// The function's name in a manifest or report. An overloaded one has its parameter types, as in `Token.mint(uint256)`,
+/// in place of the number that the checker gives each overload after the first, as in `Token.mint$$2`.
+fn function_name(program: &Program, f: FnId) -> String {
+    fn base(f: &Function) -> &str {
+        f.name.split("$$").next().unwrap_or_default()
+    }
+    let function = &program.functions[f];
+    let name = base(function);
+    let is_overload = name != function.name || program.functions.iter().filter(|g| base(g) == name).count() > 1;
+    if is_overload { format!("{name}{}", parameter_types(program, f)) } else { name.to_owned() }
+}
+
+fn function_names(program: &Program) -> impl Iterator<Item = String> {
+    (0..program.functions.len()).map(|f| function_name(program, f))
+}
+
 /// A function's qualified name, its place and the digest of its text.
 pub fn implementation(program: &Program, f: FnId) -> Value {
+    let name = function_name(program, f);
     let (f, sources) = (&program.functions[f], &program.sources);
     json!({
-        "function": f.name,
+        "function": name,
         "file": sources.file(f.span).path,
         "line": sources.line_col(f.span).0,
         "sha256": sha256_hex(sources.text(f.span).as_bytes()),
@@ -256,7 +314,7 @@ fn inputs<'a>(program: &Program, params: impl Iterator<Item = (&'a str, &'a Ty)>
 }
 
 fn names(program: &Program, calls: &Calls) -> Value {
-    let mut functions: Vec<&str> = calls.functions.iter().map(|f| program.functions[*f].name.as_str()).collect();
+    let mut functions: Vec<String> = calls.functions.iter().map(|f| function_name(program, *f)).collect();
     functions.sort_unstable();
     let items: Vec<&str> = calls.items.iter().map(|i| program.items[*i].name.as_str()).collect();
     let mut out = json!({ "functions": functions, "items": items });
@@ -297,13 +355,21 @@ fn storage(program: &Program) -> Value {
         .storage
         .iter()
         .map(|f| {
-            json!({
+            let mut row = json!({
                 "name": f.name,
                 "contract": f.contract,
                 "slot": slot(&f.slot),
                 "keys": f.keys.iter().map(|k| spelled(program, k)).collect::<Vec<_>>(),
                 "type": spelled(program, &f.ty),
-            })
+            });
+            // Without an offset, a word is the value of its whole slot.
+            if is_partial(f) {
+                row["offset"] = f.offset.into();
+            }
+            if f.region == Region::Transient {
+                row["region"] = "transient".into();
+            }
+            row
         })
         .collect()
 }
@@ -373,6 +439,9 @@ pub fn sections(program: &Program) -> Vec<(&'static str, Value)> {
         ("constructor", constructor.unwrap_or(Value::Null)),
         ("functions", functions),
     ];
+    if let Some(layout) = layout::section(program) {
+        out.push(("layout", layout));
+    }
     if let Some(f) = program.receive {
         out.push(("receive", special(program, f).into()));
     }
@@ -401,12 +470,51 @@ pub fn created(program: &Program) -> Vec<&Program> {
     out
 }
 
+/// What the program stores, takes, returns or logs that no specification can describe. In a `SPEC`, a field or mapping
+/// entry is the value of a whole storage word, an argument or result is one word, and an event has a signature topic.
+pub fn unmodelled(program: &Program) -> Vec<String> {
+    let mut out = vec![];
+    for f in &program.storage {
+        let name = &f.name;
+        if f.region == Region::Transient {
+            out.push(format!("the field `{name}` is transient"));
+        } else if !f.ty.is_word() {
+            out.push(format!("the field `{name}` holds `{}`, which is not one word", spelled(program, &f.ty)));
+        } else if is_partial(f) {
+            let what = if f.keys.is_empty() { "the field" } else { "an entry of the field" };
+            out.push(format!("{what} `{name}` has only a part of its slot, from byte {}", f.offset));
+        }
+        if let Some(key) = f.keys.iter().find(|k| !k.is_word()) {
+            out.push(format!("the field `{name}` has a `{}` key", spelled(program, key)));
+        }
+    }
+    let compound = |f: &Function| params(f).any(|(_, ty)| !ty.is_word());
+    for e in &program.entries {
+        let f = &program.functions[e.function];
+        if compound(f) || f.result.components().iter().any(|ty| !ty.is_word()) {
+            out.push(format!("`{}` takes or returns a value that is not one word", program.signature(e)));
+        }
+    }
+    if program.constructor.is_some_and(|f| compound(&program.functions[f])) {
+        out.push("the constructor takes a value that is not one word".to_owned());
+    }
+    let logged: BTreeSet<usize> = program.functions.iter().flat_map(|f| Calls::direct(f).events).collect();
+    for e in logged.into_iter().map(|e| &program.events[e]) {
+        if e.anonymous {
+            out.push(format!("the event `{}` is anonymous", program.event_signature(e)));
+        } else if e.fields.iter().any(|f| !f.ty.is_word()) {
+            out.push(format!("the event `{}` has a field that is not one word", program.event_signature(e)));
+        }
+    }
+    out
+}
+
 /// What is proved about the program and what isn't. `items` is the status of the declared items' source and guard
 /// proofs. No proof covers the program's own functions, and a build runs none of them.
 pub fn coverage(program: &Program, items: &str) -> Value {
     let status = if program.items.is_empty() { "none" } else { items };
     let item_names: Vec<&str> = program.items.iter().map(|i| i.name.as_str()).collect();
-    let functions: Vec<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+    let functions: Vec<String> = function_names(program).collect();
     let mut program_code = json!({ "status": "unproved", "functions": functions });
     let mut children: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for child in created(program) {
@@ -415,12 +523,17 @@ pub fn coverage(program: &Program, items: &str) -> Value {
     if !children.is_empty() {
         program_code["children"] = json!(children);
     }
+    let mut theorem = json!({ "status": "none" });
+    let unmodelled = unmodelled(program);
+    if !unmodelled.is_empty() {
+        theorem["unmodelled"] = unmodelled.into();
+    }
     json!({
         "rattle_source_proof": { "status": status, "items": item_names },
         "guard_proof": { "status": status, "items": item_names },
         "program_code": program_code,
         "execution": { "status": "not recorded", "note": "a build does not run the contract" },
-        "lean_runtime_theorem": { "status": "none" },
+        "lean_runtime_theorem": theorem,
     })
 }
 

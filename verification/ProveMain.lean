@@ -112,7 +112,9 @@ def unsupported (j : Json) : List String :=
   -- A slot that a JSON reader could round is written as text.
   let slots := (list j "storage").filterMap fun f =>
     if (f.getObjValD "slot").getStr?.isOk then some s!"the field `{text f "name"}` has the chosen slot {text f "slot"}, which a mapping's entry could share" else none
-  value ++ create ++ special ++ types ++ initTypes ++ slots
+  -- What the compiler found in the sources: storage that is not one value per slot, values of several words, anonymous events.
+  let unmodelled := (list ((j.getObjValD "coverage").getObjValD "lean_runtime_theorem") "unmodelled").filterMap (·.getStr?.toOption)
+  value ++ create ++ special ++ unmodelled ++ (if unmodelled.isEmpty then types ++ initTypes else []) ++ slots
 
 /-- Where `part` last occurs in `whole`. After the runtime `solc` puts at most the constructor's own constants. -/
 def lastAt (part whole : List UInt8) : Option Nat :=

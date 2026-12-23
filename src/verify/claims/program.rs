@@ -263,6 +263,15 @@ fn outside_dispatch_rule(program: &Program) -> Option<String> {
         .then(|| format!("{}; a {SPEC_FILE} says that value and unknown selectors revert", reasons.join(", ")))
 }
 
+/// Why no specification can describe the program's storage, arguments or events, if one cannot. Like the dispatch rule,
+/// this comes from the reviewer's own sources.
+fn outside_word_model(program: &Program) -> Option<String> {
+    let reasons = publish::unmodelled(program);
+    let rule =
+        "a field is the value of a whole slot, an argument or result is one word, and an event has a signature topic";
+    (!reasons.is_empty()).then(|| format!("{}; in a {SPEC_FILE} {rule}", reasons.join(", ")))
+}
+
 /// Runs `spec.sh` on copies of the claimed files and of the saved proof, as they were read. So it never follows a link
 /// or waits for a pipe that the evidence holds; those fail the integrity claim. It gets the reviewer's `spec`; the
 /// evidence's copy only has to equal it.
@@ -292,7 +301,7 @@ fn run_spec(
             json!({ "project_sha256": spec.map(sha256_hex), "evidence_sha256": theirs.map(sha256_hex) }),
         ));
     }
-    if let Some(reason) = outside_dispatch_rule(program) {
+    if let Some(reason) = outside_dispatch_rule(program).or_else(|| outside_word_model(program)) {
         return Err(missing("PROOF_UNSUPPORTED", reason));
     }
     let spec = spec.ok_or_else(|| {

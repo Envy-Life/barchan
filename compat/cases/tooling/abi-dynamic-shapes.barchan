@@ -1,0 +1,41 @@
+// The Dynamic of abi-dynamic-shapes.sol.
+
+struct Row { name: string, marks: [uint64], tag: bytes3, raw: bytes }
+
+contract Dynamic {
+    storage blob: bytes;
+    storage label: string;
+    storage numbers: [uint256];
+    storage row: Row;
+
+    event Made(label: string indexed, blob: bytes, numbers: [uint256], row: Row);
+    event Seen(rows: [Row], parts: [bytes]);
+    error Unwanted(rows: [Row], why: string);
+
+    constructor(blob_: bytes, label_: string, numbers_: [uint256], row_: Row) {
+        blob = blob_;
+        label = label_;
+        numbers = numbers_;
+        row = row_;
+        emit Made(label_, blob_, numbers_, row_);
+    }
+
+    fn state() external view -> (bytes, string, [uint256], Row) { return (blob, label, numbers, row); }
+
+    fn strings(a: [string]) external pure -> [string] {
+        let held = a;
+        return held;
+    }
+
+    fn nested(a: [[uint256]], b: [bytes; 2]) external pure -> ([bytes; 2], [[uint256]]) { return (b, a); }
+
+    fn rows(a: [Row]) external pure -> [Row] {
+        if a.length == 0 { return a; }
+        let mut out: [Row] = [a[0]; a.length];
+        for i in 0..a.length { out[a.length - 1 - i] = a[i]; }
+        return out;
+    }
+
+    fn fire(a: [Row], parts: [bytes]) external { emit Seen(a, parts); }
+    fn refuse(a: [Row], why: string) external pure { revert Unwanted(a, why); }
+}
