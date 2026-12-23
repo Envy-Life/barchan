@@ -4,7 +4,8 @@
 //! on the boundary values of 14 integer types. The other generates programs, which call themselves, create a child and
 //! call a peer that solc compiles from Solidity. It compiles each program under both solc profiles, creates it on a node
 //! of its own and sends every call as a transaction. Return or revert bytes, logs, new addresses, balances and the slots
-//! written in any account must equal the interpreter's. `LANG_DIFF_SEED` and `LANG_DIFF_COUNT` choose the programs.
+//! written in any account must equal the interpreter's. A third does the same with
+//! random nested types. `LANG_DIFF_SEED` and `LANG_DIFF_COUNT` choose the programs.
 
 mod common;
 #[path = "lang_diff/generate.rs"]
@@ -15,6 +16,8 @@ mod lang_common;
 mod peer;
 #[path = "lang_interp/precompiles.rs"]
 mod precompiles;
+#[path = "lang_diff/shapes.rs"]
+mod shapes;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -25,14 +28,15 @@ use serde_json::{Value, json};
 use barchan::address::Address;
 use barchan::codegen::abi::keccak256;
 use barchan::lang::interp::{Bytecode, Machine, Outcome, Receipt, RunError, Word, World, Write, create_address};
-use barchan::lang::ir::{Program, Ty, panic};
+use barchan::lang::ir::{Program, Region, Ty, panic};
 use barchan::lang::yul;
 use barchan::tools::anvil::{self, Executed, Mined, Node};
 use barchan::tools::solc::{self, Compiled, Profile};
 use barchan::word::to_word;
 
 use generate::{Generated, SHAPES, argument, program, spell};
-use lang_common::{Rng, checked, compile_solidity, parallel};
+use lang_common::{Rng, checked, compile_solidity, install, parallel};
+use shapes::Shapes;
 
 const ENTRIES: usize = 8;
 const CALLS: usize = 6;
@@ -265,9 +269,15 @@ impl<'p> Chain<'p> {
         let stores: Vec<Write> = trace
             .committed
             .iter()
-            .map(|c| Write { address: c.owner.unwrap_or(at), slot: c.store.slot, word: c.store.value })
+            .map(|c| Write {
+                address: c.owner.unwrap_or(at),
+                region: Region::Persistent,
+                slot: c.store.slot,
+                word: c.store.value,
+            })
             .collect();
-        let slots = ours.writes.iter().chain(&stores).map(|w| (w.address, w.slot)).collect();
+        let written: Vec<Write> = ours.writes.iter().filter(|w| w.region == Region::Persistent).cloned().collect();
+        let slots = written.iter().chain(&stores).map(|w| (w.address, w.slot)).collect();
         let (success, bytes) = match &ours.result {
             // A creation returns its code, so only its revert data is comparable.
             Ok(_) if ours.created.is_some() => (true, &trace.output),
@@ -283,7 +293,7 @@ impl<'p> Chain<'p> {
             data: hex::encode(bytes),
             created: ours.created,
             logs: ours.logs.iter().map(|l| show(l.address, &l.log.topics, &l.log.data)).collect(),
-            slots: finals(&ours.writes, before, &slots),
+            slots: finals(&written, before, &slots),
             balances: accounts.map(|a| self.world.balance(a)),
         };
         let mut balances = [BigUint::ZERO, BigUint::ZERO];
@@ -471,14 +481,18 @@ fn random_programs_run() {
     assert!(total.explained > 100 && total.creations > 100, "{total:?}");
 }
 
+fn compile_peer(solc: &Path) -> Compiled {
+    let source = [("Peer.sol".to_owned(), peer::SOLIDITY.to_owned())];
+    compile_solidity(solc, &source, &[("Peer.sol", "Peer")], Profile::Default).unwrap().remove(0)
+}
+
 #[test]
 #[ignore = "needs the pinned solc and Anvil"]
 fn random_programs_agree_with_the_bytecode() {
     let (solc, anvil) = common::tools();
     let (seed, count) = (setting("LANG_DIFF_SEED", 30), setting("LANG_DIFF_COUNT", 48));
     println!("LANG_DIFF_SEED={seed} LANG_DIFF_COUNT={count}");
-    let source = [("Peer.sol".to_owned(), peer::SOLIDITY.to_owned())];
-    let peer = compile_solidity(&solc, &source, &[("Peer.sol", "Peer")], Profile::Default).unwrap().remove(0);
+    let peer = compile_peer(&solc);
     let results = parallel(usize::try_from(count).unwrap(), |i| {
         let mut rng = rng_of(seed, i);
         let made = program(&mut rng, ENTRIES);
@@ -584,4 +598,69 @@ fn boundary_operands_agree_with_the_bytecode() {
         2 * calls.len()
     });
     println!("{} calls agree", counts.iter().sum::<usize>());
+}
+
+/// Runs every entry of one program of random types both ways, twice over. `Err` explains the first difference.
+fn compare_shapes(solc: &Path, anvil: &Path, peer: &Compiled, made: &Shapes, rng: &mut Rng) -> Result<Tally, String> {
+    let program = checked(&made.source)?;
+    let yul = yul::generate(&program, None).map_err(|e| format!("generate: {e:#}"))?;
+    let what = |what: &str, e: Trouble| match e {
+        Trouble::OutOfGas => format!("{what} ran out of gas"),
+        Trouble::Differs(e) => format!("{what}: {e}"),
+    };
+    let mut chain = Chain::start(anvil, peer).map_err(|e| what("the node", e))?;
+    chain.world.fuel = 10 * FUEL;
+    let mut deployed = vec![];
+    for (i, profile) in Profile::ALL.into_iter().enumerate() {
+        let compiled = solc::compile(solc, "Fuzz.yul", &yul::object(&program), &yul, profile)
+            .map_err(|e| format!("solc ({}): {e:#}", profile.name()))?;
+        let at = Address::parse(&install(&chain.node, i, &compiled.runtime)).unwrap();
+        chain.world.install(at, &program, None).map_err(|e| format!("{e:#}"))?;
+        deployed.push((profile, at));
+    }
+    let mut tally = Tally::default();
+    for call in 0..2 * made.len() {
+        let (name, mut data) = made.call(call % made.len(), rng);
+        let listed = program.entries.iter().find(|e| e.name == name).expect("every entry is listed");
+        data.splice(0..0, keccak256(program.signature(listed).as_bytes())[..4].iter().copied());
+        let request = Request { data, value: 0 };
+        for (profile, at) in &deployed {
+            let call = format!("{name} with 0x{} ({})", hex::encode(&request.data), profile.name());
+            chain.send(*at, &request, &mut tally).map_err(|e| what(&call, e))?;
+        }
+    }
+    Ok(tally)
+}
+
+/// RFC 0034: every kind of value, in every place that takes one.
+#[test]
+#[ignore = "needs the pinned solc and Anvil"]
+fn random_types_agree_with_the_bytecode() {
+    let (solc, anvil) = common::tools();
+    let (seed, count) = (setting("LANG_DIFF_SEED", 34), setting("LANG_DIFF_COUNT", 48));
+    println!("LANG_DIFF_SEED={seed} LANG_DIFF_COUNT={count}");
+    let peer = compile_peer(&solc);
+    let results = parallel(usize::try_from(count).unwrap(), |i| {
+        let mut rng = rng_of(seed, i);
+        let made = Shapes::random(&mut rng);
+        compare_shapes(&solc, &anvil, &peer, &made, &mut rng).map_err(|e| (e, made.source))
+    });
+    let mut total = Tally::default();
+    let mut failures = vec![];
+    for (i, result) in results.into_iter().enumerate() {
+        match result {
+            Ok(tally) => total.add(tally),
+            Err((e, source)) => failures.push(format!("program {i}: {e}\n--- source of program {i}\n{source}")),
+        }
+    }
+    println!("{total:?}");
+    let summary: Vec<&str> = failures.iter().map(|f| f.lines().next().unwrap_or("")).collect();
+    assert!(
+        failures.is_empty(),
+        "LANG_DIFF_SEED={seed}: {} of {count} programs differ\n{}\n{}",
+        failures.len(),
+        summary.join("\n"),
+        failures[0]
+    );
+    assert!(total.returned > total.rejected, "most calls must reach their end: {total:?}");
 }

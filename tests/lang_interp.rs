@@ -4,17 +4,24 @@
 //! each operator with plain `i32` arithmetic. The last tests here run declared items on the real `word_math` export.
 //! `lang_interp/world.rs` holds the tests with several accounts.
 
+#[path = "lang_interp/abi.rs"]
+mod abi;
 mod common;
 #[path = "common/lang.rs"]
 mod lang_common;
 #[path = "lang_interp/precompiles.rs"]
 mod precompiles;
+#[path = "lang_interp/storage.rs"]
+mod storage;
+#[path = "lang_interp/twin.rs"]
+mod twin;
 #[path = "lang_interp/world.rs"]
 mod world;
 
 use num_bigint::BigUint;
 
 use barchan::address::Address;
+use barchan::codegen::abi::keccak256;
 use barchan::lang::interp::{Machine, Outcome, RunError};
 use barchan::lang::ir::{BinOp, Expr, ExprKind, Function, Local, Place, Program, Stmt, StmtKind, Ty, UnOp};
 use barchan::lang::source::{Sources, Span};
@@ -75,6 +82,28 @@ fn word(v: &BigUint) -> [u8; 32] {
 
 fn words(vs: &[BigUint]) -> Vec<u8> {
     vs.iter().flat_map(word).collect()
+}
+
+/// `data` as the words of a hexadecimal dump, for messages and comparison.
+fn dump(data: &[u8]) -> String {
+    data.chunks(32).map(hex::encode).collect::<Vec<_>>().join("\n")
+}
+
+/// A frozen COMPAT case. Its bytes come from the Solidity documentation, and pinned solc confirms them.
+fn compat_steps(id: &str) -> Vec<serde_json::Value> {
+    let path = format!("{}/compat/cases/{id}.json", env!("CARGO_MANIFEST_DIR"));
+    let case: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    case["steps"].as_array().unwrap().clone()
+}
+
+/// The bytes of a `0x…` string.
+fn bytes_of(v: &serde_json::Value) -> Vec<u8> {
+    hex::decode(v.as_str().unwrap().strip_prefix("0x").unwrap()).unwrap()
+}
+
+/// `name(types)` called with the words of its arguments' encoding.
+fn encoded_call(signature: &str, args: &[BigUint]) -> Vec<u8> {
+    [&keccak256(signature.as_bytes())[..4], &words(args)].concat()
 }
 
 /// A call's result: its returned words, or its revert data.

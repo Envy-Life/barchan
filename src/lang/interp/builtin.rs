@@ -4,13 +4,13 @@ use num_bigint::{BigInt, BigUint};
 
 use crate::address::Address;
 use crate::codegen::abi::keccak256;
-use crate::lang::ir::{Builtin, Call, CallOption, Expr, ExprKind, Ty};
+use crate::lang::ir::{Builtin, Call, CallOption, Expr, ExprKind, Ty, panic};
 
 use super::message::{Outgoing, flag};
 use super::run::{EMPTY_REVERT, Frame, Run, Stop};
-use super::value::{Value, Word};
+use super::value::{Panic, Value, Word};
 use super::world::Contract;
-use super::{MAX_BYTES, RunError, abi};
+use super::{Budget, RunError, abi};
 
 /// The precompiled contracts behind the hash functions.
 const ECRECOVER: u8 = 1;
@@ -51,6 +51,11 @@ fn hash(word: Word) -> Value {
     Value::Bytes(word.to_vec())
 }
 
+/// The types of the last `count` of `args`: what a call or a creation passes on, after the callee and the options.
+fn last_types(args: &[Expr], count: usize) -> impl Iterator<Item = &Ty> {
+    args[args.len() - count..].iter().map(|arg| &arg.ty)
+}
+
 impl<'p> Run<'_, 'p> {
     /// `op` on the values of `args`. `e` is the whole expression.
     pub fn builtin(
@@ -89,18 +94,20 @@ impl<'p> Run<'_, 'p> {
                     return Err(EMPTY_REVERT);
                 }
                 let method = call.method.as_ref().expect("checked: a typed call");
-                out.data = self.sized(abi::encode_call(&method.selector(), values.as_slice()))?;
+                let types = last_types(args, values.len());
+                out.data = self.sized(abi::encode_call(program, &method.selector(), types, values.as_slice()))?;
                 let reply = match self.send(frame.cx, out)? {
                     Ok(reply) => reply,
                     Err(data) => return Ok(Err(data)),
                 };
-                abi::decode_result(program, &e.ty, &reply).map(Ok).ok_or(EMPTY_REVERT)
+                abi::decode_result(program, &e.ty, &reply).map(Ok)
             }
             Builtin::Create { child, options } => {
                 let options = Options::take(options, &mut values);
                 let child = Contract::of_checked(&program.children[*child], frame.contract.items);
                 let child = child.map_err(|e| RunError::Program(format!("{e:#}")))?;
-                let args = self.sized(abi::encode(values.as_slice()))?;
+                let types = last_types(args, values.len());
+                let args = self.sized(abi::encode(program, types, values.as_slice()))?;
                 Ok(self.create(frame.cx, &child, &options.value, options.salt, &args)?.map(Value::Address))
             }
             _ => unreachable!("checked: a call or a creation"),
@@ -145,8 +152,28 @@ impl<'p> Run<'_, 'p> {
         let program = frame.contract.program;
         // The only argument of most of them. `EncodeWithSelector` starts with the selector.
         let first = || values[0].clone();
+        let types = args.iter().map(|arg| &arg.ty);
         Ok(match op {
-            Builtin::ByteAt | Builtin::Slice { .. } | Builtin::Concat => todo!("RFC 0034"),
+            Builtin::ByteAt => {
+                let index = usize::try_from(values[1].clone().amount()).ok();
+                let bytes = first().data();
+                let byte = index.and_then(|i| bytes.get(i)).ok_or(Panic(panic::INDEX))?;
+                Value::Bytes(vec![*byte])
+            }
+            Builtin::Slice { open } => {
+                let bytes = first().data();
+                let bound = |value: &Value| usize::try_from(value.clone().amount()).ok();
+                let end = if *open { Some(bytes.len()) } else { bound(&values[2]) };
+                let range = bound(&values[1]).zip(end).and_then(|(start, end)| bytes.get(start..end));
+                Value::Data(range.ok_or(EMPTY_REVERT)?.to_vec())
+            }
+            Builtin::Concat => {
+                let part = |value| match value {
+                    Value::Data(bytes) | Value::Bytes(bytes) => bytes,
+                    other => unreachable!("checked: {other:?} is not made of bytes"),
+                };
+                Value::Data(self.sized(values.into_iter().flat_map(part).collect())?)
+            }
             Builtin::BlockHash => hash(self.block_hash(&first().amount())?),
             Builtin::BlobHash => {
                 let index = usize::try_from(first().amount()).ok();
@@ -171,19 +198,23 @@ impl<'p> Run<'_, 'p> {
                 Value::Address(signer)
             }
             Builtin::Text(bytes) => Value::Data(bytes.clone()),
-            Builtin::Length if !args[0].ty.is_dynamic() => todo!("RFC 0034"),
-            Builtin::Length => number(first().data().len()),
-            Builtin::Encode => Value::Data(self.sized(abi::encode(&values))?),
+            Builtin::Length => match &values[0] {
+                Value::Parts(elements) => number(elements.len()),
+                bytes => number(bytes.clone().data().len()),
+            },
+            Builtin::Encode => Value::Data(self.sized(abi::encode(program, types, &values))?),
             Builtin::EncodePacked => {
-                let values: Vec<(Value, &Ty)> = values.into_iter().zip(args.iter().map(|arg| &arg.ty)).collect();
+                let values: Vec<(Value, &Ty)> = values.into_iter().zip(types).collect();
                 Value::Data(self.sized(abi::encode_packed(&values))?)
             }
-            Builtin::EncodeCall(method) => Value::Data(self.sized(abi::encode_call(&method.selector(), &values))?),
+            Builtin::EncodeCall(method) => {
+                Value::Data(self.sized(abi::encode_call(program, &method.selector(), types, &values))?)
+            }
             Builtin::EncodeWithSelector => {
                 let Value::Bytes(selector) = &values[0] else { unreachable!("checked: a `bytes4`") };
-                Value::Data(self.sized(abi::encode_call(selector, &values[1..]))?)
+                Value::Data(self.sized(abi::encode_call(program, selector, types.skip(1), &values[1..]))?)
             }
-            Builtin::Decode => abi::decode_result(program, &e.ty, &first().data()).ok_or(EMPTY_REVERT)?,
+            Builtin::Decode => abi::decode_result(program, &e.ty, &first().data())?,
             Builtin::CreationCode(child) => Value::Data(self.world.bytecode(&program.children[*child])?.creation),
             Builtin::Call(_) | Builtin::Create { .. } => unreachable!("handled by `builtin`"),
             Builtin::Value
@@ -219,7 +250,7 @@ impl<'p> Run<'_, 'p> {
 
     /// `bytes`, unless there are more than `MAX_BYTES`.
     fn sized(&self, bytes: Vec<u8>) -> Result<Vec<u8>, Stop> {
-        if bytes.len() > MAX_BYTES { Err(RunError::TooLong { limit: MAX_BYTES }.into()) } else { Ok(bytes) }
+        Budget::new().take(bytes.len()).map(|()| bytes)
     }
 }
 

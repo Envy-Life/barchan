@@ -5,7 +5,7 @@ use std::sync::Arc;
 use num_bigint::BigUint;
 
 use crate::address::Address;
-use crate::lang::ir::{CallKind, FnId, Function, Mutability, Ty};
+use crate::lang::ir::{CallKind, FnId, Function, Mutability, Region, Ty};
 
 use super::run::{EMPTY_REVERT, Halt, Run, Stop};
 use super::value::{Value, Word};
@@ -60,7 +60,7 @@ impl<'p> Run<'_, 'p> {
         })
     }
 
-    /// Runs one function of `contract`, and gives its result's words. `bytes` and `string` are encoded.
+    /// Runs one function of `contract`, and gives its result's words, or its encoding if a part of it is dynamic.
     pub fn top_function(
         &mut self,
         from: Address,
@@ -73,8 +73,8 @@ impl<'p> Run<'_, 'p> {
         self.guarded(|run| {
             let result = run.call(contract, &cx, id, args)?;
             let ty = &contract.program.functions[id].result;
-            if ty.components().iter().any(Ty::is_dynamic) {
-                return Ok(abi::encode(&result.components(ty)));
+            if ty.components().iter().any(|ty| abi::is_dynamic(contract.program, ty)) {
+                return Ok(abi::encode(contract.program, ty.components(), &result.components(ty)));
             }
             let mut data = vec![];
             flatten(&result, &mut data);
@@ -192,7 +192,7 @@ impl<'p> Run<'_, 'p> {
             let f = &program.functions[entry.function];
             let args = arguments(contract, f, args)?;
             let result = self.call(contract, cx, entry.function, args)?;
-            return Ok(abi::encode(&result.components(&f.result)));
+            return Ok(abi::encode(program, f.result.components(), &result.components(&f.result)));
         }
         if let (Some(receive), true) = (program.receive, cx.data.is_empty()) {
             self.call(contract, cx, receive, vec![])?;
@@ -263,7 +263,7 @@ fn accepts(payable: bool, value: &BigUint) -> Result<(), Stop> {
 
 /// Decodes the arguments of `f` as the ABI does.
 fn arguments(contract: &Contract, f: &Function, data: &[u8]) -> Result<Vec<Value>, Stop> {
-    abi::decode_all(contract.program, f.param_types(), data).ok_or(EMPTY_REVERT)
+    abi::decode_all(contract.program, f.param_types(), data)
 }
 
 fn precompile_number(address: Address) -> Option<u8> {
@@ -315,12 +315,21 @@ impl Host<'_, '_, '_> {
 
     /// The word at `slot` of the storage of `this`.
     pub fn load(&self, slot: Word) -> Word {
-        self.run.world.load(self.cx.this, &slot)
+        self.run.world.load(Region::Persistent, self.cx.this, &slot)
+    }
+
+    pub fn load_transient(&self, slot: Word) -> Word {
+        self.run.world.load(Region::Transient, self.cx.this, &slot)
     }
 
     /// Fails in a static call.
     pub fn store(&mut self, slot: Word, word: Word) -> Result<(), Halt> {
-        Ok(self.run.store(self.cx, slot, word)?)
+        Ok(self.run.store(self.cx, Region::Persistent, slot, word)?)
+    }
+
+    /// Fails in a static call.
+    pub fn store_transient(&mut self, slot: Word, word: Word) -> Result<(), Halt> {
+        Ok(self.run.store(self.cx, Region::Transient, slot, word)?)
     }
 
     /// Fails in a static call.

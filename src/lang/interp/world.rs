@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::address::Address;
 use crate::codegen::abi::{keccak256, selector};
-use crate::lang::ir::{Entry, Program};
+use crate::lang::ir::{Entry, Program, Region};
 use crate::mir::export::Export;
 use crate::mir::validate::validate_export;
 
@@ -154,10 +154,11 @@ pub struct Emitted {
     pub log: Log,
 }
 
-/// A store to one account's storage.
+/// A store to one account's persistent or transient storage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Write {
     pub address: Address,
+    pub region: Region,
     pub slot: Word,
     pub word: Word,
 }
@@ -181,7 +182,7 @@ enum Undo<'p> {
     Balance(Address, BigUint),
     Nonce(Address, u64),
     Code(Address, Code<'p>),
-    Slot(Address, Word, Word),
+    Slot(Region, Address, Word, Word),
 }
 
 /// A point to go back to.
@@ -212,6 +213,8 @@ pub struct World<'p> {
     #[cfg(test)]
     pub(super) threads: usize,
     accounts: BTreeMap<Address, Account<'p>>,
+    /// Transient storage by account and slot, without zeros. Empty between transactions, but for what a test puts there.
+    transient: BTreeMap<(Address, Word), Word>,
     precompiles: BTreeMap<u8, Precompile>,
     bytecode: Option<Arc<BytecodeOf<'p>>>,
     undo: Vec<Undo<'p>>,
@@ -244,6 +247,7 @@ impl<'p> World<'p> {
             #[cfg(test)]
             threads: 0,
             accounts: BTreeMap::new(),
+            transient: BTreeMap::new(),
             precompiles: BTreeMap::from([
                 (2, (|input| Some(Sha256::digest(input).to_vec())) as Precompile),
                 (4, |input| Some(input.to_vec())),
@@ -267,9 +271,6 @@ impl<'p> World<'p> {
         program: &'p Program,
         items: Option<&'p Export>,
     ) -> Result<Arc<Contract<'p>>> {
-        if program.has_new_forms() {
-            todo!("RFC 0034");
-        }
         let contract = Contract::new(program, items)?;
         self.install_code(address, Code::Contract(contract.clone()));
         Ok(contract)
@@ -332,6 +333,16 @@ impl<'p> World<'p> {
     /// Overwrites one slot from outside any program, e.g. with a word that no program would store.
     pub fn set_storage(&mut self, address: Address, slot: Word, word: Word) {
         put(&mut self.accounts.entry(address).or_default().storage, slot, word);
+    }
+
+    /// Puts a word into the transient storage with which the next transaction starts, and only that one. No node can do
+    /// this; it shows how a program reads a word that it would not store.
+    pub fn set_transient(&mut self, address: Address, slot: Word, word: Word) {
+        if word == [0; 32] {
+            self.transient.remove(&(address, slot));
+        } else {
+            self.transient.insert((address, slot), word);
+        }
     }
 
     /// Whether a contract is installed at `address`.
@@ -415,6 +426,7 @@ impl<'p> World<'p> {
         if matches!(result, Err(Stop::NeedsDeepStack)) {
             unreachable!("the thread's stack holds every admitted level");
         }
+        self.transient.clear();
         result
     }
 
@@ -442,14 +454,12 @@ impl<'p> World<'p> {
     }
 
     pub(super) fn rollback(&mut self, to: Mark) {
-        for undo in self.undo.drain(to.undo..).rev() {
-            let (Undo::Balance(at, _) | Undo::Nonce(at, _) | Undo::Code(at, _) | Undo::Slot(at, ..)) = undo;
-            let account = self.accounts.entry(at).or_default();
+        for undo in self.undo.split_off(to.undo).into_iter().rev() {
             match undo {
-                Undo::Balance(_, wei) => account.balance = wei,
-                Undo::Nonce(_, nonce) => account.nonce = nonce,
-                Undo::Code(_, code) => account.code = code,
-                Undo::Slot(_, slot, word) => put(&mut account.storage, slot, word),
+                Undo::Balance(at, wei) => self.set_balance(at, wei),
+                Undo::Nonce(at, nonce) => self.set_nonce(at, nonce),
+                Undo::Code(at, code) => self.accounts.entry(at).or_default().code = code,
+                Undo::Slot(region, at, slot, word) => self.put(region, at, slot, word),
             }
         }
         self.logs.truncate(to.logs);
@@ -460,14 +470,25 @@ impl<'p> World<'p> {
         self.accounts.get(&address).map_or(Code::None, |a| a.code.clone())
     }
 
-    pub(super) fn load(&self, address: Address, slot: &Word) -> Word {
-        self.storage(address).get(slot).copied().unwrap_or_default()
+    pub(super) fn load(&self, region: Region, address: Address, slot: &Word) -> Word {
+        let word = match region {
+            Region::Persistent => self.storage(address).get(slot),
+            Region::Transient => self.transient.get(&(address, *slot)),
+        };
+        word.copied().unwrap_or_default()
     }
 
-    pub(super) fn store(&mut self, address: Address, slot: Word, word: Word) {
-        self.undo.push(Undo::Slot(address, slot, self.load(address, &slot)));
-        self.set_storage(address, slot, word);
-        self.writes.push(Write { address, slot, word });
+    pub(super) fn store(&mut self, region: Region, address: Address, slot: Word, word: Word) {
+        self.undo.push(Undo::Slot(region, address, slot, self.load(region, address, &slot)));
+        self.put(region, address, slot, word);
+        self.writes.push(Write { address, region, slot, word });
+    }
+
+    fn put(&mut self, region: Region, address: Address, slot: Word, word: Word) {
+        match region {
+            Region::Persistent => self.set_storage(address, slot, word),
+            Region::Transient => self.set_transient(address, slot, word),
+        }
     }
 
     pub(super) fn log(&mut self, address: Address, log: Log) {

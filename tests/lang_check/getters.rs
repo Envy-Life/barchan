@@ -944,6 +944,90 @@ fn getters_match_solc() {
     assert!(both > 40 && accepted.len() + 40 < TWINS.len());
 }
 
+/// The result of `C.go`.
+fn go(source: &str) -> u64 {
+    let program = compile_ok(source);
+    let result = run(&mut machine(&program), Some("C.go"), &[]);
+    u64::try_from(result).unwrap()
+}
+
+#[test]
+fn a_getter_answers_calls_of_its_contract_and_its_bases() {
+    let source = |result: &str| {
+        format!(
+            "interface I {{ fn n() external view -> uint256; fn m(k: uint8, i: uint256) external -> uint16; }}
+             abstract contract A {{
+                 fn f(a: uint8) public -> uint256 {{ return 500 + uint256(a); }}
+                 fn pair() external view virtual -> (uint8, bool);
+                 fn both() internal view -> uint8 {{ let (a, b) = this.pair(); return b ? a : 0; }}
+             }}
+             struct Pair {{ a: uint8, skipped: [uint8], b: bool }}
+             contract C is A, I {{
+                 storage public n: uint256;
+                 storage public m: uint8 => [uint16];
+                 storage public f: uint8;
+                 storage public override pair: Pair;
+                 fn go() external -> uint256 {{
+                     n = 7; f = 9; m[3].push(40); m[3].push(41); pair.a = 5; pair.b = true;
+                     return {result};
+                 }}
+             }}"
+        )
+    };
+    for (result, expected) in [
+        ("n", 7),
+        ("this.n()", 7),
+        ("I(this).n()", 7),
+        ("C(this).n() + n", 14),
+        ("I(this).m(3, 1)", 41),
+        ("C(this).m(3, 0)", 40),
+        ("uint256(both())", 5),
+        // The name alone means the field. With arguments, `f` is the inherited overload.
+        ("uint256(f)", 9),
+        ("uint256(this.f())", 9),
+        ("C(this).f(1)", 501),
+        ("A(this).f(1)", 501),
+        ("A.f(1)", 501),
+        ("super.f(2)", 502),
+    ] {
+        assert_eq!(go(&source(result)), expected, "{result}");
+    }
+}
+
+#[test]
+fn a_getter_has_the_selector_of_its_signature() {
+    // The selectors are the output of `solc-0.8.30 --hashes` for `n()`, `m(uint8,uint256)` and `f(uint8)`.
+    let source = |selector: &str| {
+        format!(
+            "interface I {{ fn n() external view -> uint8; }}
+             abstract contract A {{ fn f(a: uint8) public {{ }} }}
+             abstract contract B is A {{ storage public f: uint8; }}
+             const N: bytes4 = C.n.selector;
+             contract C is I, A {{
+                 storage public n: uint8;
+                 storage public m: uint8 => [uint8];
+                 fn go() external view -> uint256 {{ return uint256(uint32({selector})); }}
+             }}"
+        )
+    };
+    for (selector, expected) in [
+        ("I.n.selector", 0x2e52_d606),
+        ("C.n.selector", 0x2e52_d606),
+        ("this.n.selector", 0x2e52_d606),
+        ("N", 0x2e52_d606),
+        ("C.m.selector", 0x0860_199e),
+        ("this.m.selector", 0x0860_199e),
+        ("A.f.selector", 0x3120_d434),
+        ("C.f.selector", 0x3120_d434),
+        // `B` declares only the field.
+        ("B.f.selector", 0x2612_1ff0),
+        ("bytes4(abi.encodeCall(C.n))", 0x2e52_d606),
+        ("bytes4(abi.encodeCall(this.m, 1, 2))", 0x0860_199e),
+    ] {
+        assert_eq!(go(&source(selector)), expected, "{selector}");
+    }
+}
+
 #[test]
 fn a_getter_that_implements_a_function_is_an_entry_point() {
     let program = compile_ok(
