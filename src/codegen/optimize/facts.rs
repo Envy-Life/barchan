@@ -225,8 +225,9 @@ impl Facts {
     }
 
     /// Whether a bounded search shows that `p ≥ 0` for every input on this path. The atoms of `p` must be admitted.
+    /// What was assumed is always proved, even when no effort is left: `Render::failure` ends because of that.
     pub fn proves(&self, atoms: &Atoms, p: &Poly) -> bool {
-        if self.range(p).0.sign() != Sign::Minus {
+        if self.known.contains(p) || self.range(p).0.sign() != Sign::Minus {
             return true;
         }
         if self.range(p).1.sign() == Sign::Minus {
@@ -363,6 +364,17 @@ mod tests {
         atoms.spend(FUEL);
         assert!(!facts.proves(&atoms, &w[0].sub(&w[2]).offset(-1)));
         assert!(facts.proves(&atoms, &w[0]));
+    }
+
+    #[test]
+    fn what_was_assumed_is_proved_without_any_effort() {
+        let (atoms, mut facts, w) = words(2);
+        let p = w[0].sub(&w[1]);
+        while atoms.spend(FUEL) {}
+        facts.admit(&atoms, &p);
+        assert!(!facts.proves(&atoms, &p));
+        facts.assume(&atoms, &p);
+        assert!(facts.proves(&atoms, &p));
     }
 
     #[test]

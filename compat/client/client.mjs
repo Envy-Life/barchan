@@ -385,17 +385,19 @@ const CHECKS = {
       assert.equal(last.depth, 1, "the pool itself reverts");
       return failingFrames(artifacts.P, structLogs);
     };
-    // Solidity fails in the `require` itself. A Barchan statement calls a proved item, whose code maps to the item's
-    // declaration, so the statement is the call site one frame out.
+    // Solidity fails in the `require` itself. A Barchan statement calls a proved item. By default the item's code maps to
+    // its declaration, so the statement is the call site one frame out. The optimized profile writes the item's
+    // arithmetic in place, which maps to the statement itself.
     const frames = await locate("swap for at least 907");
     const solidity = frames[0].file.endsWith(".sol");
-    const found = frames[solidity ? 0 : 1];
+    const isItem = frames[0].sourceLine.startsWith("item ");
+    const found = frames[isItem ? 1 : 0];
     assert.ok(found, "the failing item has a call site");
     local.failure = { ...found, frames };
     if (solidity) {
       assert.equal(found.sourceLine, "require(out > 0 && out >= minOut);", "the failing line");
     } else {
-      assert.match(frames[0].sourceLine, /^item swap_settle\(/, "the failing item");
+      if (isItem) assert.match(frames[0].sourceLine, /^item swap_settle\(/, "the failing item");
       assert.equal(found.sourceLine, "let (out, x_after, y_after) = swap_settle(x, y, amountIn, minOut, q, r)", "the failing line");
       assert.match(found.enclosing, /^nonpayable swapXForY\(/, "the failing function");
     }

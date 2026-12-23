@@ -387,11 +387,13 @@ def flip_byte(artifact, field):
 
 
 def drop_fee(artifact, _):
-    """Turns the pool's factor 997 into 1000, in both bytecodes: an artifact of a pool that pays 909. Barchan
-    multiplies right after `PUSH2 997`; a push it does not multiply can be the address of a jump destination."""
+    """Turns the pool's factor 997 into 1000, in both bytecodes: an artifact of a pool that pays 909. A push that is not
+    multiplied right away is a factor too, unless the runtime has a jump destination at 997 that it could name."""
+    runtime = bytes.fromhex(artifact["deployedBytecode"]["object"].removeprefix("0x"))
+    is_destination = runtime[997:998] == b"\x5b"
+    push, changed = ("6103e502", "6103e802") if is_destination else ("6103e5", "6103e8")
     for field in ("bytecode", "deployedBytecode"):
         code = artifact[field]["object"]
-        push, changed = ("6103e502", "6103e802") if "6103e502" in code else ("6103e5", "6103e8")
         if push not in code:
             raise Failure(f"no PUSH2 997 in {field}")
         artifact[field]["object"] = code.replace(push, changed)
