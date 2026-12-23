@@ -180,6 +180,13 @@ impl<'p> Run<'_, 'p> {
         })
     }
 
+    /// Decodes the arguments of `f` as the ABI does.
+    fn arguments(&mut self, contract: &Contract, f: &Function, data: &[u8]) -> Result<Vec<Value>, Stop> {
+        let args = abi::decode_all(contract.program, f.param_types(), data)?;
+        args.iter().try_for_each(|arg| self.charge(arg))?;
+        Ok(args)
+    }
+
     /// Finds the entry point that the calldata names, and runs it.
     fn dispatch(&mut self, contract: &Contract<'p>, cx: &Context) -> Result<Vec<u8>, Stop> {
         let program = contract.program;
@@ -190,7 +197,7 @@ impl<'p> Run<'_, 'p> {
         if let Some((entry, args)) = named {
             accepts(entry.mutability == Mutability::Payable, &cx.value)?;
             let f = &program.functions[entry.function];
-            let args = arguments(contract, f, args)?;
+            let args = self.arguments(contract, f, args)?;
             let result = self.call(contract, cx, entry.function, args)?;
             return Ok(abi::encode(program, f.result.components(), &result.components(&f.result)));
         }
@@ -240,7 +247,7 @@ impl<'p> Run<'_, 'p> {
         // The arguments follow the creation code, so there is no calldata.
         let cx = Context { this: at, caller: creator, value: value.clone(), data: vec![], is_static: false };
         if let Some(id) = program.constructor {
-            let args = arguments(contract, &program.functions[id], args)?;
+            let args = self.arguments(contract, &program.functions[id], args)?;
             self.call(contract, &cx, id, args)?;
         }
         self.world.change_code(at, Code::Contract(contract.clone()));
@@ -259,11 +266,6 @@ pub(super) fn flag(reply: Reply) -> (bool, Vec<u8>) {
 /// Reverts unless `value` is zero or the code is `payable`.
 fn accepts(payable: bool, value: &BigUint) -> Result<(), Stop> {
     if payable || *value == BigUint::ZERO { Ok(()) } else { Err(EMPTY_REVERT) }
-}
-
-/// Decodes the arguments of `f` as the ABI does.
-fn arguments(contract: &Contract, f: &Function, data: &[u8]) -> Result<Vec<Value>, Stop> {
-    abi::decode_all(contract.program, f.param_types(), data)
 }
 
 fn precompile_number(address: Address) -> Option<u8> {

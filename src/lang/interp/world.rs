@@ -200,7 +200,9 @@ pub(super) struct Mark {
 pub struct World<'p> {
     pub env: Env,
     /// The most steps one transaction may take. Each statement that starts is a step, and so is each loop iteration
-    /// whose body starts and each message to another account.
+    /// whose body starts and each message to another account. So that a step takes a bounded time, each word that a
+    /// value has beyond its first is one too, whenever an expression gives the value. So is each element that is
+    /// cleared in storage and each slot of data that a `bytes` or `string` there gets or loses.
     pub fuel: u64,
     /// The most functions and peers that may be active at once, over all accounts.
     pub call_depth: usize,

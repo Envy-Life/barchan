@@ -329,6 +329,7 @@ impl<'p> Run<'_, 'p> {
         };
         self.store_slot(cx, spot, slot)?;
         for i in 0..old.max(chunks.len()) {
+            self.step()?;
             let mut word = [0; SLOT];
             if let Some(chunk) = chunks.get(i) {
                 word[..chunk.len()].copy_from_slice(chunk);
@@ -377,6 +378,7 @@ impl<'p> Run<'_, 'p> {
         let program = frame.contract.program;
         let slots = if let Extent::Slots(n) = extent(program, element) { n } else { 1u8.into() };
         for i in first..clearable(end, slots)? {
+            self.step()?;
             self.clear(frame, element, &start.element(program, element, &i.into()))?;
         }
         Ok(())
