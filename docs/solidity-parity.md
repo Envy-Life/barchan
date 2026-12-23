@@ -24,7 +24,7 @@ Freeze which cases are mandatory before scoring. A capability is **matched** whe
 
 When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-rfc) and include its ID in the title. Define the end-to-end outcome, the three milestones below and the evidence needed to close the branch. Keep milestones independently testable and update their status in that RFC. Leave implementation order and PR boundaries to the agents.
 
-Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md) and [0035 EVM](rfcs/0035-evm.md).
+Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md), [0034 DATA](rfcs/0034-data.md) and [0035 EVM](rfcs/0035-evm.md).
 
 ### LANG · Language and contract authoring
 
@@ -36,7 +36,7 @@ The [current validator](../src/mir/validate.rs) admits distinct scalar and word 
 
 ### DATA · ABI and storage
 
-Today [storage mappings](../src/contract.rs) use address keys. Solidity clients also need predictable encoding and layout for compound data.
+[RFC 0034](rfcs/0034-data.md) extends the [program language](language.md#contracts) to compound interfaces and Solidity storage layouts. Start with [two tokens with different metadata](../compat/cases/applications/erc20-metadata-two-tokens.json).
 
 - **DATA1 · Static interfaces.** Match selectors, overloads, fixed arrays, tuples, indexed events, custom errors and panic data. Cross-call in both directions and compare raw bytes against the [ABI specification](https://docs.soliditylang.org/en/v0.8.30/abi-spec.html).
 - **DATA2 · Dynamic interfaces.** Round-trip strings, bytes, nested arrays and structs through calldata, memory, constructors, return values and logs. Check empty values and malformed offsets. Record intentional differences in decoding.
