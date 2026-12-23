@@ -552,7 +552,7 @@ if ((optimized)); then
       --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y" \
       --out "$out" >"$work/ok-opt.log" 2>&1 || { cat "$work/ok-opt.log" >&2; ok=0; }
     ((ok)) && { jq -e --arg thm "BarchanVerify.Proof.ExchangeLifecycleOpt.$2" --arg x "$5" --arg y "$6" '
-      ({token: [1402, 1285], token_alt: [1404, 1286]}) as $sizes |
+      ({token: [869, 752], token_alt: [871, 753]}) as $sizes |
       .schema == "barchan.exchange-proof/1" and .result == "proved" and .profile.name == "optimized"
       and .theorem == $thm and (.theorems | length) == 23
       and ([.theorems[] | select(test("Opt"))] | length) == 23
@@ -632,7 +632,7 @@ if ((optimized)); then
   debit_got=$(bind_exchange_code "$d_opt_debit" "$opt_token" "$opt_token_alt" "$addr_p" "$addr_x" "$addr_y")
   d=$work/opt-talt-runtime
   cp -r "$opt_token_alt" "$d"
-  patch_byte "$d/runtime.hex" 0x03be 0x19 0x15
+  patch_byte "$d/runtime.hex" 0x011d 0x19 0x15
   reseal "$d"
   expect_bind "opt-mutated-runtime (token_alt NOT->ISZERO)" RUNTIME_NOT_PROVED "$opt_pool" "$opt_token" "$d"
 
