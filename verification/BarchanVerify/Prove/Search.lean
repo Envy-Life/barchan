@@ -227,6 +227,9 @@ def moreFacts (F : Facts) (goal : List T) : List Step := Id.run do
 structure Stuck where
   why : Why
   ctx : Ctx
+  /-- The literal that had to hold and could not be shown, if it was one. For two ends of a path, it is that a value of
+  one equals that of the other. -/
+  missing : Option Lit := none
   deriving Inhabited
 
 /-- How a path of a region ends: where the paths meet, or by leaving the region. -/
@@ -256,7 +259,7 @@ structure Shared where
 
 abbrev SM := ReaderT Shared (StateT Run (EIO Stuck))
 
-def stuck {α : Type} (F : Facts) (w : Why) : SM α := throw ⟨w, F.ctx⟩
+def stuck {α : Type} (F : Facts) (w : Why) (missing : Option Lit := none) : SM α := throw ⟨w, F.ctx, missing⟩
 
 /-- The most work of one search: most of a minute on one core. The examples use at most a sixth of it. -/
 def budget : Nat := 150000000
@@ -387,14 +390,14 @@ def sKnown (Γ : Ctx) (l : Lit) (F : Facts) (k : Ctx → Bool → Facts → SM C
 def impossible (F : Facts) : Option Just := proveGe F (.num (-1))
 
 /-- Gives up, unless the path contradicts itself. -/
-def sFail (w : Why) (Γ : Ctx) (F : Facts) : SM Cer :=
-  withMore (F.at Γ) (distinct (Γ.flatMap fun l => parts (litTerm l))) (fun F => (impossible F).map fun j => return .absurd j) fun F => stuck F w
+def sFail (w : Why) (Γ : Ctx) (F : Facts) (missing : Option Lit := none) : SM Cer :=
+  withMore (F.at Γ) (distinct (Γ.flatMap fun l => parts (litTerm l))) (fun F => (impossible F).map fun j => return .absurd j) fun F => stuck F w missing
 
 def sMust (w : Why) (Γ : Ctx) (l : Lit) (F : Facts) (k : Ctx → Facts → SM Cer) : SM Cer :=
   withMore (F.at Γ) (parts (litTerm l)) (fun F => (holds F l).map fun c => do return c (← k F.ctx F))
-    fun F => sFail w F.ctx F
+    fun F => sFail w F.ctx F l
 
-def ops : Ops Facts (SM Cer) := ⟨sFail, sWord, sDecide, sKnown, sMust⟩
+def ops : Ops Facts (SM Cer) := ⟨(sFail · · ·), sWord, sDecide, sKnown, sMust⟩
 
 /-! ## Where the paths of a region meet -/
 

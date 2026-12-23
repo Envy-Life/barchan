@@ -577,6 +577,22 @@ wrong_in_both modes-argument-more modes 'set(m: enum 3)' 'set(m: enum 4)' set
 wrong_in_both modes-argument-fewer modes 'set(m: enum 3)' 'set(m: enum 2)' set
 wrong_in_both modes-stored-more modes 'require mode < 3' 'require mode < 4' get
 
+# Neither path condition mentions the argument or the fields, only what the two ends store and return.
+contract limits 'contract Limits {
+    storage private fee: uint256;
+    storage private cap: uint256;
+    fn setFee(x: uint256) external { fee = x; }
+    fn getCap() external view -> uint256 { return cap; }
+}' 'specification Limits
+field fee: uint256
+field cap: uint256
+create() { }
+call setFee(x: uint256) { fee := x }
+call getCap() -> (uint256) { return cap }'
+in_both limits
+wrong_in_both limits-other-field-written limits 'fee := x' 'cap := x' setFee
+wrong_in_both limits-other-field-read limits 'return cap' 'return fee' getCap
+
 # A specification names a field without its contract, so it could mean only one of these two and not say which.
 contract shadowed 'abstract contract Base {
     storage private x: uint256;

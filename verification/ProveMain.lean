@@ -288,7 +288,7 @@ def solve (j : Job) (c : Case) : EIO (String × String × Ctx) (Split × List Cu
   | .error e =>
     let (code, detail) := whyCode (if c.create then j.creation else j.runtime) e.why
     let detail := if e.why matches .differs _ then
-      match Witness.search m j.runtime.bytes (if c.create then some j.creation.bytes else none) e.ctx with
+      match Witness.search m j.runtime.bytes (if c.create then some j.creation.bytes else none) e.ctx e.missing with
       | .difference d => s!"{detail}. The two ends differ: {d}"
       | .nothing n => s!"{detail}. They could not be shown equal, and {n} trial transactions found no difference"
       else detail
