@@ -7,6 +7,7 @@ Checks every tracked Markdown file outside the Rattle submodule:
 
 - Each relative link names a file or directory that exists, and each `#anchor` into a Markdown file names a
   heading there, using GitHub's heading slugs. Links inside code blocks and inline code are not links.
+- No `@@NAME@@` placeholder for a figure is left unfilled.
 - `CLAUDE.md` is a symbolic link to `AGENTS.md`, and `.claude/skills` to `../.agents/skills`, so Claude Code and
   Codex read the same instructions and skills.
 - Each `.agents/skills/<name>/SKILL.md` starts with front matter whose `name` is `<name>` and which has a
@@ -33,6 +34,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FENCE = re.compile(r"^(```|~~~)")
 LINK = re.compile(r"!?\[(?:[^\]\\]|\\.)*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+PLACEHOLDER = re.compile(r"@@[A-Z][A-Z0-9_]*@@")
 CODE_SPAN = re.compile(r"`[^`]*`")
 HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
@@ -98,6 +100,13 @@ def check_links(path):
                 problem(path, n, f"no such file: {file_part}")
             elif anchor and resolved.endswith(".md") and anchor.lower() not in anchors(resolved):
                 problem(path, n, f"no heading for #{anchor} in {os.path.relpath(resolved, ROOT)}")
+
+
+def check_placeholders(path):
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            for m in PLACEHOLDER.finditer(line):
+                problem(path, n, f"unfilled placeholder {m.group(0)}")
 
 
 def check_link_to(link, target):
@@ -212,6 +221,7 @@ def main():
         path = os.path.join(ROOT, rel)
         if not os.path.islink(path):
             check_links(path)
+            check_placeholders(path)
             checked += 1
     check_link_to("CLAUDE.md", "AGENTS.md")
     check_link_to(".claude/skills", "../.agents/skills")
