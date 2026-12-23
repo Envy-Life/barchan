@@ -90,7 +90,7 @@ verification/check.sh "$scratch/token" --deployment "$scratch/token-deployment.j
 verification/check.sh "$scratch/token_alt" --deployment "$scratch/token_alt-deployment.json"
 verification/token-mutants.sh "$scratch/token" "$scratch/token-deployment.json" \
   "$scratch/token_alt" "$scratch/token_alt-deployment.json"   # rebuilds the token proofs 4 times
-for e in pool pool_alt; do target/debug/barchan build "rattle/examples/$e" --out "$scratch"; done
+for e in pool pool_alt vault vault_alt; do target/debug/barchan build "rattle/examples/$e" --out "$scratch"; done
 verification/check.sh "$scratch/pool"                          # binds the RFC 0018/0024 pool theorems (creation + all 10 endpoints)
 verification/pool-mutants.sh "$scratch/pool" "$scratch/pool_alt" "$scratch/token"   # rebuilds the pool proofs 4 times
 verification/check.sh --swap "$scratch/pool" "$scratch/token" "$scratch/token_alt" \
