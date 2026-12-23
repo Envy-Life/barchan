@@ -267,8 +267,8 @@ impl<'p> World<'p> {
         }
     }
 
-    /// Makes `address` a contract that runs `program`, without running its constructor, so its immutables are zero. `items` holds the Rattle
-    /// functions of the program and its children, and may be `None` when they declare none.
+    /// Makes `address` a contract that runs `program`, without running its constructor, so its immutables are zero.
+    /// `items` holds the Rattle functions of the program and its children, and may be `None` when they declare none.
     pub fn install(&mut self, address: Address, program: &'p Program, items: Option<&'p Export>) -> Result<()> {
         self.install_contract(address, program, items).map(drop)
     }

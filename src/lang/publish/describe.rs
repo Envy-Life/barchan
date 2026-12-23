@@ -549,7 +549,8 @@ pub fn created(program: &Program) -> Vec<&Program> {
 }
 
 /// What the program stores, keeps in its code, takes, returns or logs that no specification can describe. In a `SPEC`,
-/// a field or mapping entry is the value of a whole storage word, an argument or result is one word, and an event has a signature topic.
+/// a field or mapping entry is the value of a whole storage word, an argument or result is one word, and an event has a
+/// signature topic.
 pub fn unmodelled(program: &Program) -> Vec<String> {
     let mut out = vec![];
     for f in &program.storage {

@@ -148,7 +148,7 @@ target/debug/barchan verify rattle/examples/tariff --evidence /tmp/bundle --requ
 | `source_proof`, `verdict_mir_correspondence`, `guard_proof` | Rattle proved the imported items again, from the reviewer's sources. Without items these are `unchecked` with the code `NO_RATTLE_ITEMS`, which fails nothing. |
 | `artifact_reproduction` | With the pinned `solc`, the reviewer's sources give the same ABI, Yul and bytecode under the profile that the evidence names. |
 | `lean_runtime_proof` | The creation and runtime code do what the reviewer's `SPEC` says. A packaged proof is replayed; without one, `verify` searches. |
-| `deployment_check` | The code at the address is that runtime. If the program has [immutables](language.md#contracts), it is that runtime apart from their places, and the claim lists the value in each. Nothing says what the values should be, so compare them yourself. |
+| `deployment_check` | The code at the address is that runtime. If the program has [immutables](language.md#contracts), it is that runtime apart from their places, and the claim lists the value in each. An immutable that the runtime never reads has no place, so the deployed code cannot confirm its value. Nothing says what the values should be, so compare them yourself. |
 
 The Lean claim shows the specification's text and digest, the theorem, the calls it covers, its assumptions, and the source functions and items behind each entry point. Its code is that of `spec.sh` below, or one of these:
 

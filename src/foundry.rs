@@ -53,7 +53,7 @@ use anyhow::{Context, Result, bail, ensure};
 use num_bigint::BigUint;
 use serde_json::{Map, Value, json};
 
-use crate::artifacts::{Published, sha256_hex};
+use crate::artifacts::{Published, altered, sha256_hex};
 use crate::codegen::abi::AbiType;
 use crate::codegen::{self, yul};
 use crate::contract::Field;
@@ -117,11 +117,10 @@ pub fn program_artifact(p: &publish::Published, solc: &Path) -> Result<Value> {
     let source_name = format!("{}.yul", p.name);
     let mapped = solc::compile_mapped(solc, &source_name, p.object(), &map_lines(&source_name, p.yul()), p.profile)?;
     check_mapped(&mapped, &p.name, &p.creation, &p.runtime, p.profile)?;
-    ensure!(
-        mapped.immutables == p.immutables,
-        "build.json does not say where the runtime of {} holds its immutables",
-        p.name
-    );
+    if mapped.immutables != p.immutables {
+        let why = format!("build.json does not say where the runtime of {} holds its immutables", p.name);
+        return Err(altered(&p.dir).because(why).into());
+    }
     let contract = format!("{source_name}:{}", p.object());
     let mut artifact = assemble(Parts {
         object: p.object(),

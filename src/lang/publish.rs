@@ -331,7 +331,7 @@ pub fn build(opts: &Options) -> Result<Built> {
 
 /// A published program, checked against its own sources.
 pub struct Published {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     pub name: String,
     pub program: Program,
     /// The items' export, if the program declares any.

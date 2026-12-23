@@ -29,6 +29,11 @@ pub fn read(i: usize) -> Y {
     Y::call(reader(i), [])
 }
 
+/// Whether the function `name` reads an immutable. It makes no call and reads no memory above `memory_end`.
+pub fn is_read(name: &str) -> bool {
+    name.strip_prefix("immutable_").is_some_and(|i| !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Assigns the immutable, in the creation code.
 pub fn assign(i: usize, y: Y) -> S {
     run("mstore", [word(i), y])

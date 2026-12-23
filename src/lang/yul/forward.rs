@@ -11,6 +11,7 @@
 //! The reply is what the last call or creation left. Only those builtins replace it, so the pass rejects a use after
 //! one of them, or after any function, which may contain one.
 
+use super::immutable;
 use super::tree::{Func, S, Y, any_call, count, free_memory, is_builtin, run};
 
 /// What the walk of a function knows about the reply.
@@ -88,7 +89,9 @@ fn copy_at_call(body: &mut Vec<S>, name: &str) -> bool {
         let Some(at) = call.windows(2).position(|pair| *pair == input) else { continue };
         // No other argument may look at the memory that the copy fills.
         let blind = |y: &Y| match y {
-            Y::Call(callee, args) => matches!(callee.as_str(), "gas" | "callvalue") && args.is_empty(),
+            Y::Call(callee, args) => {
+                args.is_empty() && (matches!(callee.as_str(), "gas" | "callvalue") || immutable::is_read(callee))
+            }
             Y::Num(_) | Y::Var(_) => true,
         };
         if !call.iter().enumerate().all(|(k, y)| k == at || k == at + 1 || blind(y)) {
@@ -213,7 +216,9 @@ fn may_call(y: &Y) -> bool {
 fn replaces_reply(name: &str) -> bool {
     // Helpers that make no call, among those that lowering puts near one.
     const OTHERS: [&str; 4] = ["return_data", "revert_with", "revert_forward", "panic"];
-    is_call(name) || matches!(name, "create" | "create2") || !(is_builtin(name) || OTHERS.contains(&name))
+    is_call(name)
+        || matches!(name, "create" | "create2")
+        || !(is_builtin(name) || OTHERS.contains(&name) || immutable::is_read(name))
 }
 
 fn revert_with(name: &str) -> Y {
@@ -321,6 +326,7 @@ mod tests {
             assert!(forwarded(vec![unless_ok(vec![rejects()]), calls(name)], false).is_some(), "{name} after");
         }
         assert!(forwarded(vec![S::Do(Y::call("sstore", [])), rejects()], false).is_some());
+        assert!(forwarded(vec![S::If(immutable::read(12), vec![rejects()])], false).is_some());
     }
 
     #[test]
@@ -375,6 +381,7 @@ mod tests {
         forward_calldata(&mut func, None);
         assert_eq!(lines(&func.body), copied);
         assert!(!passes_calldata(vec![S::Do(Y::call("log0", []))]).1, "an unused parameter");
+        assert!(!passes_calldata(vec![sends_all(immutable::read(12))]).1, "an immutable target");
     }
 
     #[test]
