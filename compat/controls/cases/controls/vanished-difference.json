@@ -1,0 +1,61 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/vanished-difference",
+  "title": "A declared difference that is only half there",
+  "capability": "controls.expectation",
+  "class": "valid",
+  "derivation": "next(10) reverts without its text, as declared. next(4) is 5 on both sides although it is declared to differ: stale-declaration.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "CarelessBox.sol",
+          "contract": "CarelessBox"
+        }
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Barchan reverts with empty data (RFC 0001).",
+    "at": [
+      { "step": 1, "observable": "output", "observed": "0x" },
+      { "step": 2, "observable": "output", "observed": "0x" }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "revert",
+        "reason": "too large"
+      }
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    }
+  ]
+}

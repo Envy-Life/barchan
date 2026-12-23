@@ -1,0 +1,55 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/broken-reference",
+  "title": "The reference pool charges no fee",
+  "capability": "controls.reference",
+  "class": "valid",
+  "derivation": "The case is exchange/liquidity, whose swap pays 906. The Barchan pool pays 906 and the reference pays 909: broken-reference. The four lines that prepare account b do not matter, so the replay must drop them.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "reference": true
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "Y": {
+      "reference": {
+        "source": "../../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "reference": true
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "FeeFreePool.sol",
+        "contract": "FeeFreePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../../tests/fixtures/pool/real-pool.txt"
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "../../../cases/exchange/liquidity.SCENARIO",
+  "pins": [
+    {
+      "line": "swap-x-for-y P a 100 906",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "906"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/wrong-recipient",
+  "title": "A payment to another unnamed account",
+  "capability": "controls.storage",
+  "class": "valid",
+  "derivation": "Both sides pass the 5 wei on and keep nothing, but to different accounts. Neither writes storage, and the case names neither account: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Donor.sol",
+        "contract": "Donor"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Donor.sol",
+          "contract": "MisdirectedDonor"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "call": "C",
+      "signature": "give()",
+      "value": "5"
+    }
+  ]
+}

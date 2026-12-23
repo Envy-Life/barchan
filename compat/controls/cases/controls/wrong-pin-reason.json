@@ -1,0 +1,51 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/wrong-pin-reason",
+  "title": "A pinned reason that the model does not give",
+  "capability": "controls.expectation",
+  "class": "runtime-failure",
+  "derivation": "The case is exchange/swap-907-rolls-back. The pool reverts with empty data (RFC 0018), and the pin asks for a text. No side can be judged: broken-expectation.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "reference": true
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "Y": {
+      "reference": {
+        "source": "../../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "reference": true
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "../../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../../tests/fixtures/pool/real-pool.txt"
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "../../../cases/exchange/swap-907-rolls-back.SCENARIO",
+  "pins": [
+    {
+      "line": "swap-x-for-y P a 100 907",
+      "expect": {
+        "status": "revert",
+        "reason": "too little"
+      }
+    }
+  ]
+}

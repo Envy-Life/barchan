@@ -1,0 +1,39 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/wrong-program",
+  "title": "A program whose imported function is wrong",
+  "capability": "controls.refusal",
+  "class": "valid",
+  "derivation": "next(4) is 5. The program imports a step of two and returns 6: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "program": "wrong-program.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    }
+  ]
+}

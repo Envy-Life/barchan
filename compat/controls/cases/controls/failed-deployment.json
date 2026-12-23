@@ -1,0 +1,50 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/failed-deployment",
+  "title": "A deployment that fails where its own log is expected",
+  "capability": "controls.refusal",
+  "class": "valid",
+  "derivation": "The constructor logs its fee, stores it and leaves no wei. On the other side it reverts, so the contract that should have logged does not exist: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Opened.sol",
+        "contract": "Opened"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Opened.sol",
+          "contract": "NeverOpened"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "types": "(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Open(uint256)",
+            "args": [
+              "3"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"
+          }
+        },
+        "balances": {
+          "C": "0"
+        }
+      }
+    }
+  ]
+}

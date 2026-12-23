@@ -1,0 +1,8 @@
+import { step } from "../shared/step.barchan";
+
+contract Box {
+    fn next(x: uint256) external pure -> uint256 {
+        require(x < 10);
+        return step(x);
+    }
+}

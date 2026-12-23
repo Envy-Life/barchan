@@ -1,0 +1,56 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/halt-behind-a-view",
+  "title": "An invalid instruction behind a view that succeeds",
+  "capability": "controls.refusal",
+  "class": "valid",
+  "derivation": "caught returns true if fail reverts. It returns true too if fail takes all of its gas, as on the Barchan side: compiler-disagreement in what halts.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Gas.sol",
+        "contract": "Good"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Gas.sol",
+          "contract": "Endless"
+        }
+      }
+    },
+    "V": {
+      "reference": {
+        "source": "Callers.sol",
+        "contract": "Caller"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "deploy": "V",
+      "expect": {
+        "views": [
+          {
+            "of": "V",
+            "signature": "caught(address)",
+            "args": [
+              "@C"
+            ],
+            "returns": {
+              "types": "(bool)",
+              "values": [
+                true
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

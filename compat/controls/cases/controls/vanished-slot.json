@@ -1,0 +1,51 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/vanished-slot",
+  "title": "A declared slot that does not differ",
+  "capability": "controls.expectation",
+  "class": "valid",
+  "derivation": "set(6) differs in slots 0 and 1. The declaration pins those and slot 2, which is 0 on both sides: stale-declaration.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "CarelessBox.sol",
+          "contract": "CarelessBox"
+        }
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Deliberately untrue.",
+    "at": [
+      {
+        "step": 1,
+        "observable": "storage",
+        "observed": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000006",
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "call": "C",
+      "signature": "set(uint256)",
+      "args": [
+        "6"
+      ]
+    }
+  ]
+}

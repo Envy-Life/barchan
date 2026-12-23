@@ -1,0 +1,45 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/transfer-kept",
+  "title": "A failed payout keeps the transfer before it",
+  "capability": "controls.refusal",
+  "class": "valid",
+  "derivation": "The case is exchange/payout-reverts. The Barchan side ignores the failed payout and succeeds: compiler-disagreement in the status.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "reference": true
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "D": {
+      "reference": {
+        "source": "../../../../tests/fixtures/pool/TokenDouble.sol",
+        "contract": "TokenDouble"
+      },
+      "barchan": {
+        "reference": true
+      },
+      "oracle": "double supply 0 balances 1 allowances 2 mode 3 nth 4 calls 5"
+    },
+    "P": {
+      "reference": {
+        "source": "../../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "CarelessPool.sol",
+          "contract": "CarelessPool"
+        }
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "../../../cases/exchange/payout-reverts.SCENARIO",
+  "pins": []
+}

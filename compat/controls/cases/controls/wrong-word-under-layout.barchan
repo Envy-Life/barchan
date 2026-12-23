@@ -1,0 +1,11 @@
+contract Pair {
+    storage a: uint128;
+    storage b: uint128;
+
+    fn set() external {
+        a = 1;
+        b = 99;
+    }
+
+    fn first() external view -> uint256 { return a; }
+}

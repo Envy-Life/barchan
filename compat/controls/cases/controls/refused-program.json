@@ -1,0 +1,39 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/refused-program",
+  "title": "A program that the compiler refuses in an imported file",
+  "capability": "controls.refusal",
+  "class": "valid",
+  "derivation": "The reference is valid, and the program's import uses a name that does not exist: incorrect-rejection.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "program": "refused-program.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    }
+  ]
+}

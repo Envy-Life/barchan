@@ -1,0 +1,60 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/other-value",
+  "title": "A declared difference that shows another value",
+  "capability": "controls.expectation",
+  "class": "valid",
+  "derivation": "next(5) is 7 on the other side, as declared to differ, but the declaration pins 8: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "CarelessBox.sol",
+          "contract": "CarelessBox"
+        }
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Deliberately untrue.",
+    "at": [
+      {
+        "step": 1,
+        "observable": "output",
+        "observed": {
+          "returns": {
+            "types": "(uint256)",
+            "values": [
+              "8"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "6"
+          ]
+        }
+      }
+    }
+  ]
+}

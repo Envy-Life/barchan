@@ -1,7 +1,9 @@
 //! A disposable, loopback-only Anvil node.
 
-use std::fmt::Write as _;
+use std::collections::BTreeSet;
+use std::fmt::{self, Write as _};
 use std::io::ErrorKind;
+use std::io::Read as _;
 use std::marker::PhantomData;
 use std::net::TcpListener;
 use std::path::Path;
@@ -17,7 +19,10 @@ use crate::address::Address;
 use crate::codegen::abi;
 
 mod caller;
+mod calls;
 mod tx;
+
+pub use calls::{Changes, Creation, Executed, Halt, Inside};
 
 pub const VERSION: &str = "1.5.1";
 
@@ -51,6 +56,35 @@ pub enum ReadAnswer {
     Storage([u8; 32]),
 }
 
+/// Execution that failed and left no gas, as a loop without an end, an `INVALID` or a stack error does. It is an error
+/// here because it is not a revert; a caller that compares failures can downcast to it.
+#[derive(Debug)]
+pub struct OutOfGas {
+    /// The transaction, unless this was an `eth_call`.
+    pub mined: Option<Mined>,
+    why: String,
+}
+
+impl fmt::Display for OutOfGas {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+impl std::error::Error for OutOfGas {}
+
+/// Anvil's names for the ways in which the EVM ends a call and takes all of its gas, besides those that name the gas.
+const HALTS: [&str; 8] = [
+    "InvalidFEOpcode",
+    "OpcodeNotFound",
+    "NotActivated",
+    "InvalidJump",
+    "StackUnderflow",
+    "StackOverflow",
+    "OutOfOffset",
+    "CreateInitCodeSizeLimit",
+];
+
 /// A running node. Dropping it kills the process.
 pub struct Node {
     child: Child,
@@ -58,6 +92,8 @@ pub struct Node {
     agent: ureq::Agent,
     /// The funded account that deploys and calls.
     from: String,
+    /// The gas of each mined call.
+    call_gas: u64,
     /// Keeps the port from other nodes of ours, in this process or another (`reserve_port`).
     _claim: Option<TcpListener>,
 }
@@ -77,6 +113,8 @@ pub struct Mined {
     pub success: bool,
     /// Gas consumed by the transaction, from the receipt's `gasUsed`.
     pub gas_used: u64,
+    /// What the sender paid for that gas, in wei.
+    pub fee: u128,
     /// The receipt's logs in emission order. A failed transaction has none.
     pub logs: Vec<Log>,
 }
@@ -103,10 +141,13 @@ impl Mined {
         };
         let gas_used =
             quantity(&receipt["gasUsed"]).with_context(|| format!("receipt for {hash} has no gasUsed: {receipt}"))?;
+        let price = quantity(&receipt["effectiveGasPrice"])
+            .with_context(|| format!("receipt for {hash} has no effectiveGasPrice: {receipt}"))?;
+        let fee = u128::from(gas_used) * u128::from(price);
         let logs = receipt["logs"].as_array().with_context(|| format!("receipt for {hash} has no logs array"))?;
         let logs =
             logs.iter().map(Log::of).collect::<Result<Vec<Log>>>().with_context(|| format!("receipt for {hash}"))?;
-        Ok(Mined { hash: hash.to_owned(), success, gas_used, logs })
+        Ok(Mined { hash: hash.to_owned(), success, gas_used, fee, logs })
     }
 }
 
@@ -144,6 +185,11 @@ pub struct Trace {
     /// Every SSTORE that the transaction committed, in execution order, with the account it wrote (RFC 0018).
     /// A store in a frame that reverted, or in any frame of a failed transaction, is absent.
     pub committed: Vec<Committed>,
+    /// Every account that a call offered wei, a contract created or a SELFDESTRUCT named, even in a frame that
+    /// reverted. Only these can gain wei from the transaction besides its own target.
+    pub payees: BTreeSet<Address>,
+    /// Whether it called or created a contract, so that a frame other than the outermost one may have failed.
+    pub calls: bool,
     /// Whether execution ended in a revert or other failure.
     pub failed: bool,
     /// The return data, or the revert data of a failed transaction.
@@ -188,13 +234,28 @@ fn claim_port(port: u16) -> Result<Option<TcpListener>> {
 
 impl Node {
     pub fn start(anvil: &Path) -> Result<Node> {
-        Self::start_with_tracing(anvil, true)
+        Self::start_with(anvil, &["--steps-tracing"])
+    }
+
+    /// Like `start`, but time depends on nothing outside the node: the first block has the timestamp `genesis`, and each
+    /// later one is a second after the one before it. A snapshot restores the time too. Gas is free, so its price does
+    /// not depend on the gas that earlier blocks used.
+    pub fn start_at(anvil: &Path, genesis: u64) -> Result<Node> {
+        let flags = ["--steps-tracing", "--timestamp", &genesis.to_string(), "--block-base-fee-per-gas", "0"];
+        let node = Self::start_with(anvil, &flags)?;
+        node.rpc("anvil_setBlockTimestampInterval", json!([1]))?;
+        Ok(node)
     }
 
     /// Starts a node without `--steps-tracing` for pure and word-vector call matrices that never request
     /// opcode traces.
     pub fn start_without_tracing(anvil: &Path) -> Result<Node> {
-        Self::start_with_tracing(anvil, false)
+        Self::start_with(anvil, &[])
+    }
+
+    /// Gives each later mined call `gas` instead of `TX_GAS`.
+    pub fn set_call_gas(&mut self, gas: u64) {
+        self.call_gas = gas;
     }
 
     /// Returns the loopback JSON-RPC URL (`http://127.0.0.1:<port>`) for this running node.
@@ -202,12 +263,12 @@ impl Node {
         &self.url
     }
 
-    fn start_with_tracing(anvil: &Path, steps_tracing: bool) -> Result<Node> {
+    fn start_with(anvil: &Path, flags: &[&str]) -> Result<Node> {
         check_version(anvil)?;
         let mut last = anyhow!("anvil did not start");
         // Another process can take the reserved port before Anvil binds it; then try another port.
         for _ in 0..START_ATTEMPTS {
-            match Node::start_once(anvil, steps_tracing) {
+            match Node::start_once(anvil, flags) {
                 Ok(node) => return Ok(node),
                 Err(e) => last = e,
             }
@@ -215,15 +276,13 @@ impl Node {
         Err(last)
     }
 
-    fn start_once(anvil: &Path, steps_tracing: bool) -> Result<Node> {
+    fn start_once(anvil: &Path, flags: &[&str]) -> Result<Node> {
         let (port, claim) = reserve_port()?;
         let port_str = port.to_string();
         let mut args =
             vec!["--host", "127.0.0.1", "--port", &port_str, "--hardfork", "cancun", "--silent", "--no-mining"];
-        if steps_tracing {
-            // Without it, debug_traceTransaction returns no opcode steps and an SSTORE scan sees nothing.
-            args.push("--steps-tracing");
-        }
+        // Without `--steps-tracing`, debug_traceTransaction returns no opcode steps and an SSTORE scan sees nothing.
+        args.extend(flags);
         let child = Command::new(anvil)
             .args(&args)
             .stdin(Stdio::null())
@@ -232,8 +291,14 @@ impl Node {
             .spawn()
             .context("could not start anvil")?;
         let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
-        let mut node =
-            Node { child, url: format!("http://127.0.0.1:{port}"), agent, from: String::new(), _claim: claim };
+        let mut node = Node {
+            child,
+            url: format!("http://127.0.0.1:{port}"),
+            agent,
+            from: String::new(),
+            call_gas: TX_GAS,
+            _claim: claim,
+        };
         let deadline = Instant::now() + Duration::from_secs(20);
         let chain_id = loop {
             if let Some(status) = node.child.try_wait()? {
@@ -253,6 +318,15 @@ impl Node {
         }
         node.from = node.rpc("eth_accounts", json!([]))?[0].as_str().context("anvil has no accounts")?.to_owned();
         Ok(node)
+    }
+
+    /// Sends the JSON-RPC text `request` and returns the whole response. A trace runs to megabytes, and parsing it from
+    /// memory takes a fraction of the time that a reader does.
+    fn post(&self, request: &str) -> Result<Vec<u8>> {
+        let mut body = vec![];
+        let response = self.agent.post(&self.url).set("Content-Type", "application/json").send_string(request)?;
+        response.into_reader().read_to_end(&mut body)?;
+        Ok(body)
     }
 
     /// Returns `Ok(result)` or `Err(error object)` for a JSON-RPC error; transport failures are `Err` too.
@@ -303,6 +377,11 @@ impl Node {
     /// Executes a batch of read-only `eth_call` and `eth_getStorageAt` queries in order using JSON-RPC batching,
     /// bypassing intermediate `serde_json::Value` trees for both requests and responses.
     pub fn read_batch(&self, queries: &[ReadQuery<'_>]) -> Result<Vec<ReadAnswer>> {
+        self.read_each(queries)?.into_iter().collect()
+    }
+
+    /// Like `read_batch`, but an `eth_call` that ends in anything but a return or a revert fails alone.
+    pub fn read_each(&self, queries: &[ReadQuery<'_>]) -> Result<Vec<Result<ReadAnswer>>> {
         if queries.is_empty() {
             return Ok(vec![]);
         }
@@ -339,17 +418,19 @@ impl Node {
                 match q {
                     ReadQuery::Call { .. } => {
                         let outcome = match resp {
-                            Ok(Some(s)) => Outcome::Returned(parse_bytes_str(&s).context("eth_call returned no data")?),
+                            Ok(Some(s)) => {
+                                Ok(Outcome::Returned(parse_bytes_str(&s).context("eth_call returned no data")?))
+                            }
                             Ok(None) => bail!("eth_call returned no data"),
-                            Err(e) => parse_call_error(e)?,
+                            Err(e) => parse_call_error(e),
                         };
-                        out.push(ReadAnswer::Call(outcome));
+                        out.push(outcome.map(ReadAnswer::Call));
                     }
                     ReadQuery::Storage { .. } => {
                         let s = resp
                             .map_err(|e| anyhow!("eth_getStorageAt failed: {e}"))?
                             .context("eth_getStorageAt returned no data")?;
-                        out.push(ReadAnswer::Storage(parse_word_str(&s)?));
+                        out.push(Ok(ReadAnswer::Storage(parse_word_str(&s)?)));
                     }
                 }
             }
@@ -528,7 +609,7 @@ impl Node {
     /// holds only it and the transaction left gas unused: an out-of-gas failure is not a revert.
     fn mine(&self, from: &str, to: Option<&str>, data: &[u8], value_wei: u64) -> Result<Value> {
         let block = self.block_number()?;
-        let gas = if to.is_some() { TX_GAS } else { CREATE_GAS };
+        let gas = if to.is_some() { self.call_gas } else { CREATE_GAS };
         let mut tx = json!({
             "from": from, "data": format!("0x{}", hex::encode(data)),
             "value": format!("0x{value_wei:x}"), "gas": format!("0x{gas:x}"),
@@ -558,7 +639,8 @@ impl Node {
             bail!("block {} holds other transactions than {hash}: {}", block + 1, mined["transactions"]);
         }
         if quantity(&receipt["gasUsed"])? >= gas {
-            bail!("{hash} used all {gas} gas; an out-of-gas failure is not a revert");
+            let why = format!("{hash} used all {gas} gas; an out-of-gas failure is not a revert");
+            return Err(OutOfGas { mined: Some(Mined::of(&receipt)?), why }.into());
         }
         Ok(receipt)
     }
@@ -568,12 +650,8 @@ impl Node {
         let req = format!(
             r#"{{"jsonrpc":"2.0","id":1,"method":"debug_traceTransaction","params":["{hash}",{{"disableMemory":true,"disableStorage":true}}]}}"#
         );
-        let env: TraceEnvelope = self
-            .agent
-            .post(&self.url)
-            .set("Content-Type", "application/json")
-            .send_string(&req)?
-            .into_json()
+        let body = self.post(&req)?;
+        let env: TraceEnvelope = serde_json::from_slice(&body)
             .with_context(|| format!("invalid JSON from debug_traceTransaction for {hash}"))?;
         if let Some(e) = env.error {
             bail!("debug_traceTransaction failed: {e}");
@@ -592,7 +670,9 @@ impl Node {
         }
         let committed =
             if t.failed { vec![] } else { committed(&t.struct_logs).with_context(|| format!("trace of {hash}"))? };
-        Ok(Trace { stores, committed, failed: t.failed, output })
+        let payees = payees(&t.struct_logs).with_context(|| format!("trace of {hash}"))?;
+        let calls = t.struct_logs.iter().any(|s| matches!(s.op, TraceOp::Call | TraceOp::KeepFrame | TraceOp::Create));
+        Ok(Trace { stores, committed, payees, calls, failed: t.failed, output })
     }
 
     /// The raw word in `slot` of `address` at the latest block.
@@ -668,15 +748,17 @@ pub fn eth_get_code(rpc_url: &str, address: &str) -> Result<Vec<u8>> {
 /// A call frame of a trace: whose storage it writes, and the stores it and its returned children made.
 struct Frame {
     owner: Owner,
-    stores: Vec<Committed>,
+    /// Whether a CREATE or CREATE2 started it.
+    creation: bool,
+    stores: Vec<(Owner, Store)>,
 }
 
 /// Whose storage a frame writes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Owner {
     Top,
     Account(Address),
-    /// A frame that a CREATE or CREATE2 started, whose address the trace does not give.
+    /// The contract that a running CREATE or CREATE2 makes, whose address the trace gives only at its end.
     Created,
 }
 
@@ -699,7 +781,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for BatchItem<T> {
                 struct FV;
                 impl Visitor<'_> for FV {
                     type Value = Field;
-                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                         f.write_str("a field name")
                     }
                     fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
@@ -717,7 +799,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for BatchItem<T> {
         struct V<T>(PhantomData<T>);
         impl<'de, T: Deserialize<'de>> Visitor<'de> for V<T> {
             type Value = BatchItem<T>;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("a JSON-RPC batch response object")
             }
             fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<BatchItem<T>, M::Error> {
@@ -756,7 +838,7 @@ impl<'de> Deserialize<'de> for TraceEnvelope {
                 struct FV;
                 impl Visitor<'_> for FV {
                     type Value = Field;
-                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                         f.write_str("a field name")
                     }
                     fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
@@ -773,7 +855,7 @@ impl<'de> Deserialize<'de> for TraceEnvelope {
         struct V;
         impl<'de> Visitor<'de> for V {
             type Value = TraceEnvelope;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("a JSON-RPC trace response")
             }
             fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<TraceEnvelope, M::Error> {
@@ -813,7 +895,7 @@ impl<'de> Deserialize<'de> for RawTrace {
                 struct FV;
                 impl Visitor<'_> for FV {
                     type Value = Field;
-                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                         f.write_str("a field name")
                     }
                     fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
@@ -831,7 +913,7 @@ impl<'de> Deserialize<'de> for RawTrace {
         struct V;
         impl<'de> Visitor<'de> for V {
             type Value = RawTrace;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("a debug_traceTransaction result")
             }
             fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<RawTrace, M::Error> {
@@ -863,6 +945,7 @@ enum TraceOp {
     Call,
     KeepFrame,
     Create,
+    SelfDestruct,
     Other,
 }
 
@@ -873,6 +956,7 @@ impl TraceOp {
             "CALL" => Self::Call,
             "CALLCODE" | "DELEGATECALL" | "STATICCALL" => Self::KeepFrame,
             "CREATE" | "CREATE2" => Self::Create,
+            "SELFDESTRUCT" => Self::SelfDestruct,
             _ => Self::Other,
         }
     }
@@ -883,7 +967,7 @@ impl<'de> Deserialize<'de> for TraceOp {
         struct V;
         impl Visitor<'_> for V {
             type Value = TraceOp;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("an opcode string")
             }
             fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<TraceOp, E> {
@@ -901,7 +985,7 @@ impl<'de> Deserialize<'de> for StackWord {
         struct V;
         impl Visitor<'_> for V {
             type Value = StackWord;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("a hex EVM stack word")
             }
             fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<StackWord, E> {
@@ -926,7 +1010,7 @@ impl<'de> Deserialize<'de> for RawStep {
                 struct V;
                 impl<'de> Visitor<'de> for V {
                     type Value = StackVec;
-                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                         f.write_str("an EVM stack array")
                     }
                     fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> std::result::Result<StackVec, S::Error> {
@@ -951,7 +1035,7 @@ impl<'de> Deserialize<'de> for RawStep {
                 struct FV;
                 impl Visitor<'_> for FV {
                     type Value = Field;
-                    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                         f.write_str("a field name")
                     }
                     fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
@@ -969,7 +1053,7 @@ impl<'de> Deserialize<'de> for RawStep {
         struct V;
         impl<'de> Visitor<'de> for V {
             type Value = RawStep;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("a structLog step")
             }
             fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<RawStep, M::Error> {
@@ -999,27 +1083,36 @@ impl<'de> Deserialize<'de> for RawStep {
 /// storage it wrote. Frames are told apart by the `depth` field: a CALL writes its callee's storage, a
 /// CALLCODE or DELEGATECALL the caller's, and a STATICCALL nothing. When a frame returns, the word its call
 /// pushed, on top of the next step's stack, says whether it succeeded; a frame that failed keeps nothing. A
-/// call to an account without code runs no steps and opens no frame. A store inside a creation is an error.
+/// call to an account without code runs no steps and opens no frame. A creation pushes the new account's address,
+/// or zero if it failed, which names the owner of the stores that its constructor made.
 fn committed(steps: &[RawStep]) -> Result<Vec<Committed>> {
-    let mut frames = vec![Frame { owner: Owner::Top, stores: vec![] }];
-    let mut pending: Option<Owner> = None;
+    let frame = |owner, creation| Frame { owner, creation, stores: vec![] };
+    let mut frames = vec![frame(Owner::Top, false)];
+    let mut pending: Option<Frame> = None;
     for (i, step) in steps.iter().enumerate() {
         let depth = step.depth as usize;
         let stack = &step.stack;
         if depth > frames.len() {
-            let owner = pending.take().with_context(|| format!("step {i} enters a frame without a call"))?;
+            let entered = pending.take().with_context(|| format!("step {i} enters a frame without a call"))?;
             if depth != frames.len() + 1 {
                 bail!("step {i} enters depth {depth} from {}", frames.len());
             }
-            frames.push(Frame { owner, stores: vec![] });
+            frames.push(entered);
         } else {
             pending = None;
         }
         while depth < frames.len() {
             let child = frames.pop().expect("a child frame");
             let returned = stack.last().with_context(|| format!("step {i}: no call result"))?;
-            if returned[31] == 1 && returned[..31].iter().all(|b| *b == 0) {
-                frames.last_mut().expect("a parent frame").stores.extend(child.stores);
+            let parent = &mut frames.last_mut().expect("a parent frame").stores;
+            if child.creation {
+                if returned.iter().any(|b| *b != 0) {
+                    let created = Owner::Account(Address(returned[12..].try_into().expect("20 bytes")));
+                    let named = |(o, s)| (if o == Owner::Created { created } else { o }, s);
+                    parent.extend(child.stores.into_iter().map(named));
+                }
+            } else if returned[31] == 1 && returned[..31].iter().all(|b| *b == 0) {
+                parent.extend(child.stores);
             }
         }
         let current = frames.last().expect("a frame").owner;
@@ -1030,25 +1123,58 @@ fn committed(steps: &[RawStep]) -> Result<Vec<Committed>> {
         match step.op {
             TraceOp::Sstore => {
                 let [.., value, slot] = stack.as_slice() else { bail!("step {i}: short SSTORE stack") };
-                let owner = match current {
-                    Owner::Top => None,
-                    Owner::Account(a) => Some(a),
-                    Owner::Created => bail!("step {i}: a store inside a creation, whose address the trace omits"),
-                };
                 let store = Store { slot: *slot, value: *value };
-                frames.last_mut().expect("a frame").stores.push(Committed { owner, store });
+                frames.last_mut().expect("a frame").stores.push((current, store));
             }
             // The callee is the second word from the top, under the gas.
-            TraceOp::Call => pending = Some(target(2)?),
-            TraceOp::KeepFrame => pending = Some(current),
-            TraceOp::Create => pending = Some(Owner::Created),
-            TraceOp::Other => {}
+            TraceOp::Call => pending = Some(frame(target(2)?, false)),
+            TraceOp::KeepFrame => pending = Some(frame(current, false)),
+            TraceOp::Create => pending = Some(frame(Owner::Created, true)),
+            TraceOp::SelfDestruct | TraceOp::Other => {}
         }
     }
     if frames.len() != 1 {
         bail!("the trace ends inside a call at depth {}", frames.len());
     }
-    Ok(frames.pop().expect("the top frame").stores)
+    let named = |(owner, store)| {
+        let owner = match owner {
+            Owner::Top => None,
+            Owner::Account(a) => Some(a),
+            Owner::Created => unreachable!("a creation's stores are named when its frame returns"),
+        };
+        Committed { owner, store }
+    };
+    Ok(frames.pop().expect("the top frame").stores.into_iter().map(named).collect())
+}
+
+/// Every account that the steps of a trace may have given wei: `Trace::payees`.
+fn payees(steps: &[RawStep]) -> Result<BTreeSet<Address>> {
+    let mut out = BTreeSet::new();
+    let zero = |w: &[u8; 32]| w.iter().all(|b| *b == 0);
+    let mut add = |w: &[u8; 32]| out.insert(Address(w[12..].try_into().expect("20 bytes")));
+    for (i, step) in steps.iter().enumerate() {
+        match (step.op, step.stack.as_slice()) {
+            (TraceOp::Call, [.., value, to, _gas]) => {
+                if !zero(value) {
+                    add(to);
+                }
+            }
+            (TraceOp::SelfDestruct, [.., to]) => {
+                add(to);
+            }
+            (TraceOp::Create, _) => {
+                // The creating frame's next step holds the new account, or zero if there is none. A frame that ends
+                // before it has a next step undoes the creation.
+                let next = steps[i + 1..].iter().find(|s| s.depth <= step.depth).filter(|s| s.depth == step.depth);
+                if let Some(created) = next.and_then(|s| s.stack.last()).filter(|w| !zero(w)) {
+                    add(created);
+                }
+            }
+            (TraceOp::Call | TraceOp::SelfDestruct, _) => bail!("step {i}: a short stack"),
+            _ => {}
+        }
+    }
+    Ok(out)
 }
 
 /// An address as a node reports it, in any letter case.
@@ -1085,7 +1211,12 @@ fn parse_bytes_str(s: &str) -> Result<Vec<u8>> {
 fn parse_call_error(e: Value) -> Result<Outcome> {
     let message = e["message"].as_str().unwrap_or_default();
     if !message.contains("execution reverted") {
-        bail!("eth_call failed for a reason other than a revert: {e}");
+        let why = format!("eth_call failed for a reason other than a revert: {e}");
+        let halt = message.strip_prefix("EVM error ").unwrap_or_default();
+        if halt.contains("OutOfGas") || halt.contains("OOG") || HALTS.contains(&halt) {
+            return Err(OutOfGas { mined: None, why }.into());
+        }
+        bail!(why);
     }
     // Anvil 1.5.1 sends `"data":"0x"` for an empty revert; accept an omitted field as empty too.
     let data = match &e["data"] {
@@ -1117,7 +1248,9 @@ fn parse_word_str(s: &str) -> Result<[u8; 32]> {
     let mut padded = [b'0'; 64];
     padded[64 - s.len()..].copy_from_slice(s.as_bytes());
     let mut out = [0u8; 32];
-    hex::decode_to_slice(padded, &mut out).with_context(|| format!("not a hex word: 0x{s}"))?;
+    // A trace holds millions of words and most are short, so the bytes that only padding fills are left at zero.
+    let first = (64 - s.len()) / 2;
+    hex::decode_to_slice(&padded[2 * first..], &mut out[first..]).with_context(|| format!("not a hex word: 0x{s}"))?;
     Ok(out)
 }
 
@@ -1170,8 +1303,50 @@ mod tests {
         let got: Vec<(Option<Address>, u8)> =
             committed(&steps).unwrap().into_iter().map(|c| (c.owner, c.store.slot[31])).collect();
         assert_eq!(got, [(None, 1), (Some(Address([0xbb; 20])), 3)]);
-        let created = [step(1, "CREATE", &["0x0", "0x0", "0x0"]), step(2, "SSTORE", &["0x1", "0x1"])];
-        assert!(committed(&created).is_err(), "a store inside a creation has no known owner");
+    }
+
+    /// A constructor's stores belong to the address that CREATE pushes, also through a DELEGATECALL, and a failed
+    /// creation keeps nothing.
+    #[test]
+    fn a_creation_names_its_stores_when_it_returns() {
+        const AA: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let steps = |created| {
+            [
+                step(1, "CREATE", &["0x0", "0x0", "0x0"]),
+                step(2, "SSTORE", &["0x5", "0x1"]),
+                step(2, "DELEGATECALL", &["0x0", "0x0", "0x0", "0x0", "0xdd", "0xffff"]),
+                step(3, "SSTORE", &["0x6", "0x2"]),
+                step(3, "STOP", &[]),
+                step(2, "RETURN", &["0x1"]),
+                step(1, "POP", &[created]),
+                step(1, "SSTORE", &["0x8", "0x4"]),
+            ]
+        };
+        let owners = |created| -> Vec<(Option<Address>, u8)> {
+            committed(&steps(created)).unwrap().into_iter().map(|c| (c.owner, c.store.slot[31])).collect()
+        };
+        let child = Some(Address([0xaa; 20]));
+        assert_eq!(owners(AA), [(child, 1), (child, 2), (None, 4)]);
+        assert_eq!(owners("0x0"), [(None, 4)]);
+    }
+
+    #[test]
+    fn payees_are_paid_created_or_named_by_a_selfdestruct() {
+        const PAID: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        const UNPAID: &str = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        const MADE: &str = "0xcccccccccccccccccccccccccccccccccccccccc";
+        const HEIR: &str = "0xdddddddddddddddddddddddddddddddddddddddd";
+        let call = |value, to| step(1, "CALL", &["0x0", "0x0", "0x0", "0x0", value, to, "0xffff"]);
+        let steps = [
+            call("0x5", PAID),
+            call("0x0", UNPAID),
+            step(1, "CREATE", &["0x0", "0x0", "0x5"]),
+            step(2, "STOP", &["0x99"]),
+            step(1, "CREATE", &["0x0", "0x0", "0x5", MADE]),
+            step(1, "SELFDESTRUCT", &["0x0", HEIR]),
+        ];
+        let want = [0xaa, 0xcc, 0xdd].map(|b| Address([b; 20]));
+        assert_eq!(payees(&steps).unwrap(), BTreeSet::from(want));
     }
 
     #[test]
@@ -1197,6 +1372,19 @@ mod tests {
         assert_eq!(stores.len(), 1);
         assert_eq!(stores[0].store.slot[31], 0x5);
         assert_eq!(stores[0].store.value[31], 0x2a);
+    }
+
+    #[test]
+    fn an_exceptional_halt_is_told_from_a_revert_and_a_node_failure() {
+        let error = |message: &str| parse_call_error(json!({ "code": -32603, "message": message }));
+        assert_eq!(error("execution reverted").unwrap(), Outcome::Reverted(vec![]));
+        for halt in ["OutOfGas", "MemoryLimitOOG", "InvalidFEOpcode", "StackUnderflow"] {
+            let e = error(&format!("EVM error {halt}")).unwrap_err();
+            assert!(e.downcast_ref::<OutOfGas>().is_some_and(|o| o.mined.is_none()), "{halt}: {e}");
+        }
+        for failure in ["EVM error OutOfFunds", "Insufficient funds for gas * price + value"] {
+            assert!(error(failure).unwrap_err().downcast_ref::<OutOfGas>().is_none(), "{failure}");
+        }
     }
 
     #[test]

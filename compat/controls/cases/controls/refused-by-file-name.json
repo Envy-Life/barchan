@@ -1,0 +1,23 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/refused-by-file-name",
+  "title": "A diagnostic that only a file name holds",
+  "capability": "controls.refusal",
+  "class": "compile-rejection",
+  "derivation": "Barchan refuses the name `wide` in undeclared.barchan. The text of the case is in the name of that file and in no part of the diagnostic: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "undeclared.sol",
+        "contract": "Undeclared"
+      },
+      "barchan": {
+        "program": "refused-program.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7576",
+    "barchan": "undeclared"
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/broken-reference-of-one-of-two",
+  "title": "Two components, one with a broken reference",
+  "capability": "controls.reference",
+  "class": "valid",
+  "derivation": "next(4) is 5. The reference of P returns 6 and its Barchan side 5. With only X replaced, both sides still run the broken reference of P, so every substitution is a broken-reference.",
+  "components": {
+    "P": {
+      "reference": {
+        "source": "OffByOne.sol",
+        "contract": "OffByOne"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Box.sol",
+          "contract": "Box"
+        }
+      }
+    },
+    "X": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Box.sol",
+          "contract": "Box"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "P"
+    },
+    {
+      "deploy": "X"
+    },
+    {
+      "view": "X",
+      "signature": "next(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    },
+    {
+      "view": "P",
+      "signature": "next(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    }
+  ]
+}

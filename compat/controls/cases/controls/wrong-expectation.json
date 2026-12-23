@@ -1,0 +1,57 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/wrong-expectation",
+  "title": "2 + 3 is not 6",
+  "capability": "controls.expectation",
+  "class": "valid",
+  "derivation": "Deliberately wrong: both sides return 5, so they agree with each other and not with the case: shared-mismatch.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "add.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "add.CONTRACT",
+        "mir": "../../../../tests/fixtures/managed/real-managed_token.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "2",
+        "3"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "2",
+        "3"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "6"
+          ]
+        }
+      }
+    }
+  ]
+}

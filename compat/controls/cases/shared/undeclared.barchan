@@ -1,0 +1,4 @@
+// The name `wide` is not declared.
+fn step(x: uint256) pure -> uint256 {
+    return x + wide;
+}

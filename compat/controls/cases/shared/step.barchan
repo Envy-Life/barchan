@@ -1,0 +1,4 @@
+// Adds two where the reference adds one.
+fn step(x: uint256) pure -> uint256 {
+    return x + 2;
+}
