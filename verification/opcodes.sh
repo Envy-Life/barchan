@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compare the model's step rules for the RFC 0008 stage 3 and RFC 0018 opcodes with Anvil.
+# Compare the model's step rules for the RFC 0008 stage 3, RFC 0018, RFC 0026 and RFC 0033 opcodes with Anvil.
 #
 #   verification/opcodes.sh --out <new-results-dir>
 #
