@@ -28,6 +28,9 @@ pub const PROGRAM_EVIDENCE_SCHEMA: &str = "barchan.portable-evidence/2";
 /// A program's specification, beside `contract.barchan`.
 pub const SPEC_FILE: &str = "SPEC";
 
+/// The schema of the `proof.json` that `verification/spec.sh --save` writes and replays.
+const PROOF_SCHEMA: &str = "barchan.spec-proof/2";
+
 /// The saved proof's directory in a bundle.
 const PROOF_DIR: &str = "proof";
 
@@ -120,6 +123,12 @@ fn read_proof(dir: &Path, spec: Option<&[u8]>, loaded: &LoadedArtifactDir) -> Re
         format!("{} has no proof.json; pass a directory that `verification/spec.sh --save` wrote", dir.display())
     })?;
     let head = parse_strict_json(&head.bytes).with_context(|| format!("{}/proof.json is invalid", dir.display()))?;
+    ensure!(
+        head["schema"] == PROOF_SCHEMA,
+        "{}/proof.json has schema {}, expected {PROOF_SCHEMA:?}",
+        dir.display(),
+        head["schema"]
+    );
     let spec_sha256 = sha256_hex(spec);
     for (field, what, actual) in [
         ("spec_sha256", "another specification", Some(&spec_sha256)),

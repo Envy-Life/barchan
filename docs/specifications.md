@@ -133,7 +133,7 @@ A saved proof belongs to one specification and one build. It replays only agains
 target/debug/barchan evidence rattle/examples/tariff --build-out /tmp/out --proof /tmp/proof --out /tmp/bundle
 ```
 
-It takes the `SPEC` beside `contract.barchan`. `--proof` is optional, and a proof of another specification or of other bytes is refused. The reviewer needs a checkout, the sources and the bundle:
+It takes the `SPEC` beside `contract.barchan`. `--proof` is optional, and a proof of another specification, of other bytes or with a schema that this version does not replay is refused. The reviewer needs a checkout, the sources and the bundle:
 
 ```sh
 target/debug/barchan verify rattle/examples/tariff --evidence /tmp/bundle --require-lean-proof \

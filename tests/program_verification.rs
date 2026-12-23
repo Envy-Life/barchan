@@ -93,7 +93,7 @@ impl Tariff {
     fn save_proof(&self) {
         let m = common::read_json(&self.0.path("lean/report.json"));
         let head = json!({
-            "schema": "barchan.spec-proof/1",
+            "schema": "barchan.spec-proof/2",
             "spec_sha256": m["specification"]["sha256"],
             "runtime_bytes_sha256": m["artifact"]["runtime_bytes_sha256"],
             "creation_bytes_sha256": m["artifact"]["creation_bytes_sha256"],
@@ -543,6 +543,15 @@ fn only_a_matching_proof_of_a_proved_build_is_packaged() {
     };
     fs::remove_file(t.0.path("saved/Call1.part")).unwrap();
     assert!(refused(&["--proof", "saved"]).contains("exactly the files"));
+    t.save_proof();
+    let head = common::read_json(&t.0.path("saved/proof.json"));
+    for schema in [json!("barchan.spec-proof/1"), Value::Null] {
+        let mut other = head.clone();
+        other["schema"] = schema.clone();
+        common::write_json(&t.0.path("saved/proof.json"), &other);
+        let message = refused(&["--proof", "saved"]);
+        assert!(message.contains(&format!("has schema {schema}, expected")), "{message}");
+    }
     t.save_proof();
     t.0.edit("tariff/SPEC", "? 200 : 250", "? 200 : 251");
     assert!(refused(&["--proof", "saved"]).contains("another specification"));
