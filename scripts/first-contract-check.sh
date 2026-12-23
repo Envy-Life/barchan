@@ -210,16 +210,6 @@ cleanup() {
     (cd "$repo_root/rattle" && "$BARCHAN_BAZEL" --output_base="$cold_bazel_base" shutdown > /dev/null 2>&1) || true
   fi
 
-  # Remove every generated package staged or created during this check so the checkout stays clean.
-  local pkg
-  for pkg in first_counter tally_step watch_contract; do
-    rm -rf \
-      "$repo_root/rattle/gen/project/$pkg" \
-      "$repo_root/rattle/gen/${pkg}_evm_guard" \
-      "$repo_root/rattle/gen/${pkg}_evm_table" \
-      "$repo_root/rattle/gen/${pkg}_evm_checked"
-  done
-
   local total_ms
   total_ms=$(( $(now_ms) - run_started_ms ))
   if [ "${#step_ids[@]}" -gt 0 ]; then

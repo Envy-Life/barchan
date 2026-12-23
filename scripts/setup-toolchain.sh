@@ -8,7 +8,7 @@
 #                                          # 28 cores, 4 to 6 hours on 12), or reuse a cached one
 #   scripts/setup-toolchain.sh --lean      # also the Lean release pinned in verification/lean-toolchain
 #   scripts/setup-toolchain.sh --only TOOL # install/recover only TOOL (repeatable or comma-separated:
-#                                          # solc, bazel, foundry, anvil, forge, bazelrc, rattle, lean)
+#                                          # solc, bazel, foundry, anvil, forge, cast, bazelrc, rattle, lean)
 #   scripts/setup-toolchain.sh --install DIR
 #                                          # install a standalone prefix (alias --prefix DIR) with
 #                                          # barchan, pinned tools, rattle/, vendor/rattle/,
@@ -84,11 +84,12 @@ select_only() {
       foundry) want_anvil=true; want_forge=true; want_cast=true ;;
       anvil) want_anvil=true ;;
       forge) want_forge=true ;;
+      cast) want_cast=true ;;
       bazelrc) want_bazelrc=true ;;
       rattle) want_rattle=true ;;
       lean) want_lean=true ;;
       *)
-        echo "setup-toolchain: unknown tool '$item' for --only (expected: solc, bazel, foundry, anvil, forge, bazelrc, rattle, lean)" >&2
+        echo "setup-toolchain: unknown tool '$item' for --only (expected: solc, bazel, foundry, anvil, forge, cast, bazelrc, rattle, lean)" >&2
         usage >&2
         exit 2
         ;;
@@ -135,6 +136,7 @@ if $evm_only && { $with_rattle || $with_lean || $only_mode || [ -n "$install_pre
   usage >&2
   exit 2
 fi
+
 if [ -n "$install_prefix" ] && { $env_only || $info_only; }; then
   echo "setup-toolchain: --install cannot be combined with --env or --info" >&2
   usage >&2
@@ -168,12 +170,12 @@ Bootstrap resources and time:
                   ~84 min on 28 cores (4 to 6 hours on 12 cores); cached in
                   ${XDG_CACHE_HOME:-$HOME/.cache}/barchan/rattle-$RATTLE_REVISION
                   for reuse across checkouts; requires vendor/rattle submodule
-  --lean:         ~16 GiB RAM (LEAN_NUM_THREADS=1); tens of minutes for a clean
-                  proof build; unpacked into .toolchain/lean (kept off PATH)
+  --lean:         ~2.5 GiB RAM (LEAN_NUM_THREADS=1) or ~10 GiB (default LEAN_NUM_THREADS=4);
+                  ~3 minutes for a clean proof build; unpacked into .toolchain/lean (kept off PATH)
 
 Targeted recovery:
   --only <tool>   Verify or restore only selected tool(s) without touching others
-                  (solc, bazel, foundry, anvil, forge, bazelrc, rattle, lean;
+                  (solc, bazel, foundry, anvil, forge, cast, bazelrc, rattle, lean;
                   repeatable or comma-separated)
 EOF
 }
@@ -188,6 +190,9 @@ env_lines() {
   fi
   printf 'export BARCHAN_ANVIL=%q\n' "$bin/anvil"
   printf 'export BARCHAN_FORGE=%q\n' "$bin/forge"
+  if [ -x "$bin/cast" ]; then
+    printf 'export BARCHAN_CAST=%q\n' "$bin/cast"
+  fi
   printf 'export BARCHAN_MODULE=%q\n' "$root/rattle"
 }
 if $info_only; then print_info; exit 0; fi
@@ -424,11 +429,23 @@ install_standalone() {
   if [ "$prefix" = "$root" ]; then
     die "--install prefix must not be the repository checkout itself ($root)"
   fi
+  # The installation replaces rattle/, vendor/rattle/ and verification/ below the prefix.
+  [ ! -e "$prefix/.git" ] || die "--install prefix $prefix is a Git checkout; choose another directory"
+  local owned
+  for owned in rattle vendor/rattle verification examples/foundry-first-contract; do
+    [ -e "$prefix/$owned" ] || continue
+    if [ -e "$prefix/$owned/.git" ] || { [ ! -e "$prefix/.barchan-prefix" ] && [ ! -f "$prefix/env.sh" ]; }; then
+      die "$prefix/$owned exists and this script did not install it; choose another directory"
+    fi
+  done
+  touch "$prefix/.barchan-prefix"
 
   command -v cargo > /dev/null || die "missing cargo (needed to build barchan for --install)"
   echo "setup-toolchain: building barchan (release, locked)" >&2
   (cd "$root" && cargo build --release --locked)
 
+  # Until everything below is in place, a proof report from this prefix must not name the revision it held before.
+  rm -f "$prefix/REVISION"
   mkdir -p "$prefix/bin" "$prefix/.toolchain/bin"
   install -m 0755 "$root/target/release/barchan" "$prefix/bin/barchan"
 
@@ -477,16 +494,29 @@ install_standalone() {
   printf '# Written by scripts/setup-toolchain.sh for this machine. Put your own settings in user.bazelrc.\nbuild --action_env=PATH=%s\n' \
     "$prefix_gnupath" > "$prefix/rattle/setup.bazelrc"
 
-  # Install vendor/rattle/{rattle,antt,x86-model} preserving internal symlinks and build/rattle, omitting .git and cargo targets.
+  # Install vendor/rattle/{rattle,antt,x86-model} preserving internal symlinks and build/rattle. Leave out .git, cargo
+  # targets, and the two large trees that no build reads (430 MiB). The smaller ones stay: Rattle's packages load from
+  # tests/ and examples/. scripts/installed-prefix-check.sh builds from a prefix without a cache; run it after a change.
   if [ -f "$root/vendor/rattle/rattle/MODULE.bazel" ] && { ! $only_mode || $want_rattle; }; then
     echo "setup-toolchain: installing vendor/rattle into $prefix/vendor/rattle" >&2
     rm -rf "$prefix/vendor/rattle"
     mkdir -p "$prefix/vendor/rattle"
-    tar -C "$root/vendor/rattle" --anchored --exclude='.git' --exclude='rattle/bazel-*' --exclude='rattle/build/rattle' --exclude='antt/target' -cf - rattle antt x86-model |
+    tar -C "$root/vendor/rattle" --anchored \
+      --exclude='.git' \
+      --exclude='rattle/bazel-*' \
+      --exclude='rattle/build/rattle' \
+      --exclude='antt/target' \
+      --exclude='antt/mathlib' \
+      --exclude='antt/fixtures' \
+      -cf - rattle antt x86-model |
       tar -C "$prefix/vendor/rattle" -xf -
+    local dangling
+    dangling=$(find "$prefix/vendor/rattle" -xtype l -print -quit)
+    [ -z "$dangling" ] || die "the installed Rattle tree is incomplete: $dangling points to a file that was left out"
     if [ -f "$root/vendor/rattle/rattle/build/rattle" ]; then
       mkdir -p "$prefix/vendor/rattle/rattle/build"
       cp -a --reflink=auto "$root/vendor/rattle/rattle/build/rattle" "$prefix/vendor/rattle/rattle/build/rattle"
+      printf '%s\n' "$RATTLE_REVISION" > "$prefix/vendor/rattle/rattle/build/barchan-revision"
     fi
     for f in LICENSE NOTICE README.md; do
       if [ -f "$root/vendor/rattle/$f" ]; then
@@ -495,30 +525,26 @@ install_standalone() {
     done
   fi
 
-  # Install clean verification/ proof sources and prebuild with Lean when installed.
-  if [ -d "$root/verification" ]; then
-    rm -rf "$prefix/verification"
+  # Install clean verification/ proof sources and pre-verify with Lean only when Lean is installed in the prefix.
+  rm -rf "$prefix/verification"
+  if [ -x "$prefix/.toolchain/lean/bin/lake" ]; then
     mkdir -p "$prefix/verification"
-    for f in lean-toolchain lakefile.toml lake-manifest.json; do
-      if [ -f "$root/verification/$f" ]; then
-        cp -a "$root/verification/$f" "$prefix/verification/$f"
-      fi
-    done
-    for f in "$root"/verification/*.lean; do
-      if [ -f "$f" ]; then
-        cp -a "$f" "$prefix/verification/"
-      fi
-    done
-    cp -a "$root/verification/BarchanVerify" "$prefix/verification/BarchanVerify"
-    for f in "$root"/verification/*.sh; do
-      if [ -f "$f" ]; then
-        cp -a "$f" "$prefix/verification/"
-      fi
-    done
-    if [ -x "$prefix/.toolchain/lean/bin/lake" ]; then
-      echo "setup-toolchain: prebuilding Lean verification proofs in $prefix/verification" >&2
-      (cd "$prefix/verification" && LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-1}" PATH="$prefix/.toolchain/lean/bin:$PATH" lake build)
+    (cd "$root/verification" && cp -a lean-toolchain lakefile.toml lake-manifest.json ./*.lean BarchanVerify \
+      check.sh lib.sh replay.sh spec.sh "$prefix/verification/")
+    if [ -d "$root/verification/.lake/build" ]; then
+      echo "setup-toolchain: seeding Lean build artifacts from checkout into $prefix/verification/.lake" >&2
+      mkdir -p "$prefix/verification/.lake"
+      # Hold check.sh's lock so no check rebuilds the checkout mid-copy. Seed only the compiled modules: the binder
+      # is linked and the audit and kernel replay run again below, so nothing the prefix claims rests on the copy.
+      (
+        exec 9>> "$root/verification/.lake/.check.lock"
+        if command -v flock > /dev/null 2>&1; then flock -s 9; fi
+        cp -a --reflink=auto "$root/verification/.lake/build" "$prefix/verification/.lake/build"
+      )
+      rm -rf "$prefix/verification/.lake/build/bin"
     fi
+    echo "setup-toolchain: building and auditing Lean verification proofs in $prefix/verification" >&2
+    "$prefix/verification/check.sh" --prepare-env "$prefix/verification/.lake/prepared-env"
   fi
 
   # Install Foundry interoperability example cleanly (excluding out/, cache/, broadcast/).
@@ -543,18 +569,11 @@ install_standalone() {
     printf '#   source %q\n' "$prefix/env.sh"
     # shellcheck disable=SC2016 # $PATH expands when sourced.
     printf 'export PATH=%q:%q:"$PATH"\n' "$prefix/bin" "$prefix/.toolchain/bin"
-    if [ -x "$prefix/.toolchain/bin/solc-$SOLC_VERSION" ]; then
-      printf 'export BARCHAN_SOLC=%q\n' "$prefix/.toolchain/bin/solc-$SOLC_VERSION"
-    fi
-    if [ -x "$prefix/.toolchain/bin/bazel" ]; then
-      printf 'export BARCHAN_BAZEL=%q\n' "$prefix/.toolchain/bin/bazel"
-    fi
-    if [ -x "$prefix/.toolchain/bin/anvil" ]; then
-      printf 'export BARCHAN_ANVIL=%q\n' "$prefix/.toolchain/bin/anvil"
-    fi
-    if [ -x "$prefix/.toolchain/bin/forge" ]; then
-      printf 'export BARCHAN_FORGE=%q\n' "$prefix/.toolchain/bin/forge"
-    fi
+    local var
+    for var in "SOLC solc-$SOLC_VERSION" "BAZEL bazel" "ANVIL anvil" "FORGE forge" "CAST cast"; do
+      tool=$prefix/.toolchain/bin/${var#* }
+      if [ -x "$tool" ]; then printf 'export BARCHAN_%s=%q\n' "${var% *}" "$tool"; fi
+    done
     printf 'export BARCHAN_MODULE=%q\n' "$prefix/rattle"
     if [ -f "$prefix/verification/check.sh" ]; then
       printf 'export BARCHAN_VERIFICATION=%q\n' "$prefix/verification"
