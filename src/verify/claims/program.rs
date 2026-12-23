@@ -17,6 +17,10 @@ use crate::verify::identities::program_identities;
 /// `spec.sh` codes that say a proof was not found, rather than that the build or the proof is wrong.
 const NO_PROOF_FOUND: [&str; 2] = ["PROOF_UNSUPPORTED", "PROOF_EXHAUSTED"];
 
+/// The sections of `build.json` that `spec.sh` gives the specification its meaning by, or cites as what the theorem covers.
+/// The theorem itself is about bytes: it holds just as well for a field that the build puts at another field's slot.
+const SPEC_SECTIONS: [&str; 5] = ["storage", "endpoints", "constructor", "receive", "fallback"];
+
 const THEOREM: &str = "SpecProof.verified";
 
 pub(super) fn check(
@@ -277,9 +281,31 @@ pub(in crate::verify) fn outside_specifications(program: &Program) -> Option<Str
     outside_dispatch_rule(program).or_else(|| outside_word_model(program))
 }
 
+/// Fails unless the claimed manifest says of the program what the reviewer's sources do, as far as `spec.sh` reads it. This
+/// needs no reproduced build, because the sections follow from the sources alone.
+fn check_spec_sections(program: &Program, loaded: &LoadedArtifactDir) -> ClaimStep<()> {
+    let expected: BTreeMap<&str, Value> = publish::sections(program).into_iter().collect();
+    let claimed = loaded.manifest().map(ClaimedManifest::value);
+    for section in SPEC_SECTIONS {
+        let expected = expected.get(section);
+        let claimed = claimed.and_then(|m| m.get(section));
+        if claimed != expected {
+            return Err(ClaimOutcome::fail_err(
+                "LEAN_BINDING_MISMATCH",
+                format!(
+                    "claimed build.json's `{section}` is not what the project's sources give, so a proof would be about \
+                     another meaning of {SPEC_FILE}"
+                ),
+                json!({ "section": section, "claimed": claimed, "expected": expected }),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Runs `spec.sh` on copies of the claimed files and of the saved proof, as they were read. So it never follows a link
 /// or waits for a pipe that the evidence holds; those fail the integrity claim. It gets the reviewer's `spec`; the
-/// evidence's copy only has to equal it.
+/// evidence's copy only has to equal it, and so does what the manifest says about the program's sources.
 fn run_spec(
     opts: &VerifyOptions<'_>,
     module: Option<&Path>,
@@ -314,6 +340,7 @@ fn run_spec(
             format!("the project has no {SPEC_FILE}, so there is nothing to prove about the program's own code");
         missing("SPEC_MISSING", detail)
     })?;
+    check_spec_sections(program, loaded)?;
     let script = project::locate_verification(opts.verification, module)
         .map(|dir| dir.join("spec.sh"))
         .and_then(|script| {

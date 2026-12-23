@@ -304,7 +304,7 @@ fn evidence_for_another_layout_is_stale() {
     let pass = || is("pass", "");
     assert_eq!(claims("bundle"), [pass(), pass(), pass()]);
     laid("whole at 3");
-    assert_eq!(claims("bundle")[..2], [pass(), is("fail", "STALE_SOURCES")]);
+    assert_eq!(claims("bundle"), [pass(), is("fail", "STALE_SOURCES"), is("fail", "LEAN_BINDING_MISMATCH")]);
     laid("packed");
     assert_eq!(claims("bundle"), [pass(), is("fail", "STALE_SOURCES"), is("fail", "PROOF_UNSUPPORTED")]);
 
@@ -379,6 +379,50 @@ fn a_program_that_takes_value_or_other_selectors_has_no_lean_proof() {
         assert_eq!(t.claim("out/tariff", &[], "lean_runtime_proof"), is("unchecked", "PROOF_UNSUPPORTED"));
         assert!(!t.0.path("lean/args").exists(), "{reason}: spec.sh is never asked");
     }
+}
+
+/// The theorem is about bytes, and `build.json` says which slot a field of the specification is. So a proof with the slots of
+/// two fields exchanged is right, and says something else.
+#[test]
+fn a_manifest_that_gives_the_specification_another_meaning_has_no_lean_proof() {
+    let t = Tariff::new();
+    let members = "contract Tariff {\n    storage fee: uint256;\n    storage cap: uint256;\n    constructor(x: uint256) { fee = x; }";
+    t.0.edit("tariff/contract.barchan", "contract Tariff {", members);
+    t.0.ok(&["build", "tariff"]);
+    // The stand-in proves whatever it is asked.
+    t.prove("out/tariff");
+    let lean = |evidence: &str, args: &[&str]| t.claim(evidence, args, "lean_runtime_proof");
+    assert_eq!(lean("out/tariff", &["--require-lean-proof"]), is("pass", ""));
+    fs::remove_file(t.0.path("lean/args")).unwrap();
+
+    let mut slots_exchanged = common::manifest(&t.0.path("out/tariff"));
+    slots_exchanged["storage"][0]["slot"] = 1.into();
+    slots_exchanged["storage"][1]["slot"] = 0.into();
+    let edits: [(&str, Value); 6] = [
+        ("storage", slots_exchanged["storage"].clone()),
+        ("storage", json!([])),
+        ("endpoints", json!([])),
+        ("constructor", Value::Null),
+        ("receive", json!({})),
+        ("fallback", json!({})),
+    ];
+    // Without solc there is no reproduced build to compare with, and the sources still say what the manifest must.
+    let without_solc = ["--solc", "/nonexistent"];
+    for (section, value) in edits {
+        copy_flat(&t.0.path("out/tariff"), &t.0.path("tampered"));
+        let mut m = common::manifest(&t.0.path("tampered"));
+        m[section] = value;
+        common::write_manifest(&t.0.path("tampered"), &m);
+        for args in [&[][..], &without_solc] {
+            let report = t.verify("tampered", args);
+            assert_eq!(outcome(&report, "lean_runtime_proof"), is("fail", "LEAN_BINDING_MISMATCH"), "{section}");
+            assert_eq!(report["claims"]["lean_runtime_proof"]["details"]["section"], section);
+        }
+    }
+    assert!(!t.0.path("lean/args").exists(), "spec.sh is never asked");
+    let report = t.verify("out/tariff", &without_solc);
+    assert_eq!(outcome(&report, "artifact_reproduction").0, "fail");
+    assert_eq!(outcome(&report, "lean_runtime_proof"), is("pass", ""));
 }
 
 #[test]

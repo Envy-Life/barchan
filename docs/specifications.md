@@ -121,7 +121,7 @@ It assumes:
 - **Gas.** There is enough of it. The theorem gives a number of steps that always suffices.
 - **Size.** Calldata, and creation code with its arguments, are shorter than 2²⁵⁶ bytes. Networks set far lower limits on code (49,152 bytes to create, 24,576 installed). The model does not have them, so it also describes deployments that a network refuses.
 
-You trust the specification, its parser ([`Prove/Parse.lean`](../verification/BarchanVerify/Prove/Parse.lean)), the storage layout in `build.json`, the EVM model ([`Evm.lean`](../verification/BarchanVerify/Evm.lean)) and the Lean kernel. The search for a proof is not trusted: the kernel checks what it finds. The report lists all of this next to the specification's text and digest.
+You trust the specification, its parser ([`Prove/Parse.lean`](../verification/BarchanVerify/Prove/Parse.lean)), the storage layout in `build.json` (which `barchan verify` compares with the reviewer's sources), the EVM model ([`Evm.lean`](../verification/BarchanVerify/Evm.lean)) and the Lean kernel. The search for a proof is not trusted: the kernel checks what it finds. The report lists all of this next to the specification's text and digest.
 
 A saved proof belongs to one specification and one build. It replays only against both. If you change the expected recipient of a payment, the old proof fails even though the bytes are the same.
 
@@ -157,7 +157,7 @@ The Lean claim shows the specification's text and digest, the theorem, the calls
 | `SPEC_MISMATCH` | The evidence's `SPEC` is not the reviewer's. |
 | `SPEC_MISSING` | The project has no `SPEC`. |
 | `VERIFICATION_NOT_FOUND` | The Lean project was not found. |
-| `LEAN_BINDING_MISMATCH`, `KERNEL_CHECK` | The report of `spec.sh` is about other bytes, or lacks the kernel's check. `KERNEL_CHECK` also means that the proof library itself did not build. |
+| `LEAN_BINDING_MISMATCH`, `KERNEL_CHECK` | `LEAN_BINDING_MISMATCH`: the evidence's `build.json` lists other storage, entry points, constructor, `receive` or `fallback` than the reviewer's sources give, so a proof would be about another meaning of the `SPEC`, or the report of `spec.sh` is about other bytes. `KERNEL_CHECK`: the report lacks the kernel's check. It also means that the proof library itself did not build. |
 | `LEAN_CHECK_ERROR` | `spec.sh` could not run, for example without Lean. |
 
 A packaged proof cannot make a wrong contract pass, but one written to be slow can take very long to refuse: neither command limits the time.
