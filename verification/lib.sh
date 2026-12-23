@@ -75,11 +75,27 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 # The SHA-256 of the bytes a `0x` hex file spells, not of the file.
 bytes_sha() { tr -d '\n' <"$1" | sed 's/^0x//' | xxd -r -p | sha256sum | cut -d' ' -f1; }
 
+# The digest of every compiled module of the proof library, with the Lean version. Run it in $here.
+environment_digest() {
+  { printf '%s\n' "$lean_version"
+    find .lake/build/lib -name '*.olean' -print0 | xargs -0 -P "${LEAN_NUM_THREADS:-4}" -n 8 sha256sum | LC_ALL=C sort -k2
+  } | sha256sum | cut -d' ' -f1
+}
+
+# Fails unless the environment that `check.sh --prepare-env DIR` checked is the one that is built now. Run it in $here,
+# with the lock held.
+require_prepared() {
+  [[ $(environment_digest) == "$(<"$1/environment")" && $(lake env printenv LEAN_PATH) == "$(<"$1/lean_path")" ]] ||
+    die "$1 is for another build of the proof library; run check.sh --prepare-env again"
+}
+
 # Recomputes DIR/build.json's digests from the files as they now are, so a negative control reaches its check.
 reseal() {
   local d=$1 tmp sums f
-  local -a files=(mir.txt) outs=()
+  local -a files=() outs=()
   local has_evm=false
+  # A program without Rattle items has no MIR export.
+  if [[ -f $d/mir.txt ]]; then files+=(mir.txt); fi
   if [[ -f $d/EVM.json ]]; then
     files+=(EVM.json)
     has_evm=true
@@ -94,7 +110,7 @@ reseal() {
   tmp=$(mktemp)
   jq --arg sums "$sums" --argjson has_evm "$has_evm" '
     ($sums | split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add) as $h |
-    .inputs.mir_export.sha256 = $h["mir.txt"] |
+    (if .inputs.mir_export then .inputs.mir_export.sha256 = $h["mir.txt"] else . end) |
     (if $has_evm then .inputs["EVM.json"].sha256 = $h["EVM.json"] else . end) |
     .outputs |= with_entries(.value.sha256 = $h[.key])
   ' "$d/build.json" >"$tmp"

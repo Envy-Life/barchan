@@ -11,6 +11,8 @@ import BarchanVerify.TokenAltOptBytes
 import BarchanVerify.PoolBytes
 import BarchanVerify.PoolCreateBytes
 import BarchanVerify.PoolOptBytes
+import BarchanVerify.VaultBytes
+import BarchanVerify.VaultCreateBytes
 import BarchanVerify.PoolOptCreateBytes
 import BarchanVerify.TokenOptCreateBytes
 import BarchanVerify.TokenAltOptCreateBytes
@@ -56,6 +58,12 @@ import BarchanVerify.Proof.SwapSettlementOpt
 import BarchanVerify.Proof.LiquiditySettlement
 import BarchanVerify.Proof.PoolInterface
 import BarchanVerify.Proof.ExchangeLifecycle
+import BarchanVerify.Spec.Vault
+import BarchanVerify.Proof.Vault
+import BarchanVerify.Proof.VaultCreate
+import BarchanVerify.Proof.VaultSettlement
+import BarchanVerify.Proof.VaultLifecycle
+import BarchanVerify.Proof.VaultExamples
 import BarchanVerify.Proof.PoolOptLiqFns
 import BarchanVerify.Proof.PoolOptSeed
 import BarchanVerify.Proof.PoolOptAdd

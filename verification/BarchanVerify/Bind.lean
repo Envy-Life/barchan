@@ -10,11 +10,14 @@ import BarchanVerify.TokenOptBytes
 import BarchanVerify.TokenAltOptBytes
 import BarchanVerify.PoolBytes
 import BarchanVerify.PoolCreateBytes
+import BarchanVerify.VaultBytes
+import BarchanVerify.VaultCreateBytes
 import BarchanVerify.PoolOptBytes
 import BarchanVerify.PoolOptCreateBytes
 import BarchanVerify.TokenOptCreateBytes
 import BarchanVerify.TokenAltOptCreateBytes
 import BarchanVerify.TokenManifest
+import BarchanVerify.VaultManifest
 import BarchanVerify.Proof.Create
 import BarchanVerify.Proof.AutoVerify
 
@@ -1592,5 +1595,92 @@ def bindExchange (pool tokenX tokenY : Inputs) (poolAddr tokenXAddr tokenYAddr :
          scope := exchangeScope prof,
          profile := prof.name, evm := prof.evm,
          pool := poolB, tokenX := xB, tokenY := yB }
+
+/-! ## Vault and asset binding (RFC 0033) -/
+
+/-- Result of binding a vault and the asset it was created over. -/
+structure VaultBinding where
+  theorem_ : String
+  theorems : List String
+  hypotheses : List String
+  scope : String
+  profile : String
+  evm : Json
+  vault : SwapContractBinding
+  token : SwapContractBinding
+
+/-- Check a schema-4 vault build: endpoints, ABI, crate, runtime, creation code and storage plan. -/
+private def checkVaultContract (i : Inputs) (build wrapper : Json) (eps : List Json) : B VerifiedContract := do
+  need (Json.arr eps.toArray == manifestJson VaultManifest.endpoints) "ABI_MISMATCH"
+    "endpoints differ from the proved vault's in inputs, outputs, mutability or source"
+  match Json.parse i.abiJson with
+  | .ok j => need (j == manifestJson VaultManifest.abi) "ABI_MISMATCH" "abi.json is not the proved vault ABI"
+  | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
+  let crate ← str build ["contract", "crate"]
+  need (crate == "vault") "MANIFEST_FIELD" s!"contract.crate `{crate}` is not vault"
+  let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
+  need (runtime == Runtimes.vault) "RUNTIME_NOT_PROVED"
+    s!"runtime.hex ({runtime.length} bytes) is not the proved vault runtime"
+  let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
+  let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
+  need (creation == Runtimes.vaultCreation) "CREATION_MISMATCH"
+    s!"creation.hex ({creation.length} bytes) is not the proved vault creation code"
+  need (wrapper == manifestJson VaultManifest.plan) "PLAN_MISMATCH" "EVM.json plan differs from the proved vault"
+  pure { crate, target := ← str build ["contract", "target"],
+         compiler := ← str build ["rattle", "compiler_source_hash"],
+         roots := Json.mkObj [("asset", 0), ("totalAssets", 1), ("totalSupply", 2), ("balanceOf", 3)],
+         runtimeBytes := runtime, creationBytes := creation,
+         theorem_ := "BarchanVerify.Proof.VaultSettlement.vault_settlement",
+         creationTheorem := "BarchanVerify.Proof.VaultCreate.vault_create" }
+
+private def vaultHypotheses (vaultAddr tokenAddr crate : String) : List String :=
+  let roots := if crate == "token" then "(supply=0, balances=1, allowances=2)" else "(supply=7, balances=3, allowances=5)"
+  [
+    s!"addresses: vault={vaultAddr} and token={tokenAddr} are nonzero, below 2^160 and distinct; the caller must have created the vault with this token as its constructor argument, which this checker does not observe",
+    s!"deployment: {crate} and then the vault are created with no value from empty accounts, issuing supply < 2^256 to a nonzero holder; every other account stays without code",
+    s!"storage separation: under the hash H, Distinct H rT K at {roots} and VaultDistinct H K (the share slots at root 3 are pairwise distinct on K and differ from slots 0, 1 and 2). H is any function; Keccak-256 is assumed to satisfy this on K",
+    "accounts: K has no duplicates and holds the vault, the initial holder, every caller of a well-formed request and every address argument",
+    "admitted calls (AdmittedCall): to the vault or straight to the token, any value, any calldata shorter than 2^256 bytes, malformed ones included; the vault is never the caller, which is what an account whose only code is this runtime implies",
+    "callbacks: none can happen, because the token runtimes make no calls; this is proved from their bytes and is not assumed of other assets",
+    "execution bounds: call depth d + 1 ≥ 1 with the token entered at depth d, creation fuel ≥ 200, vault fuel ≥ 3000, token fuel ≥ 2000, arbitrary GAS answers"
+  ]
+
+private def vaultScope : String :=
+  "These exact creation and runtime byte strings (vault, token), created from empty accounts and executing any finite sequence of admitted transactions in BarchanVerify.Evm and BarchanVerify.Multi. Proves that every transaction to the vault is Spec.Vault.tx: returned words or an empty revert, ordered logs of both contracts, both storages and every untouched slot and account; that the token's answers come from executing the token's bytes; and, over every history, that totalSupply is the sum of the listed accounts' shares, totalSupply ≤ totalAssets ≤ the vault's token balance, totalAssets ≤ 2^112 - 1, totalAssets equals that balance while nobody sends tokens straight to the vault, conversions round down, no operation lowers the assets behind a share, a failure changes nothing (including after a successful transferFrom), and the last redemption pays every counted asset. Spec.Vault is this repository's stand-in for the ERC-4626 reference the LIB roadmap will supply, over a stated subset: no mint, withdraw, preview or max methods, no redemption by an approved spender, no share transfers. Excludes assets other than token and token_alt, gas accounting and out-of-gas behavior, collision resistance of Keccak-256, compiler-wide correctness and MIR-to-runtime correspondence."
+
+/-- Binds a vault and its asset, with exact creation and runtime bytes for both, to RFC 0033's
+lifecycle theorems. -/
+def bindVault (vault token : Inputs) (vaultAddr tokenAddr : String) : B VaultBinding := do
+  checkAddressFormat "vault" vaultAddr
+  checkAddressFormat "token" tokenAddr
+  need (vaultAddr != zeroAddress) "ADDRESS_MISMATCH" "vault address must not be the zero address"
+  need (tokenAddr != zeroAddress) "ADDRESS_MISMATCH" "token address must not be the zero address"
+  need (vaultAddr != tokenAddr) "ADDRESS_MISMATCH"
+    s!"vault address and token address must be distinct (both are {vaultAddr})"
+  let pV ← checkSwapSchema4 "vault" vault
+  let pT ← checkSwapSchema4 "token" token
+  withRole "vault" (needDefaultProfile pV.profile "the vault")
+  withRole "token" (needDefaultProfile pT.profile "the vault's asset")
+  let vB ← finishSwapContract "vault" pV vault vaultAddr checkVaultContract
+  let tB ← finishSwapContract "token" pT token tokenAddr
+    (fun i b w e => checkTokenContract i b w e (checkCreation := true) (profile := .default))
+  let p := "BarchanVerify.Proof."
+  let tokenThm := if tB.crate == "token" then "token_implements_create" else "tokenAlt_implements_create"
+  let theorems :=
+    [p ++ "VaultLifecycle.vault_lifecycle", p ++ "ExchangeLifecycle." ++ tokenThm,
+     p ++ "VaultCreate.vault_create", p ++ "VaultLifecycle.deployVault_establishes",
+     p ++ "VaultLifecycle.deploy_zero_asset", p ++ "VaultSettlement.vault_settlement",
+     p ++ "VaultLifecycle.vault_step", p ++ "VaultLifecycle.vault_history",
+     p ++ "VaultLifecycle.VaultState.accounting", p ++ "Vault.accounting", p ++ "Vault.accounting_exact",
+     p ++ "Vault.asset_moved", p ++ "Vault.deposit_rounds", p ++ "Vault.redeem_rounds",
+     p ++ "Vault.round_trip", p ++ "Vault.step_rate", p ++ "Vault.redeem_succeeds", p ++ "Vault.last_redemption",
+     p ++ "VaultExamples.deposit_fails_after_transfer"] ++
+    -- The computed histories are for `token` itself.
+    (if tB.crate == "token" then
+      [p ++ "VaultExamples.example_three_for_two", p ++ "VaultExamples.example_last_redemption",
+       p ++ "VaultExamples.example_failure_after_transfer"] else [])
+  pure { theorem_ := p ++ "VaultLifecycle.vault_lifecycle", theorems,
+         hypotheses := vaultHypotheses vaultAddr tokenAddr tB.crate, scope := vaultScope,
+         profile := Profile.default.name, evm := Profile.default.evm, vault := vB, token := tB }
 
 end BarchanVerify.Binder

@@ -21,6 +21,7 @@ out, and `opcode-accounts` prints the `address code` lines of the accounts those
 token theorems step through; the file is regenerated with it, and the kernel checks each fact.
 `decode-facts <hex-file>` prints the same facts for other bytes, for the token negative controls.
 `pool-decode-facts [<hex-file>]` does the same for RFC 0018's pool runtime (`Proof/PoolDecode.lean`).
+`vault-decode-facts [<hex-file>]` does it for RFC 0033's vault runtime (`Proof/VaultDecode.lean`).
 -/
 
 open BarchanVerify
@@ -215,6 +216,24 @@ def bindSwapCmd (poolDir poolSums xDir xSums yDir ySums : System.FilePath)
 def bindExchangeCmd (poolDir poolSums xDir xSums yDir ySums : System.FilePath)
     (poolAddr xAddr yAddr : String) : IO UInt32 :=
   bindThreeContractCmd Binder.bindExchange poolDir poolSums xDir xSums yDir ySums poolAddr xAddr yAddr
+
+def bindVaultCmd (vaultDir vaultSums tokenDir tokenSums : System.FilePath)
+    (vaultAddr tokenAddr : String) : IO UInt32 := do
+  let vaultInputs ← match ← readDirInputs "vault" vaultDir vaultSums with
+    | .ok v => pure v
+    | .error (code, detail) => return ← mismatch code detail
+  let tokenInputs ← match ← readDirInputs "token" tokenDir tokenSums with
+    | .ok v => pure v
+    | .error (code, detail) => return ← mismatch code detail
+  match Binder.bindVault vaultInputs tokenInputs vaultAddr tokenAddr with
+  | .error m => mismatch m.code m.detail
+  | .ok b =>
+    IO.println (Json.compress (Json.mkObj [
+      ("theorem", toJson b.theorem_), ("theorems", toJson b.theorems),
+      ("profile", toJson b.profile), ("evm", b.evm),
+      ("hypotheses", toJson b.hypotheses), ("scope", toJson b.scope),
+      ("contracts", Json.mkObj [("vault", swapContractJson b.vault), ("token", swapContractJson b.token)])]))
+    pure 0
 
 private def renderAutoAudit (theorems : List String) : String :=
   let names := ", ".intercalate (theorems.map fun t => "``" ++ t)
@@ -520,6 +539,11 @@ def poolFacts : FactsTarget :=
     simpModule := "BarchanVerify.Proof.PoolSimp", simpSet := "pool_decode", ns := "PoolDecode",
     title := "pool", code := Runtimes.pool }
 
+def vaultFacts : FactsTarget :=
+  { literal := "Runtimes.vault", bytesModule := "BarchanVerify.VaultBytes",
+    simpModule := "", simpSet := "", ns := "VaultDecode",
+    title := "vault", code := Runtimes.vault }
+
 def tokenAltFacts : FactsTarget :=
   { literal := "Runtimes.tokenAlt", bytesModule := "BarchanVerify.TokenAltBytes",
     simpModule := "BarchanVerify.Proof.TokenAltSimp", simpSet := "token_alt_decode", ns := "TokenAltDecode",
@@ -635,6 +659,8 @@ def main : List String → IO UInt32
   | ["decode-facts", file] => decodeFactsCmd tokenFacts (some file)
   | ["pool-decode-facts"] => decodeFactsCmd poolFacts none
   | ["pool-decode-facts", file] => decodeFactsCmd poolFacts (some file)
+  | ["vault-decode-facts"] => decodeFactsCmd vaultFacts none
+  | ["vault-decode-facts", file] => decodeFactsCmd vaultFacts (some file)
   | ["token-alt-decode-facts"] => decodeFactsCmd tokenAltFacts none
   | ["token-alt-decode-facts", file] => decodeFactsCmd tokenAltFacts (some file)
   | ["token-opt-decode-facts"] => decodeFactsCmd tokenOptFacts none
@@ -652,6 +678,8 @@ def main : List String → IO UInt32
     bindSwapCmd poolDir poolSums xDir xSums yDir ySums poolAddr xAddr yAddr
   | ["bind-exchange", poolDir, poolSums, xDir, xSums, yDir, ySums, poolAddr, xAddr, yAddr] =>
     bindExchangeCmd poolDir poolSums xDir xSums yDir ySums poolAddr xAddr yAddr
+  | ["bind-vault", vaultDir, vaultSums, tokenDir, tokenSums, vaultAddr, tokenAddr] =>
+    bindVaultCmd vaultDir vaultSums tokenDir tokenSums vaultAddr tokenAddr
   | ["run", code, value, cd] =>
     match Binder.decodeHex ((code.dropPrefix? "0x").map (·.toString) |>.getD code), parseCall value cd with
     | some code, some (v, bytes) => do
