@@ -15,6 +15,7 @@ mod abi;
 mod builtin;
 mod message;
 mod run;
+mod storage;
 #[cfg(test)]
 mod tests;
 mod value;
@@ -26,7 +27,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use num_bigint::BigUint;
 
-use super::ir::{Program, Ty};
+use super::ir::{Program, Region, Ty};
 use crate::address::Address;
 use crate::mir::export::Export;
 use message::Reply;
@@ -57,13 +58,32 @@ const NESTING: usize = 1 << 14;
 const LEVEL_STACK: usize = 32 << 10;
 /// The stack of a deep run's thread.
 const DEEP_STACK: usize = NESTING * LEVEL_STACK;
-/// The most bytes that one encoding may take. The memory for them costs more gas than a block has.
+/// The most bytes that one value or encoding may take. The memory for them costs more gas than a block has.
 const MAX_BYTES: usize = 1 << 24;
+
+/// The bytes that one value may still take. It stops a length that nobody could pay for before the loop over it.
+struct Budget(usize);
+
+impl Budget {
+    fn new() -> Budget {
+        Budget(MAX_BYTES)
+    }
+
+    fn take(&mut self, bytes: usize) -> Result<(), Stop> {
+        self.0 = self.0.checked_sub(bytes).ok_or(RunError::TooLong { limit: MAX_BYTES })?;
+        Ok(())
+    }
+
+    /// Takes `size` bytes for each of `count` parts.
+    fn take_each(&mut self, count: usize, size: usize) -> Result<(), Stop> {
+        self.take(count.saturating_mul(size))
+    }
+}
 
 /// A log without its address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Log {
-    /// The event's signature hash, then its indexed fields.
+    /// The event's signature hash unless it is anonymous, then its indexed fields.
     pub topics: Vec<Word>,
     /// The other fields.
     pub data: Vec<u8>,
@@ -75,7 +95,7 @@ pub enum Outcome {
     Returned {
         data: Vec<u8>,
         logs: Vec<Log>,
-        /// Every store in order, including those that change nothing.
+        /// Every persistent store in order, including those that change nothing.
         writes: Vec<(Word, Word)>,
     },
     /// Storage is as before the call.
@@ -111,7 +131,7 @@ pub enum RunError {
     Precompile(u8),
     /// The run needs the hash of this block (`Env::block_hashes`).
     BlockHash(u64),
-    /// The run encodes more than `limit` bytes at once.
+    /// The run makes, reads, clears or encodes a value of more than `limit` bytes.
     TooLong { limit: usize },
 }
 
@@ -174,7 +194,12 @@ impl<'p> Machine<'p> {
         self.world.set_storage(self.address, slot, word);
     }
 
-    /// Runs the creation code. Each argument is one ABI word, canonical or not.
+    /// Puts a word into the transient storage of the next call only (`World::set_transient`).
+    pub fn set_transient(&mut self, slot: Word, word: Word) {
+        self.world.set_transient(self.address, slot, word);
+    }
+
+    /// Runs the creation code. `args` are the words of the arguments' ABI encoding, canonical or not.
     pub fn construct(&mut self, caller: Address, args: &[BigUint]) -> Result<Outcome, RunError> {
         let mut words = vec![];
         for arg in args {
@@ -191,8 +216,8 @@ impl<'p> Machine<'p> {
     }
 
     /// Runs one function by its qualified name, whatever its visibility. A compound parameter takes its words in
-    /// order, and so does the result. Unlike calldata, the words must be exactly the parameters'. No parameter may be
-    /// `bytes` or `string`. They may be results, encoded by the ABI, if no struct or array is one.
+    /// order, and so does the result. Unlike calldata, the words must be exactly the parameters'. No parameter may
+    /// have a dynamic part. If the result has one, the ABI encodes it.
     pub fn call_function(&mut self, caller: Address, name: &str, args: &[BigUint]) -> Result<Outcome, RunError> {
         let contract = self.contract.clone();
         let program = contract.program;
@@ -200,11 +225,8 @@ impl<'p> Machine<'p> {
         let id =
             functions.iter().position(|f| f.name == name).ok_or_else(|| RunError::UnknownFunction(name.to_owned()))?;
         let f = &functions[id];
-        let results = f.result.components();
-        if f.param_types().any(Ty::is_dynamic)
-            || results.iter().any(Ty::is_dynamic) && !results.iter().all(Ty::is_simple)
-        {
-            return Err(RunError::Arguments(format!("`{name}` takes or gives values without a plain word layout")));
+        if f.param_types().any(|ty| abi::is_dynamic(program, ty)) {
+            return Err(RunError::Arguments(format!("`{name}` takes values without a plain word layout")));
         }
         let expected: usize = f.param_types().map(|ty| program.words(ty)).sum();
         if args.len() != expected {
@@ -233,7 +255,8 @@ impl<'p> Machine<'p> {
         Ok(match done.value {
             Ok(data) => {
                 let logs = done.logs.into_iter().filter(|l| l.address == self.address).map(|l| l.log).collect();
-                let writes = done.writes.into_iter().filter(|w| w.address == self.address);
+                let writes =
+                    done.writes.into_iter().filter(|w| w.address == self.address && w.region == Region::Persistent);
                 Outcome::Returned { data, logs, writes: writes.map(|w| (w.slot, w.word)).collect() }
             }
             Err(data) => Outcome::Reverted { data },

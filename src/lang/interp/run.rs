@@ -1,19 +1,20 @@
 //! Statements and expressions of one function, on exact values.
 
-use num_bigint::{BigInt, Sign};
+use num_bigint::{BigInt, BigUint, Sign};
 
 use crate::address::Address;
 use crate::codegen::abi::keccak256;
 use crate::lang::ir::{
-    BinOp, Expr, ExprKind, FnId, Function, LocalId, Place, Projection, Stmt, StmtKind, Try, Ty, panic,
+    BinOp, Expr, ExprKind, FnId, Function, LocalId, Place, Projection, Region, Stmt, StmtKind, Try, Ty, panic,
 };
 use crate::mir::interp::interpret_all;
 
 use super::abi;
 use super::message::Context;
-use super::value::{Panic, Value, Word, binary, convert, decode, unary, word_of};
+use super::storage::Spot;
+use super::value::{Panic, Value, Word, binary, convert, decode, initial, unary, word_of};
 use super::world::{Contract, Emitted, World, Write};
-use super::{Log, NESTING, RunError, limb_count};
+use super::{Budget, Log, NESTING, RunError, limb_count};
 
 /// The result of a run that ended, with its logs and its stores in order.
 pub(super) struct Finished<T> {
@@ -90,6 +91,12 @@ pub(super) struct Frame<'f, 'p> {
     locals: Vec<Option<Value>>,
 }
 
+impl Frame<'_, '_> {
+    fn local(&self, local: LocalId) -> &Value {
+        self.locals[local].as_ref().expect("checked: bound before use")
+    }
+}
+
 /// A place whose indexes and keys are evaluated and checked.
 struct Target<'p> {
     ty: &'p Ty,
@@ -98,7 +105,7 @@ struct Target<'p> {
 
 enum At {
     Local { local: usize, path: Vec<usize> },
-    Slot(Word),
+    Stored(Spot),
 }
 
 /// One transaction in progress.
@@ -237,7 +244,25 @@ impl<'w, 'p> Run<'w, 'p> {
                     }
                 }
             }
-            StmtKind::Push { .. } | StmtKind::Pop(_) | StmtKind::Delete(_) => todo!("RFC 0034"),
+            StmtKind::Push { place, value } => {
+                let value = value.as_ref().map(|e| self.eval(e, frame)).transpose()?;
+                let (element, spot) = self.stored_list(place, frame)?;
+                self.push(frame, element, &spot, value)?;
+            }
+            StmtKind::Pop(place) => {
+                let (element, spot) = self.stored_list(place, frame)?;
+                self.pop(frame, element, &spot)?;
+            }
+            StmtKind::Delete(place) => {
+                let target = self.target(place, frame)?;
+                match &target.at {
+                    At::Stored(spot) => self.clear(frame, target.ty, spot)?,
+                    At::Local { .. } => {
+                        let value = initial(frame.contract.program, target.ty);
+                        self.assign(target, value, frame)?;
+                    }
+                }
+            }
             StmtKind::Break => return Ok(Flow::Break),
             StmtKind::Continue => return Ok(Flow::Continue),
             StmtKind::Return(value) => {
@@ -260,15 +285,20 @@ impl<'w, 'p> Run<'w, 'p> {
             StmtKind::Emit { event, args } => {
                 let program = frame.contract.program;
                 let event = &program.events[*event];
-                let mut log = Log { topics: vec![keccak256(program.event_signature(event).as_bytes())], data: vec![] };
+                let signature = || keccak256(program.event_signature(event).as_bytes());
+                let mut topics = if event.anonymous { vec![] } else { vec![signature()] };
+                let (mut types, mut plain) = (vec![], vec![]);
                 for (field, value) in event.fields.iter().zip(self.eval_all(args, frame)?) {
                     if field.indexed {
-                        log.topics.push(value.encode());
+                        topics.push(abi::topic(&value));
                     } else {
-                        log.data.extend(value.encode());
+                        types.push(&field.ty);
+                        plain.push(value);
                     }
                 }
-                self.log(frame.cx, log)?;
+                let data = abi::encode(program, types, &plain);
+                Budget::new().take(data.len())?;
+                self.log(frame.cx, Log { topics, data })?;
             }
         }
         Ok(Flow::Next)
@@ -316,14 +346,25 @@ impl<'w, 'p> Run<'w, 'p> {
                 let word = word_of(n).expect("checked: a constant is below 2^256");
                 decode(frame.contract.program, &e.ty, &word).expect("checked: a constant is canonical")
             }
-            ExprKind::RepeatList(..) | ExprKind::StoredLength(_) => todo!("RFC 0034"),
+            ExprKind::RepeatList(value, length) => {
+                let value = self.eval(value, frame)?;
+                let length = u64::try_from(self.eval(length, frame)?.num()).map_err(|_| Panic(panic::MEMORY))?;
+                let length = usize::try_from(length).unwrap_or(usize::MAX);
+                Budget::new().take_each(length, value.size())?;
+                Value::Parts(vec![value; length])
+            }
+            ExprKind::StoredLength(place) => {
+                let target = self.target(place, frame)?;
+                let At::Stored(spot) = &target.at else { unreachable!("checked: a storage place") };
+                Value::Num(self.stored_length(frame.cx, target.ty, spot)?.into())
+            }
             ExprKind::Load(place) => {
                 let target = self.target(place, frame)?;
                 self.load(&target, frame)?
             }
             ExprKind::Project(base, projection) => {
                 let mut parts = self.eval(base, frame)?.parts();
-                let index = self.project(projection, frame)?;
+                let index = self.project(projection, parts.len(), frame)?;
                 parts.swap_remove(index)
             }
             ExprKind::Caller => Value::Address(frame.cx.caller),
@@ -355,7 +396,9 @@ impl<'w, 'p> Run<'w, 'p> {
             ExprKind::Array(parts) | ExprKind::Tuple(parts) => Value::Parts(self.eval_all(parts, frame)?),
             ExprKind::Repeat(value) => {
                 let Ty::Array(_, n) = &e.ty else { unreachable!("checked: `[e; N]` is an array") };
-                Value::Parts(vec![self.eval(value, frame)?; *n])
+                let value = self.eval(value, frame)?;
+                Budget::new().take_each(*n, value.size())?;
+                Value::Parts(vec![value; *n])
             }
             ExprKind::Call { function, args } => {
                 let args = self.eval_all(args, frame)?;
@@ -398,65 +441,100 @@ impl<'w, 'p> Run<'w, 'p> {
         Ok(Value::of_components(results))
     }
 
-    /// The field or element that a projection selects.
-    fn project(&mut self, projection: &'p Projection, frame: &mut Frame<'_, 'p>) -> Result<usize, Stop> {
+    /// The field or element that a projection selects from a value with `count` parts.
+    fn project(&mut self, projection: &'p Projection, count: usize, frame: &mut Frame<'_, 'p>) -> Result<usize, Stop> {
         match projection {
             Projection::Field(i) => Ok(*i),
-            Projection::Element(_) | Projection::Key(_) => todo!("RFC 0034"),
-            Projection::Index { index, len } => {
-                let index = usize::try_from(self.eval(index, frame)?.num()).ok().filter(|i| i < len);
+            Projection::Index { index, .. } | Projection::Element(index) => {
+                let index = usize::try_from(self.eval(index, frame)?.num()).ok().filter(|i| *i < count);
                 Ok(index.ok_or(Panic(panic::INDEX))?)
             }
+            Projection::Key(_) => unreachable!("checked: only storage holds a mapping"),
         }
     }
 
     /// Evaluates a place's indexes and keys left to right, and checks each index before the next one runs.
     fn target(&mut self, place: &'p Place, frame: &mut Frame<'_, 'p>) -> Result<Target<'p>, Stop> {
+        let program = frame.contract.program;
         match place {
             Place::Local { local, path } => {
                 let mut ty = &frame.f.locals[*local].ty;
                 let mut indexes = vec![];
                 for projection in path {
-                    let index = self.project(projection, frame)?;
+                    let count = parts_at(frame.local(*local), &indexes).len();
+                    let index = self.project(projection, count, frame)?;
                     indexes.push(index);
                     ty = match ty {
-                        Ty::Struct(i) => &frame.contract.program.structs[*i].fields[index].1,
-                        Ty::Array(element, _) => element,
+                        Ty::Struct(i) => &program.structs[*i].fields[index].1,
+                        Ty::Array(element, _) | Ty::List(element) => element,
                         _ => unreachable!("checked: a path selects from compounds"),
                     };
                 }
                 Ok(Target { ty, at: At::Local { local: *local, path: indexes } })
             }
-            Place::Storage { path, .. } if !path.is_empty() => todo!("RFC 0034"),
-            Place::Storage { field, keys, .. } => {
-                let field = &frame.contract.program.storage[*field];
-                let mut slot = word_of(&field.slot).expect("checked: a slot is below 2^256");
+            Place::Storage { field, keys, path } => {
+                let field = &program.storage[*field];
+                let mut spot = Spot::of_field(field);
                 for key in self.eval_all(keys, frame)? {
-                    slot = keccak256(&[key.encode(), slot].concat());
+                    spot = spot.entry(&key);
                 }
-                Ok(Target { ty: &field.ty, at: At::Slot(slot) })
+                let mut ty = &field.ty;
+                for projection in path {
+                    (ty, spot) = self.step_into(ty, &spot, projection, frame)?;
+                }
+                Ok(Target { ty, at: At::Stored(spot) })
             }
         }
     }
 
-    fn load(&self, target: &Target, frame: &Frame<'_, 'p>) -> Result<Value, Stop> {
+    /// The part of a stored value of type `ty` that a projection selects.
+    fn step_into(
+        &mut self,
+        ty: &'p Ty,
+        spot: &Spot,
+        projection: &'p Projection,
+        frame: &mut Frame<'_, 'p>,
+    ) -> Result<(&'p Ty, Spot), Stop> {
+        let program = frame.contract.program;
+        Ok(match (ty, projection) {
+            (Ty::Struct(i), Projection::Field(field)) => {
+                (&program.structs[*i].fields[*field].1, spot.field(program, *i, *field))
+            }
+            (Ty::Array(element, len), Projection::Index { index, .. }) => {
+                let index = self.eval(index, frame)?.amount();
+                if index >= BigUint::from(*len) {
+                    return Err(Panic(panic::INDEX).into());
+                }
+                (element, spot.element(program, element, &index))
+            }
+            (Ty::List(element), Projection::Element(index)) => {
+                let index = self.eval(index, frame)?.amount();
+                if index >= self.stored_length(frame.cx, ty, spot)? {
+                    return Err(Panic(panic::INDEX).into());
+                }
+                (element, spot.data().element(program, element, &index))
+            }
+            (Ty::Map(_, value), Projection::Key(key)) => (value, spot.entry(&self.eval(key, frame)?)),
+            _ => unreachable!("checked: {projection:?} selects from {ty:?}"),
+        })
+    }
+
+    /// The element type and the place of a list in storage.
+    fn stored_list(&mut self, place: &'p Place, frame: &mut Frame<'_, 'p>) -> Result<(&'p Ty, Spot), Stop> {
+        match self.target(place, frame)? {
+            Target { ty: Ty::List(element), at: At::Stored(spot) } => Ok((element, spot)),
+            _ => unreachable!("checked: a list in storage"),
+        }
+    }
+
+    fn load(&self, target: &Target<'p>, frame: &Frame<'_, 'p>) -> Result<Value, Stop> {
         match &target.at {
-            At::Local { local, path } => {
-                let mut value = frame.locals[*local].as_ref().expect("checked: bound before use");
-                for index in path {
-                    let Value::Parts(parts) = value else { unreachable!("checked: a path selects from compounds") };
-                    value = &parts[*index];
-                }
-                Ok(value.clone())
-            }
-            At::Slot(slot) => {
-                let word = self.world.load(frame.cx.this, slot);
-                decode(frame.contract.program, target.ty, &word).ok_or(EMPTY_REVERT)
-            }
+            At::Local { local, path } => Ok(part_at(frame.local(*local), path).clone()),
+            At::Stored(spot) => self.load_stored(frame, target.ty, spot, &mut Budget::new()),
         }
     }
 
-    fn assign(&mut self, target: Target, new: Value, frame: &mut Frame<'_, 'p>) -> Result<(), Stop> {
+    fn assign(&mut self, target: Target<'p>, new: Value, frame: &mut Frame<'_, 'p>) -> Result<(), Stop> {
         match target.at {
             At::Local { local, path } => {
                 let mut value = frame.locals[local].as_mut().expect("checked: bound before use");
@@ -465,18 +543,18 @@ impl<'w, 'p> Run<'w, 'p> {
                     value = &mut parts[index];
                 }
                 *value = new;
+                Ok(())
             }
-            At::Slot(slot) => self.store(frame.cx, slot, new.encode())?,
+            At::Stored(spot) => self.save(frame, target.ty, &spot, new),
         }
-        Ok(())
     }
 
     /// Stores to the running account. The EVM ends a static call that tries.
-    pub fn store(&mut self, cx: &Context, slot: Word, word: Word) -> Result<(), Stop> {
+    pub fn store(&mut self, cx: &Context, region: Region, slot: Word, word: Word) -> Result<(), Stop> {
         if cx.is_static {
             return Err(EMPTY_REVERT);
         }
-        self.world.store(cx.this, slot, word);
+        self.world.store(region, cx.this, slot, word);
         Ok(())
     }
 
@@ -488,6 +566,17 @@ impl<'w, 'p> Run<'w, 'p> {
         self.world.log(cx.this, log);
         Ok(())
     }
+}
+
+/// The part of `value` behind `path`.
+fn part_at<'v>(value: &'v Value, path: &[usize]) -> &'v Value {
+    path.iter().fold(value, |value, index| &parts_at(value, &[])[*index])
+}
+
+/// The parts of the compound value behind `path`.
+fn parts_at<'v>(value: &'v Value, path: &[usize]) -> &'v [Value] {
+    let Value::Parts(parts) = part_at(value, path) else { unreachable!("checked: a path selects from compounds") };
+    parts
 }
 
 /// Binds each value to its local. No local drops the value.
@@ -510,7 +599,7 @@ const REASON_SELECTOR: [u8; 4] = [0x08, 0xc3, 0x79, 0xa0];
 /// offset points at itself.
 fn reason_of(data: &[u8]) -> Option<Vec<u8>> {
     let args = data.strip_prefix(&REASON_SELECTOR).filter(|args| args.len() >= 64)?;
-    abi::decode_dynamic(args, 0)
+    abi::decode_reason(args)
 }
 
 /// The code in the data of a `Panic(uint256)` revert.

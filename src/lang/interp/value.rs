@@ -23,7 +23,7 @@ pub enum Value {
     Data(Vec<u8>),
     /// The variant's index.
     Enum(usize),
-    /// A struct's fields, an array's elements or a tuple's entries. Unit has none.
+    /// A struct's fields, a fixed or dynamic array's elements or a tuple's entries. Unit has none.
     Parts(Vec<Value>),
 }
 
@@ -84,6 +84,15 @@ impl Value {
         self.num().to_biguint().expect("checked: an unsigned integer")
     }
 
+    /// About how many bytes the EVM needs for the value in memory.
+    pub fn size(&self) -> usize {
+        match self {
+            Value::Data(bytes) => 32 + bytes.len(),
+            Value::Parts(parts) => 32 + parts.iter().map(Value::size).sum::<usize>(),
+            _ => 32,
+        }
+    }
+
     /// The word representation of a word-typed value.
     pub fn encode(&self) -> Word {
         let mut word = [0; 32];
@@ -101,9 +110,20 @@ impl Value {
             Value::Address(a) => word[12..].copy_from_slice(&a.0),
             Value::Bytes(b) => word[..b.len()].copy_from_slice(b),
             Value::Enum(i) => word[31] = u8::try_from(*i).expect("checked: at most 256 variants"),
-            Value::Data(_) | Value::Parts(_) => todo!("RFC 0034"),
+            Value::Data(_) | Value::Parts(_) => unreachable!("checked: a word type"),
         }
         word
+    }
+}
+
+/// The value that a type has before anything is assigned: zeros, the first variant and empty lists.
+pub fn initial(program: &Program, ty: &Ty) -> Value {
+    match ty {
+        Ty::DynBytes | Ty::String => Value::Data(vec![]),
+        Ty::List(_) => Value::Parts(vec![]),
+        Ty::Array(element, len) => Value::Parts(vec![initial(program, element); *len]),
+        Ty::Struct(i) => Value::Parts(program.structs[*i].fields.iter().map(|(_, ty)| initial(program, ty)).collect()),
+        word => decode(program, word, &[0; 32]).expect("zero is canonical for every word type"),
     }
 }
 
@@ -298,7 +318,7 @@ pub fn convert(program: &Program, value: Value, to: &Ty) -> Result<Value, Panic>
         (Value::Num(n), Ty::Bytes(len)) => Value::Bytes(low_bytes(n.magnitude(), usize::from(*len))),
         (Value::Num(n), Ty::Address | Ty::Contract(_)) => Value::Address(address(&low_bytes(n.magnitude(), 20))),
         // Lengthening pads on the right, and shortening keeps the first bytes.
-        (Value::Bytes(mut b), Ty::Bytes(len)) => {
+        (Value::Bytes(mut b) | Value::Data(mut b), Ty::Bytes(len)) => {
             b.resize(usize::from(*len), 0);
             Value::Bytes(b)
         }
@@ -307,7 +327,6 @@ pub fn convert(program: &Program, value: Value, to: &Ty) -> Result<Value, Panic>
         (Value::Address(a), Ty::Uint(_)) => Value::Num(BigInt::from_bytes_be(Sign::Plus, &a.0)),
         (Value::Address(a), Ty::Bytes(_)) => Value::Bytes(a.0.to_vec()),
         (Value::Enum(i), Ty::Uint(_) | Ty::Int(_)) => wrapped(BigInt::from(i), to),
-        (Value::Data(_), Ty::Bytes(_)) => todo!("RFC 0034"),
         // A conversion to the value's own type, between an address and a contract, or between `bytes` and `string`.
         (value @ (Value::Bool(_) | Value::Address(_) | Value::Data(_) | Value::Enum(_) | Value::Parts(_)), _) => value,
         (value, to) => unreachable!("checked: {value:?} does not convert to {to:?}"),
