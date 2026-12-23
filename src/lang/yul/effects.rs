@@ -7,25 +7,33 @@ use crate::lang::ir::{BinOp, Builtin, Expr, ExprKind, Place, Program, Projection
 
 /// A set of effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Effects(u8);
+pub struct Effects(u16);
 
-const READS: u8 = 1;
-const WRITES: u8 = 2;
+const READS: u16 = 1;
+const WRITES: u16 = 2;
 /// Every other bit is one distinguishable failure.
-const EMPTY: u8 = 4;
-const OVERFLOW: u8 = 8;
-const DIVISION: u8 = 16;
-const ENUM: u8 = 32;
-const INDEX: u8 = 64;
+const EMPTY: u16 = 4;
+const OVERFLOW: u16 = 8;
+const DIVISION: u16 = 16;
+const ENUM: u16 = 32;
+const INDEX: u16 = 64;
 /// Uses the scratch space or free memory. No other evaluation can tell, but a statement that is writing there can.
-const MEMORY: u8 = 128;
-const FAILURES: u8 = EMPTY | OVERFLOW | DIVISION | ENUM | INDEX;
+const MEMORY: u16 = 128;
+/// An allocation that is too large.
+const ALLOCATION: u16 = 256;
+/// A stored `bytes` or `string` with a wrong length.
+const LENGTH: u16 = 512;
+const FAILURES: u16 = EMPTY | OVERFLOW | DIVISION | ENUM | INDEX | ALLOCATION | LENGTH;
+/// Makes a value past the frame.
+const ALLOCATES: u16 = MEMORY | ALLOCATION;
 
 impl Effects {
     pub const NONE: Effects = Effects(0);
     /// A program function may do anything, including run out of gas.
-    pub const ALL: Effects = Effects(u8::MAX);
+    pub const ALL: Effects = Effects(u16::MAX);
     pub const INDEX: Effects = Effects(INDEX);
+    /// Adding an element to a stored array.
+    pub const GROW: Effects = Effects(READS | WRITES | ALLOCATION);
 
     pub fn is_none(self) -> bool {
         self.0 == 0
@@ -63,9 +71,14 @@ pub fn of(p: &Program, e: &Expr) -> Effects {
             of(p, a) | if checked { Effects(ENUM) } else { Effects::NONE }
         }
         ExprKind::Struct(fields) => fields.iter().fold(Effects::NONE, |acc, (_, e)| acc | of(p, e)),
+        ExprKind::Array(es) if matches!(e.ty, Ty::List(_)) => all(es) | Effects(ALLOCATES),
         ExprKind::Array(es) | ExprKind::Tuple(es) => all(es),
         ExprKind::Repeat(a) => of(p, a),
-        ExprKind::RepeatList(..) | ExprKind::StoredLength(_) => todo!("RFC 0034"),
+        ExprKind::RepeatList(a, len) => of(p, a) | of(p, len) | Effects(ALLOCATES),
+        ExprKind::StoredLength(place) => {
+            let length = if matches!(place_type(p, place), Some(Ty::List(_))) { READS } else { READS | LENGTH };
+            address(p, place) | Effects(length)
+        }
         ExprKind::Call { .. } => Effects::ALL,
         ExprKind::Builtin { op, args } => all(args) | builtin(op),
         ExprKind::Item { args, .. } => all(args) | Effects(EMPTY),
@@ -102,10 +115,12 @@ fn builtin(op: &Builtin) -> Effects {
         | Builtin::EncodeWithSelector
         | Builtin::CreationCode(_) => Effects(MEMORY),
         // A call or creation changes them.
-        Builtin::ByteAt | Builtin::Slice { .. } | Builtin::Concat => todo!("RFC 0034"),
         Builtin::Balance | Builtin::CodeSize | Builtin::CodeHash => Effects(READS),
         Builtin::Code => Effects(READS | MEMORY),
         Builtin::Decode => Effects(EMPTY | MEMORY),
+        Builtin::ByteAt => Effects::INDEX,
+        Builtin::Slice { .. } => Effects(EMPTY | ALLOCATES),
+        Builtin::Concat => Effects(MEMORY),
         // Everything that runs before uses gas.
         Builtin::GasLeft | Builtin::Call(_) | Builtin::Create { .. } => Effects::ALL,
     }
@@ -113,9 +128,26 @@ fn builtin(op: &Builtin) -> Effects {
 
 /// The effects of finding where `place` is.
 pub fn address(p: &Program, place: &Place) -> Effects {
+    let steps = |path: &[Projection]| path.iter().fold(Effects::NONE, |acc, proj| acc | projection(p, proj));
     match place {
-        Place::Local { path, .. } => path.iter().fold(Effects::NONE, |acc, proj| acc | projection(p, proj)),
-        Place::Storage { keys, .. } => keys.iter().fold(Effects::NONE, |acc, k| acc | of(p, k)),
+        Place::Local { path, .. } => steps(path),
+        Place::Storage { keys, path, .. } => keys.iter().fold(steps(path), |acc, k| acc | of(p, k)),
+    }
+}
+
+/// The type of the value at a storage place.
+pub fn place_type<'p>(p: &'p Program, place: &Place) -> Option<&'p Ty> {
+    let Place::Storage { field, path, .. } = place else { return None };
+    Some(path.iter().fold(&p.storage[*field].ty, |ty, proj| part_type(p, ty, proj)))
+}
+
+/// The type of the part of a value of type `ty` that `proj` leads to.
+pub fn part_type<'p>(p: &'p Program, ty: &'p Ty, proj: &Projection) -> &'p Ty {
+    match (proj, ty) {
+        (Projection::Field(i), Ty::Struct(s)) => &p.structs[*s].fields[*i].1,
+        (Projection::Index { .. }, Ty::Array(element, _)) | (Projection::Element(_), Ty::List(element)) => element,
+        (Projection::Key(_), Ty::Map(_, value)) => value,
+        _ => unreachable!("checked: a projection fits its type"),
     }
 }
 
@@ -123,8 +155,19 @@ pub fn address(p: &Program, place: &Place) -> Effects {
 pub fn load(p: &Program, place: &Place) -> Effects {
     match place {
         Place::Local { .. } => Effects::NONE,
-        Place::Storage { field, .. } if full_word(&p.storage[*field].ty) => Effects(READS),
-        Place::Storage { .. } => Effects(READS | EMPTY),
+        Place::Storage { .. } => stored(p, place_type(p, place).expect("a storage place")),
+    }
+}
+
+/// The effects of reading a value of type `ty` from storage.
+fn stored(p: &Program, ty: &Ty) -> Effects {
+    match ty {
+        _ if full_word(ty) => Effects(READS),
+        Ty::DynBytes | Ty::String => Effects(READS | LENGTH | ALLOCATES),
+        Ty::List(element) => stored(p, element) | Effects(READS | ALLOCATES),
+        Ty::Array(element, _) => stored(p, element),
+        Ty::Struct(s) => p.structs[*s].fields.iter().fold(Effects::NONE, |acc, (_, ty)| acc | stored(p, ty)),
+        _ => Effects(READS | EMPTY),
     }
 }
 
@@ -152,7 +195,8 @@ pub fn constant_index(index: &Expr, len: usize) -> Option<usize> {
 pub fn projection(p: &Program, proj: &Projection) -> Effects {
     match proj {
         Projection::Field(_) => Effects::NONE,
-        Projection::Element(_) | Projection::Key(_) => todo!("RFC 0034"),
+        Projection::Element(index) => of(p, index) | Effects(READS | INDEX),
+        Projection::Key(key) => of(p, key),
         Projection::Index { index, len } if constant_index(index, *len).is_some() => Effects::NONE,
         Projection::Index { index, .. } => of(p, index) | Effects::INDEX,
     }

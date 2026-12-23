@@ -1,0 +1,146 @@
+enum Kind { A, B, C }
+struct Small { a: uint8, b: int16, c: address, d: bool, e: bytes3, kind: Kind }
+struct Row { id: uint64, small: Small, name: string, tags: [uint16], who: address, pair: [int128; 3] }
+struct Book { count: uint256, seen: address => bool, rows: [Row], last: uint8 }
+
+contract Store layout packed {
+    storage public a: uint128;
+    storage public b: uint64;
+    storage public c: int8;
+    storage public d: bool;
+    storage public e: bytes2;
+    storage public f: address;
+    storage public kind: Kind;
+    storage public g: int72;
+    storage public whole: uint256;
+    storage public small: Small;
+    storage public row: Row;
+    storage public words: [uint16];
+    storage public table: [int24; 11];
+    storage public rows: [Row];
+    storage public bag: address => Small;
+    storage public notes: string => bytes;
+    storage public grid: [[uint8]];
+    storage public pairs: [[uint256; 2]];
+    storage public text: string;
+    storage public book: Book;
+    storage public books: uint256 => Book;
+    storage public lone: uint8;
+    storage public names: [string];
+    storage public flags: [[bool; 40]; 2];
+    storage public deep: bytes4 => uint8 => int16;
+    storage public hosts: [address];
+    storage public ends: [bytes5; 7];
+    storage transient t: uint64;
+    storage transient u: address;
+    storage transient v: int32;
+
+    fn set_a(x: uint128) external { a = x; }
+    fn set_b(x: uint64) external { b = x; }
+    fn set_c(x: int8) external { c = x; }
+    fn set_d(x: bool) external { d = x; }
+    fn set_e(x: bytes2) external { e = x; }
+    fn set_f(x: address) external { f = x; }
+    fn set_kind(x: Kind) external { kind = x; }
+    fn set_g(x: int72) external { g = x; }
+    fn set_lone(x: uint8) external { lone = x; }
+    fn add_b(x: uint64) external { b += x; }
+    fn sub_c(x: int8) external { c -= x; }
+    fn swap(x: uint128, y: uint64) external { (a, b, whole) = (x, y, a); }
+    fn delete_words() external { delete a; delete c; delete e; delete kind; }
+
+    fn set_small(x: Small) external { small = x; }
+    fn set_small_e(x: bytes3) external { small.e = x; }
+    fn set_small_b(x: int16) external { small.b += x; }
+    fn get_small() external view -> Small { return small; }
+    fn delete_small() external { delete small; }
+    fn set_row(x: Row) external { row = x; }
+    fn get_row() external view -> Row { return row; }
+    fn delete_row() external { delete row; }
+    fn set_pair(i: uint256, x: int128) external { row.pair[i] = x; }
+    fn get_pair() external view -> [int128; 3] { return row.pair; }
+
+    fn set_words(x: [uint16]) external { words = x; }
+    fn get_words() external view -> [uint16] { return words; }
+    fn push_words(x: uint16) external { words.push(x); }
+    fn grow_words() external { words.push(); }
+    fn pop_words() external { words.pop(); }
+    fn set_word(i: uint256, x: uint16) external { words[i] = x; }
+    fn add_word(i: uint256, x: uint16) external { words[i] += x; }
+    fn delete_word(i: uint256) external { delete words[i]; }
+    fn delete_all_words() external { delete words; }
+    fn count_words() external view -> uint256 { return words.length; }
+    fn set_fixed(x: [int24; 11]) external { table = x; }
+    fn get_fixed() external view -> [int24; 11] { return table; }
+    fn set_fixed_at(i: uint256, x: int24) external { table[i] = x; }
+    fn delete_fixed() external { delete table; }
+    fn set_ends(x: [bytes5; 7]) external { ends = x; }
+    fn get_ends() external view -> [bytes5; 7] { return ends; }
+    fn set_hosts(x: [address]) external { hosts = x; }
+    fn get_hosts() external view -> [address] { return hosts; }
+    fn push_host(x: address) external { hosts.push(x); }
+    fn pop_host() external { hosts.pop(); }
+
+    fn set_rows(x: [Row]) external { rows = x; }
+    fn get_rows() external view -> [Row] { return rows; }
+    fn push_row(x: Row) external { rows.push(x); }
+    fn grow_rows() external { rows.push(); }
+    fn pop_row() external { rows.pop(); }
+    fn delete_rows() external { delete rows; }
+    fn delete_row_at(i: uint256) external { delete rows[i]; }
+    fn set_row_tag(i: uint256, j: uint256, x: uint16) external { rows[i].tags[j] = x; }
+    fn push_row_tag(i: uint256, x: uint16) external { rows[i].tags.push(x); }
+    fn set_row_name(i: uint256, x: string) external { rows[i].name = x; }
+    fn copy_row(i: uint256, j: uint256) external { rows[i] = rows[j]; }
+
+    fn set_bag(k: address, x: Small) external { bag[k] = x; }
+    fn set_bag_a(k: address, x: uint8) external { bag[k].a += x; }
+    fn delete_bag(k: address) external { delete bag[k]; }
+    fn set_note(k: string, x: bytes) external { notes[k] = x; }
+    fn get_note(k: string) external view -> bytes { return notes[k]; }
+    fn delete_note(k: string) external { delete notes[k]; }
+
+    fn set_grid(x: [[uint8]]) external { grid = x; }
+    fn get_grid() external view -> [[uint8]] { return grid; }
+    fn push_grid(x: [uint8]) external { grid.push(x); }
+    fn pop_grid() external { grid.pop(); }
+    fn set_grid_at(i: uint256, j: uint256, x: uint8) external { grid[i][j] = x; }
+    fn set_grid_row(i: uint256, x: [uint8]) external { grid[i] = x; }
+    fn set_pairs(x: [[uint256; 2]]) external { pairs = x; }
+    fn get_pairs() external view -> [[uint256; 2]] { return pairs; }
+    fn set_pairs_at(i: uint256, j: uint256, x: uint256) external { pairs[i][j] = x; }
+    fn pop_pairs() external { pairs.pop(); }
+
+    fn set_text(x: string) external { text = x; }
+    fn get_text() external view -> string { return text; }
+    fn text_length() external view -> uint256 { return bytes(text).length; }
+    fn delete_text() external { delete text; }
+    fn set_names(x: [string]) external { names = x; }
+    fn get_names() external view -> [string] { return names; }
+    fn push_name(x: string) external { names.push(x); }
+    fn pop_name() external { names.pop(); }
+    fn delete_names() external { delete names; }
+
+    fn fill_book(k: address, n: uint256, x: Row) external {
+        book.count = n; book.seen[k] = true; book.rows.push(x); book.last = 7;
+    }
+    fn delete_book() external { delete book; }
+    fn seen(k: address) external view -> bool { return book.seen[k]; }
+    fn fill_books(i: uint256, k: address, x: Row) external { books[i].seen[k] = true; books[i].rows.push(x); books[i].last = 9; }
+    fn delete_books(i: uint256) external { delete books[i]; }
+    fn seen_in(i: uint256, k: address) external view -> bool { return books[i].seen[k]; }
+    fn set_flags(x: [[bool; 40]; 2]) external { flags = x; }
+    fn set_flag(i: uint256, j: uint256, x: bool) external { flags[i][j] = x; }
+    fn get_flags() external view -> [[bool; 40]; 2] { return flags; }
+    fn delete_flag_row(i: uint256) external { delete flags[i]; }
+    fn set_deep(k: bytes4, l: uint8, x: int16) external { deep[k][l] = x; }
+
+    fn passing(x: uint64, y: address, z: int32) external -> (uint64, address, int32, uint64) {
+        let before = t;
+        t = x; u = y; v = z;
+        t += 1;
+        delete v;
+        v -= z / 2;
+        return (t, u, v, before);
+    }
+}

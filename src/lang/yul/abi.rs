@@ -1,34 +1,15 @@
-//! The ABI's encoding and decoding, and the helpers for `bytes` and `string` values.
+//! The helpers that make and read `bytes` and `string` values (`memory`).
 //!
-//! Such a value is one word: the pointer to its length, which its bytes follow. Nothing changes them once they exist,
-//! so values may share them, and one may lie inside another. The memory after the last byte can hold anything, so an
-//! encoder writes its own padding.
-//!
-//! An encoder writes from the free memory pointer on, before it reserves that memory. So its operands must be values
-//! that need no memory of their own by then.
+//! The memory after a value's last byte can hold anything, so an encoder writes its own padding.
 
 use num_bigint::BigUint;
 
-use super::func::Word;
 use super::ops::{self, Helpers};
-use super::tree::{S, Y, revert_empty, run};
+use super::tree::{Y, run};
 use crate::codegen::abi::keccak256;
-use crate::lang::ir::{Program, Ty};
 
 /// The helpers that never vary.
-pub const HELPERS: [(&str, &str); 19] = [
-    (
-        // The word after the bytes is free, so clearing all of it is allowed.
-        "append_bytes",
-        "function append_bytes(to, data) -> end {
-    let size := mload(data)
-    mstore(to, size)
-    end := add(to, 32)
-    mcopy(end, add(data, 32), size)
-    mstore(add(end, size), 0)
-    end := add(end, and(add(size, 31), not(31)))
-}",
-    ),
+pub const HELPERS: [(&str, &str); 15] = [
     (
         "append_packed",
         "function append_packed(to, data) -> end {
@@ -42,38 +23,6 @@ pub const HELPERS: [(&str, &str); 19] = [
         "function finish_bytes(data, end) {
     mstore(data, sub(end, add(data, 32)))
     mstore(64, and(add(end, 31), not(31)))
-}",
-    ),
-    (
-        "allocate_bytes",
-        "function allocate_bytes(size) -> data {
-    data := mload(64)
-    mstore(64, and(add(add(data, size), 63), not(31)))
-    mstore(data, size)
-}",
-    ),
-    (
-        // `head` is where the offset is. The arguments start after the selector.
-        "calldata_bytes",
-        "function calldata_bytes(head) -> data {
-    let at := calldataload(head)
-    if shr(64, at) { revert(0, 0) }
-    at := add(at, 36)
-    if gt(at, calldatasize()) { revert(0, 0) }
-    let size := calldataload(sub(at, 32))
-    if gt(size, sub(calldatasize(), at)) { revert(0, 0) }
-    data := allocate_bytes(size)
-    calldatacopy(add(data, 32), at, size)
-}",
-    ),
-    (
-        // The value at `offset` in the encoding that `data` holds.
-        "nested_bytes",
-        "function nested_bytes(data, offset) -> inner {
-    let size := mload(data)
-    if or(lt(size, 32), gt(offset, sub(size, 32))) { revert(0, 0) }
-    inner := add(add(data, 32), offset)
-    if gt(mload(inner), sub(sub(size, 32), offset)) { revert(0, 0) }
 }",
     ),
     (
@@ -167,111 +116,8 @@ pub const HELPERS: [(&str, &str); 19] = [
     ("panic_code", "function panic_code() -> r {\n    returndatacopy(0, 4, 32)\n    r := mload(0)\n}"),
 ];
 
-/// The bytes from `from` to `to`.
-pub fn distance(from: &Y, to: &Y) -> Y {
-    let ((base, start), (other, end)) = (split(from), split(to));
-    if base == other { Y::num(end - start) } else { Y::call("sub", [to.clone(), from.clone()]) }
-}
-
-/// A pointer as another one and a fixed number of bytes.
-fn split(pointer: &Y) -> (&Y, usize) {
-    if let Y::Call(name, args) = pointer
-        && name == "add"
-        && let [base, Y::Num(n)] = args.as_slice()
-        && let Ok(n) = n.parse()
-    {
-        return (base, n);
-    }
-    (pointer, 0)
-}
-
-/// Where an encoder has come to. A value without a fixed size moves it by an amount that only the running code knows.
-struct Cursor<F> {
-    at: Y,
-    /// Makes the place that holds such a position.
-    temporary: Option<F>,
-    word: Option<Word>,
-}
-
-impl<F: FnOnce() -> Word> Cursor<F> {
-    fn new(at: Y, temporary: F) -> Self {
-        Cursor { at, temporary: Some(temporary), word: None }
-    }
-
-    /// Appends the bytes at `data` with `helper`.
-    fn append(&mut self, out: &mut Vec<S>, helper: &str, data: Y) {
-        let y = Y::call(helper, [self.at.clone(), data]);
-        if let Some(word) = &self.word {
-            out.push(word.set(y));
-            self.at = word.read();
-            return;
-        }
-        let word = self.temporary.take().expect("taken only with `word`")();
-        out.push(word.declare(y));
-        self.at = word.read();
-        self.word = Some(word);
-    }
-}
-
-/// Writes the encoding of `values` as a tuple from `at`, and returns its end. `temporary` makes a place for the end
-/// when that is not a fixed distance away.
-pub fn encode(out: &mut Vec<S>, at: &Y, values: Vec<(Y, &Ty)>, temporary: impl FnOnce() -> Word) -> Y {
-    let head = 32 * values.len();
-    let mut end = Cursor::new(at.clone().plus(head), temporary);
-    for (i, (y, ty)) in values.into_iter().enumerate() {
-        let to = at.clone().offset(i);
-        if !ty.is_simple() {
-            todo!("RFC 0034");
-        } else if ty.is_dynamic() {
-            out.push(run("mstore", [to, distance(at, &end.at)]));
-            end.append(out, "append_bytes", y);
-        } else {
-            out.push(run("mstore", [to, y]));
-        }
-    }
-    end.at
-}
-
-/// As `encode`, with every value in its own width and nothing between them.
-pub fn encode_packed(out: &mut Vec<S>, at: &Y, values: Vec<(Y, &Ty)>, temporary: impl FnOnce() -> Word) -> Y {
-    let mut end = Cursor::new(at.clone(), temporary);
-    for (y, ty) in values {
-        let bytes = match ty {
-            Ty::DynBytes | Ty::String => {
-                end.append(out, "append_packed", y);
-                continue;
-            }
-            Ty::Bytes(n) => usize::from(*n),
-            Ty::Uint(bits) | Ty::Int(bits) => usize::from(bits / 8),
-            Ty::Bool | Ty::Enum(_) => 1,
-            Ty::Address | Ty::Contract(_) => 20,
-            Ty::Struct(_) | Ty::Array(..) | Ty::List(_) => todo!("RFC 0034"),
-            Ty::Map(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("checked: an ABI type"),
-        };
-        // What the word holds beyond the value's own bytes is overwritten or never read.
-        let left = if matches!(ty, Ty::Bytes(_)) || bytes == 32 { y } else { shl(256 - 8 * bytes, y) };
-        out.push(run("mstore", [end.at.clone(), left]));
-        end.at = end.at.plus(bytes);
-    }
-    end.at
-}
-
-fn shl(bits: usize, y: Y) -> Y {
+pub fn shl(bits: usize, y: Y) -> Y {
     Y::call("shl", [Y::num(bits), y])
-}
-
-/// Reverts unless the encoding of `count` values may be in the `bytes` at `data`.
-pub fn require_head(data: &Y, count: usize) -> S {
-    S::If(Y::call("lt", [Y::load(data.clone()), Y::num(32 * count)]), vec![revert_empty()])
-}
-
-/// Value `i` of the encoding in the `bytes` at `data`, or an empty revert when it is not one of `ty`.
-pub fn decode(p: &Program, helpers: &mut Helpers, data: &Y, i: usize, ty: &Ty) -> Y {
-    if !ty.is_simple() {
-        todo!("RFC 0034");
-    }
-    let word = Y::load(data.clone().offset(1 + i));
-    if ty.is_dynamic() { Y::call("nested_bytes", [data.clone(), word]) } else { ops::canonical(p, helpers, ty, word) }
 }
 
 /// A selector as the first bytes of a word.

@@ -1,0 +1,60 @@
+enum Kind { A, B, C }
+struct P { a: int16, b: bytes3 }
+struct D { id: uint64, name: string, tags: [uint16], p: P }
+struct Box { xs: [uint256], inner: [[uint256]; 2] }
+
+contract Values {
+    storage log: [uint256];
+    storage held: [D];
+    storage saved: [uint256];
+    storage saved_box: Box;
+
+    event Text(s: string indexed, b: bytes indexed, k: Kind indexed, plain: string);
+    event Lists(xs: [uint8] indexed, ys: [[int16; 2]] indexed, zs: [bytes3; 2] indexed, d: D);
+    event Structs(d: D indexed, p: P indexed, names: [string] indexed);
+    event Nested(x: [[string]; 2] indexed, ds: [D] indexed) anonymous;
+    event Four(a: [uint8] indexed, b: string indexed, c: P indexed, d: int16 indexed, e: [D]) anonymous;
+    event Silent(xs: [uint256]) anonymous;
+
+    fn texts(s: string, b: bytes, k: Kind) external { emit Text(s, b, k, s); }
+    fn lists(xs: [uint8], ys: [[int16; 2]], zs: [bytes3; 2], d: D) external { emit Lists(xs, ys, zs, d); }
+    fn structs(d: D, p: P, names: [string]) external { emit Structs(d, p, names); }
+    fn nested(x: [[string]; 2], ds: [D]) external { emit Nested(x, ds); }
+    fn four(a: [uint8], b: string, c: P, d: int16, e: [D]) external { emit Four(a, b, c, d, e); }
+    fn silent(xs: [uint256]) external { emit Silent(xs); }
+
+    fn byte_at(b: bytes, i: uint256) external pure -> bytes1 { return b[i]; }
+    fn slices(b: bytes, i: uint256, j: uint256) external pure -> bytes { return b[i..j]; }
+    fn tail(b: bytes, i: uint256) external pure -> bytes { return b[i..]; }
+    fn joined(a: bytes, b: bytes3, c: bytes) external pure -> bytes { return bytes.concat(a, b, c, a); }
+    fn text_joined(a: string, b: string) external pure -> string { return string.concat(a, "-", b, a); }
+    fn narrow(b: bytes) external pure -> (bytes4, bytes32, bytes16, bytes1) { return (bytes4(b), bytes32(b), bytes16(b), bytes1(b)); }
+    fn new_list(n: uint256, x: int72) external pure -> [int72] { return [x; n]; }
+    fn new_points(n: uint256, p: P) external pure -> [P] { return [p; n]; }
+    fn new_lists(n: uint256) external pure -> [[uint8]] { let mut a: [[uint8]] = [[uint8(0); 0]; n]; for i in 0..n { a[i] = [uint8(i); i]; } return a; }
+    fn literal(a: uint8, s: string) external pure -> ([uint8], [string], uint256) { let x: [uint8] = [a, 2, a]; let y: [string] = [s, "two", s]; return (x, y, x.length + y.length); }
+    fn total(xs: [uint256]) external pure -> uint256 { let mut t: uint256 = 0; for x in xs { t = t *% 31 +% x; } return t; }
+    fn total_nested(xs: [[P]]) external pure -> int256 { let mut t: int256 = 0; for ps in xs { for p in ps { t = t *% 7 +% p.a; } } return t; }
+    fn skips(xs: [uint256]) external pure -> uint256 { let mut t: uint256 = 0; for x in xs { if x == 3 { continue; } if x == 5 { break; } t = t *% 31 +% x; } return t; }
+    fn iterates_a_copy(xs: [uint256]) external pure -> ([uint256], uint256) { let mut a = xs; let mut t: uint256 = 0; for x in a { a[a.length - 1] = 1000; t = t *% 31 +% x; } return (a, t); }
+    fn at(xs: [[uint8; 3]], i: uint256, j: uint256) external pure -> uint8 { return xs[i][j]; }
+
+    fn change(mut xs: [uint256]) internal pure -> [uint256] { xs[0] += 100; return xs; }
+    fn same(xs: [uint256]) internal pure -> [uint256] { return xs; }
+    fn changed(b: Box) internal pure -> Box { let mut c = b; c.xs[0] = 77; c.inner[1][0] = 78; return c; }
+    fn copies(xs: [uint256]) external pure -> ([uint256], [uint256], [uint256], [uint256]) { let mut a = xs; let b = a; a[0] = 9; let c = change(a); let mut d = same(a); d[0] = 5; return (a, b, c, d); }
+    fn boxes(b: Box) external pure -> (Box, Box, Box) { let mut a = b; let c = changed(a); a.xs[1] = 5; a.inner[0] = a.xs; a.xs[0] = 6; let mut two = [a; 2]; two[0].inner[0][0] = 11; return (a, c, two[0]); }
+    fn rows(xs: [[uint256]]) external pure -> ([[uint256]], [[uint256]]) { let mut a = xs; a[0] = a[1]; a[0][0] = 42; let mut r = a[1]; r[0] = 43; let b = a; a[1] = r; return (a, b); }
+    fn swapped(xs: [[uint256]]) external pure -> [[uint256]] { let mut a = xs; (a[0], a[1]) = (a[1], a[0]); a[0][0] = 8; return a; }
+    fn stored(d: D) external -> (D, D) { held.push(d); let mut m = held[held.length - 1]; m.tags[0] = 99; m.name = "new"; held.push(m); return (held[held.length - 2], m); }
+    fn picks(c: bool, xs: [uint256], ys: [uint256]) external pure -> ([uint256], [uint256]) { let mut r = c ? xs : ys; r[0] = 1; return (r, xs); }
+
+    fn sized(xs: [uint256]) internal pure -> ([uint256], uint256) { return (xs, xs.length); }
+    fn turned(xs: [uint256]) internal pure -> (uint256, [uint256]) { return (xs.length, xs); }
+    fn bound(xs: [uint256]) external pure -> ([uint256], uint256, [uint256]) { let mut a = xs; a[0] = 3; let (b, n) = sized(a); a[1] = 4; let (m, mut c) = turned(b); c[0] = m; return (b, n, c); }
+    fn kept(xs: [uint256]) external -> ([uint256], [uint256]) { let mut a = xs; (a[0], saved) = (9, a); let first = saved; (a[1], saved) = turned(a); return (first, saved); }
+    fn kept_box(b: Box) external -> (Box, Box) { let mut a = b; (a.xs[0], saved_box, a.inner[1][0]) = (9, a, 8); return (a, saved_box); }
+
+    fn note(x: uint256) internal -> uint256 { log.push(x); return x; }
+    fn order(xs: [uint256]) external -> ([uint256], uint256) { let mut a = xs; a[note(1)] = note(7) + log.length; let r: [uint256] = [note(3), log.length, note(4)]; return ([r[note(0)], r[note(1)], a[note(1)]], log.length); }
+}

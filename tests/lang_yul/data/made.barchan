@@ -1,0 +1,15 @@
+struct P { a: int16, b: bytes3 }
+struct D { id: uint64, name: string, tags: [uint16], p: P }
+contract Made layout packed {
+    storage public d: D;
+    storage public grid: [[uint8]; 2];
+    storage public ps: [P; 2];
+    storage public hash: bytes32;
+    event Began(d: D, ps: [P; 2]);
+    constructor(x: D, y: [[uint8]; 2], z: [P; 2], s: string) {
+        d = x; grid = y; ps = z;
+        hash = keccak256(abi.encode(s, x, y));
+        emit Began(x, z);
+    }
+    fn tags() external view -> [uint16] { return d.tags; }
+}

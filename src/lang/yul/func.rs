@@ -8,9 +8,12 @@
 //! The EVM reaches only the top 16 words of the stack. A function that may need more is lowered again to keep its
 //! words in the frame too (`Home`).
 
-use super::effects;
+use super::codec;
+use super::effects::{self, Effects};
 use super::expr::is_simple;
+use super::memory::{self, has_list, has_pointer, in_one_word};
 use super::ops::{self, Helpers};
+use super::storage::Location;
 use super::tree::{Func, S, Y, drop_releases, free_memory, revert_empty, run};
 use crate::codegen::abi::keccak256;
 use crate::lang::ir::{
@@ -53,7 +56,7 @@ impl Signature {
             Home::Parts => (0, 0),
         };
         let types = f.result.components();
-        let on_stack = types.len() <= max_results && types.iter().all(Ty::is_simple);
+        let on_stack = types.len() <= max_results && types.iter().all(in_one_word);
         Signature {
             args_in_memory: f.params.len() > max_params,
             results: if on_stack { Results::Stack(types.len()) } else { Results::Out },
@@ -180,8 +183,8 @@ pub fn lower(
         l.out.push(S::Release);
     }
     let mut body = l.out;
-    // A `bytes` or `string` result may lie past the frame, so the memory of such a call stays in use.
-    if l.size == 0 || f.result.components().iter().any(Ty::is_dynamic) {
+    // A `[T]`, `bytes` or `string` in the result may lie past the frame, so the memory of such a call stays in use.
+    if l.size == 0 || has_pointer(p, &f.result) {
         drop_releases(&mut body);
     }
     if l.size > 0 {
@@ -279,10 +282,14 @@ impl Lower<'_> {
     /// Binds a parameter. A mutable struct or array is copied, since the pointer leads to the caller's value.
     fn bind_param(&mut self, id: LocalId, word: Word) {
         let local = &self.f.locals[id];
-        self.locals[id] = Some(if local.ty.is_simple() {
+        self.locals[id] = Some(if in_one_word(&local.ty) {
+            if self.changes(id) {
+                let own = self.own_list(&local.ty, word.read());
+                self.assign(&word, own);
+            }
             Loc::Word(word)
         } else if local.mutable {
-            Loc::At(self.copied(word.read(), self.p.words(&local.ty)))
+            Loc::At(self.copied_value(word.read(), &local.ty, self.changes(id)))
         } else {
             Loc::At(word.read())
         });
@@ -293,6 +300,16 @@ impl Lower<'_> {
         let word = if self.spill { Word::At(self.alloc(1)) } else { Word::Var(local_name(self.f, id)) };
         self.locals[id] = Some(Loc::Word(word.clone()));
         word
+    }
+
+    /// Binds a value that no other local shares.
+    pub(super) fn bind_new(&mut self, id: LocalId, y: Y) {
+        if in_one_word(&self.f.locals[id].ty) {
+            let word = self.local_word(id);
+            self.out.push(word.declare(y));
+        } else {
+            self.locals[id] = Some(Loc::At(y));
+        }
     }
 
     fn local_aggregate(&mut self, id: LocalId) -> Y {
@@ -316,7 +333,13 @@ impl Lower<'_> {
         match &s.kind {
             StmtKind::Let { local, value } => self.bind_local(*local, value),
             StmtKind::LetTuple { locals, value } => self.bind_tuple(locals, value),
-            StmtKind::Push { .. } | StmtKind::Pop(_) | StmtKind::Delete(_) => todo!("RFC 0034"),
+            StmtKind::Push { place, value } => self.scoped(|l| l.push(place, value.as_ref())),
+            StmtKind::Pop(place) => self.scoped(|l| {
+                let (list, element) = l.list(place);
+                let last = l.snapshot(Y::call("shrink", [list.slot.clone()]));
+                l.clear_stored(&list.list_data().element(l.p, &element, last), &element);
+            }),
+            StmtKind::Delete(place) => self.scoped(|l| l.delete(place)),
             StmtKind::Assign { place, value } => self.scoped(|l| {
                 l.share_slots(std::slice::from_ref(place), value);
                 l.assign_place(place, value);
@@ -389,13 +412,20 @@ impl Lower<'_> {
     }
 
     fn bind_local(&mut self, id: LocalId, value: &Expr) {
-        if !value.ty.is_simple() {
+        let own = self.needs_copy(value, self.changes(id));
+        if !in_one_word(&value.ty) {
             let at = self.local_aggregate(id);
-            self.scoped(|l| l.evaluate_into(&at, value));
+            self.scoped(|l| {
+                l.evaluate_into(&at, value);
+                l.own_lists(&at, &value.ty, own);
+            });
             return;
         }
         let word = self.local_word(id);
-        let (mut stmts, y) = self.collect(|l| l.word(value));
+        let (mut stmts, y) = self.collect(|l| {
+            let y = l.word(value);
+            if own { l.own_list(&value.ty, y) } else { y }
+        });
         if stmts.iter().any(|s| matches!(s, S::Let(..))) {
             self.declare_empty(&word);
             stmts.push(word.set(y));
@@ -418,7 +448,7 @@ impl Lower<'_> {
             return;
         }
         for id in locals.iter().flatten() {
-            if self.f.locals[*id].ty.is_simple() {
+            if in_one_word(&self.f.locals[*id].ty) {
                 let word = self.local_word(*id);
                 self.declare_empty(&word);
             } else {
@@ -429,21 +459,77 @@ impl Lower<'_> {
             let components = l.components(value);
             for (local, y) in locals.iter().zip(components) {
                 if let Some(local) = *local {
-                    l.store(&Place::Local { local, path: vec![] }, y);
+                    let own = has_list(l.p, &l.f.locals[local].ty) && l.needs_copy(value, l.changes(local));
+                    l.store(&Place::Local { local, path: vec![] }, y, own);
                 }
             }
         });
     }
 
-    fn place_type(&self, place: &Place) -> &Ty {
-        match place {
-            Place::Storage { field, .. } => &self.p.storage[*field].ty,
-            Place::Local { local, path } => path.iter().fold(&self.f.locals[*local].ty, |ty, proj| match (proj, ty) {
-                (Projection::Field(i), Ty::Struct(s)) => &self.p.structs[*s].fields[*i].1,
-                (Projection::Index { .. }, Ty::Array(element, _)) => element,
-                _ => unreachable!("checked: a projection fits its type"),
-            }),
+    pub(super) fn place_type(&self, place: &Place) -> &Ty {
+        let (ty, path) = match place {
+            Place::Storage { field, path, .. } => (&self.p.storage[*field].ty, path),
+            Place::Local { local, path } => (&self.f.locals[*local].ty, path),
+        };
+        path.iter().fold(ty, |ty, proj| effects::part_type(self.p, ty, proj))
+    }
+
+    /// Whether an assignment may change an element of a `[T]` that the local holds.
+    fn changes(&self, id: LocalId) -> bool {
+        let local = &self.f.locals[id];
+        local.mutable && has_list(self.p, &local.ty)
+    }
+
+    /// Whether a value from evaluating `e` must have its arrays copied when it outlives the statement. It may share them
+    /// with a local that later changes them, or go to one (`into_changing`). Then no other value may have them too.
+    fn needs_copy(&self, e: &Expr, into_changing: bool) -> bool {
+        has_list(self.p, &e.ty) && !self.is_fresh(e) && (into_changing || self.may_share(e))
+    }
+
+    /// Whether `e` reads a local whose arrays an assignment may change.
+    fn may_share(&self, e: &Expr) -> bool {
+        any(e, &|e| matches!(&e.kind, ExprKind::Load(Place::Local { local, .. }) if self.changes(*local)))
+    }
+
+    /// Whether `body` assigns to a local whose arrays the value of `e` may share.
+    fn assigns_shared(&self, e: &Expr, body: &[Stmt]) -> bool {
+        any(e, &|e| {
+            let ExprKind::Load(Place::Local { local, .. }) = e.kind else { return false };
+            self.changes(local) && assigns(body, local)
+        })
+    }
+
+    /// Whether every `[T]` in the value of `e` is new, and in it once.
+    fn is_fresh(&self, e: &Expr) -> bool {
+        let fresh = |e: &Expr| !has_list(self.p, &e.ty) || self.is_fresh(e);
+        match &e.kind {
+            ExprKind::Load(Place::Storage { .. }) | ExprKind::Builtin { .. } => true,
+            ExprKind::Array(values) | ExprKind::Tuple(values) => values.iter().all(fresh),
+            ExprKind::Struct(values) => values.iter().all(|(_, e)| fresh(e)),
+            ExprKind::RepeatList(value, _) | ExprKind::Repeat(value) => !has_list(self.p, &value.ty),
+            _ => false,
         }
+    }
+
+    /// A copy of the `[T]` that `y` points to.
+    fn own_list(&mut self, ty: &Ty, y: Y) -> Y {
+        let Ty::List(element) = ty else { unreachable!("only a `[T]` is one word with elements that can change") };
+        memory::copy_list(self.p, self.helpers, element, y)
+    }
+
+    /// Replaces the arrays inside the struct or fixed array at `at` by copies, if `own`.
+    fn own_lists(&mut self, at: &Y, ty: &Ty, own: bool) {
+        if own {
+            let own = memory::own(self.p, self.helpers, ty);
+            self.out.push(run(&own, [at.clone()]));
+        }
+    }
+
+    /// The pointer to a copy of the struct or fixed array at `from`.
+    fn copied_value(&mut self, from: Y, ty: &Ty, own: bool) -> Y {
+        let at = self.copied(from, self.p.words(ty));
+        self.own_lists(&at, ty, own);
+        at
     }
 
     /// Hashes the slot of each mapping entry that an assignment both reads and writes once, before the assignment.
@@ -471,23 +557,26 @@ impl Lower<'_> {
             _ => None,
         };
         let keys: Vec<Y> = keys.iter().map(key).collect::<Option<_>>()?;
-        if keys.is_empty() { None } else { Some(ops::map_slot(&self.p.storage[*field].slot, keys)) }
+        let field = &self.p.storage[*field];
+        if keys.is_empty() { None } else { Some(ops::map_slot(&field.slot, &field.keys, keys)) }
     }
 
     fn assign_place(&mut self, place: &Place, value: &Expr) {
         let address = effects::address(self.p, place);
-        if !value.ty.is_simple()
+        let own = matches!(place, Place::Local { .. }) && self.needs_copy(value, true);
+        if !in_one_word(&value.ty)
             && let Place::Local { local, .. } = place
             && address.is_none()
             && !mentions(value, *local)
         {
             let at = self.place_pointer(place);
             self.evaluate_into(&at, value);
+            self.own_lists(&at, &value.ty, own);
             return;
         }
         let y = self.value(value);
         let y = self.before(y, effects::of(self.p, value), address);
-        self.store(place, y);
+        self.store(place, y, own);
     }
 
     fn op_assign(&mut self, place: &Place, op: BinOp, value: &Expr) {
@@ -510,35 +599,87 @@ impl Lower<'_> {
                 let y = apply(self, Y::load(at.clone()));
                 self.out.push(run("mstore", [at, y]));
             }
-            Place::Storage { field, keys, .. } => {
-                let slot = self.slot(*field, keys);
-                let slot = self.bind(slot);
-                let old = self.load_slot(*field, slot.clone());
+            Place::Storage { .. } => {
+                let mut at = self.locate(place);
+                at.slot = self.bind(at.slot);
+                let old = at.load(self.p, self.helpers, &ty);
                 let y = apply(self, old);
-                self.out.push(run("sstore", [slot, y]));
+                self.out.push(at.save(self.p, self.helpers, &ty, y));
             }
         }
     }
 
-    /// Stores a word, or copies the struct or array that `y` points to.
-    fn store(&mut self, place: &Place, y: Y) {
+    /// Stores a word, or copies the struct or array that `y` points to. A local gets its own arrays if `own`.
+    fn store(&mut self, place: &Place, y: Y, own: bool) {
+        let ty = self.place_type(place).clone();
+        let one_word = in_one_word(&ty);
+        let y = if own && one_word { self.own_list(&ty, y) } else { y };
         match place {
-            Place::Local { local, path } if path.is_empty() && self.f.locals[*local].ty.is_simple() => {
+            Place::Local { local, path } if path.is_empty() && one_word => {
                 let word = self.word_loc(*local).clone();
                 self.assign(&word, y);
             }
             Place::Local { .. } => {
                 let at = self.place_pointer(place);
-                let ty = self.place_type(place);
-                if ty.is_simple() {
+                if one_word {
                     self.out.push(run("mstore", [at, y]));
-                } else {
-                    self.copy(at, y, self.p.words(ty));
+                    return;
                 }
+                let at = if own { self.bind(at) } else { at };
+                self.copy(at.clone(), y, self.p.words(&ty));
+                self.own_lists(&at, &ty, own);
             }
-            Place::Storage { field, keys, .. } => {
-                let slot = self.slot(*field, keys);
-                self.out.push(run("sstore", [slot, y]));
+            Place::Storage { .. } => {
+                let at = self.locate(place);
+                self.out.push(at.save(self.p, self.helpers, &ty, y));
+            }
+        }
+    }
+
+    /// The array at a storage place, at a slot that is free to read again, and the type of its elements.
+    fn list(&mut self, place: &Place) -> (Location, Ty) {
+        let Ty::List(element) = self.place_type(place).clone() else { unreachable!("checked: a `[T]`") };
+        let mut at = self.locate(place);
+        at.slot = self.bind(at.slot);
+        (at, *element)
+    }
+
+    /// Stores the initial value at `at`.
+    fn clear_stored(&mut self, at: &Location, ty: &Ty) {
+        self.out.extend(at.clear(self.p, self.helpers, ty));
+    }
+
+    fn push(&mut self, place: &Place, value: Option<&Expr>) {
+        let y = value.map(|value| {
+            let y = self.value(value);
+            self.before(y, effects::of(self.p, value), effects::address(self.p, place) | Effects::GROW)
+        });
+        let (list, element) = self.list(place);
+        let index = Y::call("grow", [list.slot.clone()]);
+        let Some(y) = y else {
+            self.out.push(run("pop", [index]));
+            return;
+        };
+        let index = self.snapshot(index);
+        let at = list.list_data().element(self.p, &element, index);
+        self.out.push(at.save(self.p, self.helpers, &element, y));
+    }
+
+    fn delete(&mut self, place: &Place) {
+        let ty = self.place_type(place).clone();
+        match place {
+            Place::Storage { .. } => {
+                let at = self.locate(place);
+                self.clear_stored(&at, &ty);
+            }
+            Place::Local { local, path } if path.is_empty() && in_one_word(&ty) => {
+                let word = self.word_loc(*local).clone();
+                self.assign(&word, memory::initial(&ty));
+            }
+            Place::Local { .. } => {
+                let at = self.place_pointer(place);
+                let clear = memory::reset(self.p, self.helpers, &ty, at);
+                self.out.push(clear);
             }
         }
     }
@@ -551,12 +692,25 @@ impl Lower<'_> {
         if !matches!(value.kind, ExprKind::Call { .. } | ExprKind::Item { .. } | ExprKind::Builtin { .. }) {
             for (y, ty) in values.iter_mut().zip(types) {
                 let value = y.clone();
-                *y = if ty.is_simple() { self.snapshot(value) } else { self.copied(value, self.p.words(ty)) };
+                *y = if in_one_word(ty) { self.snapshot(value) } else { self.copied(value, self.p.words(ty)) };
+            }
+        }
+        // A store may also change the elements of an array that a later value shares.
+        for ((y, ty), place) in values.iter_mut().zip(types).zip(places) {
+            let Some(place) = place else { continue };
+            if has_list(self.p, ty) && self.needs_copy(value, matches!(place, Place::Local { .. })) {
+                let value = y.clone();
+                *y = if in_one_word(ty) {
+                    let copy = self.own_list(ty, value);
+                    self.snapshot(copy)
+                } else {
+                    self.copied_value(value, ty, true)
+                };
             }
         }
         for (place, y) in places.iter().zip(values) {
             if let Some(place) = place {
-                self.store(place, y);
+                self.store(place, y, false);
             }
         }
     }
@@ -582,17 +736,28 @@ impl Lower<'_> {
     }
 
     fn for_each(&mut self, local: LocalId, array: &Expr, body: &[Stmt]) {
-        let Ty::Array(element, len) = &array.ty else { unreachable!("checked: an array") };
+        let (Ty::Array(element, _) | Ty::List(element)) = &array.ty else { unreachable!("checked: an array") };
         let words = self.p.words(element);
-        let mut start = self.pointer(array);
-        if root(array).is_some_and(|id| assigns(body, id)) {
-            start = self.copied(start, len * words);
-        }
+        // The loop may change the array that it reads, or an element may outlive a later change.
+        let shares = has_list(self.p, &array.ty) && self.may_share(array);
+        let own = shares && (has_list(self.p, element) || self.assigns_shared(array, body));
+        let mut start = self.value(array);
+        let distance = if let Ty::Array(_, len) = &array.ty {
+            if own || root(array).is_some_and(|id| assigns(body, id)) {
+                start = self.copied_value(start, &array.ty, own);
+            }
+            Y::num(32 * len * words)
+        } else {
+            let list = if own { self.own_list(&array.ty, start) } else { start };
+            let list = self.bind(list);
+            start = list.clone().offset(1);
+            Y::call("mul", [Y::load(list), Y::num(32 * words)])
+        };
         let (at, end) = (self.temporary(), self.temporary());
-        let init = vec![at.declare(start), end.declare(at.read().offset(len * words))];
+        let init = vec![at.declare(start), end.declare(Y::call("add", [at.read(), distance]))];
         let post = vec![at.set(at.read().offset(words))];
         let (body, ()) = self.collect(|l| {
-            if element.is_simple() {
+            if in_one_word(element) {
                 let word = l.local_word(local);
                 l.out.push(word.declare(Y::load(at.read())));
             } else {
@@ -634,23 +799,30 @@ impl Lower<'_> {
     fn emit(&mut self, event: usize, args: &[Expr]) {
         let event = &self.p.events[event];
         let values = self.operands(args);
-        let topic = keccak256(self.p.event_signature(event).as_bytes());
-        let (mut topics, mut data) = (vec![Y::num(format!("0x{}", hex::encode(topic)))], vec![]);
+        let signature = keccak256(self.p.event_signature(event).as_bytes());
+        let mut topics = if event.anonymous { vec![] } else { vec![Y::num(format!("0x{}", hex::encode(signature)))] };
+        let mut data = vec![];
         for ((y, arg), field) in values.into_iter().zip(args).zip(&event.fields) {
+            if field.indexed && !field.ty.is_word() {
+                let topic = codec::topic(self.p, self.helpers, &field.ty, y);
+                topics.push(self.snapshot(topic));
+                continue;
+            }
             // The data may go where `map_slot` works, so evaluate everything that could call it first.
             let y = if effects::of(self.p, arg).is_none() { y } else { self.bind(y) };
-            if field.indexed { topics.push(y) } else { data.push(y) }
+            if field.indexed { topics.push(y) } else { data.push((y, &field.ty)) }
         }
-        let size = 32 * data.len();
+        let head = codec::head_size(self.p, data.iter().map(|(_, ty)| *ty));
+        let dynamic = data.iter().any(|(_, ty)| has_pointer(self.p, ty));
         // Two words fit in the scratch space. More go past the frame, which nothing uses here.
-        let at = if data.len() <= 2 { Y::num(0) } else { free_memory() };
-        let at = if self.spill { at } else { self.bind(at) };
-        for (i, y) in data.into_iter().enumerate() {
-            let to = if let Y::Num(_) = at { Y::num(32 * i) } else { at.clone().offset(i) };
-            self.out.push(run("mstore", [to, y]));
-        }
+        let at = if head <= 64 && !dynamic { Y::num(0) } else { free_memory() };
+        let at = if self.spill && !dynamic { at } else { self.bind(at) };
+        let end = self.temporary_if(dynamic);
+        let place = || end.expect("some field has no fixed size");
+        let end = codec::encode(self.p, self.helpers, &mut self.out, &at, data, place);
+        let size = if dynamic { codec::distance(&at, &end) } else { Y::num(head) };
         let name = format!("log{}", topics.len());
-        let mut log = vec![at, Y::num(size)];
+        let mut log = vec![at, size];
         log.extend(topics);
         self.out.push(run(&name, log));
     }
@@ -669,7 +841,7 @@ fn root(e: &Expr) -> Option<LocalId> {
 fn assigns(stmts: &[Stmt], id: LocalId) -> bool {
     let is = |place: &Place| matches!(place, Place::Local { local, .. } if *local == id);
     stmts.iter().any(|s| match &s.kind {
-        StmtKind::Assign { place, .. } | StmtKind::OpAssign { place, .. } => is(place),
+        StmtKind::Assign { place, .. } | StmtKind::OpAssign { place, .. } | StmtKind::Delete(place) => is(place),
         StmtKind::AssignTuple { places, .. } => places.iter().flatten().any(is),
         StmtKind::If { then_body, else_body, .. } => assigns(then_body, id) || assigns(else_body, id),
         StmtKind::While { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::ForEach { body, .. } => {
@@ -688,16 +860,21 @@ fn mentions(e: &Expr, id: LocalId) -> bool {
 /// Whether `is` holds for `e` or an expression inside it.
 fn any(e: &Expr, is: &impl Fn(&Expr) -> bool) -> bool {
     let within = |es: &[Expr]| es.iter().any(|e| any(e, is));
-    let in_index = |proj: &Projection| matches!(proj, Projection::Index { index, .. } if any(index, is));
+    let in_index = |proj: &Projection| match proj {
+        Projection::Field(_) => false,
+        Projection::Index { index: e, .. } | Projection::Element(e) | Projection::Key(e) => any(e, is),
+    };
+    let in_place = |place: &Place| match place {
+        Place::Local { path, .. } => path.iter().any(in_index),
+        Place::Storage { keys, path, .. } => within(keys) || path.iter().any(in_index),
+    };
     is(e)
         || match &e.kind {
             ExprKind::Const(_) | ExprKind::Caller | ExprKind::This => false,
-            ExprKind::Load(Place::Local { path, .. }) => path.iter().any(in_index),
-            ExprKind::Load(Place::Storage { keys, .. }) => within(keys),
-            ExprKind::RepeatList(..) | ExprKind::StoredLength(_) => todo!("RFC 0034"),
+            ExprKind::Load(place) | ExprKind::StoredLength(place) => in_place(place),
             ExprKind::Project(e, proj) => any(e, is) || in_index(proj),
             ExprKind::Unary(_, a) | ExprKind::Convert(a) | ExprKind::Repeat(a) => any(a, is),
-            ExprKind::Binary(_, a, b) => any(a, is) || any(b, is),
+            ExprKind::Binary(_, a, b) | ExprKind::RepeatList(a, b) => any(a, is) || any(b, is),
             ExprKind::Conditional(c, a, b) => any(c, is) || any(a, is) || any(b, is),
             ExprKind::Struct(fields) => fields.iter().any(|(_, e)| any(e, is)),
             ExprKind::Array(es) | ExprKind::Tuple(es) => within(es),
