@@ -1,15 +1,18 @@
 //! Traces a function of a published program: the source it was built from, the entry points that run it, and whether
 //! that source or its meaning has changed since.
 //!
-//! Functions are matched by file and plain name. The checker's own names depend on the import order. A name that the
-//! deployed contract does not run is looked up in the contracts that it creates, each a program of its own.
+//! Functions are matched by file, plain name and the declarations of their parameter types. The checker's own names
+//! depend on the import order. A name that the deployed contract does not run is looked up in the contracts that it
+//! creates, each a program of its own.
 
 use std::collections::BTreeSet;
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use super::describe::{Calls, created, implementation, parameter_types};
+use super::describe::{
+    Calls, created, implementation, located_parameter_types, parameter_types, short_parameter_types,
+};
 use super::meaning::{Meaning, meanings};
 use super::{Published, coverage, plain, source_digests, sources_json, unproved, unproved_functions};
 use crate::artifacts::{PROVED, sha256_hex};
@@ -26,33 +29,12 @@ pub struct Current<'a> {
     pub inputs: &'a [(String, String)],
 }
 
-/// What identifies a function in every version of a program.
+/// What identifies a function in every version of a program, apart from its parameter types.
 type Key<'a> = (&'a str, String);
 
 fn key(program: &Program, f: FnId) -> Key<'_> {
     let f = &program.functions[f];
     (&program.sources.file(f.span).path, plain(&f.name))
-}
-
-/// The function's plain name with its parameter types, which tell overloads apart.
-fn typed_name(program: &Program, f: FnId) -> String {
-    plain(&program.functions[f].name) + &parameter_types(program, f)
-}
-
-/// The function's plain name, with its file or parameter types when another function has that name.
-fn label(program: &Program, f: FnId) -> String {
-    let (file, name) = key(program, f);
-    let only = |same: &dyn Fn(FnId) -> bool| (0..program.functions.len()).filter(|g| same(*g)).count() == 1;
-    let typed = typed_name(program, f);
-    if only(&|g| key(program, g).1 == name) {
-        name
-    } else if only(&|g| key(program, g) == (file, name.clone())) {
-        format!("{file}:{name}")
-    } else if only(&|g| typed_name(program, g) == typed) {
-        typed
-    } else {
-        format!("{file}:{typed}")
-    }
 }
 
 /// What function `f` of `old` is in `new`: the one with its file, name and parameter types, or else the only one with
@@ -62,14 +44,113 @@ fn counterpart(old: &Program, f: FnId, new: &Program) -> Option<FnId> {
         (0..program.functions.len()).filter(|g| key(program, *g) == key(old, f)).collect()
     };
     let now = named(new);
-    if let Some(same) = now.iter().find(|g| typed_name(new, **g) == typed_name(old, f)) {
+    let types = located_parameter_types(old, f);
+    if let Some(same) = now.iter().find(|g| located_parameter_types(new, **g) == types) {
         return Some(*same);
     }
     if let ([g], 1) = (now.as_slice(), named(old).len()) { Some(*g) } else { None }
 }
 
-fn labels(program: &Program, functions: impl IntoIterator<Item = FnId>) -> Vec<String> {
-    functions.into_iter().map(|f| label(program, f)).collect()
+/// A function of the deployed contract or of one that it creates, and the names that a query may give it.
+struct Traceable<'a> {
+    program: &'a Program,
+    f: FnId,
+    file: &'a str,
+    /// Its plain name.
+    name: String,
+    /// The name with its parameter types: as reports write them, without files, and with the file of each.
+    typed: [String; 3],
+}
+
+impl Traceable<'_> {
+    /// Whether `query` is one of the names, or of their last parts if `is_last`, alone or after the file.
+    fn has_name(&self, query: &str, is_last: bool) -> bool {
+        let part = |name: &str| -> Option<String> {
+            // An owner has no dot in its name, but a parameter type may.
+            let owned = name.split('(').next().and_then(|own| own.split_once('.'));
+            if is_last { owned.map(|(owner, _)| name[owner.len() + 1..].to_owned()) } else { Some(name.to_owned()) }
+        };
+        let own = query.strip_prefix(self.file).and_then(|rest| rest.strip_prefix(':')).unwrap_or(query);
+        let bare = plain(own);
+        [&self.name].into_iter().chain(&self.typed).filter_map(|n| part(n)).any(|n| n == own || n == bare)
+    }
+
+    /// Whether both are the same declaration, perhaps built into two contracts.
+    fn is_same(&self, other: &Traceable) -> bool {
+        (self.file, &self.name, &self.typed[2]) == (other.file, &other.name, &other.typed[2])
+    }
+}
+
+/// Everything that a query can name in a program.
+struct Names<'a> {
+    program: &'a Program,
+    /// The functions of the deployed contract, then of each contract that it creates.
+    functions: Vec<Traceable<'a>>,
+}
+
+enum Named<'a, 'n> {
+    /// A function of the deployed contract, or of one that it creates.
+    Function(&'n Traceable<'a>),
+    Item(usize),
+}
+
+impl<'a> Names<'a> {
+    fn new(program: &'a Program) -> Names<'a> {
+        let functions = [program].into_iter().chain(created(program)).flat_map(|p| {
+            (0..p.functions.len()).map(move |f| {
+                let (file, name) = key(p, f);
+                let types = [parameter_types(p, f), short_parameter_types(p, f), located_parameter_types(p, f)];
+                Traceable { program: p, f, file, typed: types.map(|t| name.clone() + &t), name }
+            })
+        });
+        Names { program, functions: functions.collect() }
+    }
+
+    /// The functions that `query` names: those of the deployed contract, or if it has none, the different ones of the
+    /// contracts that it creates.
+    fn functions(&self, query: &str, is_last: bool) -> Vec<&Traceable<'a>> {
+        let mut found: Vec<&Traceable> = vec![];
+        for t in self.functions.iter().filter(|t| t.has_name(query, is_last)) {
+            let is_own = std::ptr::eq(t.program, self.program);
+            if (is_own || !found.iter().any(|g| std::ptr::eq(g.program, self.program)))
+                && !found.iter().any(|g| g.is_same(t))
+            {
+                found.push(t);
+            }
+        }
+        found
+    }
+
+    /// What `query` names: a function by its whole name, else an item, else a function by its last part. `Err` holds
+    /// the functions if it names several.
+    fn resolve<'n>(&'n self, query: &str) -> Result<Option<Named<'a, 'n>>, Vec<&'n Traceable<'a>>> {
+        let one = |found: Vec<&'n Traceable<'a>>| match found.as_slice() {
+            [] => Ok(None),
+            [t] => Ok(Some(Named::Function(t))),
+            _ => Err(found),
+        };
+        if let Some(named) = one(self.functions(query, false))? {
+            return Ok(Some(named));
+        }
+        if let Some(i) = self.program.items.iter().position(|i| i.name == query) {
+            return Ok(Some(Named::Item(i)));
+        }
+        one(self.functions(query, true))
+    }
+
+    /// The shortest name that leads to the function. Only parameter types with their files always do.
+    fn label(&self, t: &Traceable) -> String {
+        let [typed, _, located] = &t.typed;
+        let names = [&t.name, typed].map(|name| [name.clone(), format!("{}:{name}", t.file)]);
+        let leads = |name: &String| matches!(self.resolve(name), Ok(Some(Named::Function(g))) if g.is_same(t));
+        names.into_iter().flatten().find(leads).unwrap_or_else(|| format!("{}:{located}", t.file))
+    }
+
+    /// The labels of functions of `owner`, which is one of the contracts.
+    fn labels(&self, owner: &Program, functions: impl IntoIterator<Item = FnId>) -> Vec<String> {
+        let one = |f: FnId| self.functions.iter().find(|t| std::ptr::eq(t.program, owner) && t.f == f);
+        functions.into_iter().filter_map(one).map(|t| self.label(t)).collect()
+    }
 }
 
 fn unknown_name(message: String) -> Diagnostic {
@@ -82,72 +163,13 @@ fn unknown_name(message: String) -> Diagnostic {
     )
 }
 
-/// The file, if given, and the name of `query`, which is `name` or `file:name`.
-fn split(query: &str) -> (Option<&str>, String) {
-    let (file, name) = query.rsplit_once(':').map_or((None, query), |(file, name)| (Some(file), name));
-    (file, plain(name))
-}
-
-/// The function of the build, in the given file if any, whose plain name `matches`, alone or with its parameter types.
-fn find(program: &Program, query: &str, matches: impl Fn(&str, &str) -> bool) -> Result<Option<FnId>> {
-    let (file, name) = split(query);
-    let one = |f: &FnId| {
-        let (path, own) = key(program, *f);
-        file.is_none_or(|file| file == path) && (matches(&own, &name) || matches(&typed_name(program, *f), &name))
-    };
-    let found: Vec<FnId> = (0..program.functions.len()).filter(one).collect();
-    match found.as_slice() {
-        [] => Ok(None),
-        [f] => Ok(Some(*f)),
-        _ => bail!(ambiguous(query, &labels(program, found))),
-    }
-}
-
-fn ambiguous(query: &str, names: &[String]) -> Diagnostic {
-    unknown_name(format!("`{query}` is ambiguous in this build; name one of {}", names.join(", ")))
-}
-
-enum Named<'a> {
-    /// A function of the deployed contract, or of one that it creates.
-    Function(&'a Program, FnId),
-    Item(usize),
-}
-
-/// What `query` names: a function by its whole name, else an item, else a function by its last part. A function of the
-/// deployed contract comes before one of a contract that it creates.
-fn resolve<'a>(program: &'a Program, query: &str) -> Result<Option<Named<'a>>> {
-    let children = created(program);
-    let function = |matches: &dyn Fn(&str, &str) -> bool| -> Result<Option<Named<'a>>> {
-        if let Some(f) = find(program, query, matches)? {
-            return Ok(Some(Named::Function(program, f)));
-        }
-        let mut found: Vec<(&Program, FnId)> = vec![];
-        for p in &children {
-            let Some(f) = find(p, query, matches)? else { continue };
-            if !found.iter().any(|(q, g)| key(q, *g) == key(p, f)) {
-                found.push((p, f));
-            }
-        }
-        if let [_, _, ..] = found.as_slice() {
-            let names = found.iter().map(|(p, f)| key(p, *f)).map(|(file, name)| format!("{file}:{name}"));
-            bail!(ambiguous(query, &names.collect::<Vec<_>>()));
-        }
-        Ok(found.pop().map(|(p, f)| Named::Function(p, f)))
-    };
-    if let Some(named) = function(&|own, name| own == name)? {
-        return Ok(Some(named));
-    }
-    if let Some(i) = program.items.iter().position(|i| i.name == query) {
-        return Ok(Some(Named::Item(i)));
-    }
-    // An owner has no dot in its name, but a parameter type may.
-    function(&|own, name| own.split_once('.').is_some_and(|(_, last)| last == name))
-}
-
 /// Why no function or item of the build has the name `query`: what the sources declare by it, if anything.
-fn not_found(built: &Published, query: &str) -> Result<Diagnostic> {
+fn not_found(built: &Published, names: &Names, query: &str) -> Result<Diagnostic> {
     let program = &built.program;
-    let (file, name) = split(query);
+    let after_file = |path: &str| query.strip_prefix(path)?.strip_prefix(':');
+    let file = program.sources.files.iter().find_map(|s| Some((s.path.as_str(), after_file(&s.path)?)));
+    let (file, name) = file.map_or((None, query), |(path, name)| (Some(path), name));
+    let name = plain(name);
     let loaded = load::from_sources(program.sources.clone())?;
     let declared = loaded
         .files
@@ -163,10 +185,10 @@ fn not_found(built: &Published, query: &str) -> Result<Diagnostic> {
         Some((kind, path)) => format!("is {kind} in {path}, not a function"),
         None => "is not in it".to_owned(),
     };
-    let all = |p: &Program| labels(p, 0..p.functions.len()).join(", ");
+    let all = |p: &Program| names.labels(p, 0..p.functions.len()).join(", ");
     let children = created(program).into_iter().map(|c| format!("; {}, which it creates, holds {}", c.name, all(c)));
-    let names = all(program) + &children.collect::<String>();
-    Ok(unknown_name(format!("`{query}` can't be traced in the build of {}: it {why}. It holds {names}", built.name)))
+    let held = all(program) + &children.collect::<String>();
+    Ok(unknown_name(format!("`{query}` can't be traced in the build of {}: it {why}. It holds {held}", built.name)))
 }
 
 /// What `file` declares as `name`, which is a qualified name or its last part.
@@ -226,6 +248,30 @@ fn reached_from(program: &Program, reaches: impl Fn(&Calls) -> bool) -> Vec<Stri
     out
 }
 
+/// The entry points of the deployed contract and of each contract that it creates that call the item `name`. Those of a
+/// created contract follow its name.
+fn item_reached_from(program: &Program, name: &str) -> Vec<String> {
+    let calls = |p: &Program| reached_from(p, |c| c.items.iter().any(|i| p.items[*i].name == name));
+    let mut out = calls(program);
+    let children = created(program);
+    for child in &children {
+        let short = plain(&child.name);
+        let is_shared = children.iter().any(|c| c.name != child.name && plain(&c.name) == short);
+        let file = child.contracts.iter().find(|c| c.name == child.name).map(|c| &child.sources.files[c.file].path);
+        let owner = match file.filter(|_| is_shared || short == plain(&program.name)) {
+            Some(file) => format!("{file}:{short}"),
+            None => short,
+        };
+        for entry in calls(child).into_iter().map(|entry| format!("{owner}.{entry}")) {
+            // Several contracts may create this one.
+            if !out.contains(&entry) {
+                out.push(entry);
+            }
+        }
+    }
+    out
+}
+
 /// A program, and what each of its functions means.
 struct Version<'a> {
     program: &'a Program,
@@ -237,10 +283,10 @@ impl Version<'_> {
         Version { program, meanings: meanings(program) }
     }
 
-    /// A function as `trace` reports it: its plain name, its place, and the digests of its text and its meaning.
+    /// A function as `functions` in the manifest lists it: its name, its place, and the digests of its text and its
+    /// meaning.
     fn described(&self, f: FnId) -> Value {
         let mut v = implementation(self.program, f);
-        v["function"] = plain(&self.program.functions[f].name).into();
         v["meaning_sha256"] = self.meanings[f].reached.clone().into();
         v
     }
@@ -282,10 +328,12 @@ fn compare(built: &Published, old: &Version, f: FnId, current: &Current) -> Valu
     let compared = |field: &str| after.as_ref().map_or("not reached", |after| same(before[field] == after[field]));
 
     let (old_calls, new_calls) = (old.calls(f), now.map(|g| new.calls(g)).unwrap_or_default());
+    let (old_names, new_names) = (Names::new(&built.program), Names::new(current.program));
     let mut changed_calls = BTreeSet::new();
-    for (a, a_calls, b, b_calls) in [(old, &old_calls, &new, &new_calls), (&new, &new_calls, old, &old_calls)] {
+    let sides = [(old, &old_names, &old_calls, &new, &new_calls), (&new, &new_names, &new_calls, old, &old_calls)];
+    for (a, names, a_calls, b, b_calls) in sides {
         let changed = |g: &&FnId| !b_calls.functions.iter().any(|h| b.own(*h) == a.own(**g));
-        changed_calls.extend(a_calls.functions.iter().filter(changed).map(|g| label(a.program, *g)));
+        changed_calls.extend(names.labels(a.program, a_calls.functions.iter().filter(changed).copied()));
     }
 
     let calls_items = !old_calls.items.is_empty() || !new_calls.items.is_empty();
@@ -337,8 +385,13 @@ pub fn trace(built: &Published, query: &str, current: Option<&Current>) -> Resul
             unproved_functions(&coverage(program, &built.proof_status)),
         ),
     });
-    match (resolve(program, query)?, &built.export) {
-        (Some(Named::Function(owner, f)), _) => {
+    let names = Names::new(program);
+    let named = names.resolve(query).map_err(|found| {
+        let labels: Vec<String> = found.into_iter().map(|t| names.label(t)).collect();
+        unknown_name(format!("`{query}` is ambiguous in this build; name one of {}", labels.join(", ")))
+    })?;
+    match (named, &built.export) {
+        (Some(Named::Function(&Traceable { program: owner, f, .. })), _) => {
             let version = Version::new(owner);
             let calls = Calls::direct(&owner.functions[f]);
             let mut t = json!({
@@ -349,7 +402,7 @@ pub fn trace(built: &Published, query: &str, current: Option<&Current>) -> Resul
                 "proof": "unproved",
                 "reached_from": reached_from(owner, |c| c.functions.contains(&f)),
                 "calls": {
-                    "functions": labels(owner, calls.functions),
+                    "functions": names.labels(owner, calls.functions),
                     "items": calls.items.iter().map(|i| &owner.items[*i].name).collect::<Vec<_>>(),
                 },
                 "source": current.map(|c| compare(built, &version, f, c)),
@@ -377,9 +430,9 @@ pub fn trace(built: &Published, query: &str, current: Option<&Current>) -> Resul
                 "crate": export.target,
                 "mir_sha256": built.mir_sha256,
                 "proof": proof,
-                "reached_from": reached_from(program, |c| c.items.contains(&i)),
+                "reached_from": item_reached_from(program, &program.items[i].name),
             }))
         }
-        _ => bail!(not_found(built, query)?),
+        _ => bail!(not_found(built, &names, query)?),
     }
 }

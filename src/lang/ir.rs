@@ -73,6 +73,8 @@ impl Ty {
 pub struct StructDef {
     /// Unique among structs, enums and functions: `Payment` or `Math.Pair`. A later file's equal name ends in `$2`.
     pub name: String,
+    /// The source file that declares it, by its index.
+    pub file: usize,
     /// Each field's name and type, in declaration order.
     pub fields: Vec<(String, Ty)>,
 }
@@ -81,8 +83,19 @@ pub struct StructDef {
 pub struct EnumDef {
     /// Unique, like a struct's.
     pub name: String,
+    /// The source file that declares it, by its index.
+    pub file: usize,
     /// In declaration order. A variant's position is its value.
     pub variants: Vec<String>,
+}
+
+/// A contract or interface, as the type of a value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContractDef {
+    /// Unique among contracts and libraries. A later file's equal name ends in `$2`.
+    pub name: String,
+    /// The source file that declares it, by its index.
+    pub file: usize,
 }
 
 /// An index into `Program::functions`.
@@ -99,8 +112,8 @@ pub struct Program {
     pub sources: Sources,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
-    /// The names of all contracts and interfaces, for `Ty::Contract`.
-    pub contracts: Vec<String>,
+    /// All contracts and interfaces, for `Ty::Contract`.
+    pub contracts: Vec<ContractDef>,
     /// The layout rule that the deployed contract names. `None` when it names none, so that both rules give the same
     /// storage. `Field::packing` says how each field is stored.
     pub packing: Option<Packing>,
@@ -187,7 +200,7 @@ impl Program {
                 return format!("mapping({} => {})", self.internal_name(key), self.internal_name(value));
             }
             Ty::Enum(i) => ("enum", &self.enums[*i].name),
-            Ty::Contract(i) => ("contract", &self.contracts[*i]),
+            Ty::Contract(i) => ("contract", &self.contracts[*i].name),
             _ => return self.abi_name(ty),
         };
         // solc does not number the equal names of several files.

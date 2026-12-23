@@ -141,12 +141,15 @@ fn link_within(
         results: signature.result.components().to_vec(),
         span: at.ast.span,
     });
+    let contracts = cx.decls.contracts.iter().enumerate();
+    let contracts =
+        contracts.map(|(c, at)| ir::ContractDef { name: linker.names[&Sym::Contract(c)].clone(), file: at.home.file });
     let program = Program {
         name: linker.names[&Sym::Contract(deployed)].clone(),
         sources: sources.clone(),
         structs,
         enums,
-        contracts: (0..cx.decls.contracts.len()).map(|c| linker.names[&Sym::Contract(c)].clone()).collect(),
+        contracts: contracts.collect(),
         packing: cx.decls.contracts[deployed].ast.layout.as_ref().and_then(|l| l.packing),
         storage,
         events,

@@ -141,7 +141,7 @@ impl Types<'_> {
                 let e = &self.program.enums[*i];
                 format!("enum {}{{{}}}", plain(&e.name), e.variants.join(","))
             }
-            Ty::Contract(i) => format!("contract {}", plain(&self.program.contracts[*i])),
+            Ty::Contract(i) => format!("contract {}", plain(&self.program.contracts[*i].name)),
             Ty::Struct(i) => self.structs[*i].get_or_init(|| self.layout(*i)).clone(),
             Ty::Array(element, len) => format!("[{};{len}]", self.text(element)),
             Ty::List(element) => format!("[{}]", self.text(element)),

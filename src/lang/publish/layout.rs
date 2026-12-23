@@ -129,7 +129,7 @@ impl Types<'_> {
             word => {
                 let id = match word {
                     Ty::Enum(i) => enum_id(&program.enums[*i].name),
-                    Ty::Contract(i) => format!("t_contract({})", program.contracts[*i]),
+                    Ty::Contract(i) => format!("t_contract({})", program.contracts[*i].name),
                     _ => format!("t_{}", program.abi_name(word)),
                 };
                 let width = layout::width(word).expect("every other stored type is a word");

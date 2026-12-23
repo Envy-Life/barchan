@@ -231,13 +231,14 @@ To check a directory, build the same sources again with the same `--profile` and
 
 ## Trace
 
-`barchan trace <artifact_dir> <function>` reads a program's build and checks it against its own sources first. A name is looked up as a whole function name (`Contract.function`), then as an item, then as the last part of a function's name. Write `file:name` when several files declare a function of that name.
+`barchan trace <artifact_dir> <function>` reads a program's build and checks it against its own sources first. A name is looked up as a whole function name (`Contract.function`), then as an item, then as the last part of a function's name. Write `file:name` when several files declare a function of that name, and add the parameter types to tell overloads apart, as in `Vault.f(uint8)`. If two types of overloads share a name, their files are part of it: `Top.f(struct b.barchan:S)`. `build.json` and `check` list functions by these names, and the error for an ambiguous name lists names that each lead to one function.
 
 | Field | Description |
 | --- | --- |
 | `build.unproved` | As in [`artifacts`](#artifact-status-semantics): what is unproved, and that recorded proofs were [not checked again](#recorded-proofs). |
 | `build.bytecode` | `{ "status", "note" }`. `"reproduced"` if the pinned solc compiled the published Yul to exactly this bytecode, or `"not checked"` if that solc isn't available. A difference is an `artifact_conflict`. |
-| `implementation` | `function`, `file` and `line`, with `sha256` of the declaration's text and `meaning_sha256` of its checked form and that of everything it calls. Comments and line numbers don't change the meaning. |
+| `reached_from` | The signatures of the entry points that run it, and `receive`, `fallback` and `constructor`. For an item, the entry points of the contracts that the program creates follow, each after its contract: `Kid.constructor`. |
+| `implementation` | `function` as `functions` in `build.json` lists it, `file` and `line`, with `sha256` of the declaration's text and `meaning_sha256` of its checked form and that of everything it calls. Comments and line numbers don't change the meaning. |
 | `proof` | `"unproved"` for a program's function. For an item, `"recorded as proved, not checked again"` or `"unchecked"`. |
 | `source.function`, `source.meaning` | With `--source`: whether the text and the meaning are `"same"`, `"changed"` or `"not reached"` now. |
 | `source.changed_calls` | The functions it reaches whose own text or meaning changed. |

@@ -488,10 +488,12 @@ impl<'a> Cx<'a> {
     pub fn type_tables(&self, names: &dyn Fn(Sym) -> String) -> (Vec<ir::StructDef>, Vec<ir::EnumDef>) {
         let structs = self.decls.structs.iter().enumerate().map(|(i, s)| ir::StructDef {
             name: names(Sym::Struct(i)),
+            file: s.home.file,
             fields: s.ast.fields.iter().map(|(n, _)| n.text.clone()).zip(self.struct_fields(i).to_vec()).collect(),
         });
         let enums = self.decls.enums.iter().enumerate().map(|(i, e)| ir::EnumDef {
             name: names(Sym::Enum(i)),
+            file: e.home.file,
             variants: e.ast.variants.iter().map(|v| v.text.clone()).collect(),
         });
         (structs.collect(), enums.collect())
