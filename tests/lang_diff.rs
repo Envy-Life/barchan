@@ -535,7 +535,7 @@ fn boundary_operands_agree_with_the_bytecode() {
     let counts = parallel(types.len(), |i| {
         let ty = &types[i];
         let name = spell(ty);
-        let mut source = "contract Edges {\n".to_owned();
+        let mut source = "contract Edges layout whole {\n".to_owned();
         for (k, op) in BINARY.iter().enumerate() {
             let result = if k < 12 { name.as_str() } else { "bool" };
             source += &format!("    fn b{k}(a: {name}, b: {name}) external pure -> {result} {{ return a {op} b; }}\n");

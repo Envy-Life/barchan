@@ -23,7 +23,7 @@ pub enum Sym {
 }
 
 /// What encloses a declaration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Owner {
     File,
     Library(usize),
@@ -57,27 +57,24 @@ impl<T> Copy for At<'_, T> {}
 #[derive(Debug, Default)]
 pub struct Members<'a> {
     pub list: Vec<(&'a Name, Sym)>,
+    /// A name of several functions means the first one that is not private, or else the first.
     pub by_name: HashMap<&'a str, Sym>,
+    /// All functions of each name, in source order. A public field's getter is one, but the name means the field.
+    pub functions: HashMap<&'a str, Vec<usize>>,
 }
 
-impl<'a> Members<'a> {
-    /// Sorts the members by position and refuses a repeated name.
-    fn new(mut list: Vec<(&'a Name, Sym)>) -> Result<Self, Diag> {
-        list.sort_by_key(|(name, _)| name.span.start);
-        let mut by_name = HashMap::new();
-        for &(name, sym) in &list {
-            if let Some(other) = by_name.insert(name.text.as_str(), sym) {
-                let (first, _) = list.iter().find(|(n, _)| n.text == name.text).expect("the name is listed");
-                return Err(duplicate(name, first.span, matches!((sym, other), (Sym::Fn(_), Sym::Fn(_)))));
-            }
-        }
-        Ok(Members { list, by_name })
+impl Members<'_> {
+    /// All functions, in source order.
+    pub fn all_functions(&self, decls: &Decls) -> Vec<usize> {
+        let mut all: Vec<usize> = self.functions.values().flatten().copied().collect();
+        all.sort_by_key(|f| decls.fns[*f].ast.name.span.start);
+        all
     }
 }
 
-/// `overload` says that both declarations are functions, which Solidity would accept.
+/// `overload` says that both declarations are functions of the same parameter types.
 pub fn duplicate(name: &Name, other: Span, overload: bool) -> Diag {
-    let why = if overload { ", and functions cannot be overloaded" } else { "" };
+    let why = if overload { " with these parameter types" } else { "" };
     Diag::new(name.span, format!("`{}` is already declared{why}", name.text)).note(other, "the other declaration")
 }
 
@@ -86,7 +83,10 @@ pub struct Decls<'a> {
     pub consts: Vec<At<'a, ast::Const>>,
     pub structs: Vec<At<'a, ast::Struct>>,
     pub enums: Vec<At<'a, ast::Enum>>,
+    /// The getters of public fields are among them.
     pub fns: Vec<At<'a, ast::Function>>,
+    /// The field that each getter reads, by the getter's index in `fns`.
+    pub getters: HashMap<usize, usize>,
     pub items: Vec<At<'a, ast::Item>>,
     pub libraries: Vec<At<'a, ast::Library>>,
     pub contracts: Vec<At<'a, ast::Contract>>,
@@ -99,6 +99,8 @@ pub struct Decls<'a> {
     pub contract_members: Vec<Members<'a>>,
     /// What each name means in each file, and where the file says so: the declaration or the import.
     files: Vec<HashMap<&'a str, (Sym, Span)>>,
+    /// All functions of each name in each file, the imported ones first, and where the file says so.
+    pub file_functions: Vec<HashMap<&'a str, Vec<(usize, Span)>>>,
     /// The entry of `items` for each name.
     item_ids: HashMap<&'a str, usize>,
     /// Each file's path, for messages.
@@ -114,26 +116,44 @@ impl<'a> Decls<'a> {
             for decl in &parsed.decls {
                 list.push(d.declare(file, decl)?);
             }
-            defined.push(Members::new(list)?);
+            defined.push(d.members(list)?);
         }
         for (file, parsed) in loaded.files.iter().enumerate() {
             let mut scope: HashMap<&str, (Sym, Span)> = HashMap::new();
+            let mut functions: HashMap<&str, Vec<(usize, Span)>> = HashMap::new();
             for (import, &target) in parsed.imports.iter().zip(&loaded.imports[file]) {
                 for name in &import.names {
                     let sym = d.imported(&name.name, target, &defined[target], &loaded.files[target])?;
                     let local = name.alias.as_ref().unwrap_or(&name.name);
                     match scope.insert(&local.text, (sym, local.span)) {
-                        Some((other, span)) if other != sym => return Err(duplicate(local, span, false)),
+                        Some((other, span)) if other != sym && !both_functions(other, sym) => {
+                            return Err(duplicate(local, span, false));
+                        }
                         _ => {}
+                    }
+                    // The name brings in every function that it means there.
+                    if let Sym::Fn(_) = sym {
+                        let known = functions.entry(&local.text).or_default();
+                        for &f in &defined[target].functions[name.name.text.as_str()] {
+                            if !d.is_private(Sym::Fn(f)) && !known.iter().any(|(k, _)| *k == f) {
+                                known.push((f, local.span));
+                            }
+                        }
                     }
                 }
             }
             for &(name, sym) in &defined[file].list {
-                if let Some((_, other)) = scope.insert(&name.text, (sym, name.span)) {
-                    return Err(duplicate(name, other, false));
+                if let Some((other, span)) = scope.insert(&name.text, (sym, name.span))
+                    && !both_functions(other, sym)
+                {
+                    return Err(duplicate(name, span, false));
+                }
+                if let Sym::Fn(f) = sym {
+                    functions.entry(&name.text).or_default().push((f, name.span));
                 }
             }
             d.files.push(scope);
+            d.file_functions.push(functions);
         }
         // A member may not reuse a name of its file. `contracts` checks the inherited ones.
         let own = d.library_members.iter().chain(&d.contract_members).flat_map(|m| &m.list);
@@ -143,6 +163,33 @@ impl<'a> Decls<'a> {
             }
         }
         Ok(d)
+    }
+
+    /// Sorts the members by position. Only functions may share a name. `overload` compares their parameter types.
+    fn members(&self, mut list: Vec<(&'a Name, Sym)>) -> Result<Members<'a>, Diag> {
+        list.sort_by_key(|(name, _)| name.span.start);
+        let mut by_name = HashMap::new();
+        let mut functions: HashMap<&str, Vec<usize>> = HashMap::new();
+        for &(name, sym) in &list {
+            if let Sym::Fn(f) = sym {
+                functions.entry(&name.text).or_default().push(f);
+            }
+            match by_name.get(name.text.as_str()) {
+                None => {
+                    by_name.insert(name.text.as_str(), sym);
+                }
+                Some(&other) if both_functions(other, sym) => {
+                    if self.is_private(other) && !self.is_private(sym) {
+                        by_name.insert(&name.text, sym);
+                    }
+                }
+                Some(_) => {
+                    let (first, _) = list.iter().find(|(n, _)| n.text == name.text).expect("the name is listed");
+                    return Err(duplicate(name, first.span, false));
+                }
+            }
+        }
+        Ok(Members { list, by_name, functions })
     }
 
     fn declare(&mut self, file: usize, decl: &'a Decl) -> Result<(&'a Name, Sym), Diag> {
@@ -158,7 +205,7 @@ impl<'a> Decls<'a> {
                 let id = push(&mut self.libraries, l, home);
                 let home = Home { file, owner: Owner::Library(id) };
                 let list = self.shared(home, &l.consts, &l.structs, &l.enums, &l.errors, &l.functions);
-                self.library_members.push(Members::new(list)?);
+                self.library_members.push(self.members(list)?);
                 (&l.name, Sym::Library(id))
             }
             Decl::Contract(c) => {
@@ -167,7 +214,17 @@ impl<'a> Decls<'a> {
                 let mut list = self.shared(home, &c.consts, &c.structs, &c.enums, &c.errors, &c.functions);
                 list.extend(c.storage.iter().map(|s| (&s.name, Sym::Storage(push(&mut self.storage, s, home)))));
                 list.extend(c.events.iter().map(|e| (&e.name, Sym::Event(push(&mut self.events, e, home)))));
-                self.contract_members.push(Members::new(list)?);
+                let mut members = self.members(list)?;
+                for &(name, sym) in &members.list {
+                    if let Sym::Storage(i) = sym
+                        && let Some(getter) = &self.storage[i].ast.getter
+                    {
+                        let f = push(&mut self.fns, &**getter, home);
+                        self.getters.insert(f, i);
+                        members.functions.insert(&name.text, vec![f]);
+                    }
+                }
+                self.contract_members.push(members);
                 (&c.name, Sym::Contract(id))
             }
         })
@@ -273,12 +330,11 @@ impl<'a> Decls<'a> {
         }
     }
 
-    /// The function that contract `c` itself declares under `name`, unless it is private.
-    pub fn shared_function(&self, c: usize, name: &str) -> Option<usize> {
-        match self.contract_members[c].by_name.get(name) {
-            Some(&sym @ Sym::Fn(f)) if !self.is_private(sym) => Some(f),
-            _ => None,
-        }
+    /// The functions that contract `c` itself declares under `name`, without the private ones and getters. `super` finds
+    /// these.
+    pub fn shared_functions(&self, c: usize, name: &str) -> impl Iterator<Item = usize> {
+        let declared = self.contract_members[c].functions.get(name).into_iter().flatten().copied();
+        declared.filter(|f| !self.is_private(Sym::Fn(*f)) && !self.getters.contains_key(f))
     }
 
     pub fn inaccessible(&self, used: &Name, sym: Sym) -> Diag {
@@ -320,6 +376,10 @@ impl<'a> Decls<'a> {
         }
         found.ok_or_else(|| Diag::new(Span::default(), "the root file defines no contract to deploy"))
     }
+}
+
+fn both_functions(a: Sym, b: Sym) -> bool {
+    matches!((a, b), (Sym::Fn(_), Sym::Fn(_)))
 }
 
 fn push<'a, T>(table: &mut Vec<At<'a, T>>, ast: &'a T, home: Home) -> usize {

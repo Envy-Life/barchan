@@ -330,8 +330,8 @@ impl Gen<'_> {
                 format!("[{}]", elements.join(", "))
             }
             Ty::DynBytes | Ty::String => self.dynamic_leaf(ty),
-            Ty::Contract(_) => unreachable!("not generated"),
-            Ty::Unit | Ty::Tuple(_) => unreachable!("not a value type"),
+            Ty::Contract(_) | Ty::List(_) => unreachable!("not generated"),
+            Ty::Unit | Ty::Tuple(_) | Ty::Map(..) => unreachable!("not a value type"),
         }
     }
 }

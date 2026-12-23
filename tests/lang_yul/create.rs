@@ -151,7 +151,7 @@ fn dispatch(sources: &[(String, String)]) -> usize {
 fn both_codes_create_the_same_contract() {
     let child = "contract Leaf { storage x: uint256; constructor(v: uint256) { x = v; } fn get() external view -> uint256 { return x; } }";
     let root = "import { Leaf } from \"leaf.barchan\";
-contract Tree {
+contract Tree layout packed {
     storage a: Leaf; storage b: Leaf; storage same: bool;
     constructor() { a = new Leaf(4); }
     fn grow(v: uint256) external -> uint256 {

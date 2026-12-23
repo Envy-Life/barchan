@@ -101,9 +101,7 @@ pub fn width(ty: &Ty) -> u64 {
         Ty::Address | Ty::Contract(_) => 160,
         Ty::Bytes(n) => 8 * u64::from(*n),
         Ty::Enum(_) => 8,
-        Ty::DynBytes | Ty::String | Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => {
-            unreachable!("not a word type")
-        }
+        _ => unreachable!("not a word type"),
     }
 }
 

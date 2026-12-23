@@ -83,6 +83,11 @@ fn struct_fields(index: usize) -> Vec<(&'static str, Ty)> {
     }
 }
 
+/// Whether a generated entry point may take or give the type.
+fn crosses(ty: &Ty) -> bool {
+    ty.is_word() || ty.is_dynamic()
+}
+
 pub fn spell(ty: &Ty) -> String {
     match ty {
         Ty::Uint(n) => format!("uint{n}"),
@@ -95,8 +100,8 @@ pub fn spell(ty: &Ty) -> String {
         Ty::Array(ty, n) => format!("[{}; {n}]", spell(ty)),
         Ty::DynBytes => "bytes".to_owned(),
         Ty::String => "string".to_owned(),
-        Ty::Contract(_) => unreachable!("not generated"),
-        Ty::Unit | Ty::Tuple(_) => unreachable!("not a value type"),
+        Ty::Contract(_) | Ty::List(_) => unreachable!("not generated"),
+        Ty::Unit | Ty::Tuple(_) | Ty::Map(..) => unreachable!("not a value type"),
     }
 }
 
@@ -365,7 +370,7 @@ pub fn program(rng: &mut Rng, entries: usize) -> Generated {
     for i in 0..4 {
         g.function(i, "pure");
     }
-    g.out.push_str("contract Fuzz {\n");
+    g.out.push_str("contract Fuzz layout whole {\n");
     g.out.push_str(STATE);
     g.out.push_str(calls::ERRORS);
     g.indent = 1;
@@ -439,8 +444,8 @@ impl Gen<'_> {
     /// A new function's results. Some are those of another function, so that it can return a call of that one.
     fn results(&mut self, one: fn(&mut Rng) -> Ty) -> Vec<Ty> {
         // An entry point's results all cross a call. Those of an internal function may.
-        let cross = one(self.rng).is_abi();
-        let several = |f: &&Callable| f.results.len() > 1 && (!cross || f.results.iter().all(Ty::is_abi));
+        let cross = crosses(&one(self.rng));
+        let several = |f: &&Callable| f.results.len() > 1 && (!cross || f.results.iter().all(crosses));
         let others: Vec<Vec<Ty>> = self.callables.iter().filter(several).map(|f| f.results.clone()).collect();
         if !others.is_empty() && self.chance(40) {
             self.rng.pick(&others).clone()

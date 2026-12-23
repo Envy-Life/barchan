@@ -6,6 +6,7 @@ use crate::lang::source::{Diag, Span};
 
 use super::body::Body;
 use super::decls::{Owner, Sym, kind};
+use super::overload::Choice;
 
 /// How a call finds its function, which is an index into `Decls::fns`. Until `link` puts the function that runs in its
 /// place, the `function` of an `ExprKind::Call` is an index into `Cx::calls`.
@@ -36,12 +37,23 @@ impl<'a> Body<'_, 'a> {
                     return Ok(call);
                 }
                 let sym = self.cx.resolve(self.home, name)?;
-                self.call_sym(sym, name, args, e.span, false)
+                let functions = match sym {
+                    Sym::Fn(_) => self.cx.callable(self.cx.functions_at(self.home, &name.text)),
+                    _ => vec![],
+                };
+                self.call_sym(sym, &functions, name, args, e.span, false)
             }
             ast::ExprKind::Member(base, name) if matches!(base.kind, ast::ExprKind::Super) => {
-                let (from, function) = self.super_function(name, base.span)?;
-                let target = Target::Super { function, from, may: self.mutability() };
-                self.call_function(function, target, name, args, e.span)
+                let (from, functions) = self.super_functions(name, base.span)?;
+                self.runtime_only(e.span)?;
+                let choice = self.choose(name, &functions, args)?;
+                let target = Target::Super { function: choice.function, from, may: self.mutability() };
+                self.call_function(choice, target, name, args, e.span)
+            }
+            ast::ExprKind::Member(base, name)
+                if name.text == "concat" && matches!(base.kind, ast::ExprKind::Type(_)) =>
+            {
+                self.concat(base, name, args, e.span)
             }
             ast::ExprKind::Member(base, name) => match self.namespace(base)? {
                 Some(base @ (Sym::Library(_) | Sym::Contract(_))) => {
@@ -49,7 +61,11 @@ impl<'a> Body<'_, 'a> {
                     if let (Sym::Contract(c), Sym::Fn(_)) = (base, sym) {
                         self.require_base(c, name)?;
                     }
-                    self.call_sym(sym, name, args, e.span, true)
+                    let functions = match sym {
+                        Sym::Fn(_) => self.cx.functions_of(self.home, base, &name.text),
+                        _ => vec![],
+                    };
+                    self.call_sym(sym, &functions, name, args, e.span, true)
                 }
                 _ if self.is_namespace(base, "abi") => self.abi_call(name, args, e.span),
                 Some(_) => Err(Diag::new(name.span, format!("`{}` is not a function", name.text))),
@@ -73,10 +89,12 @@ impl<'a> Body<'_, 'a> {
         Ok(is_type || matches!(self.namespace(callee)?, Some(Sym::Enum(_) | Sym::Contract(_))))
     }
 
-    /// `qualified` says that the call names the function's library or contract.
+    /// `functions` are those that the name means, if `sym` is one. `qualified` says that the call names the function's
+    /// library or contract.
     fn call_sym(
         &mut self,
         sym: Sym,
+        functions: &[usize],
         name: &'a Name,
         args: &'a [ast::Expr],
         span: Span,
@@ -84,15 +102,18 @@ impl<'a> Body<'_, 'a> {
     ) -> Result<Expr, Diag> {
         let declared = self.cx.decls.name(sym).span;
         match sym {
-            Sym::Fn(function) => {
+            Sym::Fn(_) => {
+                self.runtime_only(span)?;
+                let choice = self.choose(name, functions, args)?;
+                let (function, sym) = (choice.function, Sym::Fn(choice.function));
                 let decls = &self.cx.decls;
                 let in_contract = matches!(decls.fns[function].home.owner, Owner::Contract(_));
                 let is_virtual = in_contract && !qualified && !decls.is_private(sym);
                 let target = if is_virtual { Target::Virtual(function) } else { Target::Exact(function) };
                 if in_contract && qualified && decls.fns[function].ast.body.is_none() {
-                    return Err(no_body(name, declared));
+                    return Err(no_body(name, decls.name(sym).span));
                 }
-                self.call_function(function, target, name, args, span)
+                self.call_function(choice, target, name, args, span)
             }
             Sym::Item(item) => {
                 self.runtime_only(span)?;
@@ -114,7 +135,7 @@ impl<'a> Body<'_, 'a> {
     }
 
     fn convert_call(&mut self, ty: Ty, args: &'a [ast::Expr], span: Span) -> Result<Expr, Diag> {
-        if !ty.is_abi() {
+        if !ty.is_simple() {
             return Err(Diag::new(span, format!("nothing converts to `{}`", self.cx.show(&ty))));
         }
         let [arg] = args else {
@@ -123,18 +144,24 @@ impl<'a> Body<'_, 'a> {
         self.conversion(ty, arg, span)
     }
 
-    /// This contract, and the function that `super.name` runs if nothing derives from it.
-    fn super_function(&self, name: &Name, span: Span) -> Result<(usize, usize), Diag> {
+    /// This contract, and the functions that `super.name` may run if nothing derives from it.
+    fn super_functions(&self, name: &Name, span: Span) -> Result<(usize, Vec<usize>), Diag> {
         let Owner::Contract(c) = self.home.owner else {
             return Err(Diag::new(span, "`super` exists only in a contract"));
         };
-        if let Some(f) = self.cx.next_after(c, c, &name.text) {
-            return Ok((c, f));
+        let implemented: Vec<usize> = self.cx.implemented_after(c, c, &name.text).collect();
+        if !implemented.is_empty() {
+            return Ok((c, self.cx.callable(self.cx.distinct(&implemented)?)));
         }
-        if let Some(f) = self.cx.lineages[c].inherited.get(name.text.as_str()).and_then(|l| l.first()) {
-            return Err(no_body(name, self.cx.decls.name(Sym::Fn(*f)).span));
+        let mut bases = self.cx.lineages[c].linear[1..].iter();
+        if let Some(f) = bases.find_map(|b| self.cx.decls.shared_functions(*b, &name.text).next()) {
+            return Err(no_body(name, self.cx.decls.name(Sym::Fn(f)).span));
         }
         if let Some(sym) = self.cx.hidden(c, &name.text) {
+            if let (Sym::Storage(_), false) = (sym, self.cx.decls.is_private(sym)) {
+                let message = format!("`{0}` is a storage field, so `super.{0}` names no function", name.text);
+                return Err(Diag::new(name.span, message).note(self.cx.decls.name(sym).span, "declared here"));
+            }
             return Err(self.cx.decls.inaccessible(name, sym));
         }
         let contract = &self.cx.decls.contracts[c].ast.name.text;
@@ -153,10 +180,10 @@ impl<'a> Body<'_, 'a> {
         Err(Diag::new(name.span, message).note(declared.span, "declared here"))
     }
 
-    /// Checks a call that names `function` and finds the one to run by `target`.
+    /// Checks a call that means the function of `choice` and finds the one to run by `target`.
     fn call_function(
         &mut self,
-        function: usize,
+        Choice { function, known }: Choice,
         target: Target,
         name: &'a Name,
         args: &'a [ast::Expr],
@@ -178,7 +205,8 @@ impl<'a> Body<'_, 'a> {
         };
         self.effect(ast.mutability.effects(), name.span, &what, Some((declared, "declared here".to_owned())))?;
         let signature = &self.cx.fns[function];
-        let args = self.arguments(name, sym, args, &signature.params)?;
+        self.count_arguments(name, sym, args, &signature.params)?;
+        let args = self.converted(args, &signature.params, known)?;
         let mut calls = self.cx.calls.borrow_mut();
         calls.push(target);
         Ok(Expr { kind: ExprKind::Call { function: calls.len() - 1, args }, ty: signature.result.clone(), span })
@@ -186,10 +214,16 @@ impl<'a> Body<'_, 'a> {
 
     /// Checks the arguments given to `name`, which means `sym`, against the parameter types.
     pub fn arguments(&mut self, name: &Name, sym: Sym, args: &'a [ast::Expr], types: &[Ty]) -> Result<Vec<Expr>, Diag> {
+        self.count_arguments(name, sym, args, types)?;
+        self.converted(args, types, vec![])
+    }
+
+    /// Checks the number of arguments given to `name`, which means `sym`.
+    pub fn count_arguments(&self, name: &Name, sym: Sym, args: &[ast::Expr], types: &[Ty]) -> Result<(), Diag> {
         if args.len() != types.len() {
             return Err(wrong_count(name, types.len(), args.len()).note(self.cx.decls.name(sym).span, "declared here"));
         }
-        args.iter().zip(types).map(|(arg, ty)| self.expect(arg, ty)).collect()
+        Ok(())
     }
 }
 

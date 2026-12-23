@@ -332,7 +332,14 @@ impl WordType {
                 let id = format!("t_contract({})", program.contracts[*i]);
                 return WordType { id, label: program.internal_name(ty), bytes: 20, left_aligned: false };
             }
-            Ty::DynBytes | Ty::String | Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => {
+            Ty::DynBytes
+            | Ty::String
+            | Ty::Struct(_)
+            | Ty::Array(..)
+            | Ty::List(_)
+            | Ty::Map(..)
+            | Ty::Unit
+            | Ty::Tuple(_) => {
                 unreachable!("storage holds word types")
             }
         };

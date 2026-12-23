@@ -88,6 +88,11 @@ impl Parser<'_> {
             {
                 return Err(self.expected("a statement"));
             }
+            // `delete` is an ordinary name elsewhere.
+            Tok::Ident if self.text(start) == "delete" && *self.peek_at(1) == Tok::Ident => {
+                self.bump();
+                StmtKind::Delete(self.expr_and_semi()?)
+            }
             Tok::Punct(Punct::LParen) if self.at_tuple_assign() => {
                 StmtKind::AssignTuple { targets: self.pattern(Self::expr)?, value: self.expr_and_semi()? }
             }

@@ -60,6 +60,8 @@ fn show_type(ty: &Type) -> String {
         TypeKind::String => "string".into(),
         TypeKind::Named(path) => dotted(path),
         TypeKind::Array(element, count) => format!("[{}; {}]", show_type(element), show(count)),
+        TypeKind::List(element) => format!("[{}]", show_type(element)),
+        TypeKind::Map(key, value) => format!("({} => {})", show_type(key), show_type(value)),
     }
 }
 
@@ -69,7 +71,12 @@ fn show(expr: &Expr) -> String {
         ExprKind::Int { value, hex_digits: None } => value.to_string(),
         ExprKind::Int { value, hex_digits: Some(digits) } => format!("{value}#{digits}"),
         ExprKind::Bool(value) => value.to_string(),
-        ExprKind::Str(text) => format!("{text:?}"),
+        ExprKind::Str { bytes, hex: false } => format!("{:?}", str::from_utf8(bytes).unwrap()),
+        ExprKind::Str { bytes, hex: true } => format!("hex{bytes:?}"),
+        ExprKind::Slice(base, start, end) => {
+            let bound = |e: &Option<Box<Expr>>| e.as_deref().map(show).unwrap_or_default();
+            format!("{}[{}..{}]", show(base), bound(start), bound(end))
+        }
         ExprKind::Name(name) => name.text.clone(),
         ExprKind::New(name) => format!("new {}", name.text),
         ExprKind::Options(base, options) => {
@@ -649,6 +656,23 @@ fn parses_try() {
     }
 }
 
+/// Only the word itself makes a string an import's path, not a comment or a longer name that ends in it.
+#[test]
+fn a_string_after_from_is_a_path_and_any_other_has_escapes() {
+    for (text, bytes) in [
+        ("from \"a\\nb\"", &b"a\\nb"[..]),
+        ("from /* here */ \"a\\nb\"", b"a\\nb"),
+        ("return // where it came from\n \"a\\nb\"", b"a\nb"),
+        ("return /* from*/ \"a\\nb\"", b"a\nb"),
+        ("therefrom \"a\\nb\"", b"a\nb"),
+    ] {
+        let (tokens, failed) = super::token::lex(0, text);
+        assert!(failed.is_none(), "{text}");
+        let string = tokens.iter().find_map(|t| if let Tok::Str { bytes, .. } = &t.tok { Some(bytes) } else { None });
+        assert_eq!(string.unwrap(), bytes, "{text}");
+    }
+}
+
 #[test]
 fn errors_in_calls_and_failures_name_the_offending_token() {
     for (text, message) in [
@@ -660,8 +684,14 @@ fn errors_in_calls_and_failures_name_the_offending_token() {
         ("x = a.f{value: 1,}();", "17: remove this `,` before `}`"),
         ("a.call{value: 1};", "1: this value is not used; a statement is an assignment or a call"),
         ("x = 'no';", "5: a string is written with double quotes"),
-        ("x = \"a\\nb\";", "7: a string has no escapes; it holds the characters between its quotes"),
-        ("x = \"é\";", "6: `é` (U+00E9) may appear only in a comment"),
+        (
+            "x = \"a\\qb\";",
+            "7: a string has no such escape; it has `\\n`, `\\r`, `\\t`, `\\\\`, `\\\"`, `\\'`, `\\xNN` and `\\uNNNN`",
+        ),
+        (
+            "x = \"é\";",
+            "6: `é` (U+00E9) may not appear in this string; write `unicode\"…\"`, or an escape such as `\\x0a`",
+        ),
         ("revert \"no\";", "8: expected `(`, found the string \"no\""),
         ("require();", "9: expected an expression, found `)`"),
         ("require(c, );", "12: expected an expression, found `)`"),

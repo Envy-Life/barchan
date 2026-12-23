@@ -7,16 +7,23 @@ use num_bigint::{BigInt, Sign};
 
 use crate::codegen::abi::keccak256;
 use crate::lang::ast::{self, ContractKind, FnKind, Mutability, Name};
-use crate::lang::ir::{Builtin, Call, CallKind, CallOption, Expr, ExprKind, Method, Ty};
+use crate::lang::ir::{Builtin, Call, CallKind, CallOption, Expr, ExprKind, Method, Place, Ty};
 use crate::lang::source::{Diag, Span};
 
 use super::body::Body;
 use super::call::wrong_count;
 use super::decls::{Owner, Sym};
 use super::expr::{Post, constant, typed_expr};
+use super::overload::Choice;
 
 const WORD: Ty = Ty::Uint(256);
 const HASH: Ty = Ty::Bytes(32);
+
+/// The first four bytes of a signature's hash, as a constant.
+fn selector(signature: String, span: Span) -> Expr {
+    let bytes = Method { signature }.selector();
+    constant(&BigInt::from(u32::from_be_bytes(bytes)), Ty::Bytes(4), span)
+}
 
 fn builtin(op: Builtin, args: Vec<Expr>, ty: Ty, span: Span) -> Expr {
     typed_expr(ExprKind::Builtin { op, args }, ty, span)
@@ -33,17 +40,20 @@ impl<'a> Body<'_, 'a> {
         matches!(&e.kind, ast::ExprKind::Name(n) if n.text == name) && self.is_free(name)
     }
 
-    /// `I.f.selector`, or `None` when `base.name` is something else.
+    /// `I.f.selector`, or the selector of an event or error. `None` when `base.name` is something else.
     pub fn function_selector(&self, base: &ast::Expr, name: &Name, span: Span) -> Result<Option<Expr>, Diag> {
+        if name.text != "selector" {
+            return Ok(None);
+        }
+        if let Some(selector) = self.declared_selector(base, span)? {
+            return Ok(Some(selector));
+        }
         if let ast::ExprKind::Member(owner, function) = &base.kind
-            && name.text == "selector"
             && let Some(c) = self.interface(owner)?
-            // `C.Mode.selector` is a variant.
-            && matches!(self.cx.lineages[c].members.get(function.text.as_str()), None | Some(Sym::Fn(_)))
+            && self.names_methods(c, owner, function)
         {
-            let f = self.method(c, function)?;
-            let bytes = Method { signature: self.method_signature(f)? }.selector();
-            return Ok(Some(constant(&BigInt::from(u32::from_be_bytes(bytes)), Ty::Bytes(4), span)));
+            let f = self.one_method(c, owner, function)?;
+            return Ok(Some(selector(self.method_signature(f)?, span)));
         }
         Ok(None)
     }
@@ -91,9 +101,14 @@ impl<'a> Body<'_, 'a> {
 
     /// A member of a word, `bytes` or `string` value.
     pub fn value_member(&mut self, base: Post, ty: &Ty, name: &Name, span: Span) -> Result<Expr, Diag> {
+        if let (Ty::DynBytes | Ty::String | Ty::List(_), "length", Post::Place(place @ Place::Storage { .. }, _)) =
+            (ty, name.text.as_str(), &base)
+        {
+            return Ok(typed_expr(ExprKind::StoredLength(place.clone()), WORD, span));
+        }
         let value = self.read(base, span)?;
         let (op, result) = match (ty, name.text.as_str()) {
-            (Ty::DynBytes | Ty::String, "length") => {
+            (Ty::DynBytes | Ty::String | Ty::List(_), "length") => {
                 // The length of an account's code needs no copy of it.
                 if let ExprKind::Builtin { op: Builtin::Code, args } = value.kind {
                     return Ok(builtin(Builtin::CodeSize, args, WORD, span));
@@ -132,8 +147,8 @@ impl<'a> Body<'_, 'a> {
             "ecrecover" => (Builtin::Ecrecover, &[HASH, Ty::Uint(8), HASH, HASH], Ty::Address),
             _ => return Ok(None),
         };
-        if let (Builtin::Keccak256, [ast::Expr { kind: ast::ExprKind::Str(text), .. }]) = (&op, args) {
-            let hash = keccak256(text.as_bytes());
+        if let (Builtin::Keccak256, [ast::Expr { kind: ast::ExprKind::Str { bytes, .. }, .. }]) = (&op, args) {
+            let hash = keccak256(bytes);
             return Ok(Some(constant(&BigInt::from_bytes_be(Sign::Plus, &hash), HASH, span)));
         }
         self.runtime_only(span)?;
@@ -153,7 +168,19 @@ impl<'a> Body<'_, 'a> {
         let first = || args.first().ok_or_else(|| Diag::new(name.span, format!("`{}` needs an argument", name.text)));
         let (op, args) = match name.text.as_str() {
             "encode" => (Builtin::Encode, self.encoded(args)?),
-            "encodePacked" => (Builtin::EncodePacked, self.encoded(args)?),
+            "encodePacked" => {
+                let values = self.encoded(args)?;
+                // Solidity packs arrays of words, and nothing that holds a struct or a dynamic element.
+                let packs = |ty: &Ty| match ty {
+                    Ty::Array(element, _) | Ty::List(element) => element.is_word(),
+                    ty => ty.is_simple(),
+                };
+                if let Some(value) = values.iter().find(|v| !packs(&v.ty)) {
+                    let message = format!("`{}` has no packed encoding", self.cx.show(&value.ty));
+                    return Err(Diag::new(value.span, message));
+                }
+                (Builtin::EncodePacked, values)
+            }
             "encodeWithSelector" => {
                 let mut all = vec![self.expect(first()?, &Ty::Bytes(4))?];
                 all.extend(self.encoded(&args[1..])?);
@@ -170,7 +197,7 @@ impl<'a> Body<'_, 'a> {
                 let Some(c) = self.interface(owner)? else {
                     return Err(Diag::new(owner.span, "name the contract or interface that declares the function"));
                 };
-                let f = self.method(c, function)?;
+                let f = self.one_method(c, owner, function)?;
                 let args = self.arguments(function, Sym::Fn(f), &args[1..], &self.cx.fns[f].params)?;
                 (Builtin::EncodeCall(Method { signature: self.method_signature(f)? }), args)
             }
@@ -197,15 +224,7 @@ impl<'a> Body<'_, 'a> {
 
     /// Checks values to encode. Each keeps its own type.
     fn encoded(&mut self, args: &'a [ast::Expr]) -> Result<Vec<Expr>, Diag> {
-        let mut values = vec![];
-        for arg in args {
-            let value = self.typed(arg, None)?;
-            if !value.ty.is_abi() {
-                return Err(Diag::new(arg.span, format!("a `{}` cannot be encoded", self.cx.show(&value.ty))));
-            }
-            values.push(value);
-        }
-        Ok(values)
+        args.iter().map(|arg| self.typed(arg, None)).collect()
     }
 
     /// The type that an argument of `abi.decode` names.
@@ -218,13 +237,78 @@ impl<'a> Body<'_, 'a> {
         }
         let ty = match &e.kind {
             ast::ExprKind::Type(ty) => Some(self.ty(ty)?),
+            ast::ExprKind::Array(element) if element.len() == 1 => {
+                Some(Ty::List(Box::new(self.type_named(&element[0])?)))
+            }
+            ast::ExprKind::Repeat(element, count) => {
+                let (element, count) = (self.type_named(element)?, self.length(count)?);
+                Some(self.cx.array(element, count, e.span)?)
+            }
             _ => match self.namespace(e)? {
                 Some(Sym::Enum(i)) => Some(Ty::Enum(i)),
                 Some(Sym::Contract(i)) => Some(Ty::Contract(i)),
+                Some(Sym::Struct(i)) => Some(Ty::Struct(i)),
                 _ => None,
             },
         };
-        ty.filter(Ty::is_abi).ok_or_else(|| Diag::new(e.span, "expected a word type, `bytes` or `string`"))
+        let ty = ty.ok_or_else(|| Diag::new(e.span, "expected a type"))?;
+        self.cx.require_value(&ty, e.span)?;
+        Ok(ty)
+    }
+
+    /// `bytes.concat(…)` or `string.concat(…)`
+    pub fn concat(
+        &mut self,
+        base: &'a ast::Expr,
+        name: &Name,
+        args: &'a [ast::Expr],
+        span: Span,
+    ) -> Result<Expr, Diag> {
+        self.runtime_only(span)?;
+        let ast::ExprKind::Type(ty) = &base.kind else { unreachable!("the caller matched a type") };
+        let ty = self.ty(ty)?;
+        if !ty.is_dynamic() {
+            let message = format!("type `{}` has no function `{}`", self.cx.show(&ty), name.text);
+            return Err(Diag::new(name.span, message));
+        }
+        let mut values = vec![];
+        for arg in args {
+            let value = self.typed(arg, Some(&ty))?;
+            if value.ty != ty && !(ty == Ty::DynBytes && matches!(value.ty, Ty::Bytes(_))) {
+                let (found, all) = (self.cx.show(&value.ty), self.cx.show(&ty));
+                return Err(Diag::new(arg.span, format!("`{all}.concat` does not take a `{found}`")));
+            }
+            values.push(value);
+        }
+        Ok(builtin(Builtin::Concat, values, ty, span))
+    }
+
+    /// `E.selector` of an event or error, or `None` when `e` names neither.
+    fn declared_selector(&self, e: &ast::Expr, span: Span) -> Result<Option<Expr>, Diag> {
+        let sym = match &e.kind {
+            ast::ExprKind::Name(name) if self.local(&name.text).is_none() => self.cx.lookup(self.home, &name.text),
+            ast::ExprKind::Member(base, name) => match self.namespace(base)? {
+                Some(base @ (Sym::Library(_) | Sym::Contract(_))) => {
+                    // A missing member gets its error from the rule that applies to the whole expression.
+                    self.cx.member_of(self.home, base, name).ok()
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        Ok(match sym {
+            Some(Sym::Error(i)) => Some(selector(self.cx.error_signature(i), span)),
+            Some(Sym::Event(i)) => {
+                let event = self.cx.decls.events[i].ast;
+                if event.anonymous {
+                    let message = format!("`{}` is anonymous, so it has no selector", event.name.text);
+                    return Err(Diag::new(span, message).note(event.name.span, "declared here"));
+                }
+                let hash = keccak256(self.cx.signature(&event.name.text, &self.cx.events[i]).as_bytes());
+                Some(constant(&BigInt::from_bytes_be(Sign::Plus, &hash), HASH, span))
+            }
+            _ => None,
+        })
     }
 
     /// The contract whose functions `e` names: `IToken`, or `this`.
@@ -238,11 +322,32 @@ impl<'a> Body<'_, 'a> {
         })
     }
 
-    /// The entry point `name` of contract `c`.
-    fn method(&self, c: usize, name: &Name) -> Result<usize, Diag> {
+    /// Whether `selector` after `owner.name` is a selector. `owner` is contract `c` or `this`. A constant may ask this
+    /// before `Cx::fields` is filled.
+    fn names_methods(&self, c: usize, owner: &ast::Expr, name: &Name) -> bool {
+        let field = match self.cx.lineages[c].members.get(name.text.as_str()) {
+            None | Some(Sym::Fn(_)) => return true,
+            Some(Sym::Storage(i)) => self.cx.decls.storage[*i],
+            // `C.Mode.selector` is a variant.
+            Some(_) => return false,
+        };
+        let functions = self.cx.lineages[c].functions.get(name.text.as_str());
+        if !functions.into_iter().flatten().any(|f| self.cx.is_entry(*f)) {
+            return false;
+        }
+        if matches!(owner.kind, ast::ExprKind::This) || !field.ast.keys.is_empty() {
+            return true;
+        }
+        // In Solidity, `C.point.selector` reads a field `selector` of the struct `point`.
+        let Ok(Ty::Struct(s)) = self.cx.stored_ty(field.home, &field.ast.ty) else { return true };
+        !self.cx.decls.structs[s].ast.fields.iter().any(|(field, _)| field.text == "selector")
+    }
+
+    /// The entry points `name` of contract `c`.
+    fn methods(&self, c: usize, name: &Name) -> Result<Vec<usize>, Diag> {
         let contract = &self.cx.decls.contracts[c].ast.name;
         let declared = |diag: Diag| diag.note(contract.span, format!("`{}` is declared here", contract.text));
-        let Some(Sym::Fn(f)) = self.cx.lineages[c].members.get(name.text.as_str()).copied() else {
+        let Some(functions) = self.cx.lineages[c].functions.get(name.text.as_str()) else {
             let hint = match name.text.as_str() {
                 "transfer" | "send" => "; to send value, write `let (ok, _) = address(…).call{value: v}(\"\");`",
                 name if low_level(name).is_some() => "; convert it with `address(…)` for a low-level call",
@@ -251,23 +356,38 @@ impl<'a> Body<'_, 'a> {
             let message = format!("`{}` has no function `{}`{hint}", contract.text, name.text);
             return Err(declared(Diag::new(name.span, message)));
         };
-        let at = self.cx.decls.fns[f].ast;
+        let entries: Vec<usize> = functions.iter().copied().filter(|f| self.cx.is_entry(*f)).collect();
+        if !entries.is_empty() {
+            return self.cx.distinct(&entries);
+        }
+        let at = self.cx.decls.fns[functions[0]].ast;
         if at.kind != FnKind::Named {
             let message = format!("`{}` has no name to call; use a low-level call", name.text);
             return Err(Diag::new(name.span, message).note(at.name.span, "declared here"));
         }
-        if !at.is_entry() {
-            let message = format!("`{}` is not `external` or `public`, so no other contract can call it", name.text);
-            return Err(Diag::new(name.span, message).note(at.name.span, "declared here"));
+        let message = format!("`{}` is not `external` or `public`, so no other contract can call it", name.text);
+        Err(Diag::new(name.span, message).note(at.name.span, "declared here"))
+    }
+
+    /// The entry point that `owner.name` means where no arguments can choose one. `owner` is contract `c` or `this`.
+    fn one_method(&self, c: usize, owner: &ast::Expr, name: &Name) -> Result<usize, Diag> {
+        let mut entries = self.methods(c, name)?;
+        // As in a call, a contract's name means the functions that it declares itself, if there are any.
+        let own = |f: &usize| self.cx.decls.fns[*f].home.owner == Owner::Contract(c);
+        if !matches!(owner.kind, ast::ExprKind::This) && entries.iter().any(own) {
+            entries.retain(own);
         }
-        Ok(f)
+        if let [f] = entries[..] {
+            return Ok(f);
+        }
+        let contract = &self.cx.decls.contracts[c].ast.name.text;
+        let message = format!("`{contract}` has several functions `{0}`, so `{0}` alone names none of them", name.text);
+        Err(self.cx.candidates(Diag::new(name.span, message), &entries))
     }
 
     /// The canonical signature of function `f`. A constant may need it before `Cx::fns` is filled.
     fn method_signature(&self, f: usize) -> Result<String, Diag> {
-        let at = self.cx.decls.fns[f];
-        let params = self.cx.tys(at.home, at.ast.params.iter().map(|p| &p.ty))?;
-        Ok(self.cx.signature(&at.ast.name.text, &params))
+        Ok(self.cx.signature(&self.cx.decls.name(Sym::Fn(f)).text, &self.cx.params(f)?))
     }
 
     /// Whether `base.f` is a function of a value, so an external call.
@@ -354,7 +474,7 @@ impl<'a> Body<'_, 'a> {
         args: &'a [ast::Expr],
         span: Span,
     ) -> Result<Expr, Diag> {
-        let f = self.method(c, name)?;
+        let Choice { function: f, known } = self.choose(name, &self.methods(c, name)?, args)?;
         let mutability = self.cx.decls.fns[f].ast.mutability;
         let declared = self.cx.decls.name(Sym::Fn(f)).span;
         let (kind, needed, rest) = if mutability <= Mutability::View {
@@ -372,7 +492,8 @@ impl<'a> Body<'_, 'a> {
             _ => Ok(()),
         })?;
         values.insert(0, target);
-        values.extend(self.arguments(name, Sym::Fn(f), args, &self.cx.fns[f].params)?);
+        self.count_arguments(name, Sym::Fn(f), args, &self.cx.fns[f].params)?;
+        values.extend(self.converted(args, &self.cx.fns[f].params, known)?);
         let method = Some(Method { signature: self.method_signature(f)? });
         Ok(builtin(Builtin::Call(Call { kind, options, method }), values, self.cx.fns[f].result.clone(), span))
     }

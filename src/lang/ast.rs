@@ -2,6 +2,7 @@
 
 use num_bigint::BigUint;
 
+pub use super::ir::Packing;
 use super::source::Span;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +114,7 @@ pub struct Contract {
     pub name: Name,
     /// The `is` list, as written.
     pub bases: Vec<Name>,
+    pub layout: Option<Box<Layout>>,
     pub consts: Vec<Const>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
@@ -124,11 +126,25 @@ pub struct Contract {
     pub span: Span,
 }
 
-/// `storage [private] name: K => V [at SLOT];`
+/// `layout packed at N`, after a contract's bases. At least one part is present.
+#[derive(Debug, Clone)]
+pub struct Layout {
+    /// `packed` or `whole`.
+    pub packing: Option<Packing>,
+    /// The slot of the first field.
+    pub base: Option<Expr>,
+    pub span: Span,
+}
+
+/// `storage [private | public [override | override(A, B)]] [transient] name: K => V [at SLOT];`
 #[derive(Debug, Clone)]
 pub struct Storage {
     pub name: Name,
     pub private: bool,
+    /// The function that reads a `public` field from outside: `external view`, with the field's name. The checker
+    /// derives its parameters, results and body from the field's type, and they are empty here.
+    pub getter: Option<Box<Function>>,
+    pub transient: bool,
     /// The mapping keys, outermost first.
     pub keys: Vec<Type>,
     pub ty: Type,
@@ -141,6 +157,7 @@ pub struct Storage {
 pub struct Event {
     pub name: Name,
     pub fields: Vec<EventField>,
+    pub anonymous: bool,
     pub span: Span,
 }
 
@@ -266,6 +283,10 @@ pub enum TypeKind {
     Named(Vec<Name>),
     /// `[T; N]`, where `N` is a constant expression.
     Array(Box<Type>, Box<Expr>),
+    /// `[T]`
+    List(Box<Type>),
+    /// `K => V`, as the type of a struct's field.
+    Map(Box<Type>, Box<Type>),
 }
 
 #[derive(Debug, Clone)]
@@ -350,6 +371,8 @@ pub enum StmtKind {
         named: bool,
     },
     Try(Box<Try>),
+    /// `delete place;`
+    Delete(Expr),
     Emit {
         event: Name,
         args: Vec<Expr>,
@@ -401,8 +424,11 @@ pub enum ExprKind {
         hex_digits: Option<usize>,
     },
     Bool(bool),
-    /// The text between the quotes.
-    Str(String),
+    /// The bytes that the literal stands for. `hex` says that the source writes `hex"…"`, which is no `string`.
+    Str {
+        bytes: Vec<u8>,
+        hex: bool,
+    },
     Name(Name),
     Caller,
     This,
@@ -416,6 +442,8 @@ pub enum ExprKind {
     },
     Conditional(Box<Expr>, Box<Expr>, Box<Expr>),
     Index(Box<Expr>, Box<Expr>),
+    /// `b[i..j]`, where either bound may be missing.
+    Slice(Box<Expr>, Option<Box<Expr>>, Option<Box<Expr>>),
     /// `e.name`: a field, `length`, a library, contract or enum member, or `super.f`, where `e` is `Super`.
     Member(Box<Expr>, Name),
     Super,

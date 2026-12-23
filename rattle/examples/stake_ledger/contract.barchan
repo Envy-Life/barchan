@@ -55,7 +55,7 @@ abstract contract Roles {
     }
 }
 
-contract StakeLedger is Roles {
+contract StakeLedger is Roles layout whole {
     storage private deposited: uint256;
     storage private bonded: uint256;
     storage private idle: address => uint256;

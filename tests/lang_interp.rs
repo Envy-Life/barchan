@@ -519,8 +519,9 @@ fn constructor_arguments_follow_the_same_rules() {
 /// The two hashes are published values: `keccak256` of two zero words, and of the word 1 then the word 0.
 #[test]
 fn storage_uses_the_documented_slots_and_canonical_words() {
-    let p = contract(
-        "storage by: uint256 => uint256;
+    let p = program(
+        "contract T layout whole {
+         storage by: uint256 => uint256;
          storage small: uint8;
          storage flag: bool;
          storage tag: bytes2;
@@ -530,7 +531,7 @@ fn storage_uses_the_documented_slots_and_canonical_words() {
          fn number() external view -> uint8 { return small; }
          fn bump() external { small += 1; }
          fn sign() external view -> int8 { return signed; }
-         fn first() external view -> bytes2 { return tag; }",
+         fn first() external view -> bytes2 { return tag; } }",
     );
     let mut m = machine(&p);
     run(&mut m, "T.put", &[n(0), n(5)]).unwrap();
@@ -661,6 +662,7 @@ fn one_function(lhs: Ty, rhs: Ty, result: Ty, value: ExprKind) -> Program {
         structs: vec![],
         enums: vec![],
         contracts: vec![],
+        packing: None,
         storage: vec![],
         events: vec![],
         errors: vec![],

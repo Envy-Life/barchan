@@ -44,6 +44,7 @@ pub fn encode_packed(values: &[(Value, &Ty)]) -> Vec<u8> {
                 out.extend(&value.encode()[WORD - usize::from(bits / 8)..]);
             }
             (Value::Bool(_) | Value::Enum(_), _) => out.push(value.encode()[WORD - 1]),
+            (Value::Parts(_), _) => todo!("RFC 0034"),
             (value, ty) => unreachable!("checked: {value:?} of {ty:?} has an ABI type"),
         }
     }

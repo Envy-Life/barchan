@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 
-use crate::lang::ast::{ContractKind, Name};
+use crate::lang::ast::{ContractKind, Name, Visibility};
 use crate::lang::source::{Diag, Span};
 
-use super::decls::{Decls, Sym, duplicate, kind};
+use super::decls::{Decls, Owner, Sym, duplicate, kind};
 
 /// The most contracts in a chain where each inherits from the next.
 const MAX_INHERITANCE: usize = 128;
@@ -15,12 +15,19 @@ const MAX_INHERITANCE: usize = 128;
 pub struct Lineage<'a> {
     /// The linearization, the contract itself first and its most base-like contract last.
     pub linear: Vec<usize>,
+    /// The direct bases, as the source lists them.
+    pub bases: Vec<usize>,
     /// What each name means inside the contract: its own members, and the inherited ones that are not private. A
-    /// function name means its most derived declaration.
+    /// function name means one of its most derived declarations, and `functions` has all of them. A field's name means the
+    /// field, also where functions have it too.
     pub members: HashMap<&'a str, Sym>,
-    /// For each function name, the declarations that this contract inherits directly: for each direct base, the
-    /// base's own declaration, or else what the base itself inherits. Solidity calls them the base functions.
-    pub inherited: HashMap<&'a str, Vec<usize>>,
+    /// The functions that each name means inside the contract, most derived first. Of those with equal parameter types,
+    /// it has only the most derived one, once `Cx::forms` is known.
+    pub functions: HashMap<&'a str, Vec<usize>>,
+    /// For each form of a function (`Cx::forms`), the declarations that this contract inherits directly: for each
+    /// direct base, the base's own declaration, or else what the base itself inherits. Solidity calls them the base
+    /// functions. Empty until the forms are known.
+    pub inherited: HashMap<usize, Vec<usize>>,
     /// The longest chain of contracts that starts here, this one included.
     depth: usize,
 }
@@ -92,8 +99,8 @@ fn visit<'a>(
     };
     let members = members(decls, c, &linear)?;
     check_arguments(decls, c, &linear)?;
-    let inherited = inherited(decls, &bases, lineages);
-    lineages[c] = Lineage { linear, members, inherited, depth };
+    let functions = functions(decls, c, &linear);
+    lineages[c] = Lineage { linear, bases, members, functions, inherited: HashMap::new(), depth };
     order.push(c);
     Ok(())
 }
@@ -121,29 +128,32 @@ fn linearize(c: usize, bases: &[usize], lineages: &[Lineage]) -> Option<Vec<usiz
     Some(linear)
 }
 
-/// `Lineage::inherited` of a contract with these direct bases.
-fn inherited<'a>(decls: &Decls<'a>, bases: &[usize], lineages: &[Lineage<'a>]) -> HashMap<&'a str, Vec<usize>> {
-    let mut inherited: HashMap<&str, Vec<usize>> = HashMap::new();
-    for &b in bases {
-        let shared = |name: &str| decls.shared_function(b, name);
-        let own = decls.contract_members[b].by_name.keys().filter_map(|name| Some((*name, shared(name)?)));
-        let passed_on = lineages[b].inherited.iter().filter(|(name, _)| shared(name).is_none());
-        let passed_on = passed_on.flat_map(|(name, functions)| functions.iter().map(|f| (*name, *f)));
-        for (name, f) in own.chain(passed_on) {
-            let list = inherited.entry(name).or_default();
-            if !list.contains(&f) {
-                list.push(f);
-            }
+/// The functions of each name that contract `c` can use, most derived first. `overload` then removes the overridden ones.
+fn functions<'a>(decls: &Decls<'a>, c: usize, linear: &[usize]) -> HashMap<&'a str, Vec<usize>> {
+    let mut functions: HashMap<&str, Vec<usize>> = HashMap::new();
+    for &k in linear {
+        for (name, own) in &decls.contract_members[k].functions {
+            let visible = own.iter().filter(|f| k == c || !decls.is_private(Sym::Fn(**f)));
+            functions.entry(name).or_default().extend(visible);
         }
     }
-    inherited
+    functions.retain(|_, all| !all.is_empty());
+    functions
+}
+
+/// The function of contract `c` that cannot share its name with a field of the contract after the first `nearer` in the
+/// linearization: one that `c` declares, or one of those `nearer` that code can call by its name alone.
+fn clashing(decls: &Decls, c: usize, nearer: &[usize], name: &str) -> Option<usize> {
+    let mut functions = nearer.iter().flat_map(|k| decls.shared_functions(*k, name).map(move |f| (*k, f)));
+    let own = decls.contract_members[c].functions.get(name).and_then(|own| own.first().copied());
+    own.or_else(|| functions.find(|(_, f)| decls.visibility(*f) != Some(Visibility::External)).map(|(_, f)| f))
 }
 
 /// Finds the meaning of every name inside contract `c`, and refuses a name with two.
 fn members<'a>(decls: &Decls<'a>, c: usize, linear: &[usize]) -> Result<HashMap<&'a str, Sym>, Diag> {
     let contract = decls.contracts[c];
     let mut members: HashMap<&str, Sym> = HashMap::new();
-    for &k in linear {
+    for (nearer, &k) in linear.iter().enumerate() {
         for &(name, sym) in &decls.contract_members[k].list {
             if k != c && decls.is_private(sym) {
                 continue;
@@ -152,12 +162,28 @@ fn members<'a>(decls: &Decls<'a>, c: usize, linear: &[usize]) -> Result<HashMap<
                 members.insert(&name.text, sym);
                 continue;
             };
-            // `overrides` checks how functions of one name relate.
-            if matches!((sym, other), (Sym::Fn(_), Sym::Fn(_))) {
-                continue;
-            }
+            let clash = match (sym, other) {
+                // `overrides` checks how functions of one name relate.
+                (Sym::Fn(_), Sym::Fn(_)) => None,
+                // As in Solidity, a public field hides the functions that it inherits. An inherited `external` function
+                // has no meaning by its name alone, so it takes no name from a field.
+                (Sym::Fn(f), Sym::Storage(i))
+                    if decls.storage[i].ast.getter.is_some() || decls.visibility(f) == Some(Visibility::External) =>
+                {
+                    None
+                }
+                (Sym::Storage(_), Sym::Fn(_)) => {
+                    let clash = clashing(decls, c, &linear[..nearer], &name.text);
+                    if clash.is_none() {
+                        members.insert(&name.text, sym);
+                    }
+                    clash.map(Sym::Fn)
+                }
+                _ => Some(other),
+            };
+            let Some(other) = clash else { continue };
             let other_name = decls.name(other);
-            return Err(if decls.contract_members[c].by_name.get(name.text.as_str()) == Some(&other) {
+            return Err(if decls.owner(other) == Owner::Contract(c) {
                 duplicate(other_name, name.span, false)
             } else {
                 let message = format!("`{}` inherits two declarations of `{}`", contract.ast.name.text, name.text);

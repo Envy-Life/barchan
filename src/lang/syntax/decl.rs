@@ -3,8 +3,9 @@
 use super::token::{Keyword, Punct, Tok, builtin_type};
 use super::{Parser, solidity_hint};
 use crate::lang::ast::{
-    Const, Constructor, Contract, ContractKind, Decl, Enum, Error, Event, EventField, File, FnKind, Function, Import,
-    ImportName, Item, Library, Mutability, Name, Override, Param, Storage, Struct, Type, TypeKind, Visibility,
+    Block, Const, Constructor, Contract, ContractKind, Decl, Enum, Error, Event, EventField, File, FnKind, Function,
+    Import, ImportName, Item, Layout, Library, Mutability, Name, Override, Packing, Param, Storage, Struct, Type,
+    TypeKind, Visibility,
 };
 use crate::lang::source::{Diag, Span};
 
@@ -91,11 +92,10 @@ impl Parser<'_> {
             Ok(ImportName { name, alias })
         })?;
         // `from` is a common parameter name, so it is a keyword only here.
-        if !(self.is(Tok::Ident) && self.text(self.span()) == "from") {
+        if !self.eat_word("from") {
             return Err(self.expected("`from`"));
         }
-        self.bump();
-        if !self.is(Tok::Str) {
+        if !matches!(self.peek(), Tok::Str { .. }) || !self.text(self.span()).starts_with('"') {
             return Err(self.expected("the imported file's path in double quotes"));
         }
         let path_span = self.bump();
@@ -117,7 +117,9 @@ impl Parser<'_> {
         let start = self.bump();
         let name = self.name("a struct's name")?;
         let fields = self.nonempty_list(Punct::LBrace, Punct::RBrace, "a struct has at least one field", |p| {
-            Ok((p.name("a field's name")?, p.annotation()?))
+            let name = p.name("a field's name")?;
+            p.expect(Punct::Colon)?;
+            Ok((name, p.field_type()?))
         })?;
         Ok(Struct { name, fields, span: start.to(self.last_span()) })
     }
@@ -196,11 +198,17 @@ impl Parser<'_> {
                 bases.push(self.name("a base contract's name")?);
             }
         }
+        let layout = if self.at_word("layout") { Some(Box::new(self.layout()?)) } else { None };
+        if let Some(layout) = layout.as_ref().filter(|_| kind != ContractKind::Contract) {
+            let message = "only a contract that is deployed has a layout: name it there";
+            return Err(Diag::new(layout.span, message));
+        }
         let open = self.expect(Punct::LBrace)?;
         let mut contract = Contract {
             kind,
             name,
             bases,
+            layout,
             consts: vec![],
             structs: vec![],
             enums: vec![],
@@ -216,6 +224,37 @@ impl Parser<'_> {
         }
         contract.span = start.to(self.bump());
         Ok(contract)
+    }
+
+    /// Whether the next token is `word`, which is an ordinary name elsewhere.
+    fn at_word(&self, word: &str) -> bool {
+        self.is(Tok::Ident) && self.text(self.span()) == word
+    }
+
+    /// Takes the next token if it is `word`.
+    fn eat_word(&mut self, word: &str) -> bool {
+        let found = self.at_word(word);
+        if found {
+            self.bump();
+        }
+        found
+    }
+
+    fn layout(&mut self) -> Result<Layout, Diag> {
+        let start = self.bump();
+        let packing = match self.text(self.span()) {
+            "packed" => Some(Packing::Packed),
+            "whole" => Some(Packing::Whole),
+            _ => None,
+        };
+        if packing.is_some() {
+            self.bump();
+        }
+        let base = if self.eat_word("at") { Some(self.head_expr()?) } else { None };
+        if packing.is_none() && base.is_none() {
+            return Err(self.expected("`packed`, `whole` or `at`"));
+        }
+        Ok(Layout { packing, base, span: start.to(self.last_span()) })
     }
 
     fn member(&mut self, contract: &mut Contract, open: Span) -> Result<(), Diag> {
@@ -256,6 +295,20 @@ impl Parser<'_> {
     fn storage(&mut self) -> Result<Storage, Diag> {
         let start = self.bump();
         let private = self.eat(Keyword::Private).is_some();
+        let public = if private { None } else { self.eat(Keyword::Public) };
+        let overrides = match self.eat(Keyword::Override) {
+            Some(span) if public.is_none() => {
+                let message = if self.is(Keyword::Public) {
+                    "`override` goes after `public`"
+                } else {
+                    "only a `public` field has a getter, which can override a function"
+                };
+                return Err(Diag::new(span, message));
+            }
+            Some(span) => Some(self.override_bases(span)?),
+            None => None,
+        };
+        let transient = *self.peek_at(1) == Tok::Ident && self.eat_word("transient");
         let name = self.name("a storage field's name")?;
         let mut ty = self.annotation()?;
         let mut keys = vec![];
@@ -263,17 +316,27 @@ impl Parser<'_> {
             keys.push(std::mem::replace(&mut ty, self.ty()?));
         }
         // `at` is a common name, so it is a keyword only here.
-        let slot = if self.is(Tok::Ident) && self.text(self.span()) == "at" {
-            self.bump();
-            Some(self.expr()?)
-        } else {
-            None
-        };
+        let slot = if self.eat_word("at") { Some(self.expr()?) } else { None };
         if !self.is(Punct::Semi) {
             return Err(self.expected(if slot.is_some() { "`;`" } else { "`=>`, `at` or `;`" }));
         }
         let end = self.bump();
-        Ok(Storage { name, private, keys, ty, slot, span: start.to(end) })
+        let span = start.to(end);
+        let getter = public.map(|public| {
+            Box::new(Function {
+                kind: FnKind::Named,
+                name: name.clone(),
+                params: vec![],
+                visibility: Some((Visibility::External, public)),
+                mutability: Mutability::View,
+                is_virtual: None,
+                overrides,
+                results: vec![],
+                body: Some(Block { stmts: vec![], span }),
+                span,
+            })
+        });
+        Ok(Storage { name, private, getter, transient, keys, ty, slot, span })
     }
 
     fn event(&mut self) -> Result<Event, Diag> {
@@ -284,8 +347,9 @@ impl Parser<'_> {
             let ty = p.annotation()?;
             Ok(EventField { name, ty, indexed: p.eat(Keyword::Indexed).is_some() })
         })?;
+        let anonymous = self.eat_word("anonymous");
         let end = self.expect(Punct::Semi)?;
-        Ok(Event { name, fields, span: start.to(end) })
+        Ok(Event { name, fields, anonymous, span: start.to(end) })
     }
 
     fn constructor(&mut self) -> Result<Constructor, Diag> {
@@ -437,6 +501,19 @@ impl Parser<'_> {
         self.ty()
     }
 
+    /// The type of a struct's field, which may be a mapping.
+    fn field_type(&mut self) -> Result<Type, Diag> {
+        self.nested(|p| {
+            let key = p.ty()?;
+            if p.eat(Punct::FatArrow).is_none() {
+                return Ok(key);
+            }
+            let value = p.field_type()?;
+            let span = key.span.to(value.span);
+            Ok(Type { kind: TypeKind::Map(Box::new(key), Box::new(value)), span })
+        })
+    }
+
     pub(super) fn ty(&mut self) -> Result<Type, Diag> {
         let start = self.span();
         match self.peek() {
@@ -454,7 +531,13 @@ impl Parser<'_> {
             Tok::Punct(Punct::LBracket) => self.nested(|p| {
                 let open = p.bump();
                 let element = p.ty()?;
-                p.expect(Punct::Semi)?;
+                if let Some(end) = p.eat(Punct::RBracket) {
+                    return Ok(Type { kind: TypeKind::List(Box::new(element)), span: start.to(end) });
+                }
+                if p.eat(Punct::Semi).is_none() {
+                    let diag = p.expected("`;` or `]`");
+                    return Err(p.note_open(diag, open));
+                }
                 let count = p.expr()?;
                 let end = p.close(Punct::RBracket, open)?;
                 Ok(Type { kind: TypeKind::Array(Box::new(element), Box::new(count)), span: start.to(end) })

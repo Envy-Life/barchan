@@ -37,6 +37,42 @@ fn refuses_statements() {
     refuses(cases::STATEMENTS, in_calls);
 }
 
+/// Compound and dynamic types go wherever a word can.
+#[test]
+fn compound_and_dynamic_types_have_no_special_places() {
+    let statements = [
+        "let x = d[0];",
+        r#"let x: bytes32 = "abc";"#,
+        "let x = bytes32(d);",
+        "let x = [s, s];",
+        "let x: [bytes; 2] = [d, d];",
+        "let x = [s; 2];",
+        "let x = abi.encode([w, w]);",
+        "let x = abi.encode(Pair { a: 1, b: 2 });",
+        "let x = abi.decode(d, Pair);",
+        "let x = IPeer.Peer.selector;",
+        "let x = Own.selector;",
+    ];
+    for statement in statements {
+        compile_ok(&in_calls(statement));
+    }
+    let members = [
+        "storage s: bytes;",
+        "storage s: string;",
+        "storage s: bytes => bool;",
+        "event E(a: bytes);",
+        "event E(a: string indexed);",
+        "struct S { a: uint8, b: bytes }",
+        "struct S { a: [string; 2] }",
+        "error E(a: [uint8; 2]);",
+        "fn f(a: [bytes; 1]) external { }",
+        "fn f() external -> [uint8; 2] { return [1, 2]; }",
+    ];
+    for member in members {
+        compile_ok(&in_contract(member));
+    }
+}
+
 #[test]
 fn refuses_members() {
     refuses(cases::MEMBERS, in_contract);

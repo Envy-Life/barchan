@@ -12,5 +12,5 @@
       "barchan": {"program": "abi-packed-struct.barchan"}
     }
   },
-  "rejects": {"reference": "9578", "barchan": "a `Pair` cannot be encoded"}
+  "rejects": {"reference": "9578", "barchan": "`Pair` has no packed encoding"}
 }

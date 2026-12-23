@@ -1,4 +1,4 @@
-contract C {
+contract C layout whole {
     storage low: uint128;
     storage mid: uint64;
 

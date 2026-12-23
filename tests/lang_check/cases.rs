@@ -45,7 +45,7 @@ pub const EXPRESSIONS: &[(&str, &str)] = &[
     ("let x = [w; 0];", "contract.barchan:7:13: an array length must be from 1 to 1024, not 0"),
     ("let x = [w; 1025];", "contract.barchan:7:13: an array length must be from 1 to 1024, not 1025"),
     ("let x = [[w; 1024]; 5];", "contract.barchan:7:9: this value holds 5120 words, and the most is 4096"),
-    ("let x = [w; w];", "contract.barchan:7:13: this is not a constant expression"),
+    ("let x: [uint256; 2] = [w; w];", "contract.barchan:7:27: this is not a constant expression"),
     (
         "let x = S { a: 1 };",
         r#"contract.barchan:7:9: `S` also needs `b`
@@ -313,20 +313,24 @@ pub const MEMBERS: &[(&str, &str)] = &[
   contract.barchan:2:4: declared here"#,
     ),
     (
-        "fn f(a: [uint8; 2]) external { }",
-        "contract.barchan:2:9: a parameter of an entry point must be a word type, `bytes` or `string`",
+        "struct M { m: uint8 => bool } fn f(a: M) external { }",
+        "contract.barchan:2:39: `M` holds a mapping, so it exists only in storage and has no value",
     ),
     (
         "event E(a: uint8 indexed, b: uint8 indexed, c: uint8 indexed, d: uint8 indexed);",
         "contract.barchan:2:63: an event has at most 3 indexed fields",
     ),
-    ("event E(a: [uint8; 1]);", "contract.barchan:2:12: an event field must be a word type"),
+    (
+        "struct M { m: uint8 => bool } event E(a: [M]);",
+        "contract.barchan:2:42: `[M]` holds a mapping, so it exists only in storage and has no value",
+    ),
     (
         "event E(a: uint8, a: uint8);",
         r#"contract.barchan:2:19: `a` is already declared
   contract.barchan:2:9: the other declaration"#,
     ),
-    ("storage s: uint8 => [uint8; 2];", "contract.barchan:2:21: a stored value must be a word type"),
+    ("storage s: [uint8; 2] => bool;", "contract.barchan:2:12: a mapping key must be a word type, `bytes` or `string`"),
+    ("storage transient t: [uint8; 2];", "contract.barchan:2:22: a transient field holds one word"),
     (
         "storage s: uint8; storage s: uint8;",
         r#"contract.barchan:2:27: `s` is already declared
@@ -357,9 +361,8 @@ pub const MEMBERS: &[(&str, &str)] = &[
         "contract.barchan:2:55: bind the array with `let` before taking its length",
     ),
     (
-        "constructor(a: [uint8; 2]) { }",
-        "contract.barchan:2:16: a constructor's parameter in a contract that is not abstract must be a word type, \
-         `bytes` or `string`",
+        "struct M { m: uint8 => bool } constructor(a: M) { }",
+        "contract.barchan:2:46: `M` holds a mapping, so it exists only in storage and has no value",
     ),
     (
         "const N: uint8 = 2; fn f(a: [bool; N]) internal pure -> bool { return a[N - 1] || a[N]; }",
@@ -503,8 +506,17 @@ contract A is Base { fn f() external { Base.x = 1; } }"#,
     ),
     (
         "struct S { a: T } struct T { b: [S; 2] } contract C { }",
-        r#"contract.barchan:1:34: struct `S` contains itself
+        r#"contract.barchan:1:34: struct `S` contains itself; it may not, even in an array or a mapping
   contract.barchan:1:8: the struct is declared here"#,
+    ),
+    (
+        "struct S { a: uint8 => S } contract C { }",
+        r#"contract.barchan:1:24: struct `S` contains itself; it may not, even in an array or a mapping
+  contract.barchan:1:8: the struct is declared here"#,
+    ),
+    (
+        "abstract contract A layout packed at 5 { storage a: uint256; } contract C is A { }",
+        "contract.barchan:1:21: only a contract that is deployed has a layout: name it there",
     ),
     (
         "struct S { a: bool, a: bool } contract C { }",
@@ -518,7 +530,7 @@ contract A is Base { fn f() external { Base.x = 1; } }"#,
     ),
     (
         "library L { fn f() { } fn f() { } } contract C { }",
-        r#"contract.barchan:1:27: `f` is already declared, and functions cannot be overloaded
+        r#"contract.barchan:1:27: `f` is already declared with these parameter types
   contract.barchan:1:16: the other declaration"#,
     ),
     (

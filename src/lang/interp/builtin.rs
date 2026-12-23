@@ -146,6 +146,7 @@ impl<'p> Run<'_, 'p> {
         // The only argument of most of them. `EncodeWithSelector` starts with the selector.
         let first = || values[0].clone();
         Ok(match op {
+            Builtin::ByteAt | Builtin::Slice { .. } | Builtin::Concat => todo!("RFC 0034"),
             Builtin::BlockHash => hash(self.block_hash(&first().amount())?),
             Builtin::BlobHash => {
                 let index = usize::try_from(first().amount()).ok();
@@ -170,6 +171,7 @@ impl<'p> Run<'_, 'p> {
                 Value::Address(signer)
             }
             Builtin::Text(bytes) => Value::Data(bytes.clone()),
+            Builtin::Length if !args[0].ty.is_dynamic() => todo!("RFC 0034"),
             Builtin::Length => number(first().data().len()),
             Builtin::Encode => Value::Data(self.sized(abi::encode(&values))?),
             Builtin::EncodePacked => {

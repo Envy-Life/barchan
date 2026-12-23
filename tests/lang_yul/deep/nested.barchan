@@ -9,7 +9,7 @@ fn h0(v1: [S; 2], mut v2: Q) pure -> S {
 fn h1(mut v5: [S; 2]) pure -> (bytes1, [S; 2]) {
     return (((bytes1(0x17) | bytes1(0xae)) ^ bytes1(bytes16(0x3626d33c2dc58c3d053538ec35f7e722))), [S { c: v5[0].c, a: v5[1].a, b: v5[1].b }, S { b: v5[1].b, c: v5[(uint256(2) * uint256(2)) % 2].c, a: v5[0].a }]);
 }
-contract Fuzz {
+contract Fuzz layout whole {
     storage small: uint8;
     storage mode: Mode;
     storage tag: bytes4;

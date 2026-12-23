@@ -183,10 +183,19 @@ impl Parser<'_> {
                 }
                 Tok::Punct(Punct::LBracket) => {
                     let open = self.bump();
-                    let index = self.with_structs(true, Self::tree)?;
+                    let bound = |p: &mut Self| p.with_structs(true, Self::tree);
+                    let first = if self.is(Punct::DotDot) { None } else { Some(bound(self)?) };
+                    let slice = self.eat(Punct::DotDot).is_some();
+                    let second = if slice && !self.is(Punct::RBracket) { Some(bound(self)?) } else { None };
                     let end = self.close(Punct::RBracket, open)?;
-                    let below = base.height.max(index.height);
-                    Tree::node(ExprKind::Index(Box::new(base.expr), Box::new(index.expr)), start.to(end), below)?
+                    let height = |t: &Option<Tree>| t.as_ref().map_or(0, |t| t.height);
+                    let below = base.height.max(height(&first)).max(height(&second));
+                    let boxed = |t: Option<Tree>| t.map(|t| Box::new(t.expr));
+                    let kind = match (first, slice) {
+                        (Some(index), false) => ExprKind::Index(Box::new(base.expr), Box::new(index.expr)),
+                        (first, _) => ExprKind::Slice(Box::new(base.expr), boxed(first), boxed(second)),
+                    };
+                    Tree::node(kind, start.to(end), below)?
                 }
                 Tok::Punct(Punct::Dot) => {
                     let last = &self.tokens[self.at - 1];
@@ -257,16 +266,7 @@ impl Parser<'_> {
         let span = self.span();
         let kind = match self.peek() {
             Tok::Int { value, hex_digits } => ExprKind::Int { value: value.clone(), hex_digits: *hex_digits },
-            Tok::Str => {
-                let text = self.text(span);
-                let text = &text[1..text.len() - 1];
-                if let Some(at) = text.find('\\') {
-                    let start = span.start + 1 + at as u32;
-                    let message = "a string has no escapes; it holds the characters between its quotes";
-                    return Err(Diag::new(Span { start, end: start + 1, ..span }, message));
-                }
-                ExprKind::Str(text.to_string())
-            }
+            Tok::Str { bytes, hex } => ExprKind::Str { bytes: bytes.clone(), hex: *hex },
             Tok::Keyword(Keyword::New) => {
                 self.bump();
                 let name = self.name("the contract to create")?;

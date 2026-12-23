@@ -126,6 +126,8 @@ impl Types<'_> {
             Ty::Contract(i) => format!("contract {}", plain(&self.program.contracts[*i])),
             Ty::Struct(i) => self.structs[*i].get_or_init(|| self.layout(*i)).clone(),
             Ty::Array(element, len) => format!("[{};{len}]", self.text(element)),
+            Ty::List(element) => format!("[{}]", self.text(element)),
+            Ty::Map(key, value) => format!("{{{}=>{}}}", self.text(key), self.text(value)),
             Ty::Unit => "()".to_owned(),
             Ty::Tuple(types) => format!("({})", self.list(types)),
             word => self.program.abi_name(word),
@@ -249,6 +251,12 @@ impl<'a> Writer<'a> {
                 w.expr(array);
                 w.block(body);
             }),
+            StmtKind::Push { place, value } => self.list("push", |w| {
+                w.place(place);
+                value.iter().for_each(|e| w.expr(e));
+            }),
+            StmtKind::Pop(place) => self.list("pop", |w| w.place(place)),
+            StmtKind::Delete(place) => self.list("delete", |w| w.place(place)),
             StmtKind::Break => self.list("break", |_| {}),
             StmtKind::Continue => self.list("continue", |_| {}),
             StmtKind::Return(value) => self.list("return", |w| value.iter().for_each(|e| w.expr(e))),
@@ -288,12 +296,13 @@ impl<'a> Writer<'a> {
                 w.local(*local);
                 path.iter().for_each(|p| w.projection(p));
             }),
-            Place::Storage { field, keys } => {
+            Place::Storage { field, keys, path } => {
                 let f = &self.types.program.storage[*field];
                 self.list("storage", |w| {
                     w.word(&format!("{}.{}@{}", plain(&f.contract), f.name, f.slot));
                     w.word(&format!("{}=>{}", w.types.list(&f.keys), w.types.text(&f.ty)));
                     w.exprs(keys);
+                    path.iter().for_each(|p| w.projection(p));
                 });
             }
         }
@@ -301,6 +310,8 @@ impl<'a> Writer<'a> {
 
     fn projection(&mut self, p: &Projection) {
         match p {
+            Projection::Element(index) => self.list("element", |w| w.expr(index)),
+            Projection::Key(key) => self.list("key", |w| w.expr(key)),
             Projection::Field(i) => self.word(&format!(".{i}")),
             Projection::Index { index, len } => self.list("index", |w| {
                 w.word(&len.to_string());
@@ -342,6 +353,10 @@ impl<'a> Writer<'a> {
             Builtin::Ecrecover => "ecrecover",
             Builtin::Text(_) => "text",
             Builtin::Length => "length",
+            Builtin::ByteAt => "byte-at",
+            Builtin::Slice { open: false } => "slice",
+            Builtin::Slice { open: true } => "slice-open",
+            Builtin::Concat => "concat",
             Builtin::Encode => "encode",
             Builtin::EncodePacked => "encode-packed",
             Builtin::EncodeCall(_) => "encode-call",
@@ -386,6 +401,11 @@ impl<'a> Writer<'a> {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Const(value) => self.list("const", |w| w.word(&value.to_string())),
+            ExprKind::RepeatList(value, length) => self.list("repeat-list", |w| {
+                w.expr(value);
+                w.expr(length);
+            }),
+            ExprKind::StoredLength(place) => self.list("stored-length", |w| w.place(place)),
             ExprKind::Load(place) => self.list("load", |w| w.place(place)),
             ExprKind::Project(value, projection) => self.list("project", |w| {
                 w.expr(value);

@@ -69,6 +69,7 @@ impl Lower<'_> {
             Builtin::Ripemd160 => "ripemd160_bytes",
             Builtin::Ecrecover => "recover_signer",
             Builtin::Length => "mload",
+            Builtin::ByteAt | Builtin::Slice { .. } | Builtin::Concat => todo!("RFC 0034"),
             Builtin::Sig => {
                 // Reading past the end of calldata gives zeros.
                 let first = Y::call("calldataload", [Y::num(0)]);

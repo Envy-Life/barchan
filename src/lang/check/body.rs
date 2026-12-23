@@ -69,6 +69,10 @@ impl<'c, 'a> Body<'c, 'a> {
 
     /// Checks function `f`. The body is empty when the declaration has none.
     pub fn function(cx: &'c Cx<'a>, f: usize) -> Result<(Vec<ir::Local>, Vec<ir::Stmt>), Diag> {
+        if cx.decls.getters.contains_key(&f) {
+            // `link` writes it, because it depends on the deployed contract's layout.
+            return Ok((vec![], vec![]));
+        }
         let at = cx.decls.fns[f];
         let signature = &cx.fns[f];
         let role = Role::Function {
@@ -235,7 +239,9 @@ impl<'c, 'a> Body<'c, 'a> {
 
     pub fn ty(&mut self, ty: &'a ast::Type) -> Result<Ty, Diag> {
         let (cx, home) = (self.cx, self.home);
-        cx.sized(home, ty, &mut |e| self.length(e)).map(|s| s.ty)
+        let resolved = cx.sized(home, ty, &mut |e| self.length(e))?.ty;
+        cx.require_value(&resolved, ty.span)?;
+        Ok(resolved)
     }
 
     fn block(&mut self, block: &'a ast::Block) -> Result<Vec<ir::Stmt>, Diag> {
@@ -296,8 +302,19 @@ impl<'c, 'a> Body<'c, 'a> {
                 };
                 StmtKind::OpAssign { place, op: *op, value }
             }
+            ast::StmtKind::Delete(target) => {
+                let (place, ty) = self.place(target)?;
+                if matches!(ty, Ty::Map(..)) {
+                    return Err(Diag::new(target.span, "a mapping has no list of its keys, so it cannot be deleted"));
+                }
+                StmtKind::Delete(place)
+            }
             ast::StmtKind::Expr(e) => {
                 let ast::ExprKind::Call(callee, args) = &e.kind else { unreachable!("the parser admits only calls") };
+                if let Some(kind) = self.resize(callee, args, e.span)? {
+                    out.push(ir::Stmt { kind, span: stmt.span });
+                    return Ok(());
+                }
                 let value = self.call(e, callee, args)?;
                 // A conversion to the type that a call already has leaves only the call in `value`.
                 if self.is_conversion(callee)? {
@@ -320,7 +337,7 @@ impl<'c, 'a> Body<'c, 'a> {
             }
             ast::StmtKind::ForEach { name, array, body } => {
                 let array = self.typed(array, None)?;
-                let Ty::Array(element, _) = array.ty.clone() else {
+                let (Ty::Array(element, _) | Ty::List(element)) = array.ty.clone() else {
                     let message = format!("`for` needs an array or a range, not `{}`", self.cx.show(&array.ty));
                     return Err(Diag::new(array.span, message));
                 };
@@ -462,8 +479,55 @@ impl<'c, 'a> Body<'c, 'a> {
         }
     }
 
+    /// Checks `a.push(e)`, `a.push()` or `a.pop()` on an array in storage. `None` when the call is something else.
+    fn resize(&mut self, callee: &'a ast::Expr, args: &'a [ast::Expr], span: Span) -> Result<Option<StmtKind>, Diag> {
+        let ast::ExprKind::Member(base, name) = &callee.kind else { return Ok(None) };
+        if !matches!(name.text.as_str(), "push" | "pop") || self.is_super_or_namespace(base)? {
+            return Ok(None);
+        }
+        let mut root = &**base;
+        while let ast::ExprKind::Member(inner, _) | ast::ExprKind::Index(inner, _) = &root.kind {
+            root = inner;
+        }
+        let ast::ExprKind::Name(variable) = &root.kind else { return Ok(None) };
+        let local = self.local(&variable.text).is_some();
+        if !local && !matches!(self.cx.lookup(self.home, &variable.text), Some(Sym::Storage(_))) {
+            return Ok(None);
+        }
+        let Post::Place(_, Ty::List(_)) = self.postfix(base, Access::Read)? else { return Ok(None) };
+        if local {
+            let message = format!("only an array in storage has `{}`; `[e; n]` makes one of any length", name.text);
+            return Err(Diag::new(name.span, message));
+        }
+        let (place, ty) = self.place(base)?;
+        let Ty::List(element) = ty else { unreachable!("the type was just read") };
+        Ok(Some(match (name.text.as_str(), args) {
+            ("push", []) => StmtKind::Push { place, value: None },
+            ("push", [value]) => {
+                self.cx.require_value(&element, value.span)?;
+                StmtKind::Push { place, value: Some(self.expect(value, &element)?) }
+            }
+            ("pop", []) => StmtKind::Pop(place),
+            _ => {
+                let message = format!("`{}` does not take {} arguments", name.text, args.len());
+                return Err(Diag::new(span, message));
+            }
+        }))
+    }
+
+    fn is_super_or_namespace(&self, e: &ast::Expr) -> Result<bool, Diag> {
+        Ok(matches!(e.kind, ast::ExprKind::Super) || self.namespace(e)?.is_some())
+    }
+
     /// Resolves the target of an assignment to a place that may change.
     fn target(&mut self, e: &'a ast::Expr) -> Result<(Place, Ty), Diag> {
+        let (place, ty) = self.place(e)?;
+        self.cx.require_value(&ty, e.span)?;
+        Ok((place, ty))
+    }
+
+    /// Resolves an expression to a place that may change. Its type may be storage-only.
+    fn place(&mut self, e: &'a ast::Expr) -> Result<(Place, Ty), Diag> {
         let (place, ty) = match self.postfix(e, Access::Write)? {
             Post::Place(place, ty) => (place, ty),
             Post::Mapping { field, keys } => return Err(self.missing_keys(field, keys.len(), e.span)),

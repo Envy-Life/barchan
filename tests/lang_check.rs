@@ -5,12 +5,18 @@
 
 #[path = "lang_check/cases.rs"]
 mod cases;
+#[path = "lang_check/data.rs"]
+mod data;
 #[path = "lang_check/evm.rs"]
 mod evm;
+#[path = "lang_check/getters.rs"]
+mod getters;
 #[path = "common/lang.rs"]
 mod lang_common;
 #[path = "lang_check/limits.rs"]
 mod limits;
+#[path = "lang_check/overloads.rs"]
+mod overloads;
 #[path = "lang_check/solc.rs"]
 mod solc;
 #[path = "lang_check/solc_evm.rs"]
@@ -161,7 +167,7 @@ fn entry<'p>(program: &'p Program, name: &str) -> &'p str {
 const DIAMOND: &str = r#"
 import { Left } from "left.barchan";
 import { Right } from "right.barchan";
-contract Leaf is Left, Right {
+contract Leaf is Left, Right layout whole {
     storage leaf: uint8;
     fn trace(x: uint256) internal override(Left, Right) -> uint256 { return super.trace(x * 10 + 4); }
     fn run() external -> uint256 { return trace(0); }

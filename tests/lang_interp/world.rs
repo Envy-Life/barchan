@@ -319,7 +319,7 @@ fn a_callback_sees_earlier_writes_at_once() {
 
 #[test]
 fn a_static_call_refuses_every_effect() {
-    let child = "contract Child { }";
+    let child = "contract Child layout whole { }";
     let root = "import { Child } from \"child.barchan\";
         contract T {
             storage n: uint256;
@@ -549,7 +549,7 @@ const FACTORY: &str = "import { Child } from \"child.barchan\";
         fn poor() external -> bytes { try new Child{value: 101}(1, \"\") { return \"made\"; } catch (data) { return data; } }
         fn code() external pure -> bytes { return Child.creationCode; }
     }";
-const CHILD: &str = "contract Child {
+const CHILD: &str = "contract Child layout whole {
         storage k: uint8;
         storage by: address;
         storage size: uint256;
@@ -1025,7 +1025,7 @@ fn a_call_evaluates_its_parts_in_order() {
             fn low(a: address) external { to(a).call{value: at(1), gas: at(2) * 1_000_000}(abi.encode(at(3))); }
             fn make() external { new Child{salt: bytes32(at(0)), value: at(1)}(at(2), at(3)); }
         }";
-    let child = "contract Child { constructor(a: uint256, b: uint256) payable { } }";
+    let child = "contract Child layout whole { constructor(a: uint256, b: uint256) payable { } }";
     let p = check_files(&[("contract.barchan", root), ("child.barchan", child)]).unwrap();
     let mut w = world(&p);
     w.set_bytecode(bytecode);

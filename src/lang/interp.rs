@@ -201,7 +201,8 @@ impl<'p> Machine<'p> {
             functions.iter().position(|f| f.name == name).ok_or_else(|| RunError::UnknownFunction(name.to_owned()))?;
         let f = &functions[id];
         let results = f.result.components();
-        if f.param_types().any(Ty::is_dynamic) || results.iter().any(Ty::is_dynamic) && !results.iter().all(Ty::is_abi)
+        if f.param_types().any(Ty::is_dynamic)
+            || results.iter().any(Ty::is_dynamic) && !results.iter().all(Ty::is_simple)
         {
             return Err(RunError::Arguments(format!("`{name}` takes or gives values without a plain word layout")));
         }

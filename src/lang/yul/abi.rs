@@ -220,7 +220,9 @@ pub fn encode(out: &mut Vec<S>, at: &Y, values: Vec<(Y, &Ty)>, temporary: impl F
     let mut end = Cursor::new(at.clone().plus(head), temporary);
     for (i, (y, ty)) in values.into_iter().enumerate() {
         let to = at.clone().offset(i);
-        if ty.is_dynamic() {
+        if !ty.is_simple() {
+            todo!("RFC 0034");
+        } else if ty.is_dynamic() {
             out.push(run("mstore", [to, distance(at, &end.at)]));
             end.append(out, "append_bytes", y);
         } else {
@@ -243,7 +245,8 @@ pub fn encode_packed(out: &mut Vec<S>, at: &Y, values: Vec<(Y, &Ty)>, temporary:
             Ty::Uint(bits) | Ty::Int(bits) => usize::from(bits / 8),
             Ty::Bool | Ty::Enum(_) => 1,
             Ty::Address | Ty::Contract(_) => 20,
-            Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("checked: an ABI type"),
+            Ty::Struct(_) | Ty::Array(..) | Ty::List(_) => todo!("RFC 0034"),
+            Ty::Map(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("checked: an ABI type"),
         };
         // What the word holds beyond the value's own bytes is overwritten or never read.
         let left = if matches!(ty, Ty::Bytes(_)) || bytes == 32 { y } else { shl(256 - 8 * bytes, y) };
@@ -264,6 +267,9 @@ pub fn require_head(data: &Y, count: usize) -> S {
 
 /// Value `i` of the encoding in the `bytes` at `data`, or an empty revert when it is not one of `ty`.
 pub fn decode(p: &Program, helpers: &mut Helpers, data: &Y, i: usize, ty: &Ty) -> Y {
+    if !ty.is_simple() {
+        todo!("RFC 0034");
+    }
     let word = Y::load(data.clone().offset(1 + i));
     if ty.is_dynamic() { Y::call("nested_bytes", [data.clone(), word]) } else { ops::canonical(p, helpers, ty, word) }
 }

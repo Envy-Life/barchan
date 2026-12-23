@@ -1,4 +1,4 @@
-contract C {
+contract C layout whole {
     enum State { Draft, Open, Sold, Void }
     storage state: State;
     storage bids: uint8;
