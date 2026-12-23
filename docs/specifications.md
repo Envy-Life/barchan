@@ -148,7 +148,7 @@ target/debug/barchan verify rattle/examples/tariff --evidence /tmp/bundle --requ
 | `source_proof`, `verdict_mir_correspondence`, `guard_proof` | Rattle proved the imported items again, from the reviewer's sources. Without items these are `unchecked` with the code `NO_RATTLE_ITEMS`, which fails nothing. |
 | `artifact_reproduction` | With the pinned `solc`, the reviewer's sources give the same ABI, Yul and bytecode under the profile that the evidence names. |
 | `lean_runtime_proof` | The creation and runtime code do what the reviewer's `SPEC` says. A packaged proof is replayed; without one, `verify` searches. |
-| `deployment_check` | The code at the address is that runtime. |
+| `deployment_check` | The code at the address is that runtime. If the program has [immutables](language.md#contracts), it is that runtime apart from their places, and the claim lists the value in each. Nothing says what the values should be, so compare them yourself. |
 
 The Lean claim shows the specification's text and digest, the theorem, the calls it covers, its assumptions, and the source functions and items behind each entry point. Its code is that of `spec.sh` below, or one of these:
 
@@ -209,11 +209,12 @@ In a `SPEC` a field is the value of a whole slot, an argument or a result is one
 
 - a field or a mapping entry narrower than 32 bytes under `layout packed`, alone in its slot or not, because a write keeps the slot's other bytes;
 - a transient field;
+- an immutable, because the creation code writes its value into the runtime, and a theorem is about one exact runtime;
 - two fields of one name, such as a private field of a base and one of the contract, because a specification names a field without its contract;
 - a field, a mapping key, an argument, a result or an event field that is an array, a struct, `string` or `bytes`;
 - an anonymous event that the contract emits.
 
-`build.json` lists these reasons under `coverage.lean_runtime_theorem.unmodelled`, except the one about names, which `spec.sh` finds itself. As [for value](#contracts-that-take-value-or-other-selectors), `barchan verify` finds them in the reviewer's sources, and `spec.sh` reads `build.json` only to say so early. Without the list, a packed field or an anonymous event ends with `PROOF_DIFFERS`.
+`build.json` lists these reasons under `coverage.lean_runtime_theorem.unmodelled`, except the one about names, which `spec.sh` finds itself. As [for value](#contracts-that-take-value-or-other-selectors), `barchan verify` finds them in the reviewer's sources, and `spec.sh` reads `build.json` only to say so early. Without the list, a packed field or an anonymous event ends with `PROOF_DIFFERS`, and an immutable with `PROOF_UNSUPPORTED` for `create`.
 
 ## What is supported
 

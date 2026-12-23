@@ -31,7 +31,7 @@ A crate with a `contract.barchan` holds a program in [the Barchan language](lang
 | Load | `lang::load` | Imports, their paths and cycles |
 | Check | `lang::check` | Names, types, conversions, visibility, mutability and inheritance. `check::builtin` owns calls, creation, encoding and what the language says about the chain, and `check::link` the contracts that each contract holds. The result, `lang::ir`, is fully explicit |
 | Lower | `lang::yul` | The Yul object for one solc profile, using `codegen::body` for the proved items. For the optimizer it also leaves out checks that gas makes unreachable (`memory::BOUNDED`) and passes calldata and replies on without a copy (`yul::forward`) |
-| Publish | `lang::publish` | `build/6`: the sources, the entry table, the digests of each function's text and meaning, and what has no proof |
+| Publish | `lang::publish` | `build/6`: the sources, the entry table, the digests of each function's text and meaning, and what has no proof. For a program with immutables also their places in the runtime |
 | Run on the host | `lang::interp` | A second implementation of the language, for tests only |
 
 One program is one deployed contract. The contracts that it creates are complete programs of their own in `ir::Program::children`, so their code is generated and published as part of it.

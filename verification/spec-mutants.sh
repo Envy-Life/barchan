@@ -722,6 +722,28 @@ for storage in 'transient lock: uint256' 'note: string'; do
   control "$name" 'PROOF_UNSUPPORTED: ' 'the field .(lock. is transient|note. holds .string.)' "$work/$name/default/c" "$work/shape/c/SPEC"
 done
 
+# An immutable is zero in runtime.hex. So a specification can be right about those bytes, but not about what the
+# creation code installs.
+contract immutable 'contract Limit {
+    immutable cap: uint256;
+    constructor() { cap = 5; }
+    fn limit() external view -> uint256 { return cap; }
+}' 'specification Limit
+create() { }
+call limit() -> (uint256) { return 0 }'
+build immutable
+limit=$work/immutable/default/c
+control immutable 'PROOF_UNSUPPORTED: ' 'the immutable .cap. is in the code' "$limit" "$work/immutable/c/SPEC"
+# Each of the two sections of the manifest is enough for that.
+hide_immutable() { # NAME FILTER
+  cp -r "$limit" "$work/$1"
+  jq "$2" "$limit/build.json" >"$work/$1/build.json"
+}
+hide_immutable immutable-listed 'del(.coverage.lean_runtime_theorem.unmodelled)'
+control immutable-listed 'PROOF_UNSUPPORTED: ' 'the immutable .cap. is in the code' "$work/immutable-listed" "$work/immutable/c/SPEC"
+hide_immutable immutable-hidden 'del(.coverage.lean_runtime_theorem.unmodelled, .immutables, .immutableReferences)'
+control immutable-hidden 'PROOF_UNSUPPORTED: create: ' . "$work/immutable-hidden" "$work/immutable/c/SPEC"
+
 # --- 6. Saved proofs that are for something else or are damaged. ---------------------------------
 "$prover" search "$work/allowance_token/c/SPEC" "$token" "$work/token-proof" >/dev/null
 # The constructor checks `first` twice, so only the creation bytes differ, and the specification is still right.

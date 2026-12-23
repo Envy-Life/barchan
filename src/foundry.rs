@@ -39,6 +39,10 @@
 //! **Chosen slots and contract types.** A field `at` a slot is listed with that slot, in decimal as solc writes every
 //! slot, and in slot order. A contract type is `contract Name`, whose identifier has no AST number either.
 //!
+//! **Immutables.** `deployedBytecode.immutableReferences` has the places that the creation code fills in, as solc's
+//! does, and `object` has zeros there. solc names an immutable by the number of its declaration in the AST; without one,
+//! the key is `Contract.name`.
+//!
 //! **Created contracts.** `children` gives the ABI, the selectors and the layout of each contract that a program
 //! creates. It is absent for a program that creates none. Their code is data after the program's own instructions, and
 //! a map covers only those, so no map covers it.
@@ -58,7 +62,7 @@ use crate::declare::origins::{BodyOrigins, Origins, Span};
 use crate::lang::ir::{Program, Region};
 use crate::lang::publish;
 use crate::mir::ir::IntTy;
-use crate::tools::solc::{self, Mapped, MappedCode, Profile};
+use crate::tools::solc::{self, Mapped, MappedCode, Profile, immutable_references_json};
 use crate::wrapper::Wrapper;
 
 /// The schema of the artifact.
@@ -113,6 +117,11 @@ pub fn program_artifact(p: &publish::Published, solc: &Path) -> Result<Value> {
     let source_name = format!("{}.yul", p.name);
     let mapped = solc::compile_mapped(solc, &source_name, p.object(), &map_lines(&source_name, p.yul()), p.profile)?;
     check_mapped(&mapped, &p.name, &p.creation, &p.runtime, p.profile)?;
+    ensure!(
+        mapped.immutables == p.immutables,
+        "build.json does not say where the runtime of {} holds its immutables",
+        p.name
+    );
     let contract = format!("{source_name}:{}", p.object());
     let mut artifact = assemble(Parts {
         object: p.object(),
@@ -257,7 +266,7 @@ fn assemble(parts: Parts) -> Result<Value> {
     let code = |c: &MappedCode| json!({ "object": format!("0x{}", hex::encode(&c.code)), "sourceMap": c.source_map, "linkReferences": {} });
     let mut deployed = code(&mapped.runtime);
     deployed["sourceMap"] = runtime_map.into();
-    deployed["immutableReferences"] = json!({});
+    deployed["immutableReferences"] = immutable_references_json(&mapped.immutables);
     Ok(json!({
         "schema": SCHEMA,
         "contractName": object,
