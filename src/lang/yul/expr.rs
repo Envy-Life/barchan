@@ -9,40 +9,47 @@
 //!   free to read again (`is_simple`) where it is, because an expression changes no local or temporary.
 //! - `snapshot`, when it must outlive an assignment to a local. This copies everything but a literal.
 //!
-//! A struct or array is a pointer to its words. The pointer stays valid, and its words unchanged, until the end
-//! of the statement: expressions never assign to locals, and each temporary has its own place in the frame.
+//! A `[T]`, `bytes` or `string` is one word, the pointer that `memory` describes. A struct or array is a pointer to its
+//! words. The pointer stays valid, and its words unchanged, until the end of the statement: expressions never assign to
+//! locals, and each temporary has its own place in the frame.
 
 use super::effects::{self, Effects};
 use super::func::{Lower, Results, Word};
+use super::memory::in_one_word;
 use super::ops;
+use super::storage::{self, Location};
 use super::tree::{S, Y, run};
 use crate::lang::ir::{BinOp, Expr, ExprKind, Place, Projection, Ty};
 
 impl Lower<'_> {
-    /// A word, or the pointer to a struct or array.
-    ///
-    /// `bytes` and `string` count as words here and in `func`: each is one, the pointer that `abi` describes. So
-    /// `Ty::is_simple` tells what is one word on the stack.
+    /// One word (`in_one_word`), or the pointer to a struct or array.
     pub(super) fn value(&mut self, e: &Expr) -> Y {
-        match &e.ty {
-            Ty::List(_) => todo!("RFC 0034"),
-            ty if ty.is_simple() => self.word(e),
-            _ => self.pointer(e),
-        }
+        if in_one_word(&e.ty) { self.word(e) } else { self.pointer(e) }
     }
 
     pub(super) fn word(&mut self, e: &Expr) -> Y {
         match &e.kind {
             ExprKind::Const(n) => ops::literal(n),
             ExprKind::Builtin { op, args } => self.builtin(op, args, &e.ty).pop().expect("checked: one value"),
-            ExprKind::RepeatList(..) | ExprKind::StoredLength(_) => todo!("RFC 0034"),
+            ExprKind::RepeatList(value, count) => {
+                let mut args = self.operands([value.as_ref(), count]);
+                if in_one_word(&value.ty) {
+                    return Y::call("repeat_word", args);
+                }
+                args.push(Y::num(32 * self.p.words(&value.ty)));
+                Y::call("repeat_words", args)
+            }
+            ExprKind::StoredLength(place) => {
+                let at = self.locate(place);
+                storage::length(&at, self.place_type(place))
+            }
             ExprKind::Caller => Y::call("caller", []),
             ExprKind::This => Y::call("address", []),
             ExprKind::Load(Place::Local { local, path }) if path.is_empty() => self.word_loc(*local).read(),
             ExprKind::Load(Place::Local { .. }) | ExprKind::Project(..) => Y::load(self.pointer(e)),
-            ExprKind::Load(Place::Storage { field, keys, .. }) => {
-                let slot = self.slot(*field, keys);
-                self.load_slot(*field, slot)
+            ExprKind::Load(place @ Place::Storage { .. }) => {
+                let at = self.locate(place);
+                at.load(self.p, self.helpers, &e.ty)
             }
             ExprKind::Unary(op, a) => {
                 let y = self.word(a);
@@ -81,6 +88,15 @@ impl Lower<'_> {
             }
             ExprKind::Call { function, args } => self.call(*function, args, None),
             ExprKind::Item { item, args } => self.item(*item, args),
+            ExprKind::Array(values) if !values.is_empty() && matches!(e.ty, Ty::List(_)) => {
+                let words = self.p.words(&values[0].ty);
+                let list = self.snapshot(Y::call("allocate_list", [Y::num(values.len()), Y::num(32 * words)]));
+                for (i, value) in values.iter().enumerate() {
+                    let at = list.clone().offset(1 + i * words);
+                    self.scoped(|l| l.evaluate_into(&at, value));
+                }
+                list
+            }
             ExprKind::Struct(_) | ExprKind::Array(_) | ExprKind::Repeat(_) | ExprKind::Tuple(_) => {
                 unreachable!("checked: a word-typed expression")
             }
@@ -107,7 +123,7 @@ impl Lower<'_> {
     }
 
     /// Binds `y` if evaluating it above `beside` other words needs too much of the stack.
-    fn shallow(&mut self, y: Y, beside: usize) -> Y {
+    pub(super) fn shallow(&mut self, y: Y, beside: usize) -> Y {
         let limit = if self.spill { 6 } else { 8 };
         if y.need() + beside > limit { self.bind(y) } else { y }
     }
@@ -133,9 +149,11 @@ impl Lower<'_> {
             ExprKind::Load(place @ Place::Local { .. }) => self.place_pointer(place),
             ExprKind::Project(base, proj) => {
                 let effects = effects::of(self.p, base);
-                let y = self.pointer(base);
+                let y = self.value(base);
                 self.project(y, effects, &base.ty, proj).0
             }
+            // What a call returned or `abi.decode` read, in memory of its own.
+            ExprKind::Builtin { op, args } => self.builtin(op, args, &e.ty).pop().expect("checked: one value"),
             _ => {
                 let at = self.alloc(self.p.words(&e.ty));
                 self.evaluate_into(&at, e);
@@ -146,18 +164,21 @@ impl Lower<'_> {
 
     /// The pointer to a struct, array or part of one in memory.
     pub(super) fn place_pointer(&mut self, place: &Place) -> Y {
-        let Place::Local { local, path } = place else { unreachable!("checked: storage holds words") };
-        let mut at = self.aggregate_loc(*local);
+        let Place::Local { local, path } = place else { unreachable!("checked: a place in memory") };
         let mut ty = self.f.locals[*local].ty.clone();
+        let mut at = if in_one_word(&ty) { self.word_loc(*local).read() } else { self.aggregate_loc(*local) };
         let mut done = Effects::NONE;
-        for proj in path {
+        for (i, proj) in path.iter().enumerate() {
+            if i > 0 && in_one_word(&ty) {
+                at = Y::load(at);
+            }
             (at, ty) = self.project(at, done, &ty, proj);
             done = done | effects::projection(self.p, proj);
         }
         at
     }
 
-    /// The pointer to one part of the value of type `ty` at `base`, and the part's type.
+    /// The pointer to one part of the value of type `ty` that `base` is or points to, and the part's type.
     fn project(&mut self, base: Y, base_effects: Effects, ty: &Ty, proj: &Projection) -> (Y, Ty) {
         match (proj, ty) {
             (Projection::Field(i), Ty::Struct(s)) => {
@@ -174,6 +195,14 @@ impl Lower<'_> {
                 let index = self.shallow(index, 3);
                 (ops::element(base, index, *len, words), (**element).clone())
             }
+            (Projection::Element(index), Ty::List(element)) => {
+                let base = self.before(base, base_effects, effects::of(self.p, index));
+                let base = self.shallow(base, 3);
+                let index = self.word(index);
+                let index = self.shallow(index, 2);
+                let size = Y::num(32 * self.p.words(element));
+                (Y::call("list_element", [base, index, size]), (**element).clone())
+            }
             _ => unreachable!("checked: a projection fits its type"),
         }
     }
@@ -186,14 +215,17 @@ impl Lower<'_> {
     /// Evaluates `e` and writes its words from `at`, which no part of `e` may read.
     pub(super) fn evaluate_into(&mut self, at: &Y, e: &Expr) {
         match &e.kind {
-            _ if matches!(e.ty, Ty::List(_)) => todo!("RFC 0034"),
             ExprKind::Call { function, args } if self.sigs[*function].results == Results::Out => {
                 let call = self.call(*function, args, Some(at.clone()));
                 self.out.push(S::Do(call));
             }
-            _ if e.ty.is_simple() => {
+            _ if in_one_word(&e.ty) => {
                 let y = self.word(e);
                 self.out.push(run("mstore", [at.clone(), y]));
+            }
+            ExprKind::Load(place @ Place::Storage { .. }) => {
+                let from = self.locate(place);
+                self.out.push(from.load_into(self.p, self.helpers, &e.ty, at.clone()));
             }
             ExprKind::Struct(values) => {
                 let Ty::Struct(s) = &e.ty else { unreachable!("checked: a struct") };
@@ -211,10 +243,15 @@ impl Lower<'_> {
             }
             ExprKind::Repeat(value) => self.repeat_into(at, value, self.p.words(&e.ty)),
             ExprKind::Conditional(c, a, b) => self.branch(c, a, Some(b), |l, arm| l.evaluate_into(at, arm)),
-            // The call leaves its results on the stack, so each is a word.
             _ if matches!(e.ty, Ty::Tuple(_)) => {
-                for (i, y) in self.components(e).into_iter().enumerate() {
-                    self.out.push(run("mstore", [at.clone().offset(i), y]));
+                let mut at = at.clone();
+                for (y, ty) in self.components(e).into_iter().zip(e.ty.components()) {
+                    if in_one_word(ty) {
+                        self.out.push(run("mstore", [at.clone(), y]));
+                    } else {
+                        self.copy(at.clone(), y, self.p.words(ty));
+                    }
+                    at = at.offset(self.p.words(ty));
                 }
             }
             _ => {
@@ -270,7 +307,7 @@ impl Lower<'_> {
                 self.evaluate_into(&at, e);
                 let mut out = vec![];
                 for ty in types {
-                    out.push(if ty.is_simple() { Y::load(at.clone()) } else { at.clone() });
+                    out.push(if in_one_word(ty) { Y::load(at.clone()) } else { at.clone() });
                     at = at.offset(self.p.words(ty));
                 }
                 out
@@ -330,14 +367,48 @@ impl Lower<'_> {
     /// The slot of a storage field at `keys`.
     pub(super) fn slot(&mut self, field: usize, keys: &[Expr]) -> Y {
         let keys = self.operands(keys);
-        let slot = ops::map_slot(&self.p.storage[field].slot, keys);
+        let field = &self.p.storage[field];
+        let slot = ops::map_slot(&field.slot, &field.keys, keys);
         self.shared_slots.iter().find(|(shared, _)| *shared == slot).map_or(slot, |(_, at)| at.clone())
     }
 
-    /// The value in a storage slot, or an empty revert when it is not canonical.
-    pub(super) fn load_slot(&mut self, field: usize, slot: Y) -> Y {
-        let ty = &self.p.storage[field].ty;
-        ops::canonical(self.p, self.helpers, ty, Y::call("sload", [slot]))
+    /// Where a storage place is.
+    pub(super) fn locate(&mut self, place: &Place) -> Location {
+        let Place::Storage { field, keys, path } = place else { unreachable!("checked: a place in storage") };
+        let (p, slot) = (self.p, self.slot(*field, keys));
+        let mut at = Location::of_field(&p.storage[*field], slot);
+        let mut ty = &p.storage[*field].ty;
+        let mut done = keys.iter().fold(Effects::NONE, |acc, k| acc | effects::of(p, k));
+        for proj in path {
+            at = match (proj, ty) {
+                (Projection::Field(i), Ty::Struct(s)) => at.field(p, *s, *i),
+                (Projection::Index { index, len }, Ty::Array(element, _)) => {
+                    let index = self.step(&mut at, done, index);
+                    at.index(p, element, *len, index)
+                }
+                (Projection::Element(index), Ty::List(element)) => {
+                    let index = self.step(&mut at, done, index);
+                    at.list_index(p, element, index)
+                }
+                (Projection::Key(key), Ty::Map(key_type, _)) => {
+                    let key = self.step(&mut at, done, key);
+                    at.entry(key_type, key)
+                }
+                _ => unreachable!("checked: a projection fits its type"),
+            };
+            done = done | effects::projection(p, proj);
+            ty = effects::part_type(p, ty, proj);
+        }
+        at
+    }
+
+    /// The index or key `e` of a step from `at`, which took the effects `done` to find.
+    fn step(&mut self, at: &mut Location, done: Effects, e: &Expr) -> Y {
+        let slot = self.before(at.slot.clone(), done, effects::of(self.p, e));
+        at.slot = self.shallow(slot, 4);
+        let y = self.value(e);
+        // A packed element needs its index for the slot and for the byte.
+        self.bind(y)
     }
 
     /// Lowers `then` to run if `cond` holds, and `other` to run if not.

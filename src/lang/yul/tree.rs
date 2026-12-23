@@ -55,6 +55,11 @@ impl Y {
         if bytes == 0 {
             return self;
         }
+        if let Y::Num(n) = &self
+            && let Ok(n) = n.parse::<usize>()
+        {
+            return Y::num(n + bytes);
+        }
         if let Y::Call(name, args) = &self
             && name == "add"
             && let [base, Y::Num(n)] = args.as_slice()
@@ -382,6 +387,8 @@ fn is_builtin(name: &str) -> bool {
         "mcopy",
         "sload",
         "sstore",
+        "tload",
+        "tstore",
         "caller",
         "address",
         "callvalue",
@@ -394,6 +401,7 @@ fn is_builtin(name: &str) -> bool {
         "dataoffset",
         "datacopy",
         "memoryguard",
+        "log0",
         "log1",
         "log2",
         "log3",

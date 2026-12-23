@@ -7,6 +7,8 @@
 mod common;
 #[path = "lang_yul/create.rs"]
 mod create;
+#[path = "lang_yul/data.rs"]
+mod data;
 #[path = "lang_yul/deep.rs"]
 mod deep;
 #[path = "lang_yul/evm.rs"]
@@ -686,4 +688,34 @@ contract Move {
         Case::new(&go, &[big(1), big(4), big(2)], Expect::Rejects),
     ];
     run(&[Suite { source: source.to_owned(), cases }], Some(&export));
+}
+
+/// `fn$help$2` is the second `help`, and would be the second part of the first one.
+#[test]
+#[ignore = "needs the pinned solc and Anvil"]
+fn a_part_of_a_function_takes_no_other_functions_name() {
+    let first = "import { other } from \"./b.barchan\";
+fn help(n: uint256) pure -> uint256 {
+    let mut a = n + 1;
+    if n > 5 { a += 2; }
+    if n > 0 { a += help(n - 1); }
+    if n > 7 { a += 3; }
+    return a;
+}
+contract C { fn run(n: uint256) external pure -> uint256 { return help(n) * 1000 + other(n); } }";
+    let second = "fn help(n: uint256) pure -> uint256 { return n / 2; }
+fn other(n: uint256) pure -> uint256 { return help(n); }";
+    let program = lang_common::check_files(&[("a.barchan", first), ("b.barchan", second)]).unwrap();
+    let yul = yul::generate(&program, None).unwrap();
+    let names: Vec<&str> = yul.lines().filter_map(|l| l.trim().strip_prefix("function ")?.split('(').next()).collect();
+    assert!(names.contains(&"fn$help$2") && names.contains(&"fn$help$3"), "{names:?}");
+    let distinct: std::collections::BTreeSet<&&str> = names.iter().collect();
+    assert_eq!(names.len(), distinct.len(), "{names:?}");
+    // For 8, the sum of n + 1 over 8, 7, …, 0 is 45. Each of 8, 7 and 6 adds 2, and 8 adds 3.
+    let cases = [case(&u("run", 1), &[8], numbers(&[54_004])), case(&u("run", 1), &[0], numbers(&[1000]))];
+    for profile in Profile::ALL {
+        let node = Node::start(&tools().1).unwrap();
+        let built = solc::compile(&tools().0, "program.yul", &yul::object(&program), &yul, profile).unwrap();
+        check_cases(&node, &node.deploy(&built.creation).unwrap().0, &cases, profile);
+    }
 }

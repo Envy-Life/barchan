@@ -18,11 +18,14 @@ use super::tree::{Func, S, Y, shared_pointers, visit};
 /// random programs, and at 12 none.
 const MAX_SHARED: usize = 10;
 
-/// `f` and its parts. `cyclic` names the functions on call cycles; `f` keeps every word in memory.
-/// `never` is a condition that never holds in the contract's functions, which solc cannot tell.
-pub fn split(f: Func, cyclic: &BTreeSet<String>, never: Y) -> Vec<Func> {
+/// `f` and its parts. `cyclic` names the functions on call cycles; `f` keeps every word in memory. No part gets a name
+/// in `taken`. `never` is a condition that never holds in the contract's functions, which solc cannot tell.
+pub fn split(f: Func, cyclic: &BTreeSet<String>, taken: &BTreeSet<String>, never: Y) -> Vec<Func> {
     let pointers = f.params.iter().cloned().chain(["frame".to_owned()]).collect();
-    let mut parts = Parts { name: f.name.clone(), comment: f.comment.clone(), pointers, cyclic, never, made: vec![] };
+    // The checker names a second `help`, from another file, `help$2`.
+    let whole = f.name.clone();
+    let names = (1..).map(move |n| format!("{whole}${n}")).filter(|name| !taken.contains(name));
+    let mut parts = Parts { names: Box::new(names), comment: f.comment.clone(), pointers, cyclic, never, made: vec![] };
     let body = parts.block(f.body);
     let mut out = vec![Func { body, ..f }];
     out.extend(parts.made);
@@ -35,7 +38,8 @@ pub fn is_large(body: &[S]) -> bool {
 }
 
 struct Parts<'a> {
-    name: String,
+    /// The names for the parts to come.
+    names: Box<dyn Iterator<Item = String> + 'a>,
     comment: String,
     /// The variables that a statement may use without declaring them.
     pointers: Vec<String>,
@@ -130,7 +134,7 @@ impl Parts<'_> {
             }
         });
         let params: Vec<String> = self.pointers.iter().filter(|p| used.contains(*p)).cloned().collect();
-        let name = format!("{}${}", self.name, self.made.len() + 1);
+        let name = self.names.next().expect("there is always a next number");
         let call = Y::call(name.clone(), params.iter().map(Y::var).collect::<Vec<_>>());
         self.made.push(Func { name, comment: format!("part of {}", self.comment), params, results, body });
         call

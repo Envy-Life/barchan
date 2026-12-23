@@ -1,0 +1,43 @@
+enum Kind { A, B, C }
+struct P { a: int16, b: bytes3 }
+struct D { id: uint64, name: string, tags: [uint16], p: P }
+struct N { ds: [D], raw: [bytes], grid: [[uint8]; 2], ps: [P], kind: Kind }
+struct Wide { pairs: [[P; 2]; 3], who: address, on: bool }
+
+error Bad(code: uint8, d: D);
+error Many(rows: [[string; 2]], w: Wide);
+
+interface IOther { fn unknown() external view -> (N, uint64); fn flat() external view -> Wide; fn echo_n(n: N) external view -> N; fn put(d: D, w: Wide, s: string) external pure -> (string, Wide, D); }
+
+contract Codec {
+    storage answer: bytes;
+
+    fallback(x: bytes) external -> bytes { return answer; }
+    fn set_answer(x: bytes) external { answer = x; }
+
+    fn bar(x: [bytes3; 2]) external pure -> [bytes3; 2] { return x; }
+    fn words(a: uint8, b: int72, c: bool, d: address, k: Kind) external pure -> (Kind, address, bool, int72, uint8) { return (k, d, c, b, a); }
+    fn echo_n(n: N) external pure -> N { return n; }
+    fn echo_d(d: D, ps: [P], s: string) external pure -> (string, [P], D) { return (s, ps, d); }
+    fn echo_w(w: Wide, xs: [uint8]) external pure -> ([uint8], Wide) { return (xs, w); }
+    fn deep(x: [[string]; 2], y: [[[uint8; 3]]], z: [Kind]) external pure -> ([Kind], [[[uint8; 3]]], [[string]; 2]) { return (z, y, x); }
+    fn ignored(n: N, x: [bytes3; 2]) external pure -> uint256 { return 7; }
+
+    fn encode(n: N, w: Wide, s: string) external pure -> bytes { return abi.encode(n, w, s, uint8(3)); }
+    fn encode_one(d: D) external pure -> bytes { return abi.encode(d); }
+    fn encode_with(d: D, sel: bytes4) external pure -> bytes { return abi.encodeWithSelector(sel, d, "text"); }
+    fn encode_call(d: D, w: Wide, s: string) external pure -> bytes { return abi.encodeCall(IOther.put, d, w, s); }
+    fn packed(a: [uint8], b: [bytes3; 2], c: string, d: int16, e: [Kind], f: bool) external pure -> bytes { return abi.encodePacked(a, b, c, d, e, f, b); }
+    fn decode_n(x: bytes) external pure -> (N, uint64) { return abi.decode(x, N, uint64); }
+    fn decode_w(x: bytes) external pure -> Wide { return abi.decode(x, Wide); }
+    fn decode_d(x: bytes) external pure -> (string, D) { let (d, s) = abi.decode(x, D, string); return (s, d); }
+
+    fn call_n(n: N) external view -> N { return IOther(address(this)).echo_n(n); }
+    fn call_put(d: D, w: Wide, s: string) external view -> (string, Wide, D) { return IOther(address(this)).put(d, w, s); }
+    fn put(d: D, w: Wide, s: string) external pure -> (string, Wide, D) { return (s, w, d); }
+    fn fetch() external view -> (N, uint64) { return IOther(address(this)).unknown(); }
+    fn fetch_w() external view -> Wide { return IOther(address(this)).flat(); }
+    fn refuse(d: D) external pure { revert Bad(3, d); }
+    fn refuse_many(rows: [[string; 2]], w: Wide) external pure { revert Many(rows, w); }
+    fn require_text(s: string) external pure { require(bytes(s).length == 0, s); }
+}

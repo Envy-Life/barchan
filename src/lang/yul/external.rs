@@ -4,8 +4,10 @@
 //! ends as statements, so its reply is read at once, before another call replaces it.
 
 use super::abi;
+use super::codec::{self, Encoded};
 use super::effects;
 use super::func::Lower;
+use super::memory::has_pointer;
 use super::ops;
 use super::tree::{S, Y, free_memory, revert_empty, run};
 use crate::lang::ir::{Builtin, Call, CallKind, CallOption, Catch, Expr, ExprKind, Method, Try, Ty};
@@ -69,7 +71,6 @@ impl Lower<'_> {
             Builtin::Ripemd160 => "ripemd160_bytes",
             Builtin::Ecrecover => "recover_signer",
             Builtin::Length => "mload",
-            Builtin::ByteAt | Builtin::Slice { .. } | Builtin::Concat => todo!("RFC 0034"),
             Builtin::Sig => {
                 // Reading past the end of calldata gives zeros.
                 let first = Y::call("calldataload", [Y::num(0)]);
@@ -79,7 +80,19 @@ impl Lower<'_> {
             Builtin::CreationCode(child) => {
                 return vec![abi::creation_code(self.helpers, *child, &self.objects[*child])];
             }
-            Builtin::Encode | Builtin::EncodePacked | Builtin::EncodeCall(_) | Builtin::EncodeWithSelector => {
+            Builtin::ByteAt => "byte_at",
+            Builtin::Slice { open: false } => "slice",
+            Builtin::Slice { open: true } => {
+                let args = self.operands(args);
+                let [data, start] = args.try_into().expect("checked: two arguments");
+                let data = self.bind(data);
+                return vec![Y::call("slice", [data.clone(), start, Y::load(data)])];
+            }
+            Builtin::Encode
+            | Builtin::EncodePacked
+            | Builtin::Concat
+            | Builtin::EncodeCall(_)
+            | Builtin::EncodeWithSelector => {
                 return vec![self.encoding(op, args)];
             }
             Builtin::Decode => {
@@ -132,31 +145,29 @@ impl Lower<'_> {
             self.out.push(run("mstore", [at.clone(), selector]));
             at = at.plus(4);
         }
-        let end = self.encode(&at, values, types, *op == Builtin::EncodePacked);
+        let end = self.encode(&at, values, types, matches!(op, Builtin::EncodePacked | Builtin::Concat));
         self.out.push(run("finish_bytes", [data.clone(), end]));
         data
     }
 
     /// Writes the encoding of `values`, which are those of `es`, from `at`. Returns its end.
     fn encode(&mut self, at: &Y, values: Vec<Y>, es: &[Expr], packed: bool) -> Y {
+        let word = self.temporary_if(es.iter().any(|e| has_pointer(self.p, &e.ty)));
         let values = values.into_iter().zip(es.iter().map(|e| &e.ty)).collect();
-        let word = self.temporary_if(es.iter().any(|e| e.ty.is_dynamic()));
         let place = || word.expect("some value has no fixed size");
         if packed {
-            abi::encode_packed(&mut self.out, at, values, place)
+            codec::encode_packed(self.p, self.helpers, &mut self.out, at, values, place)
         } else {
-            abi::encode(&mut self.out, at, values, place)
+            codec::encode(self.p, self.helpers, &mut self.out, at, values, place)
         }
     }
 
     /// The values of `types` whose encoding is in the `bytes` at `data`. Checks them all now.
     fn decoded(&mut self, data: &Y, types: &[Ty]) -> Vec<Y> {
-        self.out.push(abi::require_head(data, types.len()));
-        let decode = |(i, ty)| {
-            let y = abi::decode(self.p, self.helpers, data, i, ty);
-            self.snapshot(y)
-        };
-        types.iter().enumerate().map(decode).collect()
+        let head = Y::num(codec::head_size(self.p, types));
+        self.out.push(S::If(Y::call("lt", [Y::load(data.clone()), head]), vec![revert_empty()]));
+        let values = Encoded::contents(data).values(self.p, self.helpers, types);
+        values.into_iter().map(|y| self.snapshot(y)).collect()
     }
 
     /// Calls `method` and leaves its failure to the caller of this function.
@@ -179,8 +190,8 @@ impl Lower<'_> {
             // Nothing else would tell an account without code from a success.
             self.out.push(run("require_code", [to.clone()]));
         }
-        let input = [at.clone(), abi::distance(&at, &end)];
-        let fixed = if has_dynamic(result) { 0 } else { 32 * result.components().len() };
+        let input = [at.clone(), codec::distance(&at, &end)];
+        let fixed = if !has_fixed_place(result) { 0 } else { 32 * result.components().len() };
         let success = self.call_out(kind, to, taken, input, [at.clone(), Y::num(fixed)]);
         Ended { success, reply: at }
     }
@@ -219,7 +230,7 @@ impl Lower<'_> {
         if types.is_empty() {
             return vec![];
         }
-        if has_dynamic(ty) {
+        if !has_fixed_place(ty) {
             let data = self.snapshot(Y::call("return_data", []));
             return self.decoded(&data, types);
         }
@@ -273,8 +284,7 @@ impl Lower<'_> {
             };
             for (local, y) in t.results.iter().zip(values) {
                 if let Some(id) = local {
-                    let word = l.local_word(*id);
-                    l.out.push(word.declare(y));
+                    l.bind_new(*id, y);
                 }
             }
             l.body(&t.body);
@@ -329,6 +339,7 @@ impl Lower<'_> {
     }
 }
 
-fn has_dynamic(ty: &Ty) -> bool {
-    ty.components().iter().any(Ty::is_dynamic)
+/// Whether every result is a word, so that the reply has a fixed size and can go where the calldata was.
+fn has_fixed_place(ty: &Ty) -> bool {
+    ty.components().iter().all(Ty::is_word)
 }

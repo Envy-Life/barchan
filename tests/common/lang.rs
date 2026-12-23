@@ -14,8 +14,9 @@ use barchan::lang;
 use barchan::lang::ir::Program;
 use barchan::lang::source::{SourceFile, Sources};
 use barchan::mir::export::Export;
-use barchan::tools::anvil::Outcome;
+use barchan::tools::anvil::{Node, Outcome};
 use barchan::tools::solc::{self, Compiled, Profile};
+use barchan::word::to_word;
 
 /// Checks the program in `files`, each `(path, text)` and the root first. `Err` holds the whole diagnostic.
 pub fn check_files(files: &[(&str, &str)]) -> Result<Program, String> {
@@ -107,6 +108,29 @@ pub fn compile_solidity(
         .collect())
 }
 
+/// The strict encoding of a tuple, by the ABI specification. Each part is its own encoding, and whether it is dynamic.
+pub fn abi_tuple(parts: &[(bool, Vec<u8>)]) -> Vec<u8> {
+    let mut at: usize = parts.iter().map(|(dynamic, part)| if *dynamic { 32 } else { part.len() }).sum();
+    let (mut head, mut tail) = (vec![], vec![]);
+    for (dynamic, part) in parts {
+        if *dynamic {
+            head.extend(to_word(&BigUint::from(at)));
+            at += part.len();
+            tail.extend(part);
+        } else {
+            head.extend(part);
+        }
+    }
+    [head, tail].concat()
+}
+
+/// Runs `script` `count` times in parallel, each with a seed of its own.
+pub fn seeded<T: Send>(test: &str, count: usize, script: impl Fn(u64) -> T + Sync) -> Vec<T> {
+    let mut rng = Rng::fresh(test);
+    let seeds: Vec<u64> = (0..count).map(|_| rng.next()).collect();
+    parallel(count, |i| script(seeds[i]))
+}
+
 /// Runs `job` on every index below `count` on all processors, and returns the results in order.
 pub fn parallel<T: Send>(count: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
@@ -166,6 +190,18 @@ pub fn show(outcome: &Outcome) -> String {
         Outcome::Returned(d) => format!("returned 0x{}", hex::encode(d)),
         Outcome::Reverted(d) => format!("reverted 0x{}", hex::encode(d)),
     }
+}
+
+/// Gives an account the code `runtime`, of any length. solc without its optimizer passes the limit for a contract
+/// with every kind of field, in either language.
+pub fn install(node: &Node, account: usize, runtime: &[u8]) -> String {
+    let address = format!("0x{:040x}", 0xc0de_0000 + account);
+    let params = serde_json::json!([address, format!("0x{}", hex::encode(runtime))]);
+    let request = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "anvil_setCode", "params": params});
+    let post = ureq::post(node.url()).set("Content-Type", "application/json");
+    let reply = post.send_string(&request.to_string()).unwrap().into_string().unwrap();
+    assert!(!reply.contains("\"error\""), "{reply}");
+    address
 }
 
 /// SplitMix64: reproducible, and good enough to choose inputs.
