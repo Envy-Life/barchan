@@ -1,0 +1,19 @@
+contract C {
+    fn primes(limit: uint16) external pure -> (uint256, uint256) {
+        let mut composite = [false; 200];
+        let mut count: uint256 = 0;
+        let mut last: uint256 = 0;
+        for i in 2..uint256(limit) {
+            if composite[i] { continue; }
+            count += 1;
+            last = i;
+            let mut j = i * i;
+            while true {
+                if j >= limit { break; }
+                composite[j] = true;
+                j += i;
+            }
+        }
+        return (count, last);
+    }
+}

@@ -1,0 +1,223 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/lazy",
+ "title": "Only the operands that are needed run",
+ "capability": "review.programs",
+ "class": "valid",
+ "derivation": "programs.py, `lazy`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "lazy.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "lazy.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "logic(bool,bool,bool)",
+   "args": [
+    true,
+    false,
+    true
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool)",
+     "values": [
+      true
+     ]
+    },
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "7"
+     ]
+    }
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "logic(bool,bool,bool)",
+   "args": [
+    false,
+    true,
+    false
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool)",
+     "values": [
+      false
+     ]
+    },
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "7"
+     ]
+    }
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "logic(bool,bool,bool)",
+   "args": [
+    true,
+    true,
+    false
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool)",
+     "values": [
+      true
+     ]
+    },
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "7"
+     ]
+    }
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "choose(bool)",
+   "args": [
+    false
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "1087"
+     ]
+    },
+    "logs": []
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "choose(bool)",
+   "args": [
+    true
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "119"
+     ]
+    },
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "guard(uint256)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool)",
+     "values": [
+      true
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "guard(uint256)",
+   "args": [
+    "10"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool)",
+     "values": [
+      true
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "guard(uint256)",
+   "args": [
+    "11"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool)",
+     "values": [
+      false
+     ]
+    }
+   }
+  }
+ ]
+}

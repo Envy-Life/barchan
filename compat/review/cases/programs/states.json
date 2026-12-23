@@ -1,0 +1,252 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/states",
+ "title": "An enum drives a sale, through a checked uint8 counter",
+ "capability": "review.programs",
+ "class": "runtime-failure",
+ "derivation": "programs.py, `states`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "states.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "states.barchan"
+   },
+   "layout": {
+    "reason": "Solidity packs the enum, the uint8 and the uint64 into one slot. Barchan gives each a slot.",
+    "at": [
+     {
+      "step": 2,
+      "observable": "storage",
+      "observed": {
+       "C": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+       }
+      }
+     },
+     {
+      "step": 3,
+      "observable": "storage",
+      "observed": {
+       "C": {
+        "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000064",
+        "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000005"
+       }
+      }
+     },
+     {
+      "step": 6,
+      "observable": "storage",
+      "observed": {
+       "C": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002",
+        "0x0000000000000000000000000000000000000000000000000000000000000001": "0x00000000000000000000000000000000000000000000000000000000000000c8",
+        "0x0000000000000000000000000000000000000000000000000000000000000002": "0x000000000000000000000000000000000000000000000000ffffffffffffffff"
+       }
+      }
+     },
+     {
+      "step": 9,
+      "observable": "storage",
+      "observed": {
+       "C": {
+        "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"
+       }
+      }
+     }
+    ]
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "bid(uint64)",
+   "args": [
+    "5"
+   ],
+   "expect": {
+    "status": "revert"
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "open()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Moved(uint8 indexed,uint8)",
+      "args": [
+       "0",
+       "1"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "bid(uint64)",
+   "args": [
+    "5"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": []
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "bid(uint64)",
+   "args": [
+    "5"
+   ],
+   "expect": {
+    "status": "revert"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,uint8,uint64,bool)",
+     "values": [
+      "1",
+      "100",
+      "5",
+      false
+     ]
+    }
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "bid(uint64)",
+   "args": [
+    "18446744073709551615"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Moved(uint8 indexed,uint8)",
+      "args": [
+       "1",
+       "2"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,uint8,uint64,bool)",
+     "values": [
+      "2",
+      "200",
+      "18446744073709551615",
+      true
+     ]
+    }
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "jump(uint8)",
+   "args": [
+    "4"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x21"
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "jump(uint8)",
+   "args": [
+    "3"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Moved(uint8 indexed,uint8)",
+      "args": [
+       "2",
+       "3"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,uint8,uint64,bool)",
+     "values": [
+      "3",
+      "200",
+      "18446744073709551615",
+      true
+     ]
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,6 @@
+contract C {
+    fn ints(a: int24, b: int24) external pure -> (bool, bool, bool, bool, bool) { return (a < b, a <= b, a > b, a >= b, a == b); }
+    fn mixed(a: int8, b: int200) external pure -> (bool, bool) { return (a < b, a != b); }
+    fn fixed_bytes(a: bytes2, b: bytes6) external pure -> (bool, bool, bool) { return (a < b, a == b, a > b); }
+    fn people(a: address, b: address) external pure -> (bool, address) { return (a < b, a > b ? a : b); }
+}

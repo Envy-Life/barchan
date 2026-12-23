@@ -1,0 +1,531 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "fuzz/fuzz-3",
+ "title": "Random program 3",
+ "capability": "review.programs",
+ "class": "runtime-failure",
+ "derivation": "fuzz.py, seed 3: the same tree evaluated in Python integers, left to right.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "fuzz-3.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "fuzz-3.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a"
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f0(bool,bool,bytes31)",
+   "args": [
+    false,
+    false,
+    "0x00000000000000000000000000000000000000000000000000000000000000"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint24)",
+     "values": [
+      "16777215"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f0(bool,bool,bytes31)",
+   "args": [
+    true,
+    false,
+    "0x00000000000000000000000000000000000000000000000000000000000000"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint24)",
+     "values": [
+      "16777215"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f0(bool,bool,bytes31)",
+   "args": [
+    true,
+    true,
+    "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint24)",
+     "values": [
+      "16777215"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f0(bool,bool,bytes31)",
+   "args": [
+    true,
+    true,
+    "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint24)",
+     "values": [
+      "16777215"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f0(bool,bool,bytes31)",
+   "args": [
+    true,
+    false,
+    "0x0e37e58e9f7f9da70376bad2555e5ee6d966bcd5a91d4c949cc37677d2519b"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint24)",
+     "values": [
+      "16777215"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f1(uint128,uint8,uint16)",
+   "args": [
+    "163",
+    "255",
+    "8926"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f1(uint128,uint8,uint16)",
+   "args": [
+    "340282366920938463463374607431768211454",
+    "195",
+    "7"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f1(uint128,uint8,uint16)",
+   "args": [
+    "243460358849098652537256071410573613344",
+    "7",
+    "1"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f1(uint128,uint8,uint16)",
+   "args": [
+    "0",
+    "255",
+    "65535"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f1(uint128,uint8,uint16)",
+   "args": [
+    "7",
+    "1",
+    "0"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f2(int256,int8,uint8)",
+   "args": [
+    "0",
+    "18",
+    "203"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int64)",
+     "values": [
+      "-8438271812242190648"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f2(int256,int8,uint8)",
+   "args": [
+    "-228",
+    "96",
+    "142"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int64)",
+     "values": [
+      "-8438271812242190648"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f2(int256,int8,uint8)",
+   "args": [
+    "-1",
+    "127",
+    "34"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int64)",
+     "values": [
+      "-8438271812242190648"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f2(int256,int8,uint8)",
+   "args": [
+    "7",
+    "127",
+    "255"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int64)",
+     "values": [
+      "-8438271812242190648"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f2(int256,int8,uint8)",
+   "args": [
+    "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+    "0",
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int64)",
+     "values": [
+      "-8438271812242190648"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f3(uint8,uint8,uint8)",
+   "args": [
+    "9",
+    "7",
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,bool,uint64)",
+     "values": [
+      "0",
+      false,
+      "18446744073709551612"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f3(uint8,uint8,uint8)",
+   "args": [
+    "87",
+    "255",
+    "255"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,bool,uint64)",
+     "values": [
+      "0",
+      false,
+      "18446744073709551612"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f3(uint8,uint8,uint8)",
+   "args": [
+    "240",
+    "1",
+    "7"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,bool,uint64)",
+     "values": [
+      "0",
+      false,
+      "18446744073709551612"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f3(uint8,uint8,uint8)",
+   "args": [
+    "0",
+    "255",
+    "254"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,bool,uint64)",
+     "values": [
+      "0",
+      false,
+      "18446744073709551612"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f3(uint8,uint8,uint8)",
+   "args": [
+    "7",
+    "172",
+    "99"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,bool,uint64)",
+     "values": [
+      "0",
+      false,
+      "18446744073709551612"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f4(uint8,uint136,int256)",
+   "args": [
+    "7",
+    "1",
+    "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f4(uint8,uint136,int256)",
+   "args": [
+    "1",
+    "0",
+    "40"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f4(uint8,uint136,int256)",
+   "args": [
+    "139",
+    "160",
+    "3450185268456526645705233376704535059966418931397160785603880851441587481957"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f4(uint8,uint136,int256)",
+   "args": [
+    "59",
+    "7",
+    "201"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f4(uint8,uint136,int256)",
+   "args": [
+    "49",
+    "7",
+    "1"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f5(bool,uint248,int248)",
+   "args": [
+    false,
+    "0",
+    "0"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x12"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f5(bool,uint248,int248)",
+   "args": [
+    true,
+    "0",
+    "226156424291633194186662080095093570025917938800079226639565593765455331327"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x12"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f5(bool,uint248,int248)",
+   "args": [
+    false,
+    "375551609291059843095674646873100907419833287348900320308110248969004488931",
+    "24"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x12"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f5(bool,uint248,int248)",
+   "args": [
+    true,
+    "452312848583266388373324160190187140051835877600158453279131187530910662655",
+    "-1"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x12"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "f5(bool,uint248,int248)",
+   "args": [
+    false,
+    "0",
+    "27"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x12"
+   }
+  }
+ ]
+}

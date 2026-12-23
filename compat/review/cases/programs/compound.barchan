@@ -1,0 +1,18 @@
+contract C {
+    storage at: uint256 => uint256;
+    storage cursor: uint256;
+    fn next() internal -> uint256 { cursor += 1; return cursor; }
+    fn spread(n: uint256) external -> uint256 {
+        for i in 0..n {
+            at[i % 4] += next() * 10;
+            at[next()] = i;
+        }
+        let k = next();
+        at[k] ^= 0xabc;
+        at[k] <<= 3;
+        at[k] %= 1001;
+        at[k] /= 7;
+        return at[k];
+    }
+    fn read(i: uint256) external view -> uint256 { return at[i]; }
+}

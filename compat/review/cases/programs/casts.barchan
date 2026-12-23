@@ -1,0 +1,14 @@
+contract C {
+    fn chain(x: uint256) external pure -> (uint8, int8, int64, uint64, uint24) {
+        let low = uint8(x);
+        let s = int8(low);
+        let wide: int64 = s;
+        return (low, s, wide, uint64(wide), uint24(uint64(wide)));
+    }
+    fn bytes_and_ints(b: bytes4) external pure -> (uint32, bytes2, bytes8, uint64) {
+        return (uint32(b), bytes2(b), bytes8(b), uint64(bytes8(b)));
+    }
+    fn account(a: address) external pure -> (uint160, bytes20, address) {
+        return (uint160(a), bytes20(a), address(uint160(a) ^ 0xff));
+    }
+}

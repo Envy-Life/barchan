@@ -1,0 +1,148 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/slots",
+ "title": "Fields and nested mapping entries land at Solidity's slots",
+ "capability": "review.programs",
+ "class": "runtime-failure",
+ "derivation": "programs.py, `slots`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "slots.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "slots.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "write(uint256,int256,bytes32)",
+   "args": [
+    "300",
+    "5",
+    "0x0000000000f00d00000000000000000000000000000000000000000000000000"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [],
+    "storage": {
+     "C": {
+      "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000012c",
+      "0xc631a904e0486087c4de51a4be8396992beb6d185550dd33cfa7ca46fb401ec8": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffb",
+      "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000f00d00000000000000000000000000000000000000000000000000",
+      "0x7fb4cce27e67f5dad32c059132ed08df119fd97588a48767a660eb2585d1ca83": "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "0xd8c80a9840ed58f33f2186a8fbc29ecd8c3610d196f1da047301bd51988eb95c": "0x000000000000000000000000000000000000000000000000000000000000012c",
+      "0xcee00ef6983e77a7e1db3b46722f66f35b443eda730735f8d62ca455b3aed108": "0x0000000000000000000000000000000000000000000000000000000000000001"
+     }
+    }
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "write(uint256,int256,bytes32)",
+   "args": [
+    "255",
+    "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+    "0x0000000000f00d00000000000000000000000000000000000000000000000000"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "write(uint256,int256,bytes32)",
+   "args": [
+    "255",
+    "-1",
+    "0x0000000000f00d00000000000000000000000000000000000000000000000000"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [],
+    "storage": {
+     "C": {
+      "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000022b",
+      "0xa43d079c2faafa94a525dea72a2fcd3e0b52f45777be3907cf2353546e8e4a26": "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "0x7fb4cce27e67f5dad32c059132ed08df119fd97588a48767a660eb2585d1ca83": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "0xd8c80a9840ed58f33f2186a8fbc29ecd8c3610d196f1da047301bd51988eb95c": "0x0000000000000000000000000000000000000000000000000000000000000100"
+     }
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "scored(int8)",
+   "args": [
+    "-1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint16)",
+     "values": [
+      "256"
+     ]
+    }
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "write(uint256,int256,bytes32)",
+   "args": [
+    "65535",
+    "0",
+    "0x0000000000f00d00000000000000000000000000000000000000000000000000"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(address,uint256)",
+   "args": [
+    "@a",
+    "300"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int256)",
+     "values": [
+      "-5"
+     ]
+    }
+   }
+  }
+ ]
+}

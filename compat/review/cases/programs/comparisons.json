@@ -1,0 +1,274 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/comparisons",
+ "title": "Order and equality across widths, signs, bytes and addresses",
+ "capability": "review.programs",
+ "class": "valid",
+ "derivation": "programs.py, `comparisons`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "comparisons.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "comparisons.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "ints(int24,int24)",
+   "args": [
+    "-1",
+    "1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,bool,bool,bool,bool)",
+     "values": [
+      true,
+      true,
+      false,
+      false,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "ints(int24,int24)",
+   "args": [
+    "-8388608",
+    "8388607"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,bool,bool,bool,bool)",
+     "values": [
+      true,
+      true,
+      false,
+      false,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "ints(int24,int24)",
+   "args": [
+    "5",
+    "5"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,bool,bool,bool,bool)",
+     "values": [
+      false,
+      true,
+      false,
+      true,
+      true
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "ints(int24,int24)",
+   "args": [
+    "-2",
+    "-3"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,bool,bool,bool,bool)",
+     "values": [
+      false,
+      false,
+      true,
+      true,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "mixed(int8,int200)",
+   "args": [
+    "-128",
+    "-128"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,bool)",
+     "values": [
+      false,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "mixed(int8,int200)",
+   "args": [
+    "-1",
+    "803469022129495137770981046170581301261101496891396417650687"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,bool)",
+     "values": [
+      true,
+      true
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "mixed(int8,int200)",
+   "args": [
+    "0",
+    "-803469022129495137770981046170581301261101496891396417650688"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,bool)",
+     "values": [
+      false,
+      true
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "fixed_bytes(bytes2,bytes6)",
+   "args": [
+    "0x1234",
+    "0x123400000000"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,bool,bool)",
+     "values": [
+      false,
+      true,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "fixed_bytes(bytes2,bytes6)",
+   "args": [
+    "0x1234",
+    "0x123400000001"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,bool,bool)",
+     "values": [
+      true,
+      false,
+      false
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "fixed_bytes(bytes2,bytes6)",
+   "args": [
+    "0xff00",
+    "0x00ff00000000"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,bool,bool)",
+     "values": [
+      false,
+      false,
+      true
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "people(address,address)",
+   "args": [
+    "0xffffffffffffffffffffffffffffffffffffffff",
+    "0x0000000000000000000000000000000000000001"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,address)",
+     "values": [
+      false,
+      "0xffffffffffffffffffffffffffffffffffffffff"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "people(address,address)",
+   "args": [
+    "0x0000000000000000000000000000000000000001",
+    "0x8000000000000000000000000000000000000000"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bool,address)",
+     "values": [
+      true,
+      "0x8000000000000000000000000000000000000000"
+     ]
+    }
+   }
+  }
+ ]
+}

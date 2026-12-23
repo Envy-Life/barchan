@@ -1,0 +1,8 @@
+contract C {
+    storage hits: uint256;
+    fn hit(bit: uint8, answer: bool) internal -> bool { hits |= uint256(1) << bit; return answer; }
+    fn logic(a: bool, b: bool, c: bool) external -> bool { return hit(0, a) && hit(1, b) || hit(2, c); }
+    fn choose(a: bool) external -> uint256 { let r = hit(4, a) ? hit(5, true) : hit(6, false); return r ? hits : hits + 1000; }
+    fn read() external view -> uint256 { return hits; }
+    fn guard(d: uint256) external pure -> bool { return d == 0 || 100 / d > 9; }
+}

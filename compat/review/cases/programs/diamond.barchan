@@ -1,0 +1,20 @@
+abstract contract Root {
+    storage trail: uint256;
+    event Ran(who: uint8 indexed, trail: uint256);
+    constructor(start: uint256) { trail = start; emit Ran(0, trail); }
+    fn step(n: uint256) public virtual -> uint256 { trail = trail * 10 + 1; emit Ran(1, trail); return n + 1; }
+}
+abstract contract Left is Root {
+    constructor(l: uint256) { trail = trail * 10 + l; emit Ran(2, trail); }
+    fn step(n: uint256) public virtual override -> uint256 { trail = trail * 10 + 2; return super.step(n * 2); }
+}
+abstract contract Right is Root {
+    constructor(r: uint256) { trail = trail * 10 + r; emit Ran(3, trail); }
+    fn step(n: uint256) public virtual override -> uint256 { trail = trail * 10 + 3; return super.step(n * 3) + 7; }
+}
+contract C is Left, Right {
+    constructor(a: uint256) Root(a + 1) Left(a + 2) Right(a + 3) { trail = trail * 10 + 9; }
+    fn step(n: uint256) public override(Left, Right) -> uint256 { return super.step(n) * 5; }
+    fn left(n: uint256) external -> uint256 { return Left.step(n); }
+    fn read() external view -> uint256 { return trail; }
+}

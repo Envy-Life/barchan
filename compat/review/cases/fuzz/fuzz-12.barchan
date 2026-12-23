@@ -1,0 +1,36 @@
+contract C {
+    fn f0(p0: int40, p1: bool, p2: bytes10) external pure -> int24 {
+        return int24(-8388608);
+    }
+    fn f1(p0: uint248, p1: int256, p2: int40) external pure -> (int40, bytes7, uint64) {
+        let mut v0: int40 = int40(0);
+        let mut v1: bytes7 = bytes7(0xffffffffffffff);
+        let mut arr: [uint64; 3] = [1, 2, 3];
+        arr[uint8(p0 == p0 ? uint8(7) : 0) % 4] += v1 != bytes3(0xffffff) ? uint64(18446744073709551614) / uint24(1) : (false ? uint64(5461229443332003467) : uint64(1));
+        arr[uint8(p0 == p0 ? uint8(7) : 0) % 3] += uint64(int64(-1)) >> (uint8(16) >> uint8(134));
+        arr[uint8(p0 == p0 ? uint8(0) : 0) % 3] ^= (false ? uint64(18446744073709551614) : uint64(16801348221251840982)) / ~uint16(182);
+        v1 = v1;
+        return (v0, v1, arr[0] ^ arr[1] ^ arr[2]);
+    }
+    fn f2(p0: uint8, p1: int24, p2: bytes13) external pure -> int24 {
+        return p1 * ((int24(int224(228)) << ~p0) -% (true ? p1 : p1) % (false ? p1 : p1));
+    }
+    fn f3(p0: int8, p1: uint64, p2: bool) external pure -> (int128, bool, uint64) {
+        let mut v0: int128 = int128(-170141183460469231731687303715884105728);
+        let mut v1: bool = true;
+        let mut arr: [uint64; 3] = [1, 2, 3];
+        v0 = -int128(int56(17)) ^ (p2 ? int128(-1) : v0) +% v0 *% v0;
+        return (v0, v1, arr[0] ^ arr[1] ^ arr[2]);
+    }
+    fn f4(p0: int248, p1: int248, p2: uint128) external pure -> bytes15 {
+        return bytes15(bytes10(0x221a3a7e3ce8c0816fa0)) << (uint24(15885015) * uint24(212) > uint64(0) +% uint32(5) ? uint8(uint144(0)) << ~uint8(0) : uint8(255) / uint8(0) << ~uint16(7));
+    }
+    fn f5(p0: bytes20, p1: bool, p2: uint8) external pure -> (uint40, bytes7, uint64) {
+        let mut v0: uint40 = uint40(310570521265);
+        let mut v1: bytes7 = bytes7(0xffffffffffffff);
+        let mut arr: [uint64; 3] = [1, 2, 3];
+        v1 = bytes7(bytes17(true ? bytes11(0x6428da761dca64163d63b3) : bytes11(0xffffffffffffffffffffff)));
+        v1 &= bytes7(uint56(int56(-22790036513445598)) & uint56(79) + uint56(7808914703045031));
+        return (v0, v1, arr[0] ^ arr[1] ^ arr[2]);
+    }
+}

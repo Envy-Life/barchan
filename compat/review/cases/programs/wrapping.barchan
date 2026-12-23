@@ -1,0 +1,11 @@
+contract C {
+    fn all56(a: int56, b: int56) external pure -> (int56, int56, int56, int56) {
+        return (a +% b, a -% b, a *% b, -%a);
+    }
+    fn hash(seed: uint32, n: uint8) external pure -> uint32 {
+        let mut h = seed;
+        for i in 0..uint256(n) { h = (h ^ uint32(i)) *% 16777619; h +%= h << 5; }
+        return h;
+    }
+    fn mixed(a: uint128, b: uint128) external pure -> uint128 { return (a *% b) + 1; }
+}

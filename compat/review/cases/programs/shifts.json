@@ -1,0 +1,374 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/shifts",
+ "title": "Shifts drop bits, extend signs and take amounts past the width",
+ "capability": "review.programs",
+ "class": "valid",
+ "derivation": "programs.py, `shifts`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "shifts.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "shifts.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "signed(int72,uint16)",
+   "args": [
+    "-5",
+    "1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int72,int72)",
+     "values": [
+      "-10",
+      "-3"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "signed(int72,uint16)",
+   "args": [
+    "-2361183241434822606848",
+    "71"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int72,int72)",
+     "values": [
+      "0",
+      "-1"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "signed(int72,uint16)",
+   "args": [
+    "-2361183241434822606848",
+    "72"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int72,int72)",
+     "values": [
+      "0",
+      "-1"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "signed(int72,uint16)",
+   "args": [
+    "2361183241434822606847",
+    "3"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int72,int72)",
+     "values": [
+      "-8",
+      "295147905179352825855"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "signed(int72,uint16)",
+   "args": [
+    "-1",
+    "65535"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int72,int72)",
+     "values": [
+      "0",
+      "-1"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "signed(int72,uint16)",
+   "args": [
+    "12345678901234567",
+    "60"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int72,int72)",
+     "values": [
+      "-1320095122774839787520",
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "unsigned(uint40,uint256)",
+   "args": [
+    "1099511627775",
+    "39"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint40,uint40)",
+     "values": [
+      "549755813888",
+      "1"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "unsigned(uint40,uint256)",
+   "args": [
+    "1099511627775",
+    "40"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint40,uint40)",
+     "values": [
+      "0",
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "unsigned(uint40,uint256)",
+   "args": [
+    "654820258320",
+    "12"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint40,uint40)",
+     "values": [
+      "434917933056",
+      "159868227"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "unsigned(uint40,uint256)",
+   "args": [
+    "1",
+    "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint40,uint40)",
+     "values": [
+      "0",
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "unsigned(uint40,uint256)",
+   "args": [
+    "1",
+    "256"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint40,uint40)",
+     "values": [
+      "0",
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "fixed_bytes(bytes5,uint8)",
+   "args": [
+    "0x0123456789",
+    "4"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bytes5,bytes5,bytes5)",
+     "values": [
+      "0x1234567890",
+      "0x0012345678",
+      "0xfedcba9876"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "fixed_bytes(bytes5,uint8)",
+   "args": [
+    "0xfedcba9876",
+    "39"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bytes5,bytes5,bytes5)",
+     "values": [
+      "0x0000000000",
+      "0x0000000001",
+      "0x0123456789"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "fixed_bytes(bytes5,uint8)",
+   "args": [
+    "0xfedcba9876",
+    "40"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bytes5,bytes5,bytes5)",
+     "values": [
+      "0x0000000000",
+      "0x0000000000",
+      "0x0123456789"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "fixed_bytes(bytes5,uint8)",
+   "args": [
+    "0x0000000000",
+    "255"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bytes5,bytes5,bytes5)",
+     "values": [
+      "0x0000000000",
+      "0x0000000000",
+      "0xffffffffff"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "nth(bytes32,uint8)",
+   "args": [
+    "0xc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bytes1)",
+     "values": [
+      "0xc0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "nth(bytes32,uint8)",
+   "args": [
+    "0xc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+    "17"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bytes1)",
+     "values": [
+      "0xd1"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "nth(bytes32,uint8)",
+   "args": [
+    "0xc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+    "31"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(bytes1)",
+     "values": [
+      "0xdf"
+     ]
+    }
+   }
+  }
+ ]
+}

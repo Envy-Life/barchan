@@ -1,0 +1,24 @@
+struct Cell { v: int64, n: uint8 }
+struct Grid { cells: [[Cell; 3]; 2], sum: int256 }
+contract C {
+    fn fill(seed: int64) internal pure -> Grid {
+        let mut g = Grid { cells: [[Cell { v: 0, n: 0 }; 3]; 2], sum: 0 };
+        for r in 0..2 { for c in 0..3 {
+            g.cells[r][c] = Cell { n: uint8(r * 3 + c), v: seed * (int64(uint64(c)) - 1) };
+            g.sum += g.cells[r][c].v;
+        } }
+        return g;
+    }
+    fn pick(seed: int64, r: uint256, c: uint256) external pure -> (int64, uint8, int256) {
+        let g = fill(seed);
+        return (g.cells[r][c].v, g.cells[r][c].n, g.sum);
+    }
+    fn sorted(a: uint32, b: uint32, c: uint32, d: uint32) external pure -> (uint32, uint32, uint32, uint32) {
+        let mut x = [a, b, c, d];
+        for i in 1..x.length {
+            let mut j = i;
+            while j > 0 && x[j - 1] > x[j] { (x[j - 1], x[j]) = (x[j], x[j - 1]); j -= 1; }
+        }
+        return (x[0], x[1], x[2], x[3]);
+    }
+}

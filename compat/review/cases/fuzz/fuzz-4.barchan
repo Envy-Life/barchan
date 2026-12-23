@@ -1,0 +1,48 @@
+contract C {
+    fn f0(p0: bytes26, p1: bool, p2: uint8) external pure -> bool {
+        return bytes13(0x8fff5a52f1a05885ac7671863c) != bytes22(uint176(uint8(0) & p2));
+    }
+    fn f1(p0: int128, p1: uint40, p2: bytes26) external pure -> (uint8, uint16, uint64) {
+        let mut v0: uint8 = uint8(1);
+        let mut v1: uint16 = uint16(26433);
+        let mut arr: [uint64; 3] = [1, 2, 3];
+        if !false ? uint24(0) != uint136(87112285931760246646623899502532662132735) : (false ? true : true) {
+            arr[v0 % 3] += (uint64(221) & uint24(7)) - (uint64(0) | uint64(18446744073709551615));
+            for i12_389958 in 0..2 {
+                v0 ^= uint8(p1) * (uint8(254) | v0) * uint8(bytes1(bytes10(0xea981155dcc082e4fbb2)));
+                v1 = ((true ? false : false) ? v1 * v1 : uint16(0)) - ((v1 & v1) + uint16(bytes2(0x98a2)));
+            }
+            v0 = uint8(~uint96(79228162514264337593543950335)) * ((uint8(0) << v0) * uint8(uint40(1)));
+            v1 = uint16(uint160(1461501637330902918203684832716283019655932542974) -% uint160(0)) / (!false ? uint8(0) - v0 : uint8(1) * v0);
+        } else {
+            v0 = ~v0 /% uint8(int8(7)) ^ ~uint8(int8(-128));
+        }
+        for i8_438744 in 0..1 {
+            v1 -= true ? (uint72(1) < i8_438744 ? v1 : v1 + v1) : uint16(int16(-32768) | int16(7));
+        }
+        v1 = (uint16(472) - v1 +% v1 % uint16(141)) / v1;
+        v1 = (uint16(v1) -% v1 * v1) / ((false ? v0 : v0) /% (uint8(0) +% v0));
+        return (v0, v1, arr[0] ^ arr[1] ^ arr[2]);
+    }
+    fn f2(p0: int248, p1: bytes11, p2: uint128) external pure -> bytes13 {
+        return ~bytes13(bytes5(0x0000000000) & bytes5(0x5ae32379fa) | bytes2(bytes30(0x000000000000000000000000000000000000000000000000000000000000)));
+    }
+    fn f3(p0: uint8, p1: uint8, p2: bool) external pure -> (uint256, int256, uint64) {
+        let mut v0: uint256 = uint256(1);
+        let mut v1: int256 = int256(57896044618658097711785492504343953926634992332820282019728792003956564819967);
+        let mut arr: [uint64; 3] = [1, 2, 3];
+        arr[p1 % 3] = (uint40(0) - uint40(767205173879)) *% uint64(18069229515209094361);
+        return (v0, v1, arr[0] ^ arr[1] ^ arr[2]);
+    }
+    fn f4(p0: int136, p1: uint8, p2: bytes27) external pure -> uint8 {
+        return (~uint24(7) >= uint64(14092219584700026673) - uint48(240082339112169) ? uint8(bytes1(bytes8(0xffffffffffffffff))) : (p1 -% p1) / (p1 >> p1)) - uint8(~uint248(0)) * (uint8(int8(127)) * (p1 + p1));
+    }
+    fn f5(p0: int64, p1: bool, p2: uint8) external pure -> (uint40, bytes7, uint64) {
+        let mut v0: uint40 = uint40(7);
+        let mut v1: bytes7 = bytes7(0xffffffffffffff);
+        let mut arr: [uint64; 3] = [1, 2, 3];
+        v0 += (uint48(0) == uint136(180) ? uint40(int40(-549755813888)) : v0 * v0) + uint40(1099511627775);
+        v0 -= ~v0 *% (uint16(0) * v0) +% (~uint32(2034037826) - (uint16(291) + uint32(154)));
+        return (v0, v1, arr[0] ^ arr[1] ^ arr[2]);
+    }
+}

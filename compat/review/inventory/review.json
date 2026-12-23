@@ -1,0 +1,31 @@
+{
+ "schema": "barchan.compat-inventory/1",
+ "area": "review",
+ "sections": [
+  {
+   "docs": "docs/rfcs/0029-compat.md",
+   "capabilities": [
+    "review.exchange",
+    "review.rollback",
+    "review.programs"
+   ]
+  }
+ ],
+ "capabilities": [
+  {
+   "id": "review.exchange",
+   "title": "Unseen swaps, liquidity and token histories",
+   "owner": "COMPAT3"
+  },
+  {
+   "id": "review.rollback",
+   "title": "A failure after a successful inner transfer",
+   "owner": "COMPAT3"
+  },
+  {
+   "id": "review.programs",
+   "title": "Unseen .barchan programs",
+   "owner": "COMPAT3"
+  }
+ ]
+}

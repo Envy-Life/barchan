@@ -1,0 +1,230 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/bits",
+ "title": "Library functions count, scan and reverse bits",
+ "capability": "review.programs",
+ "class": "runtime-failure",
+ "derivation": "programs.py, `bits`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "bits.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "bits.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "count(uint256)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8)",
+     "values": [
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "log2(uint256)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "revert"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "mask(uint256)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256,uint256,uint256)",
+     "values": [
+      "0",
+      "254",
+      "61680"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "count(uint256)",
+   "args": [
+    "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "log2(uint256)",
+   "args": [
+    "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "255"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "mask(uint256)",
+   "args": [
+    "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256,uint256,uint256)",
+     "values": [
+      "255",
+      "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "count(uint256)",
+   "args": [
+    "4886793063879824342769790856724480"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8)",
+     "values": [
+      "8"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "log2(uint256)",
+   "args": [
+    "4886793063879824342769790856724480"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "111"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "mask(uint256)",
+   "args": [
+    "4886793063879824342769790856724480"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256,uint256,uint256)",
+     "values": [
+      "0",
+      "4886793063879824342769790856724734",
+      "61680"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "reverse(uint32)",
+   "args": [
+    "1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32)",
+     "values": [
+      "2147483648"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "reverse(uint32)",
+   "args": [
+    "2147483649"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32)",
+     "values": [
+      "2147483649"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "reverse(uint32)",
+   "args": [
+    "305419896"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32)",
+     "values": [
+      "510274632"
+     ]
+    }
+   }
+  }
+ ]
+}

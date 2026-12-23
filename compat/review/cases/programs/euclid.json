@@ -1,0 +1,288 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/euclid",
+ "title": "While loops: a common divisor, a square root and a Collatz walk",
+ "capability": "review.programs",
+ "class": "runtime-failure",
+ "derivation": "programs.py, `euclid`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "euclid.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "euclid.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "gcd(uint128,uint128)",
+   "args": [
+    "170141183460469231731687303715884105728",
+    "572204589843750"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint128)",
+     "values": [
+      "2"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "gcd(uint128,uint128)",
+   "args": [
+    "0",
+    "9"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint128)",
+     "values": [
+      "9"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "gcd(uint128,uint128)",
+   "args": [
+    "1071",
+    "462"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint128)",
+     "values": [
+      "21"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "gcd(uint128,uint128)",
+   "args": [
+    "147808829414345923316083210206383297601",
+    "24315330918113857602"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint128)",
+     "values": [
+      "12157665459056928801"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "root(uint256)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "root(uint256)",
+   "args": [
+    "1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "1"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "root(uint256)",
+   "args": [
+    "2"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "1"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "root(uint256)",
+   "args": [
+    "3"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "1"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "root(uint256)",
+   "args": [
+    "99"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "9"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "root(uint256)",
+   "args": [
+    "9999999999999999999999999999999999999999"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "99999999999999999999"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "root(uint256)",
+   "args": [
+    "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "340282366920938463463374607431768211455"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "collatz(uint64)",
+   "args": [
+    "1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32,uint64)",
+     "values": [
+      "0",
+      "1"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "collatz(uint64)",
+   "args": [
+    "27"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32,uint64)",
+     "values": [
+      "111",
+      "9232"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "collatz(uint64)",
+   "args": [
+    "97"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32,uint64)",
+     "values": [
+      "118",
+      "9232"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "collatz(uint64)",
+   "args": [
+    "18446744073709551615"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  }
+ ]
+}

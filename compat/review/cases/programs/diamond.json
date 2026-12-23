@@ -1,0 +1,143 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/diamond",
+ "title": "A diamond's constructors and super calls follow the linearization",
+ "capability": "review.programs",
+ "class": "valid",
+ "derivation": "programs.py, `diamond`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "diamond.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "diamond.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [
+    "4"
+   ],
+   "expect": {
+    "status": "success",
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Ran(uint8 indexed,uint256)",
+      "args": [
+       "0",
+       "5"
+      ]
+     },
+     {
+      "emitter": "C",
+      "event": "Ran(uint8 indexed,uint256)",
+      "args": [
+       "2",
+       "56"
+      ]
+     },
+     {
+      "emitter": "C",
+      "event": "Ran(uint8 indexed,uint256)",
+      "args": [
+       "3",
+       "567"
+      ]
+     }
+    ]
+   },
+   "types": "(uint256)"
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "5679"
+     ]
+    }
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "step(uint256)",
+   "args": [
+    "11"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "370"
+     ]
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Ran(uint8 indexed,uint256)",
+      "args": [
+       "1",
+       "5679321"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "left(uint256)",
+   "args": [
+    "11"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "23"
+     ]
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Ran(uint8 indexed,uint256)",
+      "args": [
+       "1",
+       "567932121"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "567932121"
+     ]
+    }
+   }
+  }
+ ]
+}

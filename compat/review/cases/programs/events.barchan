@@ -1,0 +1,16 @@
+enum Mood { Calm, Loud, Off }
+contract C {
+    event Mixed(a: int8 indexed, b: bytes4 indexed, c: bool indexed, d: uint24, e: int40, f: bytes3, g: Mood);
+    event Bare();
+    event Where(who: address indexed, here: address, m: Mood indexed);
+    fn all(a: int8, b: bytes4, c: bool, d: uint24, e: int40, f: bytes3, g: Mood) external {
+        emit Mixed(a, b, c, d, e, f, g);
+        emit Bare();
+        if c { emit Where(caller, this, g); }
+    }
+    fn lost(n: uint8) external {
+        for i in 0..n { emit Bare(); }
+        require(n != 3);
+        assert(n != 4);
+    }
+}
