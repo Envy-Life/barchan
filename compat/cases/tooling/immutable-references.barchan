@@ -1,0 +1,11 @@
+contract Fixed {
+    immutable set: uint256;
+
+    constructor() {
+        set = block.number;
+    }
+
+    fn get() external view -> uint256 {
+        return set;
+    }
+}

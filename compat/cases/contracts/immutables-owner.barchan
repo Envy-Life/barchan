@@ -1,0 +1,16 @@
+contract C {
+    immutable public owner: address;
+    storage count: uint256;
+
+    constructor() {
+        owner = caller;
+    }
+
+    fn set() external {
+        count = 1;
+    }
+
+    fn counted() external view -> uint256 {
+        return count;
+    }
+}

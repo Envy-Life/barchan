@@ -1,11 +1,14 @@
-// The contracts of storage-layout-inherited-base.sol without the immutable `d`, which takes no slot there.
-
 struct S { x: int32, y: bool }
 
 abstract contract A {
     storage a: uint256;
     storage transient b: uint128;
     const c: uint256 = 10;
+    immutable d: uint256;
+
+    constructor() {
+        d = 12;
+    }
 }
 
 abstract contract B {

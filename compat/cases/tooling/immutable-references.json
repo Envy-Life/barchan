@@ -9,9 +9,13 @@
   "components": {
     "C": {
       "reference": {"source": "immutable-references.sol", "contract": "Fixed"},
-      "gap": {"status": "missing", "reason": "Neither language has immutables: a value set by the constructor is in storage (LANG3)."}
+      "barchan": {"program": "immutable-references.barchan"}
     }
   },
+  "differs": {"status": "partial", "reason": "The artifact gives the same places under the key `Fixed.set`, the contract and the name. A program has no Solidity AST, and so no identifier 5 (docs/language.md, Differences from Solidity).", "at": [
+    {"step": 0, "observable": "artifact", "observed": null},
+    {"step": 1, "observable": "artifact", "observed": null}
+  ]},
   "outputs": [
     {"of": "C", "pointer": "/evm/deployedBytecode/immutableReferences/5/0/length", "equals": 32},
     {"of": "C", "pointer": "/evm/deployedBytecode/immutableReferences/5/0/start", "present": true}
