@@ -1,0 +1,152 @@
+// The Vault of vault.sol: an ERC-4626 vault whose shares are an ERC-20, with a cap on the shares outstanding. Deposits and
+// redemptions round against the caller. A deposit pulls the assets, then mints, and checks the cap last. A program has no
+// immutables, so the asset and the cap have the slots after the reference's fields.
+
+interface IAsset {
+    fn balanceOf(account: address) external view -> uint256;
+    fn transfer(to: address, value: uint256) external -> bool;
+    fn transferFrom(from: address, to: address, value: uint256) external -> bool;
+}
+
+contract Vault {
+    storage public totalSupply: uint256;
+    storage public balanceOf: address => uint256;
+    storage public allowance: address => address => uint256;
+    storage public asset: address;
+    storage public shareCap: uint256;
+
+    event Transfer(from: address indexed, to: address indexed, value: uint256);
+    event Approval(owner: address indexed, spender: address indexed, value: uint256);
+    event Deposit(sender: address indexed, owner: address indexed, assets: uint256, shares: uint256);
+    event Withdraw(
+        sender: address indexed, receiver: address indexed, owner: address indexed, assets: uint256, shares: uint256
+    );
+
+    constructor(asset_: address, shareCap_: uint256) {
+        asset = asset_;
+        shareCap = shareCap_;
+    }
+
+    fn totalAssets() public view -> uint256 {
+        return IAsset(asset).balanceOf(address(this));
+    }
+
+    fn convertToShares(assets: uint256) public view -> uint256 {
+        return totalSupply == 0 ? assets : assets * totalSupply / totalAssets();
+    }
+
+    fn convertToAssets(shares: uint256) public view -> uint256 {
+        return totalSupply == 0 ? shares : shares * totalAssets() / totalSupply;
+    }
+
+    fn maxMint(receiver: address) public view -> uint256 {
+        return shareCap - totalSupply;
+    }
+
+    fn maxDeposit(receiver: address) external view -> uint256 {
+        return convertToAssets(maxMint(receiver));
+    }
+
+    fn maxRedeem(owner: address) external view -> uint256 {
+        return balanceOf[owner];
+    }
+
+    fn maxWithdraw(owner: address) external view -> uint256 {
+        return convertToAssets(balanceOf[owner]);
+    }
+
+    fn previewDeposit(assets: uint256) public view -> uint256 {
+        return convertToShares(assets);
+    }
+
+    fn previewMint(shares: uint256) public view -> uint256 {
+        return totalSupply == 0 ? shares : divide_up(shares * totalAssets(), totalSupply);
+    }
+
+    fn previewWithdraw(assets: uint256) public view -> uint256 {
+        return totalSupply == 0 ? assets : divide_up(assets * totalSupply, totalAssets());
+    }
+
+    fn previewRedeem(shares: uint256) public view -> uint256 {
+        return convertToAssets(shares);
+    }
+
+    fn deposit(assets: uint256, receiver: address) external -> uint256 {
+        let shares = previewDeposit(assets);
+        enter(assets, shares, receiver);
+        return shares;
+    }
+
+    fn mint(shares: uint256, receiver: address) external -> uint256 {
+        let assets = previewMint(shares);
+        enter(assets, shares, receiver);
+        return assets;
+    }
+
+    fn withdraw(assets: uint256, receiver: address, owner: address) external -> uint256 {
+        let shares = previewWithdraw(assets);
+        leave(assets, shares, receiver, owner);
+        return shares;
+    }
+
+    fn redeem(shares: uint256, receiver: address, owner: address) external -> uint256 {
+        let assets = previewRedeem(shares);
+        leave(assets, shares, receiver, owner);
+        return assets;
+    }
+
+    fn transfer(to: address, value: uint256) external -> bool {
+        move(caller, to, value);
+        return true;
+    }
+
+    fn approve(spender: address, value: uint256) external -> bool {
+        allowance[caller][spender] = value;
+        emit Approval(caller, spender, value);
+        return true;
+    }
+
+    fn transferFrom(from: address, to: address, value: uint256) external -> bool {
+        spend(from, value);
+        move(from, to, value);
+        return true;
+    }
+
+    fn enter(assets: uint256, shares: uint256, receiver: address) private {
+        require(shares != 0 && receiver != address(0));
+        require(IAsset(asset).transferFrom(caller, address(this), assets));
+        totalSupply += shares;
+        balanceOf[receiver] += shares;
+        emit Transfer(address(0), receiver, shares);
+        emit Deposit(caller, receiver, assets, shares);
+        require(totalSupply <= shareCap);
+    }
+
+    fn leave(assets: uint256, shares: uint256, receiver: address, owner: address) private {
+        require(assets != 0);
+        if caller != owner { spend(owner, shares); }
+        require(balanceOf[owner] >= shares);
+        balanceOf[owner] -= shares;
+        totalSupply -= shares;
+        emit Transfer(owner, address(0), shares);
+        require(IAsset(asset).transfer(receiver, assets));
+        emit Withdraw(caller, receiver, owner, assets, shares);
+    }
+
+    fn spend(owner: address, value: uint256) private {
+        let allowed = allowance[owner][caller];
+        require(allowed >= value);
+        allowance[owner][caller] = allowed - value;
+    }
+
+    fn move(from: address, to: address, value: uint256) private {
+        require(to != address(0) && balanceOf[from] >= value);
+        balanceOf[from] -= value;
+        balanceOf[to] += value;
+        emit Transfer(from, to, value);
+    }
+
+    fn divide_up(a: uint256, b: uint256) private pure -> uint256 {
+        return a == 0 ? 0 : (a - 1) / b + 1;
+    }
+}

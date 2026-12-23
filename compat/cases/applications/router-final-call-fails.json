@@ -21,11 +21,12 @@
     },
     "Vault": {
       "reference": {"source": "vault.sol", "contract": "Vault"},
-      "gap": {"status": "missing", "reason": "The ERC-4626 vault is LIB3 and is not written yet. A program can now call the asset from its views and its other functions. vault-rounding covers the vault's arithmetic. router-solidity-vault-refuses runs the rest over a Solidity vault."}
+      "barchan": {"program": "vault.barchan"},
+      "layout": {"reason": "A program has no immutables (LANG3), so `asset` and `shareCap` take the slots after the fields of the reference, whose slots stay as they are.", "at": [{"step": 3, "observable": "storage", "observed": {"Vault": {"0x0000000000000000000000000000000000000000000000000000000000000003": "0x00000000000000000000000015452ec016c4dc8c549e7fe6ff4b26324ea8b7a4", "0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000000000000000000000000000000000000000000389"}}}]}
     },
     "Router": {
       "reference": {"source": "router.sol", "contract": "Router"},
-      "barchan": {"contract": "router.CONTRACT", "mir": "../../../tests/fixtures/word_math/real-word_math.txt"}
+      "barchan": {"program": "router.barchan"}
     }
   },
   "steps": [

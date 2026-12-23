@@ -37,6 +37,6 @@ The [benchmark](../../src/benchmark/suite.rs) already compares paired deployment
 
 Run the [integrated suite](../solidity-parity.md#finish-on-one-revision) on one revision. Require every mandatory substitution to pass and publish remaining language differences, replay commands and [verification scope](../verification-claims.md) separately. A complete report with red cases is useful evidence and leaves COMPAT open.
 
-**COMPAT is open.** 84 of 97 mandatory cases match. The other 13 need only LIB: seven for collectibles, four for the vault and two for the router over it. No missing compiler feature blocks them; the contracts are not written yet. [The findings](../rfc-0029-findings.md) describe the first frozen run, when 32 of 48 matched, and what CI runs.
+**COMPAT is open.** 93 of 97 mandatory cases match. The other four are the ERC-1155 contract of LIB. No missing compiler feature blocks them; the contract is not written yet. [The findings](../rfc-0029-findings.md) describe the first frozen run, when 32 of 48 matched, and what CI runs.
 
 GAS can consume the token and pool cases immediately. DATA, EVM, DX and LIB supply richer artifacts and peers as they land. Use the [existing checks](../../.agents/skills/verify/SKILL.md) alongside the new client and replay tests.
