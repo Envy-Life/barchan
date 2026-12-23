@@ -692,7 +692,7 @@ check cargo-fmt cargo fmt --all -- --check
 check cargo-clippy cargo clippy --locked --all-targets -- -D warnings
 check cargo-test cargo test --locked
 # As ci.yml runs them: an unoptimized build needs the most stack.
-check cargo-test-unoptimized env CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_TARGET_DIR=target/unoptimized cargo test --locked
+check cargo-test-unoptimized env CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_TARGET_DIR=target/unoptimized cargo test --locked --no-fail-fast
 check cargo-test-ignored scripts/ignored-tests.sh
 msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
 check cargo-msrv env CARGO_TARGET_DIR=target/msrv cargo "+$msrv" check --locked --all-targets

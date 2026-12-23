@@ -5,7 +5,7 @@
 #   scripts/ignored-tests.sh [TEST ARGUMENT]...
 #   scripts/ignored-tests.sh --skip full_toolchain::   # without Rattle and Lean
 #
-# It runs what `cargo test --locked -- --ignored [TEST ARGUMENT]...` does. Cargo starts one binary after the other, and
+# It runs what `cargo test --locked -- --ignored [TEST ARGUMENT]...` does, but for examples in documentation. Cargo starts one binary after the other, and
 # most of them wait for a few long tests, so running them together takes a fraction of the time on a large machine.
 # There is one binary at a time for each four cores, with four tests each. Most of the memory is Anvil's: about 22 GiB
 # at the peak on 28 cores, 18 on 12 and 10 on 4. The output of a binary is printed whole when

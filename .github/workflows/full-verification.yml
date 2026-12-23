@@ -54,6 +54,7 @@ jobs:
         run: |
           [ -x /usr/bin/time ] || { echo "missing GNU /usr/bin/time"; exit 1; }
           command -v npm > /dev/null || { echo "missing npm"; exit 1; }
+          node -e 'process.exit(parseInt(process.versions.node) >= 22 ? 0 : 1)' || { echo "Node 22 or later is needed"; exit 1; }
       - name: Install Rust stable and the minimum version
         run: |
           rustup toolchain install stable --profile minimal --component clippy,rustfmt
