@@ -46,6 +46,9 @@ use_pinned_lean() {
   lean_version=$found
 }
 
+# The LEAN_PATH that `lake env` sets for the proof project, without starting Lake.
+project_lean_path() { echo "$here/.lake/build/lib/lean:$(cd "$here" && lean --print-libdir)"; }
+
 # shellcheck disable=SC2034 # Sets anvil_version for the caller.
 require_anvil() {
   require_tools anvil
@@ -75,18 +78,43 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 # The SHA-256 of the bytes a `0x` hex file spells, not of the file.
 bytes_sha() { tr -d '\n' <"$1" | sed 's/^0x//' | xxd -r -p | sha256sum | cut -d' ' -f1; }
 
-# The digest of every compiled module of the proof library, with the Lean version. Run it in $here.
-environment_digest() {
+# The next functions describe the built proof library, and run in $here.
+
+# Digest of the Lean version and every built .olean file: what `leanchecker` and `Audit.lean` checked.
+olean_digest() {
   { printf '%s\n' "$lean_version"
     find .lake/build/lib -name '*.olean' -print0 | xargs -0 -P "${LEAN_NUM_THREADS:-4}" -n 8 sha256sum | LC_ALL=C sort -k2
   } | sha256sum | cut -d' ' -f1
 }
 
-# Fails unless the environment that `check.sh --prepare-env DIR` checked is the one that is built now. Run it in $here,
-# with the lock held.
+# Digest of everything a prepared environment was derived from: the proof sources, and check.sh's own policy.
+sources_digest() {
+  local -a files=()
+  mapfile -t files < <(find -L BarchanVerify -name '*.lean' -type f | LC_ALL=C sort)
+  ((${#files[@]})) || die "found no proof sources under $here/BarchanVerify"
+  sha256sum -- lean-toolchain lakefile.toml lake-manifest.json ./*.lean check.sh lib.sh "${files[@]}" |
+    sha256sum | cut -d' ' -f1
+}
+
+# What a prepared environment was derived from: the sources, both executables and the built modules, whose digests a
+# caller that has them passes. The last line is the digest reports call the environment.
+prepared_identity() { # [SOURCES_DIGEST OLEAN_DIGEST]
+  echo "${1:-$(sources_digest)}"
+  sha .lake/build/bin/barchan-verify
+  sha .lake/build/bin/barchan-prove
+  echo "${2:-$(olean_digest)}"
+}
+
+# Fails unless `check.sh --prepare-env DIR` checked exactly what is built now. Sets `environment`. Hold the lock.
+# shellcheck disable=SC2034 # Sets environment for the caller.
 require_prepared() {
-  [[ $(environment_digest) == "$(<"$1/environment")" && $(lake env printenv LEAN_PATH) == "$(<"$1/lean_path")" ]] ||
-    die "$1 is for another build of the proof library; run check.sh --prepare-env again"
+  local identity
+  [[ -f $1/axioms.txt && -f $1/identity && -x .lake/build/bin/barchan-verify && -x .lake/build/bin/barchan-prove ]] ||
+    die "the prepared environment $1 or the build in $here is incomplete"
+  identity=$(prepared_identity)
+  [[ $(<"$1/identity") == "$identity" ]] ||
+    die "the prepared environment $1 does not match the proofs in $here; run --prepare-env again"
+  environment=${identity##*$'\n'}
 }
 
 # Recomputes DIR/build.json's digests from the files as they now are, so a negative control reaches its check.
@@ -118,6 +146,7 @@ reseal() {
 }
 
 # A private Anvil node on loopback. The caller kills "$anvil_pid" on exit.
+# shellcheck disable=SC2034 # Sets anvil_pid and url for the caller.
 start_node() {
   anvil --host 127.0.0.1 --port 0 --hardfork cancun >"$1" 2>&1 &
   anvil_pid=$!
@@ -132,15 +161,38 @@ start_node() {
   url=http://127.0.0.1:$port
 }
 
-rpc() {
-  curl -sf -H 'content-type: application/json' "$url" \
-    -d "$(jq -cn --arg m "$1" --argjson p "$2" '{jsonrpc:"2.0",id:1,method:$m,params:$p}')"
+# Copies the Lean proof project and its .lake build cache into DST (excluding reports/ and evidence/)
+# using copy-on-write reflinks when supported by the filesystem.
+copy_proof_project() {
+  local dst=$1
+  mkdir -p "$dst"
+  cp -a --reflink=auto \
+    "$here/lean-toolchain" "$here/lakefile.toml" "$here/lake-manifest.json" \
+    "$here"/*.lean "$here/BarchanVerify" "$here/.lake" \
+    "$dst/"
 }
 
-# The outcome of the eth_call response on stdin: `return <data>`, `revert <data>`, or `error <message>`.
-call_outcome() {
-  jq -r '
-    if has("result") then "return " + .result
-    elif (.error.message // "" | test("revert")) then "revert " + ((.error.data // "0x") | if type == "string" then . else "0x" end)
-    else "error " + (.error.message // "unknown") end'
+# Runs `kernel_control NAME KERNEL` for each NAME, where KERNEL is that control's own copy of the proof project, and
+# prints their `ok   …` and `FAIL …` lines in the order given. A control that stops early counts as a failure.
+# LEAN_NUM_THREADS bounds how many run at once, as it bounds the kernel replay: four token controls together need
+# about 14 GiB, one at a time 7 GiB. The caller sets `work` and `failures`.
+# shellcheck disable=SC2154
+run_kernel_controls() {
+  local limit=${LEAN_NUM_THREADS:-4} name
+  for name in "$@"; do
+    while (($(jobs -rp | wc -l) >= limit)); do wait -n || true; done
+    {
+      copy_proof_project "$work/kernel-$name"
+      kernel_control "$name" "$work/kernel-$name"
+      rm -rf "$work/kernel-$name"
+      : >"$work/$name.done"
+    } >"$work/$name.lines" 2>"$work/$name.err" &
+  done
+  wait
+  for name in "$@"; do
+    [[ -f $work/$name.done ]] || echo "FAIL $name: the control did not complete" >>"$work/$name.lines"
+    cat "$work/$name.err" >&2
+    cat "$work/$name.lines"
+    failures=$((failures + $(grep -c '^FAIL' "$work/$name.lines" || true)))
+  done
 }

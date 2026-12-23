@@ -30,59 +30,6 @@ def pureTx (σ : Storage) : Outcome → Tx
   | .ret d => .ok d σ []
   | .revert d => .revert d
 
-/-! ## Selectors -/
-
-theorem selector_toNat (cd : List UInt8) :
-    (calldataload cd 0 >>> 224).toNat = beNat ((List.range 4).map (byteAt cd)) := by
-  rw [BitVec.toNat_ushiftRight, calldataload_toNat, window_split, beNat_append, Nat.shiftRight_eq_div_pow]
-  have := beNat_lt ((List.range 28).map fun i => byteAt cd (4 + i))
-  simp only [List.length_map, List.length_range] at this ⊢
-  rw [show 2 ^ 224 = 256 ^ 28 from rfl, Nat.add_comm, Nat.add_mul_div_right _ _ (by decide),
-    Nat.div_eq_of_lt this, Nat.zero_add]
-
-theorem beNat_inj : ∀ {a b : List UInt8}, a.length = b.length → beNat a = beNat b → a = b
-  | [], [], _, _ => rfl
-  | x :: a, y :: b, hl, h => by
-    replace hl : a.length = b.length := by simpa using hl
-    rw [beNat_cons, beNat_cons, hl] at h
-    have ha := beNat_lt a; have hb := beNat_lt b
-    rw [hl] at ha
-    have hxy : x.toNat = y.toNat := by
-      have h1 := congrArg (· / 256 ^ b.length) h
-      rwa [Nat.mul_comm, Nat.mul_add_div (Nat.pow_pos (by decide)), Nat.div_eq_of_lt ha,
-        Nat.mul_comm, Nat.mul_add_div (Nat.pow_pos (by decide)), Nat.div_eq_of_lt hb,
-        Nat.add_zero, Nat.add_zero] at h1
-    rw [hxy] at h
-    rw [UInt8.toNat_inj.mp hxy, beNat_inj hl (Nat.add_left_cancel h)]
-  | [], _ :: _, hl, _ | _ :: _, [], hl, _ => by simp at hl
-
-/-- The runtime's selector test against the four bytes `sel`, whose big-endian value is `W`. -/
-theorem selector_eq_iff (cd sel : List UInt8) (hl : sel.length = 4) (W : Word)
-    (hW : W = BitVec.ofNat 256 (beNat sel)) :
-    (W = calldataload cd 0 >>> 224) ↔ (List.range 4).map (byteAt cd) = sel := by
-  have hs : beNat sel < 2 ^ 256 :=
-    Nat.lt_trans (hl ▸ beNat_lt sel) (by decide)
-  constructor
-  · intro h
-    have h' := congrArg BitVec.toNat h
-    rw [selector_toNat, hW, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hs] at h'
-    exact beNat_inj (by simp [hl]) h'.symm
-  · intro h
-    apply BitVec.eq_of_toNat_eq
-    rw [selector_toNat, hW, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hs, h]
-
-/-- Calldata of exactly four bytes whose selector is `sel` is `sel`. -/
-theorem eq_of_selector (cd sel : List UInt8) (hlen : cd.length = 4)
-    (h : (List.range 4).map (byteAt cd) = sel) : cd = sel := by
-  rw [← h, ← take_four cd (by omega), List.take_of_length_le (by omega)]
-
-theorem sub_ne_zero {n m : Nat} (hn : n < 2 ^ 256) (hm : m < 2 ^ 256) (h : n ≠ m) :
-    ¬ (BitVec.ofNat 256 n - BitVec.ofNat 256 m = 0#256) := by
-  intro h'
-  have := congrArg BitVec.toNat h'
-  simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hn, Nat.mod_eq_of_lt hm] at this
-  omega
-
 /-! ## The storage runtimes -/
 
 theorem stored_correct {code : List UInt8} {k : Nat} (L : StoredLayout code k) (hk : k = 1 ∨ k = 2)

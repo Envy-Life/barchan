@@ -12,7 +12,7 @@ This is a standalone Lean 4 project. It reads compiler artifacts but changes non
 - **[RFC 0025](../docs/rfcs/0025-verified-optimization.md) (optimized addition runtimes).** The solc-optimized (`runs = 200`) 59-byte `counter` and `add_two` runtimes satisfy the same `Spec.spec 1` and `Spec.spec 2` as the default ones, for every call in the same domain (`counterOpt_correct`, `addTwoOpt_correct` in [`Proof/OptCorrect.lean`](BarchanVerify/Proof/OptCorrect.lean)). Negative controls: `opt-mutants.sh`.
 - **[RFC 0026](../docs/rfcs/0026-wave-7-independent-verification.md) (automatic single-contract runtime proofs and optimized three-contract swap settlement).**
   - **Automatic runtime proofs ([`AutoMir.lean`](BarchanVerify/AutoMir.lean), [`Proof/AutoVerify.lean`](BarchanVerify/Proof/AutoVerify.lean)).** Automatically constructs, compiles, `leanchecker`-replays and axiom-audits a kernel-checked Lean proof (`AutoProof.lean`) for any default-profile build in three families across all valid constants in `src/mir/analysis.rs` and arbitrary crate/endpoint names: pure checked `u8` addition (`K ∈ 0..=255`), `stored-counter` wrappers (`K ∈ 0..=255` on slot 0, proving `runtime_correct`, `create_correct`, `invalid_slot`, `get_readonly`, `untouched_slots`, `rollback` and multi-call `sequence_preserves` over `CounterRel`), and pure checked `u16` piecewise branches `x < T ? x + A : (x - T) * M` (`1 ≤ T ≤ 65535`, `0 ≤ A ≤ 65536 - T`, `1 ≤ M ≤ 65535`, including `quote` and `quote_alt`). Negative controls: `auto-mutants.sh` (33 controls).
-  - **Optimized swap settlement ([`Proof/SwapSettlementOpt.lean`](BarchanVerify/Proof/SwapSettlementOpt.lean)).** Extends `Evm.lean` with `ADDMOD` (`0x08`) and `NOT` (`0x19`) (28 Anvil conformance programs in `Conformance.lean`), proves the exact `--profile optimized` `token` (`1,285` B), `token_alt` (`1,286` B) and `pool` (`4,040` B) swap runtimes, and instantiates all Wave 5 settlement, invariant and rollback theorems in both swap directions and both token orders (`check.sh --swap`). Single-contract schema-4 binding continues to refuse `--profile optimized` with `PROFILE_NOT_PROVED`; mixed profiles fail with `PROFILE_MISMATCH`. Negative controls: 10-arg `opt-mutants.sh` (70 controls).
+  - **Optimized swap settlement ([`Proof/SwapSettlementOpt.lean`](BarchanVerify/Proof/SwapSettlementOpt.lean)).** Extends `Evm.lean` with `ADDMOD` (`0x08`) and `NOT` (`0x19`) (28 Anvil conformance programs in `Conformance.lean`), proves the exact `--profile optimized` `token` (`1,285` B), `token_alt` (`1,286` B) and `pool` (`4,040` B) swap runtimes, and instantiates all Wave 5 settlement, invariant and rollback theorems in both swap directions and both token orders (`check.sh --swap`). Single-contract schema-4 binding continues to refuse `--profile optimized` with `PROFILE_NOT_PROVED`; mixed profiles fail with `PROFILE_MISMATCH`. Negative controls: 10-arg `opt-mutants.sh` (71 controls, including `opt-custom-crate`: a custom crate with a registered constant gets no optimized theorem).
 - **[RFC 0033](../docs/rfcs/0033-proof.md) (automatic proofs of programs).** `spec.sh` proves that the exact creation and runtime bytes of a `.barchan` program do what its author's `SPEC` says, for every call and every finite history, with no Lean written for the contract. [How it works](#programs-against-their-specifications-rfc-0033), [how to write a specification](../docs/specifications.md).
 - **[RFC 0033](../docs/rfcs/0033-proof.md) (optimized exchange lifecycle).** RFC 0024's lifecycle, with the same hypotheses, for the exact `--profile optimized` creation and runtime bytes of `pool`, `token` and `token_alt` in both token orders ([`Proof/ExchangeLifecycleOpt.lean`](BarchanVerify/Proof/ExchangeLifecycleOpt.lean), `check.sh --exchange`). See [the optimized exchange lifecycle](#rfc-0033-the-exchange-lifecycle-for-optimized-bytes).
 - **[RFC 0033](../docs/rfcs/0033-proof.md) PROOF3, vault.** The generated `vault` runtime (2665 bytes) and creation code (2738 bytes), over the actual bytes of its asset (`token` or `token_alt`), perform [`Spec.Vault`](BarchanVerify/Spec/Vault.lean) for every admitted transaction, from deployment through every finite history (`vault_lifecycle`). [What it covers and assumes](#the-vault-and-its-asset-rfc-0033). `Spec.Vault` restates EIP-4626's rounding rules for a subset of its methods and **stands in for the reference LIB will supply**. Negative controls: `vault-mutants.sh`.
@@ -29,19 +29,20 @@ Every script sources [`lib.sh`](lib.sh), which holds what they share. Its `use_p
 
 ### Resources
 
-Measured on 2026-12-21 on one x86-64 Linux machine (28 cores, 123 GiB RAM) at the Lean pin after RFC 0021's `DecodeTree` and unification-stepping (`HStep`/`HGo`) optimizations (baseline in parentheses):
+Measured on 2026-12-22 on one x86-64 Linux machine (28 threads, 123 GiB RAM) at the Lean pin across the full post-Wave-7 proof suite (RFCs 0005–0027, 246 audited theorems):
 
 | Step | Wall time | Peak memory |
 | --- | --- | --- |
-| Clean `lake build` (`check.sh --clean`) | 72 seconds (was ~6m critical path / 9m 40s seq.) | 2.4 GiB (was 21.7 GiB in `Proof/TokenDecode.lean`) |
-| `leanchecker BarchanVerify`, default in `check.sh` (`LEAN_NUM_THREADS=4`) | 10 seconds | 9.4 GiB |
-| `leanchecker BarchanVerify`, unbounded 28 threads | 9 seconds (was 77s) | 29.4 GiB (was 53.8 GiB) |
-| The same with `LEAN_NUM_THREADS=1` | 29 seconds (was 211s) | 2.2 GiB (was 14.7 GiB) |
-| Each later `check.sh` on the same build | Under 1 second | Small: both the axiom audit and kernel replay are reused |
+| Clean `check.sh --clean` (`lake build` + audit + `leanchecker BarchanVerify`, `LEAN_NUM_THREADS=4`) | ~3m 12s (`lake build` ~2m 45s cold) | ~10.1 GiB (dominated by 4-thread `leanchecker`; `lake build` alone ~2.5 GiB) |
+| `leanchecker BarchanVerify`, default in `check.sh` (`LEAN_NUM_THREADS=4`) | ~23 seconds | ~10.1 GiB |
+| The same with `LEAN_NUM_THREADS=1` | ~58 seconds | ~2.5 GiB |
+| Warm `check.sh` on a registered runtime | About half a second | ~120 MiB |
+| Warm `check.sh` on an automatic RFC 0026 runtime (`AutoProof` + `leanchecker` + `#print axioms`) | ~1 second (1.5 GiB with `import Lean`) | ~530 MiB |
+| `token-mutants.sh`, `pool-mutants.sh`, `exchange-mutants.sh`, up to `LEAN_NUM_THREADS` (default 4) proof rebuilds at once | 1 to 1.5 minutes each | Up to ~14 GiB in total; ~7 GiB with `LEAN_NUM_THREADS=1`, in 2 to 5 minutes |
 
 With RFC 0033's proofs, `check.sh --prepare-env <dir> --clean` took 296 seconds and 10.7 GB on 2026-12-23, while the machine was also doing other work, and `.lake/build/lib` is 412 MiB. The rows above are from before them.
 
-`leanchecker` replays every module in parallel; `check.sh` defaults `LEAN_NUM_THREADS` to `4` (override with `LEAN_NUM_THREADS=1` for 2.2 GiB peak memory). Lean itself takes about 3 GiB of disk and `.lake/build/lib` about 108 MiB (down from 209 MiB). With `LEAN_NUM_THREADS=1` or `2`, the full clean proof build and kernel replay now fit comfortably within 7 GiB; PR CI ([`ci.yml`](../.github/workflows/ci.yml) and [`anvil.yml`](../.github/workflows/anvil.yml)) stays fast without Rattle or Lean, while scheduled full verification ([`full-verification.yml`](../.github/workflows/full-verification.yml)) runs `scripts/evidence-report.sh` on trusted `main` revisions on a dedicated self-hosted runner (`>= 32 GiB` RAM for Rattle bootstrap, `>= 50 GiB` disk, `LEAN_NUM_THREADS=1`).
+`leanchecker` replays every module in parallel; `check.sh` defaults `LEAN_NUM_THREADS` to `4` (override with `LEAN_NUM_THREADS=1` for ~2.5 GiB peak memory). Lean itself takes about 3 GiB of disk and `.lake/build/lib` about 412 MiB. With `LEAN_NUM_THREADS=1` or `2`, the full clean proof build and kernel replay fit comfortably within 7 GiB; PR CI ([`ci.yml`](../.github/workflows/ci.yml) and [`anvil.yml`](../.github/workflows/anvil.yml)) stays fast without Rattle or Lean, while scheduled full verification ([`full-verification.yml`](../.github/workflows/full-verification.yml)) runs `scripts/evidence-report.sh` on trusted `main` revisions on a dedicated self-hosted runner (`>= 32 GiB` RAM for Rattle bootstrap, `>= 50 GiB` disk, `LEAN_NUM_THREADS=1`).
 
 ## Commands
 
@@ -129,8 +130,8 @@ verification/vault-mutants.sh "$scratch/vault" "$scratch/vault_alt" "$scratch/to
 - **`--exchange POOL TOKEN_X TOKEN_Y --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR`** binds the full three-contract exchange lifecycle theorems, RFC 0024's for default builds and RFC 0033's for `--profile optimized` ones (creation and runtime bytes for `pool`, `token` and `token_alt` in either token order, plus all three pairwise distinct nonzero addresses; mixed profiles fail with `PROFILE_MISMATCH`), writing a `barchan.exchange-proof/1` report. `--deployment` does not apply to `--exchange`. Single-directory `check.sh <token_alt> --deployment <record>` now also binds `token_alt`'s creation and runtime proofs directly.
 - **`--vault VAULT TOKEN --vault-addr ADDR --token-addr ADDR`** binds RFC 0033's vault theorems to a default-profile `vault` build, its asset's build (`token` or `token_alt`) and their two distinct nonzero addresses, writing a `barchan.vault-proof/1` report. `--deployment` does not apply to `--vault`.
 - **`spec.sh ARTIFACT_DIR --spec SPEC [--proof DIR | --save DIR]`** proves a program against its specification, or replays a saved proof, and writes a `barchan.spec-report/1` report. [Its failure codes](../docs/specifications.md#when-there-is-no-proof).
-- **`--clean`** deletes `.lake` and rebuilds the proofs from scratch.
-- **Kernel replay.** `leanchecker` replays every module after each build. `check.sh` records the digest of the built `.olean` files and the Lean version in `.lake/leanchecker-replayed`, and skips the replay when that exact environment has already been replayed in this checkout; the report says so. `mutants.sh` runs `check.sh` once per control, so without this every control would replay the token proofs again. `--clean` always replays.
+- **`--clean`** deletes `.lake/build` and cached audit/replay/`prepared-env` state and rebuilds the proofs from scratch.
+- **Kernel replay and prepared environments.** `leanchecker` replays every module after each build. `check.sh` records the digest of the built `.olean` files and the Lean version in `.lake/leanchecker-replayed`, and skips the replay while they are unchanged; the axiom audit works the same way. Every run that can write `.lake` starts with `lake build`. `--prepare-env <dir>` records the result of a full check so that the control scripts (`--prepared-env <dir>`) and a read-only installation (`.lake/prepared-env`, written by `setup-toolchain.sh --install`) can skip the build. Such a record is refused unless the binder, the `.olean` files, the proof sources and `check.sh` itself are all unchanged. Every run stops if a built file changes while it is running. `--clean` always rebuilds and replays from scratch.
 - **`--deployment <record>`** is required for a token build and refused otherwise. `check.sh` runs `replay.sh` on the record. A record for other artifacts, an incomplete or malformed one, or one that disagrees with the model and the specification at any step, gives `MISMATCH DEPLOYMENT_MISMATCH`.
 - **`replay.sh`** binds a `barchan.deployment/1` record to an artifact directory by its build.json, creation and runtime digests, else `MISMATCH DEPLOYMENT_MISMATCH`. It reads the supply, balance and allowance roots from the plan (`PLAN_MISMATCH` if they are not one field each with zero, one and two address keys). Then it replays every step through the model, from the creation code to the runtime it installs, and through `Spec.Token`, and compares the status, output, ordered logs, every storage word the record lists afterwards and the last value of every slot it says the step wrote. The record must deploy at least once and call at least once, and every step that deployed or called a contract must list its storage afterwards. A call to an address the model did not deploy is a disagreement. A disagreement prints the rows and exits 2 with `MISMATCH REPLAY_DISAGREES`, and a record that does not parse exits 2 with `MISMATCH RECORD_MALFORMED`. The transaction hashes, `installed_sha256` and `chain` are Anvil metadata and are not compared.
 - **`opcodes.sh`** runs each program of [`Conformance.lean`](BarchanVerify/Conformance.lean) in the model and on Anvil 1.5.1, and requires the same return or revert data and the same ordered receipt logs. It exits 2 with `MISMATCH ANVIL_DISAGREES` otherwise.
@@ -499,7 +500,7 @@ An artifact directory binds to a theorem only if all of these hold:
 - **Exact file set.** The directory holds exactly `build.json` plus the files its `outputs` lists, and every SHA-256 matches. `inputs.mir_export` must be the digest of `mir.txt`.
 - **Manifest fields.**
   - The schema is `barchan.build/2`, with Cancun and solc `0.8.30+commit.73712a01`.
-  - `evm` is exactly `{"target":"cancun","optimizer":false}` (the default profile) or exactly `{"target":"cancun","optimizer":{"enabled":true,"runs":200},"profile":"optimized"}` (RFC 0025). Any other object, including `runs: 1` (which happens to give the same bytes), is `PROFILE_UNKNOWN`: provenance is never inferred from the bytes. Schema 3, single-contract schema 4 and `--exchange` builds must be default (`PROFILE_NOT_PROVED`); `--swap` accepts either all-default or all-optimized triples (mixed profiles fail with `PROFILE_MISMATCH`). The report records `profile.name` and the exact `profile.evm`.
+  - `evm` is exactly `{"target":"cancun","optimizer":false}` (the default profile) or exactly `{"target":"cancun","optimizer":{"enabled":true,"runs":200},"profile":"optimized"}` (RFC 0025). Any other object, including `runs: 1` (which happens to give the same bytes), is `PROFILE_UNKNOWN`: provenance is never inferred from the bytes. Schema 3, single-contract schema 4 and `--exchange` builds, and schema 2 crates other than `counter` and `add_two`, must be default (`PROFILE_NOT_PROVED`); `--swap` accepts either all-default or all-optimized triples (mixed profiles fail with `PROFILE_MISMATCH`). The report records `profile.name` and the exact `profile.evm`.
   - The crate, target, compiler hash, item and item ID agree with `mir.txt`.
   - For the legacy registered `counter` (`k = 1`) and `add_two` (`k = 2`) theorems, there is one function `increment(uint8)` (`0xd6b46330`), and `runtime.hex` equals `Runtimes.counter`/`addTwo` (default) or `Runtimes.counterOpt`/`addTwoOpt` (optimized). For any other default-profile checked `u8` addition build (`k ∈ 0..=255`, arbitrary crate and endpoint name whose 4-byte Keccak-256 selector matches `abi.json`), `Bind.lean` parses `mir.txt` into `AutoMir.Func`, derives the expected specification via `AutoMir.ofPureMir`, verifies `runtime.hex` via `AutoVerify.verifyPure`, and emits `$work/AutoProof.lean`, which `check.sh` scans for forbidden tokens, compiles, replays through `leanchecker AutoProof` and audits via `AutoAudit.lean`. Swapping another valid constant's runtime fails with `MIR_RUNTIME_MISMATCH`; any unproved byte mutation fails with `RUNTIME_NOT_PROVED`.
 
@@ -567,7 +568,7 @@ Mismatch codes, in the order they are checked:
 
 | Area | Codes |
 | --- | --- |
-| Manifest and digests | `DIGEST_MISMATCH` (also a missing, unreadable or oddly named file), `SCHEMA_UNKNOWN`, `SOURCE_STATUS`, `MANIFEST_FIELD`, `PROFILE_UNKNOWN`, `PROFILE_NOT_PROVED` (schema 3/4), `MANIFEST_IDENTITY`, `ABI_MISMATCH` |
+| Manifest and digests | `DIGEST_MISMATCH` (also a missing, unreadable or oddly named file), `SCHEMA_UNKNOWN`, `SOURCE_STATUS`, `MANIFEST_FIELD`, `PROFILE_UNKNOWN`, `PROFILE_NOT_PROVED` (an optimized build with no theorem: schema 3 or 4, or a schema 2 crate other than `counter` and `add_two`), `MANIFEST_IDENTITY`, `ABI_MISMATCH` |
 | MIR | `MIR_HEADER`, `MIR_FUNCTION_COUNT`, `MIR_SIGNATURE`, `MIR_LOCALS`, `MIR_OP`, `MIR_MODE`, `MIR_TYPE`, `MIR_SHAPE`, `MIR_CONSTANT` |
 | Schema 3 configuration | `WRAPPER_MISMATCH` (configuration differs, is unproved, or names the other caller runtime) |
 | Schema 4 | `WRAPPER_MISMATCH`, `ABI_MISMATCH`, `MANIFEST_FIELD` (crate), then `RUNTIME_NOT_PROVED`, `CREATION_MISMATCH`, `PLAN_MISMATCH`, then `DEPLOYMENT_MISMATCH` after the proof checks |
@@ -583,7 +584,7 @@ The report copies the build's `proof` object into `source_proof.manifest`, with 
 
 **Trusted, and not proved:**
 
-- **`Binder.parseMir` and `Binder.parseAutoMir`.** They map `mir.txt` text to `Mir.Op` or `AutoMir.Func` terms; from that term on, everything is kernel-checked (`AutoMir.Func.render` prints the exact `AutoMir.Func` term into the report, and `barchan verify` cross-checks it byte-for-byte against Rust's independent `mir.txt` renderer). The binder's other comparisons (`Binder.selectorOf` Keccak-256 selector derivation, ABI JSON formatting and `EVM.json` checks) run as compiled Lean.
+- **`Binder.parseAutoMir`.** It maps `mir.txt` text to an `AutoMir.Func` term (and derives the legacy `Mir.Op` list when present); from that term on, everything is kernel-checked (`AutoMir.Func.render` prints the exact `AutoMir.Func` term into the report, and `barchan verify` cross-checks it byte-for-byte against Rust's independent `mir.txt` renderer). Schema-4 (`token`, `token_alt`, `pool`) binding checks `mir.txt` by SHA-256 digest only and does not invoke `parseAutoMir`. The binder's other comparisons (`Binder.selectorOf` Keccak-256 selector derivation, ABI JSON formatting and `EVM.json` checks) run as compiled Lean.
 - **`Binder.Profile.evm`, `Binder.literalFor` and `theoremFor`, `storedFor` and `callerFor`.** These tables tie the manifest's solc profile, the MIR constant k, and for callers the configured address, to a runtime literal and its theorem. `mir_agrees` and the runtime theorems share `checkedAdd`, but no single Lean theorem connects a parsed MIR term to the runtime.
 - **`Binder.bindWrapped`, `Binder.bindToken`, `Binder.bindPool`, `Binder.bindSwap`, `Binder.bindExchange` and `Binder.bindVault`.** They compare addresses, `EVM.json`, `endpoints`, `abi.json`, creation bytes and the token's or the pool's storage plan with the proved configuration. That comparison runs as compiled Lean.
 - **`Prove.Parse` and `Prove.Build.layout`.** They turn a `SPEC` and the storage list and entry points of `build.json` into the `Model` that a theorem from `spec.sh` is about. `barchan-prove model SPEC BUILD_DIR` prints that model.
@@ -627,8 +628,8 @@ Any new runtime needs its own evidence.
 | Return jump `0x40 → 0x4d`, `0x40 → 0x41` | `RUNTIME_NOT_PROVED` | revert; `badJump 65` |
 | add_two guard limit `0xfd → 0xfe` | `RUNTIME_NOT_PROVED` | x = 254 returns 256 |
 | Swapped runtimes, both directions | `MIR_RUNTIME_MISMATCH` | x = 0 returns the other k |
-| MIR constant `1 → 2` | `MIR_RUNTIME_MISMATCH` | — |
-| MIR constant `1 → 3`, `strict → wrapping`, second add | `MIR_CONSTANT`, `MIR_MODE`, `MIR_SHAPE` | — |
+| MIR constant `1 → 2`, `1 → 3`, second add | `MIR_RUNTIME_MISMATCH` | — |
+| MIR constant `1 → 256`, `strict → wrapping`, `x + 200 + 200` overflow domain | `MIR_CONSTANT`, `MIR_MODE`, `MIR_SHAPE` | — |
 | Swapped MIR and runtime | `MANIFEST_IDENTITY` | — |
 | Manifest selector, unknown schema | `ABI_MISMATCH`, `SCHEMA_UNKNOWN` | — |
 | Stale digest, extra file, missing file, file name with two spaces | `DIGEST_MISMATCH` | — |
@@ -659,6 +660,8 @@ The unknown-schema control uses `barchan.build/9`, now that schema 3 is supporte
 
 Copied data does not apply: the optimized runtimes have no data section. `OptLayout` decodes all 59 bytes as code ending at the `REVERT` at `0x3a`, with no `CODECOPY`; the script prints this as `n/a`. Shared helpers of `mutants.sh` and `opt-mutants.sh` live in [`controls.sh`](controls.sh).
 
+`mutants.sh` also runs the `stale-binder` controls. In a copy of the project it records a prepared environment, builds an edited binder with `lake build` alone and restores the sources. `check.sh` must then refuse the recorded environment, by flag and as a read-only installation, and a normal run must rebuild the binder. Last, it replaces a proof module while a check runs; the check must stop instead of reporting a result.
+
 Given the four Wave 1 directories, `mutants.sh` adds these controls. Runtime byte mutants use the `StoredLayout` and `CallerLayout` templates and the stateful tables.
 
 | Control | Expected | Model counterexample |
@@ -682,10 +685,10 @@ Given the token and `token_alt` directories and their records, `token-mutants.sh
 
 | Control | Expected | Model counterexample |
 | --- | --- | --- |
-| Swapped allowance keys: `approve` writes `allowance[spender][owner]` (0x1f2 `CALLER → DUP6`, 0x1f8 `DUP5 → CALLER`) | `RUNTIME_NOT_PROVED`, kernel rejects | `approve a s 20` |
-| Omitted debit: `transfer` writes the debit under root 3 (0x328 `0x01 → 0x03`) | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a b 25` |
-| Duplicate self-credit: a self-transfer takes the two-slot path (0x267 `PUSH0 → DUP1`) | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a a 2` |
-| Dropped zero-value log: `transfer` jumps to a block appended at 0x5e8 that skips `LOG3` for amount zero | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a b 0` |
+| Swapped allowance keys: `approve` writes `allowance[spender][owner]` (0x1d0 `CALLER → DUP6`, 0x1d6 `DUP5 → CALLER`) | `RUNTIME_NOT_PROVED`, kernel rejects | `approve a s 20` |
+| Omitted debit: `transfer` writes the debit under root 3 (0x2b3 `0x01 → 0x03`) | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a b 25` |
+| Duplicate self-credit: a self-transfer takes the two-slot path (0x245 `PUSH0 → DUP1`) | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a a 2` |
+| Dropped zero-value log: `transfer` (0x2a2) jumps to a block appended at 0x5b6 that skips `LOG3` for amount zero | `RUNTIME_NOT_PROVED`, kernel rejects | `transfer a b 0` |
 | One constructor argument changed in the record | `DEPLOYMENT_MISMATCH` | — |
 | One constructor argument shortened by a byte in the record | `DEPLOYMENT_MISMATCH` | — |
 | A record with no steps | `DEPLOYMENT_MISMATCH` | — |
@@ -712,27 +715,27 @@ Given the `pool`, `pool_alt` and `token` directories, `pool-mutants.sh` runs the
 
 | Control | Expected | Kernel failure |
 | --- | --- | --- |
-| Fee-less payout: `swap_quote` and `swap_settle` multiply by 1000 where they multiply by 997 (`PUSH2 0x03e5 → 0x03e8` at 0x1026, 0x102f, 0x112a, 0x1133) | `RUNTIME_NOT_PROVED`, kernel rejects | `quote_ok` (`Proof/PoolFns.lean`) |
-| Swapped constant: `swapXForY` writes `x + d` to reserveY and `y − out` to reserveX (0x0c7a `PUSH1 0x02` ↔ 0x0c81 `PUSH1 0x03`) | `RUNTIME_NOT_PROVED`, kernel rejects | `swapX_run` (`Proof/PoolSwap.lean`) |
+| Fee-less payout: `swap_quote` and `swap_settle` multiply by 1000 where they multiply by 997 (`PUSH2 0x03e5 → 0x03e8` at 0x0cc8, 0x0cd1, 0x0dcc, 0x0dd5) | `RUNTIME_NOT_PROVED`, kernel rejects | `quote_ok` (`Proof/PoolFns.lean`) |
+| Swapped constant: `swapXForY` writes `x + d` to reserveY and `y − out` to reserveX (0x09ab `PUSH1 0x02` ↔ 0x09b2 `PUSH1 0x03`) | `RUNTIME_NOT_PROVED`, kernel rejects | `swapX_run` (`Proof/PoolSwap.lean`) |
 | `pool_alt`'s runtime in the pool build | `RUNTIME_NOT_PROVED`, kernel rejects | `mul_add_ok` |
 | The token's runtime in the pool build | `RUNTIME_NOT_PROVED`, kernel rejects | `mul_add_ok` |
 | `pool_alt` (endpoints in another order) | `ABI_MISMATCH` | — |
 | `swapXForY` made `payable` in `abi.json` (resealed) | `ABI_MISMATCH` | — |
 | reserveX and reserveY at swapped roots in both configuration files | `PLAN_MISMATCH` | — |
 
-Given the `pool`, `token`, `token_alt` and `pool_alt` directories, `swap-mutants.sh` runs 23 controls for RFC 0020's three-contract swap binding (2 positive controls, 19 negative binding/address/plan/digest/report controls, and 2 isolated kernel controls). For the kernel control, the script copies the proof project, verifies `TokenAltBytes.lean` and `barchan-verify token-alt-decode-facts` round-trip cleanly, substitutes a 1-byte mutated `token_alt` runtime (`0x03 → 0x04` at `0x0328` in `transfer`), requires `lake build BarchanVerify.Proof.TokenAltCorrect` to fail, and then restores the original files to confirm a clean build.
+Given the `pool`, `token`, `token_alt` and `pool_alt` directories, `swap-mutants.sh` runs 24 controls for RFC 0020's three-contract swap binding (2 positive controls, 20 negative binding/address/plan/digest/report controls, and 2 isolated kernel controls). For the kernel control, the script copies the proof project, verifies `TokenAltBytes.lean` and `barchan-verify token-alt-decode-facts` round-trip cleanly, substitutes a 1-byte mutated `token_alt` runtime (`0x03 → 0x04` at `0x02b3` in `transfer`), requires `lake build BarchanVerify.Proof.TokenAltCorrect` to fail, and then restores the original files to confirm a clean build.
 
 | Control | Expected |
 | --- | --- |
 | Positive `(pool, token, token_alt)` and `(pool, token_alt, token)` with three distinct nonzero addresses (2 controls) | exit 0, valid `barchan.swap-proof/1` report bound to `swapXForY_settlement_token_tokenAlt` / `swapXForY_settlement_tokenAlt_token` (10 theorems) |
-| Pool 1-byte mutated (`0x0c7b` `0x02 → 0x03`, resealed); `pool_alt` runtime or `token` runtime copied into pool dir (resealed) | `RUNTIME_NOT_PROVED` |
+| Pool 1-byte mutated (`0x09ac` `0x02 → 0x03`, resealed); `pool_alt` runtime or `token` runtime copied into pool dir (resealed) | `RUNTIME_NOT_PROVED` |
 | `pool_alt` directory in pool position | `ABI_MISMATCH` |
-| `token_x` 1-byte mutated (`0x0328` `0x01 → 0x03`, resealed) or replaced with `token_alt` runtime (resealed) | `RUNTIME_NOT_PROVED` |
-| `token_y` 1-byte mutated (`0x0328` `0x03 → 0x04`, resealed) or replaced with `token` runtime (resealed) | `RUNTIME_NOT_PROVED` |
-| Mutated `token_alt` runtime (`0x0328` `0x03 → 0x04`) in isolated proof project with regenerated `TokenAltDecode.lean`, then clean restoration (2 controls) | kernel rejects mutated build; restored `TokenAltCorrect` builds cleanly |
+| `token_x` 1-byte mutated (`0x02b3` `0x01 → 0x03`, resealed) or replaced with `token_alt` runtime (resealed) | `RUNTIME_NOT_PROVED` |
+| `token_y` 1-byte mutated (`0x02b3` `0x03 → 0x04`, resealed) or replaced with `token` runtime (resealed) | `RUNTIME_NOT_PROVED` |
+| Mutated `token_alt` runtime (`0x02b3` `0x03 → 0x04`) in isolated proof project with regenerated `TokenAltDecode.lean`, then clean restoration (2 controls) | kernel rejects mutated build; restored `TokenAltCorrect` builds cleanly |
 | Equal address pairs (`pool == token_x`, `pool == token_y`, `token_x == token_y`) or zero address (4 controls) | `ADDRESS_MISMATCH` |
 | Short (`0x1234`) or uppercase (`0xAAAA…`) address (2 controls) | `ADDRESS_FORMAT` |
-| `token_alt` supply root mutated (`7 → 8`, resealed); `pool` reserve roots swapped (`2 ↔ 3`, resealed) (2 controls) | `PLAN_MISMATCH` |
+| `token_alt` supply root mutated (`7 → 8`, resealed); `pool` reserve roots swapped (`2 ↔ 3`, resealed); tampered non-state `pool` `EVM.json` event metadata (3 controls) | `PLAN_MISMATCH` |
 | Unresealed 1-byte mutation in `token_alt/runtime.hex` | `DIGEST_MISMATCH` |
 | `--out` pointing inside `token_alt` through a symlink | refused, exit 1, nothing written |
 | Reusing an existing report directory | `REPORT_EXISTS` |

@@ -29,7 +29,8 @@ addr_b=0x2222222211111111111111111111111111111111
 use_pinned_lean
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-(cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
+prepared_env=$work/env
+"$here/check.sh" --prepare-env "$prepared_env" >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 1; }
 verify=$here/.lake/build/bin/barchan-verify
 failures=0
 
@@ -114,7 +115,7 @@ expect proved-without-digests SOURCE_STATUS "$d"
 
 # A report path that reaches the artifact directory through a symlink must be refused.
 d=$(fresh link "$counter"); ln -s "$d" "$work/link"
-if "$here/check.sh" "$d" --out "$work/link/report" >/dev/null 2>&1 || [[ -e $d/report ]]; then
+if "$here/check.sh" "${check_env_args[@]}" "$d" --out "$work/link/report" >/dev/null 2>&1 || [[ -e $d/report ]]; then
   queue_line 1 "FAIL report-through-symlink: check.sh wrote inside the artifact directory"
 else
   queue_line 0 "ok   report-through-symlink: refused, nothing written"
@@ -170,15 +171,62 @@ if ((stateful)); then
   expect caller-config-address WRAPPER_MISMATCH "$d"
   d=$(fresh ca-create "$caller_a"); patch_byte "$d" 3d 11 22 creation.hex; reseal "$d"
   expect caller-creation-address CREATION_MISMATCH "$d"
+else
+  queue_line 0 "skip stateful: pass <stored_counter> <stored_add_two> <caller_a> <caller_b> to check 20 RFC 0008 controls"
 fi
 
 finish_controls
+
+# --- Stale build: a binder built from edited sources must not outlive the edit. -------------------
+# In a copy of the project, build an edited binder with `lake build` alone and restore the sources. A prepared
+# environment recorded before the edit must be refused, by flag and as a read-only installation, and a normal
+# run must rebuild the binder.
+stale=$work/stale-project
+copy_proof_project "$stale"
+cp "$here/check.sh" "$here/lib.sh" "$stale/"
+installed_env=$stale/.lake/prepared-env
+# expect_stale <name> <expected exit status and reason> <artifact dir> [check.sh arguments…]
+expect_stale() {
+  local name=$1 want=$2 got status=0
+  shift 2
+  got=$("$stale/check.sh" "$@" --out "$work/report-stale-$name" 2>&1 >/dev/null) || status=$?
+  got="$status $(grep -oE '^MISMATCH [A-Z_]+|does not match the proofs|were rebuilt during this check' <<<"$got" |
+    head -1 | sed 's/^MISMATCH //' || true)"
+  if [[ $got == "$want" ]]; then echo "ok   stale-binder-$name: check.sh exit $got"
+  else echo "FAIL stale-binder-$name: check.sh exit $got (expected $want)"; failures=$((failures + 1)); fi
+}
+"$stale/check.sh" --prepare-env "$installed_env" >"$work/stale-build.log" 2>&1 || { cat "$work/stale-build.log" >&2; exit 1; }
+expect_stale prepared "2 ABI_MISMATCH" "$work/abi" --prepared-env "$installed_env"
+chmod a-w "$stale/.lake"
+expect_stale installed "2 ABI_MISMATCH" "$work/abi"
+chmod u+w "$stale/.lake"
+sed -i 's/"ABI_MISMATCH"/"EDITED_BINDER"/' "$stale/BarchanVerify/Bind.lean"
+(cd "$stale" && lake build) >"$work/stale-build.log" 2>&1 || { cat "$work/stale-build.log" >&2; exit 1; }
+grep -qa EDITED_BINDER "$stale/.lake/build/bin/barchan-verify" || die "the stale-binder edit did not reach the binary"
+cp "$here/BarchanVerify/Bind.lean" "$stale/BarchanVerify/Bind.lean"
+expect_stale refused "1 does not match the proofs" "$work/abi" --prepared-env "$installed_env"
+if [[ $(id -u) != 0 ]]; then
+  chmod a-w "$stale/.lake"
+  expect_stale refused-installed "1 does not match the proofs" "$work/abi"
+  chmod u+w "$stale/.lake"
+else
+  echo "skip stale-binder-refused-installed: root can write a read-only directory"
+fi
+expect_stale rebuilt "2 ABI_MISMATCH" "$work/abi"
+# A module replaced while a check runs. The check calls git after the replay, so a git that touches one stands in
+# for a concurrent `lake build` that changed only a proof and left the binder alone.
+mkdir "$work/shim"
+module=$stale/.lake/build/lib/lean/BarchanVerify/Proof/AutoVerify.olean
+[[ -f $module ]] || die "$module is missing"
+printf '#!/bin/sh\ntouch %q\nexec %q "$@"\n' "$module" "$(command -v git)" >"$work/shim/git"
+chmod +x "$work/shim/git"
+PATH=$work/shim:$PATH expect_stale concurrent "1 were rebuilt during this check" "$counter"
 
 # --- Positive controls: the unmodified directories still prove. ---------------------------------
 positives=("counter:$counter" "add_two:$add_two")
 ((stateful)) && positives+=("stored_counter:$stored" "stored_add_two:$stored2" "caller_a:$caller_a" "caller_b:$caller_b")
 for pair in "${positives[@]}"; do
-  if "$here/check.sh" "${pair#*:}" --out "$work/report-ok-${pair%%:*}" >/dev/null 2>&1; then
+  if "$here/check.sh" "${check_env_args[@]}" "${pair#*:}" --out "$work/report-ok-${pair%%:*}" >/dev/null 2>&1; then
     echo "ok   ${pair%%:*}: unmodified directory proves"
   else
     echo "FAIL ${pair%%:*}: unmodified directory does not prove"; failures=$((failures + 1))

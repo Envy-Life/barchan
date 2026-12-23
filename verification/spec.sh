@@ -70,15 +70,18 @@ jq -r '.outputs | to_entries[] | "\(.value.sha256)  \(.key)"' "$artifacts/build.
 (cd "$artifacts" && sha256sum --check --strict --quiet "$work/sums") >"$work/sums.log" 2>&1 ||
   mismatch DIGEST_MISMATCH "$(head -1 "$work/sums.log")"
 
-if [[ -z $prepared_env ]]; then
+if [[ -z $prepared_env && -d $here/.lake && ! -w $here/.lake ]]; then
+  prepared_env=$here/.lake/prepared-env # a read-only installation
+elif [[ -z $prepared_env ]]; then
   prepared_env=$work/env
   "$here/check.sh" --prepare-env "$prepared_env"
 fi
 # A concurrent `check.sh --clean` waits for this.
-exec 9>>"$here/.lake/.check.lock"
+exec 9<"$here/.lake/.check.lock"
 if command -v flock >/dev/null 2>&1; then flock -s 9; fi
-(cd "$here" && require_prepared "$prepared_env")
-lean_path=$(<"$prepared_env/lean_path")
+cd "$here"
+require_prepared "$prepared_env"
+lean_path=$(project_lean_path)
 prover=$here/.lake/build/bin/barchan-prove
 
 started=$(date +%s)
@@ -148,7 +151,8 @@ checked=$(date +%s)
 set_provenance
 jq -n --slurpfile b "$work/binding.json" --slurpfile build "$artifacts/build.json" --arg axioms "$axioms" --arg mode "$mode" \
   --arg lean "$lean_version" --arg revision "$revision" --argjson model_clean "$model_clean" --arg jobs "$jobs" \
-  --arg environment "$(<"$prepared_env/environment")" --arg leanchecker "$(<"$prepared_env/leanchecker_result")" \
+  --arg environment "$environment" \
+  --arg leanchecker "ok: every BarchanVerify module" \
   --argjson search $((searched - started)) --argjson check $((checked - searched)) \
   --argjson memory "$(sort -n "$work/memory" | tail -1)" --rawfile text "$spec" '
   $b[0] as $b | $build[0] as $build | {

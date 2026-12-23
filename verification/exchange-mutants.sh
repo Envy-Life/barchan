@@ -54,13 +54,13 @@ if (($# == 7)); then
 fi
 
 use_pinned_lean
-require_tools jq sha256sum xxd python3
-
-(cd "$here" && lake build >/dev/null)
-verify=$here/.lake/build/bin/barchan-verify
+require_tools jq sha256sum xxd python3 realpath
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+prepared_env=$work/env
+"$here/check.sh" --prepare-env "$prepared_env" >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 1; }
+verify=$here/.lake/build/bin/barchan-verify
 failures=0
 
 addr_p="0x1111111111111111111111111111111111111111"
@@ -75,7 +75,7 @@ report() {
 exchange_check_code() {
   local p=$1 x=$2 y=$3 ap=$4 ax=$5 ay=$6 status=0 err out
   out=$(mktemp -u "$work/report-XXXXXX")
-  err=$("$here/check.sh" --exchange "$p" "$x" "$y" \
+  err=$("$here/check.sh" --prepared-env "$prepared_env" --exchange "$p" "$x" "$y" \
     --pool-addr "$ap" --token-x-addr "$ax" --token-y-addr "$ay" \
     --out "$out" 2>&1 >/dev/null) || status=$?
   if ((status == 2)); then
@@ -91,13 +91,15 @@ dir_sums() {
 
 bind_exchange_code() {
   local p=$1 x=$2 y=$3 ap=$4 ax=$5 ay=$6 status=0 err
-  dir_sums "$p" "$work/pool.sums"
-  dir_sums "$x" "$work/token_x.sums"
-  dir_sums "$y" "$work/token_y.sums"
+  local sums
+  sums=$(mktemp -d "$work/sums-XXXXXX")
+  dir_sums "$p" "$sums/pool"
+  dir_sums "$x" "$sums/token_x"
+  dir_sums "$y" "$sums/token_y"
   err=$("$verify" bind-exchange \
-    "$p" "$work/pool.sums" \
-    "$x" "$work/token_x.sums" \
-    "$y" "$work/token_y.sums" \
+    "$p" "$sums/pool" \
+    "$x" "$sums/token_x" \
+    "$y" "$sums/token_y" \
     "$ap" "$ax" "$ay" 2>&1 >/dev/null) || status=$?
   case $status in
     0) echo bound ;;
@@ -268,7 +270,7 @@ PY
 
 # --- 1. Positive controls: both token orders ----------------------------------------------------
 out_ab=$work/ok-token-token_alt
-if "$here/check.sh" --exchange "$pool" "$token" "$token_alt" \
+if "$here/check.sh" --prepared-env "$prepared_env" --exchange "$pool" "$token" "$token_alt" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y" \
     --out "$out_ab" >"$work/ok-ab.log" 2>&1; then
   ok=1
@@ -297,7 +299,7 @@ else
 fi
 
 out_ba=$work/ok-token_alt-token
-if "$here/check.sh" --exchange "$pool" "$token_alt" "$token" \
+if "$here/check.sh" --prepared-env "$prepared_env" --exchange "$pool" "$token_alt" "$token" \
     --pool-addr "$addr_p" --token-x-addr "$addr_y" --token-y-addr "$addr_x" \
     --out "$out_ba" >"$work/ok-ba.log" 2>&1; then
   ok=1
@@ -318,17 +320,13 @@ else
   report 0 "positive (pool, token_alt, token): check.sh --exchange failed"
 fi
 
-# --- 2. Isolated proof project copy for kernel-rejection controls -------------------------------
-kernel=$work/kernel
-mkdir "$kernel"
-(cd "$here" && tar --exclude=./reports --exclude=./evidence \
-  --exclude=./.lake/build/bin --exclude='*.c.o.export*' -cf - .) | (cd "$kernel" && tar -xf -)
-cp "$kernel/BarchanVerify/PoolBytes.lean" "$work/PoolBytes.orig"
-cp "$kernel/BarchanVerify/Proof/PoolDecode.lean" "$work/PoolDecode.orig"
-cp "$kernel/BarchanVerify/PoolCreateBytes.lean" "$work/PoolCreateBytes.orig"
-cp "$kernel/BarchanVerify/Proof/PoolCreate.lean" "$work/PoolCreate.orig"
-cp "$kernel/BarchanVerify/TokenAltCreateBytes.lean" "$work/TokenAltCreateBytes.orig"
-cp "$kernel/BarchanVerify/Proof/TokenAltCreate.lean" "$work/TokenAltCreate.orig"
+# --- 2. Originals of the files the kernel-rejection controls rewrite ----------------------------
+cp "$here/BarchanVerify/PoolBytes.lean" "$work/PoolBytes.orig"
+cp "$here/BarchanVerify/Proof/PoolDecode.lean" "$work/PoolDecode.orig"
+cp "$here/BarchanVerify/PoolCreateBytes.lean" "$work/PoolCreateBytes.orig"
+cp "$here/BarchanVerify/Proof/PoolCreate.lean" "$work/PoolCreate.orig"
+cp "$here/BarchanVerify/TokenAltCreateBytes.lean" "$work/TokenAltCreateBytes.orig"
+cp "$here/BarchanVerify/Proof/TokenAltCreate.lean" "$work/TokenAltCreate.orig"
 
 # Verify byte-identical round-trip rewrites on unmodified files before mutating anything.
 cp "$work/PoolBytes.orig" "$work/PoolBytes.rt"
@@ -357,67 +355,134 @@ cmp -s "$work/TokenAltCreate.rt" "$work/TokenAltCreate.orig" ||
   die "rewrite_prefix_and_trees does not round-trip TokenAltCreate.lean"
 
 # --- 3. RFC 0024 required mutants: constructors first, then runtime controls --------------------
-# 3a. Changed pool constructor: byte 0x3c EQ (0x14) -> LT (0x10) so x == y no longer reverts.
-# Uses full check.sh --exchange as the representative negative control proving exit-2 propagation.
-d_ctor=$work/mut-pool-constructor
-cp -r "$pool" "$d_ctor"
-patch_byte "$d_ctor/creation.hex" 0x3c 0x14 0x10
-reseal "$d_ctor"
-got=$(exchange_check_code "$d_ctor" "$token" "$token_alt" "$addr_p" "$addr_x" "$addr_y")
-rewrite_prefix_and_trees "$kernel/BarchanVerify/PoolCreateBytes.lean" "$kernel/BarchanVerify/Proof/PoolCreate.lean" \
-  poolCreationPrefix "$d_ctor/creation.hex" 111
-run_kernel_mutant BarchanVerify.Proof.PoolCreate BarchanVerify/Proof/PoolCreate.lean "$work/k-ctor.log" \
-  "changed-constructor (pool creation EQ->LT)" "$got" CREATION_MISMATCH
-cp "$work/PoolCreateBytes.orig" "$kernel/BarchanVerify/PoolCreateBytes.lean"
-cp "$work/PoolCreate.orig" "$kernel/BarchanVerify/Proof/PoolCreate.lean"
+# require_round_trip <file>...: the rewritten files of kernel_control's project equal the unmodified ones.
+require_round_trip() {
+  local f
+  for f in "$@"; do
+    cmp -s "$kdir/$f.lean" "$work/$(basename "$f").orig" || die "the rewrite does not round-trip $f.lean"
+  done
+}
 
-# 3d. Changed token_alt constructor: byte 0x2e supply root 0x07 -> 0x08.
-d_talt_ctor=$work/mut-talt-constructor
-cp -r "$token_alt" "$d_talt_ctor"
-patch_byte "$d_talt_ctor/creation.hex" 0x2e 0x07 0x08
-reseal "$d_talt_ctor"
-got=$(bind_exchange_code "$pool" "$token" "$d_talt_ctor" "$addr_p" "$addr_x" "$addr_y")
-rewrite_prefix_and_trees "$kernel/BarchanVerify/TokenAltCreateBytes.lean" "$kernel/BarchanVerify/Proof/TokenAltCreate.lean" \
-  tokenAltCreationPrefix "$d_talt_ctor/creation.hex" 141
-run_kernel_mutant BarchanVerify.Proof.TokenAltCreate BarchanVerify/Proof/TokenAltCreate.lean "$work/k-talt.log" \
-  "changed-token_alt-constructor (root 7->8)" "$got" CREATION_MISMATCH
-cp "$work/TokenAltCreateBytes.orig" "$kernel/BarchanVerify/TokenAltCreateBytes.lean"
-cp "$work/TokenAltCreate.orig" "$kernel/BarchanVerify/Proof/TokenAltCreate.lean"
+# kernel_control <name> <kernel>: constructor and runtime mutants, each group on its own copy of the project.
+kernel_control() {
+  local kernel=$2 kdir=$2/BarchanVerify got
+  case $1 in
+  constructors)
+    # 3a. Changed pool constructor: byte 0x3c EQ (0x14) -> LT (0x10) so x == y no longer reverts.
+    # Uses full check.sh --exchange as the representative negative control proving exit-2 propagation.
+    d_ctor=$work/mut-pool-constructor
+    cp -r "$pool" "$d_ctor"
+    patch_byte "$d_ctor/creation.hex" 0x3c 0x14 0x10
+    reseal "$d_ctor"
+    got=$(exchange_check_code "$d_ctor" "$token" "$token_alt" "$addr_p" "$addr_x" "$addr_y")
+    rewrite_prefix_and_trees "$kernel/BarchanVerify/PoolCreateBytes.lean" "$kernel/BarchanVerify/Proof/PoolCreate.lean" \
+      poolCreationPrefix "$d_ctor/creation.hex" 111
+    run_kernel_mutant BarchanVerify.Proof.PoolCreate BarchanVerify/Proof/PoolCreate.lean "$work/k-ctor.log" \
+      "changed-constructor (pool creation EQ->LT)" "$got" CREATION_MISMATCH
+    cp "$work/PoolCreateBytes.orig" "$kernel/BarchanVerify/PoolCreateBytes.lean"
+    cp "$work/PoolCreate.orig" "$kernel/BarchanVerify/Proof/PoolCreate.lean"
 
-# Verify clean rebuild of both restored constructor proof targets before runtime mutants dirty PoolBytes.
-# (PoolLiqFns was already built clean in $here and cmp -s verified exact PoolBytes/PoolDecode round-trip.)
-if (cd "$kernel" && lake build BarchanVerify.Proof.PoolCreate BarchanVerify.Proof.TokenAltCreate >"$work/k-restore.log" 2>&1); then
-  report 1 "kernel-restored: unmodified PoolCreate and TokenAltCreate rebuild cleanly"
-else
-  cat "$work/k-restore.log" >&2
-  report 0 "kernel-restored: unmodified PoolCreate/TokenAltCreate failed to rebuild"
-fi
+    # 3d. Changed token_alt constructor: byte 0x2e supply root 0x07 -> 0x08.
+    d_talt_ctor=$work/mut-talt-constructor
+    cp -r "$token_alt" "$d_talt_ctor"
+    patch_byte "$d_talt_ctor/creation.hex" 0x2e 0x07 0x08
+    reseal "$d_talt_ctor"
+    got=$(bind_exchange_code "$pool" "$token" "$d_talt_ctor" "$addr_p" "$addr_x" "$addr_y")
+    rewrite_prefix_and_trees "$kernel/BarchanVerify/TokenAltCreateBytes.lean" "$kernel/BarchanVerify/Proof/TokenAltCreate.lean" \
+      tokenAltCreationPrefix "$d_talt_ctor/creation.hex" 141
+    run_kernel_mutant BarchanVerify.Proof.TokenAltCreate BarchanVerify/Proof/TokenAltCreate.lean "$work/k-talt.log" \
+      "changed-token_alt-constructor (root 7->8)" "$got" CREATION_MISMATCH
+    cp "$work/TokenAltCreateBytes.orig" "$kernel/BarchanVerify/TokenAltCreateBytes.lean"
+    cp "$work/TokenAltCreate.orig" "$kernel/BarchanVerify/Proof/TokenAltCreate.lean"
 
-# 3b. Changed rounding rule: join_terms byte 0x0f94 PUSH1 0x01 -> 0x02 (total - 2 breaks ceilDiv).
-d_round=$work/mut-rounding-rule
-cp -r "$pool" "$d_round"
-patch_byte "$d_round/runtime.hex" 0x0f94 0x01 0x02
-reseal "$d_round"
-got=$(bind_exchange_code "$d_round" "$token" "$token_alt" "$addr_p" "$addr_x" "$addr_y")
-rewrite_pool_runtime "$kernel/BarchanVerify/PoolBytes.lean" "$d_round/runtime.hex"
-"$verify" pool-decode-facts "$d_round/runtime.hex" >"$kernel/BarchanVerify/Proof/PoolDecode.lean"
-run_kernel_mutant BarchanVerify.Proof.PoolLiqFns BarchanVerify/Proof/PoolLiqFns.lean "$work/k-round.log" \
-  "changed-rounding-rule (join_terms 0x0f94 1->2)" "$got" RUNTIME_NOT_PROVED
-cp "$work/PoolBytes.orig" "$kernel/BarchanVerify/PoolBytes.lean"
-cp "$work/PoolDecode.orig" "$kernel/BarchanVerify/Proof/PoolDecode.lean"
+    # Verify clean rebuild of both restored constructor proof targets before runtime mutants dirty PoolBytes.
+    # (PoolLiqFns was already built clean in $here and cmp -s verified exact PoolBytes/PoolDecode round-trip.)
+    if (cd "$kernel" && lake build BarchanVerify.Proof.PoolCreate BarchanVerify.Proof.TokenAltCreate >"$work/k-restore.log" 2>&1); then
+      report 1 "kernel-restored: unmodified PoolCreate and TokenAltCreate rebuild cleanly"
+    else
+      cat "$work/k-restore.log" >&2
+      report 0 "kernel-restored: unmodified PoolCreate/TokenAltCreate failed to rebuild"
+    fi
+    ;;
+  rounding-rule)
+    # 3b. Changed rounding rule: join_terms byte 0x0f94 PUSH1 0x01 -> 0x02 (total - 2 breaks ceilDiv).
+    d_round=$work/mut-rounding-rule
+    cp -r "$pool" "$d_round"
+    patch_byte "$d_round/runtime.hex" 0x0f94 0x01 0x02
+    reseal "$d_round"
+    got=$(bind_exchange_code "$d_round" "$token" "$token_alt" "$addr_p" "$addr_x" "$addr_y")
+    rewrite_pool_runtime "$kernel/BarchanVerify/PoolBytes.lean" "$d_round/runtime.hex"
+    "$verify" pool-decode-facts "$d_round/runtime.hex" >"$kernel/BarchanVerify/Proof/PoolDecode.lean"
+    run_kernel_mutant BarchanVerify.Proof.PoolLiqFns BarchanVerify/Proof/PoolLiqFns.lean "$work/k-round.log" \
+      "changed-rounding-rule (join_terms 0x0f94 1->2)" "$got" RUNTIME_NOT_PROVED
+    ;;
+  share-debit)
+    # 3c. Changed share debit: debit_shares byte 0x1304 SUB (0x03) -> ADD (0x01) (credits instead of debits).
+    d_debit=$work/mut-share-debit
+    cp -r "$pool" "$d_debit"
+    patch_byte "$d_debit/runtime.hex" 0x1304 0x03 0x01
+    reseal "$d_debit"
+    got=$(bind_exchange_code "$d_debit" "$token" "$token_alt" "$addr_p" "$addr_x" "$addr_y")
+    rewrite_pool_runtime "$kernel/BarchanVerify/PoolBytes.lean" "$d_debit/runtime.hex"
+    "$verify" pool-decode-facts "$d_debit/runtime.hex" >"$kernel/BarchanVerify/Proof/PoolDecode.lean"
+    run_kernel_mutant BarchanVerify.Proof.PoolLiqFns BarchanVerify/Proof/PoolLiqFns.lean "$work/k-debit.log" \
+      "changed-share-debit (debit_shares 0x1304 SUB->ADD)" "$got" RUNTIME_NOT_PROVED
+    ;;
+  # The optimized lifecycle. The first two mutants change only the statement that ties bytes to roots.
+  opt-lifecycle)
+    sed -i 's/^  token := Runtimes\.tokenOpt$/  token := Runtimes.tokenAltOpt/' "$kdir/Proof/ExchangeLifecycleOpt.lean"
+    ! cmp -s "$kdir/Proof/ExchangeLifecycleOpt.lean" "$work/ExchangeLifecycleOpt.orig" || die "the peer mutant changed nothing"
+    run_kernel_mutant BarchanVerify.Proof.ExchangeLifecycleOpt BarchanVerify/Proof/ExchangeLifecycleOpt.lean \
+      "$work/k-opt-peer.log" "opt-substituted-peer (token_alt runtime as token)" "$peer_got" RUNTIME_NOT_PROVED
+    cp "$work/ExchangeLifecycleOpt.orig" "$kdir/Proof/ExchangeLifecycleOpt.lean"
+    sed -i 's/Runtimes\.tokenOpt TokenCorrect\.roots 200 2000/Runtimes.tokenOpt TokenAltCorrect.rootsAlt 200 2000/' \
+      "$kdir/Proof/ExchangeLifecycleOpt.lean"
+    ! cmp -s "$kdir/Proof/ExchangeLifecycleOpt.lean" "$work/ExchangeLifecycleOpt.orig" || die "the roots mutant changed nothing"
+    run_kernel_mutant BarchanVerify.Proof.ExchangeLifecycleOpt BarchanVerify/Proof/ExchangeLifecycleOpt.lean \
+      "$work/k-opt-roots.log" "opt-swapped-roots (token at token_alt's roots)" "$roots_got" PLAN_MISMATCH
+    cp "$work/ExchangeLifecycleOpt.orig" "$kdir/Proof/ExchangeLifecycleOpt.lean"
+    ;;
+  opt-constructors)
+    # Each rewrite must reproduce the unmodified files before it is trusted with a mutant.
+    rewrite_prefix_and_trees "$kdir/PoolOptCreateBytes.lean" "$kdir/Proof/PoolOptCreate.lean" \
+      poolOptCreationPrefix "$opt_pool/creation.hex" 82
+    rewrite_prefix_and_trees "$kdir/TokenAltOptCreateBytes.lean" "$kdir/Proof/TokenAltOptCreate.lean" \
+      tokenAltOptCreationPrefix "$opt_token_alt/creation.hex" 118
+    require_round_trip PoolOptCreateBytes TokenAltOptCreateBytes Proof/PoolOptCreate Proof/TokenAltOptCreate
 
-# 3c. Changed share debit: debit_shares byte 0x1304 SUB (0x03) -> ADD (0x01) (credits instead of debits).
-d_debit=$work/mut-share-debit
-cp -r "$pool" "$d_debit"
-patch_byte "$d_debit/runtime.hex" 0x1304 0x03 0x01
-reseal "$d_debit"
-got=$(bind_exchange_code "$d_debit" "$token" "$token_alt" "$addr_p" "$addr_x" "$addr_y")
-rewrite_pool_runtime "$kernel/BarchanVerify/PoolBytes.lean" "$d_debit/runtime.hex"
-"$verify" pool-decode-facts "$d_debit/runtime.hex" >"$kernel/BarchanVerify/Proof/PoolDecode.lean"
-run_kernel_mutant BarchanVerify.Proof.PoolLiqFns BarchanVerify/Proof/PoolLiqFns.lean "$work/k-debit.log" \
-  "changed-share-debit (debit_shares 0x1304 SUB->ADD)" "$got" RUNTIME_NOT_PROVED
-cp "$work/PoolBytes.orig" "$kernel/BarchanVerify/PoolBytes.lean"
-cp "$work/PoolDecode.orig" "$kernel/BarchanVerify/Proof/PoolDecode.lean"
+    rewrite_prefix_and_trees "$kdir/PoolOptCreateBytes.lean" "$kdir/Proof/PoolOptCreate.lean" \
+      poolOptCreationPrefix "$d_opt_ctor/creation.hex" 82
+    run_kernel_mutant BarchanVerify.Proof.PoolOptCreate BarchanVerify/Proof/PoolOptCreate.lean \
+      "$work/k-opt-ctor.log" "opt-mutated-creation (pool EQ->LT)" "$ctor_got" CREATION_MISMATCH
+    cp "$work/PoolOptCreateBytes.orig" "$kdir/PoolOptCreateBytes.lean"
+    cp "$work/PoolOptCreate.orig" "$kdir/Proof/PoolOptCreate.lean"
+
+    rewrite_prefix_and_trees "$kdir/TokenAltOptCreateBytes.lean" "$kdir/Proof/TokenAltOptCreate.lean" \
+      tokenAltOptCreationPrefix "$d_opt_talt/creation.hex" 118
+    run_kernel_mutant BarchanVerify.Proof.TokenAltOptCreate BarchanVerify/Proof/TokenAltOptCreate.lean \
+      "$work/k-opt-talt.log" "opt-swapped-roots (token_alt constructor 7 <-> 3)" "$talt_got" CREATION_MISMATCH
+    cp "$work/TokenAltOptCreateBytes.orig" "$kdir/TokenAltOptCreateBytes.lean"
+    cp "$work/TokenAltOptCreate.orig" "$kdir/Proof/TokenAltOptCreate.lean"
+
+    if (cd "$kernel" && lake build BarchanVerify.Proof.ExchangeLifecycleOpt >"$work/k-opt-restore.log" 2>&1); then
+      report 1 "opt-kernel-restored: the unmodified optimized lifecycle rebuilds cleanly"
+    else
+      cat "$work/k-opt-restore.log" >&2
+      report 0 "opt-kernel-restored: the unmodified optimized lifecycle failed to rebuild"
+    fi
+    ;;
+  opt-share-debit)
+    rewrite_chunks "$kdir/PoolOptBytes.lean" poolOptChunk "$opt_pool/runtime.hex"
+    "$verify" pool-opt-decode-facts "$opt_pool/runtime.hex" >"$kdir/Proof/PoolOptDecode.lean"
+    require_round_trip PoolOptBytes Proof/PoolOptDecode
+    rewrite_chunks "$kdir/PoolOptBytes.lean" poolOptChunk "$d_opt_debit/runtime.hex"
+    "$verify" pool-opt-decode-facts "$d_opt_debit/runtime.hex" >"$kdir/Proof/PoolOptDecode.lean"
+    run_kernel_mutant BarchanVerify.Proof.PoolOptLiqFns BarchanVerify/Proof/PoolOptLiqFns.lean \
+      "$work/k-opt-debit.log" "opt-mutated-runtime (pool debit_shares 0x0ef2 SUB->ADD)" "$debit_got" RUNTIME_NOT_PROVED
+    ;;
+  esac
+}
+run_kernel_controls constructors rounding-rule share-debit
 
 # --- 4. Additional creation, runtime, ABI, address, plan, digest & output controls --------------
 d=$work/mut-token-constructor
@@ -454,7 +519,7 @@ report "$([[ $got == DIGEST_MISMATCH ]] && echo 1 || echo 0)" \
 
 # Report reuse -> REPORT_EXISTS.
 status=0
-err=$("$here/check.sh" --exchange "$pool" "$token" "$token_alt" \
+err=$("$here/check.sh" --prepared-env "$prepared_env" --exchange "$pool" "$token" "$token_alt" \
   --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y" \
   --out "$out_ab" 2>&1 >/dev/null) || status=$?
 report "$([[ $status == 2 && $err == *REPORT_EXISTS* ]] && echo 1 || echo 0)" \
@@ -464,7 +529,7 @@ report "$([[ $status == 2 && $err == *REPORT_EXISTS* ]] && echo 1 || echo 0)" \
 d=$work/pool-for-out
 cp -r "$pool" "$d"
 status=0
-"$here/check.sh" --exchange "$d" "$token" "$token_alt" \
+"$here/check.sh" --prepared-env "$prepared_env" --exchange "$d" "$token" "$token_alt" \
   --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y" \
   --out "$d/nested-report" >/dev/null 2>&1 || status=$?
 report "$([[ $status == 1 && ! -e $d/nested-report ]] && echo 1 || echo 0)" \
@@ -580,62 +645,11 @@ if ((optimized)); then
   report "$([[ $roots_got == PLAN_MISMATCH ]] && echo 1 || echo 0)" \
     "opt-swapped-roots (token balances <-> allowances): $roots_got (expected PLAN_MISMATCH)"
 
-  # The kernel, from the cheapest rebuild to the dearest. The first two change only the statement that
-  # ties bytes to roots.
   for f in PoolOptBytes PoolOptCreateBytes TokenAltOptCreateBytes Proof/PoolOptDecode Proof/PoolOptCreate \
     Proof/TokenAltOptCreate Proof/ExchangeLifecycleOpt; do
-    cp "$kernel/BarchanVerify/$f.lean" "$work/$(basename "$f").orig"
+    cp "$here/BarchanVerify/$f.lean" "$work/$(basename "$f").orig"
   done
-  kdir=$kernel/BarchanVerify
-  sed -i 's/^  token := Runtimes\.tokenOpt$/  token := Runtimes.tokenAltOpt/' "$kdir/Proof/ExchangeLifecycleOpt.lean"
-  ! cmp -s "$kdir/Proof/ExchangeLifecycleOpt.lean" "$work/ExchangeLifecycleOpt.orig" || die "the peer mutant changed nothing"
-  run_kernel_mutant BarchanVerify.Proof.ExchangeLifecycleOpt BarchanVerify/Proof/ExchangeLifecycleOpt.lean \
-    "$work/k-opt-peer.log" "opt-substituted-peer (token_alt runtime as token)" "$peer_got" RUNTIME_NOT_PROVED
-  cp "$work/ExchangeLifecycleOpt.orig" "$kdir/Proof/ExchangeLifecycleOpt.lean"
-  sed -i 's/Runtimes\.tokenOpt TokenCorrect\.roots 200 2000/Runtimes.tokenOpt TokenAltCorrect.rootsAlt 200 2000/' \
-    "$kdir/Proof/ExchangeLifecycleOpt.lean"
-  ! cmp -s "$kdir/Proof/ExchangeLifecycleOpt.lean" "$work/ExchangeLifecycleOpt.orig" || die "the roots mutant changed nothing"
-  run_kernel_mutant BarchanVerify.Proof.ExchangeLifecycleOpt BarchanVerify/Proof/ExchangeLifecycleOpt.lean \
-    "$work/k-opt-roots.log" "opt-swapped-roots (token at token_alt's roots)" "$roots_got" PLAN_MISMATCH
-  cp "$work/ExchangeLifecycleOpt.orig" "$kdir/Proof/ExchangeLifecycleOpt.lean"
-
-  # Each rewrite must reproduce the unmodified files before it is trusted with a mutant.
-  rewrite_prefix_and_trees "$kdir/PoolOptCreateBytes.lean" "$kdir/Proof/PoolOptCreate.lean" \
-    poolOptCreationPrefix "$opt_pool/creation.hex" 82
-  rewrite_prefix_and_trees "$kdir/TokenAltOptCreateBytes.lean" "$kdir/Proof/TokenAltOptCreate.lean" \
-    tokenAltOptCreationPrefix "$opt_token_alt/creation.hex" 118
-  rewrite_chunks "$kdir/PoolOptBytes.lean" poolOptChunk "$opt_pool/runtime.hex"
-  "$verify" pool-opt-decode-facts "$opt_pool/runtime.hex" >"$kdir/Proof/PoolOptDecode.lean"
-  for f in PoolOptBytes PoolOptCreateBytes TokenAltOptCreateBytes Proof/PoolOptDecode Proof/PoolOptCreate \
-    Proof/TokenAltOptCreate; do
-    cmp -s "$kdir/$f.lean" "$work/$(basename "$f").orig" || die "the rewrite does not round-trip $f.lean"
-  done
-
-  rewrite_prefix_and_trees "$kdir/PoolOptCreateBytes.lean" "$kdir/Proof/PoolOptCreate.lean" \
-    poolOptCreationPrefix "$d_opt_ctor/creation.hex" 82
-  run_kernel_mutant BarchanVerify.Proof.PoolOptCreate BarchanVerify/Proof/PoolOptCreate.lean \
-    "$work/k-opt-ctor.log" "opt-mutated-creation (pool EQ->LT)" "$ctor_got" CREATION_MISMATCH
-  cp "$work/PoolOptCreateBytes.orig" "$kdir/PoolOptCreateBytes.lean"
-  cp "$work/PoolOptCreate.orig" "$kdir/Proof/PoolOptCreate.lean"
-
-  rewrite_prefix_and_trees "$kdir/TokenAltOptCreateBytes.lean" "$kdir/Proof/TokenAltOptCreate.lean" \
-    tokenAltOptCreationPrefix "$d_opt_talt/creation.hex" 118
-  run_kernel_mutant BarchanVerify.Proof.TokenAltOptCreate BarchanVerify/Proof/TokenAltOptCreate.lean \
-    "$work/k-opt-talt.log" "opt-swapped-roots (token_alt constructor 7 <-> 3)" "$talt_got" CREATION_MISMATCH
-  cp "$work/TokenAltOptCreateBytes.orig" "$kdir/TokenAltOptCreateBytes.lean"
-  cp "$work/TokenAltOptCreate.orig" "$kdir/Proof/TokenAltOptCreate.lean"
-
-  if (cd "$kernel" && lake build BarchanVerify.Proof.ExchangeLifecycleOpt >"$work/k-opt-restore.log" 2>&1); then
-    report 1 "opt-kernel-restored: the unmodified optimized lifecycle rebuilds cleanly"
-  else
-    cat "$work/k-opt-restore.log" >&2
-    report 0 "opt-kernel-restored: the unmodified optimized lifecycle failed to rebuild"
-  fi
-
-  rewrite_chunks "$kdir/PoolOptBytes.lean" poolOptChunk "$d_opt_debit/runtime.hex"
-  "$verify" pool-opt-decode-facts "$d_opt_debit/runtime.hex" >"$kdir/Proof/PoolOptDecode.lean"
-  run_kernel_mutant BarchanVerify.Proof.PoolOptLiqFns BarchanVerify/Proof/PoolOptLiqFns.lean \
-    "$work/k-opt-debit.log" "opt-mutated-runtime (pool debit_shares 0x0ef2 SUB->ADD)" "$debit_got" RUNTIME_NOT_PROVED
+  run_kernel_controls opt-lifecycle opt-constructors opt-share-debit
 else
   echo "skip optimized exchange: pass <opt-pool-dir> <opt-token-dir> <opt-token_alt-dir> to check it"
 fi

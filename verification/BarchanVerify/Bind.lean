@@ -31,8 +31,9 @@ which theorem, if any, covers it. A file digest alone binds nothing: the decisio
 the equality of the whole runtime with a proved literal, together with the parsed MIR term's
 admitted constant and the solc profile the manifest's `evm` object names (RFC 0025).
 
-**Trusted step.** `parseMir` maps exported text to a `Mir.Op` list. It is unproved parsing code.
-From that term on, `Mir.admittedK_sound` and `Mir.call_admitted` are kernel-checked. SHA-256
+**Trusted step.** `parseAutoMir` maps exported text to an `AutoMir.Func` term (and derives the
+legacy `Mir.Op` list when present). It is unproved parsing code. From that term on,
+`AutoMir.analyze_sound`, `Mir.admittedK_sound` and `Mir.call_admitted` are kernel-checked. SHA-256
 digests are computed outside Lean by `check.sh` and passed in; they guard integrity only, so a
 faulty digest tool can cause a false failure but cannot bind the wrong bytes.
 -/
@@ -76,115 +77,6 @@ def decodeHex (s : String) : Option (List UInt8) :=
 /-- Space-separated words of one line. Empty words (double spaces) are rejected by callers. -/
 def words (line : String) : List String := line.splitOn " "
 
-/-! ## `mir.txt` -/
-
-/-- What the binder learns from `mir.txt`. -/
-structure MirFacts where
-  compiler : String
-  crate : String
-  target : String
-  itemId : String
-  item : String
-  ops : List Mir.Op
-  k : Nat
-
-def parseOperand : List String → Option Mir.Operand
-  | ["copy", l] => if isDecimal l then some (.copy l.toNat!) else none
-  | ["const", "u8", v] => if isDecimal v then some (.const v.toNat!) else none
-  | _ => none
-
-/-- Parse one op line's fields after `op <j>`. Only the admitted forms are accepted. -/
-def parseOp (j : Nat) (w : List String) : B Mir.Op :=
-  let where_ := s!"op {j}: {" ".intercalate w}"
-  match w with
-  | ["return", "copy", s] =>
-    if isDecimal s then pure (.ret s.toNat!) else fail "MIR_OP" where_
-  | ["assign", d, "operand", "copy", s] =>
-    if isDecimal d && isDecimal s then pure (.copy d.toNat! s.toNat!) else fail "MIR_OP" where_
-  | "assign" :: d :: "binary" :: "add" :: mode :: ty :: rest =>
-    if mode != "strict" then fail "MIR_MODE" where_
-    else if ty != "u8" then fail "MIR_TYPE" where_
-    else match rest with
-      | [a1, a2, b1, b2, b3] =>
-        match isDecimal d, parseOperand [a1, a2], parseOperand [b1, b2, b3] with
-        | true, some a, some b => pure (.addStrictU8 d.toNat! a b)
-        | _, _, _ => fail "MIR_OP" where_
-      | _ => fail "MIR_OP" where_
-  | _ => fail "MIR_OP" where_
-
-/-- Locals an op reads or writes. -/
-def Mir.Op.locals : Mir.Op → List Nat
-  | .ret s => [s]
-  | .copy d s => [d, s]
-  | .addStrictU8 d a b =>
-    d :: ([a, b].filterMap fun | .copy l => some l | .const _ => none)
-
-def Mir.Op.dst? : Mir.Op → Option Nat
-  | .copy d _ | .addStrictU8 d _ _ => some d
-  | .ret _ => none
-
-/-- Parse and check the whole export. See `src/mir/export.rs` for the schema. -/
-def parseMir (text : String) : B MirFacts := do
-  let some body := text.dropSuffix? "\n" | fail "MIR_HEADER" "mir.txt must end with a newline"
-  let lines := (body.toString.splitOn "\n").map words
-  let line (i : Nat) : List String := lines.getD i []
-  let header (i : Nat) (expected : List String) : B Unit :=
-    need (line i == expected) "MIR_HEADER" s!"line {i + 1}: expected `{" ".intercalate expected}`"
-  header 0 ["barchan-mir", "2"]
-  header 1 ["adapter", "barchan-export", "0.2.0"]
-  let ["compiler", compiler] := line 2 | fail "MIR_HEADER" "line 3: compiler"
-  need (compiler.length == 16 && isLowerHex compiler) "MIR_HEADER" "compiler hash"
-  let ["limits", "max-type-depth", depth] := line 3 | fail "MIR_HEADER" "line 4: limits"
-  need (isDecimal depth) "MIR_HEADER" "max-type-depth"
-  let ["crate", crate] := line 4 | fail "MIR_HEADER" "line 5: crate"
-  need (isIdent crate) "MIR_HEADER" "crate name"
-  let ["target", target] := line 5 | fail "MIR_HEADER" "line 6: target"
-  need (target.startsWith "//" && target.endsWith s!":{crate}") "MIR_HEADER" "target label"
-  need (line 6 == ["functions", "1"]) "MIR_FUNCTION_COUNT" "exactly one function is admitted"
-  let ["function", itemId, item] := line 7 | fail "MIR_HEADER" "line 8: function"
-  need (isDecimal itemId && item.startsWith s!"{crate}::") "MIR_HEADER" "function identity"
-  header 8 ["generics", "0", "0"]
-  header 9 ["entry", "start"]
-  need (line 10 == ["params", "1", "u8"] && line 11 == ["result", "u8"]) "MIR_SIGNATURE"
-    "the function must be `u8 → u8`"
-  let ["locals", n] := line 12 | fail "MIR_LOCALS" "line 13: locals"
-  need (isDecimal n && n.toNat! ≥ 2) "MIR_LOCALS" "local count"
-  let n := n.toNat!
-  -- Local 0 is the parameter; every other local is a `var` of any type.
-  let mut types : Array String := #[]
-  for i in [0:n] do
-    match line (13 + i) with
-    | ["local", idx, kind, ty] =>
-      need (idx == toString i) "MIR_LOCALS" s!"local {i} out of order"
-      need (kind == (if i == 0 then "param" else "var")) "MIR_LOCALS" s!"local {i} kind"
-      need (i != 0 || ty == "u8") "MIR_LOCALS" "parameter type"
-      types := types.push ty
-    | _ => fail "MIR_LOCALS" s!"local {i}"
-  let base := 13 + n
-  let ["ops", m] := line base | fail "MIR_SHAPE" "ops count"
-  need (isDecimal m) "MIR_SHAPE" "ops count"
-  let m := m.toNat!
-  let mut parsed : Array Mir.Op := #[]
-  for j in [0:m] do
-    match line (base + 1 + j) with
-    | "op" :: idx :: rest =>
-      need (idx == toString j) "MIR_SHAPE" s!"op {j} out of order"
-      parsed := parsed.push (← parseOp j rest)
-    | _ => fail "MIR_SHAPE" s!"op {j}"
-  need (line (base + 1 + m) == ["end"] && lines.length == base + 2 + m) "MIR_SHAPE"
-    "the function must end with `end` and nothing may follow"
-  let ops := parsed.toList
-  -- Used locals are declared `u8`; written locals are not the parameter and are written once.
-  for op in ops do
-    for l in Mir.Op.locals op do
-      need (l < n && types[l]! == "u8") "MIR_LOCALS" s!"local {l} is undeclared or not u8"
-  let dsts := ops.filterMap Mir.Op.dst?
-  need (!dsts.contains 0 && dsts.eraseDups.length == dsts.length) "MIR_LOCALS"
-    "locals must be assigned at most once and never the parameter"
-  let some k := Mir.admittedK ops | fail "MIR_SHAPE" "not `x + k` followed by copies and a return"
-  need (k == 1 || k == 2) "MIR_CONSTANT" s!"no theorem for adding {k}"
-  pure { compiler, crate, target, itemId, item, ops, k }
-
 /-! ## `build.json` and `abi.json` -/
 
 def field (j : Json) (path : List String) : B Json :=
@@ -201,11 +93,6 @@ def keys (j : Json) : List String :=
   match j with
   | .obj kvs => kvs.toArray.toList.map (·.1)
   | _ => []
-
-def expectedAbi : Json :=
-  let u8 := Json.mkObj [("name", ""), ("type", "uint8"), ("internalType", "uint8")]
-  Json.arr #[Json.mkObj [("type", "function"), ("name", "increment"),
-    ("stateMutability", "pure"), ("inputs", Json.arr #[u8]), ("outputs", Json.arr #[u8])]]
 
 /-- Everything `check.sh` hands the binder. -/
 structure Inputs where
@@ -1283,7 +1170,7 @@ def bindArtifacts (i : Inputs) : B Binding := do
   | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
   let bytes ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
   -- Legacy registered pure `increment(uint8)` k ∈ {1, 2} on counter/add_two (both default and optimized profiles).
-  if fnName == "increment" && mir.func.ty == .u8 && (mir.crate == "counter" || mir.crate == "add_two" || profile == .optimized) then
+  if fnName == "increment" && mir.func.ty == .u8 && (mir.crate == "counter" || mir.crate == "add_two") then
     if let some lk := mir.legacyK then
       let (some literal, some theorem_) := (literalFor profile lk, theoremFor profile lk)
         | fail "MIR_CONSTANT" s!"no theorem for adding {lk}"

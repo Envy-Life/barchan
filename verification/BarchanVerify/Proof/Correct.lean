@@ -24,12 +24,6 @@ def toHalt : Outcome → Halt
 
 /-! ## Calldata facts -/
 
-theorem window_split (cd : List UInt8) :
-    window cd 0 = (List.range 4).map (byteAt cd) ++ (List.range 28).map fun i => byteAt cd (4 + i) := by
-  simp only [window, Nat.zero_add]
-  rw [show 32 = 4 + 28 from rfl, List.range_add, List.map_append, List.map_map]
-  rfl
-
 /-- The runtime's selector test reads the first four calldata bytes, zero-padded. -/
 theorem selector_iff (cd : List UInt8) :
     (0xd6b46330#256 = calldataload cd 0 >>> 224) ↔ (List.range 4).map (byteAt cd) = selector := by
@@ -56,20 +50,6 @@ theorem selector_iff (cd : List UInt8) :
     apply BitVec.eq_of_toNat_eq
     rw [hw, h]
     rfl
-
-theorem take_four (cd : List UInt8) (h : 4 ≤ cd.length) :
-    cd.take 4 = (List.range 4).map (byteAt cd) := by
-  apply List.ext_getElem
-  · simp; omega
-  · intro i h1 h2
-    simp [byteAt, List.getD, List.getElem?_eq_getElem (show i < cd.length by simp at h1; omega)]
-
-theorem drop_four (cd : List UInt8) (h : cd.length = 36) : cd.drop 4 = window cd 4 := by
-  apply List.ext_getElem
-  · simp [window, h]
-  · intro i h1 h2
-    simp at h1
-    simp [window, byteAt, List.getD, List.getElem?_eq_getElem (show 4 + i < cd.length by omega)]
 
 /-! ## The generic theorem -/
 

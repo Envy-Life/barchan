@@ -36,7 +36,8 @@ require_tools jq python3 sha256sum realpath
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-(cd "$here" && lake build >"$work/build.log" 2>&1) || { cat "$work/build.log" >&2; exit 1; }
+prepared_env=$work/env
+"$here/check.sh" --prepare-env "$prepared_env" >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; exit 1; }
 verify=$here/.lake/build/bin/barchan-verify
 failures=0
 
@@ -55,7 +56,7 @@ swap_check_code() {
   local p=$1 x=$2 y=$3 pa=$4 xa=$5 ya=$6
   local out_dir=${7:-"$work/report-$RANDOM-$RANDOM"}
   local status=0 err
-  err=$("$here/check.sh" --swap "$p" "$x" "$y" \
+  err=$("$here/check.sh" --prepared-env "$prepared_env" --swap "$p" "$x" "$y" \
     --pool-addr "$pa" --token-x-addr "$xa" --token-y-addr "$ya" \
     --out "$out_dir" 2>&1 >/dev/null) || status=$?
   if ((status == 2)); then
@@ -199,8 +200,7 @@ report "$([[ $got == RUNTIME_NOT_PROVED ]] && echo 1 || echo 0)" \
 
 # --- 3. Kernel rejection on mutated token_alt runtime (isolated proof project copy) -------------
 kernel=$work/kernel
-mkdir "$kernel"
-(cd "$here" && tar --exclude=./reports --exclude=./evidence -cf - .) | (cd "$kernel" && tar -xf -)
+copy_proof_project "$kernel"
 cp "$kernel/BarchanVerify/TokenAltBytes.lean" "$work/TokenAltBytes.orig"
 cp "$kernel/BarchanVerify/Proof/TokenAltDecode.lean" "$work/TokenAltDecode.orig"
 
