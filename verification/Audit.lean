@@ -389,7 +389,9 @@ open Lean Elab Command in
             ``BarchanVerify.Proof.AutoVerify.verifyStored_rollback,
             ``BarchanVerify.Proof.AutoVerify.verifyCreate_sound,
             -- RFC 0033: the executable `EXP` and `SAR` rules against their definitions.
-            ``BarchanVerify.Proof.Word.wexp_eq, ``BarchanVerify.Proof.Word.wsar_eq] do
+            ``BarchanVerify.Proof.Word.wexp_eq, ``BarchanVerify.Proof.Word.wsar_eq,
+            -- RFC 0033: accepted certificates verify a contract against its specification.
+            ``BarchanVerify.Prove.Verified.of_checks, ``BarchanVerify.Prove.Verified.history] do
     let axs ← liftCoreM (collectAxioms n)
     IO.println s!"AXIOMS {n} {axs.toList}"
     for a in axs do
