@@ -8,6 +8,7 @@ use barchan::codegen;
 use barchan::evmtest::{self, Report};
 use barchan::oracle::Oracle;
 use barchan::scenarios::Scenarios;
+use barchan::tools::solc::Profile;
 
 use super::{copy_dir_flat, declared, example, load, publish, swap_bytecode, tools, wrapper};
 
@@ -49,7 +50,7 @@ fn mutate<T: AsRef<str>>(yul: &str, (what, edits, _): &Mutant<T>) -> String {
 /// Without tools: every mutant applies to the Yul of crate `name`, lowered from the fixture `export`, and names a step
 /// that the scenario parser also finds at that line.
 pub fn assert_apply<T: AsRef<str>>(name: &str, export: &str, mutants: &[Mutant<T>]) {
-    let (_, yul) = codegen::contract(&load(export), Some(&wrapper(&declared(name)))).unwrap();
+    let (_, yul) = codegen::contract(&load(export), Some(&wrapper(&declared(name))), Profile::Default).unwrap();
     let scenarios = Scenarios::parse(&example(name, "SCENARIOS")).unwrap();
     for mutant in mutants {
         mutate(&yul, mutant);

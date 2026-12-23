@@ -448,7 +448,8 @@ fn the_vault_scenarios_are_rendered_from_their_sources() {
 /// Both plans lower over the real export to the model's ABI, and differ in their roots and endpoint order.
 #[test]
 fn the_vault_plans_lower_to_the_models_abi() {
-    let lower = |name: &str| codegen::contract(&load(EXPORT), Some(&wrapper(&declared(name)))).unwrap();
+    let lower =
+        |name: &str| codegen::contract(&load(EXPORT), Some(&wrapper(&declared(name))), Profile::Default).unwrap();
     let signatures = |abi: &codegen::abi::Abi| abi.functions.iter().map(|f| f.signature()).collect::<Vec<_>>();
     let ((abi, yul), (alt_abi, alt_yul)) = (lower("vault"), lower("vault_alt"));
     assert_eq!(signatures(&abi), vault::SIGNATURES);

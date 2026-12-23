@@ -12,6 +12,7 @@
 mod common;
 
 use barchan::codegen;
+use barchan::tools::solc::Profile;
 use barchan::wrapper::Wrapper;
 
 use common::{declared, fixture, load, snapshot, wrapper};
@@ -59,7 +60,9 @@ fn the_alt_plans_differ_from_theirs_only_as_declared() {
 /// The token's two layouts still lower to different code, through the roots alone.
 #[test]
 fn the_roots_still_distinguish_the_token_layouts() {
-    let lower = |name: &str| codegen::contract(&load("token/real-token"), Some(&wrapper(&declared(name)))).unwrap();
+    let lower = |name: &str| {
+        codegen::contract(&load("token/real-token"), Some(&wrapper(&declared(name))), Profile::Default).unwrap()
+    };
     let ((abi, yul), (alt_abi, alt_yul)) = (lower("token"), lower("token_alt"));
     assert_eq!(abi.json(), alt_abi.json());
     assert_ne!(yul, alt_yul);

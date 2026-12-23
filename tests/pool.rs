@@ -21,7 +21,6 @@ use num_bigint::BigUint;
 use serde_json::Value;
 
 use barchan::address::Address;
-use barchan::artifacts;
 use barchan::codegen;
 use barchan::codegen::abi::keccak256;
 use barchan::evmtest::{self, ArtifactSet, Report};
@@ -32,10 +31,7 @@ use barchan::scenarios::{Action, Deployments, LineKind};
 use barchan::tools::solc::{self, Profile};
 use barchan::word::to_word;
 
-use common::{
-    declared, edit_fn, example_dir, load, manifest, publish, publish_with, snapshot, swap_bytecode, tools, wrapper,
-    write_manifest,
-};
+use common::{declared, edit_fn, example_dir, load, publish, publish_with, snapshot, swap_bytecode, tools, wrapper};
 
 /// The SCENARIOS accounts. Alice is `a` and Bob `b`, which differ only above the low 128 bits; `e` holds no
 /// code and stands in for a token that has none.
@@ -1247,7 +1243,8 @@ const POOL_EXPORT: &str = "pool/real-pool";
 /// Both pool plans lower over the real export to D3's interface, and differ in their roots and endpoint order.
 #[test]
 fn the_pool_plans_lower_to_d3s_abi() {
-    let lower = |name: &str| codegen::contract(&load(POOL_EXPORT), Some(&wrapper(&declared(name)))).unwrap();
+    let lower =
+        |name: &str| codegen::contract(&load(POOL_EXPORT), Some(&wrapper(&declared(name))), Profile::Default).unwrap();
     let ((abi, yul), (alt_abi, alt_yul)) = (lower("pool"), lower("pool_alt"));
     let signatures = |abi: &codegen::abi::Abi| {
         let mut s: Vec<String> = abi.functions.iter().map(|f| f.signature()).collect();
@@ -1470,10 +1467,8 @@ fn test_deployments_enforces_profile_and_reproduction() {
     assert!(!out.status.success() && stderr.contains("built with the default profile"), "{stderr}");
     assert!(!mixed_record.exists());
 
-    // Relabelled-evm rejection: default token whose `evm` is relabelled as optimized.
-    let mut m = manifest(&def_token);
-    m["evm"] = artifacts::evm(Profile::Optimized);
-    write_manifest(&def_token, &m);
+    // Relabelled rejection: default token that claims to be optimized.
+    common::relabel(&def_token, Profile::Optimized);
     let relabelled_record = tmp.path().join("relabelled-record.json");
     let out = run_cli(&opt_pool, &def_token, Profile::Optimized, &relabelled_record);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1543,10 +1538,8 @@ fn test_artifacts_enforces_profile_reproduction_and_records_profile() {
     assert!(!out.status.success() && stderr.contains("built with the optimized profile"), "{stderr}");
     assert!(!mismatch_record.exists());
 
-    // Relabelled `evm` fails reproduction even when --profile is omitted, and writes no record.
-    let mut m = manifest(&def_token);
-    m["evm"] = artifacts::evm(Profile::Optimized);
-    write_manifest(&def_token, &m);
+    // A relabelled build fails reproduction even when --profile is omitted, and writes no record.
+    common::relabel(&def_token, Profile::Optimized);
     let relabelled_record = tmp.path().join("relabelled-token-record.json");
     let out = run_cli(&def_token, None, &relabelled_record);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -1696,7 +1689,7 @@ fn the_runner_rejects_rattle_pool_mutants() {
 /// forwarding, single-evaluated divmod operands, cached sharesOf slots, and a constructor free of dead helpers.
 #[test]
 fn pool_yul_keeps_rfc_0021_codegen_optimizations() {
-    let (_, yul) = codegen::contract(&load(POOL_EXPORT), Some(&wrapper(&declared("pool")))).unwrap();
+    let (_, yul) = codegen::contract(&load(POOL_EXPORT), Some(&wrapper(&declared("pool"))), Profile::Default).unwrap();
     let (ctor, runtime) = yul.split_once("object \"Runtime\"").expect("pool has creation and runtime objects");
     assert!(!ctor.contains("function map_slot("), "pool constructor must not emit dead map_slot");
     assert_eq!(runtime.matches("function ext_transferFrom(").count(), 1);

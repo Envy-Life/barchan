@@ -41,7 +41,7 @@ view first() -> (uint256) {
 fn lower(constructor: &str) -> String {
     let source = format!("{DECLARATIONS}{constructor}\n");
     let file = WrapperFile::from_declared(source.into_bytes(), Path::new("CONTRACT")).unwrap();
-    codegen::contract(&load(EXPORT), Some(&file.wrapper)).unwrap().1
+    codegen::contract(&load(EXPORT), Some(&file.wrapper), Profile::Default).unwrap().1
 }
 
 fn compile(yul: &str, object: &str, profile: Profile) -> Compiled {

@@ -7,6 +7,7 @@ mod common;
 use barchan::codegen;
 use barchan::mir::export;
 use barchan::mir::validate::validate;
+use barchan::tools::solc::Profile;
 
 use common::{snapshot, text};
 
@@ -18,7 +19,7 @@ fn pure_output_is_unchanged() {
             validate(f).unwrap();
         }
         // The path `build` and `translate` take for a crate without EVM.json.
-        let (abi, yul) = codegen::contract(&e, None).unwrap();
+        let (abi, yul) = codegen::contract(&e, None, Profile::Default).unwrap();
         snapshot(&format!("tests/fixtures/pure/{name}.yul"), &yul);
         snapshot(
             &format!("tests/fixtures/pure/{name}.abi.json"),

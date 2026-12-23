@@ -167,7 +167,7 @@ fn output_names(crate_name: &str, wrapped: bool) -> Vec<String> {
 pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Published> {
     let export = opts.export;
     validate_export(export)?;
-    let (abi, source) = codegen::contract(export, wrapper.map(|w| &w.wrapper))?;
+    let (abi, source) = codegen::contract(export, wrapper.map(|w| &w.wrapper), opts.profile)?;
     let yul_name = format!("{}.yul", export.crate_name);
     let compiled = solc::compile(opts.solc, &yul_name, &yul::object_name(&export.crate_name), &source, opts.profile)?;
 
@@ -1003,7 +1003,7 @@ impl Published {
         let export = export::parse(mir_text).with_context(|| format!("could not decode {}", mir_path.display()))?;
         validate_export(&export)?;
         let wrapper = loaded.read_wrapper(manifest)?;
-        let (abi, source) = codegen::contract(&export, wrapper.as_ref())?;
+        let (abi, source) = codegen::contract(&export, wrapper.as_ref(), profile)?;
         loaded.check_manifest_derived(manifest, &export, wrapper.as_ref(), &abi, &source)?;
         let decode_bytecode = |name: &str| -> Result<Vec<u8>> {
             let path = loaded.dir.join(name);

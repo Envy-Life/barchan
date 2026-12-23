@@ -96,7 +96,7 @@ pub fn artifact(p: &Published, source: Option<(&str, &str)>, solc: &Path) -> Res
                 );
             }
             label(&mut abi, &origins);
-            let (_, annotated) = codegen::plan_contract(&plan, &p.export, Some((name, &origins)))?;
+            let (_, annotated) = codegen::plan_contract(&plan, &p.export, p.profile, Some((name, &origins)))?;
             (name, text, annotated)
         }
     };
@@ -422,12 +422,17 @@ mod tests {
             let text = read(&format!("rattle/examples/{name}/CONTRACT"));
             let export = export::parse(&read(&format!("tests/fixtures/{mir}.txt"))).unwrap();
             let (plan, origins) = declare::parse_with_origins(&text).unwrap();
-            let (_, published) = codegen::contract(&export, Some(&Wrapper::Contract(plan.clone()))).unwrap();
-            let (_, annotated) = codegen::plan_contract(&plan, &export, Some(("CONTRACT", &origins))).unwrap();
-            let is_annotation = |l: &&str| l.trim_start().starts_with("/// @");
-            let stripped: String = annotated.lines().filter(|l| !is_annotation(l)).map(|l| format!("{l}\n")).collect();
-            assert_eq!(stripped, published, "{name}");
-            assert_eq!(annotated.matches("/// @use-src 0:\"CONTRACT\"").count(), 2, "{name}: one per object");
+            for profile in Profile::ALL {
+                let wrapper = Wrapper::Contract(plan.clone());
+                let (_, published) = codegen::contract(&export, Some(&wrapper), profile).unwrap();
+                let (_, annotated) =
+                    codegen::plan_contract(&plan, &export, profile, Some(("CONTRACT", &origins))).unwrap();
+                let is_annotation = |l: &&str| l.trim_start().starts_with("/// @");
+                let stripped: String =
+                    annotated.lines().filter(|l| !is_annotation(l)).map(|l| format!("{l}\n")).collect();
+                assert_eq!(stripped, published, "{name}, {profile}");
+                assert_eq!(annotated.matches("/// @use-src 0:\"CONTRACT\"").count(), 2, "{name}: one per object");
+            }
         }
     }
 
@@ -438,7 +443,8 @@ mod tests {
             let text = read(&format!("rattle/examples/{name}/CONTRACT"));
             let export = export::parse(&read(&format!("tests/fixtures/{mir}.txt"))).unwrap();
             let (plan, origins) = declare::parse_with_origins(&text).unwrap();
-            let (abi, annotated) = codegen::plan_contract(&plan, &export, Some(("CONTRACT", &origins))).unwrap();
+            let (abi, annotated) =
+                codegen::plan_contract(&plan, &export, Profile::Default, Some(("CONTRACT", &origins))).unwrap();
             let lines = annotated.lines().map(str::trim).filter(|l| !l.starts_with("// "));
             let lines: Vec<&str> = lines.collect();
             for (i, line) in lines.iter().enumerate() {

@@ -14,8 +14,7 @@ use std::process::{Command, Stdio};
 use serde_json::{Value, json};
 
 use barchan::artifacts::{self, Options};
-use barchan::codegen::abi::Abi;
-use barchan::codegen::yul;
+use barchan::codegen::{self, abi::Abi, yul};
 use barchan::mir::export::{self, Export};
 use barchan::mir::validate::validate;
 use barchan::tools::solc::Profile;
@@ -179,6 +178,20 @@ pub fn swap_bytecode(dir: &Path, solc: &Path, yul: &str) {
         std::fs::write(dir.join(name), &text).unwrap();
         m["outputs"][name] = json!({ "sha256": artifacts::sha256_hex(text.as_bytes()) });
     }
+    write_manifest(dir, &m);
+}
+
+/// Claims in the manifest that the build in `dir` has the profile `claimed`, with that profile's Yul and its digest.
+/// Only the bytecode still tells the truth, so that a reader has to recompile to find out.
+pub fn relabel(dir: &Path, claimed: Profile) {
+    let mut m = manifest(dir);
+    m["evm"] = artifacts::evm(claimed);
+    let name = format!("{}.yul", m["contract"]["crate"].as_str().unwrap());
+    let export = export::parse(&std::fs::read_to_string(dir.join("mir.txt")).unwrap()).unwrap();
+    let plan = Wrapper::load(dir).unwrap().map(|w| w.wrapper);
+    let (_, yul) = codegen::contract(&export, plan.as_ref(), claimed).unwrap();
+    m["outputs"][&name] = json!({ "sha256": artifacts::sha256_hex(yul.as_bytes()) });
+    std::fs::write(dir.join(name), yul).unwrap();
     write_manifest(dir, &m);
 }
 

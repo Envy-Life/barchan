@@ -584,7 +584,7 @@ fn rfc0026_two_version_table_contracts_and_eth_get_code_on_anvil() {
         let parsed = export::parse(mir_text).unwrap();
         validate_export(&parsed).unwrap();
         let wrap = wrapper_json.map(|s| Wrapper::parse(s.as_bytes()).unwrap());
-        let (abi, yul) = codegen::contract(&parsed, wrap.as_ref()).unwrap();
+        let (abi, yul) = codegen::contract(&parsed, wrap.as_ref(), Profile::Default).unwrap();
         let sel = abi.functions[0].selector();
         let yul_name = format!("{}.yul", parsed.crate_name);
         let obj = object_name(&parsed.crate_name);

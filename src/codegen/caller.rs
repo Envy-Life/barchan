@@ -46,7 +46,7 @@ pub fn entries(config: &Caller, export: &Export) -> Result<Vec<Entry>> {
             format!("mstore(0, {}(a_0))", function_name(f)),
             "return(0, 32)".to_owned(),
         ],
-        calls: vec![],
+        calls: vec![f.item_id],
     };
     Ok(vec![getter, restricted])
 }

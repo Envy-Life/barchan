@@ -19,6 +19,7 @@ use barchan::layout;
 use barchan::oracle::Oracle;
 use barchan::scenarios::Scenarios;
 use barchan::tools::anvil::{Node, Outcome};
+use barchan::tools::solc::Profile;
 use barchan::wrapper::Wrapper;
 
 use common::{declared, example, load, publish, swap_bytecode, tools, wrapper};
@@ -39,7 +40,7 @@ fn edit(text: &str, from: &str, to: &str) -> String {
 
 #[test]
 fn the_ledger_lowers_to_the_rfc_abi() {
-    let (abi, yul) = codegen::contract(&load(MATH), Some(&wrapper(&declared("ledger")))).unwrap();
+    let (abi, yul) = codegen::contract(&load(MATH), Some(&wrapper(&declared("ledger"))), Profile::Default).unwrap();
     let got: Vec<String> = abi.functions.iter().map(|f| f.signature()).collect();
     assert_eq!(got, ["totalSupply()", "balanceOf(address)", "move(address,uint256)"]);
     let json = abi.json();
@@ -92,7 +93,7 @@ fn ledger_plans_that_break_the_declarations_are_rejected() {
         ),
     ];
     for (config, needle) in cases {
-        let err = match codegen::contract(&e, Some(&wrapper(&config))) {
+        let err = match codegen::contract(&e, Some(&wrapper(&config)), Profile::Default) {
             Ok(_) => panic!("accepted:\n{config}"),
             Err(err) => format!("{err:#}"),
         };

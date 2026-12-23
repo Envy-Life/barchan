@@ -2269,7 +2269,8 @@ fn export_and_validate(ctx: &BuildContext, target: &Target) -> CmdResult<Checked
 
 /// Fails unless the crate's configuration, or the pure ABI, resolves against `export`.
 fn require_plan_fits(ctx: &BuildContext, export: &Export) -> Result<()> {
-    codegen::contract(export, ctx.wrapper.as_ref().map(|w| &w.wrapper))
+    // Both profiles accept the same plans.
+    codegen::contract(export, ctx.wrapper.as_ref().map(|w| &w.wrapper), Profile::Default)
         .with_context(|| match &ctx.wrapper {
             Some(w) if w.source == Source::Declared => {
                 format!(

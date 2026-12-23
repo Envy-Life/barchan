@@ -22,6 +22,7 @@ use barchan::oracle::token::{self, MAX};
 use barchan::oracle::{Effect, ExpectedLog, Oracle, Stateful};
 use barchan::scenarios::{Action, Scenarios};
 use barchan::tools::anvil::{Node, Outcome};
+use barchan::tools::solc::Profile;
 use barchan::word::to_word;
 
 use common::mutants::{self, Mutant};
@@ -486,7 +487,8 @@ fn every_rendered_history_keeps_the_supply_equal_to_the_balances() {
 /// Both plans lower over the real export to the model's interface, and differ only in their roots.
 #[test]
 fn the_managed_plans_lower_to_the_models_interface() {
-    let lower = |name: &str| codegen::contract(&load(EXPORT), Some(&wrapper(&declared(name)))).unwrap();
+    let lower =
+        |name: &str| codegen::contract(&load(EXPORT), Some(&wrapper(&declared(name))), Profile::Default).unwrap();
     let ((abi, yul), (alt_abi, alt_yul)) = (lower("managed_token"), lower("managed_token_alt"));
     let mut got: Vec<String> = abi.functions.iter().map(|f| f.signature()).collect();
     let mut want: Vec<String> = model().signatures().iter().map(|s| (*s).to_owned()).collect();

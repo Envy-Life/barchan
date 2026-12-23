@@ -39,7 +39,7 @@ fn lower_edited(edit: impl FnOnce(&mut Value)) -> anyhow::Result<String> {
     let mut json = plan().file_json();
     edit(&mut json);
     let wrapper = Wrapper::parse(json.to_string().as_bytes())?;
-    Ok(codegen::contract(&load(EXPORT), Some(&wrapper))?.1)
+    Ok(codegen::contract(&load(EXPORT), Some(&wrapper), Profile::Default)?.1)
 }
 
 #[test]
@@ -60,7 +60,7 @@ fn the_declared_plan_round_trips() {
     };
     assert_eq!(again, plan);
     assert_eq!(plan.runner(), Runner::Scenarios);
-    let (abi, _) = codegen::contract(&load(EXPORT), Some(&Wrapper::Contract(plan))).unwrap();
+    let (abi, _) = codegen::contract(&load(EXPORT), Some(&Wrapper::Contract(plan)), Profile::Default).unwrap();
     let mutability: Vec<(&str, Mutability)> = abi.functions.iter().map(|f| (f.name.as_str(), f.mutability)).collect();
     assert_eq!(
         mutability,
@@ -174,7 +174,7 @@ fn storage(node: &Node, caller: &str, double: &str) -> Vec<[u8; 32]> {
 fn only_canonical_answers_succeed_on_anvil() {
     let (solc_path, anvil) = tools();
     let export = load(EXPORT);
-    let (_, yul) = codegen::contract(&export, Some(&Wrapper::Contract(plan()))).unwrap();
+    let (_, yul) = codegen::contract(&export, Some(&Wrapper::Contract(plan())), Profile::Default).unwrap();
     let object = object_name(&export.crate_name);
     let code = solc::compile(&solc_path, &format!("{EXPORT}.yul"), &object, &yul, Profile::Default).unwrap();
     let double_code = solc::compile(

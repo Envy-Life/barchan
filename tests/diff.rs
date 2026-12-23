@@ -380,7 +380,7 @@ fn rfc0022_distinguishing_cases_run_on_anvil() {
 
     let deploy = |prog: &SpecProgram, name: &str| {
         let (exp, wrapper) = parse_and_validate(prog, name);
-        let (abi, yul) = codegen::contract(&exp, wrapper.as_ref()).expect("codegen::contract");
+        let (abi, yul) = codegen::contract(&exp, wrapper.as_ref(), solc::Profile::Default).expect("codegen::contract");
         let obj = object_name(&exp.crate_name);
         let compiled =
             solc::compile(&solc, &format!("{name}.yul"), &obj, &yul, solc::Profile::Default).expect("solc::compile");

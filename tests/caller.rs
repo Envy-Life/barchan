@@ -17,6 +17,7 @@ use barchan::codegen;
 use barchan::evmtest;
 use barchan::mir::export;
 use barchan::oracle::Oracle;
+use barchan::tools::solc::Profile;
 use barchan::wrapper::{Caller, Wrapper};
 use common::{example_dir, fake_solc, load, manifest, swap_bytecode, text, tools, wrapper, write_manifest};
 
@@ -28,7 +29,7 @@ fn config(allowed: &str) -> String {
 }
 
 fn yul(allowed: &str) -> String {
-    codegen::contract(&load("real-counter"), Some(&wrapper(&config(allowed)))).unwrap().1
+    codegen::contract(&load("real-counter"), Some(&wrapper(&config(allowed))), Profile::Default).unwrap().1
 }
 
 #[test]
@@ -81,7 +82,7 @@ fn malformed_policies_name_the_field() {
 
 #[test]
 fn endpoints_follow_the_rfc() {
-    let (abi, _) = codegen::contract(&load("real-counter"), Some(&wrapper(&config(A)))).unwrap();
+    let (abi, _) = codegen::contract(&load("real-counter"), Some(&wrapper(&config(A))), Profile::Default).unwrap();
     let got: Vec<(String, String)> = abi.functions.iter().map(|f| (f.signature(), f.selector_hex())).collect();
     assert_eq!(
         got,
@@ -146,7 +147,7 @@ fn policies_that_do_not_fit_the_export_name_the_crate_and_field() {
         (u16_counter, config(A), "must take one u8 and return u8"),
     ];
     for (export, config, needle) in cases {
-        let err = format!("{:#}", codegen::contract(&export, Some(&wrapper(&config))).unwrap_err());
+        let err = format!("{:#}", codegen::contract(&export, Some(&wrapper(&config)), Profile::Default).unwrap_err());
         assert!(err.contains(&export.target) && err.contains("EVM.json") && err.contains("field `step`"), "{err}");
         assert!(err.contains(needle), "{err}");
     }

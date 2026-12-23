@@ -448,7 +448,7 @@ pub fn check_and_compile_cpu(
     }
 
     // 4. Lower to ABI + Yul (always checked even when Anvil is skipped!).
-    let (abi, yul) = codegen::contract(&export, wrapper.as_ref())
+    let (abi, yul) = codegen::contract(&export, wrapper.as_ref(), crate::tools::solc::Profile::Default)
         .with_context(|| format!("codegen::contract failed for `{crate_name}`"))?;
     outcome.reached_yul = true;
 
@@ -678,7 +678,7 @@ pub fn check_single_layer_with_probe(
         Layer::Interpreter => Ok(check_interpreter_layer(prog, &export, &inputs, &expected, &word_limbs, fault)),
         Layer::Anvil => {
             let anvil_ctx = anvil.ok_or_else(|| anyhow!("Anvil context is required to execute Layer::Anvil"))?;
-            let (abi, yul) = codegen::contract(&export, wrapper.as_ref())?;
+            let (abi, yul) = codegen::contract(&export, wrapper.as_ref(), crate::tools::solc::Profile::Default)?;
             let target = compile_yul_target(&export.crate_name, crate_name, abi, &yul, fault, anvil_ctx.solc)?;
             let (address, entry) = deploy_validated_anvil(anvil_ctx.node, crate_name, &target)?;
             check_deployed_anvil_input(anvil_ctx.node, &address, &entry, prog, input, malformed_probe)
@@ -703,7 +703,7 @@ pub(crate) fn compile_and_deploy_anvil(
     let export = export::parse(&emitted.mir_text)?;
     validate_export(&export)?;
     let wrapper = emitted.plan_json.as_deref().map(|s| Wrapper::parse(s.as_bytes())).transpose()?;
-    let (abi, yul) = codegen::contract(&export, wrapper.as_ref())?;
+    let (abi, yul) = codegen::contract(&export, wrapper.as_ref(), crate::tools::solc::Profile::Default)?;
     let target = compile_yul_target(&export.crate_name, crate_name, abi, &yul, fault, anvil_ctx.solc)?;
     deploy_validated_anvil(anvil_ctx.node, crate_name, &target)
 }
@@ -1008,7 +1008,11 @@ pub(crate) fn prepare_rattle_checked_batch(
         }
 
         if item.result.disagreement.is_none() {
-            let (abi, yul) = codegen::contract(&item.export, item.wrapper.as_ref().map(|w| &w.wrapper))?;
+            let (abi, yul) = codegen::contract(
+                &item.export,
+                item.wrapper.as_ref().map(|w| &w.wrapper),
+                crate::tools::solc::Profile::Default,
+            )?;
             let entry = abi
                 .functions
                 .into_iter()

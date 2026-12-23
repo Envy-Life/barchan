@@ -302,7 +302,9 @@ impl Builder {
             Ok(w) => w,
             Err(e) => return Ok(rejected(e)),
         };
-        if let Err(e) = validate_export(&export).and_then(|()| codegen::contract(&export, Some(&wrapper.wrapper))) {
+        if let Err(e) =
+            validate_export(&export).and_then(|()| codegen::contract(&export, Some(&wrapper.wrapper), profile))
+        {
             return Ok(rejected(e));
         }
         let key = sha256_hex(&[text.as_bytes(), &bytes].concat());
