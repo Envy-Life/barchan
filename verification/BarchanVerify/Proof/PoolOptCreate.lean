@@ -28,18 +28,13 @@ theorem prefix_length : Runtimes.poolOptCreationPrefix.length = 82 := by decide 
 private theorem chunk0_len : Runtimes.poolOptChunk0.length = 512 := by decide +kernel
 private theorem chunk1_len : Runtimes.poolOptChunk1.length = 512 := by decide +kernel
 private theorem chunk2_len : Runtimes.poolOptChunk2.length = 512 := by decide +kernel
-private theorem chunk3_len : Runtimes.poolOptChunk3.length = 512 := by decide +kernel
-private theorem chunk4_len : Runtimes.poolOptChunk4.length = 512 := by decide +kernel
-private theorem chunk5_len : Runtimes.poolOptChunk5.length = 512 := by decide +kernel
-private theorem chunk6_len : Runtimes.poolOptChunk6.length = 512 := by decide +kernel
-private theorem chunk7_len : Runtimes.poolOptChunk7.length = 456 := by decide +kernel
+private theorem chunk3_len : Runtimes.poolOptChunk3.length = 34 := by decide +kernel
 
-theorem runtime_length : Runtimes.poolOpt.length = 4040 := by
+theorem runtime_length : Runtimes.poolOpt.length = 1570 := by
   unfold Runtimes.poolOpt
-  simp only [List.length_append, chunk0_len, chunk1_len, chunk2_len, chunk3_len, chunk4_len,
-    chunk5_len, chunk6_len, chunk7_len]
+  simp only [List.length_append, chunk0_len, chunk1_len, chunk2_len, chunk3_len]
 
-theorem creation_length : Runtimes.poolOptCreation.length = 4122 := by
+theorem creation_length : Runtimes.poolOptCreation.length = 1652 := by
   unfold Runtimes.poolOptCreation
   rw [List.length_append, prefix_length, runtime_length]
 
@@ -47,8 +42,7 @@ private def head : List UInt8 := Runtimes.poolOptCreationPrefix ++ Runtimes.pool
 
 private def tail : List UInt8 :=
   Runtimes.poolOptChunk0.drop 33 ++ (Runtimes.poolOptChunk1 ++ (Runtimes.poolOptChunk2 ++
-    (Runtimes.poolOptChunk3 ++ (Runtimes.poolOptChunk4 ++ (Runtimes.poolOptChunk5 ++
-      (Runtimes.poolOptChunk6 ++ Runtimes.poolOptChunk7))))))
+    Runtimes.poolOptChunk3))
 
 private theorem head_length : head.length = 115 := by
   unfold head
@@ -60,7 +54,7 @@ private theorem creation_eq : Runtimes.poolOptCreation = head ++ tail := by
   rw [List.append_assoc, ← List.append_assoc (Runtimes.poolOptChunk0.take 33), List.take_append_drop]
 
 def instrTree : InstrTree :=
-  (.node 0x002b (.dup 1) (.node 0x0017 (.codesize) (.node 0x000d (.dup 3) (.node 0x0004 (.push 2 0x0fc8#256) (.node 0x0001 (.push 1 0x4d#256) (.node 0x0000 (.callvalue) .leaf .leaf) (.node 0x0003 (.jumpi) .leaf .leaf)) (.node 0x000a (.push 1 0x40#256) (.node 0x0007 (.push 2 0x0052#256) .leaf .leaf) (.node 0x000c (.dup 3) .leaf .leaf))) (.node 0x0011 (.sub) (.node 0x000f (.add) (.node 0x000e (.add) .leaf .leaf) (.node 0x0010 (.codesize) .leaf .leaf)) (.node 0x0014 (.jumpi) (.node 0x0012 (.push 1 0x4d#256) .leaf .leaf) (.node 0x0015 (.push 1 0x40#256) .leaf .leaf)))) (.node 0x0020 (.swap 1) (.node 0x001c (.push 0 0) (.node 0x001a (.not_) (.node 0x0018 (.push 1 0x3f#256) .leaf .leaf) (.node 0x001b (.add) .leaf .leaf)) (.node 0x001e (.push 0 0) (.node 0x001d (.codecopy) .leaf .leaf) (.node 0x001f (.mload) .leaf .leaf))) (.node 0x0025 (.push 1 0x4d#256) (.node 0x0022 (.push 1 0xa0#256) (.node 0x0021 (.dup 2) .leaf .leaf) (.node 0x0024 (.shr) .leaf .leaf)) (.node 0x0028 (.push 1 0x20#256) (.node 0x0027 (.jumpi) .leaf .leaf) (.node 0x002a (.mload) .leaf .leaf))))) (.node 0x003f (.push 1 0x4d#256) (.node 0x0036 (.jumpi) (.node 0x0031 (.jumpi) (.node 0x002e (.shr) (.node 0x002c (.push 1 0xa0#256) .leaf .leaf) (.node 0x002f (.push 1 0x4d#256) .leaf .leaf)) (.node 0x0033 (.iszero) (.node 0x0032 (.dup 3) .leaf .leaf) (.node 0x0034 (.push 1 0x4d#256) .leaf .leaf))) (.node 0x003b (.jumpi) (.node 0x0038 (.iszero) (.node 0x0037 (.dup 1) .leaf .leaf) (.node 0x0039 (.push 1 0x4d#256) .leaf .leaf)) (.node 0x003d (.dup 4) (.node 0x003c (.dup 1) .leaf .leaf) (.node 0x003e (.eq) .leaf .leaf)))) (.node 0x0049 (.push 0 0) (.node 0x0044 (.push 0 0) (.node 0x0042 (.dup 4) (.node 0x0041 (.jumpi) .leaf .leaf) (.node 0x0043 (.swap 3) .leaf .leaf)) (.node 0x0046 (.push 1 0x01#256) (.node 0x0045 (.sstore) .leaf .leaf) (.node 0x0048 (.sstore) .leaf .leaf))) (.node 0x004d (.jumpdest) (.node 0x004b (.push 0 0) (.node 0x004a (.codecopy) .leaf .leaf) (.node 0x004c (.return_) .leaf .leaf)) (.node 0x004f (.dup 1) (.node 0x004e (.push 0 0) .leaf .leaf) (.node 0x0050 (.revert) .leaf .leaf))))))
+  (.node 0x002b (.dup 1) (.node 0x0017 (.codesize) (.node 0x000d (.dup 3) (.node 0x0004 (.push 2 0x0622#256) (.node 0x0001 (.push 1 0x4d#256) (.node 0x0000 (.callvalue) .leaf .leaf) (.node 0x0003 (.jumpi) .leaf .leaf)) (.node 0x000a (.push 1 0x40#256) (.node 0x0007 (.push 2 0x0052#256) .leaf .leaf) (.node 0x000c (.dup 3) .leaf .leaf))) (.node 0x0011 (.sub) (.node 0x000f (.add) (.node 0x000e (.add) .leaf .leaf) (.node 0x0010 (.codesize) .leaf .leaf)) (.node 0x0014 (.jumpi) (.node 0x0012 (.push 1 0x4d#256) .leaf .leaf) (.node 0x0015 (.push 1 0x40#256) .leaf .leaf)))) (.node 0x0020 (.swap 1) (.node 0x001c (.push 0 0) (.node 0x001a (.not_) (.node 0x0018 (.push 1 0x3f#256) .leaf .leaf) (.node 0x001b (.add) .leaf .leaf)) (.node 0x001e (.push 0 0) (.node 0x001d (.codecopy) .leaf .leaf) (.node 0x001f (.mload) .leaf .leaf))) (.node 0x0025 (.push 1 0x4d#256) (.node 0x0022 (.push 1 0xa0#256) (.node 0x0021 (.dup 2) .leaf .leaf) (.node 0x0024 (.shr) .leaf .leaf)) (.node 0x0028 (.push 1 0x20#256) (.node 0x0027 (.jumpi) .leaf .leaf) (.node 0x002a (.mload) .leaf .leaf))))) (.node 0x003f (.push 1 0x4d#256) (.node 0x0036 (.jumpi) (.node 0x0031 (.jumpi) (.node 0x002e (.shr) (.node 0x002c (.push 1 0xa0#256) .leaf .leaf) (.node 0x002f (.push 1 0x4d#256) .leaf .leaf)) (.node 0x0033 (.iszero) (.node 0x0032 (.dup 3) .leaf .leaf) (.node 0x0034 (.push 1 0x4d#256) .leaf .leaf))) (.node 0x003b (.jumpi) (.node 0x0038 (.iszero) (.node 0x0037 (.dup 1) .leaf .leaf) (.node 0x0039 (.push 1 0x4d#256) .leaf .leaf)) (.node 0x003d (.dup 4) (.node 0x003c (.dup 1) .leaf .leaf) (.node 0x003e (.eq) .leaf .leaf)))) (.node 0x0049 (.push 0 0) (.node 0x0044 (.push 0 0) (.node 0x0042 (.dup 4) (.node 0x0041 (.jumpi) .leaf .leaf) (.node 0x0043 (.swap 3) .leaf .leaf)) (.node 0x0046 (.push 1 0x01#256) (.node 0x0045 (.sstore) .leaf .leaf) (.node 0x0048 (.sstore) .leaf .leaf))) (.node 0x004d (.jumpdest) (.node 0x004b (.push 0 0) (.node 0x004a (.codecopy) .leaf .leaf) (.node 0x004c (.return_) .leaf .leaf)) (.node 0x004f (.dup 1) (.node 0x004e (.push 0 0) .leaf .leaf) (.node 0x0050 (.revert) .leaf .leaf))))))
 
 def destTree : DestTree :=
   (.node 0x004d .leaf .leaf)
@@ -82,11 +76,11 @@ theorem dest_at {a : List UInt8} {pc : Nat} (h : destTree.mem pc = true) :
 /-! ## Memory -/
 
 theorem read_arg (m : Memory) (a : List UInt8) (ha : a.length = 64) (off : Nat) (hoff : off + 32 ≤ 64) :
-    readMemory (codecopy m (Runtimes.poolOptCreation ++ a) 0 4122 64) off 32 = (a.drop off).take 32 :=
+    readMemory (codecopy m (Runtimes.poolOptCreation ++ a) 0 1652 64) off 32 = (a.drop off).take 32 :=
   CreateMem.read_arg creation_length m a ha off hoff
 
 theorem read_runtime (m : Memory) (a : List UInt8) :
-    readMemory (codecopy m (Runtimes.poolOptCreation ++ a) 0 82 4040) 0 4040 = Runtimes.poolOpt :=
+    readMemory (codecopy m (Runtimes.poolOptCreation ++ a) 0 82 1570) 0 1570 = Runtimes.poolOpt :=
   CreateMem.read_runtime prefix_length runtime_length m a
 
 /-! ## Paths -/

@@ -64,7 +64,6 @@ import BarchanVerify.Proof.VaultCreate
 import BarchanVerify.Proof.VaultSettlement
 import BarchanVerify.Proof.VaultLifecycle
 import BarchanVerify.Proof.VaultExamples
-import BarchanVerify.Proof.PoolOptLiqFns
 import BarchanVerify.Proof.PoolOptSeed
 import BarchanVerify.Proof.PoolOptAdd
 import BarchanVerify.Proof.PoolOptRemove

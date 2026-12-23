@@ -9,7 +9,7 @@ import BarchanVerify.Proof.PoolOptCorrect
 Instantiates the parametric Wave 5 swap settlement theorems of `SwapSettlement` for the exact
 `--profile optimized` (`solc --optimize --optimize-runs 200`) runtime triple:
 
-* `Runtimes.poolOpt` (4,040 bytes)
+* `Runtimes.poolOpt` (1,570 bytes)
 * `Runtimes.tokenOpt` (752 bytes, roots `⟨0, 1, 2⟩`)
 * `Runtimes.tokenAltOpt` (753 bytes, roots `⟨7, 3, 5⟩`)
 

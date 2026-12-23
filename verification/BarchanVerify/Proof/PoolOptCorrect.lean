@@ -4,7 +4,7 @@ import BarchanVerify.Proof.PoolCorrect
 /-!
 # The optimized pool's swaps (RFC 0026)
 
-For the exact optimized runtime `Runtimes.poolOpt` (4,040 bytes), mirrors `Proof/PoolCorrect.lean`:
+For the exact optimized runtime `Runtimes.poolOpt` (1,570 bytes), mirrors `Proof/PoolCorrect.lean`:
 * `swapXForY_opt_correct`, `swapYForX_opt_correct`
 * `swapXForY_opt_refines`, `swapYForX_opt_refines`
 -/
