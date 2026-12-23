@@ -183,32 +183,175 @@ fn every_subcommand_is_documented() {
     }
 }
 
-/// Every path in the non-test code of `src` that names another module of this crate, with its line number.
-/// Only whole-line comments are skipped, so a mention in a string or a trailing comment is reported too.
-fn crate_paths(src: &str) -> Vec<(usize, &str)> {
-    let code = src.split("\n#[cfg(test)]\nmod tests").next().unwrap();
-    let mut paths = Vec::new();
-    for (i, line) in code.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
-        let line = line.trim_start().trim_start_matches("pub(crate)");
-        let words = line.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | ':')));
-        paths.extend(
-            words
-                .filter(|w| w.split(':').any(|part| matches!(part, "crate" | "barchan" | "super")))
-                .map(|w| (i + 1, w)),
-        );
+/// Implementations that must stay apart from the code they check, with every item of the compiler that they may use.
+/// Each imported name counts, not only its module. The files of one entry may always use each other.
+struct Independent {
+    /// Files, or directories with every file in them, however deep.
+    paths: &'static [&'static str],
+    allowed: &'static [&'static str],
+}
+
+const INDEPENDENT: &[Independent] = &[
+    Independent { paths: &["src/diff/spec.rs"], allowed: &[] },
+    Independent { paths: &["src/mir/interp.rs"], allowed: &["crate::mir::ir"] },
+    Independent {
+        paths: &["src/compat/encode.rs"],
+        allowed: &["crate::address::Address", "crate::codegen::abi::keccak256"],
+    },
+    // The interpreter reads the checked program and the MIR of its items. It lays out storage and encodes on its own.
+    Independent {
+        paths: &["src/lang/interp.rs", "src/lang/interp"],
+        allowed: &[
+            "crate::address::Address",
+            "crate::codegen::abi::keccak256",
+            "crate::codegen::abi::selector",
+            "crate::lang::ir",
+            "crate::mir::export::Export",
+            "crate::mir::interp::interpret_all",
+            "crate::mir::validate::validate_export",
+        ],
+    },
+    // `src/oracle/mod.rs` says why each of these may be shared, and what pins it.
+    Independent {
+        paths: &["src/oracle"],
+        allowed: &[
+            "crate::address::Address",
+            "crate::codegen::abi::AbiType",
+            "crate::codegen::abi::keccak256",
+            "crate::layout",
+            "crate::mir::export::decimal",
+            "crate::mir::ir::IntTy",
+            "crate::scenarios::Action",
+            "crate::vectors::SplitMix64",
+        ],
+    },
+    // Stricter than for the other oracles: the arithmetic behind them stands alone.
+    Independent { paths: &["src/oracle/pool_math.rs"], allowed: &[] },
+    Independent {
+        paths: &["src/oracle/words.rs"],
+        // Not `crate::word` or the Yul generator.
+        allowed: &["crate::codegen::abi::AbiType", "crate::mir::ir::IntTy", "crate::oracle::pool_math"],
+    },
+];
+
+/// The Rust files at `path`, relative to the repository, without those that only tests compile.
+fn rust_files(path: &str) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if root.join(path).is_file() {
+        return vec![path.to_owned()];
+    }
+    let mut files = vec![];
+    for entry in std::fs::read_dir(root.join(path)).unwrap_or_else(|e| panic!("could not list {path}: {e}")) {
+        let name = entry.expect("a directory entry").file_name().into_string().expect("a UTF-8 name");
+        let inner = format!("{path}/{name}");
+        if root.join(&inner).is_dir() {
+            files.extend(rust_files(&inner));
+        } else if name.ends_with(".rs") && !(name == "tests.rs" && only_for_tests(path)) {
+            files.push(inner);
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Whether the module in the directory `dir` declares its `tests` for tests only.
+fn only_for_tests(dir: &str) -> bool {
+    read_repo_file(&format!("{dir}.rs")).contains("\n#[cfg(test)]\nmod tests;\n")
+}
+
+/// The path of the module in `file`, such as `crate::lang::interp::run`.
+fn module_of(file: &str) -> String {
+    let path = file.strip_prefix("src/").and_then(|p| p.strip_suffix(".rs")).expect("a file in `src`");
+    format!("crate::{}", path.strip_suffix("/mod").unwrap_or(path).replace('/', "::"))
+}
+
+/// Every path in the non-test code `src` of `module` that names an item of this crate, from the crate's root and with
+/// its line number. Only whole-line comments are skipped, so a mention in a string or a trailing comment counts too.
+fn crate_paths(src: &str, module: &str) -> Vec<(usize, String)> {
+    let code = src.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+    let lines = code.lines().map(|l| if l.trim_start().starts_with("//") { "" } else { l });
+    let code = lines.collect::<Vec<_>>().join("\n").replace("pub(crate)", "").replace("pub(super)", "");
+    let in_path = |c: char| c.is_alphanumeric() || matches!(c, '_' | ':');
+    let mut paths = vec![];
+    let mut at = 0;
+    while let Some(start) = code[at..].find(in_path).map(|i| at + i) {
+        let end = code[start..].find(|c| !in_path(c)).map_or(code.len(), |i| start + i);
+        let word = &code[start..end];
+        at = end;
+        if word.split(':').any(|part| matches!(part, "crate" | "barchan" | "super")) {
+            let line = code[..start].matches('\n').count() + 1;
+            let names = if word.ends_with("::") { group(word, &code[end..]) } else { vec![word.to_owned()] };
+            paths.extend(names.iter().map(|path| (line, from_root(path, module))));
+        }
     }
     paths
 }
 
-/// Fails unless `src` depends only on the modules or items in `allowed`, and on each of them.
-fn check_independence(src: &str, allowed: &[&str]) -> Result<(), String> {
-    let within = |path: &str, root: &str| path.strip_prefix(root).is_some_and(|r| r.is_empty() || r.starts_with("::"));
-    let paths = crate_paths(src);
-    if let Some((line, path)) = paths.iter().find(|(_, p)| !allowed.iter().any(|a| within(p, a))) {
-        return Err(format!("line {line}: `{path}` is not one of the allowed dependencies {allowed:?}"));
+/// The paths that `prefix`, which ends in `::`, makes with the group or the `*` at the start of `rest`.
+fn group(prefix: &str, rest: &str) -> Vec<String> {
+    let Some(rest) = rest.strip_prefix('{') else { return vec![format!("{prefix}*")] };
+    let (mut paths, mut prefixes, mut name) = (vec![], vec![prefix.to_owned()], String::new());
+    for c in rest.chars() {
+        match c {
+            '{' => {
+                let outer = prefixes.last().expect("inside a group");
+                prefixes.push(format!("{outer}{}", name.trim()));
+                name.clear();
+            }
+            ',' | '}' => {
+                // `as` gives the item another name here.
+                if let Some(item) = name.split_whitespace().next() {
+                    let path = format!("{}{item}", prefixes.last().expect("inside a group"));
+                    paths.push(path.strip_suffix("::self").unwrap_or(&path).to_owned());
+                }
+                name.clear();
+                if c == '}' {
+                    prefixes.pop();
+                    if prefixes.is_empty() {
+                        break;
+                    }
+                }
+            }
+            c => name.push(c),
+        }
     }
-    match allowed.iter().find(|a| !paths.iter().any(|(_, p)| within(p, a))) {
-        Some(unused) => Err(format!("allowed dependency `{unused}` is not used")),
+    paths
+}
+
+/// `path` as `module` sees it, from the crate's root.
+fn from_root(path: &str, module: &str) -> String {
+    let mut parts: Vec<&str> = module.split("::").collect();
+    for part in path.split("::").filter(|part| !part.is_empty()) {
+        match part {
+            "crate" | "barchan" => parts = vec!["crate"],
+            "super" => drop(parts.pop()),
+            "self" => {}
+            part => parts.push(part),
+        }
+    }
+    parts.join("::")
+}
+
+/// Fails unless the `files`, each a path and its text, use nothing of this crate but each other and what is in
+/// `allowed`, and all of that.
+fn check_independence(files: &[(&str, &str)], allowed: &[&str]) -> Result<(), String> {
+    let within = |path: &str, root: &str| path.strip_prefix(root).is_some_and(|r| r.is_empty() || r.starts_with("::"));
+    let own: Vec<String> = files.iter().map(|(file, _)| module_of(file)).collect();
+    let mut unused: Vec<&str> = allowed.to_vec();
+    for ((file, src), module) in files.iter().zip(&own) {
+        for (line, path) in crate_paths(src, module) {
+            unused.retain(|a| !within(&path, a));
+            if !allowed.iter().any(|a| within(&path, a)) && !own.iter().any(|o| within(&path, o)) {
+                return Err(format!(
+                    "{file}:{line}: `{path}` is not one of the allowed dependencies {allowed:?}. This code checks the \
+                     compiler, so write what it needs here. Share only a name or a hash that another check pins, and \
+                     then add it to `INDEPENDENT`."
+                ));
+            }
+        }
+    }
+    match unused.first() {
+        Some(unused) => Err(format!("{}: remove the allowed dependency `{unused}`, which is not used", files[0].0)),
         None => Ok(()),
     }
 }
@@ -216,41 +359,70 @@ fn check_independence(src: &str, allowed: &[&str]) -> Result<(), String> {
 #[test]
 fn independence_scanner_rejects_forbidden_dependencies() {
     const IR: &[&str] = &["crate::mir::ir"];
-    let accepted: [(&[&str], &str); 3] = [
+    const HASH: &[&str] = &["crate::codegen::abi::keccak256"];
+    let check = |src: &str, allowed: &[&str]| check_independence(&[("src/mir/interp.rs", src)], allowed);
+    let accepted: [(&[&str], &str); 8] = [
         (&[], "//! Independent of crate::word.\nstruct Ref<'a>(&'a str);\n    // not crate::word\n"),
         (&[], "pub(crate) fn f() {}\n    pub(crate) fn g() {}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n}\n"),
+        (&[], "pub struct Halt(pub(super) u8);\n"),
+        (&[], "use self::parts::{A, B};\nuse crate::mir::interp::parts;\n"),
         (IR, "use crate::mir::ir::{BinOp, Function};\n"),
+        (IR, "use super::ir::{\n    BinOp,\n    Function,\n};\n"),
+        (IR, "use crate::mir::{ir::{self, Function as F}};\n"),
+        (HASH, "use crate::codegen::abi::{keccak256 as hash};\n"),
     ];
     for (allowed, src) in accepted {
-        assert_eq!(check_independence(src, allowed), Ok(()), "{src}");
+        assert_eq!(check(src, allowed), Ok(()), "{src}");
     }
-    let rejected: [(&[&str], &str); 10] = [
+    let rejected: [(&[&str], &str); 19] = [
         (&[], "use crate::word::to_word;\n"),
         (&[], "use crate::{word, codegen};\n"),
-        (&[], "fn f() { let _ = barchan::mir::interp::interpret; }\n"),
+        (&[], "fn f() { let _ = barchan::mir::analysis::analyze; }\n"),
         (&[], "use super::super::codegen::yul;\n"),
+        (&[], "use self::super::validate;\n"),
         (&[], "const Q: char = '\"'; use crate::word;\n"),
         (&[], "#[cfg(test)]\nfn helper() {}\nuse crate::word;\n"),
+        (&[], "use crate::mir;\n"),
+        (&[], "#[cfg(test)]\nmod tests;\nuse crate::word;\n"),
         (IR, "use crate::mir::ir::Function;\nfn f() { let _ = crate::word::LIMB_BITS; }\n"),
         (IR, "use crate::mir::ir::Function;\nuse super::validate;\n"),
         (IR, "use crate::mir::ir::Function;\nuse crate::mir::ir_lowering;\n"),
+        (IR, "use crate::mir::{ir::Function, validate};\n"),
+        (IR, "use crate::mir::{\n    ir::{BinOp, Function},\n    validate,\n};\n"),
         (IR, "fn no_dependency_found() {}\n"),
+        (HASH, "use crate::codegen::abi::{keccak256, dispatcher};\n"),
+        (HASH, "use crate::codegen::abi::{self, keccak256};\n"),
+        (HASH, "use crate::codegen::abi::*;\n"),
+        (HASH, "use crate::codegen::{abi::keccak256, yul as abi};\n"),
     ];
     for (allowed, src) in rejected {
-        assert!(check_independence(src, allowed).is_err(), "accepted {src}");
+        assert!(check(src, allowed).is_err(), "accepted {src}");
     }
+}
+
+/// `super` means another module in each file, and the files of one entry may use each other.
+#[test]
+fn independence_covers_every_file_of_a_module() {
+    let check = |file: &str, src: &str| {
+        let own = "use super::ir::Ty;\nuse value::Value;\n";
+        check_independence(&[("src/lang/interp.rs", own), (file, src)], &["crate::lang::ir"])
+    };
+    assert_eq!(check("src/lang/interp/run.rs", "use super::value::Value;\nuse super::super::ir::Ty;\n"), Ok(()));
+    let e = check("src/lang/interp/run.rs", "\nuse super::super::layout;\n").unwrap_err();
+    assert!(e.starts_with("src/lang/interp/run.rs:2: `crate::lang::layout`"), "{e}");
+
+    // A file that nobody listed is found by its directory.
+    let interp = rust_files("src/lang/interp");
+    assert!(interp.contains(&"src/lang/interp/storage.rs".to_owned()), "{interp:?}");
+    assert!(!interp.contains(&"src/lang/interp/tests.rs".to_owned()), "only tests compile it");
 }
 
 #[test]
 fn oracle_interpreter_and_spec_modules_preserve_compiler_independence() {
-    let modules: [(&str, &[&str]); 4] = [
-        ("src/diff/spec.rs", &[]),
-        ("src/oracle/pool_math.rs", &[]),
-        ("src/mir/interp.rs", &["crate::mir::ir"]),
-        // Not `crate::word` or the Yul generator.
-        ("src/oracle/words.rs", &["crate::codegen::abi::AbiType", "crate::mir::ir::IntTy", "crate::oracle::pool_math"]),
-    ];
-    for (file, allowed) in modules {
-        check_independence(&read_repo_file(file), allowed).unwrap_or_else(|e| panic!("{file} {e}"));
+    for Independent { paths, allowed } in INDEPENDENT {
+        let files: Vec<String> = paths.iter().flat_map(|path| rust_files(path)).collect();
+        let texts: Vec<String> = files.iter().map(|file| read_repo_file(file)).collect();
+        let files: Vec<(&str, &str)> = files.iter().map(String::as_str).zip(texts.iter().map(String::as_str)).collect();
+        check_independence(&files, allowed).unwrap_or_else(|e| panic!("{e}"));
     }
 }
