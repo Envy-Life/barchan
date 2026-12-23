@@ -10,7 +10,8 @@
         "controls.reference",
         "controls.expectation",
         "controls.acceptance",
-        "controls.storage"
+        "controls.storage",
+        "controls.encoding"
       ]
     }
   ],
@@ -43,6 +44,11 @@
     {
       "id": "controls.storage",
       "title": "State that differs where the expectations are silent",
+      "owner": "BASE"
+    },
+    {
+      "id": "controls.encoding",
+      "title": "An output or a log with the right values in the wrong encoding",
       "owner": "BASE"
     }
   ]

@@ -12,9 +12,8 @@
         "source": "array-indexing.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Arrays have a fixed length known at compile time: uint256[][5] and new uint256[](n) cannot be written (DATA2). types/fixed-array-indexing covers fixed and nested arrays and Panic(0x32)."
+      "barchan": {
+        "program": "array-indexing.barchan"
       }
     }
   },

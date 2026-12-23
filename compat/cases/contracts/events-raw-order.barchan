@@ -1,0 +1,16 @@
+interface IEcho { fn ping(v: uint256) external; }
+
+contract C {
+    event Bare();
+    event Hidden(a: uint256 indexed, b: bytes3 indexed, c: address indexed, d: bool indexed, e: int16) anonymous;
+    event Plain(who: address indexed, tag: bytes3 indexed, n: int16 indexed, v: uint256, note: string);
+    event Silent(note: string) anonymous;
+
+    fn fire(echo: IEcho) external {
+        emit Plain(caller, 0x616263, -2, 7, "first");
+        emit Hidden(1, 0x010203, caller, true, -3);
+        echo.ping(9);
+        emit Bare();
+        emit Silent("last");
+    }
+}

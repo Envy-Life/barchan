@@ -1,0 +1,14 @@
+contract C layout packed {
+    storage public tag: bytes3;
+    storage public between: uint256;
+    storage public level: int16;
+    storage public tagOf: address => bytes3;
+    storage public levelOf: address => int16;
+
+    fn set(t: bytes3, l: int16) external {
+        tag = t;
+        level = l;
+        tagOf[caller] = t;
+        levelOf[caller] = l;
+    }
+}

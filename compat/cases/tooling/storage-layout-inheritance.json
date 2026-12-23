@@ -9,11 +9,11 @@
   "components": {
     "Derived": {
       "reference": {"source": "layout-inheritance.sol", "contract": "Derived"},
-      "gap": {"status": "missing", "reason": "Programs have inheritance, but every field takes a whole slot (DATA3). contracts/storage-layout-inherited-json covers inherited fields of full width."}
+      "barchan": {"program": "layout-inheritance.barchan"}
     },
     "Based": {
       "reference": {"source": "layout-inheritance.sol", "contract": "Based"},
-      "gap": {"status": "missing", "reason": "CONTRACT fields can start at any slot, as storage-layout-base-slot shows, but it has no packed uint8 fields (DATA3)."}
+      "barchan": {"program": "layout-inheritance.based.barchan"}
     }
   },
   "outputs": [

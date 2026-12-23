@@ -1,0 +1,14 @@
+// The functions of bytes-and-string.sol. The bytes of a string do not change in place, so `patch` joins the parts around
+// the byte that it reads and replaces.
+
+contract C {
+    fn size(s: string) external pure -> uint256 { return bytes(s).length; }
+
+    fn patch(s: string, i: uint256) external pure -> string {
+        let all = bytes(s);
+        let old = all[i];
+        return string(bytes.concat(all[..i], old ^ old | bytes1("x"), all[i + 1..]));
+    }
+
+    fn same(a: string, b: string) external pure -> bool { return keccak256(bytes(a)) == keccak256(bytes(b)); }
+}

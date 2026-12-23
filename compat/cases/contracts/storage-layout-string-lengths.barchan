@@ -1,0 +1,14 @@
+contract C {
+    storage before: uint8;
+    storage public text: string;
+    storage public raw: bytes;
+    storage behind: uint8;
+
+    constructor() {
+        before = 0x11;
+        behind = 0x22;
+    }
+
+    fn setText(s: string) external { text = s; }
+    fn setRaw(b: bytes) external { raw = b; }
+}

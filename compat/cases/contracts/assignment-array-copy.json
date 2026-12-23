@@ -12,11 +12,37 @@
         "source": "assignment-array-copy.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A program has fixed-size arrays in memory, but none in storage and no storage references (DATA3)."
+      "barchan": {
+        "program": "assignment-array-copy.barchan"
       }
     }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A parameter is a value in a program, never a reference to storage: `h` changes its own copy, so slot 3 stays 0. `let mut b = a;` copies too, so `a[0]` stays 0 (docs/language.md, Differences from Solidity).",
+    "at": [
+      {
+        "step": 1,
+        "observable": "storage",
+        "observed": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000003": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      },
+      {
+        "step": 2,
+        "observable": "output",
+        "observed": {
+          "returns": {
+            "types": "(uint256)",
+            "values": [
+              "0"
+            ]
+          }
+        }
+      }
+    ]
   },
   "steps": [
     {

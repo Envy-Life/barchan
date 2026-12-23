@@ -1,0 +1,44 @@
+// The contracts of storage-layout-inherited-base.sol without the immutable `d`, which takes no slot there.
+
+struct S { x: int32, y: bool }
+
+abstract contract A {
+    storage a: uint256;
+    storage transient b: uint128;
+    const c: uint256 = 10;
+}
+
+abstract contract B {
+    storage e: [uint8];
+    storage f: uint256 => S;
+    storage g: uint16;
+    storage h: uint16;
+    storage transient i: bytes16;
+    storage s: S;
+    storage k: int8;
+}
+
+contract C is A, B layout packed at 42 {
+    storage l: bytes21;
+    storage m: [uint8; 10];
+    storage n: [bytes5; 8];
+    storage o: bytes5;
+
+    fn fill() external {
+        a = 0xA1;
+        b = 1;
+        e.push(7);
+        f[5] = S { x: -2, y: true };
+        g = 1;
+        h = 2;
+        s = S { x: 3, y: true };
+        k = -1;
+        l = hex"ababababababababababababababababababababab";
+        m[0] = 1;
+        m[9] = 10;
+        n[5] = 0x00000000c5;
+        n[6] = 0x00000000c6;
+        n[7] = 0x00000000c7;
+        o = 0x00000000d0;
+    }
+}

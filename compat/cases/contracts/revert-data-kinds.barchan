@@ -1,0 +1,18 @@
+// The Fails of revert-data-kinds.sol.
+
+contract Fails {
+    storage public stored: uint256;
+
+    event Wrote(kind: uint256);
+    error Custom(code: uint256, why: string);
+
+    fn fail(kind: uint256) external {
+        stored = kind + 1;
+        emit Wrote(kind);
+        if kind == 1 { revert Custom(7, "no"); }
+        if kind == 2 { stored -= 4; }
+        if kind == 3 { revert("no"); }
+        if kind == 4 { revert(); }
+        if kind == 5 { revert Custom(0, ""); }
+    }
+}

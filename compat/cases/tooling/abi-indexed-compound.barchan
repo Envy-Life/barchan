@@ -1,0 +1,7 @@
+contract Compounds {
+    struct Pair { number: int16, text: string }
+
+    event Compound(list: [uint256] indexed, pair: Pair indexed, raw: bytes indexed);
+
+    fn fire(list: [uint256], pair: Pair, raw: bytes) external { emit Compound(list, pair, raw); }
+}

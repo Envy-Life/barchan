@@ -1,0 +1,6 @@
+import { MetadataToken } from "metadata-token.barchan";
+
+contract NamedToken is MetadataToken {
+    constructor(name_: string, symbol_: string, decimals_: uint8, holder: address, supply: uint256)
+        MetadataToken(name_, symbol_, decimals_, holder, supply) { }
+}

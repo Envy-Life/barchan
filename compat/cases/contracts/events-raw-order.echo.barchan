@@ -1,0 +1,7 @@
+// The Echo of events-raw-order.sol.
+
+contract Echo {
+    event Ping(by: address indexed, v: uint256);
+
+    fn ping(v: uint256) external { emit Ping(caller, v); }
+}

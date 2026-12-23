@@ -12,10 +12,7 @@
         "source": "overriding-widen-visibility.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A program overrides functions this way and calls itself through a base type, but it cannot override a function with a public state variable (DATA3). contracts/overriding-called-through-the-base covers the calls, and contracts/overriding-stricter-inherited the overriding rules."
-      }
+      "barchan": {"program": "overriding-widen-visibility.barchan"}
     }
   },
   "steps": [

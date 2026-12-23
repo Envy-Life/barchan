@@ -12,9 +12,8 @@
         "source": "delete-mapping-entry.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Barchan has no `delete`. Writing the initial value by hand, as in `balances[caller] = 0`, has the same effect on one word (DATA3)."
+      "barchan": {
+        "program": "delete-mapping-entry.barchan"
       }
     }
   },

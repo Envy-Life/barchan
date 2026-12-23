@@ -1,0 +1,36 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/array-push-order",
+  "title": "The index of the array and the value of a push both have effects",
+  "capability": "types.array-members",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "note appends its argument to seen and gives it back. The compiler evaluates the member access rows[note(1)].push before the argument note(2), so seen is [1, 2]. The specification leaves the order open. The element that the push adds is 2 in either order.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "array-push-order.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "array-push-order.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A push is an assignment to a new element, so its value is evaluated before the indexes of its array (docs/language.md, Differences from Solidity).",
+    "at": [
+      {"step": 1, "observable": "storage", "observed": {"C": {"0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563": "0x0000000000000000000000000000000000000000000000000000000000000002", "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e564": "0x0000000000000000000000000000000000000000000000000000000000000001"}}},
+      {
+        "step": 1,
+        "observable": "output",
+        "observed": "0x00000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000001"
+      }
+    ]
+  },
+  "steps": [
+    {"deploy": "C", "from": "a"},
+    {"view": "C", "from": "a", "signature": "run()", "args": [], "expect": {"status": "success", "output": "0x00000000000000000000000000000000000000000000000000000000000000400000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000002", "logs": []}}
+  ]
+}

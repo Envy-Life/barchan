@@ -1,0 +1,13 @@
+contract C {
+    struct Row { name: string, values: [uint256] }
+
+    fn sum(list: [uint256]) external pure -> uint256 {
+        let mut total: uint256 = 0;
+        for i in 0..list.length { total += list[i]; }
+        return total;
+    }
+
+    fn count(rows: [Row]) external pure -> (uint256, uint256) {
+        return (rows.length, rows[0].values.length);
+    }
+}

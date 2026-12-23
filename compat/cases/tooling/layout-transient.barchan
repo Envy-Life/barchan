@@ -1,0 +1,7 @@
+contract Transient {
+    storage kept: uint256;
+    storage transient lock: uint256;
+    storage transient low: uint128;
+    storage keeper: address;
+    storage transient flag: bool;
+}

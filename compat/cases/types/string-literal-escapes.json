@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/string-literal-escapes",
+  "title": "Escapes in a string literal and its conversion to bytes32",
+  "capability": "types.string-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "\\n, \\r and \\t are 0a, 0d and 09, and the escaped quotes and backslash stand for themselves. \\x41 is A, \\u00e9 is c3a9 in UTF-8, and \\x00 and \\xff are those bytes. As bytes32 a literal is its bytes, padded on the right.",
+  "components": {
+    "C": {
+      "reference": {"source": "string-literal-escapes.sol", "contract": "C"},
+      "barchan": {"program": "string-literal-escapes.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "C", "from": "a", "signature": "escaped()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes)", "values": ["0x0a0d0922275c616263"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "codes()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes)", "values": ["0x41c3a900ff"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "word()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes32)", "values": ["0x737472696e676c69746572616c00000000000000000000000000000000000000"]}, "logs": []}}
+  ]
+}

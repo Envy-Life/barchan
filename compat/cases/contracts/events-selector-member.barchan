@@ -1,0 +1,5 @@
+contract C {
+    event E(who: address indexed, value: uint256);
+
+    fn topic() external pure -> bytes32 { return E.selector; }
+}

@@ -1,0 +1,23 @@
+contract C {
+    struct Item { kind: uint8, parts: [uint256] }
+
+    storage public small: [uint16];
+    storage public names: [string];
+    storage items: [Item];
+
+    fn grow(first: uint16, count: uint256) external {
+        for i in 0..count { small.push(first + uint16(i)); }
+    }
+
+    fn shrink(count: uint256) external {
+        for _i in 0..count { small.pop(); }
+    }
+
+    fn assign(a: [uint16]) external { small = a; }
+    fn clear() external { delete small; }
+    fn pushName(s: string) external { names.push(s); }
+    fn popName() external { names.pop(); }
+    fn pushItem(kind: uint8, parts: [uint256]) external { items.push(Item { kind: kind, parts: parts }); }
+    fn popItem() external { items.pop(); }
+    fn lengths() external view -> (uint256, uint256, uint256) { return (small.length, names.length, items.length); }
+}

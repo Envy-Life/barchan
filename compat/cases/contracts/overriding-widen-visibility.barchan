@@ -1,0 +1,17 @@
+// An override may be more visible and more restricted, and a public field may implement a function.
+
+abstract contract Base {
+    fn a() external virtual -> uint256 { return 1; }
+    fn b() external view virtual -> uint256 { return 1; }
+    fn total() external view virtual -> uint256;
+}
+
+contract C is Base {
+    storage public override total: uint256;
+
+    constructor() { total = 5; }
+
+    fn a() public view override -> uint256 { return total + 15; }
+    fn b() public pure override -> uint256 { return 2; }
+    fn via() external -> uint256 { return Base(this).a() + Base(this).b(); }
+}

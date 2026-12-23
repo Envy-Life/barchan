@@ -1,0 +1,8 @@
+contract C {
+    fn allocate(n: uint256) external pure -> (uint256, uint256) {
+        let a: [uint256] = [0; n];
+        let mut sum: uint256 = 0;
+        for i in 0..a.length { sum += a[i]; }
+        return (a.length, sum);
+    }
+}

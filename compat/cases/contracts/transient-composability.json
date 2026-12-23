@@ -12,9 +12,8 @@
         "source": "transient-composability.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Barchan state is persistent only; it has no transient storage (DATA3)."
+      "barchan": {
+        "program": "transient-composability.barchan"
       }
     },
     "Batch": {

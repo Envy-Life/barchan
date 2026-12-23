@@ -1,0 +1,12 @@
+contract C {
+    struct S { a: uint16, b: uint16, c: uint256 }
+
+    storage x: uint256;
+    storage data: uint256 => uint256 => S;
+    storage named: string => uint256;
+
+    fn fill() external {
+        data[4][9] = S { a: 1, b: 2, c: 3 };
+        named["key"] = 4;
+    }
+}

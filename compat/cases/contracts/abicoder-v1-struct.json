@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "There is one ABI coder and no way to choose another. It takes no struct in an entry point either; tuples are DATA1."
+        "reason": "There is one ABI coder, which takes structs in an entry point, and no pragma that chooses another. Without that choice there is nothing to refuse."
       }
     }
   },

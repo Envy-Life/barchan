@@ -1,0 +1,13 @@
+abstract contract Base {
+    storage first: uint256;
+    storage second: uint8;
+}
+
+abstract contract Middle {
+    storage third: address;
+}
+
+contract Derived is Base, Middle layout packed {
+    storage fourth: bool;
+    storage fifth: uint256;
+}

@@ -12,9 +12,8 @@
         "source": "array-literals.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "An entry point returns only word types, so the uint24[2][4] result has no ABI (DATA1). types/array-literal-elements reads the same literals one element at a time."
+      "barchan": {
+        "program": "array-literals.barchan"
       }
     }
   },

@@ -12,9 +12,8 @@
         "source": "fixed-bytes-literals.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There are no hexadecimal string literals, a string literal is no bytesN (DATA2), and 0 needs a conversion. types/fixed-bytes-number-literals and types/fixed-bytes-zero-literal cover the number literals."
+      "barchan": {
+        "program": "fixed-bytes-literals.barchan"
       }
     }
   },

@@ -1,0 +1,3 @@
+contract Whisperer {
+    event Whispered(topic: bytes32 indexed, text: string) anonymous;
+}

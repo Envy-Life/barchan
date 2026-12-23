@@ -1,0 +1,20 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-indexed-nested",
+  "title": "Indexed nested arrays and structs hash their padded elements without any length",
+  "capability": "tooling.abi-event-encoding",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "ABI specification, Encoding of Indexed Event Parameters: the encoding of an array or struct is that of its elements, always padded to a multiple of 32 bytes, bytes and strings too, with no length and no offset. So \"\" adds nothing inside an array. A string by itself is hashed unpadded. Each topic is `cast keccak` of the bytes that this rule gives.",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-indexed-nested.sol", "contract": "Nested"},
+      "barchan": {"program": "abi-indexed-nested.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "lists(string[],uint16[][],bytes3[2])", "args": [["", "ab", "qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"], [["1", "2"], [], ["65535"]], ["0x616263", "0x010203"]], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "C", "topics": ["0x4f3ce714679717590eb0c37049bc1cbaf4ef45c320bee53720f9876c56e4195f", "0x460eb4e6551f768f3e4a65bb6254daa5220a9ebf23064d159379bb1f5d938e3a", "0xf2f4854adb54cff3d9b5699716dc1740d780394272876c22678da3e182afd963", "0x943294142f99fc8035b842ab4fa8073187578637eb46bb08bae4d3046ffb9716"], "data": "0x"}]}},
+    {"call": "C", "from": "a", "signature": "rows((bytes,uint16[],bytes3),string)", "args": [["0x0001", ["3", "4"], "0x78797a"], "é"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "C", "topics": ["0x471c0da9d9fe36ce6e749a4ae03a1f472e3ba834b94a12437cf4a716a4906c49", "0x3a2d54f1cbfe39b0a06fb3f04182a171600a0e976cfd22c87030f23bd2a3552b", "0xe9076b2429006c3cfc23780a3ab7db373ff2200f3ee9a6c58ef84bd1c9118372"], "data": "0x00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000002c3a9000000000000000000000000000000000000000000000000000000000000"}]}}
+  ]
+}

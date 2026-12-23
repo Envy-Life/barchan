@@ -1,0 +1,13 @@
+contract C {
+    fn fixedAt(i: uint256) external pure -> uint256 {
+        let x: [uint256; 3] = [10, 20, 30];
+        return x[i];
+    }
+
+    fn nested(length: uint256) external pure -> (uint256, uint256) {
+        let mut x: [[uint256]; 5] = [[0; 0]; 5];
+        x[2] = [0; length];
+        x[2][6] = 42;
+        return (x[2][6], x.length);
+    }
+}

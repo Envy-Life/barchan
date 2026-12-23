@@ -12,13 +12,54 @@
         "source": "functions-missing-data-location.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "An entry point takes only word types, so Barchan refuses this function because of the array and not because of its location (DATA1). contracts/functions-internal-array-parameter shows that an array parameter names no location."
+      "barchan": {
+        "program": "functions-missing-data-location.barchan"
       }
     }
   },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "An array is a value in a program, wherever it is, so a parameter names no data location and there is nothing to leave out.",
+    "accepts": true
+  },
   "rejects": {
     "reference": "6651"
-  }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "expect": {
+        "status": "success",
+        "storage": {
+          "C": {}
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256[])",
+      "args": [
+        [
+          "4",
+          "5",
+          "6"
+        ]
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {}
+        }
+      }
+    }
+  ]
 }

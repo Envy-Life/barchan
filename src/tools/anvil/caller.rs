@@ -43,4 +43,11 @@ impl Node {
     pub fn code(&self, account: &Address) -> Result<Vec<u8>> {
         parse_bytes(&self.rpc("eth_getCode", json!([account.to_string(), "latest"]))?)
     }
+
+    /// Replaces the code at `account` without a transaction. Its storage, balance and nonce stay.
+    pub fn set_code(&self, account: &Address, code: &[u8]) -> Result<()> {
+        self.rpc("anvil_setCode", json!([account.to_string(), format!("0x{}", hex::encode(code))]))?;
+        ensure!(self.code(account)? == code, "{account} does not hold the new code");
+        Ok(())
+    }
 }

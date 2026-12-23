@@ -9,7 +9,7 @@
   "components": {
     "Ledger": {
       "reference": {"source": "batch-transfer.sol", "contract": "BatchLedger"},
-      "gap": {"status": "missing", "reason": "Programs have loops and arrays, but an entry point cannot take an array: dynamic calldata is DATA2. The payroll cases pay a batch of up to four from separate words."}
+      "barchan": {"program": "batch-transfer.barchan"}
     }
   },
   "steps": [

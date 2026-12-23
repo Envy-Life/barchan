@@ -1,0 +1,11 @@
+contract Overloads {
+    enum Mode { Off, On }
+
+    struct Pair { left: uint256, right: address }
+
+    fn set(a: uint256) external { }
+    fn set(a: address) external { }
+    fn set(a: uint256, b: address) external { }
+    fn store(pairs: [Pair], data: bytes, two: [uint8; 2]) external { }
+    fn use(other: Overloads, mode: Mode, to: address) external { }
+}

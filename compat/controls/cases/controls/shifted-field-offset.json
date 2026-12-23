@@ -1,0 +1,28 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/shifted-field-offset",
+  "title": "A field that lies one byte further, in code that is right in itself",
+  "capability": "controls.storage",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "count is at byte 1 of slot 0, after kind. New keeps it at byte 2 and says so. Deployed afresh it stores 5 and returns 5, which passes. Given the storage of Old, where 6 is at byte 1, it reads 0: compiler-disagreement.",
+  "components": {
+    "Old": {
+      "reference": {"source": "Layouts.sol", "contract": "Store"},
+      "barchan": {"reference": true}
+    },
+    "New": {
+      "reference": {"source": "Layouts.sol", "contract": "Store"},
+      "barchan": {"stand_in": {"source": "Layouts.sol", "contract": "ShiftedStore"}},
+      "layout": {"reason": "One byte is unused before `count`.", "at": [{"step": 2, "observable": "storage", "observed": {"New": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000050000"}}}]}
+    }
+  },
+  "steps": [
+    {"deploy": "Old", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "New", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "New", "from": "a", "signature": "setCount(uint64)", "args": ["5"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "logs": [{"emitter": "New", "event": "Counted(address indexed,uint64)", "args": ["@a", "5"]}]}},
+    {"view": "New", "from": "a", "signature": "count()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint64)", "values": ["5"]}, "logs": []}},
+    {"call": "Old", "from": "a", "signature": "setCount(uint64)", "args": ["6"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "logs": [{"emitter": "Old", "event": "Counted(address indexed,uint64)", "args": ["@a", "6"]}], "storage": {"Old": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000600"}}}},
+    {"view": "Old", "from": "a", "becomes": "New", "signature": "count()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint64)", "values": ["6"]}, "logs": []}}
+  ]
+}

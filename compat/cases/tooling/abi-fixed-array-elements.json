@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-fixed-array-elements",
+  "title": "bar(bytes3[2]) returns what it was sent, and needs the last byte of padding",
+  "capability": "tooling.abi-static-encoding",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "ABI specification: bytes3[2] is two words in place, each left-aligned, so a call has 4 + 64 = 68 bytes and the reply 64. Other elements in another order rule out a constant reply. 67 bytes lack one byte of padding, and coder v2 also refuses padding that is not zero. Both revert with empty data. Bytes after the arguments are ignored.",
+  "components": {
+    "Foo": {
+      "reference": {"source": "abi-examples.sol", "contract": "Foo"},
+      "barchan": {"program": "abi-examples.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Foo", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xfce353f664656600000000000000000000000000000000000000000000000000000000006162630000000000000000000000000000000000000000000000000000000000", "expect": {"status": "success", "output": "0x64656600000000000000000000000000000000000000000000000000000000006162630000000000000000000000000000000000000000000000000000000000", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xfce353f60102030000000000000000000000000000000000000000000000000000000000ffffff0000000000000000000000000000000000000000000000000000000000", "expect": {"status": "success", "output": "0x0102030000000000000000000000000000000000000000000000000000000000ffffff0000000000000000000000000000000000000000000000000000000000", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xfce353f600000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000", "expect": {"status": "success", "output": "0x00000000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xfce353f664656600000000000000000000000000000000000000000000000000000000006162630000000000000000000000000000000000000000000000000000000000ff", "note": "69 bytes: what follows the arguments is ignored", "expect": {"status": "success", "output": "0x64656600000000000000000000000000000000000000000000000000000000006162630000000000000000000000000000000000000000000000000000000000", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xfce353f6646566000000000000000000000000000000000000000000000000000000000061626300000000000000000000000000000000000000000000000000000000", "note": "67 bytes: only the last byte of padding is missing", "expect": {"status": "revert", "output": "0x"}},
+    {"view": "Foo", "from": "a", "calldata": "0xfce353f66465660000000000000000000000000000000000000000000000000000000000", "note": "one element", "expect": {"status": "revert", "output": "0x"}},
+    {"view": "Foo", "from": "a", "calldata": "0xfce353f664656600000000000000000000000000000000000000000000000000000000016162630000000000000000000000000000000000000000000000000000000000", "note": "the padding of the first element is not zero", "expect": {"status": "revert", "output": "0x"}}
+  ]
+}

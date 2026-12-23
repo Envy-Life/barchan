@@ -12,11 +12,15 @@
         "source": "dangling-storage-reference.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There are no storage arrays or storage references, so a reference cannot dangle (DATA3)."
+      "barchan": {
+        "program": "dangling-storage-reference.barchan"
       }
     }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A local holds a copy of an array and never refers to storage, so no reference can outlive its element. An array outside storage has no `push`, so the write through the old reference is refused.",
+    "refuses": "only an array in storage has `push`"
   },
   "steps": [
     {

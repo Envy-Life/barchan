@@ -1,0 +1,3 @@
+contract C {
+    fn f() external pure -> bytes { return unicode"Hello 😃"; }
+}

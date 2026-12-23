@@ -1,0 +1,18 @@
+contract C {
+    storage wide: [uint256];
+    storage narrow: [uint128];
+    storage nested: [[uint24]];
+
+    fn fill() external {
+        wide.push(11);
+        wide.push(12);
+        narrow.push(1);
+        narrow.push(2);
+        narrow.push(3);
+        nested.push();
+        nested.push([0; 7]);
+        nested[1][6] = 0xabcdef;
+    }
+
+    fn drop() external { wide.pop(); }
+}

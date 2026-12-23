@@ -9,7 +9,7 @@
   "components": {
     "Foo": {
       "reference": {"source": "abi-examples.sol", "contract": "Foo"},
-      "gap": {"status": "missing", "reason": "Programs have fixed arrays, but none in an entry point's parameters or results (DATA1)."}
+      "barchan": {"program": "abi-examples.barchan"}
     }
   },
   "steps": [

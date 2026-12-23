@@ -1,0 +1,5 @@
+contract C {
+    storage text: string;
+
+    fn set(value: string) external { text = value; }
+}

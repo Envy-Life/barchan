@@ -12,9 +12,8 @@
         "source": "custom-layout-large-base.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A root in a CONTRACT is a 64-bit integer, and the fields of a program always start at slot 0, so a very large base slot cannot be written (DATA3)."
+      "barchan": {
+        "program": "custom-layout-large-base.barchan"
       }
     }
   },

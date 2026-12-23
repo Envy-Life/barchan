@@ -1,0 +1,14 @@
+interface Token { fn pay(to: [address], value: uint256) external; }
+
+contract C {
+    struct Pair { number: int16, text: string }
+
+    fn encode(a: [uint8; 2], p: Pair, s: [string]) external pure -> bytes { return abi.encode(a, p, s); }
+
+    fn decode(data: bytes) external pure -> ([string], Pair, [uint8; 2]) {
+        let (a, p, s) = abi.decode(data, [uint8; 2], Pair, [string]);
+        return (s, p, a);
+    }
+
+    fn pay(to: [address]) external pure -> bytes { return abi.encodeCall(Token.pay, to, 5); }
+}

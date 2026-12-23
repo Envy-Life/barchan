@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A string literal holds the characters between its quotes: it has no escapes, no adjacent parts and no conversion to bytes32 (DATA2)."
+        "reason": "A literal has escapes and converts to bytes32, but it stays on one line between double quotes and adjacent parts do not join. types/string-literal-escapes covers the escapes and the conversion."
       }
     }
   },

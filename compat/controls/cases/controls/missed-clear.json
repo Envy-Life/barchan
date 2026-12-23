@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/missed-clear",
+  "title": "A long string whose data stays after a short one",
+  "capability": "controls.storage",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "34 bytes take two data slots from keccak256(1). A short label must clear both. The other contract returns the right label from slot 1 but leaves the old data: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {"source": "Layouts.sol", "contract": "Store"},
+      "barchan": {"stand_in": {"source": "Layouts.sol", "contract": "UnclearedStore"}}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "setLabel(string)", "args": ["0123456789abcdef0123456789abcdefXY"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000045", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf6": "0x3031323334353637383961626364656630313233343536373839616263646566", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf7": "0x5859000000000000000000000000000000000000000000000000000000000000"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setLabel(string)", "args": ["ab"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000001": "0x6162000000000000000000000000000000000000000000000000000000000004", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf6": "0x0000000000000000000000000000000000000000000000000000000000000000", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf7": "0x0000000000000000000000000000000000000000000000000000000000000000"}}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "label()", "args": [], "expect": {"status": "success", "returns": {"types": "(string)", "values": ["ab"]}, "logs": []}}
+  ]
+}

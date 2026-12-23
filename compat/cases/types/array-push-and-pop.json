@@ -12,9 +12,8 @@
         "source": "array-push-and-pop.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A storage field is a word or a mapping of words: there is no storage array, push or pop (DATA3)."
+      "barchan": {
+        "program": "array-push-and-pop.barchan"
       }
     }
   },

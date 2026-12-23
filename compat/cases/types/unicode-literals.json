@@ -12,9 +12,8 @@
         "source": "unicode-literals.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A string literal holds only printable ASCII; there is no `unicode` prefix (DATA2)."
+      "barchan": {
+        "program": "unicode-literals.barchan"
       }
     }
   },

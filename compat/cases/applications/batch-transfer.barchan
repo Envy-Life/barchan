@@ -1,0 +1,26 @@
+// The BatchLedger of batch-transfer.sol.
+
+contract BatchLedger {
+    storage public balanceOf: address => uint256;
+
+    event Transfer(from: address indexed, to: address indexed, value: uint256);
+
+    constructor(supply: uint256) {
+        balanceOf[caller] = supply;
+        emit Transfer(address(0), caller, supply);
+    }
+
+    fn batchTransfer(to: [address], values: [uint256]) external -> uint256 {
+        require(to.length == values.length);
+        let mut made: uint256 = 0;
+        for i in 0..to.length {
+            if to[i] == address(0) { break; }
+            require(balanceOf[caller] >= values[i]);
+            balanceOf[caller] -= values[i];
+            balanceOf[to[i]] += values[i];
+            emit Transfer(caller, to[i], values[i]);
+            made += 1;
+        }
+        return made;
+    }
+}

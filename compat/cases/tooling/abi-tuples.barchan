@@ -1,0 +1,6 @@
+contract Orders {
+    struct Item { token: address, amount: uint256 }
+    struct Order { id: uint256, items: [Item], fees: [Item; 2] }
+
+    fn place(order: Order, limits: [[uint256; 3]]) external pure -> Item { return order.items[0]; }
+}

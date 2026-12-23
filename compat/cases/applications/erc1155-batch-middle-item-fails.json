@@ -9,7 +9,7 @@
   "components": {
     "Assets": {
       "reference": {"source": "multi-asset.sol", "contract": "MultiAsset"},
-      "gap": {"status": "missing", "reason": "ERC-1155 is LIB2. Programs can now take bytes and call a contract recipient, but the batches take dynamic arrays (DATA2). erc1155-balances-and-operators covers the rest."}
+      "gap": {"status": "missing", "reason": "ERC-1155 is LIB2, and its token is not written yet. A program can take the arrays of a batch and call a contract recipient. erc1155-balances-and-operators covers its balances and approvals."}
     }
   },
   "steps": [

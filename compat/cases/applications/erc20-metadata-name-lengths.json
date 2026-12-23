@@ -1,0 +1,43 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc20-metadata-name-lengths",
+  "title": "Three tokens of one component with names of 31, 32 and 33 bytes",
+  "capability": "applications.erc20-library",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "Storage layout: up to 31 bytes a string lies in its slot with twice its length, and from 32 on the slot holds twice the length plus 1 and the text starts at the hash of the slot. A name of 31 bytes therefore fills its slot, one of 32 fills one data slot, and one of 33 starts a second. The three tokens come from the component of erc20-metadata-two-tokens and do not touch each other.",
+  "components": {
+    "Short": {
+      "reference": {"source": "named-token.sol", "contract": "NamedToken"},
+      "barchan": {"program": "named-token.barchan"},
+      "layout": {"reason": "A program has no immutables (LANG3), so `decimals` takes the slot after the fields of the reference, whose slots stay as they are.", "at": [{"step": 0, "observable": "storage", "observed": {"Short": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e213e", "0x0000000000000000000000000000000000000000000000000000000000000001": "0x5333310000000000000000000000000000000000000000000000000000000006", "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000064", "0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000000000000000000000000000000000000000000006", "0xfc40ea33816453f766ebc0872d4b5152b468882abe7b6b35528069db4d6e41c4": "0x0000000000000000000000000000000000000000000000000000000000000064"}}}, {"step": 3, "observable": "storage", "observed": {"Short": {"0x4396e8ce8785b8f89090e747fe058b8ef0abd568dd5619a1d0dfae4c805945f5": "0x0000000000000000000000000000000000000000000000000000000000000001", "0xfc40ea33816453f766ebc0872d4b5152b468882abe7b6b35528069db4d6e41c4": "0x0000000000000000000000000000000000000000000000000000000000000063"}}}]}
+    },
+    "Full": {
+      "reference": {"source": "named-token.sol", "contract": "NamedToken"},
+      "barchan": {"program": "named-token.barchan"}
+    },
+    "Long": {
+      "reference": {"source": "named-token.sol", "contract": "NamedToken"},
+      "barchan": {"program": "named-token.barchan"},
+      "layout": {"reason": "A program has no immutables (LANG3), so `decimals` takes the slot after the fields of the reference, whose slots stay as they are.", "at": [{"step": 2, "observable": "storage", "observed": {"Long": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000043", "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000043", "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000066", "0x0000000000000000000000000000000000000000000000000000000000000004": "0x00000000000000000000000000000000000000000000000000000000000000ff", "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563": "0x4e616d65206f662065786163746c79207468697274792d746872656520627974", "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e564": "0x6500000000000000000000000000000000000000000000000000000000000000", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf6": "0x5353535353535353535353535353535353535353535353535353535353535353", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf7": "0x5300000000000000000000000000000000000000000000000000000000000000", "0xfc40ea33816453f766ebc0872d4b5152b468882abe7b6b35528069db4d6e41c4": "0x0000000000000000000000000000000000000000000000000000000000000066"}}}]}
+    }
+  },
+  "steps": [
+    {"deploy": "Short", "from": "a", "types": "(string,string,uint8,address,uint256)", "args": ["NNNNNNNNNNNNNNNNNNNNNNNNNNNNNN!", "S31", "6", "@a", "100"], "expect": {"status": "success", "logs": [{"emitter": "Short", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "100"]}]}},
+    {"deploy": "Full", "from": "a", "types": "(string,string,uint8,address,uint256)", "args": ["Name of exactly thirty-two bytes", "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS", "0", "@a", "101"], "expect": {"status": "success", "logs": [{"emitter": "Full", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "101"]}]}},
+    {"deploy": "Long", "from": "a", "types": "(string,string,uint8,address,uint256)", "args": ["Name of exactly thirty-three byte", "SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS", "255", "@a", "102"], "expect": {"status": "success", "logs": [{"emitter": "Long", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "102"]}]}},
+    {"call": "Short", "from": "a", "signature": "transfer(address,uint256)", "args": ["@b", "1"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Short", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "1"]}]}},
+    {"view": "Short", "from": "a", "signature": "name()", "args": [], "expect": {"status": "success", "returns": {"types": "(string)", "values": ["NNNNNNNNNNNNNNNNNNNNNNNNNNNNNN!"]}, "logs": []}},
+    {"view": "Short", "from": "a", "signature": "symbol()", "args": [], "expect": {"status": "success", "returns": {"types": "(string)", "values": ["S31"]}, "logs": []}},
+    {"view": "Short", "from": "a", "signature": "decimals()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint8)", "values": ["6"]}, "logs": []}},
+    {"view": "Short", "from": "a", "signature": "balanceOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["99"]}, "logs": []}},
+    {"view": "Full", "from": "a", "signature": "name()", "args": [], "expect": {"status": "success", "returns": {"types": "(string)", "values": ["Name of exactly thirty-two bytes"]}, "logs": []}},
+    {"view": "Full", "from": "a", "signature": "symbol()", "args": [], "expect": {"status": "success", "returns": {"types": "(string)", "values": ["SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"]}, "logs": []}},
+    {"view": "Full", "from": "a", "signature": "decimals()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint8)", "values": ["0"]}, "logs": []}},
+    {"view": "Full", "from": "a", "signature": "balanceOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["101"]}, "logs": []}},
+    {"view": "Long", "from": "a", "signature": "name()", "args": [], "expect": {"status": "success", "returns": {"types": "(string)", "values": ["Name of exactly thirty-three byte"]}, "logs": []}},
+    {"view": "Long", "from": "a", "signature": "symbol()", "args": [], "expect": {"status": "success", "returns": {"types": "(string)", "values": ["SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS"]}, "logs": []}},
+    {"view": "Long", "from": "a", "signature": "decimals()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint8)", "values": ["255"]}, "logs": []}},
+    {"view": "Long", "from": "a", "signature": "balanceOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["102"]}, "logs": []}}
+  ]
+}

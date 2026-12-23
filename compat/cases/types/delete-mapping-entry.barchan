@@ -1,0 +1,7 @@
+contract C {
+    storage balances: address => uint256;
+
+    fn set(value: uint256) external { balances[caller] = value; }
+    fn clear() external { delete balances[caller]; }
+    fn get(who: address) external view -> uint256 { return balances[who]; }
+}

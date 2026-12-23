@@ -1,0 +1,22 @@
+contract C layout packed {
+    storage transient low: uint128;
+    storage transient middle: uint64;
+    storage transient high: bool;
+    storage public seen: uint256;
+
+    fn run() external -> (uint256, uint256, bool) {
+        low = uint128.max;
+        middle = uint64.max;
+        high = true;
+        middle = 9;
+        low = 8;
+        seen = uint256(middle);
+        return (uint256(low), uint256(middle), high);
+    }
+
+    fn clearMiddle() external -> (uint256, uint256, bool) {
+        (low, middle, high) = (5, 6, true);
+        delete middle;
+        return (uint256(low), uint256(middle), high);
+    }
+}

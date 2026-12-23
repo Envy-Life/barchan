@@ -1,0 +1,16 @@
+contract C {
+    storage seen: [uint256];
+    storage rows: [[uint256]];
+
+    fn note(x: uint256) internal -> uint256 {
+        seen.push(x);
+        return x;
+    }
+
+    fn run() external -> ([uint256], uint256) {
+        rows.push();
+        rows.push();
+        rows[note(1)].push(note(2));
+        return (seen, rows[1][0]);
+    }
+}

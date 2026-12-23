@@ -12,9 +12,8 @@
         "source": "storage-layout-packed-fields.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Every field takes a whole slot, so small fields are not packed (DATA3)."
+      "barchan": {
+        "program": "storage-layout-packed-fields.barchan"
       }
     }
   },

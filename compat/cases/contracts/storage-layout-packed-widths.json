@@ -1,0 +1,28 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-packed-widths",
+  "title": "An enum takes one byte, a contract 20, and an address in an array a slot",
+  "capability": "contracts.storage-layout.packing",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "From the low end, slot 0 holds the enum (1 byte), the uint8 (1), the contract (20) and the uint64 (8), and the 2 bytes left are zero. A write to one keeps the others. Slot 1 holds the length of the array. Its elements start at keccak256(1), and two addresses of 20 bytes do not fit in 32, so each has a slot.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-packed-widths.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "storage-layout-packed-widths.barchan"
+      }
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a"},
+    {"call": "C", "from": "a", "signature": "set(uint8,uint8,address,uint64)", "args": ["2", "255", "@a", "18446744073709551615"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "logs": [], "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000ffffffffffffffff1111111111111111111111111111111111111111ff02"}}}},
+    {"call": "C", "from": "a", "signature": "setMode(uint8)", "args": ["1"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "logs": [], "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000ffffffffffffffff1111111111111111111111111111111111111111ff01"}}}},
+    {"call": "C", "from": "a", "signature": "setPeer(address)", "args": ["@b"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "logs": [], "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000ffffffffffffffff2222222211111111111111111111111111111111ff01"}}}},
+    {"call": "C", "from": "a", "signature": "add(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "logs": [], "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000001", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf6": "0x0000000000000000000000001111111111111111111111111111111111111111"}}}},
+    {"call": "C", "from": "a", "signature": "add(address)", "args": ["@b"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "logs": [], "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000002", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf6": "0x0000000000000000000000001111111111111111111111111111111111111111", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf7": "0x0000000000000000000000002222222211111111111111111111111111111111"}}}}
+  ]
+}

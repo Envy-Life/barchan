@@ -1,0 +1,5 @@
+contract C layout at 0x8000000000000000000000000000000000000000000000000000000000000000 {
+    storage x: uint256;
+
+    fn set() external { x = 6; }
+}

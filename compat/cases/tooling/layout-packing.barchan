@@ -1,0 +1,10 @@
+contract Packed layout packed {
+    storage a: uint128;
+    storage b: uint64;
+    storage c: bool;
+    storage d: address;
+    storage e: bytes12;
+    storage f: uint8;
+    storage g: uint256;
+    storage h: int16;
+}

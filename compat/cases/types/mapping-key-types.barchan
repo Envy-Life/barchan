@@ -1,0 +1,16 @@
+contract C {
+    enum Kind { A, B }
+
+    storage public byId: uint256 => uint256;
+    storage byName: string => uint256;
+    storage byKind: Kind => uint256;
+
+    fn store() external {
+        byId[uint256(1) << 200] = 1;
+        byName["alice"] = 2;
+        byKind[Kind.B] = 3;
+    }
+
+    fn named(name: string) external view -> uint256 { return byName[name]; }
+    fn kind(k: Kind) external view -> uint256 { return byKind[k]; }
+}

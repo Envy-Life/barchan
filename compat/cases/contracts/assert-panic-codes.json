@@ -12,9 +12,8 @@
         "source": "assert-panic-codes.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A program panics with 0x01, 0x12, 0x21 and 0x32, but has no arrays in storage, so there is no pop to panic with 0x31 (DATA3)."
+      "barchan": {
+        "program": "assert-panic-codes.barchan"
       }
     }
   },

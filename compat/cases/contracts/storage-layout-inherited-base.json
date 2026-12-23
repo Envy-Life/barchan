@@ -12,9 +12,8 @@
         "source": "storage-layout-inherited-base.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Every field takes a whole slot, and a program has no layout base, arrays or structs in storage (DATA3). contracts/storage-layout-inherited-order covers the order of full-width inherited fields."
+      "barchan": {
+        "program": "storage-layout-inherited-base.barchan"
       }
     }
   },

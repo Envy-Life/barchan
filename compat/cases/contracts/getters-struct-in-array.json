@@ -12,9 +12,8 @@
         "source": "getters-struct-in-array.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A stored value is one word, in a field or a mapping; structs, arrays and bytes in storage are DATA3, and no getters are generated."
+      "barchan": {
+        "program": "getters-struct-in-array.barchan"
       }
     }
   },

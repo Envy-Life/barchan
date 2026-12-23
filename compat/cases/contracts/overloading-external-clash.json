@@ -12,13 +12,13 @@
         "source": "overloading-external-clash.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Two functions of a Barchan contract cannot share a name, in a declaration or in a program (DATA1)."
+      "barchan": {
+        "program": "overloading-external-clash.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "9914"
+    "reference": "9914",
+    "barchan": "`f(address)` and `f(B)` have the same ABI signature, `f(address)`"
   }
 }

@@ -9,7 +9,7 @@
   "components": {
     "C": {
       "reference": {"source": "layout-compound.sol", "contract": "Compound"},
-      "gap": {"status": "missing", "reason": "A CONTRACT or program field is a word or a mapping to words: structs, arrays and strings in storage are DATA3. contracts/storage-layout-inherited-json covers the layout of a program's words and mappings."}
+      "gap": {"status": "missing", "reason": "The layout has these labels, slots and offsets, but a type identifier such as `t_struct(Record)15_storage` holds an AST number of solc that no other compiler can know. tooling/storage-layout-compound-slots checks everything else."}
     }
   },
   "outputs": [

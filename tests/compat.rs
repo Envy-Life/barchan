@@ -25,6 +25,7 @@ const MANDATORY: &[&str] = &[
     "applications/erc1155-batch-receiver-rejection",
     "applications/erc1155-batch-transfer",
     "applications/erc1155-single-transfer",
+    "applications/erc20-metadata-name-lengths",
     "applications/erc20-metadata-two-tokens",
     "applications/erc4626-deposit-redeem",
     "applications/erc4626-failure-after-asset-transfer",
@@ -44,6 +45,8 @@ const MANDATORY: &[&str] = &[
     "applications/proxy-upgrade-keeps-storage",
     "applications/router-final-call-fails",
     "applications/router-swap-and-deposit",
+    "applications/state-handover-code",
+    "applications/state-handover-proxy",
     "contracts/callback-sees-updated-state",
     "contracts/context-direct-and-forwarded",
     "contracts/control-low-level-call",
@@ -52,12 +55,19 @@ const MANDATORY: &[&str] = &[
     "contracts/delegatecall-context",
     "contracts/delegatecall-through-proxy",
     "contracts/dispatch-entry-points",
+    "contracts/events-raw-order",
     "contracts/fallback-echo-bytes",
     "contracts/fallback-input-output",
+    "contracts/lone-narrow-fields",
     "contracts/peers-call-each-other",
     "contracts/reply-kinds",
+    "contracts/revert-data-kinds",
     "contracts/rollback-caught-and-outer",
     "contracts/static-call-covers-nested-writes",
+    "contracts/storage-array-growth",
+    "contracts/storage-layout-neighbors",
+    "contracts/storage-layout-string-lengths",
+    "contracts/transient-rollback",
     "contracts/try-catch-clauses",
     "exchange/getters-refuse-ether",
     "exchange/liquidity",
@@ -89,11 +99,21 @@ const MANDATORY: &[&str] = &[
     "exchange/token-transfers",
     "exchange/token-wide-amounts",
     "exchange/token-without-code",
+    "tooling/abi-array-bounds",
+    "tooling/abi-callers-dynamic",
+    "tooling/abi-callers-static",
+    "tooling/abi-dynamic-shapes",
     "tooling/abi-ether-entry-points",
     "tooling/abi-fallback-echo",
+    "tooling/abi-fixed-array-elements",
+    "tooling/abi-indexed-nested",
+    "tooling/abi-nonstrict-limits",
+    "tooling/abi-nonstrict-nested",
+    "tooling/abi-static-shapes",
     "types/block-properties",
     "types/block-values",
     "types/block-values-direct-and-forwarded",
+    "types/delete-nested",
     "types/msg-and-tx-properties",
 ];
 
@@ -305,6 +325,7 @@ fn every_control_fails_in_its_own_class_and_replays() {
         ("invalid-for-a-revert", "compiler-disagreement"),
         ("kept-wei", "compiler-disagreement"),
         ("later-regression", "compiler-disagreement"),
+        ("missed-clear", "compiler-disagreement"),
         ("moved-word", "compiler-disagreement"),
         ("needless-layout", "stale-declaration"),
         ("other-value", "compiler-disagreement"),
@@ -317,16 +338,20 @@ fn every_control_fails_in_its_own_class_and_replays() {
         ("refused-program", "incorrect-rejection"),
         ("second-wrong-slot", "compiler-disagreement"),
         ("shared-by-one-of-two", "shared-mismatch"),
+        ("shifted-field-offset", "compiler-disagreement"),
         ("stale-declaration", "stale-declaration"),
         ("transfer-kept", "compiler-disagreement"),
         ("vanished-difference", "stale-declaration"),
         ("vanished-slot", "stale-declaration"),
+        ("whole-over-solidity-state", "compiler-disagreement"),
         ("wrong-expectation", "shared-mismatch"),
         ("wrong-pin", "broken-expectation"),
         ("wrong-pin-reason", "broken-expectation"),
         ("wrong-program", "compiler-disagreement"),
         ("wrong-recipient", "compiler-disagreement"),
         ("wrong-refund-recipient", "compiler-disagreement"),
+        ("wrong-tail-offset", "compiler-disagreement"),
+        ("wrong-topic", "compiler-disagreement"),
         ("wrong-word-under-layout", "compiler-disagreement"),
         ("write-kept-after-rollback", "compiler-disagreement"),
         ("writes-delayed-until-return", "compiler-disagreement"),
@@ -362,6 +387,11 @@ fn every_control_fails_in_its_own_class_and_replays() {
         ("wrong-refund-recipient", 5, "balances"),
         ("write-kept-after-rollback", 3, "storage"),
         ("writes-delayed-until-return", 2, "logs"),
+        ("missed-clear", 2, "storage"),
+        ("shifted-field-offset", 5, "output"),
+        ("whole-over-solidity-state", 3, "status"),
+        ("wrong-tail-offset", 4, "output"),
+        ("wrong-topic", 1, "logs"),
         ("accepted-with-a-wrong-result", 1, "output"),
         ("refusal-for-another-reason", 0, "compilation"),
     ] {
@@ -386,6 +416,15 @@ fn every_control_fails_in_its_own_class_and_replays() {
     };
     assert_eq!((seen(&wanted), seen(&late)), ([70, 30], [100, 0]));
     assert_eq!(wanted[0], late[0]);
+    // The state of the old contract is read one byte off, the data of the long label stays, and only topic 0 differs.
+    let (_, wanted, read) = first("shifted-field-offset");
+    assert_eq!((numbers(&wanted), numbers(&read)), (6, 0));
+    let (slot, wanted, kept) = first("missed-clear");
+    assert!(slot.starts_with("C[0xb10e2d52"), "{slot}");
+    assert_eq!((numbers(&wanted), &kept.as_str().unwrap()[..10]), (0, "0x30313233"));
+    let (_, wanted, logged) = first("wrong-topic");
+    assert_ne!(wanted[0]["topics"][0], logged[0]["topics"][0]);
+    assert_eq!((&wanted[0]["topics"][1], &wanted[0]["data"]), (&logged[0]["topics"][1], &logged[0]["data"]));
     let d = &find("controls/invalid-for-a-revert")["differences"][0];
     assert_eq!((&d["expected"], &d["observed"]), (&json!("revert"), &json!("out-of-gas")));
     let refused = find("controls/refused-program")["failure"]["message"].clone();
@@ -517,6 +556,69 @@ contract C {{
     for file in replays {
         assert_eq!(replay(&file).unwrap().result["reproduced"], true);
     }
+}
+
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn a_contract_keeps_its_state_when_it_becomes_another() {
+    let mut t = Tiny::new();
+    let old = |body: &str| {
+        format!(
+            "pragma solidity 0.8.30;\ncontract Old {{ uint256 n; function set(uint256 x) external {{ n = x; }} {body} }}\n"
+        )
+    };
+    t.write("cases/tiny/old.sol", &old(""));
+    t.write(
+        "cases/tiny/new.sol",
+        "pragma solidity 0.8.30;\ncontract New { uint256 n; function add() external returns (uint256) { return ++n; } }\n",
+    );
+    t.write(
+        "cases/tiny/new.barchan",
+        "contract New { storage n: uint256; fn add() external -> uint256 { n += 1; return n; } }\n",
+    );
+    let sol = |file: &str, name: &str| json!({ "source": file, "contract": name });
+    let case = |other: Value, step: Value| {
+        json!({
+            "schema": "barchan.compat-case/1", "id": "tiny/answer", "title": "New goes on from the state of Old",
+            "capability": "tiny.answer", "class": "valid", "mandatory": false, "derivation": "41 + 1 = 42.",
+            "components": {
+                "Old": { "reference": sol("old.sol", "Old"), "barchan": { "reference": true } },
+                "New": { "reference": sol("new.sol", "New"), "barchan": other },
+            },
+            "steps": [
+                { "deploy": "Old" }, { "deploy": "New" },
+                { "call": "Old", "signature": "set(uint256)", "args": ["41"] },
+                step,
+            ],
+        })
+    };
+    let expect = json!({
+        "returns": { "types": "(uint256)", "values": ["42"] }, "storage": { "Old": { "0x00": "0x2a" }, "New": {} },
+    });
+    let step = json!({ "call": "Old", "becomes": "New", "signature": "add()", "expect": expect });
+    let program = json!({ "program": "new.barchan" });
+    t.write("cases/tiny/answer.json", &case(program.clone(), step.clone()).to_string());
+    let s = t.run(|c| c.gate = Gate::Declared);
+    assert_eq!((count(&s, "matched"), &s.problems), (2, &vec![]), "{}", s.text);
+
+    // The code that the contract takes is that of its own side: this one adds two.
+    t.write(
+        "cases/tiny/new.barchan",
+        "contract New { storage n: uint256; fn add() external -> uint256 { n += 2; return n; } }\n",
+    );
+    let s = t.run(|c| c.gate = Gate::Declared);
+    assert_eq!(count(&s, "failed"), 2, "{}", s.text);
+
+    // Without the switch, Old has no such function.
+    let mut stays = step;
+    stays.as_object_mut().unwrap().remove("becomes");
+    t.write("cases/tiny/answer.json", &case(program.clone(), stays).to_string());
+    assert_eq!(count(&t.run(|c| c.gate = Gate::Declared), "failed"), 2);
+
+    let gone = json!({ "call": "Old", "becomes": "Gone", "signature": "add()" });
+    t.write("cases/tiny/answer.json", &case(program, gone).to_string());
+    let s = t.run(|c| c.gate = Gate::Declared);
+    blocked(&s, "`becomes`: no component `Gone`");
 }
 
 #[test]

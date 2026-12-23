@@ -1,0 +1,5 @@
+contract C {
+    fn joinBytes(a: bytes, b: bytes2) external pure -> bytes { return bytes.concat(a, b, hex"ff"); }
+    fn joinString(a: string, b: string) external pure -> string { return string.concat(a, "", b); }
+    fn empty() external pure -> (uint256, uint256) { return (bytes.concat().length, bytes(string.concat()).length); }
+}

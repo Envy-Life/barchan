@@ -1,0 +1,27 @@
+struct Funder { addr: address, amount: uint256 }
+
+contract C {
+    struct Campaign { goal: uint256, numFunders: uint256, amount: uint256, funders: uint256 => Funder }
+
+    storage numCampaigns: uint256;
+    storage campaigns: uint256 => Campaign;
+
+    fn open(goal: uint256) external -> uint256 {
+        let id = numCampaigns;
+        numCampaigns += 1;
+        campaigns[id].goal = goal;
+        return id;
+    }
+
+    fn contribute(id: uint256) external payable {
+        campaigns[id].funders[campaigns[id].numFunders] = Funder { addr: caller, amount: msg.value };
+        campaigns[id].numFunders += 1;
+        campaigns[id].amount += msg.value;
+    }
+
+    fn totals(id: uint256) external view -> (uint256, uint256, uint256) {
+        return (campaigns[id].goal, campaigns[id].numFunders, campaigns[id].amount);
+    }
+
+    fn funder(id: uint256, i: uint256) external view -> Funder { return campaigns[id].funders[i]; }
+}

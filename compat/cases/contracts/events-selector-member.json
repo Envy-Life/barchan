@@ -12,9 +12,8 @@
         "source": "events-selector-member.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A program can return bytes32, but an event can only be emitted: it is no value and has no members (DATA1)."
+      "barchan": {
+        "program": "events-selector-member.barchan"
       }
     }
   },

@@ -1,0 +1,35 @@
+// storage-layout-neighbors.barchan without its layout, which could then be either.
+
+contract C {
+    enum Mode { Off, On, Auto }
+
+    struct Pair { x: uint64, y: int64, z: uint128 }
+
+    storage public a: uint8;
+    storage public b: int16;
+    storage public c: bool;
+    storage public d: bytes3;
+    storage public e: address;
+    storage public f: Mode;
+    storage public pairs: address => Pair;
+    storage public many: [uint24; 10];
+
+    constructor() {
+        a = 0xa1;
+        b = -2;
+        c = true;
+        d = 0x010203;
+        e = 0x1111111111111111111111111111111111111111;
+        f = Mode.Auto;
+    }
+
+    fn setA(v: uint8) external { a = v; }
+    fn setB(v: int16) external { b = v; }
+    fn setC(v: bool) external { c = v; }
+    fn setD(v: bytes3) external { d = v; }
+    fn setE(v: address) external { e = v; }
+    fn setF(v: Mode) external { f = v; }
+    fn setPair(k: address, v: Pair) external { pairs[k] = v; }
+    fn setY(k: address, v: int64) external { pairs[k].y = v; }
+    fn setMany(i: uint256, v: uint24) external { many[i] = v; }
+}

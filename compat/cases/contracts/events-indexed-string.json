@@ -12,9 +12,8 @@
         "source": "events-indexed-string.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Event fields are single words; strings and bytes in events are DATA2."
+      "barchan": {
+        "program": "events-indexed-string.barchan"
       }
     }
   },

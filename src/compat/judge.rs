@@ -317,7 +317,7 @@ impl<'a> Runner<'a> {
         for (step, c) in checks.iter().enumerate() {
             let found = outputs[&c.of].pointer(&c.pointer).filter(|v| !v.is_null());
             let (expected, ok) = if let Some(want) = &c.equals {
-                (want.clone(), found == Some(want))
+                (want.clone(), found.is_some_and(|v| equal(&c.pointer, want, v)))
             } else if let Some(text) = &c.contains {
                 let holds =
                     found.is_some_and(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned).contains(text));
@@ -664,6 +664,17 @@ fn applies<'c>(case: &'c Case, replaced: &[String]) -> Option<&'c Differs> {
     case.differs.as_ref().filter(|d| d.component.as_ref().is_none_or(|c| replaced.contains(c)))
 }
 
+/// Whether an output is the stated one. A storage layout names its contract `FILE:NAME`, and a program compiles from
+/// generated Yul. So the file's extension does not count there, and all else does.
+fn equal(pointer: &str, want: &Value, found: &Value) -> bool {
+    let named = |v: &Value| {
+        let (file, contract) = v.as_str()?.rsplit_once(':')?;
+        Some((Path::new(file).with_extension(""), contract.to_owned()))
+    };
+    let layout = pointer.starts_with("/storageLayout/") || pointer.starts_with("/transientStorageLayout/");
+    want == found || layout && pointer.ends_with("/contract") && named(want).is_some_and(|n| Some(n) == named(found))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -705,5 +716,14 @@ mod tests {
         assert_eq!(outcome.verdict, Verdict::ToolFailure);
         assert_eq!(outcome.failure.unwrap().message, "the runner failed: step 7");
         assert_eq!(runner.guard(|_| 1), Ok(1));
+    }
+
+    #[test]
+    fn a_layout_names_its_contract_whatever_the_file_extension() {
+        let at = "/storageLayout/storage/0/contract";
+        let same = |pointer, found: &str| equal(pointer, &json!("a.sol:C"), &json!(found));
+        assert!(same(at, "a.sol:C") && same(at, "a.yul:C"));
+        assert!(!same(at, "b.yul:C") && !same(at, "a.yul:D") && !same(at, "dir/a.sol:C"));
+        assert!(!same("/abi/0/name", "a.yul:C"));
     }
 }
