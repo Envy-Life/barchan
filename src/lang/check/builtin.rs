@@ -12,7 +12,7 @@ use crate::lang::source::{Diag, Span};
 
 use super::body::Body;
 use super::call::wrong_count;
-use super::decls::{Owner, Sym};
+use super::decls::{At, Owner, Sym};
 use super::expr::{Post, constant, typed_expr};
 use super::overload::Choice;
 
@@ -297,14 +297,19 @@ impl<'a> Body<'_, 'a> {
             _ => None,
         };
         Ok(match sym {
-            Some(Sym::Error(i)) => Some(selector(self.cx.error_signature(i), span)),
+            Some(Sym::Error(i)) => {
+                let At { ast: error, home } = self.cx.decls.errors[i];
+                let types = error.fields.iter().map(|(_, ty)| ty);
+                Some(selector(self.cx.declared_signature(home, &error.name, types)?, span))
+            }
             Some(Sym::Event(i)) => {
-                let event = self.cx.decls.events[i].ast;
+                let At { ast: event, home } = self.cx.decls.events[i];
                 if event.anonymous {
                     let message = format!("`{}` is anonymous, so it has no selector", event.name.text);
                     return Err(Diag::new(span, message).note(event.name.span, "declared here"));
                 }
-                let hash = keccak256(self.cx.signature(&event.name.text, &self.cx.events[i]).as_bytes());
+                let types = event.fields.iter().map(|field| &field.ty);
+                let hash = keccak256(self.cx.declared_signature(home, &event.name, types)?.as_bytes());
                 Some(constant(&BigInt::from_bytes_be(Sign::Plus, &hash), HASH, span))
             }
             _ => None,

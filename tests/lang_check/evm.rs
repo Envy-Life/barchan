@@ -99,6 +99,32 @@ contract C {
     assert_eq!(program.storage[0].slot, 0x3120_d434_u32.into());
 }
 
+/// Constants are computed before the fields of errors and events are known. The expected values are from `cast`.
+#[test]
+fn a_constant_can_be_the_selector_of_an_error_or_event() {
+    let program = compile_ok(
+        "struct S { a: [uint8; N], k: Kind }
+enum Kind { A }
+error R(s: S);
+const N: uint256 = 3;
+const K: bytes4 = R.selector;
+contract C {
+    event E(a: uint256);
+    const TOPIC: bytes32 = E.selector;
+    storage a: bool at uint256(uint32(K));
+    storage b: bool at uint256(TOPIC);
+}",
+    );
+    let slot = |hex: &str| num_bigint::BigUint::parse_bytes(hex.as_bytes(), 16).unwrap();
+    assert_eq!(program.storage[0].slot, slot("6d1e26b9"));
+    assert_eq!(program.storage[1].slot, slot("002ff0672f372fbe844b353429d4510ea5e43683af134c54f75f789ff57bc0c0"));
+    let cycle = "error R(a: [uint8; N]);
+const N: uint256 = uint256(uint32(R.selector));
+contract C { }";
+    let error = compile_all(cycle).unwrap_err();
+    assert!(error.contains("depends on itself"), "{error}");
+}
+
 /// A name that the program declares keeps its meaning, wherever the language would give it another.
 #[test]
 fn declared_members_come_before_those_of_the_language() {
