@@ -4,7 +4,7 @@
 #
 #   jq -n --slurpfile a RUN1.json --slurpfile b RUN2.json --arg profile optimized -f scripts/benchmark-report.jq
 #
-# A row that is `missed` does not fail here. `tests/benchmark.rs` names every row that may miss its target.
+# A row that is `missed` does not fail here. `tests/benchmark.rs` fails if a mandatory row misses its target.
 def require(holds; what): if holds then . else error(what) end;
 def names: map("\(.id) \(.scope) (\(.verdict))") | join(", ");
 def total: [.[]] | add;
