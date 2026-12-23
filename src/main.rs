@@ -2252,7 +2252,9 @@ fn export_and_validate(ctx: &BuildContext, target: &Target) -> CmdResult<Checked
             publish::check_items(&source.program, &export)
                 .map_err(anyhow::Error::from)
                 .at_stage_with(Stage::Config, fail)?;
-            lang::yul::generate(&source.program, Some(&export)).at_stage_with(Stage::Codegen, fail)?;
+            // The profiles refuse the same programs.
+            lang::yul::generate(&source.program, Some(&export), Profile::Default)
+                .at_stage_with(Stage::Codegen, fail)?;
         }
         None => require_plan_fits(ctx, &export).at_stage_with(Stage::Codegen, fail)?,
     }

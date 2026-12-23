@@ -82,7 +82,7 @@ pub fn solidity(file: &str, name: &str, profile: Profile) -> Compiled {
 
 /// The program in `file`.
 pub fn barchan(file: &str, profile: Profile) -> Compiled {
-    let (object, yul) = barchan_yul(&source(file), None).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let (object, yul) = barchan_yul(&source(file), None, profile).unwrap_or_else(|e| panic!("{file}: {e}"));
     solc::compile(&tools().0, "program.yul", &object, &yul, profile)
         .unwrap_or_else(|e| panic!("{file} {profile}: {e:#}"))
 }
@@ -90,7 +90,7 @@ pub fn barchan(file: &str, profile: Profile) -> Compiled {
 /// A program given as text.
 pub fn barchan_text(files: &[(&str, &str)], profile: Profile) -> Compiled {
     let program: Program = check_files(files).unwrap_or_else(|e| panic!("{e}"));
-    let yul = yul::generate(&program, None).unwrap();
+    let yul = yul::generate(&program, None, profile).unwrap();
     solc::compile(&tools().0, "program.yul", &yul::object(&program), &yul, profile)
         .unwrap_or_else(|e| panic!("{profile}: {e:#}\n{yul}"))
 }
@@ -694,6 +694,34 @@ fn large_functions_keep_their_values() {
         for depth in 0..5 {
             for len in [0, 5, 32] {
                 world.good(&calls, "walks(address,bytes,uint256)", &[at(&peer), b(pattern(len)), w(depth)], 0);
+            }
+        }
+    });
+}
+
+/// Each number of functions finds every one of them, and no selector beside one finds any.
+#[test]
+#[ignore = "needs the pinned solc and Anvil"]
+fn every_selector_finds_its_own_function() {
+    parallel(17, |count| {
+        for (profile, fallback) in
+            Profile::ALL.into_iter().flat_map(|p| [(p, ""), (p, "fallback() external { stop(); }")])
+        {
+            let functions: String =
+                (0..count).map(|i| format!("fn f{i}() external pure -> uint256 {{ return {i}; }}\n")).collect();
+            let source = format!("fn stop() pure {{ revert(\"none\"); }}\ncontract Many {{ {functions} {fallback} }}");
+            let world = World::new(format!("{profile}: {count}"));
+            let code = barchan_text(&[("m.barchan", &source)], profile);
+            let (at, _) = world.node.deploy(&code.creation).unwrap();
+            let known: Vec<u32> = (0..count).map(|i| u32::from_be_bytes(selector(&format!("f{i}()")))).collect();
+            let missing = if fallback.is_empty() { vec![] } else { data("Error(string)", &[b("none")]) };
+            let near = known.iter().flat_map(|id| [id.wrapping_sub(1), *id, id.wrapping_add(1)]);
+            for id in near.chain([0, u32::MAX]) {
+                let want = match known.iter().position(|k| *k == id) {
+                    Some(i) => Outcome::Returned(to_word(&big(i)).to_vec()),
+                    None => Outcome::Reverted(missing.clone()),
+                };
+                assert_eq!(world.node.call(&at, &id.to_be_bytes(), 0).unwrap(), want, "{}: {id:#010x}", world.name);
             }
         }
     });

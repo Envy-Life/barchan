@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use barchan::lang::ir::{Method, Program};
 use barchan::lang::yul;
+use barchan::tools::solc::Profile;
 
 use super::lang_common::{Rng, checked};
 use super::{compile_all, compile_ok, machine, run, solc};
@@ -1040,7 +1041,7 @@ fn a_getter_that_implements_a_function_is_an_entry_point() {
     let expected = [("total()", "A.total"), ("total1()", "C.total1"), ("total2(bool)", "A.total2")];
     assert_eq!(entries, expected.map(|(s, f)| (s.to_owned(), f.to_owned())).to_vec());
     assert_eq!(program.entries[0].getter, Some(vec![String::new()]));
-    yul::generate(&program, None).unwrap();
+    yul::generate(&program, None, Profile::Default).unwrap();
 }
 
 #[test]

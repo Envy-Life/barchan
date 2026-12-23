@@ -368,22 +368,22 @@ impl Trouble {
 fn compare(solc: &Path, anvil: &Path, peer: &Compiled, made: &Generated, rng: &mut Rng) -> Result<Tally, String> {
     let program = made.check()?;
     let child = made.child()?;
-    let yul = yul::generate(&program, None).map_err(|e| format!("generate: {e:#}"))?;
-    let child_yul = yul::generate(&child, None).map_err(|e| format!("generate the child: {e:#}"))?;
     let mut tally = Tally::default();
     let tries = creations(rng, made);
     let requests = requests(rng, &program, made);
     for profile in Profile::ALL {
-        let compile = |program: &Program, yul: &str| {
-            solc::compile(solc, "Fuzz.yul", &yul::object(program), yul, profile)
+        let compile = |program: &Program| {
+            let yul = yul::generate(program, None, profile)
+                .map_err(|e| format!("generate {} ({}): {e:#}", program.name, profile.name()))?;
+            solc::compile(solc, "Fuzz.yul", &yul::object(program), &yul, profile)
                 .map_err(|e| format!("solc ({}): {e:#}", profile.name()))
         };
-        let compiled = compile(&program, &yul)?;
+        let compiled = compile(&program)?;
         if compiled.runtime.len() > MAX_CODE {
             tally.too_long += 1;
             continue;
         }
-        let child = compile(&child, &child_yul)?;
+        let child = compile(&child)?;
         let named = |e: Trouble, what: &str| match e {
             Trouble::OutOfGas => String::new(),
             Trouble::Differs(e) => format!("({}) {what}: {e}", profile.name()),
@@ -586,7 +586,6 @@ fn boundary_operands_agree_with_the_bytecode() {
         }
         source += "}\n";
         let program = checked(&source).unwrap();
-        let yul = yul::generate(&program, None).unwrap();
         let (Ty::Uint(width) | Ty::Int(width)) = ty else { unreachable!() };
         let values = boundary_values(ty);
         let mut amounts: Vec<BigUint> =
@@ -607,6 +606,7 @@ fn boundary_operands_agree_with_the_bytecode() {
         let node = Node::start(&anvil).unwrap();
         let mut machine = Machine::new(&program, None, Address::ZERO).unwrap();
         for profile in Profile::ALL {
+            let yul = yul::generate(&program, None, profile).unwrap();
             let compiled = solc::compile(&solc, "Edges.yul", &yul::object(&program), &yul, profile).unwrap();
             let (at, _) = node.deploy(&compiled.creation).unwrap();
             let batch: Vec<(&[u8], u64)> = calls.iter().map(|(_, data)| (data.as_slice(), 0)).collect();
@@ -626,7 +626,6 @@ fn boundary_operands_agree_with_the_bytecode() {
 /// Runs every entry of one program of random types both ways, twice over. `Err` explains the first difference.
 fn compare_shapes(solc: &Path, anvil: &Path, peer: &Compiled, made: &Shapes, rng: &mut Rng) -> Result<Tally, String> {
     let program = checked(&made.source)?;
-    let yul = yul::generate(&program, None).map_err(|e| format!("generate: {e:#}"))?;
     let what = |what: &str, e: Trouble| match e {
         Trouble::OutOfGas => format!("{what} ran out of gas"),
         Trouble::Differs(e) => format!("{what}: {e}"),
@@ -635,6 +634,7 @@ fn compare_shapes(solc: &Path, anvil: &Path, peer: &Compiled, made: &Shapes, rng
     chain.world.fuel = 10 * FUEL;
     let mut deployed = vec![];
     for (i, profile) in Profile::ALL.into_iter().enumerate() {
+        let yul = yul::generate(&program, None, profile).map_err(|e| format!("generate: {e:#}"))?;
         let compiled = solc::compile(solc, "Fuzz.yul", &yul::object(&program), &yul, profile)
             .map_err(|e| format!("solc ({}): {e:#}", profile.name()))?;
         let at = Address::parse(&install(&chain.node, i, &compiled.runtime)).unwrap();

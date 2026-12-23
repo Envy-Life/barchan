@@ -264,7 +264,7 @@ const SPLIT: &str = "contract C {
 fn overloads_have_names_of_their_own_in_yul() {
     // The Fibonacci numbers 55 and 13.
     assert_eq!(go(SPLIT), 5513);
-    let yul = yul::generate(&compile_ok(SPLIT), None).unwrap();
+    let yul = yul::generate(&compile_ok(SPLIT), None, barchan::tools::solc::Profile::Default).unwrap();
     let runtime = yul.split("object \"Runtime\"").nth(1).unwrap();
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     for line in runtime.lines().filter_map(|l| l.trim_start().strip_prefix("function ")) {
@@ -792,8 +792,8 @@ fn solc_compiles_the_yul_of_overloads() {
     use barchan::tools::solc::{Profile, compile};
     let solc = std::env::var("BARCHAN_SOLC").expect("BARCHAN_SOLC names solc 0.8.30");
     let program = compile_ok(SPLIT);
-    let (object, text) = (yul::object(&program), yul::generate(&program, None).unwrap());
     for profile in [Profile::Default, Profile::Optimized] {
-        compile(solc.as_ref(), "C.yul", &object, &text, profile).unwrap_or_else(|e| panic!("{e:#}"));
+        let text = yul::generate(&program, None, profile).unwrap();
+        compile(solc.as_ref(), "C.yul", &yul::object(&program), &text, profile).unwrap_or_else(|e| panic!("{e:#}"));
     }
 }

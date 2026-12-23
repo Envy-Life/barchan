@@ -258,7 +258,7 @@ impl Builder {
         let export = saved.as_ref().map(|(export, bytes)| (export, bytes.as_slice()));
         let checked = lang::load::load(root).and_then(|loaded| {
             let program = lang::check::check(&loaded)?;
-            lang::yul::generate(&program, export.map(|(e, _)| e))?;
+            lang::yul::generate(&program, export.map(|(e, _)| e), profile)?;
             Ok(program)
         });
         let program = match checked {
