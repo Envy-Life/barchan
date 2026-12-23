@@ -1,37 +1,46 @@
 //! RFC 0030: random programs run by the interpreter and by the compiled bytecode on Anvil.
 //!
 //! The ignored tests need the pinned solc and Anvil (`BARCHAN_SOLC`, `BARCHAN_ANVIL`). One calls every operator
-//! on the boundary values of 14 integer types. The other generates programs. It compiles each program
-//! under both solc profiles and sends every call to both deployments as a transaction. Return or revert bytes, logs and
-//! the slots written must equal the interpreter's. `LANG_DIFF_SEED` and `LANG_DIFF_COUNT` choose the programs.
+//! on the boundary values of 14 integer types. The other generates programs, which call themselves, create a child and
+//! call a peer that solc compiles from Solidity. It compiles each program under both solc profiles, creates it on a node
+//! of its own and sends every call as a transaction. Return or revert bytes, logs, new addresses, balances and the slots
+//! written in any account must equal the interpreter's. `LANG_DIFF_SEED` and `LANG_DIFF_COUNT` choose the programs.
 
 mod common;
 #[path = "lang_diff/generate.rs"]
 mod generate;
 #[path = "common/lang.rs"]
 mod lang_common;
+#[path = "lang_diff/peer.rs"]
+mod peer;
+#[path = "lang_interp/precompiles.rs"]
+mod precompiles;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use num_bigint::BigUint;
+use serde_json::{Value, json};
 
 use barchan::address::Address;
 use barchan::codegen::abi::keccak256;
-use barchan::lang::interp::{Machine, Outcome, Storage, Word};
-use barchan::lang::ir::{Program, Ty};
+use barchan::lang::interp::{Bytecode, Machine, Outcome, Receipt, RunError, Word, World, Write, create_address};
+use barchan::lang::ir::{Program, Ty, panic};
 use barchan::lang::yul;
-use barchan::tools::anvil::{self, Mined, Node};
-use barchan::tools::solc::{self, Profile};
+use barchan::tools::anvil::{self, Executed, Mined, Node};
+use barchan::tools::solc::{self, Compiled, Profile};
 use barchan::word::to_word;
 
 use generate::{Generated, SHAPES, argument, program, spell};
-use lang_common::{Rng, checked, parallel};
+use lang_common::{Rng, checked, compile_solidity, parallel};
 
 const ENTRIES: usize = 8;
 const CALLS: usize = 6;
-/// The interpreter's steps for one call. The generated loops need far fewer.
-const FUEL: u64 = 200_000;
+/// The interpreter's steps for one transaction. The generated loops need far fewer.
+const FUEL: u64 = 2_000_000;
+/// The gas of one call: nearly a block's, since a write in a static call burns all that it was given.
+const CALL_GAS: u64 = 29_000_000;
+const CHAIN_ID: u64 = 31_337;
 /// The longest code of a contract, in bytes (EIP-170).
 const MAX_CODE: usize = 24_576;
 
@@ -47,7 +56,11 @@ struct Tally {
     panicked: BTreeMap<u8, usize>,
     logs: usize,
     writes: usize,
+    /// Deployments that were left early, since a call inside ran out of gas.
     out_of_gas: usize,
+    /// Reverts with a reason, a custom error or raw bytes.
+    explained: usize,
+    creations: usize,
     /// Deployments whose constructor rejected every try, so that no call ran.
     never_created: usize,
     /// Builds whose code is longer than the EVM lets a contract be.
@@ -55,16 +68,19 @@ struct Tally {
 }
 
 impl Tally {
-    fn count(&mut self, outcome: &Outcome) {
-        match outcome {
-            Outcome::Returned { logs, writes, .. } => {
+    fn count(&mut self, receipt: &Receipt) {
+        match &receipt.result {
+            Ok(_) => {
                 self.returned += 1;
-                self.logs += logs.len();
-                self.writes += writes.len();
+                self.logs += receipt.logs.len();
+                self.writes += receipt.writes.len();
+                let born = keccak256(b"Born(uint8,uint256,uint256,uint256)");
+                self.creations += receipt.logs.iter().filter(|l| l.log.topics[0] == born).count();
             }
-            Outcome::Reverted { data } => match data.last() {
-                Some(code) => *self.panicked.entry(*code).or_default() += 1,
-                None => self.rejected += 1,
+            Err(data) => match data.strip_prefix(&panic::SELECTOR) {
+                Some(word) if word.len() == 32 => *self.panicked.entry(word[31]).or_default() += 1,
+                _ if data.is_empty() => self.rejected += 1,
+                _ => self.explained += 1,
             },
         }
     }
@@ -75,6 +91,8 @@ impl Tally {
         self.logs += other.logs;
         self.writes += other.writes;
         self.out_of_gas += other.out_of_gas;
+        self.explained += other.explained;
+        self.creations += other.creations;
         self.never_created += other.never_created;
         self.too_long += other.too_long;
         for (code, n) in other.panicked {
@@ -83,136 +101,305 @@ impl Tally {
     }
 }
 
-/// The observable result of one call: its bytes, its logs and the final value of every slot it wrote.
+/// A transaction to the contract.
+struct Request {
+    data: Vec<u8>,
+    value: u64,
+}
+
+/// The observable result of one transaction, with the final value of every slot that either side wrote.
 #[derive(Debug, PartialEq, Eq)]
 struct Seen {
     success: bool,
     data: String,
-    logs: Vec<(Vec<String>, String)>,
-    slots: Vec<(String, String)>,
+    created: Option<Address>,
+    logs: Vec<(Address, Vec<String>, String)>,
+    slots: Vec<(Address, String, String)>,
+    /// The wei of the contract and of the peer.
+    balances: [BigUint; 2],
 }
 
-/// The final value of every slot in `slots`: the last write, or else the value before the call.
-fn finals(writes: &[(Word, Word)], before: &Storage, slots: &BTreeSet<Word>) -> Vec<(String, String)> {
-    let last: BTreeMap<&Word, &Word> = writes.iter().map(|(slot, value)| (slot, value)).collect();
-    let value = |slot: &Word| last.get(slot).map_or_else(|| before.get(slot).copied().unwrap_or_default(), |v| **v);
-    slots.iter().map(|slot| (hex::encode(slot), hex::encode(value(slot)))).collect()
+/// The final value of every slot in `slots`: the last write, or else the value before the transaction.
+fn finals(writes: &[Write], before: &World, slots: &BTreeSet<(Address, Word)>) -> Vec<(Address, String, String)> {
+    let last: BTreeMap<(Address, Word), Word> = writes.iter().map(|w| ((w.address, w.slot), w.word)).collect();
+    let old = |(address, slot): &(Address, Word)| before.storage(*address).get(slot).copied().unwrap_or_default();
+    let value = |at| last.get(at).copied().unwrap_or_else(|| old(at));
+    slots.iter().map(|at| (at.0, hex::encode(at.1), hex::encode(value(at)))).collect()
 }
 
-/// The arguments' words, now and then noncanonical.
-fn arguments(rng: &mut Rng, params: &[Ty]) -> Vec<BigUint> {
-    params.iter().map(|ty| if rng.below(60) == 0 { rng.bits(256) } else { argument(rng, ty) }).collect()
-}
-
-/// Compares one transaction. `writes` and `logs` of a reverted one count as none.
-fn difference(node: &Node, mined: &Mined, outcome: &Outcome, before: &Storage) -> Result<(), String> {
-    let trace = node.trace(&mined.hash).map_err(|e| format!("{e:#}"))?;
-    let stores: Vec<(Word, Word)> = trace.committed.iter().map(|c| (c.store.slot, c.store.value)).collect();
-    let (success, bytes, logs, writes) = match outcome {
-        Outcome::Returned { data, logs, writes } => (true, data, &logs[..], &writes[..]),
-        Outcome::Reverted { data } => (false, data, &[][..], &[][..]),
-    };
-    let slots: BTreeSet<Word> = writes.iter().chain(&stores).map(|(slot, _)| *slot).collect();
-    let show = |topics: &[Word], data: &[u8]| (topics.iter().map(hex::encode).collect(), hex::encode(data));
-    let ours = Seen {
-        success,
-        data: hex::encode(bytes),
-        logs: logs.iter().map(|l| show(&l.topics, &l.data)).collect(),
-        slots: finals(writes, before, &slots),
-    };
-    let theirs = Seen {
-        success: mined.success,
-        data: hex::encode(&trace.output),
-        logs: mined.logs.iter().map(|l| show(&l.topics, &l.data)).collect(),
-        slots: finals(&stores, before, &slots),
-    };
-    if ours == theirs { Ok(()) } else { Err(format!("\ninterpreter {ours:#?}\nbytecode {theirs:#?}")) }
-}
-
-/// Creates the contract with constructor arguments that succeed, if a few tries find some.
-fn create<'p>(
-    node: &Node,
-    program: &'p Program,
-    creation: &[u8],
-    tries: &[Vec<BigUint>],
-    tally: &mut Tally,
-) -> Result<Option<(String, Machine<'p>)>, String> {
-    let machine = |address| {
-        let mut machine = Machine::new(program, None, address).map_err(|e| format!("{e:#}"))?;
-        machine.fuel = FUEL;
-        Ok::<_, String>(machine)
-    };
-    for args in tries {
-        let mut code = creation.to_vec();
-        args.iter().for_each(|arg| code.extend(to_word(arg)));
-        let created = node.create_from(&node.default_sender(), &code, 0).map_err(|e| format!("{e:#}"))?;
-        let address =
-            created.address.as_deref().map_or(Ok(Address::ZERO), Address::parse).map_err(|e| e.to_string())?;
-        let mut machine = machine(address)?;
-        let outcome = machine.construct(node.default_sender(), args).map_err(|e| e.to_string())?;
-        // A creation returns its code, so only revert data is comparable.
-        let returned = matches!(outcome, Outcome::Returned { .. });
-        let outcome = match outcome {
-            Outcome::Returned { logs, writes, .. } => Outcome::Returned { data: created.code.clone(), logs, writes },
-            reverted => reverted,
+/// The strict encoding of random arguments, now and then with a word that is not canonical or a wrong length.
+fn arguments(rng: &mut Rng, params: &[Ty]) -> Vec<u8> {
+    let (mut heads, mut tails) = (vec![], vec![]);
+    for ty in params {
+        let word = if ty.is_dynamic() {
+            let len = *rng.pick(&[0usize, 1, 4, 31, 32, 33, 64, 100]);
+            let at = BigUint::from(32 * params.len() + tails.len());
+            tails.extend(to_word(&len.into()));
+            tails.extend((0..len).map(|_| rng.next() as u8));
+            tails.resize(tails.len().next_multiple_of(32), 0);
+            if rng.below(60) == 0 { at + rng.below(70) } else { at }
+        } else if rng.below(60) == 0 {
+            rng.bits(256)
+        } else {
+            argument(rng, ty)
         };
-        difference(node, &created.mined, &outcome, &Storage::new())
-            .map_err(|e| format!("constructor with {args:?}: {e}"))?;
-        tally.count(&outcome);
-        if returned {
-            let at = created.address.expect("a creation that returned has an address");
-            return Ok(Some((at, machine)));
-        }
+        heads.extend(to_word(&word));
     }
-    Ok(None)
+    heads.extend(tails);
+    heads
 }
 
-/// Runs one program both ways. `Err` explains the first difference.
-fn compare(solc: &Path, node: &Node, made: &Generated, rng: &mut Rng) -> Result<Tally, String> {
-    let program = checked(&made.source)?;
-    let yul = yul::generate(&program, None).map_err(|e| format!("generate: {e:#}"))?;
-    let mut tally = Tally::default();
-    let tries: Vec<Vec<BigUint>> = (0..6).map(|_| arguments(rng, &made.constructor)).collect();
-    let mut deployed = vec![];
-    for profile in Profile::ALL {
-        let compiled = solc::compile(solc, "Fuzz.yul", &yul::object(&program), &yul, profile)
-            .map_err(|e| format!("solc ({}): {e:#}", profile.name()))?;
-        if compiled.runtime.len() > MAX_CODE {
-            tally.too_long += 1;
-            continue;
-        }
-        let made = create(node, &program, &compiled.creation, &tries, &mut tally)
-            .map_err(|e| format!("({}) {e}", profile.name()))?;
-        match made {
-            Some((at, machine)) => deployed.push((profile, at, machine)),
-            None => tally.never_created += 1,
-        }
-    }
+/// Every transaction that a program gets after its creation.
+fn requests(rng: &mut Rng, program: &Program, made: &Generated) -> Vec<Request> {
+    let mut all = vec![];
     for call in 0..ENTRIES * CALLS {
         let entry = &made.entries[call % ENTRIES];
         let listed = program.entries.iter().find(|e| e.name == entry.name).expect("every entry is listed");
         let mut data = keccak256(program.signature(listed).as_bytes())[..4].to_vec();
-        arguments(rng, &entry.params).iter().for_each(|arg| data.extend(to_word(arg)));
+        data.extend(arguments(rng, &entry.params));
         match rng.below(40) {
             0 => drop(data.pop()),
             1 => data.push(1),
             _ => {}
         }
-        for (profile, at, machine) in &mut deployed {
-            let what = |e: String| format!("{} with 0x{} ({}): {e}", entry.name, hex::encode(&data), profile.name());
-            let before = machine.clone();
-            let outcome = machine.call(node.default_sender(), &data).map_err(|e| what(e.to_string()))?;
-            let mined = match node.transact(at, &data, 0) {
-                Ok(mined) => mined,
-                Err(e) if format!("{e:#}").contains("out-of-gas") => {
-                    *machine = before;
+        let pays = if entry.payable { rng.below(2) == 0 } else { rng.below(30) == 0 };
+        all.push(Request { data, value: if pays { rng.below(20) as u64 } else { 0 } });
+        if call % 6 == 5 {
+            // For `receive` and `fallback`: nothing, too little for a selector, or an unknown one.
+            let len = *rng.pick(&[0, 0, 3, 4, 40]);
+            let data = (0..len).map(|_| rng.next() as u8).collect();
+            all.push(Request { data, value: rng.below(6) as u64 });
+        }
+    }
+    all
+}
+
+/// What the constructor gets, until some try succeeds.
+fn creations(rng: &mut Rng, made: &Generated) -> Vec<Request> {
+    let mut one = || {
+        let data = arguments(rng, &made.constructor);
+        let pays = if made.payable_constructor { rng.below(3) > 0 } else { rng.below(12) == 0 };
+        Request { data, value: if pays { rng.below(50) as u64 } else { 0 } }
+    };
+    (0..6).map(|_| one()).collect()
+}
+
+/// A world with only the peer, which `sender` has created.
+fn world<'p>(sender: Address, peer_code: &[u8]) -> World<'p> {
+    let mut world = World::new();
+    world.fuel = FUEL;
+    world.ample_gas = 1_000_000;
+    precompiles::install(&mut world);
+    world.install_native(peer::address(), peer_code, peer::native);
+    world.set_balance(sender, u128::MAX);
+    world.set_nonce(sender, 1);
+    world
+}
+
+/// A node and the interpreter's copy of its accounts.
+struct Chain<'p> {
+    node: Node,
+    world: World<'p>,
+    sender: Address,
+}
+
+/// Why two results can't be compared, or differ.
+enum Trouble {
+    /// A call inside ran out of gas, which the interpreter does not count.
+    OutOfGas,
+    Differs(String),
+}
+
+impl From<anyhow::Error> for Trouble {
+    fn from(e: anyhow::Error) -> Trouble {
+        if e.is::<anvil::OutOfGas>() { Trouble::OutOfGas } else { Trouble::Differs(format!("{e:#}")) }
+    }
+}
+
+impl<'p> Chain<'p> {
+    fn start(anvil: &Path, peer: &Compiled) -> Result<Chain<'p>, Trouble> {
+        let mut node = Node::start(anvil)?;
+        node.set_call_gas(CALL_GAS);
+        let (at, code) = node.deploy(&peer.creation)?;
+        assert_eq!(at, peer::ADDRESS, "the programs name the peer's address");
+        let sender = node.default_sender();
+        Ok(Chain { world: world(sender, &code), node, sender })
+    }
+
+    /// Asks the node for one JSON value.
+    fn ask(&self, method: &str, params: Value) -> Value {
+        let request = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let response: Value = ureq::post(self.node.url()).send_json(request).unwrap().into_json().unwrap();
+        response["result"].clone()
+    }
+
+    /// Gives the interpreter the environment of the transaction just mined.
+    fn copy_environment(&mut self, mined: &Mined) {
+        let block = self.ask("eth_getBlockByNumber", json!(["latest", false]));
+        let text = |name: &str| block[name].as_str().unwrap_or_else(|| panic!("the block has no {name}"));
+        let number = |name: &str| u64::from_str_radix(&text(name)[2..], 16).unwrap();
+        let word = |name: &str| -> Word { hex::decode(&text(name)[2..]).unwrap().try_into().unwrap() };
+        let env = &mut self.world.env;
+        env.number = number("number");
+        env.timestamp = number("timestamp");
+        env.gas_limit = number("gasLimit");
+        env.base_fee = number("baseFeePerGas").into();
+        env.prev_randao = word("mixHash");
+        env.coinbase = Address::parse(&text("miner").to_lowercase()).unwrap();
+        env.block_hashes = [(env.number - 1, word("parentHash"))].into();
+        env.gas_price = mined.fee / u128::from(mined.gas_used);
+        env.chain_id = CHAIN_ID;
+    }
+
+    /// Compares one transaction of the node with the interpreter's. `at` is the contract, and `before` the world
+    /// without the transaction.
+    fn compare(
+        &self,
+        before: &World,
+        mined: &Mined,
+        ours: &Receipt,
+        created: Option<Address>,
+        at: Address,
+    ) -> Result<(), Trouble> {
+        let trace = self.node.trace(&mined.hash)?;
+        let stores: Vec<Write> = trace
+            .committed
+            .iter()
+            .map(|c| Write { address: c.owner.unwrap_or(at), slot: c.store.slot, word: c.store.value })
+            .collect();
+        let slots = ours.writes.iter().chain(&stores).map(|w| (w.address, w.slot)).collect();
+        let (success, bytes) = match &ours.result {
+            // A creation returns its code, so only its revert data is comparable.
+            Ok(_) if ours.created.is_some() => (true, &trace.output),
+            Ok(data) => (true, data),
+            Err(data) => (false, data),
+        };
+        let show = |address: Address, topics: &[Word], data: &[u8]| {
+            (address, topics.iter().map(hex::encode).collect(), hex::encode(data))
+        };
+        let accounts = [at, peer::address()];
+        let ours = Seen {
+            success,
+            data: hex::encode(bytes),
+            created: ours.created,
+            logs: ours.logs.iter().map(|l| show(l.address, &l.log.topics, &l.log.data)).collect(),
+            slots: finals(&ours.writes, before, &slots),
+            balances: accounts.map(|a| self.world.balance(a)),
+        };
+        let mut balances = [BigUint::ZERO, BigUint::ZERO];
+        for (balance, account) in balances.iter_mut().zip(accounts) {
+            *balance = self.node.balance(&account)?.into();
+        }
+        let theirs = Seen {
+            success: mined.success,
+            data: hex::encode(&trace.output),
+            created,
+            logs: mined.logs.iter().map(|l| show(l.address, &l.topics, &l.data)).collect(),
+            slots: finals(&stores, before, &slots),
+            balances,
+        };
+        if ours == theirs {
+            return Ok(());
+        }
+        let inside = self.node.inside(&[Executed::Transaction(&mined.hash)])?;
+        if inside[0].halts.iter().any(|halt| halt.why.to_lowercase().replace(' ', "").contains("outofgas")) {
+            return Err(Trouble::OutOfGas);
+        }
+        Err(Trouble::Differs(format!("\ninterpreter {ours:#?}\nbytecode {theirs:#?}\nhalts {:?}", inside[0].halts)))
+    }
+
+    /// Creates the contract with the first arguments that its constructor accepts.
+    fn create(
+        &mut self,
+        program: &'p Program,
+        creation: &[u8],
+        tries: &[Request],
+        tally: &mut Tally,
+    ) -> Result<Option<Address>, Trouble> {
+        for Request { data, value } in tries {
+            let made = self.node.create_from(&self.sender, &[creation, data].concat(), *value)?;
+            self.copy_environment(&made.mined);
+            let expected = create_address(self.sender, self.world.nonce(self.sender));
+            let before = self.world.clone();
+            let ours = self.world.create(self.sender, program, None, &(*value).into(), data);
+            let ours = ours.map_err(|e| Trouble::Differs(format!("the constructor: {e}")))?;
+            let at = made.address.as_deref().map(Address::parse).transpose()?;
+            self.compare(&before, &made.mined, &ours, at, expected)
+                .map_err(|e| e.context(&format!("the constructor with {value} wei and 0x{}", hex::encode(data))))?;
+            tally.count(&ours);
+            if let Some(at) = at {
+                return Ok(Some(at));
+            }
+        }
+        Ok(None)
+    }
+
+    fn send(&mut self, at: Address, Request { data, value }: &Request, tally: &mut Tally) -> Result<(), Trouble> {
+        let mined = self.node.transact(&at.to_string(), data, *value)?;
+        self.copy_environment(&mined);
+        let before = self.world.clone();
+        let ours = self.world.transact(self.sender, at, &(*value).into(), data);
+        let ours = ours.map_err(|e| Trouble::Differs(e.to_string()))?;
+        self.compare(&before, &mined, &ours, None, at)?;
+        tally.count(&ours);
+        Ok(())
+    }
+}
+
+impl Trouble {
+    fn context(self, what: &str) -> Trouble {
+        if let Trouble::Differs(e) = self { Trouble::Differs(format!("{what}: {e}")) } else { self }
+    }
+}
+
+/// Runs one program both ways. `Err` explains the first difference.
+fn compare(solc: &Path, anvil: &Path, peer: &Compiled, made: &Generated, rng: &mut Rng) -> Result<Tally, String> {
+    let program = made.check()?;
+    let child = made.child()?;
+    let yul = yul::generate(&program, None).map_err(|e| format!("generate: {e:#}"))?;
+    let child_yul = yul::generate(&child, None).map_err(|e| format!("generate the child: {e:#}"))?;
+    let mut tally = Tally::default();
+    let tries = creations(rng, made);
+    let requests = requests(rng, &program, made);
+    for profile in Profile::ALL {
+        let compile = |program: &Program, yul: &str| {
+            solc::compile(solc, "Fuzz.yul", &yul::object(program), yul, profile)
+                .map_err(|e| format!("solc ({}): {e:#}", profile.name()))
+        };
+        let compiled = compile(&program, &yul)?;
+        if compiled.runtime.len() > MAX_CODE {
+            tally.too_long += 1;
+            continue;
+        }
+        let child = compile(&child, &child_yul)?;
+        let named = |e: Trouble, what: &str| match e {
+            Trouble::OutOfGas => String::new(),
+            Trouble::Differs(e) => format!("({}) {what}: {e}", profile.name()),
+        };
+        let mut chain = Chain::start(anvil, peer).map_err(|e| named(e, "the node"))?;
+        let bytes = Bytecode { creation: child.creation, runtime: child.runtime };
+        chain.world.set_bytecode(move |program| (program.name == "Child").then(|| bytes.clone()));
+        let at = match chain.create(&program, &compiled.creation, &tries, &mut tally) {
+            Ok(Some(at)) => at,
+            Ok(None) => {
+                tally.never_created += 1;
+                continue;
+            }
+            Err(e) => return Err(named(e, "")),
+        };
+        for (i, request) in requests.iter().enumerate() {
+            match chain.send(at, request, &mut tally) {
+                Ok(()) => {}
+                // The two sides now hold different states, so the rest of this deployment can't be compared.
+                Err(Trouble::OutOfGas) => {
                     tally.out_of_gas += 1;
-                    continue;
+                    break;
                 }
-                Err(e) => return Err(what(format!("{e:#}"))),
-            };
-            difference(node, &mined, &outcome, before.storage()).map_err(what)?;
-            tally.count(&outcome);
+                Err(e) => {
+                    let what = format!("request {i}, {} wei and 0x{}", request.value, hex::encode(&request.data));
+                    return Err(named(e, &what));
+                }
+            }
         }
     }
     Ok(tally)
@@ -227,7 +414,8 @@ fn rng_of(seed: u64, index: usize) -> Rng {
 fn random_programs_check() {
     let results = parallel(200, |i| {
         let made = program(&mut rng_of(7, i), ENTRIES);
-        (made.shapes, checked(&made.source).err().map(|e| format!("program {i}: {e}\n{}", made.source)))
+        let failed = made.check().err().map(|e| format!("program {i}: {e}\n{}", made.source));
+        (made.shapes, failed)
     });
     let times = |shape| -> usize { results.iter().filter_map(|(shapes, _)| shapes.get(shape)).sum() };
     let rare: Vec<(&str, usize)> = SHAPES.map(|shape| (shape, times(shape))).into_iter().filter(|s| s.1 < 60).collect();
@@ -237,17 +425,64 @@ fn random_programs_check() {
     assert!(rare.is_empty(), "200 programs hold too few of these: {rare:?}");
 }
 
+/// One seed gives one program, and another gives another.
+#[test]
+fn a_seed_fixes_its_program() {
+    let source = |seed, i| program(&mut rng_of(seed, i), ENTRIES).source;
+    assert_eq!(source(7, 3), source(7, 3));
+    assert_ne!(source(7, 3), source(7, 4));
+}
+
+/// The interpreter finishes every program, without a node: none reaches a limit or a question that it can't answer.
+#[test]
+fn random_programs_run() {
+    let results = parallel(200, |i| {
+        let mut rng = rng_of(7, i);
+        let made = program(&mut rng, ENTRIES);
+        let p = made.check().unwrap();
+        let sender = Address([0xaa; 20]);
+        let mut tally = Tally::default();
+        let mut world = world(sender, &[0xfe]);
+        (world.env.number, world.env.block_hashes) = (9, [(8, [8; 32])].into());
+        world.set_bytecode(|p| Some(Bytecode { creation: p.name.clone().into(), runtime: vec![] }));
+        let fail = |e: RunError| panic!("program {i}: {e}\n{}", made.source);
+        let mut at = None;
+        for Request { data, value } in creations(&mut rng, &made) {
+            let receipt = world.create(sender, &p, None, &value.into(), &data).unwrap_or_else(fail);
+            tally.count(&receipt);
+            at = receipt.created;
+            if at.is_some() {
+                break;
+            }
+        }
+        let Some(at) = at else {
+            tally.never_created += 1;
+            return tally;
+        };
+        for Request { data, value } in requests(&mut rng, &p, &made) {
+            tally.count(&world.transact(sender, at, &value.into(), &data).unwrap_or_else(fail));
+        }
+        tally
+    });
+    let mut total = Tally::default();
+    results.into_iter().for_each(|tally| total.add(tally));
+    println!("{total:?}");
+    assert!(total.returned > total.rejected, "most calls must reach their end: {total:?}");
+    assert!(total.explained > 100 && total.creations > 100, "{total:?}");
+}
+
 #[test]
 #[ignore = "needs the pinned solc and Anvil"]
 fn random_programs_agree_with_the_bytecode() {
     let (solc, anvil) = common::tools();
     let (seed, count) = (setting("LANG_DIFF_SEED", 30), setting("LANG_DIFF_COUNT", 48));
     println!("LANG_DIFF_SEED={seed} LANG_DIFF_COUNT={count}");
+    let source = [("Peer.sol".to_owned(), peer::SOLIDITY.to_owned())];
+    let peer = compile_solidity(&solc, &source, &[("Peer.sol", "Peer")], Profile::Default).unwrap().remove(0);
     let results = parallel(usize::try_from(count).unwrap(), |i| {
         let mut rng = rng_of(seed, i);
         let made = program(&mut rng, ENTRIES);
-        let node = Node::start(&anvil).map_err(|e| format!("{e:#}"));
-        node.and_then(|node| compare(&solc, &node, &made, &mut rng)).map_err(|e| (e, made.source))
+        compare(&solc, &anvil, &peer, &made, &mut rng).map_err(|e| (e, made.source))
     });
     let mut total = Tally::default();
     let mut failures = vec![];

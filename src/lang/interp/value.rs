@@ -19,6 +19,8 @@ pub enum Value {
     Address(Address),
     /// Exactly the type's length.
     Bytes(Vec<u8>),
+    /// A `bytes` or `string`.
+    Data(Vec<u8>),
     /// The variant's index.
     Enum(usize),
     /// A struct's fields, an array's elements or a tuple's entries. Unit has none.
@@ -31,6 +33,16 @@ pub struct Panic(pub u8);
 
 impl Value {
     pub const UNIT: Value = Value::Parts(vec![]);
+
+    /// The one value of a tuple of one, or else the whole tuple. It is the form that a function's results have.
+    pub fn of_components(mut values: Vec<Value>) -> Value {
+        if values.len() == 1 { values.remove(0) } else { Value::Parts(values) }
+    }
+
+    /// The values of results whose type is `ty`: the reverse of `of_components`.
+    pub fn components(self, ty: &Ty) -> Vec<Value> {
+        if ty.components().len() == 1 { vec![self] } else { self.parts() }
+    }
 
     pub fn num(self) -> BigInt {
         match self {
@@ -53,6 +65,25 @@ impl Value {
         }
     }
 
+    pub fn address(self) -> Address {
+        match self {
+            Value::Address(a) => a,
+            other => unreachable!("checked: an address, not {other:?}"),
+        }
+    }
+
+    pub fn data(self) -> Vec<u8> {
+        match self {
+            Value::Data(bytes) => bytes,
+            other => unreachable!("checked: `bytes` or `string`, not {other:?}"),
+        }
+    }
+
+    /// An unsigned number, such as an amount of wei.
+    pub fn amount(self) -> BigUint {
+        self.num().to_biguint().expect("checked: an unsigned integer")
+    }
+
     /// The word representation of a word-typed value.
     pub fn encode(&self) -> Word {
         let mut word = [0; 32];
@@ -70,7 +101,7 @@ impl Value {
             Value::Address(a) => word[12..].copy_from_slice(&a.0),
             Value::Bytes(b) => word[..b.len()].copy_from_slice(b),
             Value::Enum(i) => word[31] = u8::try_from(*i).expect("checked: at most 256 variants"),
-            Value::Parts(_) => unreachable!("checked: a word type"),
+            Value::Data(_) | Value::Parts(_) => unreachable!("checked: a word type"),
         }
         word
     }
@@ -258,7 +289,7 @@ pub fn convert(program: &Program, value: Value, to: &Ty) -> Result<Value, Panic>
             Value::Enum(index.ok_or(Panic(panic::ENUM))?)
         }
         (Value::Num(n), Ty::Bytes(len)) => Value::Bytes(low_bytes(n.magnitude(), usize::from(*len))),
-        (Value::Num(n), Ty::Address) => Value::Address(address(&low_bytes(n.magnitude(), 20))),
+        (Value::Num(n), Ty::Address | Ty::Contract(_)) => Value::Address(address(&low_bytes(n.magnitude(), 20))),
         // Lengthening pads on the right, and shortening keeps the first bytes.
         (Value::Bytes(mut b), Ty::Bytes(len)) => {
             b.resize(usize::from(*len), 0);
@@ -269,8 +300,8 @@ pub fn convert(program: &Program, value: Value, to: &Ty) -> Result<Value, Panic>
         (Value::Address(a), Ty::Uint(_)) => Value::Num(BigInt::from_bytes_be(Sign::Plus, &a.0)),
         (Value::Address(a), Ty::Bytes(_)) => Value::Bytes(a.0.to_vec()),
         (Value::Enum(i), Ty::Uint(_) | Ty::Int(_)) => wrapped(BigInt::from(i), to),
-        // A conversion to the value's own type.
-        (value @ (Value::Bool(_) | Value::Address(_) | Value::Enum(_) | Value::Parts(_)), _) => value,
+        // A conversion to the value's own type, between an address and a contract, or between `bytes` and `string`.
+        (value @ (Value::Bool(_) | Value::Address(_) | Value::Data(_) | Value::Enum(_) | Value::Parts(_)), _) => value,
         (value, to) => unreachable!("checked: {value:?} does not convert to {to:?}"),
     })
 }
