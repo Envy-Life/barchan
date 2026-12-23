@@ -105,6 +105,40 @@ fn translate_example(ws: &Workspace, name: &str) -> PathBuf {
     ws.path("out").join(name)
 }
 
+/// The spellings are solc's for the same declarations. It gives equal names from two files the same spelling.
+#[test]
+fn the_abi_names_an_enum_as_solc_does_and_keeps_its_type() {
+    let ws = Workspace::new();
+    ws.write("shared/modes.barchan", "enum Mode { A } library Math { enum Rounding { Down, Up } }");
+    let text = "import { Mode as Other, Math } from \"../shared/modes.barchan\";
+enum Mode { Off, On }
+abstract contract Base { enum Side { Buy, Sell } }
+contract Enums is Base {
+    storage modes: Side => Other;
+    event Set(side: Side indexed, other: Other);
+    constructor(first: Mode) { require(first == Mode.On); }
+    fn set(side: Side, other: Other, rounding: Math.Rounding, raw: uint8) external -> Mode {
+        require(rounding == Math.Rounding.Up && raw == 0);
+        modes[side] = other;
+        emit Set(side, other);
+        return Mode.On;
+    }
+}
+";
+    ws.write("enums/contract.barchan", text);
+    ws.ok(&["build", "enums"]);
+    let abi: Value = serde_json::from_str(&fs::read_to_string(ws.path("out/enums/abi.json")).unwrap()).unwrap();
+    let types = |entry: usize, list: &str| -> Vec<(String, String)> {
+        let text = |p: &Value, key: &str| p[key].as_str().unwrap().to_owned();
+        abi[entry][list].as_array().unwrap().iter().map(|p| (text(p, "type"), text(p, "internalType"))).collect()
+    };
+    let uint8 = |names: &[&str]| names.iter().map(|n| ("uint8".to_owned(), (*n).to_owned())).collect::<Vec<_>>();
+    assert_eq!(types(0, "inputs"), uint8(&["enum Base.Side", "enum Mode", "enum Math.Rounding", "uint8"]));
+    assert_eq!(types(0, "outputs"), uint8(&["enum Mode"]));
+    assert_eq!((&abi[1]["type"], types(1, "inputs")), (&json!("constructor"), uint8(&["enum Mode"])));
+    assert_eq!((&abi[2]["type"], types(2, "inputs")), (&json!("event"), uint8(&["enum Base.Side", "enum Mode"])));
+}
+
 #[test]
 fn an_item_free_program_builds_without_bazel_and_claims_no_proof() {
     let ws = vault_and_gate();

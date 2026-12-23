@@ -53,6 +53,8 @@ library Math { fn min(a: uint256, b: uint256) pure -> uint256 { return a < b ? a
 interface IPayroll { fn total() external view -> uint256; }
 ```
 
+A contract, an abstract contract and an interface may also declare `const`, `struct` and `enum` among their members, and so may a library. The contract and those derived from it use the bare name. Any other code that can name the owner writes `Owner.Name`, such as `Math.Rounding` for a type, `Fees.RATE` or `IPayroll.Mode.Strict`. These members have no visibility and cannot be overridden. An `event` is declared only in a contract or an interface, and an `item` only in a file.
+
 An import path is relative to the importing file and ends in `.barchan`. It may not lead through a symbolic link: import the file by its own path. An import brings in only the names it lists. Two paths to one file name the same declarations. An import cycle is an error at the import that closes it, and the message lists the chain.
 
 Every name in a file, and every member visible in a contract, has one meaning. A local may not reuse the name of a visible local, member or file-level declaration. There is no overloading. `private` library functions are visible only inside their library.
@@ -173,7 +175,7 @@ A function with no body ends in `;`. It must be `virtual` in an abstract contrac
 
 **Construction.** The arguments of every base constructor are evaluated first, then the constructor bodies run from the most base to the most derived. Each base with constructor parameters gets its arguments exactly once.
 
-**Entry points** are the `external` and `public` functions of the linearized contract. Parameters and results are word types; an `enum` is a `uint8` in the ABI. Calldata shorter than the parameters, or a noncanonical argument, reverts with empty data. Extra calldata is ignored. Sent value and an unknown selector revert with empty data. Constructor arguments follow the same rules.
+**Entry points** are the `external` and `public` functions of the linearized contract. Parameters and results are word types; an `enum` is a `uint8` in the ABI, whose `internalType` names it as solc does: `enum Mode`, or `enum Owner.Mode` for a member. Calldata shorter than the parameters, or a noncanonical argument, reverts with empty data. Extra calldata is ignored. Sent value and an unknown selector revert with empty data. Constructor arguments follow the same rules.
 
 ## Differences from Solidity
 
@@ -196,6 +198,24 @@ A function with no body ends in `;`. It must be `virtual` in an abstract contrac
 | A constructor evaluates its bases' arguments in the order it lists the bases | The order is unspecified; 0.8.30 starts with the last base |
 | `super` in a `view` function may not reach one that writes | Allowed; the `view` function then writes |
 | `A.f()` also names a function that `A` only inherits | Refused |
+| A literal division must be exact at each step: `5 / 2 * 2` and `5 / 2` do not compile | Literals are exact fractions, so `5 / 2 * 2` is 5; only a fractional result is refused |
+| No fractional literals: write `25e17` | `2.5e18` is an integer literal |
+| No unit suffixes: write `10e18` or `172_800` | `10 ether`, `2 days` |
+| No `++` or `--`: write `x += 1` or `x -= 1`. Both are errors, so two negations need parentheses or a space: `-(-x)` | They change the variable, before or after giving its value |
+| An assignment is a statement, not a value | `y = z = 1` and `return y = 1` are allowed |
+| No `do … while`: write `while true { …; if !c { break; } }` | `do { … } while (c);` runs the body before the test |
+| No `delete`: write the initial value, as in `balances[a] = 0` | `delete x` resets any variable |
+| A `const` whose value overflows does not compile: `K + 100` for a `uint8` `K` of 200 | It compiles, and panics with `0x11` where the constant is used |
+| A constant index is computed and checked even through a conversion: `a[uint8(7) % 4]` on 3 elements does not compile | Only literals are computed; this one panics with `0x32` at run time |
+| Only Barchan's keywords and type names are reserved: `final` is an ordinary name | `final` and others are reserved for later use |
+| A `bytesN` has no index and no `length`: shift it and convert, as in `bytes1(b << 8)` for byte 1 | `b[1]` and `b.length` |
+| An `enum` has no `min` or `max`: name the variant. An integer's bounds are `uint8.max` | `type(Mode).max`, `type(uint8).max` |
+| Arguments are given by position | `f({b: 1, a: 2})` is allowed |
+| Results have no names; every parameter has one | Results may be named and assigned, and parameters may be unnamed |
+| No user-defined value types | `type Price is uint256;` |
+| A function is not a value: it can only be called | Function types, internal and external |
+| No immutables: use a `const`, or a `storage` field that only the constructor sets | `immutable` |
+| An import lists the names it brings in | `import "a.sol";` and `import * as A from "a.sol";` are allowed |
 | No overloading, modifiers, `unchecked` blocks, `**`, fallback or payable functions, custom errors or external calls | Supported |
 
 Compound types in the ABI and in storage belong to [DATA](solidity-parity.md#data--abi-and-storage), and external calls to [EVM](solidity-parity.md#evm--execution-and-composability). A program that needs a typed external call uses `CONTRACT` today.
