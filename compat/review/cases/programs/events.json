@@ -1,0 +1,205 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/events",
+ "title": "Indexed and plain fields of small types, and logs lost to a later failure",
+ "capability": "review.programs",
+ "class": "runtime-failure",
+ "derivation": "programs.py, `events`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "events.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "events.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "all(int8,bytes4,bool,uint24,int40,bytes3,uint8)",
+   "args": [
+    "-7",
+    "0x01020304",
+    true,
+    "16777215",
+    "-549755813888",
+    "0xaabbcc",
+    "2"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Mixed(int8 indexed,bytes4 indexed,bool indexed,uint24,int40,bytes3,uint8)",
+      "args": [
+       "-7",
+       "0x01020304",
+       true,
+       "16777215",
+       "-549755813888",
+       "0xaabbcc",
+       "2"
+      ]
+     },
+     {
+      "emitter": "C",
+      "event": "Bare()",
+      "args": []
+     },
+     {
+      "emitter": "C",
+      "event": "Where(address indexed,address,uint8 indexed)",
+      "args": [
+       "@a",
+       "@C",
+       "2"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "all(int8,bytes4,bool,uint24,int40,bytes3,uint8)",
+   "args": [
+    "127",
+    "0xffffffff",
+    false,
+    "0",
+    "-1",
+    "0x000001",
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Mixed(int8 indexed,bytes4 indexed,bool indexed,uint24,int40,bytes3,uint8)",
+      "args": [
+       "127",
+       "0xffffffff",
+       false,
+       "0",
+       "-1",
+       "0x000001",
+       "0"
+      ]
+     },
+     {
+      "emitter": "C",
+      "event": "Bare()",
+      "args": []
+     }
+    ]
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "lost(uint8)",
+   "args": [
+    "2"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Bare()",
+      "args": []
+     },
+     {
+      "emitter": "C",
+      "event": "Bare()",
+      "args": []
+     }
+    ]
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "lost(uint8)",
+   "args": [
+    "3"
+   ],
+   "expect": {
+    "status": "revert"
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "lost(uint8)",
+   "args": [
+    "4"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x01"
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "lost(uint8)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": []
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "all(int8,bytes4,bool,uint24,int40,bytes3,uint8)",
+   "args": [
+    "0",
+    "0x00000000",
+    true,
+    "0",
+    "0",
+    "0x000000",
+    "3"
+   ],
+   "expect": {
+    "status": "revert"
+   }
+  }
+ ]
+}

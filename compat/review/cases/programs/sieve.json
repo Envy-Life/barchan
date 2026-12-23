@@ -1,0 +1,145 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/sieve",
+ "title": "Nested loops with break and continue sieve primes",
+ "capability": "review.programs",
+ "class": "runtime-failure",
+ "derivation": "programs.py, `sieve`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "sieve.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "sieve.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "primes(uint16)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256,uint256)",
+     "values": [
+      "0",
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "primes(uint16)",
+   "args": [
+    "2"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256,uint256)",
+     "values": [
+      "0",
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "primes(uint16)",
+   "args": [
+    "3"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256,uint256)",
+     "values": [
+      "1",
+      "2"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "primes(uint16)",
+   "args": [
+    "30"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256,uint256)",
+     "values": [
+      "10",
+      "29"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "primes(uint16)",
+   "args": [
+    "200"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256,uint256)",
+     "values": [
+      "46",
+      "199"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "primes(uint16)",
+   "args": [
+    "201"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x32"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "primes(uint16)",
+   "args": [
+    "230"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x32"
+   }
+  }
+ ]
+}

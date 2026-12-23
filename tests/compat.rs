@@ -243,6 +243,16 @@ fn every_case_does_what_it_declares_and_every_mandatory_exchange_case_matches() 
 
 #[test]
 #[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn the_independent_review_suite_matches() {
+    let tmp = TempDir::new().unwrap();
+    let s = compat::run(&config(repo("compat/review"), tmp.path().join("out"), Gate::Declared)).unwrap();
+    assert_eq!(s.problems, [] as [&str; 0], "{}", s.text);
+    let runs = s.report["cases"].as_array().unwrap().iter().flat_map(|c| c["runs"].as_array().unwrap());
+    assert!(runs.clone().count() > 0 && runs.clone().all(|r| r["outcome"] == "matched"), "{}", s.text);
+}
+
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn every_control_fails_in_its_own_class_and_replays() {
     let tmp = TempDir::new().unwrap();
     let cfg = config(repo("compat/controls"), tmp.path().join("out"), Gate::Parity);

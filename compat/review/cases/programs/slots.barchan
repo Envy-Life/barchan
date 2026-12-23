@@ -1,0 +1,19 @@
+abstract contract Base {
+    storage first: uint256;
+    storage book: address => uint256 => int256;
+}
+contract C is Base {
+    storage last: bytes32;
+    storage flags: bytes32 => bool;
+    storage score: int8 => uint16;
+    fn write(k: uint256, v: int256, tag: bytes32) external {
+        first += k;
+        book[caller][k] -= v;
+        last = tag;
+        flags[tag] = !flags[tag];
+        score[-1] = uint16(k);
+        score[int8(uint8(k))] += 1;
+    }
+    fn read(who: address, k: uint256) external view -> int256 { return book[who][k]; }
+    fn scored(k: int8) external view -> uint16 { return score[k]; }
+}

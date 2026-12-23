@@ -1,0 +1,9 @@
+contract C {
+    fn add24(a: uint24, b: uint24) external pure -> uint24 { return a + b; }
+    fn sub136(a: uint136, b: uint136) external pure -> uint136 { return a - b; }
+    fn mul40(a: int40, b: int40) external pure -> int40 { return a * b; }
+    fn mul248(a: uint248, b: uint248) external pure -> uint248 { return a * b; }
+    fn neg72(a: int72) external pure -> int72 { return -a; }
+    fn mul256(a: int256, b: int256) external pure -> int256 { return a * b; }
+    fn widen(a: uint16, b: uint64) external pure -> uint64 { return a * b + a; }
+}

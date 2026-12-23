@@ -4,7 +4,9 @@
 # only the pinned solc (0.8.30) and Foundry (1.5.1) binaries via `scripts/setup-toolchain.sh`, without Bazel,
 # Rattle or Lean, and runs `cargo test --locked -- --ignored --skip full_toolchain::`, so the 4 tests that need
 # Rattle or Lean (the `full_toolchain` modules of `tests/independent_verification.rs` and
-# `tests/program_verification.rs`) are reported as filtered out. The job uses no secret, so a fork can run it.
+# `tests/program_verification.rs`) are reported as filtered out. Then it runs the RFC 0029 drop-in check, which needs
+# Node 22; npm installs its Ethereum client from a lock file without install scripts. The job uses no secret, so a fork
+# can run it.
 name: anvil
 
 on:
@@ -27,6 +29,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
       - name: Install Rust stable
         run: rustup toolchain install stable --profile minimal
       - name: Install pinned solc, Anvil, Forge and Cast
@@ -42,6 +47,10 @@ jobs:
         run: |
           "$BARCHAN_SOLC" --version
           "$BARCHAN_ANVIL" --version
-      - name: Run pinned solc and Anvil integration suite (116 EVM-only tests; 4 full-toolchain filtered out)
+      - name: Run pinned solc and Anvil integration suite (117 EVM-only tests; 4 full-toolchain filtered out)
         run: |
           cargo test --locked -- --ignored --skip full_toolchain::
+      # RFC 0029: the same Foundry tests and Ethereum client against every mix of Solidity and Barchan contracts, on
+      # unchecked builds from the saved MIR exports. compat/DROPIN.md documents this command.
+      - name: Run the drop-in check
+        run: python3 -I compat/run-dropin.py --out out/dropin

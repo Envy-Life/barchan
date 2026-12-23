@@ -1,0 +1,340 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/compound",
+ "title": "Compound assignments to mapping entries whose keys have side effects",
+ "capability": "review.programs",
+ "class": "valid",
+ "derivation": "programs.py, `compound`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "compound.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "compound.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "spread(uint256)",
+   "args": [
+    "3"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "137"
+     ]
+    },
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "10"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "30"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "2"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "50"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "3"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "8"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "spread(uint256)",
+   "args": [
+    "6"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "137"
+     ]
+    },
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "250"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "310"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "2"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "170"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "3"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "140"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "8"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "spread(uint256)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "137"
+     ]
+    },
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "250"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "310"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "2"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "170"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "3"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "140"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "read(uint256)",
+   "args": [
+    "8"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "0"
+     ]
+    }
+   }
+  }
+ ]
+}

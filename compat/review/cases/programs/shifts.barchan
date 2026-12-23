@@ -1,0 +1,6 @@
+contract C {
+    fn signed(a: int72, n: uint16) external pure -> (int72, int72) { return (a << n, a >> n); }
+    fn unsigned(a: uint40, n: uint256) external pure -> (uint40, uint40) { return (a << n, a >> n); }
+    fn fixed_bytes(a: bytes5, n: uint8) external pure -> (bytes5, bytes5, bytes5) { return (a << n, a >> n, ~a); }
+    fn nth(word: bytes32, i: uint8) external pure -> bytes1 { return bytes1(word << (uint256(i) * 8)); }
+}

@@ -1,0 +1,12 @@
+contract C {
+    enum State { Draft, Open, Sold, Void }
+    storage state: State;
+    storage bids: uint8;
+    storage best: uint64;
+    event Moved(from: State indexed, to: State);
+    fn move_to(next: State) internal { emit Moved(state, next); state = next; }
+    fn open() external { require(state == State.Draft); move_to(State.Open); }
+    fn bid(v: uint64) external { require(state == State.Open); require(v > best); best = v; bids += 100; if bids > 150 { move_to(State.Sold); } }
+    fn jump(n: uint8) external { move_to(State(n)); }
+    fn read() external view -> (State, uint8, uint64, bool) { return (state, bids, best, state >= State.Sold); }
+}

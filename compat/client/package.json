@@ -1,0 +1,7 @@
+{
+  "name": "barchan-compat-client",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "dependencies": { "ethers": "6.18.0" }
+}

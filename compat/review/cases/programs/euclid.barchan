@@ -1,0 +1,27 @@
+library Num {
+    fn gcd(mut a: uint128, mut b: uint128) pure -> uint128 {
+        while b != 0 { (a, b) = (b, a % b); }
+        return a;
+    }
+    fn root(n: uint256) pure -> uint256 {
+        if n < 2 { return n; }
+        let mut x = n / 2 + 1;
+        let mut y = (x + n / x) / 2;
+        while y < x { x = y; y = (x + n / x) / 2; }
+        return x;
+    }
+}
+contract C {
+    fn gcd(a: uint128, b: uint128) external pure -> uint128 { return Num.gcd(a, b); }
+    fn root(n: uint256) external pure -> uint256 { return Num.root(n); }
+    fn collatz(mut n: uint64) external pure -> (uint32, uint64) {
+        let mut steps: uint32 = 0;
+        let mut top = n;
+        while n != 1 {
+            n = n % 2 == 0 ? n / 2 : 3 * n + 1;
+            if n > top { top = n; }
+            steps += 1;
+        }
+        return (steps, top);
+    }
+}

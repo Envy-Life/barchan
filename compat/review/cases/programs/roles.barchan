@@ -1,0 +1,12 @@
+import { Pausable } from "roles.base.barchan";
+interface IVault { fn put(v: uint128) external; fn total() external view -> uint256; }
+contract C is IVault, Pausable {
+    storage held: address => uint256;
+    storage sum: uint256;
+    event Put(who: address indexed, v: uint128, sum: uint256);
+    constructor(boss: address) Pausable(boss, 3) {}
+    fn put(v: uint128) external { live(); held[caller] += v; sum += v; emit Put(caller, v, sum); }
+    fn take(v: uint128) external { live(); held[caller] -= v; sum -= v; }
+    fn total() external view -> uint256 { return sum; }
+    fn limit() internal view override -> uint256 { return super.limit() + 1; }
+}

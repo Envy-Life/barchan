@@ -1,0 +1,218 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/wrapping",
+ "title": "Wrapping operators match unchecked blocks",
+ "capability": "review.programs",
+ "class": "runtime-failure",
+ "derivation": "programs.py, `wrapping`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "wrapping.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "wrapping.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "all56(int56,int56)",
+   "args": [
+    "-36028797018963968",
+    "-36028797018963968"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int56,int56,int56,int56)",
+     "values": [
+      "0",
+      "0",
+      "0",
+      "-36028797018963968"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "all56(int56,int56)",
+   "args": [
+    "36028797018963967",
+    "36028797018963967"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int56,int56,int56,int56)",
+     "values": [
+      "-2",
+      "0",
+      "1",
+      "-36028797018963967"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "all56(int56,int56)",
+   "args": [
+    "-36028797018963968",
+    "1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int56,int56,int56,int56)",
+     "values": [
+      "-36028797018963967",
+      "36028797018963967",
+      "-36028797018963968",
+      "-36028797018963968"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "all56(int56,int56)",
+   "args": [
+    "123456789012345",
+    "-9876543210"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(int56,int56,int56,int56)",
+     "values": [
+      "123446912469135",
+      "123466665555555",
+      "13259408925349222",
+      "-123456789012345"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "hash(uint32,uint8)",
+   "args": [
+    "2166136261",
+    "19"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32)",
+     "values": [
+      "4291896104"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "hash(uint32,uint8)",
+   "args": [
+    "0",
+    "255"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32)",
+     "values": [
+      "2245718783"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "hash(uint32,uint8)",
+   "args": [
+    "7",
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32)",
+     "values": [
+      "7"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "mixed(uint128,uint128)",
+   "args": [
+    "170141183460469231731687303715884105728",
+    "2"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint128)",
+     "values": [
+      "1"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "mixed(uint128,uint128)",
+   "args": [
+    "340282366920938463463374607431768211455",
+    "1"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "mixed(uint128,uint128)",
+   "args": [
+    "18446744073709551619",
+    "18446744073709551621"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint128)",
+     "values": [
+      "147573952589676412944"
+     ]
+    }
+   }
+  }
+ ]
+}

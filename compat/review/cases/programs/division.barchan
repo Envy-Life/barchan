@@ -1,0 +1,7 @@
+contract C {
+    fn quot(a: int16, b: int16) external pure -> int16 { return a / b; }
+    fn rest(a: int16, b: int16) external pure -> int16 { return a % b; }
+    fn wrap_quot(a: int16, b: int16) external pure -> int16 { return a /% b; }
+    fn quot256(a: int256, b: int256) external pure -> int256 { return a / b; }
+    fn udiv(a: uint96, b: uint96) external pure -> (uint96, uint96) { return (a / b, a % b); }
+}

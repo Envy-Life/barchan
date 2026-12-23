@@ -1,0 +1,226 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/roles",
+ "title": "Two files, a private base state and an overridden limit",
+ "capability": "review.programs",
+ "class": "runtime-failure",
+ "derivation": "programs.py, `roles`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "roles.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "roles.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [
+    "@b"
+   ],
+   "expect": {
+    "status": "success",
+    "logs": []
+   },
+   "types": "(address)"
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "put(uint128)",
+   "args": [
+    "340282366920938463463374607431768211455"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Put(address indexed,uint128,uint256)",
+      "args": [
+       "@a",
+       "340282366920938463463374607431768211455",
+       "340282366920938463463374607431768211455"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "call": "C",
+   "from": "c",
+   "signature": "put(uint128)",
+   "args": [
+    "340282366920938463463374607431768211455"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Put(address indexed,uint128,uint256)",
+      "args": [
+       "@c",
+       "340282366920938463463374607431768211455",
+       "680564733841876926926749214863536422910"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "call": "C",
+   "from": "b",
+   "signature": "take(uint128)",
+   "args": [
+    "1"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "take(uint128)",
+   "args": [
+    "340282366920938463463374607431768211455"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": []
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "take(uint128)",
+   "args": [
+    "1"
+   ],
+   "expect": {
+    "status": "revert",
+    "panic": "0x11"
+   }
+  },
+  {
+   "call": "C",
+   "from": "c",
+   "signature": "take(uint128)",
+   "args": [
+    "1"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": []
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "put(uint128)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "revert"
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "reset()",
+   "args": [],
+   "expect": {
+    "status": "revert"
+   }
+  },
+  {
+   "call": "C",
+   "from": "b",
+   "signature": "reset()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Paused(address indexed,uint256)",
+      "args": [
+       "@b",
+       "4"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "call": "C",
+   "from": "a",
+   "signature": "put(uint128)",
+   "args": [
+    "0"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "()",
+     "values": []
+    },
+    "logs": [
+     {
+      "emitter": "C",
+      "event": "Put(address indexed,uint128,uint256)",
+      "args": [
+       "@a",
+       "0",
+       "340282366920938463463374607431768211454"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "total()",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint256)",
+     "values": [
+      "340282366920938463463374607431768211454"
+     ]
+    }
+   }
+  }
+ ]
+}

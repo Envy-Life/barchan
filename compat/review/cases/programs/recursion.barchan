@@ -1,0 +1,14 @@
+contract C {
+    fn ack(m: uint256, n: uint256) public pure -> uint256 {
+        if m == 0 { return n + 1; }
+        if n == 0 { return ack(m - 1, 1); }
+        return ack(m - 1, ack(m, n - 1));
+    }
+    fn even(n: uint256) public pure -> bool { return n == 0 ? true : odd(n - 1); }
+    fn odd(n: uint256) public pure -> bool { return n == 0 ? false : even(n - 1); }
+    fn power(base: uint256, exp: uint256) public pure -> uint256 {
+        if exp == 0 { return 1; }
+        let half = power(base, exp / 2);
+        return exp % 2 == 0 ? half * half : half * half * base;
+    }
+}

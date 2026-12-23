@@ -1,0 +1,174 @@
+{
+ "schema": "barchan.compat-case/1",
+ "mandatory": true,
+ "id": "programs/casts",
+ "title": "Chains of conversions keep the low bits of integers and the first bytes of bytesN",
+ "capability": "review.programs",
+ "class": "valid",
+ "derivation": "programs.py, `casts`: computed in Python integers from the language reference.",
+ "components": {
+  "C": {
+   "reference": {
+    "source": "casts.sol",
+    "contract": "C"
+   },
+   "barchan": {
+    "program": "casts.barchan"
+   }
+  }
+ },
+ "steps": [
+  {
+   "deploy": "C",
+   "from": "a",
+   "args": [],
+   "expect": {
+    "status": "success",
+    "logs": []
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "chain(uint256)",
+   "args": [
+    "130944"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,int8,int64,uint64,uint24)",
+     "values": [
+      "128",
+      "-128",
+      "-128",
+      "18446744073709551488",
+      "16777088"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "chain(uint256)",
+   "args": [
+    "127"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,int8,int64,uint64,uint24)",
+     "values": [
+      "127",
+      "127",
+      "127",
+      "127",
+      "127"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "chain(uint256)",
+   "args": [
+    "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,int8,int64,uint64,uint24)",
+     "values": [
+      "255",
+      "-1",
+      "-1",
+      "18446744073709551615",
+      "16777215"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "chain(uint256)",
+   "args": [
+    "43776"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint8,int8,int64,uint64,uint24)",
+     "values": [
+      "0",
+      "0",
+      "0",
+      "0",
+      "0"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "bytes_and_ints(bytes4)",
+   "args": [
+    "0x80ff0102"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32,bytes2,bytes8,uint64)",
+     "values": [
+      "2164195586",
+      "0x80ff",
+      "0x80ff010200000000",
+      "9295149264017555456"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "bytes_and_ints(bytes4)",
+   "args": [
+    "0x00000001"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint32,bytes2,bytes8,uint64)",
+     "values": [
+      "1",
+      "0x0000",
+      "0x0000000100000000",
+      "4294967296"
+     ]
+    }
+   }
+  },
+  {
+   "view": "C",
+   "from": "a",
+   "signature": "account(address)",
+   "args": [
+    "0xdead00000000000000000000000000000000beef"
+   ],
+   "expect": {
+    "status": "success",
+    "returns": {
+     "types": "(uint160,bytes20,address)",
+     "values": [
+      "1271253980042238172183243620132319847648413662959",
+      "0xdead00000000000000000000000000000000beef",
+      "0xdead00000000000000000000000000000000be10"
+     ]
+    }
+   }
+  }
+ ]
+}

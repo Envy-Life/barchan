@@ -1,0 +1,10 @@
+abstract contract Pausable {
+    storage private boss: address;
+    storage private uses: uint256;
+    storage private cap: uint256;
+    event Paused(by: address indexed, uses: uint256);
+    constructor(first: address, most: uint256) { require(first != address(0)); boss = first; cap = most; }
+    fn limit() internal view virtual -> uint256 { return cap; }
+    fn live() internal { uses += 1; require(uses <= limit()); }
+    fn reset() external { require(caller == boss); emit Paused(caller, uses); uses = 0; }
+}
