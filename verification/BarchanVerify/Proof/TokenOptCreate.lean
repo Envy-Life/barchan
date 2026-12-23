@@ -27,9 +27,9 @@ set_option maxRecDepth 100000
 
 theorem prefix_length : Runtimes.tokenOptCreationPrefix.length = 117 := by decide +kernel
 
-theorem runtime_length : Runtimes.tokenOpt.length = 1285 := by decide +kernel
+theorem runtime_length : Runtimes.tokenOpt.length = 752 := by decide +kernel
 
-theorem creation_length : Runtimes.tokenOptCreation.length = 1402 := by
+theorem creation_length : Runtimes.tokenOptCreation.length = 869 := by
   unfold Runtimes.tokenOptCreation
   rw [List.length_append, prefix_length, runtime_length]
 
@@ -48,7 +48,7 @@ private theorem creation_eq : Runtimes.tokenOptCreation = head ++ tail := by
   rw [List.append_assoc, List.take_append_drop]
 
 def instrTree : InstrTree :=
-  (.node 0x002d (.iszero) (.node 0x0018 (.push 1 0x3f#256) (.node 0x000e (.add) (.node 0x0007 (.push 2 0x0075#256) (.node 0x0003 (.jumpi) (.node 0x0001 (.push 1 0x70#256) (.node 0x0000 (.callvalue) .leaf .leaf) .leaf) (.node 0x0004 (.push 2 0x0505#256) .leaf .leaf)) (.node 0x000c (.dup 3) (.node 0x000a (.push 1 0x40#256) .leaf .leaf) (.node 0x000d (.dup 3) .leaf .leaf))) (.node 0x0012 (.push 1 0x70#256) (.node 0x0010 (.codesize) (.node 0x000f (.add) .leaf .leaf) (.node 0x0011 (.sub) .leaf .leaf)) (.node 0x0015 (.push 1 0x40#256) (.node 0x0014 (.jumpi) .leaf .leaf) (.node 0x0017 (.codesize) .leaf .leaf)))) (.node 0x0022 (.push 1 0xa0#256) (.node 0x001e (.push 0 0) (.node 0x001c (.push 0 0) (.node 0x001b (.add) (.node 0x001a (.not_) .leaf .leaf) .leaf) (.node 0x001d (.codecopy) .leaf .leaf)) (.node 0x0020 (.swap 1) (.node 0x001f (.mload) .leaf .leaf) (.node 0x0021 (.dup 2) .leaf .leaf))) (.node 0x0028 (.push 1 0x20#256) (.node 0x0025 (.push 1 0x70#256) (.node 0x0024 (.shr) .leaf .leaf) (.node 0x0027 (.jumpi) .leaf .leaf)) (.node 0x002b (.swap 2) (.node 0x002a (.mload) .leaf .leaf) (.node 0x002c (.dup 1) .leaf .leaf))))) (.node 0x0042 (.keccak256) (.node 0x0037 (.push 0 0) (.node 0x0033 (.swap 4) (.node 0x0031 (.dup 3) (.node 0x0030 (.jumpi) (.node 0x002e (.push 1 0x70#256) .leaf .leaf) .leaf) (.node 0x0032 (.dup 5) .leaf .leaf)) (.node 0x0035 (.sstore) (.node 0x0034 (.push 0 0) .leaf .leaf) (.node 0x0036 (.dup 2) .leaf .leaf))) (.node 0x003d (.mstore) (.node 0x0039 (.push 1 0x01#256) (.node 0x0038 (.mstore) .leaf .leaf) (.node 0x003b (.push 1 0x20#256) .leaf .leaf)) (.node 0x003f (.push 1 0x40#256) (.node 0x003e (.dup 1) .leaf .leaf) (.node 0x0041 (.push 0 0) .leaf .leaf)))) (.node 0x006c (.push 0 0) (.node 0x0047 (.push 32 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef#256) (.node 0x0045 (.mstore) (.node 0x0044 (.push 0 0) (.node 0x0043 (.sstore) .leaf .leaf) .leaf) (.node 0x0046 (.push 0 0) .leaf .leaf)) (.node 0x006a (.dup 3) (.node 0x0068 (.push 1 0x20#256) .leaf .leaf) (.node 0x006b (.log 3) .leaf .leaf))) (.node 0x0070 (.jumpdest) (.node 0x006e (.push 0 0) (.node 0x006d (.codecopy) .leaf .leaf) (.node 0x006f (.return_) .leaf .leaf)) (.node 0x0072 (.dup 1) (.node 0x0071 (.push 0 0) .leaf .leaf) (.node 0x0073 (.revert) .leaf .leaf))))))
+  (.node 0x002d (.iszero) (.node 0x0018 (.push 1 0x3f#256) (.node 0x000e (.add) (.node 0x0007 (.push 2 0x0075#256) (.node 0x0003 (.jumpi) (.node 0x0001 (.push 1 0x70#256) (.node 0x0000 (.callvalue) .leaf .leaf) .leaf) (.node 0x0004 (.push 2 0x02f0#256) .leaf .leaf)) (.node 0x000c (.dup 3) (.node 0x000a (.push 1 0x40#256) .leaf .leaf) (.node 0x000d (.dup 3) .leaf .leaf))) (.node 0x0012 (.push 1 0x70#256) (.node 0x0010 (.codesize) (.node 0x000f (.add) .leaf .leaf) (.node 0x0011 (.sub) .leaf .leaf)) (.node 0x0015 (.push 1 0x40#256) (.node 0x0014 (.jumpi) .leaf .leaf) (.node 0x0017 (.codesize) .leaf .leaf)))) (.node 0x0022 (.push 1 0xa0#256) (.node 0x001e (.push 0 0) (.node 0x001c (.push 0 0) (.node 0x001b (.add) (.node 0x001a (.not_) .leaf .leaf) .leaf) (.node 0x001d (.codecopy) .leaf .leaf)) (.node 0x0020 (.swap 1) (.node 0x001f (.mload) .leaf .leaf) (.node 0x0021 (.dup 2) .leaf .leaf))) (.node 0x0028 (.push 1 0x20#256) (.node 0x0025 (.push 1 0x70#256) (.node 0x0024 (.shr) .leaf .leaf) (.node 0x0027 (.jumpi) .leaf .leaf)) (.node 0x002b (.swap 2) (.node 0x002a (.mload) .leaf .leaf) (.node 0x002c (.dup 1) .leaf .leaf))))) (.node 0x0042 (.keccak256) (.node 0x0037 (.push 0 0) (.node 0x0033 (.swap 4) (.node 0x0031 (.dup 3) (.node 0x0030 (.jumpi) (.node 0x002e (.push 1 0x70#256) .leaf .leaf) .leaf) (.node 0x0032 (.dup 5) .leaf .leaf)) (.node 0x0035 (.sstore) (.node 0x0034 (.push 0 0) .leaf .leaf) (.node 0x0036 (.dup 2) .leaf .leaf))) (.node 0x003d (.mstore) (.node 0x0039 (.push 1 0x01#256) (.node 0x0038 (.mstore) .leaf .leaf) (.node 0x003b (.push 1 0x20#256) .leaf .leaf)) (.node 0x003f (.push 1 0x40#256) (.node 0x003e (.dup 1) .leaf .leaf) (.node 0x0041 (.push 0 0) .leaf .leaf)))) (.node 0x006c (.push 0 0) (.node 0x0047 (.push 32 0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef#256) (.node 0x0045 (.mstore) (.node 0x0044 (.push 0 0) (.node 0x0043 (.sstore) .leaf .leaf) .leaf) (.node 0x0046 (.push 0 0) .leaf .leaf)) (.node 0x006a (.dup 3) (.node 0x0068 (.push 1 0x20#256) .leaf .leaf) (.node 0x006b (.log 3) .leaf .leaf))) (.node 0x0070 (.jumpdest) (.node 0x006e (.push 0 0) (.node 0x006d (.codecopy) .leaf .leaf) (.node 0x006f (.return_) .leaf .leaf)) (.node 0x0072 (.dup 1) (.node 0x0071 (.push 0 0) .leaf .leaf) (.node 0x0073 (.revert) .leaf .leaf))))))
 
 def destTree : DestTree :=
   (.node 0x0070 .leaf .leaf)
@@ -70,11 +70,11 @@ theorem dest_at {a : List UInt8} {pc : Nat} (h : destTree.mem pc = true) :
 /-! ## Memory -/
 
 theorem read_arg (m : Memory) (a : List UInt8) (ha : a.length = 64) (off : Nat) (hoff : off + 32 ≤ 64) :
-    readMemory (codecopy m (Runtimes.tokenOptCreation ++ a) 0 1402 64) off 32 = (a.drop off).take 32 :=
+    readMemory (codecopy m (Runtimes.tokenOptCreation ++ a) 0 869 64) off 32 = (a.drop off).take 32 :=
   CreateMem.read_arg creation_length m a ha off hoff
 
 theorem read_runtime (m : Memory) (a : List UInt8) :
-    readMemory (codecopy m (Runtimes.tokenOptCreation ++ a) 0 117 1285) 0 1285 = Runtimes.tokenOpt :=
+    readMemory (codecopy m (Runtimes.tokenOptCreation ++ a) 0 117 752) 0 752 = Runtimes.tokenOpt :=
   CreateMem.read_runtime prefix_length runtime_length m a
 
 /-! ## Paths -/
@@ -123,10 +123,10 @@ theorem create_zero_revert (call : Call) (σ : Storage) (args : List UInt8) (hv 
 theorem create_ok (call : Call) (σ : Storage) (args : List UInt8) (hv : call.value = 0#256)
     (hl : args.length = 64) (hw : HOLDER < 2 ^ 160) (hz : HOLDER ≠ 0) :
     Halts CA (jumpdests CA) call 200 (State.init σ)
-      ⟨.ret Runtimes.tokenOpt, (σ.set 0#256 (BitVec.ofNat 256 SUPPLY)).set (bslot call HOLDER)
+      ⟨.ret Runtimes.tokenOpt, (σ.set 0#256 (BitVec.ofNat 256 SUPPLY)).set (bslot call roots HOLDER)
         (BitVec.ofNat 256 SUPPLY), [transferLog call 0 HOLDER SUPPLY]⟩ := by
   unfold State.init
-  cgo_opt [hv, hl, List.length_append, creation_length, read_arg, ofBytes_eq, List.drop_zero, read_runtime]
+  cgo_opt [hv, hl, List.length_append, creation_length, read_arg, ofBytes_eq, List.drop_zero, read_runtime, roots]
 
 /-- The optimized constructor takes these paths. -/
 theorem tokenOpt_createPaths :

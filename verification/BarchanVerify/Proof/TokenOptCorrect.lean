@@ -1,10 +1,10 @@
-import BarchanVerify.Proof.TokenOptPaths
+import BarchanVerify.Proof.TokenOpt
 import BarchanVerify.Proof.TokenStep
 
 /-!
 # The optimized `token` runtime meets its specification (RFC 0026)
 
-`tokenOpt_correct`: for every call to the exact `Runtimes.tokenOpt` bytes (1,285 bytes) over
+`tokenOpt_correct`: for every call to the exact `Runtimes.tokenOpt` bytes (752 bytes) over
 storage `σ` that represents the ledger `L` on `K` at `TokenCorrect.roots = ⟨0, 1, 2⟩`, with every
 account the call names in `K`, the transaction the machine performs is `Spec.Token.tx`, for any
 hash function, given 2000 steps of fuel and calldata shorter than `2^256` bytes.

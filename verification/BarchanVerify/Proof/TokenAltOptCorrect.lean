@@ -1,11 +1,11 @@
-import BarchanVerify.Proof.TokenAltOptPaths
+import BarchanVerify.Proof.TokenAltOpt
 import BarchanVerify.Proof.TokenOptCorrect
 import BarchanVerify.Proof.TokenAltCorrect
 
 /-!
 # The optimized `token_alt` runtime meets its specification (RFC 0026)
 
-`tokenAltOpt_correct`: for every call to the exact `Runtimes.tokenAltOpt` bytes (1,286 bytes) over
+`tokenAltOpt_correct`: for every call to the exact `Runtimes.tokenAltOpt` bytes (753 bytes) over
 storage `σ` that represents the ledger `L` on `K` at `TokenAltCorrect.rootsAlt = ⟨7, 3, 5⟩`, with
 every account the call names in `K`, the transaction the machine performs is `Spec.Token.tx`, for
 any hash function, given 2000 steps of fuel and calldata shorter than `2^256` bytes.
@@ -14,7 +14,7 @@ any hash function, given 2000 steps of fuel and calldata shorter than `2^256` by
 namespace BarchanVerify.Proof.TokenAltOptCorrect
 
 open Evm Spec Spec.Ledger Spec.TokenStorage Proof.Ledger Proof.TokenStorage Exec TokenAltOpt
-  TokenAltOptPaths TokenStep
+  TokenOptPaths TokenStep
 open TokenAltCorrect (rootsAlt)
 open TokenOptCorrect (token_correct_of_paths)
 
