@@ -2,14 +2,17 @@
 # Bind an artifact directory to a kernel-checked runtime theorem: the RFC 0001 addition runtimes
 # (RFC 0005), the Wave 1 storage and caller contracts with their creation code, RFC 0007's token
 # and token_alt (RFC 0008 / RFC 0024), RFC 0018/0024's pool runtime and creation code, RFC 0020's
-# three-contract swap settlement (--swap), or RFC 0024's full three-contract exchange lifecycle
-# (--exchange):
+# three-contract swap settlement (--swap), the full three-contract exchange lifecycle (--exchange;
+# RFC 0024 for default builds, RFC 0033 for optimized ones), or RFC 0033's vault with its asset
+# (--vault). The three builds given to --swap or --exchange must share one profile:
 #
 #   verification/check.sh <artifact-dir> [--deployment <record.json>] [--out <new-report-dir>] [--clean]
 #   verification/check.sh --swap POOL_DIR TOKEN_X_DIR TOKEN_Y_DIR \
 #     --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR [--clean] [--out DIR]
 #   verification/check.sh --exchange POOL_DIR TOKEN_X_DIR TOKEN_Y_DIR \
 #     --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR [--clean] [--out DIR]
+#   verification/check.sh --vault VAULT_DIR TOKEN_DIR --vault-addr ADDR --token-addr ADDR \
+#     [--clean] [--out DIR]
 #   verification/check.sh --prepare-env <env-dir> [--clean]
 #   verification/check.sh --prepared-env <env-dir> <normal-args...>
 #
@@ -27,9 +30,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 swap_mode=0
 exchange_mode=0
+vault_mode=0
 pool_addr=""
 token_x_addr=""
 token_y_addr=""
+vault_addr=""
+token_addr=""
 out=""
 deployment=""
 clean=0
@@ -40,9 +46,12 @@ while (($#)); do
   case "$1" in
     --swap) swap_mode=1; shift ;;
     --exchange) exchange_mode=1; shift ;;
+    --vault) vault_mode=1; shift ;;
     --pool-addr) pool_addr=${2:?--pool-addr needs an address}; shift 2 ;;
     --token-x-addr) token_x_addr=${2:?--token-x-addr needs an address}; shift 2 ;;
     --token-y-addr) token_y_addr=${2:?--token-y-addr needs an address}; shift 2 ;;
+    --vault-addr) vault_addr=${2:?--vault-addr needs an address}; shift 2 ;;
+    --token-addr) token_addr=${2:?--token-addr needs an address}; shift 2 ;;
     --out) out=${2:?--out needs a directory}; shift 2 ;;
     --deployment) deployment=$(realpath -- "${2:?--deployment needs a record}"); shift 2 ;;
     --clean) clean=1; shift ;;
@@ -53,32 +62,44 @@ while (($#)); do
   esac
 done
 
-((!(swap_mode && exchange_mode))) || die "--swap and --exchange cannot be combined"
+((swap_mode + exchange_mode + vault_mode <= 1)) || die "--swap, --exchange and --vault cannot be combined"
 [[ -z $prepare_env || -z $prepared_env ]] || die "--prepare-env and --prepared-env cannot be combined"
 ((!(clean && ${#prepared_env} > 0))) || die "--clean cannot be combined with --prepared-env"
-multi_mode=$((swap_mode || exchange_mode))
+multi_mode=$((swap_mode || exchange_mode || vault_mode))
+((vault_mode)) || [[ -z $vault_addr && -z $token_addr ]] || die "--vault-addr and --token-addr require --vault"
+((!vault_mode)) || [[ -z $pool_addr && -z $token_x_addr && -z $token_y_addr ]] ||
+  die "--pool-addr, --token-x-addr and --token-y-addr require --swap or --exchange"
 
 artifacts=""
-pool_dir=""
-token_x_dir=""
-token_y_dir=""
+# The contracts of a multi-contract mode, in the binder's argument order: role, directory and address.
+roles=()
+role_dirs=()
+role_addrs=()
 if [[ -n $prepare_env ]]; then
   ((!multi_mode && ${#pos_args[@]} == 0)) &&
     [[ -z $deployment && -z $out && -z $pool_addr && -z $token_x_addr && -z $token_y_addr ]] ||
     die "usage: verification/check.sh --prepare-env <env-dir> [--clean]"
 elif ((multi_mode)); then
-  if ((exchange_mode)); then mode_flag="--exchange"; else mode_flag="--swap"; fi
-  [[ -z $deployment ]] || die "--deployment does not apply to $mode_flag"
-  ((${#pos_args[@]} == 3)) ||
-    die "usage: verification/check.sh $mode_flag POOL_DIR TOKEN_X_DIR TOKEN_Y_DIR --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR [--clean] [--out DIR]"
-  [[ -n $pool_addr && -n $token_x_addr && -n $token_y_addr ]] ||
-    die "$mode_flag needs --pool-addr, --token-x-addr and --token-y-addr"
+  if ((vault_mode)); then mode=vault; elif ((exchange_mode)); then mode=exchange; else mode=swap; fi
+  [[ -z $deployment ]] || die "--deployment does not apply to --$mode"
+  if ((vault_mode)); then
+    ((${#pos_args[@]} == 2)) ||
+      die "usage: verification/check.sh --vault VAULT_DIR TOKEN_DIR --vault-addr ADDR --token-addr ADDR [--clean] [--out DIR]"
+    [[ -n $vault_addr && -n $token_addr ]] || die "--vault needs --vault-addr and --token-addr"
+    roles=(vault token)
+    role_addrs=("$vault_addr" "$token_addr")
+  else
+    ((${#pos_args[@]} == 3)) ||
+      die "usage: verification/check.sh --$mode POOL_DIR TOKEN_X_DIR TOKEN_Y_DIR --pool-addr ADDR --token-x-addr ADDR --token-y-addr ADDR [--clean] [--out DIR]"
+    [[ -n $pool_addr && -n $token_x_addr && -n $token_y_addr ]] ||
+      die "--$mode needs --pool-addr, --token-x-addr and --token-y-addr"
+    roles=(pool token_x token_y)
+    role_addrs=("$pool_addr" "$token_x_addr" "$token_y_addr")
+  fi
   for d in "${pos_args[@]}"; do
     [[ -d $d ]] || die "$d is not a directory"
+    role_dirs+=("$(cd "$d" && pwd -P)")
   done
-  pool_dir=$(cd "${pos_args[0]}" && pwd -P)
-  token_x_dir=$(cd "${pos_args[1]}" && pwd -P)
-  token_y_dir=$(cd "${pos_args[2]}" && pwd -P)
 else
   [[ -z $pool_addr && -z $token_x_addr && -z $token_y_addr ]] ||
     die "--pool-addr, --token-x-addr and --token-y-addr require --swap or --exchange"
@@ -91,7 +112,7 @@ fi
 
 require_tools jq
 # A program's own functions have no Rattle proof and no runtime theorem, so refuse it before the proof build.
-for d in "$artifacts" "$pool_dir" "$token_x_dir" "$token_y_dir"; do
+for d in "$artifacts" "${role_dirs[@]}"; do
   [[ -n $d ]] || continue
   if [[ $(jq -r '.schema?' "$d/build.json" 2>/dev/null) == barchan.build/5 ]]; then
     mismatch SCHEMA_UNKNOWN "$d holds a program (barchan.build/5): no Lean theorem covers its functions' bytecode"
@@ -114,12 +135,9 @@ fi
 if [[ -z $prepare_env ]]; then
   if ((multi_mode)); then
     if [[ -z $out ]]; then
-      if ((exchange_mode)); then prefix="exchange"; else prefix="swap"; fi
-      out=$here/reports/${prefix}-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
+      out=$here/reports/$mode-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
     fi
-    out=$(fresh_out "$out" "$pool_dir")
-    out=$(fresh_out "$out" "$token_x_dir")
-    out=$(fresh_out "$out" "$token_y_dir")
+    for d in "${role_dirs[@]}"; do out=$(fresh_out "$out" "$d"); done
   else
     if [[ -z $out ]]; then
       out=$here/reports/$(basename "$artifacts")-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
@@ -150,6 +168,7 @@ if [[ -n $prepared_env ]]; then
   if command -v flock >/dev/null 2>&1; then
     flock -s 9
   fi
+  require_prepared "$prepared_env"
   cp "$prepared_env/axioms.txt" "$work/axioms.txt"
   environment=$(<"$prepared_env/environment")
   leanchecker_result=$(<"$prepared_env/leanchecker_result")
@@ -173,8 +192,7 @@ else
   # digest of every .olean file and the Lean version, and skipped when this checkout already checked exactly
   # that environment: mutants.sh calls check.sh once per control on the same proofs. `--clean` deletes the
   # records with .lake.
-  environment=$( (printf '%s\n' "$lean_version"; find .lake/build/lib -name '*.olean' -print0 | xargs -0 -P "${LEAN_NUM_THREADS:-4}" -n 8 sha256sum | LC_ALL=C sort -k2) |
-    sha256sum | cut -d' ' -f1)
+  environment=$(environment_digest)
   audit_key=$(printf '%s\n%s\n' "$environment" "$(sha Audit.lean)" | sha256sum | cut -d' ' -f1)
   audit_stamp=.lake/audit-replayed
   audit_cache=.lake/audit-axioms.txt
@@ -201,7 +219,7 @@ else
   fi
 fi
 
-# --- Helpers shared by single-directory, --swap and --exchange binding. -------------------------
+# --- Helpers shared by single-directory, --swap, --exchange and --vault binding. -------------------
 digest_dir() {
   local d=$1 dst=$2 entry
   while IFS= read -r -d '' entry; do
@@ -291,31 +309,32 @@ if [[ -n $prepare_env ]]; then
   exit 0
 fi
 
-# --- Three-contract swap (RFC 0020) and full exchange lifecycle (RFC 0024) modes. ---------------
+# --- Swap (RFC 0020), exchange lifecycle (RFC 0024, RFC 0033) and vault (RFC 0033) modes. -------
 if ((multi_mode)); then
-  digest_dir "$pool_dir" "$work/pool.sums"
-  digest_dir "$token_x_dir" "$work/token_x.sums"
-  digest_dir "$token_y_dir" "$work/token_y.sums"
-  if ((exchange_mode)); then
-    subcmd=bind-exchange
-    report_schema="barchan.exchange-proof/1"
-    report_kind="exchange"
-    binder_desc="BarchanVerify.Binder.bindExchange: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans, creation bytes and runtime bytes across all three artifact directories"
-    cli_desc="compiled execution of barchan-verify bind-exchange"
-    label="3-contract exchange lifecycle"
-  else
-    subcmd=bind-swap
-    report_schema="barchan.swap-proof/1"
-    report_kind="swap"
-    binder_desc="BarchanVerify.Binder.bindSwap: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans and runtime bytes across all three artifact directories"
-    cli_desc="compiled execution of barchan-verify bind-swap"
-    label="3-contract swap"
-  fi
-  .lake/build/bin/barchan-verify "$subcmd" \
-    "$pool_dir" "$work/pool.sums" \
-    "$token_x_dir" "$work/token_x.sums" \
-    "$token_y_dir" "$work/token_y.sums" \
-    "$pool_addr" "$token_x_addr" "$token_y_addr" >"$work/binding.json"
+  bind_args=()
+  : >"$work/dirs.jsonl"
+  for i in "${!roles[@]}"; do
+    digest_dir "${role_dirs[i]}" "$work/${roles[i]}.sums"
+    bind_args+=("${role_dirs[i]}" "$work/${roles[i]}.sums")
+    jq -n --arg role "${roles[i]}" --arg dir "${role_dirs[i]}" --rawfile sums "$work/${roles[i]}.sums" \
+      '{($role): {dir: $dir, files: ($sums | split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add)}}' \
+      >>"$work/dirs.jsonl"
+  done
+  subcmd=bind-$mode
+  report_schema="barchan.$mode-proof/1"
+  cli_desc="compiled execution of barchan-verify $subcmd"
+  case $mode in
+    vault)
+      binder_desc="BarchanVerify.Binder.bindVault: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans, creation bytes and runtime bytes across both artifact directories"
+      label="vault and its asset" ;;
+    exchange)
+      binder_desc="BarchanVerify.Binder.bindExchange: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans, creation bytes and runtime bytes across all three artifact directories"
+      label="3-contract exchange lifecycle" ;;
+    swap)
+      binder_desc="BarchanVerify.Binder.bindSwap: unproved comparison of addresses, EVM.json, abi.json, endpoints, storage plans and runtime bytes across all three artifact directories"
+      label="3-contract swap" ;;
+  esac
+  .lake/build/bin/barchan-verify "$subcmd" "${bind_args[@]}" "${role_addrs[@]}" >"$work/binding.json"
 
   theorem=$(jq -r .theorem "$work/binding.json")
   mapfile -t bound_theorems < <(jq -r '.theorems[]' "$work/binding.json")
@@ -328,7 +347,8 @@ if ((multi_mode)); then
   jq -n \
     --slurpfile b "$work/binding.json" \
     --arg schema "$report_schema" \
-    --arg kind "$report_kind" \
+    --arg kind "$mode" \
+    --slurpfile dirs "$work/dirs.jsonl" \
     --arg binder_desc "$binder_desc" \
     --arg cli_desc "$cli_desc" \
     --arg toolchain "$(cat lean-toolchain)" \
@@ -337,17 +357,10 @@ if ((multi_mode)); then
     --arg axioms "$axioms" \
     --arg leanchecker "$leanchecker_result" \
     --arg environment "$environment" \
-    --arg pool_dir "$pool_dir" \
-    --arg token_x_dir "$token_x_dir" \
-    --arg token_y_dir "$token_y_dir" \
     --arg unbound_scope "$unbound_scope" \
-    --rawfile pool_sums "$work/pool.sums" \
-    --rawfile token_x_sums "$work/token_x.sums" \
-    --rawfile token_y_sums "$work/token_y.sums" \
     --argjson theorem_axioms "$bound_axioms_json" \
     --argjson unbound "$unbound_json" \
     'def list: ltrimstr("[") | rtrimstr("]") | split(", ") | map(select(length > 0));
-    def files_map($s): ($s | split("\n") | map(select(length > 0) | {(.[66:]): .[0:64]}) | add);
     {
       schema: $schema,
       result: "proved",
@@ -373,11 +386,7 @@ if ((multi_mode)); then
       toolchain: $toolchain,
       lean: $lean,
       model_revision: $revision,
-      contracts: {
-        pool: ($b[0].contracts.pool + { dir: $pool_dir, files: files_map($pool_sums) }),
-        token_x: ($b[0].contracts.token_x + { dir: $token_x_dir, files: files_map($token_x_sums) }),
-        token_y: ($b[0].contracts.token_y + { dir: $token_y_dir, files: files_map($token_y_sums) })
-      },
+      contracts: ($b[0].contracts * ($dirs | add)),
       hypotheses: $b[0].hypotheses,
       scope: $b[0].scope,
       trust_boundary: [
@@ -393,7 +402,8 @@ if ((multi_mode)); then
       }
     }' >"$work/report.json"
   publish_report "$work/report.json"
-  statuses="pool=$(jq -r .contracts.pool.source_proof.status "$work/binding.json"), token_x=$(jq -r .contracts.token_x.source_proof.status "$work/binding.json"), token_y=$(jq -r .contracts.token_y.source_proof.status "$work/binding.json")"
+  statuses=$(jq -r '$ARGS.positional as $r | .contracts as $c | $r | map("\(.)=\($c[.].source_proof.status)") | join(", ")' \
+    "$work/binding.json" --args "${roles[@]}")
   echo "proved: $theorem ($label; source proofs claimed $statuses by build.json, not re-checked)"
   echo "report: $out/report.json"
   exit 0
