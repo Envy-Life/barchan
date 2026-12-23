@@ -371,6 +371,7 @@ fn compare(solc: &Path, anvil: &Path, peer: &Compiled, made: &Generated, rng: &m
     let mut tally = Tally::default();
     let tries = creations(rng, made);
     let requests = requests(rng, &program, made);
+    let mut created = false;
     for profile in Profile::ALL {
         let compile = |program: &Program| {
             let yul = yul::generate(program, None, profile)
@@ -378,7 +379,14 @@ fn compare(solc: &Path, anvil: &Path, peer: &Compiled, made: &Generated, rng: &m
             solc::compile(solc, "Fuzz.yul", &yul::object(program), &yul, profile)
                 .map_err(|e| format!("solc ({}): {e:#}", profile.name()))
         };
-        let compiled = compile(&program)?;
+        let compiled = match compile(&program) {
+            // solc's optimizer found it, and the unoptimized build before has to agree.
+            Err(e) if e.contains("a constructor of the program always reverts") && !created => {
+                tally.never_created += 1;
+                continue;
+            }
+            compiled => compiled?,
+        };
         if compiled.runtime.len() > MAX_CODE {
             tally.too_long += 1;
             continue;
@@ -389,7 +397,7 @@ fn compare(solc: &Path, anvil: &Path, peer: &Compiled, made: &Generated, rng: &m
             Trouble::Differs(e) => format!("({}) {what}: {e}", profile.name()),
         };
         let mut chain = Chain::start(anvil, peer).map_err(|e| named(e, "the node"))?;
-        let bytes = Bytecode { creation: child.creation, runtime: child.runtime };
+        let bytes = Bytecode { creation: child.creation, runtime: child.runtime, immutables: child.immutables };
         chain.world.set_bytecode(move |program| (program.name == "Child").then(|| bytes.clone()));
         let at = match chain.create(&program, &compiled.creation, &tries, &mut tally) {
             Ok(Some(at)) => at,
@@ -399,6 +407,7 @@ fn compare(solc: &Path, anvil: &Path, peer: &Compiled, made: &Generated, rng: &m
             }
             Err(e) => return Err(named(e, "")),
         };
+        created = true;
         for (i, request) in requests.iter().enumerate() {
             match chain.send(at, request, &mut tally) {
                 Ok(()) => {}
@@ -477,7 +486,13 @@ fn random_programs_run() {
         let mut tally = Tally::default();
         let mut world = world(sender, &[0xfe]);
         (world.env.number, world.env.block_hashes) = (9, [(8, [8; 32])].into());
-        world.set_bytecode(|p| Some(Bytecode { creation: p.name.clone().into(), runtime: vec![] }));
+        world.set_bytecode(|p| {
+            Some(Bytecode {
+                creation: p.name.clone().into(),
+                runtime: vec![],
+                immutables: solc::ImmutableReferences::new(),
+            })
+        });
         let fail = |e: RunError| panic!("program {i}: {e}\n{}", made.source);
         let mut at = None;
         for Request { data, value } in creations(&mut rng, &made) {

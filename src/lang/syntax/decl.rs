@@ -3,9 +3,9 @@
 use super::token::{Keyword, Punct, Tok, builtin_type};
 use super::{Parser, solidity_hint};
 use crate::lang::ast::{
-    Block, Const, Constructor, Contract, ContractKind, Decl, Enum, Error, Event, EventField, File, FnKind, Function,
-    Import, ImportName, Item, Layout, Library, Mutability, Name, Override, Packing, Param, Storage, Struct, Type,
-    TypeKind, Visibility,
+    Block, Const, Constructor, Contract, ContractKind, Decl, Enum, Error, Event, EventField, FieldKind, File, FnKind,
+    Function, Import, ImportName, Item, Layout, Library, Mutability, Name, Override, Packing, Param, Storage, Struct,
+    Type, TypeKind, Visibility,
 };
 use crate::lang::source::{Diag, Span};
 
@@ -43,6 +43,32 @@ impl Modifier {
             Modifier::Virtual => (2, "`virtual`"),
             Modifier::Override => (3, "`override`"),
         }
+    }
+}
+
+/// Who can read a field.
+struct FieldAccess {
+    private: bool,
+    public: Option<Span>,
+    overrides: Option<Override>,
+}
+
+impl FieldAccess {
+    /// The getter of the `public` field `name`, which is declared at `span`.
+    fn getter(&self, name: &Name, span: Span) -> Option<Box<Function>> {
+        let public = self.public?;
+        Some(Box::new(Function {
+            kind: FnKind::Named,
+            name: name.clone(),
+            params: vec![],
+            visibility: Some((Visibility::External, public)),
+            mutability: Mutability::View,
+            is_virtual: None,
+            overrides: self.overrides.clone(),
+            results: vec![],
+            body: Some(Block { stmts: vec![], span }),
+            span,
+        }))
     }
 }
 
@@ -264,6 +290,9 @@ impl Parser<'_> {
             Tok::Keyword(Keyword::Storage) if is_interface => {
                 return Err(Diag::new(at, "an interface has no storage"));
             }
+            Tok::Ident if is_interface && self.at_word("immutable") => {
+                return Err(Diag::new(at, "an interface has no immutables; declare the getter as a function"));
+            }
             Tok::Keyword(Keyword::Constructor) if is_interface => {
                 return Err(Diag::new(at, "an interface has no constructor"));
             }
@@ -273,6 +302,7 @@ impl Parser<'_> {
             Tok::Keyword(Keyword::Storage) => contract.storage.push(self.storage()?),
             Tok::Keyword(Keyword::Event) => contract.events.push(self.event()?),
             Tok::Keyword(Keyword::Fn) => contract.functions.push(self.function()?),
+            Tok::Ident if self.at_word("immutable") => contract.storage.push(self.immutable()?),
             Tok::Ident if self.at_error() => contract.errors.push(self.error()?),
             Tok::Ident if self.at_special().is_some() => contract.functions.push(self.special()?),
             Tok::Keyword(Keyword::Constructor) => {
@@ -283,7 +313,7 @@ impl Parser<'_> {
             }
             _ => {
                 let diag = self.expected(
-                    "`storage`, `event`, `error`, `constructor`, `receive`, `fallback`, `fn`, `const`, `struct`, \
+                    "`storage`, `immutable`, `event`, `error`, `constructor`, `receive`, `fallback`, `fn`, `const`, `struct`, \
                      `enum` or `}` in a contract",
                 );
                 return Err(self.note_open(diag, open));
@@ -294,6 +324,60 @@ impl Parser<'_> {
 
     fn storage(&mut self) -> Result<Storage, Diag> {
         let start = self.bump();
+        let access = self.field_access()?;
+        let transient = *self.peek_at(1) == Tok::Ident && self.eat_word("transient");
+        if *self.peek_at(1) == Tok::Ident && self.at_word("immutable") {
+            return Err(Diag::new(self.span(), "an immutable is not in storage; write `immutable name: T;`"));
+        }
+        let name = self.name("a storage field's name")?;
+        let mut ty = self.annotation()?;
+        let mut keys = vec![];
+        while self.eat(Punct::FatArrow).is_some() {
+            keys.push(std::mem::replace(&mut ty, self.ty()?));
+        }
+        // `at` is a common name, so it is a keyword only here.
+        let slot = if self.eat_word("at") { Some(self.expr()?) } else { None };
+        if !self.is(Punct::Semi) {
+            return Err(self.expected(if slot.is_some() { "`;`" } else { "`=>`, `at` or `;`" }));
+        }
+        let span = start.to(self.bump());
+        let kind = if transient { FieldKind::Transient } else { FieldKind::Stored };
+        let getter = access.getter(&name, span);
+        Ok(Storage { kind, name, private: access.private, getter, keys, ty, slot, span })
+    }
+
+    /// `immutable` is an ordinary name elsewhere.
+    fn immutable(&mut self) -> Result<Storage, Diag> {
+        let start = self.bump();
+        let access = self.field_access()?;
+        let name = self.name("an immutable's name")?;
+        let ty = self.annotation()?;
+        if !self.is(Punct::Semi) {
+            let mut diag = self.expected("`;`");
+            diag.message += match self.peek() {
+                Tok::Punct(Punct::Eq) => "; the constructor gives an immutable its value",
+                Tok::Punct(Punct::FatArrow) => "; an immutable holds one value, not a mapping",
+                _ if self.at_word("at") => "; an immutable has no slot",
+                _ => "",
+            };
+            return Err(diag);
+        }
+        let span = start.to(self.bump());
+        let getter = access.getter(&name, span);
+        Ok(Storage {
+            kind: FieldKind::Immutable,
+            name,
+            private: access.private,
+            getter,
+            keys: vec![],
+            ty,
+            slot: None,
+            span,
+        })
+    }
+
+    /// `private`, or `public` and what its getter overrides.
+    fn field_access(&mut self) -> Result<FieldAccess, Diag> {
         let private = self.eat(Keyword::Private).is_some();
         let public = if private { None } else { self.eat(Keyword::Public) };
         let overrides = match self.eat(Keyword::Override) {
@@ -308,35 +392,7 @@ impl Parser<'_> {
             Some(span) => Some(self.override_bases(span)?),
             None => None,
         };
-        let transient = *self.peek_at(1) == Tok::Ident && self.eat_word("transient");
-        let name = self.name("a storage field's name")?;
-        let mut ty = self.annotation()?;
-        let mut keys = vec![];
-        while self.eat(Punct::FatArrow).is_some() {
-            keys.push(std::mem::replace(&mut ty, self.ty()?));
-        }
-        // `at` is a common name, so it is a keyword only here.
-        let slot = if self.eat_word("at") { Some(self.expr()?) } else { None };
-        if !self.is(Punct::Semi) {
-            return Err(self.expected(if slot.is_some() { "`;`" } else { "`=>`, `at` or `;`" }));
-        }
-        let end = self.bump();
-        let span = start.to(end);
-        let getter = public.map(|public| {
-            Box::new(Function {
-                kind: FnKind::Named,
-                name: name.clone(),
-                params: vec![],
-                visibility: Some((Visibility::External, public)),
-                mutability: Mutability::View,
-                is_virtual: None,
-                overrides,
-                results: vec![],
-                body: Some(Block { stmts: vec![], span }),
-                span,
-            })
-        });
-        Ok(Storage { name, private, getter, transient, keys, ty, slot, span })
+        Ok(FieldAccess { private, public, overrides })
     }
 
     fn event(&mut self) -> Result<Event, Diag> {

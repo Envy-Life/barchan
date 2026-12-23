@@ -15,6 +15,7 @@
 
 use super::effects::{self, Effects};
 use super::func::{Lower, Results, Word};
+use super::immutable;
 use super::memory::in_one_word;
 use super::ops;
 use super::storage::{self, Location};
@@ -51,6 +52,7 @@ impl Lower<'_> {
                 let at = self.locate(place);
                 at.load(self.p, self.helpers, &e.ty)
             }
+            ExprKind::Load(Place::Immutable(i)) => immutable::read(*i),
             ExprKind::Unary(op, a) => {
                 let y = self.word(a);
                 ops::unary(self.p, self.helpers, *op, &a.ty, y)

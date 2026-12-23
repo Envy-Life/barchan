@@ -33,6 +33,11 @@ const STATE: &str = "    storage small: uint8;
     storage total: uint256;
     storage by: uint16 => uint128;
     storage two: address => int8 => int136;
+    immutable low: uint8;
+    immutable kept: int136;
+    immutable kind: Mode;
+    immutable mark: bytes4;
+    immutable top: uint256;
     event Seen(a: uint256, b: int16 indexed, c: bytes4);
     event Flag(m: Mode indexed, who: address indexed, ok: bool);
     event Tick(k: uint8);
@@ -52,6 +57,17 @@ fn fields() -> Vec<(&'static str, Vec<Ty>, Ty)> {
         ("total", vec![], Ty::Uint(256)),
         ("by", vec![Ty::Uint(16)], Ty::Uint(128)),
         ("two", vec![Ty::Address, Ty::Int(8)], Ty::Int(136)),
+    ]
+}
+
+/// The immutables by type.
+fn immutables() -> Vec<(&'static str, Vec<Ty>, Ty)> {
+    vec![
+        ("low", vec![], Ty::Uint(8)),
+        ("kept", vec![], Ty::Int(136)),
+        ("kind", vec![], Ty::Enum(0)),
+        ("mark", vec![], Ty::Bytes(4)),
+        ("top", vec![], Ty::Uint(256)),
     ]
 }
 
@@ -269,6 +285,8 @@ struct Gen<'r> {
     /// Inside `receive`, which has no `msg.data`.
     in_receive: bool,
     pure_fn: bool,
+    /// The constructor, which alone assigns immutables.
+    in_constructor: bool,
     /// The function may read `this`. The constructor may not: a failed creation has no address to compare with.
     reads_this: bool,
     /// The function may read `msg.value`: a payable entry point, or an internal function.
@@ -339,6 +357,7 @@ pub fn program(rng: &mut Rng, entries: usize) -> Generated {
         scope: vec![],
         pure_fn: true,
         in_receive: false,
+        in_constructor: false,
         reads_this: true,
         reads_value: false,
         in_contract: false,
@@ -535,13 +554,13 @@ impl Gen<'_> {
         self.reads_value = payable;
         self.results.clear();
         self.pure_fn = false;
-        self.reads_this = false;
+        (self.reads_this, self.in_constructor) = (false, true);
         self.wide = false;
         let spelled = self.bind_params(&params);
         self.line(&format!("constructor({spelled}){} {{", if payable { " payable" } else { "" }));
-        self.statements(2);
+        self.statements(4);
         self.line("}");
-        self.reads_this = true;
+        (self.reads_this, self.in_constructor) = (true, false);
         (params, payable)
     }
 
@@ -840,6 +859,15 @@ impl Gen<'_> {
         self.scope.truncate(outer);
     }
 
+    /// The places outside of the function that it may assign, or else read.
+    fn state(&self, assign: bool) -> Vec<(&'static str, Vec<Ty>, Ty)> {
+        let mut places = fields();
+        if self.in_constructor || !assign {
+            places.extend(immutables());
+        }
+        places
+    }
+
     /// A store or an event.
     fn effect(&mut self) {
         match self.rng.below(10) {
@@ -856,7 +884,8 @@ impl Gen<'_> {
             }
             5 | 6 => self.reuse_entry(),
             _ => {
-                let (name, keys, ty) = self.rng.pick(&fields()).clone();
+                let places = self.state(true);
+                let (name, keys, ty) = self.rng.pick(&places).clone();
                 let value = self.expr(&ty, 2);
                 let place = self.field(name, &keys);
                 self.line(&format!("{place} = {value};"));

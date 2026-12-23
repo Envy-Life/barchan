@@ -19,7 +19,7 @@ use crate::mir::validate::validate_export;
 
 use super::message::{Host, Reply};
 use super::run::{Finished, Halt, Run, Stop};
-use super::value::Word;
+use super::value::{Value, Word, initial};
 use super::{CALL_DEPTH, DEEP_STACK, FUEL, Log, NESTING, RunError, SHALLOW, check_items};
 
 /// Storage by slot. A slot that is absent holds zero, and no entry is zero.
@@ -44,7 +44,10 @@ pub type Precompile = fn(&[u8]) -> Option<Vec<u8>>;
 pub struct Bytecode {
     /// Without constructor arguments.
     pub creation: Vec<u8>,
+    /// With zeros for the immutables.
     pub runtime: Vec<u8>,
+    /// Where `runtime` holds each immutable, by `Immutable::qualified_name`.
+    pub immutables: BTreeMap<String, Vec<usize>>,
 }
 
 type BytecodeOf<'p> = dyn Fn(&Program) -> Option<Bytecode> + Send + Sync + 'p;
@@ -113,6 +116,11 @@ impl<'p> Contract<'p> {
         }
         Ok(Arc::new(Contract { program, items, selectors }))
     }
+
+    /// The program's immutables before the constructor assigns any.
+    pub fn blank_immutables(&self) -> Vec<Value> {
+        self.program.immutables.iter().map(|i| initial(self.program, &i.ty)).collect()
+    }
 }
 
 /// What an account runs when it is called.
@@ -121,19 +129,17 @@ pub(super) enum Code<'p> {
     /// Nothing, as for a wallet or a contract whose constructor still runs.
     #[default]
     None,
-    Contract(Arc<Contract<'p>>),
+    /// A program and its immutables.
+    Contract(Arc<Contract<'p>>, Vec<Value>),
     /// A peer written in Rust.
-    Native {
-        bytes: Vec<u8>,
-        run: Arc<Native>,
-    },
+    Native { bytes: Vec<u8>, run: Arc<Native> },
 }
 
 impl fmt::Debug for Code<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Code::None => f.write_str("None"),
-            Code::Contract(contract) => write!(f, "Contract({})", contract.program.name),
+            Code::Contract(contract, _) => write!(f, "Contract({})", contract.program.name),
             Code::Native { bytes, .. } => write!(f, "Native(0x{})", hex::encode(bytes)),
         }
     }
@@ -261,7 +267,7 @@ impl<'p> World<'p> {
         }
     }
 
-    /// Makes `address` a contract that runs `program`, without running its constructor. `items` holds the Rattle
+    /// Makes `address` a contract that runs `program`, without running its constructor, so its immutables are zero. `items` holds the Rattle
     /// functions of the program and its children, and may be `None` when they declare none.
     pub fn install(&mut self, address: Address, program: &'p Program, items: Option<&'p Export>) -> Result<()> {
         self.install_contract(address, program, items).map(drop)
@@ -274,7 +280,7 @@ impl<'p> World<'p> {
         items: Option<&'p Export>,
     ) -> Result<Arc<Contract<'p>>> {
         let contract = Contract::new(program, items)?;
-        self.install_code(address, Code::Contract(contract.clone()));
+        self.install_code(address, Code::Contract(contract.clone(), contract.blank_immutables()));
         Ok(contract)
     }
 
@@ -535,7 +541,15 @@ impl<'p> World<'p> {
     pub(super) fn code_bytes(&self, address: Address) -> Result<Vec<u8>, RunError> {
         Ok(match self.code(address) {
             Code::None => vec![],
-            Code::Contract(contract) => self.bytecode(contract.program)?.runtime,
+            Code::Contract(contract, immutables) => {
+                let mut code = self.bytecode(contract.program)?;
+                for (immutable, value) in contract.program.immutables.iter().zip(&immutables) {
+                    for &start in code.immutables.get(&immutable.qualified_name()).into_iter().flatten() {
+                        code.runtime[start..start + 32].copy_from_slice(&value.encode());
+                    }
+                }
+                code.runtime
+            }
             Code::Native { bytes, .. } => bytes,
         })
     }

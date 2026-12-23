@@ -13,7 +13,7 @@ use barchan::lang::interp::{
 use barchan::lang::ir::{CallKind, Program};
 
 use super::lang_common::{check_files, panic_data as panics, program};
-use super::{ALICE, BOB, THIS, left, n, precompiles, who, word};
+use super::{ALICE, BOB, THIS, int, left, n, precompiles, who, word};
 
 const PEER: Address = Address([0xdd; 20]);
 const NOBODY: Address = Address([0xee; 20]);
@@ -94,7 +94,11 @@ fn answers(w: &mut World, reply: Result<Vec<u8>, Vec<u8>>) {
 
 fn bytecode(p: &Program) -> Option<Bytecode> {
     // Any distinct bytes will do: only their hash and length matter.
-    Some(Bytecode { creation: format!("creates {}", p.name).into(), runtime: format!("runs {}", p.name).into() })
+    Some(Bytecode {
+        creation: format!("creates {}", p.name).into(),
+        runtime: format!("runs {}", p.name).into(),
+        immutables: Default::default(),
+    })
 }
 
 #[test]
@@ -1094,4 +1098,47 @@ fn a_refund_reaches_the_account_that_paid() {
     assert!(tx(&mut w, arbiter, escrow, 0, &call("release()", &[])).result.is_ok());
     assert_eq!([escrow, PEER, BOB, payee].map(|a| w.balance(a)), [n(0), n(7), n(0), n(5)]);
     assert!(tx(&mut w, ALICE, escrow, 0, &[]).result.is_err(), "a plain transfer");
+}
+
+/// The code holds an immutable, so each contract has its own values, a delegated call reads those of the callee, and
+/// the code's hash depends on them.
+#[test]
+fn immutables_belong_to_the_code() {
+    let p = program(
+        "abstract contract A { immutable a: int16; constructor(v: int16) { a = v; } }
+         contract T is A {
+             immutable b: uint8;
+             storage before: uint256;
+             constructor(v: uint8) A(-3) { before = sum(); b = 1; b += v; a *= 2; if v == 9 { delete b; } }
+             fn sum() internal view -> uint256 { return uint256(b) * 1000 + (a < 0 ? 1 : 0); }
+             fn read() external view -> (int16, uint8, uint256) { return (a, b, before); }
+             fn hash() external view -> bytes32 { return address(this).codehash; }
+             fn of(other: address, m: bytes) external -> (bool, bytes) { return other.delegatecall(m); }
+         }",
+    );
+    let word = 40;
+    let mut w = World::new();
+    w.set_bytecode(move |p: &Program| {
+        assert_eq!(p.immutables[1].qualified_name(), "T.b");
+        let places = [("A.a".to_owned(), vec![2]), ("T.b".to_owned(), vec![word, word + 40])];
+        Some(Bytecode { creation: vec![1], runtime: vec![0; 120], immutables: places.into() })
+    });
+    let [x, y, z] = [4, 5, 9].map(|v| {
+        let made = w.create(ALICE, &p, None, &BigUint::ZERO, &abi(&[W(n(v))])).unwrap();
+        made.created.unwrap()
+    });
+    let mut send = |to, data: &[u8]| w.transact(ALICE, to, &BigUint::ZERO, data).unwrap().result.unwrap();
+    let read = call("read()", &[]);
+    let values = |b: u128| abi(&[W(int(-6)), W(n(b)), W(n(1))]);
+    assert_eq!([x, y, z].map(|at| send(at, &read)), [values(5), values(6), values(0)]);
+
+    let of = |other: Address| {
+        let at = BigUint::from_bytes_be(&other.0);
+        call("of(address,bytes)", &[W(at), B(read.clone())])
+    };
+    assert_eq!(send(x, &of(y)), abi(&[W(n(1)), B(values(6))]), "its immutables on the storage of the caller");
+    let mut code = vec![0; 120];
+    code[2..34].copy_from_slice(&abi(&[W(int(-6))]));
+    (code[word + 31], code[word + 71]) = (6, 6);
+    assert_eq!(send(y, &call("hash()", &[])), keccak256(&code));
 }

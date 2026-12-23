@@ -88,6 +88,7 @@ This is for Solidity 0.8 and [the program language](language.md), whose page is 
 | --- | --- |
 | `function f(uint256 x) public view returns (bool)` | `fn f(x: uint256) public view -> bool` |
 | `uint256 x = 1;` | `let mut x: uint256 = 1;`, or without `mut` if nothing assigns to it |
+| `address public immutable asset;` | `immutable public asset: address;`, assigned in the constructor |
 | `mapping(address => uint256) balances;` | `storage balances: address => uint256;` |
 | `modifier onlyOwner()` | an internal function, called first: `only_owner();` |
 | `unchecked { x += y; }` | `x +%= y;` |
@@ -167,4 +168,4 @@ contract Proxy {
 
 This has no `receive`, so an empty call with value also reaches the implementation. The implementation runs on the proxy's storage. Its own fields take slots from 0, where the proxy must have none. To share storage with a Solidity contract, declare `layout packed`, which places fields as Solidity does. `layout whole` gives each field a slot. Before an upgrade, `barchan check <new> --layout <old build>` compares the two layouts. [Data](data.md#choose-a-storage-layout) has the details.
 
-**Not offered.** `selfdestruct`, inline assembly, function values, deployed libraries and `immutable` have no counterpart. Use a `const` or a `storage` field that only the constructor sets in place of an `immutable`.
+**Not offered.** `selfdestruct`, inline assembly, function values and deployed libraries have no counterpart.

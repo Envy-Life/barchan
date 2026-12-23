@@ -252,8 +252,7 @@ fn a_salt_and_the_code_give_the_address() {
         let child = barchan("child.barchan", profile);
         let parent = world.create(&code.creation, &[b("p"), w(1), b("")], 1000).unwrap();
         // solc does not name the runtime of a contract whose constructor creates another one (`solc::compile`).
-        let installed = world.rpc("eth_getCode", serde_json::json!([parent, "latest"]));
-        assert_eq!(installed.as_str().unwrap(), format!("0x{}", hex::encode(&code.runtime)), "{profile}");
+        assert_eq!(world.code(&parent), code.runtime, "{profile}");
         let from = world.rpc("eth_accounts", serde_json::json!([]))[0].as_str().unwrap().to_owned();
 
         let signature = "salted(bytes32,string,uint256,uint256)";

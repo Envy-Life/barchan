@@ -11,6 +11,7 @@
 use super::codec;
 use super::effects::{self, Effects};
 use super::expr::is_simple;
+use super::immutable;
 use super::memory::{self, has_list, has_pointer, in_one_word};
 use super::ops::{self, Helpers};
 use super::storage::Location;
@@ -470,6 +471,7 @@ impl Lower<'_> {
         let (ty, path) = match place {
             Place::Storage { field, path, .. } => (&self.p.storage[*field].ty, path),
             Place::Local { local, path } => (&self.f.locals[*local].ty, path),
+            Place::Immutable(i) => return &self.p.immutables[*i].ty,
         };
         path.iter().fold(ty, |ty, proj| effects::part_type(self.p, ty, proj))
     }
@@ -588,6 +590,10 @@ impl Lower<'_> {
         let ty = self.place_type(place).clone();
         let apply = |l: &mut Self, old: Y| ops::binary(l.p, l.helpers, op, &ty, old, y);
         match place {
+            Place::Immutable(i) => {
+                let y = apply(self, immutable::read(*i));
+                self.out.push(immutable::assign(*i, y));
+            }
             Place::Local { local, path } if path.is_empty() => {
                 let word = self.word_loc(*local).clone();
                 let y = apply(self, word.read());
@@ -615,6 +621,7 @@ impl Lower<'_> {
         let one_word = in_one_word(&ty);
         let y = if own && one_word { self.own_list(&ty, y) } else { y };
         match place {
+            Place::Immutable(i) => self.out.push(immutable::assign(*i, y)),
             Place::Local { local, path } if path.is_empty() && one_word => {
                 let word = self.word_loc(*local).clone();
                 self.assign(&word, y);
@@ -672,6 +679,7 @@ impl Lower<'_> {
                 let at = self.locate(place);
                 self.clear_stored(&at, &ty);
             }
+            Place::Immutable(i) => self.out.push(immutable::assign(*i, memory::initial(&ty))),
             Place::Local { local, path } if path.is_empty() && in_one_word(&ty) => {
                 let word = self.word_loc(*local).clone();
                 self.assign(&word, memory::initial(&ty));
@@ -867,6 +875,7 @@ fn any(e: &Expr, is: &impl Fn(&Expr) -> bool) -> bool {
     let in_place = |place: &Place| match place {
         Place::Local { path, .. } => path.iter().any(in_index),
         Place::Storage { keys, path, .. } => within(keys) || path.iter().any(in_index),
+        Place::Immutable(_) => false,
     };
     is(e)
         || match &e.kind {

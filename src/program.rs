@@ -235,6 +235,9 @@ fn print_program(program: &Program, result: &Value) {
         let region = if row.get("region").is_some() { "transient " } else { "" };
         println!("storage:      {region}slot {}{offset} {}.{}", f.slot, f.contract, f.name);
     }
+    for i in &program.immutables {
+        println!("immutable:    {}", i.qualified_name());
+    }
     for e in result["endpoints"].as_array().into_iter().flatten() {
         println!(
             "function:     {} selector {} {}",

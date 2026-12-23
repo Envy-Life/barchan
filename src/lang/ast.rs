@@ -136,15 +136,26 @@ pub struct Layout {
     pub span: Span,
 }
 
-/// `storage [private | public [override | override(A, B)]] [transient] name: K => V [at SLOT];`
+/// How a contract keeps a field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FieldKind {
+    Stored,
+    /// In transient storage.
+    Transient,
+    /// In the deployed code, where the constructor puts it. It has no keys and no slot.
+    Immutable,
+}
+
+/// `storage [private | public [override | override(A, B)]] [transient] name: K => V [at SLOT];`, or
+/// `immutable [private | public [override | override(A, B)]] name: T;`
 #[derive(Debug, Clone)]
 pub struct Storage {
+    pub kind: FieldKind,
     pub name: Name,
     pub private: bool,
     /// The function that reads a `public` field from outside: `external view`, with the field's name. The checker
     /// derives its parameters, results and body from the field's type, and they are empty here.
     pub getter: Option<Box<Function>>,
-    pub transient: bool,
     /// The mapping keys, outermost first.
     pub keys: Vec<Type>,
     pub ty: Type,

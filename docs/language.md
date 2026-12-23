@@ -191,7 +191,7 @@ A function reads `fn name(params) VISIBILITY [MUTABILITY] [virtual] [override | 
 
 **Mutability** is `pure`, `view`, `payable` or absent, and covers everything the function reaches:
 
-- `pure` reads no state, `caller`, `this` or other account, and nothing of the transaction or the block. It may read `msg.data` and `msg.sig`, which hold its arguments, and may compute hashes, encodings, selectors and `creationCode`. It calls no other contract, not even a `pure` function of one.
+- `pure` reads no storage or immutable, `caller`, `this` or other account, and nothing of the transaction or the block. It may read `msg.data` and `msg.sig`, which hold its arguments, and may compute hashes, encodings, selectors and `creationCode`. It calls no other contract, not even a `pure` function of one.
 - `view` may read all of these. It writes, emits and creates nothing. It calls only `view` and `pure` functions of other contracts, and `staticcall`.
 - `payable` accepts value. Only an `external` or `public` function can be `payable`, and in every other respect it is like a function without a mutability. The contract itself may call a public one, which sends nothing.
 
@@ -209,6 +209,18 @@ storage private paused: bool at bytes32(uint256(keccak256("app.paused")) - 1);
 ```
 
 A chosen slot takes no number from the other fields. A chosen slot that another field uses does not compile. Nothing compares a slot with the entries of a mapping, which are at hashes.
+
+**Immutables.** An immutable is `immutable [private | public] [override] name: T;`, for one value of a word type that a constructor sets:
+
+```text
+immutable public asset: IToken;
+immutable cap: uint256;
+constructor(a: IToken, c: uint256) { asset = a; cap = c; }
+```
+
+It is a word in the deployed code, so it takes no slot and a read costs no storage access. Only the body of a constructor can assign it: the contract's own or a derived one's, any number of times and in any form, but not a function that the constructor calls. Everything may read it, and it reads as zero until it is assigned. A function that reads one is at least `view`. A delegated call runs the code of the callee and so reads the callee's immutables, not those of the proxy.
+
+`runtime.hex` has zeros in place of the values, which every deployment fills in with its own. `build.json` and the [Foundry-shaped artifact](diagnostics.md#foundry-shaped-artifacts) say where in `immutableReferences`, under `Contract.name`. [`barchan verify`](specifications.md) compares deployed code apart from those places and reports the values it finds. No `SPEC` can describe such a contract. If no constructor can finish, solc may find that nothing assigns the immutables, and the build fails and says so.
 
 **Inheritance.** `is A, B` lists bases from most base-like to most derived, and the order of all contracts is Solidity's C3 linearization. A call to a virtual function runs the most derived override. `super.f()` runs the next one in the linearization of the deployed contract. That may be a function of a base its author never saw, so the build refuses one that the calling function could not call itself: one that writes when the caller is `view`, for example. `A.f()` names one. An override repeats the signature. It may turn `external` into `public`, and may tighten the mutability: nothing to `view` or `pure`, and `view` to `pure`. A `payable` function is overridden only by a `payable` one, and overrides no other. When a function reaches a contract from several bases with different definitions, the contract must override it with `override(A, B)`, naming exactly the contracts whose definitions meet there. They need not be direct bases. An `override` that overrides nothing is an error. Implementing an interface function needs no `override`.
 
@@ -405,7 +417,7 @@ The selector of a signature that no interface declares is `bytes4(keccak256("f(u
 | Results have no names; every parameter has one | Results may be named and assigned, and parameters may be unnamed |
 | No user-defined value types | `type Price is uint256;` |
 | A function is not a value: it can only be called or give its `.selector` | Function types, internal and external |
-| No immutables: use a `const`, or a `storage` field that only the constructor sets | `immutable` |
+| `immutable x: T;` has no value of its own: a constructor assigns it. `immutableReferences` names it `C.x` | `T immutable x = v;` is allowed. An AST number names it |
 | An import lists the names it brings in | `import "a.sol";` and `import * as A from "a.sol";` are allowed |
 | No modifiers, `unchecked` blocks or `**` | Supported |
 | An overloaded call may pick a function where solc sees none or several, and the reverse, if an argument is a literal. Both never pick different ones | A literal has a type of its own |

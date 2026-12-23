@@ -5,9 +5,12 @@
 //! (`func`), and each Rattle function the one that `codegen::body` emits, behind a wrapper that splits words into
 //! limbs. A code block holds only what it calls.
 //!
+//! Immutables are words in the runtime, which the creation code fills in (`immutable`).
+//!
 //! The contracts that the program creates are objects inside the object whose code names them.
 //!
-//! Memory: words 0 and 32 are scratch, word 64 is the free memory pointer, and frames start at 96.
+//! Memory: words 0 and 32 are scratch, word 64 is the free memory pointer, and frames start at 96, in creation
+//! code after a word for each immutable.
 //! `memoryguard` promises solc's optimizer that nothing else is touched, so it may move variables there.
 
 mod abi;
@@ -17,6 +20,7 @@ mod expr;
 mod external;
 mod forward;
 mod func;
+mod immutable;
 mod memory;
 mod ops;
 mod parts;
@@ -47,7 +51,7 @@ use crate::tools::solc::Profile;
 /// margin is for copies and literals that solc puts there early: with 16, it rejected 3 of 3,000 random programs.
 const MAX_DEPTH: usize = 14;
 
-/// The first byte of memory for frames.
+/// The first byte of memory for frames, but for a creation code's immutables.
 const MEMORY_START: usize = 96;
 
 /// The name of the Yul object that `generate` writes, which solc's output repeats.
@@ -103,9 +107,10 @@ fn object_text(
     let runtime = dispatcher(program, &sigs, reads_input, &mut helpers)?;
     let creation = creation(program, &sigs, name, &mut helpers);
 
-    let code = |main: &[S], depth: usize| code_block(main, &funcs, &helpers, export, depth);
-    let runtime = code(&runtime, depth + 3);
-    let mut creation = code(&creation, depth + 2);
+    immutable::define_reads(program, &mut helpers, true);
+    let runtime = code_block(&runtime, &funcs, &helpers, export, depth + 3);
+    immutable::define_reads(program, &mut helpers, false);
+    let mut creation = code_block(&creation, &funcs, &helpers, export, depth + 2);
     let (mut in_runtime, mut in_creation) = (String::new(), String::new());
     for (child, name) in program.children.iter().zip(&children) {
         let quoted = format!("\"{name}\"");
@@ -228,9 +233,9 @@ fn reject_value() -> S {
 }
 
 /// The first statements of both code blocks: reject value unless this code `accepts` it somewhere, and set the free
-/// memory pointer.
-fn prologue(accepts: bool) -> Vec<S> {
-    let guard = Y::call("memoryguard", [Y::num(MEMORY_START)]);
+/// memory pointer. Frames start at `frames`.
+fn prologue(accepts: bool, frames: usize) -> Vec<S> {
+    let guard = Y::call("memoryguard", [Y::num(frames)]);
     let reject = if accepts { None } else { Some(reject_value()) };
     reject.into_iter().chain([run("mstore", [Y::num(64), guard])]).collect()
 }
@@ -239,7 +244,7 @@ fn prologue(accepts: bool) -> Vec<S> {
 /// fallback ignores its argument.
 fn dispatcher(p: &Program, sigs: &[Signature], reads_input: bool, helpers: &mut Helpers) -> Result<Vec<S>> {
     let accepts = p.runtime_accepts_value();
-    let mut out = prologue(accepts);
+    let mut out = prologue(accepts, MEMORY_START);
     let mut cases: Vec<(String, Vec<S>)> = vec![];
     let mut signatures: Vec<(String, String)> = vec![];
     let others = p.receive.is_some() || p.fallback.is_some();
@@ -398,7 +403,7 @@ fn call_and_return(p: &Program, helpers: &mut Helpers, f: &Function, sig: Signat
 /// The creation code's statements: run the constructor, then install the runtime. The constructor's arguments
 /// follow the object, and anything after them is ignored.
 fn creation(p: &Program, sigs: &[Signature], object: &str, helpers: &mut Helpers) -> Vec<S> {
-    let mut out = prologue(p.payable_constructor);
+    let mut out = prologue(p.payable_constructor, immutable::memory_end(p));
     if let Some(id) = p.constructor {
         let f = &p.functions[id];
         let size = codec::head_size(p, f.param_types());
@@ -431,6 +436,7 @@ fn creation(p: &Program, sigs: &[Signature], object: &str, helpers: &mut Helpers
     let part = |f: &str| Y::call(f, [Y::Num("\"Runtime\"".to_owned())]);
     out.push(S::Let(vec!["runtime".to_owned()], Some(free_memory())));
     out.push(run("datacopy", [Y::var("runtime"), part("dataoffset"), part("datasize")]));
+    out.extend(immutable::install(p, &Y::var("runtime")));
     out.push(run("return", [Y::var("runtime"), part("datasize")]));
     out
 }

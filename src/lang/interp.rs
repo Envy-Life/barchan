@@ -43,6 +43,11 @@ pub use world::{
     create2_address,
 };
 
+/// Whether `word` is the ABI word of a value of the type `ty`, which has one word.
+pub fn is_value(program: &Program, ty: &Ty, word: &Word) -> bool {
+    decode(program, ty, word).is_some()
+}
+
 /// The default `Machine::fuel`.
 pub const FUEL: u64 = 10_000_000;
 /// The default `Machine::call_depth`. The EVM stack has 1,024 slots and every active call keeps a return address on

@@ -125,6 +125,12 @@ impl World {
         reply["result"].take()
     }
 
+    /// The code installed at `address`.
+    pub fn code(&self, address: &str) -> Vec<u8> {
+        let code = self.rpc("eth_getCode", json!([address, "latest"]));
+        hex::decode(code.as_str().unwrap().trim_start_matches("0x")).unwrap()
+    }
+
     /// Creates a contract with `value` wei. `None` when its constructor reverts.
     pub fn create(&mut self, creation: &[u8], args: &[A], value: u64) -> Option<String> {
         self.create_raw(&[creation, &encoded(args)].concat(), value)
