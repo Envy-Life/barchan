@@ -158,7 +158,7 @@ Constructors that might do this now measure the whole object. All others keep th
 
 ## What CI runs
 
-- [`anvil.yml`](../.github/workflows/anvil.yml), on every pull request and push to `main`, runs the ignored tests and then the drop-in check. One ignored test in [`tests/compat.rs`](../tests/compat.rs) runs the whole suite with the `declared` gate and requires every mandatory exchange case to match. Others run the controls with their replays, and the [independent review suite](../compat/review/README.md). No separate step is needed.
+- [`anvil.yml`](../.github/workflows/anvil.yml), on every pull request and push to `main`, runs the ignored tests and, in a job of its own, the drop-in check. One ignored test in [`tests/compat.rs`](../tests/compat.rs) runs the whole suite with the `declared` gate and requires every mandatory exchange case to match. Others run the controls with their replays, and the [independent review suite](../compat/review/README.md). No separate step is needed.
 - [`ci.yml`](../.github/workflows/ci.yml) checks, without solc or Anvil, that the suite equals its `FREEZE` and that every capability has a case.
 - CI does not run the `parity` gate on the suite, because it fails today. It also uses only unchecked builds. The scheduled full verification runs the ignored tests but not the drop-in check.
 

@@ -67,5 +67,5 @@ These need repository administration rights. This repository's contributors cann
 - Keep these settings, which the public repository relies on: pull request creation limited to collaborators, issues and forking open to everyone, private vulnerability reporting on (named in [SECURITY.md](../SECURITY.md) and [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md)), secret scanning with push protection on, and a ruleset on `main` that blocks force pushes and deletion.
 - Keep the self-hosted runner limited to `full-verification.yml`, which runs only on `schedule` and `workflow_dispatch` on `main`.
 - Set the repository's default workflow token permissions to read-only. The workflow already requests only `contents: read`.
-- Protect `main`: require the `translator` (`ci.yml`) and `evm-integration` (`anvil.yml`) checks.
+- Protect `main`: require the `translator` (`ci.yml`) and the `evm-integration` and `drop-in` (`anvil.yml`) checks.
 - Provision and maintain the `[self-hosted, linux, x64, rattle-full]` runner (`>= 32 GiB` RAM, `>= 50 GiB` free disk) for scheduled `full-verification.yml` runs.

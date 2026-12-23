@@ -32,8 +32,9 @@
 //! **Layout rules.** `storageLayout` always names its rule in `layoutRule`, which solc does not write. `packed` is
 //! Solidity's layout, and the rest of the object is solc's. Under `whole` a word field has a slot of its own and an
 //! `intN` or `bytesN` fills it, so each such field has `"packing": "whole"`. A `CONTRACT` is always `whole`, and its types
-//! read the same under both rules. `either` is a program that names no rule, because both would do the same. A `bytesN` is then in the slot's high bytes, as the field's `offset` says. A
-//! mapping's value has no offset, so its type is `bytes32`, the padded word that is really there.
+//! read the same under both rules. `either` is a program that names no rule, because both would do the same. A `bytesN`
+//! that fills its slot is in the slot's high bytes, as the field's `offset` says. A mapping's value has no offset, so its
+//! type is `bytes32`, the padded word that is really there.
 //!
 //! **Chosen slots and contract types.** A field `at` a slot is listed with that slot, in decimal as solc writes every
 //! slot, and in slot order. A contract type is `contract Name`, whose identifier has no AST number either.

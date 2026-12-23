@@ -14,7 +14,7 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 | `barchan.watch-event/1` | `barchan watch --format json` | Newline-delimited JSON (NDJSON) stream, one object per build cycle |
 | `barchan.project/1` | `barchan.json` in a standalone author project | Standalone project manifest |
 | `barchan.portable-evidence/1` | `evidence.json` written by `barchan evidence --out <dir>` | Path-free portable evidence bundle with five canonical recomputable identities |
-| `barchan.portable-evidence/2` | The same for a `.barchan` program | The bundle of a program: `artifact_files`, `specification` (`{ "file", "sha256" }`, or `null` without a `SPEC`), `proof_files` (`null` without `--proof`) and the five identities |
+| `barchan.portable-evidence/2` | The same for a `.barchan` program | The bundle of a program: `artifact_files`, `specification` (`{ "file", "sha256" }`, or `null` without a `SPEC`), `proof_files` (`null` without `--proof`; the `proof.json` among them must be a `barchan.spec-proof/2`) and the five identities |
 | `barchan.verification/1` | `barchan verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
 
 Two commands also write files with schemas of their own. `foundry-artifact --out` writes `barchan.foundry-artifact/2`, which [`src/foundry.rs`](../src/foundry.rs) describes. `compat --out` writes `barchan.compat-report/1` as `report.json`, and a `barchan.compat-replay/1` file for each failure; the [suite's README](../compat/README.md#run-it) says what a run writes.
