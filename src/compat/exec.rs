@@ -20,6 +20,7 @@ use crate::compat::case::{
     Step, ViewCheck, ViewSeen, accounts,
 };
 use crate::compat::encode;
+use crate::compat::gas::Cost;
 use crate::compat::rpc;
 use crate::compat::scenario::Model;
 use crate::tools::anvil::{Creation, Executed, Halt, Log, Mined, Node, OutOfGas, Outcome, ReadAnswer, ReadQuery};
@@ -157,6 +158,8 @@ pub struct Observation {
     pub payees: BTreeSet<Address>,
     /// What the step's sender paid for gas, in wei.
     pub fee: u128,
+    /// The gas and code of the step's transaction. A view has none.
+    pub cost: Option<Cost>,
     /// The names that the step's expectation could use.
     pub env: Env,
     /// The step's transaction, calldata, gas, writes and state reads, for the raw record.
@@ -179,6 +182,7 @@ impl Observation {
             balances: BTreeMap::new(),
             payees: BTreeSet::new(),
             fee: 0,
+            cost: None,
             env: Env::default(),
             raw,
         }
@@ -207,9 +211,14 @@ impl Observation {
         self.halts.iter().filter(|(name, _)| !(name.is_empty() && self.halts_stated))
     }
 
+    /// Whether the step ended well.
+    pub fn succeeded(&self) -> bool {
+        self.ended == Ran::Success
+    }
+
     /// Whether this deployed a contract, whose code is then its output.
     fn created(&self) -> bool {
-        self.kind == Kind::Deploy && self.ended == Ran::Success
+        self.kind == Kind::Deploy && self.succeeded()
     }
 }
 
@@ -817,10 +826,12 @@ fn send(
 ) -> Result<(Observation, Effects)> {
     let mut raw = json!({ "from": m.from.to_string(), "value": m.value, "component": m.component });
     let mut effects = Effects::default();
+    let mut deployed = None;
     let (sent, to) = if m.kind == Kind::Deploy {
         let u = unit(&units[&m.component]).with_context(|| m.component.clone())?;
         raw["args"] = hex_of(&m.data).into();
         raw["identity"] = u.identity();
+        deployed = Some((u.creation.len(), u.runtime.len()));
         let code = [linked(u, case, env)?, m.data.clone()].concat();
         let sent = match node.create_from(&m.from, &code, m.value) {
             Ok(created) => {
@@ -845,6 +856,7 @@ fn send(
     raw["gas_used"] = mined.gas_used.into();
     let mut seen = Observation::of(m, ended, vec![], raw);
     (seen.logs, seen.fee) = (mined.logs, mined.fee);
+    seen.cost = Some(Cost { gas: mined.gas_used, code: deployed });
     if !traced {
         seen.stored = None;
     } else if ended != Ran::OutOfGas {

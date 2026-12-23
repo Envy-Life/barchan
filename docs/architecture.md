@@ -56,6 +56,7 @@ A program's Foundry-shaped artifact comes from `foundry::program_artifact`, whic
 | `compat::scenario` | Lowering an exchange scenario to steps, with expectations from `oracle::world` |
 | `compat::exec` | Running one side on Anvil and comparing each step with its expectation |
 | `compat::judge` | What the differences between the sides mean: the outcome and the failure class |
+| `compat::gas` | What a step costs on each side, for steps of cases that are `matched`: the application rows of [RFC 0032](rfcs/0032-gas.md). `cargo test --locked --test compat_gas -- --ignored --nocapture` prints them |
 | `compat::reduce`, `compat::replay` | Shrinking a failure, and saving and rerunning it as one file |
 | `compat::report` | Totals, capability statuses, gates, `report.json` and `report.md` |
 
