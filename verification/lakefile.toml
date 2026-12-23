@@ -1,6 +1,6 @@
 name = "barchan-verify"
 version = "0.1.0"
-defaultTargets = ["BarchanVerify", "barchan-verify"]
+defaultTargets = ["BarchanVerify", "barchan-verify", "barchan-prove"]
 
 [[lean_lib]]
 name = "BarchanVerify"
@@ -8,3 +8,7 @@ name = "BarchanVerify"
 [[lean_exe]]
 name = "barchan-verify"
 root = "Main"
+
+[[lean_exe]]
+name = "barchan-prove"
+root = "ProveMain"
