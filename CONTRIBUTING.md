@@ -42,7 +42,7 @@ A PR that changes a shared compiler path (codegen, MIR reading, the plan, public
 
 The rows whose CI column says **`ci.yml`** are the **fast checks** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). They need no toolchain beyond Rust (with the `rustfmt` and `clippy` components and a 1.89 toolchain), `python3`, `jq` and shellcheck, and run in under a minute. Run them before every PR.
 
-Pull requests and pushes to `main` also run an independent **PR Anvil** workflow ([`.github/workflows/anvil.yml`](.github/workflows/anvil.yml)) that installs pinned `solc` 0.8.30 and Anvil 1.5.1 via `scripts/setup-toolchain.sh --evm-only` and runs the 92 ignored Anvil tests (`cargo test --locked -- --ignored`, including swap rollback, equivalent-work benchmarks, RFC 0022 differential checks, and RFC 0026 two-version live deployment checks). **Scheduled full verification** ([`.github/workflows/full-verification.yml`](.github/workflows/full-verification.yml)) runs `scripts/evidence-report.sh` on trusted `main` revisions (`schedule` and `workflow_dispatch`, never PRs) on a self-hosted runner (`>= 32 GiB` RAM, `>= 50 GiB` disk, `LEAN_NUM_THREADS=1`).
+Pull requests and pushes to `main` also run an independent **PR Anvil** workflow ([`.github/workflows/anvil.yml`](.github/workflows/anvil.yml)) that installs pinned `solc` 0.8.30 and Anvil 1.5.1 via `scripts/setup-toolchain.sh --evm-only` and runs the 88 `solc` + Anvil ignored tests (`cargo test --locked -- --ignored --skip full_toolchain::`, visibly filtering out the 4 tests that need Rattle or Lean, in the `full_toolchain` modules of `tests/independent_verification.rs` and `tests/program_verification.rs`, rather than silently passing them). **Scheduled full verification** ([`.github/workflows/full-verification.yml`](.github/workflows/full-verification.yml)) runs `scripts/evidence-report.sh` (including all 92 ignored tests with the full toolchain) on trusted `main` revisions (`schedule` and `workflow_dispatch`, never PRs) on a self-hosted runner (`>= 32 GiB` RAM, `>= 50 GiB` disk, `LEAN_NUM_THREADS=1`).
 
 | Check | Command | Needs | CI |
 | --- | --- | --- | --- |
@@ -52,9 +52,9 @@ Pull requests and pushes to `main` also run an independent **PR Anvil** workflow
 | Minimum Rust | `cargo +1.89 check --locked --all-targets` | no toolchain | `ci.yml` |
 | Rustdoc | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps` | no toolchain | `ci.yml` |
 | Shell | `shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh verification/evidence/rfc-0028/*.sh` | no toolchain | `ci.yml` |
-| Docs and agent entry points | `python3 -I scripts/check-docs.py` | no toolchain | `ci.yml` |
+| Docs, schemas and agent entry points | `python3 -I scripts/check-docs.py` | no toolchain | `ci.yml` |
 | No former project name (RFC 0028) | `python3 -I scripts/check-names.py` | no toolchain | `ci.yml` |
-| Anvil integration suite (92 tests) | `cargo test --locked -- --ignored`, after `eval "$(scripts/setup-toolchain.sh --env)"` | pinned `solc` 0.8.30, Anvil 1.5.1 | `anvil.yml` (PR) |
+| Anvil integration suite (88 EVM-only tests; 92 with Rattle + Lean) | `cargo test --locked -- --ignored --skip full_toolchain::` (or without `--skip` when Rattle + Lean are installed), after `eval "$(scripts/setup-toolchain.sh --env)"` | pinned `solc` 0.8.30, Anvil 1.5.1 (plus Rattle, Bazel, Lean without `--skip`) | `anvil.yml` (PR, 88), `full-verification.yml` (92) |
 | Evidence report gating | `scripts/test-evidence-report.sh` | `jq`, `rustfmt` | `ci.yml` |
 | Runtime proofs on translated fixtures | [verification README](verification/README.md#commands) | solc, Lean, Anvil ([resources](verification/README.md#resources)) | no |
 | Checked builds, benchmarks, failure cases, all Lean bindings | `scripts/evidence-report.sh "$(mktemp -d)/report"` | everything, including Rattle | `full-verification.yml` (scheduled on `main`) |

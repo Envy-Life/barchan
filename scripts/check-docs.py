@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the documentation and the agent entry points (RFC 0019).
+"""Check documentation links, agent entry points, schema lists, pins and RFC statuses (RFC 0019, RFC 0027).
 
     python3 -I scripts/check-docs.py
 
@@ -11,11 +11,17 @@ Checks every tracked Markdown file outside the Rattle submodule:
   Codex read the same instructions and skills.
 - Each `.agents/skills/<name>/SKILL.md` starts with front matter whose `name` is `<name>` and which has a
   `description`.
+- Every versioned `barchan.<name>/<N>` schema written by `src/`, `verification/` and `scripts/` is listed in
+  `docs/maintenance.md`, and every JSON schema of the CLI in `docs/diagnostics.md`.
+- The versions in `docs/maintenance.md` are the ones the tree pins.
+- No RFC that `docs/rfcs/README.md` lists as merged, implemented or closed still calls itself proposed or not merged.
+
+`tests/doc_contracts.rs` compares `docs/diagnostics.md` with the CLI's own definitions.
 
 Prints `check-docs: ok` and exits 0 when everything resolves. Otherwise it prints one `path:line: problem` line
 per failure and exits 1; for example
-`docs/rfcs/0006-stateful-contracts.md:55: no such file: ../../src/oracle.rs`. Fix the link, or the heading it
-points to, and run it again. Uses only the Python standard library and `git`.
+`docs/rfcs/0006-stateful-contracts.md:55: no such file: ../../src/oracle.rs`. Fix the link, heading or stale
+contract documentation and run it again. Uses only the Python standard library and `git`.
 """
 
 import functools
@@ -32,6 +38,12 @@ HEADING = re.compile(r"^#{1,6}\s+(.*?)\s*#*\s*$")
 SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:")
 
 problems = []
+
+
+def tracked(*pathspecs):
+    command = ["git", "-C", ROOT, "ls-files", "-z", "--", *pathspecs]
+    out = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    return sorted(f for f in out.split("\0") if f)
 
 
 def problem(path, line, text):
@@ -113,12 +125,90 @@ def check_skills():
             problem(path, 1, "front matter must give a `description`")
 
 
+SCHEMA_LITERAL = re.compile(r'"(barchan\.[a-z0-9_-]+/\d+)"')
+CLI_SCHEMAS = (
+    "barchan.diagnostic/1",
+    "barchan.watch-event/1",
+    "barchan.project/1",
+    "barchan.portable-evidence/1",
+    "barchan.verification/1",
+)
+
+
+def read(rel):
+    with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+        return f.read()
+
+
+def check_schema_inventory():
+    emitted = {}
+    for rel in tracked("src/", "verification/", "scripts/"):
+        path = os.path.join(ROOT, rel)
+        if not rel.endswith((".rs", ".sh", ".lean")) or os.path.islink(path) or not os.path.isfile(path):
+            continue
+        # These hold schemas on purpose that nothing writes, or evidence from past runs.
+        if rel.endswith(("mutants.sh", "test-evidence-report.sh")) or rel.startswith("verification/evidence/"):
+            continue
+        for schema in SCHEMA_LITERAL.findall(read(rel).split("\n#[cfg(test)]")[0]):
+            emitted.setdefault(schema, rel)
+
+    maintenance = read("docs/maintenance.md")
+    for schema, rel in sorted(emitted.items()):
+        if f"`{schema}`" not in maintenance:
+            problem(os.path.join(ROOT, "docs/maintenance.md"), 1, f"schema `{schema}`, written by {rel}, is not listed")
+    diagnostics = read("docs/diagnostics.md")
+    for schema in CLI_SCHEMAS:
+        if f"`{schema}`" not in diagnostics:
+            problem(os.path.join(ROOT, "docs/diagnostics.md"), 1, f"CLI schema `{schema}` is not listed")
+
+
+def check_pins():
+    """The versions in docs/maintenance.md are the ones the tree pins."""
+    def grab(rel, pattern):
+        m = re.search(pattern, read(rel), re.M)
+        if not m:
+            problem(os.path.join(ROOT, rel), 1, f"found no pin matching {pattern}")
+        return m.group(1) if m else None
+
+    setup = "scripts/setup-toolchain.sh"
+    pins = {
+        "Rust": grab("Cargo.toml", r'^rust-version = "([0-9.]+)"$'),
+        "Rattle": grab("src/lib.rs", r'RATTLE_REVISION: &str = "([0-9a-f]{40})"'),
+        "Rattle compiler source hash": grab("rattle/COMPILER_HASH", r"^([0-9a-f]{16})$"),
+        "solc": grab(setup, r'^SOLC_VERSION="?([0-9.]+)'),
+        "Bazel": grab("rattle/.bazelversion", r"^([0-9.]+)$"),
+        "Anvil (Foundry)": grab(setup, r'^FOUNDRY_VERSION="?v?([0-9.]+)'),
+        "Lean": grab("verification/lean-toolchain", r":v([0-9.]+)$"),
+    }
+    maint_md = os.path.join(ROOT, "docs", "maintenance.md")
+    lines = enumerate(read("docs/maintenance.md").splitlines(), 1)
+    rows = {line.split("|")[1].strip(): (n, line.split("|")[2]) for n, line in lines if line.count("|") > 3}
+    for name, want in pins.items():
+        n, cell = rows.get(name, (1, ""))
+        if want and not re.search(rf"(?<![\w.]){re.escape(want)}(?![\w.])", cell):
+            problem(maint_md, n, f"the {name} pin is {want}, not `{cell.strip()}`")
+
+
+def check_rfc_statuses():
+    row = re.compile(r"^\|\s*\[[^\]]+\]\(([^)#]+\.md)\)\s*\|[^|]+\|\s*([^|]+?)\s*\|")
+    for n, line in enumerate(read("docs/rfcs/README.md").splitlines(), 1):
+        m = row.match(line)
+        path = os.path.join(ROOT, "docs/rfcs", m.group(1)) if m else ""
+        if not os.path.isfile(path):  # check_links reports a missing file
+            continue
+        head = "\n".join(read(path).splitlines()[:12])
+        status = re.search(r"\*\*Status\*\*\s+([^\n·]+)", head)
+        if not status:
+            problem(path, 1, "missing a `**Status**` line")
+        elif re.search("implemented|merged|closed", m.group(2), re.I) and re.match(
+            r"proposed|.*not merged", status.group(1), re.I
+        ):
+            problem(path, 3, f"says `{status.group(1).strip()}`, but docs/rfcs/README.md:{n} says `{m.group(2)}`")
+
+
 def main():
-    tracked = subprocess.run(
-        ["git", "-C", ROOT, "ls-files", "-z", "--", "*.md"], check=True, capture_output=True, text=True
-    ).stdout.split("\0")
     checked = 0
-    for rel in sorted(f for f in tracked if f and not f.startswith("vendor/")):
+    for rel in (f for f in tracked("*.md") if not f.startswith("vendor/")):
         path = os.path.join(ROOT, rel)
         if not os.path.islink(path):
             check_links(path)
@@ -126,6 +216,9 @@ def main():
     check_link_to("CLAUDE.md", "AGENTS.md")
     check_link_to(".claude/skills", "../.agents/skills")
     check_skills()
+    check_schema_inventory()
+    check_rfc_statuses()
+    check_pins()
     for p in problems:
         print(p)
     if problems:

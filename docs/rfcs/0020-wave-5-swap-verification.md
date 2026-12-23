@@ -1,6 +1,6 @@
 # RFC 0020 · Wave 5 · Prove and measure a swap across three contracts
 
-**Status** Proposed · **Date** 2026-12-21 · **Baseline** `12e0641` · **Builds on** [RFC 0008](0008-stateful-verification.md) and [Wave 4](0018-wave-4-amm.md)
+**Status** Implemented (merged, #37–#41 and #46; [evidence](../../verification/evidence/rfc-0020/README.md)) · **Date** 2026-12-21 · **Baseline** `12e0641` · **Builds on** [RFC 0008](0008-stateful-verification.md) and [Wave 4](0018-wave-4-amm.md)
 
 A trader approves 100 X, swaps it for 906 Y and sees two transfers followed by a swap event. Can a reviewer reproduce that result, check a Lean proof covering all three deployed runtimes and compare the gas cost with the same trade in Solidity?
 

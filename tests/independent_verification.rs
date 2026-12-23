@@ -101,12 +101,60 @@ fn run_verify_json(project_dir: &Path, evidence_dir: &Path, extra_args: &[&str])
         .unwrap()
 }
 
+const CLAIMS: [&str; 7] = [
+    "artifact_integrity",
+    "source_proof",
+    "verdict_mir_correspondence",
+    "guard_proof",
+    "artifact_reproduction",
+    "lean_runtime_proof",
+    "deployment_check",
+];
+
+#[track_caller]
+fn assert_pass(report: &Value, claims: &[&str]) {
+    for claim in claims {
+        assert_eq!(report["claims"][claim]["status"], "pass", "{claim}: {}", report["claims"][claim]);
+    }
+}
+
+#[track_caller]
+fn assert_claim(report: &Value, claim: &str, status: &str, code: &str) {
+    let found = &report["claims"][claim];
+    assert_eq!((&found["status"], &found["code"]), (&json!(status), &json!(code)), "{claim}: {found}");
+}
+
+/// Runs `verify`, which must exit 8, and returns its report.
+#[track_caller]
 fn assert_verify_fails(project_dir: &Path, evidence_dir: &Path, extra_args: &[&str]) -> Value {
     let out = run_verify_json(project_dir, evidence_dir, extra_args);
-    assert_ne!(out.status.code(), Some(0), "expected verify to fail:\n{}", String::from_utf8_lossy(&out.stdout));
-    let rep = parse_json(&out)["diagnostic"]["details"].clone();
-    assert_eq!(rep["verdict"], "fail");
-    rep
+    let envelope = parse_json(&out);
+    assert_eq!((out.status.code(), &envelope["ok"]), (Some(8), &json!(false)), "{envelope:#}");
+    let report = envelope["diagnostic"]["details"].clone();
+    assert_eq!(report["verdict"], "fail");
+    report
+}
+
+/// Runs `barchan build`, which must succeed.
+#[track_caller]
+fn build(project_dir: &Path, extra_args: &[&str]) {
+    let out = Command::new(BIN)
+        .env_remove("BARCHAN_BAZEL_OUTPUT_BASE")
+        .args(["build", project_dir.to_str().unwrap()])
+        .args(extra_args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "building {} failed:\n{}\n{}",
+        project_dir.display(),
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn bazel_bin() -> PathBuf {
+    Tool::Bazel.resolve(std::env::var_os("BARCHAN_BAZEL").map(PathBuf::from).as_deref())
 }
 
 /// Isolated Bazel `--output_base` for ignored integration tests, shut down on drop so tests never leak
@@ -123,8 +171,7 @@ impl ScopedOutputBase {
         fs::create_dir_all(&path).unwrap();
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let module = repo.join("rattle");
-        let bazel = std::env::var_os("BARCHAN_BAZEL").map(PathBuf::from).unwrap_or_else(|| Tool::Bazel.resolve(None));
-        Self { path, module, bazel }
+        Self { path, module, bazel: bazel_bin() }
     }
 
     fn as_str(&self) -> &str {
@@ -281,36 +328,42 @@ fn eth_get_code_handles_empty_odd_hex_rpc_error_uppercase_prefix_and_mixed_case(
     assert!(err.contains("must start with `0x`"), "{err}");
 }
 
+struct PublishedCounter {
+    proj: PathBuf,
+    fake_solc: PathBuf,
+    inputs: Vec<(String, String)>,
+    artifact_dir: PathBuf,
+}
+
+/// A new project `counter` with a current default-profile build marked proved, published by a fake solc.
+fn published_counter(root: &Path) -> PublishedCounter {
+    let proj = root.join("counter");
+    project::init(&proj, None).unwrap();
+    let manifest = ProjectManifest::load(&proj).unwrap();
+    let fake_solc = common::fake_solc(root);
+    let inputs = project::expected_source_inputs(&proj, &manifest).unwrap();
+    let text = common::text("real-counter");
+    let options = Options {
+        export: &export::parse(&text).unwrap(),
+        export_bytes: text.as_bytes(),
+        out_root: &proj.join(&manifest.out),
+        solc: &fake_solc,
+        profile: Profile::Default,
+        proof: json!({ "status": artifacts::PROVED }),
+        inputs: inputs.clone(),
+    };
+    let artifact_dir = artifacts::build(&options, None).unwrap().dir;
+    PublishedCounter { proj, fake_solc, inputs, artifact_dir }
+}
+
 #[test]
 fn strict_duplicate_key_json_and_bundle_root_stray_files_are_rejected() {
     let tmp = tempfile::tempdir().unwrap();
-    let proj = tmp.path().join("counter");
-    project::init(&proj, None).unwrap();
-    let manifest = ProjectManifest::load(&proj).unwrap();
-    let fake_solc = common::fake_solc(tmp.path());
-
-    let export_text = common::text("real-counter");
-    let parsed = export::parse(&export_text).unwrap();
-    let inputs = project::expected_source_inputs(&proj, &manifest).unwrap();
-    let out_root = proj.join(&manifest.out);
-    let artifact_dir = artifacts::build(
-        &Options {
-            export: &parsed,
-            export_bytes: export_text.as_bytes(),
-            out_root: &out_root,
-            solc: &fake_solc,
-            profile: Profile::Default,
-            proof: json!({ "status": artifacts::PROVED }),
-            inputs: inputs.clone(),
-        },
-        None,
-    )
-    .unwrap()
-    .dir;
+    let PublishedCounter { proj, fake_solc, inputs, artifact_dir } = published_counter(tmp.path());
 
     // 1. Duplicate key in build.json is rejected by read_verified and inspect_artifacts_with_profile.
     let dup_dir = tmp.path().join("dup-build");
-    copy_dir_flat(&artifact_dir, &dup_dir);
+    common::copy_dir_flat(&artifact_dir, &dup_dir);
     let raw = fs::read_to_string(dup_dir.join("build.json")).unwrap();
     let dup = raw.replacen("\"schema\":", "\"schema\": \"barchan.build/2\", \"schema\":", 1);
     fs::write(dup_dir.join("build.json"), dup).unwrap();
@@ -337,8 +390,7 @@ fn strict_duplicate_key_json_and_bundle_root_stray_files_are_rejected() {
         &bundle_dir,
         &["--skip-lean", "--bazel", "/nonexistent/bazel", "--solc", fake_solc.to_str().unwrap()],
     );
-    assert_eq!(rep["claims"]["artifact_integrity"]["status"], "fail");
-    assert_eq!(rep["claims"]["artifact_integrity"]["code"], "DIGEST_MISMATCH");
+    assert_claim(&rep, "artifact_integrity", "fail", "DIGEST_MISMATCH");
 
     // 3. Duplicate key in evidence.json fails evidence loading cleanly.
     fs::remove_file(bundle_dir.join("stray-root.txt")).unwrap();
@@ -405,32 +457,9 @@ fn per_project_workspace_overlay_isolates_same_name_projects_and_keeps_determini
 #[test]
 fn stale_detection_flags_profile_mismatch_broken_manifest_stray_files_and_mir_export_mismatch() {
     let tmp = tempfile::tempdir().unwrap();
-    let proj = tmp.path().join("counter");
-    project::init(&proj, None).unwrap();
-    let manifest = ProjectManifest::load(&proj).unwrap();
-    let fake_solc = common::fake_solc(tmp.path());
+    let PublishedCounter { proj, inputs, artifact_dir, .. } = published_counter(tmp.path());
 
-    // Publish a valid `default`-profile proved build matching `proj`.
-    let export_text = common::text("real-counter");
-    let parsed = export::parse(&export_text).unwrap();
-    let inputs = project::expected_source_inputs(&proj, &manifest).unwrap();
-    let out_root = proj.join(&manifest.out);
-    let artifact_dir = artifacts::build(
-        &Options {
-            export: &parsed,
-            export_bytes: export_text.as_bytes(),
-            out_root: &out_root,
-            solc: &fake_solc,
-            profile: Profile::Default,
-            proof: json!({ "status": artifacts::PROVED }),
-            inputs: inputs.clone(),
-        },
-        None,
-    )
-    .unwrap()
-    .dir;
-
-    let pkg = project::staged_package(&manifest.name);
+    let pkg = project::staged_package("counter");
 
     // 1. Default profile is current; optimized profile is stale with `"profile"` and preserved == true.
     let s_def = project::inspect_artifacts_with_profile(&artifact_dir, &inputs, &pkg, Some(Profile::Default));
@@ -525,25 +554,8 @@ fn mir_to_lean_term_renders_u8_u16_and_returns_none_for_multi_function_or_word_p
     assert!(verify::render_lean_mir_term(&multi_export, &multi_text).is_none());
 }
 
-// ============================================================================
-// Ignored end-to-end tests:
-// 1. `rfc0026_two_version_table_contracts_on_anvil`: needs ONLY pinned `solc` + `anvil` (`anvil.yml`).
-// 2. `concurrent_same_name_projects_match_isolated_builds` and
-//    `independent_verify_catches_all_five_substitutions_and_two_version_anvil_deployment`:
-//    exercise full Rattle + Bazel + Lean (`verification/check.sh`) + Anvil when bootstrapped Rattle is
-//    present, and skip gracefully under `--evm-only` CI (`anvil.yml`) where Bazel/Rattle are absent.
-// ============================================================================
-
-fn has_full_rattle_and_lean() -> bool {
-    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let rattle_bin = repo.join("vendor/rattle/rattle/build/rattle");
-    let bazel_ok = std::env::var_os("BARCHAN_BAZEL")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| repo.join(".toolchain/bin/bazel"))
-        .is_file();
-    let lean_ok = repo.join(".toolchain/lean/bin/lake").is_file() || repo.join(".toolchain/elan/bin/lake").is_file();
-    rattle_bin.is_file() && bazel_ok && lean_ok
-}
+// The ignored end-to-end tests. The first needs only solc and Anvil. Those in `full_toolchain` also need Rattle, Bazel
+// and Lean, and fail when one is missing; `anvil.yml`, which has none of them, passes `--skip full_toolchain::`.
 
 #[test]
 #[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
@@ -698,277 +710,301 @@ fn reseal_manifest_outputs(artifact_dir: &Path) {
     fs::write(artifact_dir.join("build.json"), artifacts::pretty(&manifest)).unwrap();
 }
 
-fn copy_dir_flat(src: &Path, dst: &Path) {
-    fs::create_dir_all(dst).unwrap();
-    for entry in fs::read_dir(src).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_file() {
-            fs::copy(entry.path(), dst.join(entry.file_name())).unwrap();
+mod full_toolchain {
+    use super::*;
+
+    use barchan::codegen::abi::keccak256;
+    use barchan::tools::anvil::Outcome;
+    use barchan::word::to_word;
+    use num_bigint::BigUint;
+
+    /// Panics with the way to install or skip when Rattle, Bazel or Lean is missing.
+    fn require_full_rattle_and_lean() {
+        let guidance = "run `scripts/setup-toolchain.sh --rattle --lean`, or pass `--skip full_toolchain::`";
+        let module = project::locate_module(None).unwrap_or_else(|e| panic!("{e:#}; {guidance}"));
+        let verification =
+            project::locate_verification(None, Some(&module)).unwrap_or_else(|e| panic!("{e:#}; {guidance}"));
+        let rattle = module.join("../vendor/rattle/rattle/build/rattle");
+        assert!(rattle.is_file(), "missing {}; {guidance}", rattle.display());
+        let runs = |tool: &Path| Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success());
+        let bazel = bazel_bin();
+        assert!(runs(&bazel), "cannot run {}; {guidance}", bazel.display());
+        let toolchain = verification.join("../.toolchain");
+        let lake = ["lean/bin/lake", "elan/bin/lake"].map(|p| toolchain.join(p));
+        assert!(lake.iter().any(|p| p.is_file()) || runs(Path::new("lake")), "missing Lean's `lake`; {guidance}");
+    }
+
+    /// Shuts down a standalone project's default per-project overlay Bazel server on drop so concurrent
+    /// overlay tests never leak idle Bazel JVMs.
+    struct ScopedOverlayWorkspace {
+        project_dir: PathBuf,
+        bazel: PathBuf,
+    }
+
+    impl ScopedOverlayWorkspace {
+        fn new(project_dir: &Path) -> Self {
+            Self { project_dir: project_dir.to_path_buf(), bazel: bazel_bin() }
         }
     }
-}
 
-#[test]
-#[ignore = "needs pinned Rattle, Bazel, Lean, solc, and Anvil (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
-fn concurrent_same_name_projects_match_isolated_builds() {
-    if !has_full_rattle_and_lean() {
-        eprintln!(
-            "skipping concurrent_same_name_projects_match_isolated_builds: bootstrapped Rattle/Bazel/Lean not present (--evm-only environment)"
-        );
-        return;
+    impl Drop for ScopedOverlayWorkspace {
+        fn drop(&mut self) {
+            let overlay_module = project::overlay_module_dir(&self.project_dir);
+            let module = overlay_module.canonicalize().unwrap_or(overlay_module);
+            Bazel::new(module, self.bazel.clone()).shutdown();
+            Bazel::new(self.project_dir.join(".barchan/workspace"), self.bazel.clone()).shutdown();
+        }
     }
-    let tmp = tempfile::tempdir().unwrap();
-    let base_iso_a = ScopedOutputBase::new(tmp.path(), "iso-a");
-    let base_iso_b = ScopedOutputBase::new(tmp.path(), "iso-b");
-    let base_conc_a = ScopedOutputBase::new(tmp.path(), "conc-a");
-    let base_conc_b = ScopedOutputBase::new(tmp.path(), "conc-b");
 
-    let iso_a = tmp.path().join("iso-a");
-    let iso_b = tmp.path().join("iso-b");
-    let conc_a = tmp.path().join("conc-a");
-    let conc_b = tmp.path().join("conc-b");
+    #[test]
+    #[ignore = "needs pinned Rattle, Bazel, Lean, solc, and Anvil (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
+    fn concurrent_same_name_projects_match_isolated_builds() {
+        require_full_rattle_and_lean();
 
-    write_u8_add_project(&iso_a, "my_counter", 17);
-    write_u8_add_project(&iso_b, "my_counter", 16);
-    write_u8_add_project(&conc_a, "my_counter", 17);
-    write_u8_add_project(&conc_b, "my_counter", 16);
+        let tmp = tempfile::tempdir().unwrap();
+        let base_iso = ScopedOutputBase::new(tmp.path(), "iso");
 
-    // 1. Isolated sequential builds.
-    for (dir, base) in [(&iso_a, &base_iso_a), (&iso_b, &base_iso_b)] {
-        let out = Command::new(BIN)
-            .args(["build", dir.to_str().unwrap(), "--bazel-output-base", base.as_str()])
+        let iso_a = tmp.path().join("iso-a");
+        let iso_b = tmp.path().join("iso-b");
+        let conc_a = tmp.path().join("conc-a");
+        let conc_b = tmp.path().join("conc-b");
+
+        write_u8_add_project(&iso_a, "my_counter", 17);
+        write_u8_add_project(&iso_b, "my_counter", 16);
+        write_u8_add_project(&conc_a, "my_counter", 17);
+        write_u8_add_project(&conc_b, "my_counter", 16);
+
+        let _guard_conc_a = ScopedOverlayWorkspace::new(&conc_a);
+        let _guard_conc_b = ScopedOverlayWorkspace::new(&conc_b);
+
+        // 1. Sequential reference builds sharing one isolated output base.
+        for dir in [&iso_a, &iso_b] {
+            build(dir, &["--bazel-output-base", base_iso.as_str()]);
+        }
+
+        // 2. Concurrent builds of two projects with the same crate name, each in its default `.barchan/workspace`.
+        std::thread::scope(|s| {
+            s.spawn(|| build(&conc_a, &[]));
+            s.spawn(|| build(&conc_b, &[]));
+        });
+        assert!(project::overlay_module_dir(&conc_a).is_dir(), "conc_a should populate .barchan/workspace/rattle");
+        assert!(project::overlay_module_dir(&conc_b).is_dir(), "conc_b should populate .barchan/workspace/rattle");
+
+        // 3. Artifacts must be byte-for-byte identical to isolated builds and distinct from each other.
+        let snap_iso_a = snapshot_dir(&iso_a.join("out/my_counter"));
+        let snap_iso_b = snapshot_dir(&iso_b.join("out/my_counter"));
+        let snap_conc_a = snapshot_dir(&conc_a.join("out/my_counter"));
+        let snap_conc_b = snapshot_dir(&conc_b.join("out/my_counter"));
+
+        assert_eq!(snap_conc_a, snap_iso_a, "concurrent build A drifted from isolated build A");
+        assert_eq!(snap_conc_b, snap_iso_b, "concurrent build B drifted from isolated build B");
+        assert_ne!(snap_conc_a["runtime.hex"], snap_conc_b["runtime.hex"], "x+17 and x+16 runtimes must differ");
+    }
+
+    /// The `verify` arguments for a contract deployed at `address`, building in `base`.
+    fn live<'a>(node: &'a Node, base: &'a ScopedOutputBase, address: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
+        let mut args = vec!["--rpc-url", node.url(), "--address", address, "--bazel-output-base", base.as_str()];
+        args.extend(extra);
+        args
+    }
+
+    #[test]
+    #[ignore = "needs pinned Rattle, Bazel, Lean, solc, and Anvil (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
+    fn independent_verify_catches_all_five_substitutions_and_two_version_anvil_deployment() {
+        require_full_rattle_and_lean();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let build_base = ScopedOutputBase::new(tmp.path(), "build");
+        let verify_base = ScopedOutputBase::new(tmp.path(), "verify");
+
+        let v1_proj = tmp.path().join("v1");
+        let v2_proj = tmp.path().join("v2");
+        let k1_proj = tmp.path().join("k1");
+        write_u8_add_project(&v1_proj, "my_counter", 17);
+        write_u8_add_project(&v2_proj, "my_counter", 16);
+        write_u8_add_project(&k1_proj, "custom_k1", 1);
+
+        let v1_opt_root = tmp.path().join("v1-opt-out");
+        let v1_opt_dir = v1_opt_root.join("my_counter");
+
+        // Build v1 (default), v1 (optimized), v2 (default), and custom_k1 (optimized) sharing one build output base.
+        for (dir, profile, out_opt) in [
+            (&v1_proj, "default", None),
+            (&v1_proj, "optimized", Some(&v1_opt_root)),
+            (&v2_proj, "default", None),
+            (&k1_proj, "optimized", None),
+        ] {
+            let mut args = vec!["--profile", profile, "--bazel-output-base", build_base.as_str()];
+            if let Some(out) = out_opt {
+                args.extend(["--out", out.to_str().unwrap()]);
+            }
+            build(dir, &args);
+        }
+
+        // Package v1 portable evidence bundle and check zero absolute paths inside evidence.json.
+        let v1_bundle = tmp.path().join("v1-evidence");
+        let ev_out = Command::new(BIN)
+            .args(["evidence", v1_proj.to_str().unwrap(), "--out", v1_bundle.to_str().unwrap(), "--format", "json"])
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "isolated build {} failed:\nstdout:\n{}\nstderr:\n{}",
-            dir.display(),
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+        assert_eq!(ev_out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&ev_out.stderr));
+        let ev_text = fs::read_to_string(v1_bundle.join("evidence.json")).unwrap();
+        assert!(!ev_text.contains(tmp.path().to_str().unwrap()), "evidence.json must contain zero absolute paths");
+        let ev_json: Value = serde_json::from_str(&ev_text).unwrap();
+        assert_eq!(ev_json["schema"], EVIDENCE_SCHEMA);
+        assert!(ev_json["identities"]["program"]["lean_mir_term"].as_str().unwrap().contains(".const .u8 17"));
 
-    // 2. Concurrent builds of two separate projects sharing the exact same crate name `my_counter`.
-    let (out_a, out_b) = std::thread::scope(|s| {
-        let ha = s.spawn(|| {
-            Command::new(BIN)
-                .args(["build", conc_a.to_str().unwrap(), "--bazel-output-base", base_conc_a.as_str()])
-                .output()
-                .unwrap()
-        });
-        let hb = s.spawn(|| {
-            Command::new(BIN)
-                .args(["build", conc_b.to_str().unwrap(), "--bazel-output-base", base_conc_b.as_str()])
-                .output()
-                .unwrap()
-        });
-        (ha.join().unwrap(), hb.join().unwrap())
-    });
-    assert!(out_a.status.success(), "concurrent build A failed:\n{}", String::from_utf8_lossy(&out_a.stderr));
-    assert!(out_b.status.success(), "concurrent build B failed:\n{}", String::from_utf8_lossy(&out_b.stderr));
+        // Start one disposable Anvil node and deploy v1 (default), v2 (default), and v1 (optimized).
+        let (_solc, anvil) = common::tools();
+        let node = Node::start_without_tracing(&anvil).unwrap();
+        let read_hex = |p: &Path| hex::decode(fs::read_to_string(p).unwrap().trim().trim_start_matches("0x")).unwrap();
+        let (v1_addr, _) = node.deploy(&read_hex(&v1_proj.join("out/my_counter/creation.hex"))).unwrap();
+        let (v2_addr, _) = node.deploy(&read_hex(&v2_proj.join("out/my_counter/creation.hex"))).unwrap();
+        let (v1_opt_addr, _) = node.deploy(&read_hex(&v1_opt_dir.join("creation.hex"))).unwrap();
 
-    // 3. Artifacts must be byte-for-byte identical to isolated builds and distinct from each other.
-    let snap_iso_a = snapshot_dir(&iso_a.join("out/my_counter"));
-    let snap_iso_b = snapshot_dir(&iso_b.join("out/my_counter"));
-    let snap_conc_a = snapshot_dir(&conc_a.join("out/my_counter"));
-    let snap_conc_b = snapshot_dir(&conc_b.join("out/my_counter"));
+        let inc_sel = &keccak256(b"increment(uint8)")[..4];
+        let encode_inc = |x: u64| -> Vec<u8> {
+            let mut cd = Vec::with_capacity(36);
+            cd.extend_from_slice(inc_sel);
+            cd.extend_from_slice(&to_word(&BigUint::from(x)));
+            cd
+        };
+        let word_bytes = |x: u64| -> Vec<u8> { to_word(&BigUint::from(x)).to_vec() };
 
-    assert_eq!(snap_conc_a, snap_iso_a, "concurrent build A drifted from isolated build A");
-    assert_eq!(snap_conc_b, snap_iso_b, "concurrent build B drifted from isolated build B");
-    assert_ne!(snap_conc_a["runtime.hex"], snap_conc_b["runtime.hex"], "x+17 and x+16 runtimes must differ");
-}
-
-#[test]
-#[ignore = "needs pinned Rattle, Bazel, Lean, solc, and Anvil (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
-fn independent_verify_catches_all_five_substitutions_and_two_version_anvil_deployment() {
-    if !has_full_rattle_and_lean() {
-        eprintln!(
-            "skipping independent_verify_catches_all_five_substitutions_and_two_version_anvil_deployment: bootstrapped Rattle/Bazel/Lean not present (--evm-only environment)"
-        );
-        return;
-    }
-    let tmp = tempfile::tempdir().unwrap();
-    let build_base_v1 = ScopedOutputBase::new(tmp.path(), "build-v1");
-    let build_base_v2 = ScopedOutputBase::new(tmp.path(), "build-v2");
-    let verify_base = ScopedOutputBase::new(tmp.path(), "verify");
-
-    let v1_proj = tmp.path().join("v1");
-    let v2_proj = tmp.path().join("v2");
-    write_u8_add_project(&v1_proj, "my_counter", 17);
-    write_u8_add_project(&v2_proj, "my_counter", 16);
-
-    // Build v1 (default), v1 (optimized), and v2 (default).
-    for (dir, profile, out_opt, base) in [
-        (&v1_proj, "default", None, &build_base_v1),
-        (&v1_proj, "optimized", Some(tmp.path().join("v1-opt-out")), &build_base_v1),
-        (&v2_proj, "default", None, &build_base_v2),
-    ] {
-        let mut cmd = Command::new(BIN);
-        cmd.args(["build", dir.to_str().unwrap(), "--profile", profile, "--bazel-output-base", base.as_str()]);
-        if let Some(ref o) = out_opt {
-            cmd.args(["--out", o.to_str().unwrap()]);
+        for addr in [&v1_addr, &v1_opt_addr] {
+            assert_eq!(node.call(addr, &encode_inc(238), 0).unwrap(), Outcome::Returned(word_bytes(255)));
+            assert_eq!(node.call(addr, &encode_inc(239), 0).unwrap(), Outcome::Reverted(vec![]));
         }
-        let out = cmd.output().unwrap();
-        assert!(
-            out.status.success(),
-            "build {} ({profile}) failed:\n{}",
-            dir.display(),
-            String::from_utf8_lossy(&out.stderr)
+        assert_eq!(node.call(&v2_addr, &encode_inc(239), 0).unwrap(), Outcome::Returned(word_bytes(255)));
+        assert_eq!(node.call(&v2_addr, &encode_inc(240), 0).unwrap(), Outcome::Reverted(vec![]));
+
+        // Baseline: v1 evidence verified against v1 sources AND live v1 deployment passes every checked claim!
+        // Also exercise EIP-55-style mixed-case hex digits in `--address`.
+        let v1_addr_mixed = mixed_case_address(&v1_addr);
+        let ok_report = tmp.path().join("baseline-report.json");
+        let base_out = run_verify_json(
+            &v1_proj,
+            &v1_bundle,
+            &[
+                "--rpc-url",
+                node.url(),
+                "--address",
+                &v1_addr_mixed,
+                "--require-lean-proof",
+                "--no-cache",
+                "--out",
+                ok_report.to_str().unwrap(),
+            ],
         );
+        assert_eq!(base_out.status.code(), Some(0), "{}", String::from_utf8_lossy(&base_out.stdout));
+        let base_json: Value = serde_json::from_slice(&fs::read(&ok_report).unwrap()).unwrap();
+        assert_eq!(base_json["schema"], VERIFICATION_SCHEMA);
+        assert_eq!(base_json["verdict"], "pass");
+        assert_pass(&base_json, &CLAIMS);
+        assert_eq!(
+            base_json["claims"]["verdict_mir_correspondence"]["details"]["lean_report_mir_term_exact_match"],
+            true
+        );
+        assert_eq!(base_json["claims"]["lean_runtime_proof"]["details"]["theorem"], "AutoProof.runtime_correct");
+
+        let copy_of = |build: &Path, name: &str| {
+            let dir = tmp.path().join(name);
+            common::copy_dir_flat(build, &dir);
+            dir
+        };
+        let v1_dir = v1_proj.join("out/my_counter");
+        let skip_lean = ["--skip-lean", "--bazel-output-base", verify_base.as_str()];
+
+        // Substitution 1: Stale MIR (replace v1 mir.txt with v2 mir.txt + refresh hashes).
+        let stale_mir_dir = copy_of(&v1_dir, "sub-stale-mir");
+        fs::copy(v2_proj.join("out/my_counter/mir.txt"), stale_mir_dir.join("mir.txt")).unwrap();
+        reseal_manifest_outputs(&stale_mir_dir);
+        let rep = assert_verify_fails(&v1_proj, &stale_mir_dir, &skip_lean);
+        assert_pass(&rep, &["artifact_integrity"]);
+        assert_claim(&rep, "verdict_mir_correspondence", "fail", "STALE_MIR");
+
+        // Substitution 2: Changed guard (mutate build.json proof.guard.functions requires_max 238 -> 239).
+        let bad_guard_dir = copy_of(&v1_dir, "sub-changed-guard");
+        edit_json_file(&bad_guard_dir.join("build.json"), |m| {
+            m["proof"]["guard"]["functions"][0]["requires_max"] = json!("239");
+        });
+        let rep = assert_verify_fails(&v1_proj, &bad_guard_dir, &skip_lean);
+        assert_claim(&rep, "guard_proof", "fail", "GUARD_MISMATCH");
+
+        // Substitution 3: Exchanged valid runtimes (v1 artifacts with v2's valid runtime.hex + refreshed hashes).
+        let swap_rt_dir = copy_of(&v1_dir, "sub-exchanged-runtime");
+        fs::copy(v2_proj.join("out/my_counter/runtime.hex"), swap_rt_dir.join("runtime.hex")).unwrap();
+        reseal_manifest_outputs(&swap_rt_dir);
+        let rep = assert_verify_fails(&v1_proj, &swap_rt_dir, &skip_lean);
+        assert_pass(&rep, &CLAIMS[..4]);
+        assert_claim(&rep, "artifact_reproduction", "fail", "RUNTIME_REPRODUCTION_MISMATCH");
+
+        // Substitution 4: Mislabeled profile (v1 optimized artifacts relabeled as `default` in build.json).
+        let bad_prof_dir = copy_of(&v1_opt_dir, "sub-mislabeled-profile");
+        edit_json_file(&bad_prof_dir.join("build.json"), |m| {
+            m["evm"] = artifacts::evm(Profile::Default);
+        });
+        let rep = assert_verify_fails(&v1_proj, &bad_prof_dir, &skip_lean);
+        assert_pass(&rep, &CLAIMS[..4]);
+        assert_claim(&rep, "artifact_reproduction", "fail", "PROFILE_MISMATCH");
+
+        // Substitution 5: Two-version live Anvil deployment test (RFC 0026):
+        // v2 (`x + 16`) is deployed on Anvil, while v1's completely unmodified, valid portable evidence is submitted!
+        let rep =
+            assert_verify_fails(&v1_proj, &v1_bundle, &live(&node, &verify_base, &v2_addr, &["--require-lean-proof"]));
+        assert_pass(&rep, &CLAIMS[..6]);
+        assert_claim(&rep, "deployment_check", "fail", "DEPLOYMENT_CODE_MISMATCH");
+        assert!(rep["claims"]["deployment_check"]["details"]["first_diff_offset"].is_u64());
+        assert_ne!(
+            rep["claims"]["deployment_check"]["details"]["expected_runtime_bytes_sha256"],
+            rep["claims"]["deployment_check"]["details"]["observed_deployed_bytes_sha256"]
+        );
+
+        // RFC 0027 Exercise 3a: Optimized custom project verified against its matching live deployment WITHOUT
+        // `--require-lean-proof` succeeds, passes `deployment_check`, and marks `lean_runtime_proof` unchecked.
+        let opt_unproved = run_verify_json(&v1_proj, &v1_opt_dir, &live(&node, &verify_base, &v1_opt_addr, &[]));
+        assert_eq!(opt_unproved.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&opt_unproved.stderr));
+        let opt_env = parse_json(&opt_unproved);
+        assert_eq!(opt_env["ok"], true);
+        assert_eq!(opt_env["verification_layer"]["lean_proof"], "unchecked");
+        let opt_rep = &opt_env["result"];
+        assert_eq!(opt_rep["verdict"], "pass");
+        assert_pass(opt_rep, &["deployment_check"]);
+        assert_claim(opt_rep, "lean_runtime_proof", "unchecked", "PROFILE_NOT_PROVED");
+
+        // RFC 0027 Exercise 3b: Requiring `--require-lean-proof` on the optimized custom project exits 8 (`fail`).
+        let opt_required_rep = assert_verify_fails(
+            &v1_proj,
+            &v1_opt_dir,
+            &live(&node, &verify_base, &v1_opt_addr, &["--require-lean-proof"]),
+        );
+        assert_pass(&opt_required_rep, &["deployment_check"]);
+        assert_claim(&opt_required_rep, "lean_runtime_proof", "fail", "PROFILE_NOT_PROVED");
+
+        // RFC 0027 Exercise 3c: Submitting the cached default `v1_bundle` against the optimized deployment exits 8
+        // with `DEPLOYMENT_CODE_MISMATCH` (a cached default proof can never satisfy an optimized deployment).
+        let cached_default_on_opt_rep = assert_verify_fails(
+            &v1_proj,
+            &v1_bundle,
+            &live(&node, &verify_base, &v1_opt_addr, &["--require-lean-proof"]),
+        );
+        assert_pass(&cached_default_on_opt_rep, &["lean_runtime_proof"]);
+        assert_claim(&cached_default_on_opt_rep, "deployment_check", "fail", "DEPLOYMENT_CODE_MISMATCH");
+
+        // Bind.lean regression check: a custom `k = 1` crate (`custom_k1`) built with `--profile optimized`
+        // must report `PROFILE_NOT_PROVED` rather than falling into the registered `counter` optimized theorem.
+        let k1_opt_dir = k1_proj.join("out/custom_k1");
+        let k1_opt_out = run_verify_json(&k1_proj, &k1_opt_dir, &["--bazel-output-base", verify_base.as_str()]);
+        assert_eq!(k1_opt_out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&k1_opt_out.stderr));
+        let k1_opt_env = parse_json(&k1_opt_out);
+        assert_eq!(k1_opt_env["verification_layer"]["lean_proof"], "unchecked");
+        assert_claim(&k1_opt_env["result"], "lean_runtime_proof", "unchecked", "PROFILE_NOT_PROVED");
+
+        let k1_req_rep = assert_verify_fails(
+            &k1_proj,
+            &k1_opt_dir,
+            &["--require-lean-proof", "--bazel-output-base", verify_base.as_str()],
+        );
+        assert_claim(&k1_req_rep, "lean_runtime_proof", "fail", "PROFILE_NOT_PROVED");
     }
-
-    // Package v1 portable evidence bundle and check zero absolute paths inside evidence.json.
-    let v1_bundle = tmp.path().join("v1-evidence");
-    let ev_out = Command::new(BIN)
-        .args(["evidence", v1_proj.to_str().unwrap(), "--out", v1_bundle.to_str().unwrap(), "--format", "json"])
-        .output()
-        .unwrap();
-    assert_eq!(ev_out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&ev_out.stderr));
-    let ev_text = fs::read_to_string(v1_bundle.join("evidence.json")).unwrap();
-    assert!(!ev_text.contains(tmp.path().to_str().unwrap()), "evidence.json must contain zero absolute paths");
-    let ev_json: Value = serde_json::from_str(&ev_text).unwrap();
-    assert_eq!(ev_json["schema"], EVIDENCE_SCHEMA);
-    assert!(ev_json["identities"]["program"]["lean_mir_term"].as_str().unwrap().contains(".const .u8 17"));
-
-    // Start one disposable Anvil node and deploy BOTH v1 and v2.
-    let (_solc, anvil) = common::tools();
-    let node = Node::start_without_tracing(&anvil).unwrap();
-    let read_hex = |p: &Path| hex::decode(fs::read_to_string(p).unwrap().trim().trim_start_matches("0x")).unwrap();
-    let (v1_addr, _) = node.deploy(&read_hex(&v1_proj.join("out/my_counter/creation.hex"))).unwrap();
-    let (v2_addr, _) = node.deploy(&read_hex(&v2_proj.join("out/my_counter/creation.hex"))).unwrap();
-
-    // Baseline: v1 evidence verified against v1 sources AND live v1 deployment passes every checked claim!
-    // Also exercise EIP-55-style mixed-case hex digits in `--address`.
-    let v1_addr_mixed = mixed_case_address(&v1_addr);
-    let ok_report = tmp.path().join("baseline-report.json");
-    let base_out = run_verify_json(
-        &v1_proj,
-        &v1_bundle,
-        &[
-            "--rpc-url",
-            node.url(),
-            "--address",
-            &v1_addr_mixed,
-            "--require-lean-proof",
-            "--no-cache",
-            "--out",
-            ok_report.to_str().unwrap(),
-        ],
-    );
-    assert_eq!(base_out.status.code(), Some(0), "{}", String::from_utf8_lossy(&base_out.stdout));
-    let base_json: Value = serde_json::from_slice(&fs::read(&ok_report).unwrap()).unwrap();
-    assert_eq!(base_json["schema"], VERIFICATION_SCHEMA);
-    assert_eq!(base_json["verdict"], "pass");
-    for claim in [
-        "artifact_integrity",
-        "source_proof",
-        "verdict_mir_correspondence",
-        "guard_proof",
-        "artifact_reproduction",
-        "lean_runtime_proof",
-        "deployment_check",
-    ] {
-        assert_eq!(base_json["claims"][claim]["status"], "pass", "baseline claim {claim}");
-    }
-    assert_eq!(base_json["claims"]["verdict_mir_correspondence"]["details"]["lean_report_mir_term_exact_match"], true);
-    assert_eq!(base_json["claims"]["lean_runtime_proof"]["details"]["theorem"], "AutoProof.runtime_correct");
-
-    // Substitution 1: Stale MIR (replace v1 mir.txt with v2 mir.txt + refresh hashes).
-    let stale_mir_dir = tmp.path().join("sub-stale-mir");
-    copy_dir_flat(&v1_proj.join("out/my_counter"), &stale_mir_dir);
-    fs::copy(v2_proj.join("out/my_counter/mir.txt"), stale_mir_dir.join("mir.txt")).unwrap();
-    reseal_manifest_outputs(&stale_mir_dir);
-    let rep =
-        assert_verify_fails(&v1_proj, &stale_mir_dir, &["--skip-lean", "--bazel-output-base", verify_base.as_str()]);
-    assert_eq!(rep["claims"]["artifact_integrity"]["status"], "pass");
-    assert_eq!(rep["claims"]["verdict_mir_correspondence"]["status"], "fail");
-    assert_eq!(rep["claims"]["verdict_mir_correspondence"]["code"], "STALE_MIR");
-
-    // Substitution 2: Changed guard (mutate build.json proof.guard.functions requires_max 238 -> 239).
-    let bad_guard_dir = tmp.path().join("sub-changed-guard");
-    copy_dir_flat(&v1_proj.join("out/my_counter"), &bad_guard_dir);
-    edit_json_file(&bad_guard_dir.join("build.json"), |m| {
-        m["proof"]["guard"]["functions"][0]["requires_max"] = json!("239");
-    });
-    let rep =
-        assert_verify_fails(&v1_proj, &bad_guard_dir, &["--skip-lean", "--bazel-output-base", verify_base.as_str()]);
-    assert_eq!(rep["claims"]["guard_proof"]["status"], "fail");
-    assert_eq!(rep["claims"]["guard_proof"]["code"], "GUARD_MISMATCH");
-
-    // Substitution 3: Exchanged valid runtimes (v1 artifacts with v2's valid runtime.hex + refreshed hashes).
-    let swap_rt_dir = tmp.path().join("sub-exchanged-runtime");
-    copy_dir_flat(&v1_proj.join("out/my_counter"), &swap_rt_dir);
-    fs::copy(v2_proj.join("out/my_counter/runtime.hex"), swap_rt_dir.join("runtime.hex")).unwrap();
-    reseal_manifest_outputs(&swap_rt_dir);
-    let rep =
-        assert_verify_fails(&v1_proj, &swap_rt_dir, &["--skip-lean", "--bazel-output-base", verify_base.as_str()]);
-    assert_eq!(rep["claims"]["artifact_integrity"]["status"], "pass");
-    assert_eq!(rep["claims"]["source_proof"]["status"], "pass");
-    assert_eq!(rep["claims"]["verdict_mir_correspondence"]["status"], "pass");
-    assert_eq!(rep["claims"]["guard_proof"]["status"], "pass");
-    assert_eq!(rep["claims"]["artifact_reproduction"]["status"], "fail");
-    assert_eq!(rep["claims"]["artifact_reproduction"]["code"], "RUNTIME_REPRODUCTION_MISMATCH");
-
-    // Substitution 4: Mislabeled profile (v1 optimized artifacts relabeled as `default` in build.json).
-    let bad_prof_dir = tmp.path().join("sub-mislabeled-profile");
-    copy_dir_flat(&tmp.path().join("v1-opt-out/my_counter"), &bad_prof_dir);
-    edit_json_file(&bad_prof_dir.join("build.json"), |m| {
-        m["evm"] = artifacts::evm(Profile::Default);
-    });
-    let rep =
-        assert_verify_fails(&v1_proj, &bad_prof_dir, &["--skip-lean", "--bazel-output-base", verify_base.as_str()]);
-    assert_eq!(rep["claims"]["artifact_integrity"]["status"], "pass");
-    assert_eq!(rep["claims"]["source_proof"]["status"], "pass");
-    assert_eq!(rep["claims"]["verdict_mir_correspondence"]["status"], "pass");
-    assert_eq!(rep["claims"]["guard_proof"]["status"], "pass");
-    assert_eq!(rep["claims"]["artifact_reproduction"]["status"], "fail");
-    assert_eq!(rep["claims"]["artifact_reproduction"]["code"], "PROFILE_MISMATCH");
-
-    // Substitution 5: Two-version live Anvil deployment test (RFC 0026):
-    // v2 (`x + 16`) is deployed on Anvil, while v1's completely unmodified, valid portable evidence is submitted!
-    let rep = assert_verify_fails(
-        &v1_proj,
-        &v1_bundle,
-        &[
-            "--rpc-url",
-            node.url(),
-            "--address",
-            &v2_addr,
-            "--require-lean-proof",
-            "--bazel-output-base",
-            verify_base.as_str(),
-        ],
-    );
-    for claim in [
-        "artifact_integrity",
-        "source_proof",
-        "verdict_mir_correspondence",
-        "guard_proof",
-        "artifact_reproduction",
-        "lean_runtime_proof",
-    ] {
-        assert_eq!(rep["claims"][claim]["status"], "pass", "v1 claim {claim} must pass");
-    }
-    assert_eq!(rep["claims"]["deployment_check"]["status"], "fail");
-    assert_eq!(rep["claims"]["deployment_check"]["code"], "DEPLOYMENT_CODE_MISMATCH");
-    assert!(rep["claims"]["deployment_check"]["details"]["first_diff_offset"].is_u64());
-    assert_ne!(
-        rep["claims"]["deployment_check"]["details"]["expected_runtime_bytes_sha256"],
-        rep["claims"]["deployment_check"]["details"]["observed_deployed_bytes_sha256"]
-    );
-
-    // Unsupported profile/family without `--require-lean-proof` reports `lean_runtime_proof` as `unchecked` (never conferring a proof!).
-    let opt_unproved = run_verify_json(
-        &v1_proj,
-        &tmp.path().join("v1-opt-out/my_counter"),
-        &["--bazel-output-base", verify_base.as_str()],
-    );
-    assert_eq!(opt_unproved.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&opt_unproved.stderr));
-    let opt_env = parse_json(&opt_unproved);
-    assert_eq!(opt_env["ok"], true);
-    assert_eq!(opt_env["verification_layer"]["lean_proof"], "unchecked");
-    let opt_rep = &opt_env["result"];
-    assert_eq!(opt_rep["verdict"], "pass");
-    assert_eq!(opt_rep["claims"]["lean_runtime_proof"]["status"], "unchecked");
-    assert_eq!(opt_rep["claims"]["lean_runtime_proof"]["code"], "PROFILE_NOT_PROVED");
 }

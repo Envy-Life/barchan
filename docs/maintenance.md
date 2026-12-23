@@ -4,7 +4,7 @@
 
 Barchan has no releases. `Cargo.toml` sets version `0.1.0` and `publish = false`, there are no tags, and only the latest commit on `main` is supported. Nothing is published to a package registry. A dated evidence report, such as [Wave 3's](../verification/evidence/wave-3/README.md), records what one revision showed; it is not a release.
 
-The repository is private, so the clone URL in the README works only for people with access. Making it public is an owner decision; see [owner-only actions](#owner-only-actions).
+The repository is public. Its settings are listed under [owner-only actions](#owner-only-actions).
 
 ## Supported platforms and versions
 
@@ -40,10 +40,14 @@ Nothing is stable yet, but these interfaces change only deliberately and visibly
 | --- | --- | --- |
 | CLI subcommands and flags | — | A change may break a command or flag when that improves the design. The same PR updates the README, the scripts and the skills; no alias keeps the old form. |
 | MIR export format | `barchan-mir N` (2 to 5) | The reader accepts every listed version. A new construct gets a new version, which the exporter writes only when a function needs it. |
-| `build.json` | `barchan.build/2`, `/3`, `/4` | A field change gets a new schema number. `verification/` binds only the schemas it knows, and rejects an unknown one with `SCHEMA_UNKNOWN`. |
+| `build.json` | `barchan.build/2`, `barchan.build/3`, `barchan.build/4`, `barchan.build/5` | A field change gets a new schema number. `verification/` binds only the schemas it knows, and rejects an unknown one with `SCHEMA_UNKNOWN`. |
+| A program's published sources | `barchan.sources/1` (`sources.json`), `barchan.meaning/1` (hashed for `meaning_sha256`, not written) | Both are derived again from the directory on reading, so a change makes older `barchan.build/5` directories unreadable. |
 | `EVM.json` and `CONTRACT` | `version` 1 or 2; `CONTRACT` lowers to version 2 | A declared crate's published plan is pinned byte for byte by `tests/declare.rs`. |
-| Deployment records | `barchan.deployment/1` | `replay.sh` requires this schema. |
-| Evidence and report files | `barchan.anvil-compare/2`, `barchan.opcodes/2`, `barchan.replay/2`, `barchan.swap-proof/1`, `barchan.benchmark/1`, `barchan.evidence/1` | Each `summary.json` keeps the run's revision, inputs and invocation under `provenance` and its result outside it; `evidence-report.sh` writes `report.json` (`barchan.evidence/1`), `benchmark` writes `barchan.benchmark/1`, and `check.sh --swap` writes `barchan.swap-proof/1`. Committed evidence changes only as [its README](../verification/evidence/README.md) describes. |
+| Standalone project & CLI JSON envelopes | `barchan.project/1`, `barchan.diagnostic/1`, `barchan.watch-event/1` | Documented in [diagnostics](diagnostics.md) and checked against the CLI and parser by `tests/doc_contracts.rs` and `scripts/check-docs.py`. |
+| Portable evidence, verification & reproducer bundles | `barchan.portable-evidence/1`, `barchan.portable-evidence/2`, `barchan.verification/1`, `barchan.repro/1` | `barchan evidence` writes `barchan.portable-evidence/1`, or `barchan.portable-evidence/2` for a `.barchan` program, `barchan verify` writes `barchan.verification/1`, and `barchan diff` / `replay` use `barchan.repro/1`. |
+| Deployment records | `barchan.deployment/1`, `barchan.deployments/1` | Single-contract `SCENARIOS` runs write `barchan.deployment/1` (required by `verification/replay.sh`); multi-contract `SETS` / `test-deployments` runs write `barchan.deployments/1`. |
+| Proofs against a `SPEC` | `barchan.spec-report/1`, `barchan.spec-proof/2`, `barchan.spec-replay/1` | `verification/spec.sh` writes a `barchan.spec-report/1`, which `barchan verify` reads, and with `--save` a proof whose `proof.json` is `barchan.spec-proof/2`. A saved proof with an unknown schema is refused with `PROOF_INVALID`. `spec-replay.sh` writes `barchan.spec-replay/1`. |
+| Evidence and report files | `barchan.runtime-proof/1`, `barchan.swap-proof/1`, `barchan.exchange-proof/1`, `barchan.vault-proof/1`, `barchan.anvil-compare/2`, `barchan.opcodes/2`, `barchan.replay/2`, `barchan.benchmark/1`, `barchan.evidence/1` | Each `summary.json` keeps the run's revision, inputs and invocation under `provenance` and its result outside it; `check.sh` writes `barchan.runtime-proof/1`, `barchan.swap-proof/1` (`--swap`), `barchan.exchange-proof/1` (`--exchange`) or `barchan.vault-proof/1` (`--vault`), `evidence-report.sh` writes `report.json` (`barchan.evidence/1`), and `benchmark` writes `barchan.benchmark/1`. Committed evidence changes only as [its README](../verification/evidence/README.md) describes. |
 | Names from before [RFC 0028](rfcs/0028-barchan.md) | — | Every reader rejects the former manifest, schemas, MIR header and environment variables, writes nothing, and names [the migration guide](migrating-to-barchan.md). `scripts/check-names.py` keeps the former name out of the tree. |
 | Library API (`barchan::…`) | — | Serves only this repository's CLI and tests, so it exposes what they use and nothing more. A change may move or remove a path; the same PR updates every caller, with no re-export or deprecated alias for the old one. |
 

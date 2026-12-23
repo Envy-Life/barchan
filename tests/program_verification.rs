@@ -2,8 +2,7 @@
 //!
 //! The tests that aren't ignored run with a fake solc, whose bytecode is a digest of its input, and a stand-in for
 //! `verification/spec.sh`. They check what `verify` does with each answer, not whether an answer is right. The ignored
-//! ones use the pinned tools: the first solc and Anvil, the others also Lean or Rattle, and those two return early where
-//! that is not installed.
+//! ones use the pinned tools: the first solc and Anvil, and those in `full_toolchain` also Lean or Rattle.
 
 mod common;
 
@@ -513,95 +512,102 @@ fn a_live_deployment_of_another_tariff_is_caught_under_both_profiles() {
     });
 }
 
-#[test]
-#[ignore = "needs the pinned solc, Anvil and Lean (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
-fn the_proof_of_a_tariff_holds_for_it_alone() {
-    if !["lean", "elan"].iter().any(|d| common::repo(".toolchain").join(d).join("bin/lake").is_file()) {
-        eprintln!("skipped: Lean is not installed (scripts/setup-toolchain.sh --lean)");
-        return;
-    }
-    let (first, second) = two_tariffs("default");
-    let run = |ws: &Workspace, script: &Path, args: &[&str]| {
-        let out = Command::new(script).args(args).current_dir(ws.dir.path()).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    };
-    // The first run of spec.sh in a checkout checks the whole Lean project, which takes minutes. Later ones reuse that.
-    let verification = first.path("lean");
-    first.write("lean/check.sh", "");
-    common::write_executable(
-        &verification.join("spec.sh"),
-        &format!("#!/bin/sh\nexec '{}' \"$@\" --jobs 2\n", common::repo("verification/spec.sh").display()),
-    );
-    let required = ["--require-lean-proof", "--verification", verification.to_str().unwrap()];
-    let save = ["out/tariff", "--spec", "tariff/SPEC", "--out", "report", "--save", "saved"];
-    run(&first, &verification.join("spec.sh"), &save);
+mod full_toolchain {
+    use super::*;
 
-    let lean = |ws: &Workspace, evidence: &str| {
-        let report = verify_report(ws, &[&["verify", "tariff", "--evidence", evidence], &required[..]].concat());
-        (outcome(&report, "lean_runtime_proof"), report["claims"]["lean_runtime_proof"]["details"]["proof"].clone())
-    };
-    // Bundles whose digests are right and whose proof is not that of this build.
-    let bundle = |name: &str, edit: &dyn Fn(&Path)| {
-        first.ok(&["evidence", "tariff", "--out", name, "--proof", "saved"]);
-        edit(&first.path(name).join("proof"));
-        reseal(&first.path(name));
-    };
-    bundle("bundle", &|_| {});
-    bundle("stale", &|proof| {
-        let mut head = common::read_json(&proof.join("proof.json"));
-        head["runtime_bytes_sha256"] = "0".repeat(64).into();
-        common::write_json(&proof.join("proof.json"), &head);
-    });
-    bundle("missing", &|proof| fs::remove_file(proof.join("Call0.part")).unwrap());
-    // Each file is a valid certificate, but for another part of the calls.
-    bundle("rejected", &|proof| {
-        fs::copy(proof.join("Call1.part"), proof.join("Call0.part")).unwrap();
-    });
+    /// Ends the message of a test whose tool is missing.
+    const SKIP: &str = "or pass `--skip full_toolchain::`";
 
-    std::thread::scope(|s| {
-        s.spawn(|| substitute_deployment("optimized", &required, is("pass", "")));
-        s.spawn(|| {
-            assert_eq!(lean(&first, "bundle"), (is("pass", ""), json!("replayed")));
-            assert_eq!(lean(&first, "stale").0, is("fail", "PROOF_RUNTIME"));
-            assert_eq!(lean(&first, "missing").0, is("fail", "PROOF_MISSING"));
-            assert_eq!(lean(&first, "rejected").0, is("fail", "PROOF_REJECTED"));
+    #[test]
+    #[ignore = "needs the pinned solc, Anvil and Lean (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
+    fn the_proof_of_a_tariff_holds_for_it_alone() {
+        let lake = ["lean", "elan"].map(|d| common::repo(".toolchain").join(d).join("bin/lake"));
+        assert!(
+            lake.iter().any(|p| p.is_file()),
+            "missing Lean's `lake`; run `scripts/setup-toolchain.sh --lean`, {SKIP}"
+        );
+        let (first, second) = two_tariffs("default");
+        let run = |ws: &Workspace, script: &Path, args: &[&str]| {
+            let out = Command::new(script).args(args).current_dir(ws.dir.path()).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        // The first run of spec.sh in a checkout checks the whole Lean project, which takes minutes. Later ones reuse that.
+        let verification = first.path("lean");
+        first.write("lean/check.sh", "");
+        common::write_executable(
+            &verification.join("spec.sh"),
+            &format!("#!/bin/sh\nexec '{}' \"$@\" --jobs 2\n", common::repo("verification/spec.sh").display()),
+        );
+        let required = ["--require-lean-proof", "--verification", verification.to_str().unwrap()];
+        let save = ["out/tariff", "--spec", "tariff/SPEC", "--out", "report", "--save", "saved"];
+        run(&first, &verification.join("spec.sh"), &save);
+
+        let lean = |ws: &Workspace, evidence: &str| {
+            let report = verify_report(ws, &[&["verify", "tariff", "--evidence", evidence], &required[..]].concat());
+            (outcome(&report, "lean_runtime_proof"), report["claims"]["lean_runtime_proof"]["details"]["proof"].clone())
+        };
+        // Bundles whose digests are right and whose proof is not that of this build.
+        let bundle = |name: &str, edit: &dyn Fn(&Path)| {
+            first.ok(&["evidence", "tariff", "--out", name, "--proof", "saved"]);
+            edit(&first.path(name).join("proof"));
+            reseal(&first.path(name));
+        };
+        bundle("bundle", &|_| {});
+        bundle("stale", &|proof| {
+            let mut head = common::read_json(&proof.join("proof.json"));
+            head["runtime_bytes_sha256"] = "0".repeat(64).into();
+            common::write_json(&proof.join("proof.json"), &head);
         });
-        // The second Tariff's build is consistent, and does not do what the specification says.
-        s.spawn(|| assert_eq!(lean(&second, "out/tariff"), (is("fail", "PROOF_DIFFERS"), json!("searched"))));
-    });
-}
+        bundle("missing", &|proof| fs::remove_file(proof.join("Call0.part")).unwrap());
+        // Each file is a valid certificate, but for another part of the calls.
+        bundle("rejected", &|proof| {
+            fs::copy(proof.join("Call1.part"), proof.join("Call0.part")).unwrap();
+        });
 
-#[test]
-#[ignore = "needs pinned Rattle, Bazel and solc (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
-fn the_items_of_a_program_are_proved_again() {
-    let bazel = common::repo(".toolchain/bin/bazel");
-    if !common::repo("vendor/rattle/rattle/build/rattle").is_file() || !bazel.is_file() {
-        eprintln!("skipped: Rattle is not bootstrapped (scripts/setup-toolchain.sh --rattle)");
-        return;
+        std::thread::scope(|s| {
+            s.spawn(|| substitute_deployment("optimized", &required, is("pass", "")));
+            s.spawn(|| {
+                assert_eq!(lean(&first, "bundle"), (is("pass", ""), json!("replayed")));
+                assert_eq!(lean(&first, "stale").0, is("fail", "PROOF_RUNTIME"));
+                assert_eq!(lean(&first, "missing").0, is("fail", "PROOF_MISSING"));
+                assert_eq!(lean(&first, "rejected").0, is("fail", "PROOF_REJECTED"));
+            });
+            // The second Tariff's build is consistent, and does not do what the specification says.
+            s.spawn(|| assert_eq!(lean(&second, "out/tariff"), (is("fail", "PROOF_DIFFERS"), json!("searched"))));
+        });
     }
-    let mut ws = Workspace::new();
-    ws.solc = common::tools().0;
-    let dir = proved_batch(&ws);
-    let (bazel, module) = (bazel.to_str().unwrap().to_owned(), common::repo("rattle"));
-    let verify = |evidence: &str| {
-        let tools = ["--skip-lean", "--bazel", &bazel, "--module", module.to_str().unwrap()];
-        verify_report(&ws, &[&["verify", "rattle/examples/batch", "--evidence", evidence], &tools[..]].concat())
-    };
-    let report = verify("out/batch");
-    for claim in [&RATTLE_CLAIMS[..], &["artifact_integrity", "artifact_reproduction"]].concat() {
-        assert_eq!(outcome(&report, claim), is("pass", ""), "{claim}: {report:#}");
+
+    #[test]
+    #[ignore = "needs pinned Rattle, Bazel and solc (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
+    fn the_items_of_a_program_are_proved_again() {
+        let bazel = common::repo(".toolchain/bin/bazel");
+        for tool in [&common::repo("vendor/rattle/rattle/build/rattle"), &bazel] {
+            assert!(tool.is_file(), "missing {}; run `scripts/setup-toolchain.sh --rattle`, {SKIP}", tool.display());
+        }
+        let mut ws = Workspace::new();
+        ws.solc = common::tools().0;
+        let dir = proved_batch(&ws);
+        let (bazel, module) = (bazel.to_str().unwrap().to_owned(), common::repo("rattle"));
+        let verify = |evidence: &str| {
+            let tools = ["--skip-lean", "--bazel", &bazel, "--module", module.to_str().unwrap()];
+            verify_report(&ws, &[&["verify", "rattle/examples/batch", "--evidence", evidence], &tools[..]].concat())
+        };
+        let report = verify("out/batch");
+        for claim in [&RATTLE_CLAIMS[..], &["artifact_integrity", "artifact_reproduction"]].concat() {
+            assert_eq!(outcome(&report, claim), is("pass", ""), "{claim}: {report:#}");
+        }
+        // A record of another guard proof, in a manifest that is otherwise consistent.
+        copy_flat(&dir, &ws.path("guard"));
+        let mut m = common::manifest(&dir);
+        m["proof"]["guard"]["sha256"] = "0".repeat(64).into();
+        common::write_manifest(&ws.path("guard"), &m);
+        let report = verify("guard");
+        assert_eq!(outcome(&report, "guard_proof"), is("fail", "GUARD_MISMATCH"));
+        assert_eq!(report["failed_claims"], json!(["guard_proof"]));
+        // An edited proof file of the shared crate makes the record stale.
+        ws.edit("rattle/examples/batch_lib/ledger.barchan", "\n", "\n\n");
+        let report = verify("out/batch");
+        assert_eq!(outcome(&report, "source_proof"), is("fail", "STALE_SOURCES"));
+        assert_eq!(outcome(&report, "artifact_reproduction"), is("fail", "STALE_SOURCES"));
     }
-    // A record of another guard proof, in a manifest that is otherwise consistent.
-    copy_flat(&dir, &ws.path("guard"));
-    let mut m = common::manifest(&dir);
-    m["proof"]["guard"]["sha256"] = "0".repeat(64).into();
-    common::write_manifest(&ws.path("guard"), &m);
-    let report = verify("guard");
-    assert_eq!(outcome(&report, "guard_proof"), is("fail", "GUARD_MISMATCH"));
-    assert_eq!(report["failed_claims"], json!(["guard_proof"]));
-    // An edited proof file of the shared crate makes the record stale.
-    ws.edit("rattle/examples/batch_lib/ledger.barchan", "\n", "\n\n");
-    let report = verify("out/batch");
-    assert_eq!(outcome(&report, "source_proof"), is("fail", "STALE_SOURCES"));
-    assert_eq!(outcome(&report, "artifact_reproduction"), is("fail", "STALE_SOURCES"));
 }

@@ -1,6 +1,6 @@
 # RFC 0018 · Wave 4 · Swap two Rattle tokens in one transaction
 
-**Status** Proposed · **Date** 2026-12-21 · **Baseline** `4bd6f18` · **Builds on** [Wave 3](0017-wave-3-contract-authoring.md) and [RFC 0007](0007-erc20.md)
+**Status** Implemented (merged, #30–#36; extended in [Wave 5](0020-wave-5-swap-verification.md) and [Wave 6](0024-wave-6-exchange-lifecycle.md)) · **Date** 2026-12-21 · **Baseline** `4bd6f18` · **Builds on** [Wave 3](0017-wave-3-contract-authoring.md) and [RFC 0007](0007-erc20.md)
 
 A trader approves a pool to spend 100 X. With reserves of 1,000 X and 10,000 Y, one call should exchange 100 X for 906 Y. If the trader asks for at least 907 Y, both the tokens and the allowance stay put.
 
