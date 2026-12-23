@@ -29,9 +29,10 @@
 //! the runtime carries no metadata hash. `storageLayout`'s `astId` is the field's index among the declared fields,
 //! since no AST exists, and an enum's type identifier has no AST number.
 //!
-//! **`bytesN` in a program's storage.** Every field takes a whole word, and a program keeps a `bytesN` in the word's
-//! high bytes, where Solidity uses the low ones. A field's `offset` says so. A mapping's value has no offset, so its
-//! type is `bytes32`, the padded word that is really there.
+//! **Layout rules of a program.** `layout packed` is Solidity's layout, and the object is solc's. Under `layout whole` a
+//! word field has a slot of its own and an `intN` or `bytesN` fills it, so the object has `"layoutRule": "whole"`, and
+//! each such field `"packing": "whole"`. A `bytesN` is then in the slot's high bytes, as the field's `offset` says. A
+//! mapping's value has no offset, so its type is `bytes32`, the padded word that is really there.
 //!
 //! **Chosen slots and contract types.** A field `at` a slot is listed with that slot, in decimal as solc writes every
 //! slot, and in slot order. A contract type is `contract Name`, whose identifier has no AST number either.
@@ -52,7 +53,7 @@ use crate::codegen::{self, yul};
 use crate::contract::Field;
 use crate::declare;
 use crate::declare::origins::{BodyOrigins, Origins, Span};
-use crate::lang::ir::{self, Program, Ty};
+use crate::lang::ir::{Program, Region};
 use crate::lang::publish;
 use crate::mir::ir::IntTy;
 use crate::tools::solc::{self, Mapped, MappedCode, Profile};
@@ -101,8 +102,8 @@ pub fn artifact(p: &Published, source: Option<(&str, &str)>, solc: &Path) -> Res
     let mapped = solc::compile_mapped(solc, source_name, &object, &annotated, p.profile)?;
     check_mapped(&mapped, crate_name, &p.creation, &p.runtime, p.profile)?;
     let methods = p.abi.functions.iter().map(|f| (f.signature(), hex::encode(f.selector()).into())).collect();
-    let fields = state_fields(p.wrapper.as_ref());
-    assemble(Parts { object: &object, source_name, content, abi, mapped, methods, fields, profile: p.profile })
+    let layout = storage_layout(state_fields(p.wrapper.as_ref()), &format!("{source_name}:{object}"));
+    assemble(Parts { object: &object, source_name, content, abi, mapped, methods, layout, profile: p.profile })
 }
 
 /// `artifact` for the published program `p`. Its maps point into the published Yul.
@@ -110,6 +111,7 @@ pub fn program_artifact(p: &publish::Published, solc: &Path) -> Result<Value> {
     let source_name = format!("{}.yul", p.name);
     let mapped = solc::compile_mapped(solc, &source_name, p.object(), &map_lines(&source_name, p.yul()), p.profile)?;
     check_mapped(&mapped, &p.name, &p.creation, &p.runtime, p.profile)?;
+    let contract = format!("{source_name}:{}", p.object());
     let mut artifact = assemble(Parts {
         object: p.object(),
         source_name: &source_name,
@@ -117,9 +119,10 @@ pub fn program_artifact(p: &publish::Published, solc: &Path) -> Result<Value> {
         abi: publish::abi(&p.program),
         mapped,
         methods: method_identifiers(&p.program),
-        fields: program_fields(&p.program),
+        layout: publish::storage_layout(&p.program, Region::Persistent, &contract),
         profile: p.profile,
     })?;
+    artifact["transientStorageLayout"] = publish::storage_layout(&p.program, Region::Transient, &contract);
     if !p.program.children.is_empty() {
         artifact["children"] = p.program.children.iter().map(|c| child(&source_name, c)).collect();
     }
@@ -135,7 +138,8 @@ fn child(source_name: &str, program: &Program) -> Value {
         "contractName": program.name,
         "abi": publish::abi(program),
         "methodIdentifiers": method_identifiers(program),
-        "storageLayout": storage_layout(program_fields(program), &contract),
+        "storageLayout": publish::storage_layout(program, Region::Persistent, &contract),
+        "transientStorageLayout": publish::storage_layout(program, Region::Transient, &contract),
         "children": children,
     })
 }
@@ -240,14 +244,14 @@ struct Parts<'a> {
     abi: Value,
     mapped: Mapped,
     methods: Map<String, Value>,
-    fields: Vec<StateField>,
+    /// solc's `storageLayout`.
+    layout: Value,
     profile: Profile,
 }
 
 fn assemble(parts: Parts) -> Result<Value> {
-    let Parts { object, source_name, content, abi, mapped, methods, fields, profile } = parts;
+    let Parts { object, source_name, content, abi, mapped, methods, layout, profile } = parts;
     let runtime_map = map_switch(&mapped.runtime, &methods)?;
-    let contract = format!("{source_name}:{object}");
     let code = |c: &MappedCode| json!({ "object": format!("0x{}", hex::encode(&c.code)), "sourceMap": c.source_map, "linkReferences": {} });
     let mut deployed = code(&mapped.runtime);
     deployed["sourceMap"] = runtime_map.into();
@@ -260,7 +264,7 @@ fn assemble(parts: Parts) -> Result<Value> {
         "bytecode": code(&mapped.creation),
         "deployedBytecode": deployed,
         "methodIdentifiers": methods,
-        "storageLayout": storage_layout(fields, &contract),
+        "storageLayout": layout,
         "sources": { source_name: { "id": 0, "content": content, "sha256": sha256_hex(content.as_bytes()) } },
         "compiler": {
             "name": "barchan",
@@ -305,45 +309,12 @@ struct WordType {
     id: String,
     label: String,
     bytes: u16,
-    /// Whether the value fills the word's high bytes instead of its low ones.
-    left_aligned: bool,
 }
 
 impl WordType {
     /// The type that Solidity spells `label`.
     fn elementary(label: String, bytes: u16) -> WordType {
-        WordType { id: format!("t_{label}"), label, bytes, left_aligned: false }
-    }
-
-    /// `ty` as a word type of the program.
-    fn of(program: &Program, ty: &Ty) -> WordType {
-        let bytes = match ty {
-            Ty::Uint(bits) | Ty::Int(bits) => bits / 8,
-            Ty::Bool => 1,
-            Ty::Address => 20,
-            Ty::Bytes(n) => {
-                return WordType { left_aligned: true, ..WordType::elementary(program.abi_name(ty), u16::from(*n)) };
-            }
-            Ty::Enum(i) => {
-                let id = format!("t_enum({})", program.enums[*i].name);
-                return WordType { id, label: program.internal_name(ty), bytes: 1, left_aligned: false };
-            }
-            Ty::Contract(i) => {
-                let id = format!("t_contract({})", program.contracts[*i]);
-                return WordType { id, label: program.internal_name(ty), bytes: 20, left_aligned: false };
-            }
-            Ty::DynBytes
-            | Ty::String
-            | Ty::Struct(_)
-            | Ty::Array(..)
-            | Ty::List(_)
-            | Ty::Map(..)
-            | Ty::Unit
-            | Ty::Tuple(_) => {
-                unreachable!("storage holds word types")
-            }
-        };
-        WordType::elementary(program.abi_name(ty), bytes)
+        WordType { id: format!("t_{label}"), label, bytes }
     }
 }
 
@@ -380,19 +351,6 @@ fn state_fields(wrapper: Option<&Wrapper>) -> Vec<StateField> {
     }
 }
 
-/// The program's storage, base contracts' fields included.
-fn program_fields(program: &Program) -> Vec<StateField> {
-    let field = |f: &ir::Field| {
-        let mut ty = WordType::of(program, &f.ty);
-        if ty.left_aligned && !f.keys.is_empty() {
-            ty = WordType::elementary("bytes32".to_owned(), 32);
-        }
-        let keys = f.keys.iter().map(|k| WordType::of(program, k)).collect();
-        StateField { name: f.name.clone(), root: f.slot.clone(), keys, ty }
-    };
-    program.storage.iter().map(field).collect()
-}
-
 /// solc's `storageLayout` for `fields`, in slot order.
 fn storage_layout(fields: Vec<StateField>, contract: &str) -> Value {
     let mut types = Map::new();
@@ -400,10 +358,9 @@ fn storage_layout(fields: Vec<StateField>, contract: &str) -> Value {
         .into_iter()
         .enumerate()
         .map(|(id, StateField { name, root, keys, ty })| {
-            let offset = if ty.left_aligned { 32 - ty.bytes } else { 0 };
             let (ty, _) = storage_type(&keys, &ty, &mut types);
             let entry = json!({
-                "astId": id, "contract": contract, "label": name, "offset": offset, "slot": root.to_string(),
+                "astId": id, "contract": contract, "label": name, "offset": 0, "slot": root.to_string(),
                 "type": ty,
             });
             (root, entry)
@@ -418,7 +375,7 @@ fn storage_layout(fields: Vec<StateField>, contract: &str) -> Value {
 /// identifier and label.
 fn storage_type(keys: &[WordType], ty: &WordType, types: &mut Map<String, Value>) -> (String, String) {
     let Some((key, rest)) = keys.split_first() else {
-        let WordType { id, label, bytes, .. } = ty;
+        let WordType { id, label, bytes } = ty;
         types.insert(id.clone(), json!({ "encoding": "inplace", "label": label, "numberOfBytes": bytes.to_string() }));
         return (id.clone(), label.clone());
     };
@@ -544,7 +501,7 @@ mod tests {
                       \x20   storage peers: IPeer => uint256;\n}\n";
         let dir = tempfile::TempDir::new().unwrap();
         std::fs::write(dir.path().join("contract.barchan"), source.replace("{}", &"ff".repeat(31))).unwrap();
-        let layout = storage_layout(program_fields(&publish::read(dir.path()).unwrap()), "c.yul:C");
+        let layout = publish::storage_layout(&publish::read(dir.path()).unwrap(), Region::Persistent, "c.yul:C");
         let at = |i: usize| {
             let e = &layout["storage"][i];
             [&e["label"], &e["slot"], &e["type"]].map(|v| v.as_str().unwrap().to_owned())

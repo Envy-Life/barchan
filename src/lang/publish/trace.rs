@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use super::describe::{Calls, created, implementation};
+use super::describe::{Calls, created, implementation, parameter_types};
 use super::meaning::{Meaning, meanings};
 use super::{Published, coverage, plain, source_digests, sources_json, unproved, unproved_functions};
 use crate::artifacts::{PROVED, sha256_hex};
@@ -34,13 +34,38 @@ fn key(program: &Program, f: FnId) -> Key<'_> {
     (&program.sources.file(f.span).path, plain(&f.name))
 }
 
-/// The function's plain name, with its file when another function has that name.
+/// The function's plain name with its parameter types, which tell overloads apart.
+fn typed_name(program: &Program, f: FnId) -> String {
+    plain(&program.functions[f].name) + &parameter_types(program, f)
+}
+
+/// The function's plain name, with its file or parameter types when another function has that name.
 fn label(program: &Program, f: FnId) -> String {
     let (file, name) = key(program, f);
-    match (0..program.functions.len()).filter(|g| key(program, *g).1 == name).count() {
-        1 => name,
-        _ => format!("{file}:{name}"),
+    let only = |same: &dyn Fn(FnId) -> bool| (0..program.functions.len()).filter(|g| same(*g)).count() == 1;
+    let typed = typed_name(program, f);
+    if only(&|g| key(program, g).1 == name) {
+        name
+    } else if only(&|g| key(program, g) == (file, name.clone())) {
+        format!("{file}:{name}")
+    } else if only(&|g| typed_name(program, g) == typed) {
+        typed
+    } else {
+        format!("{file}:{typed}")
     }
+}
+
+/// What function `f` of `old` is in `new`: the one with its file, name and parameter types, or else the only one with
+/// its file and name in both.
+fn counterpart(old: &Program, f: FnId, new: &Program) -> Option<FnId> {
+    let named = |program: &Program| -> Vec<FnId> {
+        (0..program.functions.len()).filter(|g| key(program, *g) == key(old, f)).collect()
+    };
+    let now = named(new);
+    if let Some(same) = now.iter().find(|g| typed_name(new, **g) == typed_name(old, f)) {
+        return Some(*same);
+    }
+    if let ([g], 1) = (now.as_slice(), named(old).len()) { Some(*g) } else { None }
 }
 
 fn labels(program: &Program, functions: impl IntoIterator<Item = FnId>) -> Vec<String> {
@@ -63,12 +88,12 @@ fn split(query: &str) -> (Option<&str>, String) {
     (file, plain(name))
 }
 
-/// The function of the build, in the given file if any, whose plain name `matches`.
+/// The function of the build, in the given file if any, whose plain name `matches`, alone or with its parameter types.
 fn find(program: &Program, query: &str, matches: impl Fn(&str, &str) -> bool) -> Result<Option<FnId>> {
     let (file, name) = split(query);
     let one = |f: &FnId| {
         let (path, own) = key(program, *f);
-        file.is_none_or(|file| file == path) && matches(&own, &name)
+        file.is_none_or(|file| file == path) && (matches(&own, &name) || matches(&typed_name(program, *f), &name))
     };
     let found: Vec<FnId> = (0..program.functions.len()).filter(one).collect();
     match found.as_slice() {
@@ -115,7 +140,8 @@ fn resolve<'a>(program: &'a Program, query: &str) -> Result<Option<Named<'a>>> {
     if let Some(i) = program.items.iter().position(|i| i.name == query) {
         return Ok(Some(Named::Item(i)));
     }
-    function(&|own, name| own.rsplit_once('.').is_some_and(|(_, last)| last == name))
+    // An owner has no dot in its name, but a parameter type may.
+    function(&|own, name| own.split_once('.').is_some_and(|(_, last)| last == name))
 }
 
 /// Why no function or item of the build has the name `query`: what the sources declare by it, if anything.
@@ -128,8 +154,11 @@ fn not_found(built: &Published, query: &str) -> Result<Diagnostic> {
         .iter()
         .zip(&loaded.sources.files)
         .filter(|(_, source)| file.is_none_or(|f| f == source.path))
-        .find_map(|(parsed, source)| Some((kind(parsed, &name)?, &source.path)));
+        .find_map(|(parsed, source)| Some((kind(parsed, name.split('(').next()?)?, &source.path)));
     let why = match declared {
+        Some(("function", path)) if name.contains('(') => format!(
+            "is no function that was built: that function of {path} has other parameter types, or no entry point reaches it"
+        ),
         Some(("function", path)) => format!("is a function of {path} that no entry point reaches, so it is not built"),
         Some((kind, path)) => format!("is {kind} in {path}, not a function"),
         None => "is not in it".to_owned(),
@@ -247,8 +276,7 @@ fn compare(built: &Published, old: &Version, f: FnId, current: &Current) -> Valu
     let new = Version::new(child.unwrap_or(current.program));
     // A contract that is no longer created runs nothing.
     let runs = !is_child || child.is_some();
-    let same_key = |g: &FnId| key(new.program, *g) == key(old.program, f);
-    let now = (0..new.program.functions.len()).filter(|_| runs).find(same_key);
+    let now = if runs { counterpart(old.program, f, new.program) } else { None };
     let before = old.described(f);
     let after = now.map(|g| new.described(g));
     let compared = |field: &str| after.as_ref().map_or("not reached", |after| same(before[field] == after[field]));

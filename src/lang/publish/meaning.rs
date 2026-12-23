@@ -11,11 +11,12 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::fmt::Write;
 
+use super::layout::is_partial;
 use super::plain;
 use crate::artifacts::sha256_hex;
 use crate::lang::ir::{
     Builtin, CallKind, CallOption, Expr, ExprKind, FnId, Function, LocalId, Mutability, Place, Program, Projection,
-    Stmt, StmtKind, Ty,
+    Region, Stmt, StmtKind, Ty,
 };
 
 const VERSION: &str = "barchan.meaning/1";
@@ -49,7 +50,12 @@ pub fn contract_meaning(program: &Program) -> String {
     for e in &program.entries {
         let results = types.text(&program.functions[e.function].result);
         let (signature, mutability) = (program.signature(e), e.mutability.keyword());
-        let _ = writeln!(out, "entry {signature} {mutability} {results} {}", meanings[e.function].reached);
+        let _ = write!(out, "entry {signature} {mutability} {results} {}", meanings[e.function].reached);
+        // The ABI gives a getter's results names.
+        if let Some(names) = &e.getter {
+            let _ = write!(out, " getter({})", names.join(","));
+        }
+        out.push('\n');
     }
     if let Some(f) = program.receive {
         let _ = writeln!(out, "receive {}", meanings[f].reached);
@@ -57,9 +63,8 @@ pub fn contract_meaning(program: &Program) -> String {
     if let Some((f, mutability)) = program.fallback {
         let _ = writeln!(out, "fallback {} {}", mutability.keyword(), meanings[f].reached);
     }
-    for f in &program.storage {
-        let (keys, ty) = (types.list(&f.keys), types.text(&f.ty));
-        let _ = writeln!(out, "storage {}.{}@{} {keys}=>{ty}", plain(&f.contract), f.name, f.slot);
+    for i in 0..program.storage.len() {
+        let _ = writeln!(out, "storage {}", types.field(i));
     }
     sha256_hex(out.as_bytes())
 }
@@ -100,6 +105,8 @@ struct Types<'a> {
     structs: Vec<OnceCell<String>>,
     /// The meaning of each contract that the program creates.
     children: Vec<OnceCell<String>>,
+    /// For each storage field, whether it is a word with less than its slot.
+    partial: Vec<bool>,
 }
 
 impl Types<'_> {
@@ -108,6 +115,7 @@ impl Types<'_> {
             program,
             structs: vec![OnceCell::new(); program.structs.len()],
             children: vec![OnceCell::new(); program.children.len()],
+            partial: program.storage.iter().map(is_partial).collect(),
         }
     }
 
@@ -115,6 +123,16 @@ impl Types<'_> {
         let child = &self.program.children[i];
         let meaning = self.children[i].get_or_init(|| contract_meaning(child));
         format!("{}#{meaning}", plain(&child.name))
+    }
+
+    /// A storage field: its name, where it is, its keys and its type. Only a word with less than its slot has its first
+    /// byte here, because `Packed` and `Whole` treat every other value alike.
+    fn field(&self, i: usize) -> String {
+        let f = &self.program.storage[i];
+        let offset = if self.partial[i] { format!("+{}", f.offset) } else { String::new() };
+        let region = if f.region == Region::Transient { "transient " } else { "" };
+        let (keys, ty) = (self.list(&f.keys), self.text(&f.ty));
+        format!("{}.{}@{region}{}{offset} {keys}=>{ty}", plain(&f.contract), f.name, f.slot)
     }
 
     fn text(&self, ty: &Ty) -> String {
@@ -280,6 +298,9 @@ impl<'a> Writer<'a> {
                 let event = &self.types.program.events[*event];
                 self.list("emit", |w| {
                     w.word(&event.name);
+                    if event.anonymous {
+                        w.word("anonymous");
+                    }
                     for f in &event.fields {
                         let indexed = if f.indexed { " indexed" } else { "" };
                         w.word(&format!("{}:{}{indexed}", f.name, w.types.text(&f.ty)));
@@ -296,15 +317,11 @@ impl<'a> Writer<'a> {
                 w.local(*local);
                 path.iter().for_each(|p| w.projection(p));
             }),
-            Place::Storage { field, keys, path } => {
-                let f = &self.types.program.storage[*field];
-                self.list("storage", |w| {
-                    w.word(&format!("{}.{}@{}", plain(&f.contract), f.name, f.slot));
-                    w.word(&format!("{}=>{}", w.types.list(&f.keys), w.types.text(&f.ty)));
-                    w.exprs(keys);
-                    path.iter().for_each(|p| w.projection(p));
-                });
-            }
+            Place::Storage { field, keys, path } => self.list("storage", |w| {
+                w.word(&w.types.field(*field));
+                w.exprs(keys);
+                path.iter().for_each(|p| w.projection(p));
+            }),
         }
     }
 

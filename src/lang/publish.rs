@@ -7,9 +7,11 @@
 
 mod describe;
 mod inputs;
+mod layout;
 mod meaning;
 mod proof;
 mod trace;
+mod upgrade;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -28,9 +30,11 @@ use crate::mir::validate::{is_word_profile, validate_export};
 use crate::tools::solc::{self, Profile};
 use crate::wrapper::parse_strict_json;
 
-pub use describe::{abi, coverage, sections, selectors, unproved_functions};
+pub use describe::{abi, coverage, sections, selectors, unmodelled, unproved_functions};
+pub use layout::{RULE_KEY, WHOLE, storage_layout};
 pub use proof::{UNCHECKED, UNPROVED, no_items_proof, unchecked_proof};
 pub use trace::{Current, trace};
+pub use upgrade::{Upgrade, compare_layout};
 
 /// The published sources.
 pub const SOURCES_FILE: &str = "sources.json";
@@ -38,22 +42,7 @@ const SOURCES_SCHEMA: &str = "barchan.sources/1";
 
 /// Loads and checks the program in `dir`.
 pub fn read(dir: &Path) -> Result<Program> {
-    let program = check::check(&load::load(&dir.join(FILE))?)?;
-    refuse_new_forms(&program)?;
-    Ok(program)
-}
-
-/// Fails if the manifest, the ABI or the storage layout would describe a form of RFC 0034 as an older one. The ABI of a
-/// getter names its results, and the reports tell overloads apart by their types.
-fn refuse_new_forms(program: &Program) -> Result<()> {
-    let getter = program.entries.iter().any(|e| e.getter.is_some());
-    let overload = program.functions.iter().any(|f| f.name.contains("$$"));
-    ensure!(
-        !getter && !overload && !program.has_new_forms(),
-        "{} uses forms that cannot be published yet",
-        program.name
-    );
-    Ok(())
+    Ok(check::check(&load::load(&dir.join(FILE))?)?)
 }
 
 /// A declaration's name as its file gives it. When several files declare a name, the checker numbers all but the first
@@ -177,7 +166,6 @@ struct Derived {
 
 /// `export` must be valid, and present exactly when the program declares items.
 fn derive(program: &Program, export: Option<&Export>, name: &str, proof_status: &str) -> Result<Derived> {
-    refuse_new_forms(program)?;
     if let Some(export) = export {
         check_items(program, export)?;
     }

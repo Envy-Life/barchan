@@ -174,7 +174,7 @@ With `--require-lean-proof` all of them fail the verdict. Without it, `SPEC_MISS
 | `SPEC_ABI` | Its entry points or types are not those of the build. |
 | `PROOF_DIFFERS` | On the printed path the code and the specification end differently, or the search could not show that they agree. The message says which. "The two ends differ: for example with …" gives a transaction and both results, observed by running the code and the specification. "They could not be shown equal" means that trial transactions found no difference; there may still be one. |
 | `PROOF_INVARIANT` | The specification itself breaks an invariant. |
-| `PROOF_UNSUPPORTED` | The contract accepts value or answers other selectors, and [no specification can say so](#contracts-that-take-value-or-other-selectors). Or the code uses something outside the supported set, such as an external call. The message names it: `an external call, CALL at byte 79`. For a value that is not constant, the byte is where the block starts. |
+| `PROOF_UNSUPPORTED` | The contract accepts value or answers other selectors, and [no specification can say so](#contracts-that-take-value-or-other-selectors), or it has [a shape that a specification has no words for](#storage-arguments-and-events-without-a-word-of-their-own). Or the code uses something outside the supported set, such as an external call. The message names it: `an external call, CALL at byte 79`. For a value that is not constant, the byte is where the block starts. |
 | `PROOF_EXHAUSTED` | The search reached its limit, as it does for a loop without a fixed bound. The limit counts steps, not time, so the answer does not depend on the machine. It takes from a few seconds to about a minute. |
 | `PROOF_SPEC`, `PROOF_RUNTIME`, `PROOF_CREATION` | The saved proof is for another specification, runtime or creation code. |
 | `SPEC_MISSING` | There is no specification at that path. |
@@ -202,6 +202,17 @@ Nothing about the proof depends on either check. `Verified model creation runtim
 [`spec-mutants.sh`](../verification/spec-mutants.sh) tries all of this for each of the four forms, next to the same contract without them, which proves.
 
 For example, a `fallback` that always reverts with empty data agrees with a specification. `barchan verify`, which is the gate, refuses that contract too. The statement would be true of it, but the source says that the contract means to handle such calls.
+
+## Storage, arguments and events without a word of their own
+
+In a `SPEC` a field is the value of a whole slot, an argument or a result is one word, and an event's first topic is its signature. These shapes do not fit, so a contract that has one gets `PROOF_UNSUPPORTED` with the reason, for example ``the field `total` has only a part of its slot, from byte 0``:
+
+- a field or a mapping entry narrower than 32 bytes under `layout packed`, alone in its slot or not, because a write keeps the slot's other bytes;
+- a transient field;
+- a field, a mapping key, an argument, a result or an event field that is an array, a struct, `string` or `bytes`;
+- an anonymous event that the contract emits.
+
+`build.json` lists the reasons under `coverage.lean_runtime_theorem.unmodelled`. As [for value](#contracts-that-take-value-or-other-selectors), `barchan verify` finds them in the reviewer's sources, and `spec.sh` reads `build.json` only to say so early. Without the list, a packed field or an anonymous event ends with `PROOF_DIFFERS`.
 
 ## What is supported
 

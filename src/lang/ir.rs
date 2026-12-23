@@ -217,37 +217,6 @@ impl Program {
             || self.entries.iter().any(|e| e.mutability == Mutability::Payable)
     }
 
-    /// Whether the interface, storage or values have a form of RFC 0034. Code that would treat it as an older form asks
-    /// this first. It goes once the generator, the interpreter and the publisher handle every form.
-    pub(crate) fn has_new_forms(&self) -> bool {
-        let new_field = |f: &Field| {
-            let new_rule = f.packing == Packing::Packed || f.region == Region::Transient;
-            new_rule || !f.ty.is_word() || f.keys.iter().any(|k| !k.is_word())
-        };
-        let compound = |f: FnId| {
-            let f = &self.functions[f];
-            f.param_types().chain(f.result.components()).any(|ty| !ty.is_simple())
-        };
-        self.storage.iter().any(new_field)
-            || self.entries.iter().any(|e| compound(e.function))
-            || self.constructor.is_some_and(compound)
-            || self.events.iter().any(|e| e.anonymous || e.fields.iter().any(|f| !f.ty.is_word()))
-            || self.errors.iter().any(|e| e.fields.iter().any(|(_, ty)| !ty.is_simple()))
-            || self.functions.iter().flat_map(|f| &f.locals).any(|l| self.is_new_value(&l.ty))
-            || self.children.iter().any(Program::has_new_forms)
-    }
-
-    /// Whether a value of the type has a part whose size varies, other than itself.
-    fn is_new_value(&self, ty: &Ty) -> bool {
-        let new_part = |ty: &Ty| ty.is_dynamic() || self.is_new_value(ty);
-        match ty {
-            Ty::List(_) | Ty::Map(..) => true,
-            Ty::Struct(i) => self.structs[*i].fields.iter().any(|(_, ty)| new_part(ty)),
-            Ty::Array(element, _) => new_part(element),
-            _ => false,
-        }
-    }
-
     /// The event's canonical signature, whose hash is topic 0.
     pub fn event_signature(&self, event: &Event) -> String {
         self.signature_of(&event.name, event.fields.iter().map(|f| &f.ty))

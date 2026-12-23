@@ -399,6 +399,11 @@ enum Cmd {
         /// The program's directory.
         #[arg(default_value = ".")]
         dir: PathBuf,
+        /// Before an upgrade, also compare the storage layout with this published one: the artifact directory of the
+        /// deployed program, or a JSON file with solc's `storageLayout`. Fails if a field moves, changes its type or
+        /// disappears.
+        #[arg(long)]
+        layout: Option<PathBuf>,
     },
     /// Trace a function of a built program: its source digest, the entry points that reach it, and its proof status.
     Trace {
@@ -804,7 +809,7 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
         }
         Cmd::Verify(args) => run_verify(&args, format),
         Cmd::Watch { .. } => unreachable!("watch is handled in main"),
-        Cmd::Check { dir } => program::check(&dir, format),
+        Cmd::Check { dir, layout } => program::check(&dir, layout.as_deref(), format),
         Cmd::Trace { artifact_dir, function, source, solc } => {
             let solc = Tool::Solc.resolve(solc.as_deref());
             program::trace(&artifact_dir, &function, source.as_deref(), &solc, format)

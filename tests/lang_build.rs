@@ -6,6 +6,8 @@
 mod common;
 #[path = "lang_build/evm.rs"]
 mod evm;
+#[path = "lang_build/layout.rs"]
+mod layout;
 #[path = "lang_build/trace.rs"]
 mod trace;
 

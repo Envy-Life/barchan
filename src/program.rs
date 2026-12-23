@@ -189,13 +189,48 @@ pub(crate) fn translate(
         .map(|b| b.success())
 }
 
+/// Fails unless `program` keeps the state of the layout at `old`: it names every field that it would misread.
+fn check_layout(program: &Program, old: &Path) -> Result<Value> {
+    let found = publish::compare_layout(program, old).map_err(|e| {
+        Diagnostic::new(
+            Category::ConfigError,
+            Stage::Config,
+            format!("cannot read a storage layout from {}: {e:#}", old.display()),
+            "Pass the artifact directory of the deployed program, such as out/<name>, or a JSON file with solc's \
+             `storageLayout`.",
+        )
+    })?;
+    if found.changes.is_empty() {
+        return Ok(found.json());
+    }
+    let lines = found.changes.iter().map(|change| format!("\n  {change}"));
+    let notes = found.notes.iter().map(|note| format!("\n  note: {note}"));
+    bail!(Diagnostic::new(
+        Category::ArtifactConflict,
+        Stage::Config,
+        format!(
+            "{} would misread the storage of {}:{}",
+            program.name,
+            old.display(),
+            lines.chain(notes).collect::<String>()
+        ),
+        "Keep each old field at its place with its type, and add new ones after them. For a program that was deployed \
+         before Barchan packed fields, write `layout whole` after the bases of the contract.",
+    ))
+}
+
 /// Prints what `check` found in `program`, which `result` holds as the manifest's sections.
 fn print_program(program: &Program, result: &Value) {
     println!("program:      {} ({} source files)", program.name, program.sources.files.len());
     print_outside_files(program);
     println!("contracts:    {} (most derived first)", program.linearization.join(", "));
-    for f in &program.storage {
-        println!("storage:      slot {} {}.{}", f.slot, f.contract, f.name);
+    if let Some(layout) = result.get("layout") {
+        println!("layout:       {}", text(&layout["rule"]));
+    }
+    for (f, row) in program.storage.iter().zip(result["storage"].as_array().into_iter().flatten()) {
+        let offset = row.get("offset").map(|n| format!(" byte {n}")).unwrap_or_default();
+        let region = if row.get("region").is_some() { "transient " } else { "" };
+        println!("storage:      {region}slot {}{offset} {}.{}", f.slot, f.contract, f.name);
     }
     for e in result["endpoints"].as_array().into_iter().flatten() {
         println!(
@@ -226,18 +261,29 @@ fn print_program(program: &Program, result: &Value) {
     }
 }
 
-/// Checks the program in `dir` with no external tool, and shows what each entry point runs.
-pub(crate) fn check(dir: &Path, format: OutputFormat) -> CmdResult {
+/// Checks the program in `dir` with no external tool, and shows what each entry point runs. With `old`, a published
+/// layout, also checks that the program keeps the state stored under it.
+pub(crate) fn check(dir: &Path, old: Option<&Path>, format: OutputFormat) -> CmdResult {
     let source = Source::load(dir).at_stage(Stage::Config)?;
     let program = &source.program;
+    let upgrade = old.map(|old| check_layout(program, old)).transpose().at_stage(Stage::Config)?;
     let coverage = publish::coverage(program, "not checked");
     let mut result = json!({ "name": source.name, "contract": program.name });
     for (key, value) in publish::sections(program) {
         result[key] = value;
     }
     result["coverage"] = coverage.clone();
+    if let Some(upgrade) = &upgrade {
+        result["upgrade"] = upgrade.clone();
+    }
     if format == OutputFormat::Human {
         print_program(program, &result);
+        if let (Some(upgrade), Some(old)) = (&upgrade, old) {
+            println!("upgrade:      keeps the storage of {}; new: {}", old.display(), list(&upgrade["appended"]));
+            for note in upgrade["notes"].as_array().into_iter().flatten() {
+                println!("  note:       {}", text(note));
+            }
+        }
         print_coverage(&coverage);
     }
     Ok(CommandSuccess { verification_layer: VerificationLayer::none(), artifacts: None, result })
@@ -352,6 +398,9 @@ fn print_coverage(c: &Value) {
     }
     println!("execution:    {}", status("execution"));
     println!("Lean theorem: {}", status("lean_runtime_theorem"));
+    for reason in c["lean_runtime_theorem"]["unmodelled"].as_array().into_iter().flatten() {
+        println!("  no SPEC can describe the contract: {}", text(reason));
+    }
 }
 
 fn print_trace(t: &Value) {

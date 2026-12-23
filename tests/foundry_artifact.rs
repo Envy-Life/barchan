@@ -12,7 +12,7 @@ use barchan::artifacts;
 use barchan::codegen::abi::keccak256;
 use barchan::foundry;
 use barchan::inputs;
-use barchan::tools::anvil::Node;
+use barchan::tools::anvil::{Node, Outcome};
 use barchan::tools::bazel;
 use barchan::tools::solc::Profile;
 use barchan::wrapper::WrapperFile;
@@ -704,6 +704,7 @@ fn a_program_that_takes_value_and_creates_a_contract_has_a_whole_artifact() {
         let expected = solc_layouts(&solc, tmp.path(), &solidity, &["Berth", "BerthPeer"]);
         assert_eq!(described(&berth["storageLayout"]), expected);
         let kinds: Vec<&Value> = berth["abi"].as_array().unwrap().iter().map(|e| &e["type"]).collect();
+        // An error comes before a function, as in solc's output.
         assert_eq!(kinds, ["error", "function", "constructor"]);
 
         // The logs of `receive` and of `fallback` and the creation lead to the published Yul. The map ends where the
@@ -720,5 +721,77 @@ fn a_program_that_takes_value_and_creates_a_contract_has_a_whole_artifact() {
         assert!(creates.len() == 1 && creates[0].contains("create("), "{profile}: {creates:?}");
         let logs = mapped(&yul, &runtime, &map, 0xa1);
         assert!(logs.len() == 2 && logs.iter().all(|l| l.starts_with("log1(")), "{profile}: {logs:?}");
+    }
+}
+
+/// The Solidity type of an ABI parameter, with a tuple's components written out.
+fn spelled(param: &Value) -> String {
+    let ty = param["type"].as_str().unwrap();
+    match ty.strip_prefix("tuple") {
+        Some(dimensions) => format!("{}{dimensions}", listed(&param["components"])),
+        None => ty.to_owned(),
+    }
+}
+
+fn listed(params: &Value) -> String {
+    format!("({})", params.as_array().unwrap().iter().map(spelled).collect::<Vec<_>>().join(","))
+}
+
+/// Cast knows the contract only through its published artifact. It encodes the arguments and decodes the results, the
+/// event and the error of dynamic, nested and compound types.
+#[test]
+#[ignore = "needs the pinned solc, Anvil and Cast"]
+fn cast_reads_compound_values_through_the_published_abi() {
+    let (solc, anvil) = tools();
+    let tmp = TempDir::new().unwrap();
+    let cast = |args: &[&str]| run(&anvil.with_file_name("cast"), tmp.path(), args);
+    let source = std::fs::read_to_string("compat/cases/tooling/abi-dynamic-shapes.barchan").unwrap();
+    let node = Node::start(&anvil).unwrap();
+    let rows = r#"[("zoë", [1, 18446744073709551615], 0x000102, 0x00ff), ("", [], 0xffffff, 0x)]"#;
+    for profile in Profile::ALL {
+        let dir = built_program(tmp.path(), &solc, profile, "dynamic", &source);
+        let (a, _) = foundry_artifact(&dir, &tmp.path().join(format!("{profile}.json")), &solc, &[]).unwrap();
+        let entry = |kind: &str, name: &str| {
+            let mut all = a["abi"].as_array().unwrap().iter();
+            // A constructor has no name.
+            all.find(|e| e["type"] == kind && e["name"].as_str().unwrap_or_default() == name).unwrap()
+        };
+        let signature = |kind: &str, name: &str| format!("{name}{}", listed(&entry(kind, name)["inputs"]));
+
+        let row = r#"("first", [7], 0xabcdef, 0x)"#;
+        let given = ["0x0001", "Grüße", "[3,4]", row];
+        let args =
+            cast(&[&["abi-encode", &format!("f{}", listed(&entry("constructor", "")["inputs"]))][..], &given].concat());
+        let creation = [hex_field(&a["bytecode"]["object"]), hex_field(&json!(args.trim()))].concat();
+        let (at, _) = node.deploy(&creation).unwrap();
+
+        let call = |name: &str, args: &[&str]| -> Vec<String> {
+            let to = format!("{}{}", signature("function", name), listed(&entry("function", name)["outputs"]));
+            let shown = cast(&[&["call", "--rpc-url", node.url(), &at, &to][..], args].concat());
+            shown.lines().map(str::to_owned).collect()
+        };
+        assert_eq!(call("state", &[]), ["0x0001", "\"Grüße\"", "[3, 4]", row], "{profile}");
+        let reversed = r#"[("", [], 0xffffff, 0x), ("zoë", [1, 18446744073709551615 [1.844e19]], 0x000102, 0x00ff)]"#;
+        assert_eq!(call("rows", &[rows]), [reversed], "{profile}");
+        assert_eq!(call("nested", &["[[1],[],[2,3]]", "[0x,0x00]"]), ["[0x, 0x00]", "[[1], [], [2, 3]]"], "{profile}");
+
+        let fire = cast(&["calldata", &signature("function", "fire"), rows, "[0x,0x0102]"]);
+        let mined = node.transact(&at, &hex_field(&json!(fire.trim())), 0).unwrap();
+        let [log] = &mined.logs[..] else { panic!("{:?}", mined.logs) };
+        let event = signature("event", "Seen");
+        assert_eq!(event, "Seen((string,uint64[],bytes3,bytes)[],bytes[])", "what the Solidity source declares");
+        assert_eq!(cast(&["sig-event", &event]).trim(), format!("0x{}", hex::encode(log.topics[0])));
+        let data = format!("0x{}", hex::encode(&log.data));
+        let plain = rows.replace("18446744073709551615", "18446744073709551615 [1.844e19]");
+        let seen = cast(&["decode-event", "--sig", &event, &data]);
+        assert_eq!(seen.lines().collect::<Vec<_>>(), [plain.as_str(), "[0x, 0x0102]"], "{profile}");
+
+        let refuse = cast(&["calldata", &signature("function", "refuse"), rows, "no"]);
+        let refused = node.call_batch(&at, &[(&hex_field(&json!(refuse.trim())), 0)]).unwrap().remove(0);
+        let Outcome::Reverted(data) = refused else { panic!("{refused:?}") };
+        let error = signature("error", "Unwanted");
+        assert_eq!(error, "Unwanted((string,uint64[],bytes3,bytes)[],string)", "what the Solidity source declares");
+        let shown = cast(&["decode-error", "--sig", &error, &format!("0x{}", hex::encode(data))]);
+        assert_eq!(shown.lines().collect::<Vec<_>>(), [plain.as_str(), "\"no\""], "{profile}");
     }
 }
