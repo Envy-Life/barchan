@@ -18,10 +18,11 @@
 //! return data, emitted logs and the storage after every step matched between the two sides. Storage is compared
 //! by meaning, since `token_alt` and `ReferenceToken` use different layouts.
 //!
-//! `access` measures the same call twice in one transaction, cold then warm, and `targets` scores RFC 0032's
-//! named rows. Receipt gas is what a transaction pays, after refunds. Each operation also records its gross gas
-//! and its refund: a call that clears a slot, such as a swap that uses up its exact allowance, gets 4,800 back,
-//! so its receipt understates the execution. Setup transactions are summed apart from the measured ones.
+//! `access` measures the same call twice in one transaction, cold then warm. `targets` scores RFC 0032's named rows,
+//! which also cover steps of the conformance suite (`compat::gas`): the applications, and the exchange once more.
+//! Receipt gas is what a transaction pays, after refunds. Each operation also records its gross gas, what kind of work
+//! that paid for, and its refund: a call that clears a slot, such as a swap that uses up its exact allowance, gets
+//! 4,800 back, so its receipt understates the execution. Setup transactions are summed apart from the measured ones.
 
 mod access;
 mod report;
@@ -35,18 +36,20 @@ use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::Value;
 
 use crate::artifacts;
+use crate::compat::gas::{self, Pair};
 use crate::evmtest::{self, ArtifactSet, DEPLOYMENTS_SCHEMA};
 use crate::oracle::Oracle;
 use crate::scenarios::Deployments;
-use crate::tools::anvil;
+use crate::tools::ScratchDir;
+use crate::tools::anvil::{self, Spent};
 use crate::tools::solc::{self, Profile};
 
 pub use access::{AccessComparison, AccessRun, compare_accesses};
 pub use suite::{MeasuredStep, Suite, suite};
-pub use targets::{Target, Targets, Verdict};
+pub use targets::{Costs, Target, Targets, Verdict, Workload};
 
 /// The schema of the structured JSON report written by `barchan benchmark`.
-pub const BENCHMARK_SCHEMA: &str = "barchan.benchmark/2";
+pub const BENCHMARK_SCHEMA: &str = "barchan.benchmark/3";
 
 /// Independent RFC 0018 oracle for the pool and `ReferencePool.sol`.
 pub const POOL_ORACLE: &str = "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5";
@@ -83,6 +86,8 @@ pub struct Config<'a> {
     pub reference_pool: &'a Path,
     /// Path to `ReferenceToken.sol`.
     pub reference_token: &'a Path,
+    /// The conformance suite, whose cases hold the applications and the shared exchange operations.
+    pub suite: &'a Path,
     /// Path to `AccessHarness.sol`, which measures repeated accesses on both sides.
     pub access_harness: &'a Path,
     /// Path to the pinned `solc` binary.
@@ -141,11 +146,7 @@ impl Category {
 }
 
 /// The gas of the same work on both sides.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GasPair {
-    pub barchan: u64,
-    pub solidity: u64,
-}
+pub type GasPair = Pair<u64>;
 
 impl GasPair {
     /// Signed difference `barchan - solidity`.
@@ -220,6 +221,8 @@ pub struct StepComparison {
     pub gross: GasPair,
     /// The refund granted for cleared storage.
     pub refund: GasPair,
+    /// What `gross` paid for.
+    pub spent: Pair<Spent>,
     /// Receipt gas of the unmeasured transactions since the previous measured one.
     pub setup: GasPair,
 }
@@ -298,7 +301,7 @@ pub struct BenchmarkReport {
     pub pool_over_barchan_tokens: Comparison,
     /// Comparison 2: full Barchan deployment vs full Solidity deployment.
     pub full_deployment: Comparison,
-    /// RFC 0032's named rows, scored on `full_deployment`.
+    /// RFC 0032's named rows, scored on `full_deployment` and on the cases of the conformance suite.
     pub targets: Targets,
 }
 
@@ -342,12 +345,22 @@ pub fn run(cfg: &Config<'_>) -> Result<BenchmarkReport> {
         ("solidity (ReferencePool over Barchan tokens)", &mixed_sets),
         ("solidity (ReferencePool + ReferenceToken)", &sol_full_sets),
     ];
-    let (records, accesses) = std::thread::scope(|scope| -> Result<_> {
+    let builds = ScratchDir::new("barchan-benchmark-")?;
+    let cases = gas::Config {
+        suite: cfg.suite.to_owned(),
+        builds: builds.path().to_owned(),
+        solc: cfg.solc.to_owned(),
+        anvil: cfg.anvil.to_owned(),
+        profile: cfg.profile,
+    };
+    let (records, accesses, cases) = std::thread::scope(|scope| -> Result<_> {
         let (s, harness) = (&s, &harness);
+        let cases = scope.spawn(|| gas::measure(&cases, &targets::steps()));
         let records = sides.map(|(label, sets)| scope.spawn(move || run_side(label, sets, cfg.anvil, &s.deployments)));
         let accesses = sides.map(|(label, sets)| scope.spawn(move || access::measure(label, sets, harness, cfg.anvil)));
         let records = records.into_iter().map(join).collect::<Result<Vec<_>>>()?;
-        Ok((records, accesses.into_iter().map(join).collect::<Result<Vec<_>>>()?))
+        let accesses = accesses.into_iter().map(join).collect::<Result<Vec<_>>>()?;
+        Ok((records, accesses, join(cases)?))
     })?;
     let [(barchan_passed, barchan_record), (mixed_passed, mixed_record), (sol_full_passed, sol_full_record)] =
         <[_; 3]>::try_from(records).expect("one record per side");
@@ -372,7 +385,7 @@ pub fn run(cfg: &Config<'_>) -> Result<BenchmarkReport> {
         &sol_full_record,
     )?;
     full_deployment.accesses = compare_accesses("full_deployment", &accesses[0], &accesses[2])?;
-    let targets = Targets::score(&full_deployment, cfg.profile)?;
+    let targets = Targets::score(&full_deployment, cases, cfg.profile)?;
 
     let chain_id = req_u64(&barchan_record["chain"], "id", "barchan record chain")?;
     let contract_specs = [
@@ -386,6 +399,7 @@ pub fn run(cfg: &Config<'_>) -> Result<BenchmarkReport> {
         .into_iter()
         .map(|(name, lang, rec, set_key, deploy_id)| contract_metrics(name, lang, rec, set_key, &s.measured, deploy_id))
         .collect::<Result<Vec<_>>>()?;
+    check_same_code(&targets, &contracts)?;
 
     Ok(BenchmarkReport {
         schema: BENCHMARK_SCHEMA.to_owned(),
@@ -406,6 +420,24 @@ pub fn run(cfg: &Config<'_>) -> Result<BenchmarkReport> {
         full_deployment,
         targets,
     })
+}
+
+/// Checks that the cases, which build the pool and the token from their saved exports, deployed the code of the artifacts
+/// that the script ran. Otherwise the rows of one report would be about two builds.
+fn check_same_code(targets: &Targets, contracts: &[ContractMetrics]) -> Result<()> {
+    for (row, contract) in [("case_deploy_token", SET_TOKEN), ("case_deploy_pool", SET_POOL)] {
+        let artifact = contracts.iter().find(|c| c.name == contract).expect("a compared contract");
+        for costs in targets.rows().filter(|t| t.id == row).filter_map(|t| t.measured.as_ref().ok()) {
+            let code = &costs.code.as_ref().with_context(|| format!("`{row}` deployed nothing"))?.barchan;
+            ensure!(
+                (&code.creation_sha256, &code.runtime_sha256) == (&artifact.creation_sha256, &artifact.runtime_sha256),
+                "the {contract} artifact differs from the build of tests/fixtures that the cases use: creation {} and {}",
+                artifact.creation_sha256,
+                code.creation_sha256
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Checks that two `barchan.deployments/2` records ran identical chain metadata, addresses, constructor
@@ -665,6 +697,9 @@ fn measure_step(
         Ok::<_, anyhow::Error>(GasPair { barchan: req_u64(r, field, &ctx)?, solidity: req_u64(s, field, &ctx)? })
     };
     let (receipt, gross, refund) = (pair("gas_used")?, pair("gas_gross")?, pair("gas_refund")?);
+    let spent = |step: &Value| Spent::from_json(&step["gas_by_work"]).with_context(|| ctx.clone());
+    let spent = Pair { barchan: spent(r)?, solidity: spent(s)? };
+    ensure!(spent.map(Spent::total) == gross, "{ctx}: the kinds of work do not add up to the gross gas");
     for (paid, gross, refund) in
         [(receipt.barchan, gross.barchan, refund.barchan), (receipt.solidity, gross.solidity, refund.solidity)]
     {
@@ -692,6 +727,7 @@ fn measure_step(
         receipt,
         gross,
         refund,
+        spent,
         setup,
     })
 }
@@ -755,6 +791,15 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::compat::gas::{Refused, Scope};
+    use crate::tools::anvil::Work;
+
+    /// `gas` as the storage work of a record.
+    fn spent(gas: u64) -> Value {
+        let mut spent = Spent::default();
+        spent.add(Work::Storage, gas);
+        spent.json()
+    }
 
     fn synthetic_record(deploy_addr: &str, call_data: &str, call_gas: u64) -> Value {
         let storage = json!({ "P": { "address": deploy_addr, "words": {}, "state": { "reserveX slot": "0x01" } } });
@@ -769,7 +814,7 @@ mod tests {
                     "line": 1, "text": "deploy P a X Y", "kind": "deploy", "contract": "P",
                     "from": "0x1111111111111111111111111111111111111111", "value": 0,
                     "args": "0x01", "address": deploy_addr,
-                    "status": 1, "gas_used": 250000, "gas_gross": 250000, "gas_refund": 0, "output": "0x", "logs": [],
+                    "status": 1, "gas_used": 250000, "gas_gross": 250000, "gas_refund": 0, "gas_by_work": spent(250_000), "output": "0x", "logs": [],
                     "storage_after": storage
                 },
                 {
@@ -777,6 +822,7 @@ mod tests {
                     "from": "0x2222222211111111111111111111111111111111", "value": 0,
                     "to": deploy_addr, "data": call_data,
                     "status": 1, "gas_used": call_gas, "gas_gross": call_gas + 4800, "gas_refund": 4800,
+                    "gas_by_work": spent(call_gas + 4800),
                     "output": "0x038a", "logs": [], "storage_after": storage
                 }
             ]
@@ -952,6 +998,24 @@ mod tests {
         }
 
         // JSON and Markdown formatting work cleanly (ratio uses 4 decimals matching JSON).
+        let vault = Target {
+            id: "vault".into(),
+            label: "Vault".into(),
+            deployment: "vault".into(),
+            workload: Workload::Script(&["vault"]),
+            scope: Scope::Whole,
+            scored: true,
+            measured: Err(Refused::Unavailable("no reference".into())),
+        };
+        let costs = Costs {
+            barchan: vec!["pool".into()],
+            solidity: vec!["token".into()],
+            address: Some(a.to_owned()),
+            receipt: swap.receipt,
+            refund: swap.refund,
+            spent: swap.spent,
+            code: None,
+        };
         let report = BenchmarkReport {
             schema: BENCHMARK_SCHEMA.to_owned(),
             solc_version: solc::VERSION.to_owned(),
@@ -980,10 +1044,12 @@ mod tests {
             full_deployment: cmp.clone(),
             targets: Targets {
                 mandatory: vec![
-                    Target { id: "swap".into(), label: "Swap".into(), gas: Ok(swap.receipt) },
-                    Target { id: "vault".into(), label: "Vault".into(), gas: Err("no reference") },
+                    Target { measured: Ok(costs), ..vault.clone() },
+                    Target { measured: Err(Refused::Unequal("no log".into())), ..vault.clone() },
+                    vault,
                 ],
                 failures: vec![],
+                controls: vec![],
             },
         };
         let json = report.json();
@@ -997,8 +1063,10 @@ mod tests {
         );
         assert_eq!(json["targets"]["all_met"], false);
         assert_eq!(json["targets"]["mandatory"][0]["verdict"], "missed");
-        assert_eq!(json["targets"]["mandatory"][1]["verdict"], "unavailable");
-        assert_eq!(json["targets"]["mandatory"][1]["reason"], "no reference");
+        assert_eq!(json["targets"]["mandatory"][0]["by_work"]["solidity"]["storage"], 104_800);
+        assert_eq!(json["targets"]["mandatory"][1]["verdict"], "unequal");
+        assert_eq!(json["targets"]["mandatory"][2]["verdict"], "unavailable");
+        assert_eq!(json["targets"]["mandatory"][2]["reason"], "no reference");
         assert_eq!(json["comparisons"]["full_deployment"]["operations"][1]["refund"]["barchan"], 4_800);
         let optimized = BenchmarkReport { profile: Profile::Optimized, ..report.clone() };
         let toolchain = &optimized.json()["toolchain"];
@@ -1014,6 +1082,7 @@ mod tests {
         assert!(md.contains("swapXForY(100, 906)"));
         assert!(md.contains("+50000"));
         assert!(md.contains("1.5000x"));
-        assert!(md.contains("| Vault | - | - | - | - | unavailable: no reference |"), "{md}");
+        assert!(md.contains("| - | - | - | - | unavailable: no reference |"), "{md}");
+        assert!(md.contains("| - | - | - | - | unequal: no log |"), "{md}");
     }
 }

@@ -216,7 +216,7 @@ impl Side<'_> {
             cold: gas(cold)?,
             warm: gas(warm)?,
             receipt: mined.gas_used,
-            gas: self.node.call_gas(&mined, &trace)?,
+            gas: trace.gas(&mined, 0)?,
             logs: mined.logs,
             setup: self.setup,
         })
@@ -349,6 +349,7 @@ fn check(mined: &Mined, node: &Node, top: Address, expected: &[Outcome]) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::anvil::Spent;
 
     #[test]
     fn harness_calldata_is_abi_encoded() {
@@ -377,7 +378,7 @@ mod tests {
             cold: 200,
             warm: 100,
             receipt: 21_300,
-            gas: Gas { gross: 21_300, refund: 0 },
+            gas: Gas { gross: 21_300, refund: 0, spent: Spent::default() },
             setup: 5,
         };
         let cheaper = AccessRun { cold: 150, warm: 101, ..run.clone() };

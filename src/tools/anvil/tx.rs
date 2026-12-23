@@ -59,7 +59,7 @@ impl Node {
 
     /// Like `transact`, but `from` is the sender and so the callee's `caller()`.
     pub fn transact_from(&self, from: &Address, to: &str, data: &[u8], value_wei: u64) -> Result<Mined> {
-        Mined::of(&self.mine_from(from, Some(to), data, value_wei)?)
+        Mined::of(&self.mine_from(from, Some(to), data, value_wei)?, self.gas_limit(Some(to)))
     }
 
     /// Mines one creation transaction from `from` carrying `code` (creation bytecode with any constructor
@@ -67,7 +67,7 @@ impl Node {
     /// creation succeeded.
     pub fn create_from(&self, from: &Address, code: &[u8], value_wei: u64) -> Result<Created> {
         let receipt = self.mine_from(from, None, code, value_wei)?;
-        let mined = Mined::of(&receipt)?;
+        let mined = Mined::of(&receipt, self.gas_limit(None))?;
         let address = match &receipt["contractAddress"] {
             Value::Null => None,
             a => {

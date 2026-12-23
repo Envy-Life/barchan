@@ -20,9 +20,11 @@ use crate::codegen::abi;
 
 mod caller;
 mod calls;
+mod spend;
 mod tx;
 
 pub use calls::{Changes, Creation, Executed, Halt, Inside};
+pub use spend::{Spent, Work};
 
 pub const VERSION: &str = "1.5.1";
 
@@ -115,6 +117,8 @@ pub struct Mined {
     pub hash: String,
     /// Receipt status 1.
     pub success: bool,
+    /// The gas that the transaction could use.
+    pub gas_limit: u64,
     /// Gas consumed by the transaction, from the receipt's `gasUsed`.
     pub gas_used: u64,
     /// What the sender paid for that gas, in wei.
@@ -135,8 +139,8 @@ pub struct Log {
 }
 
 impl Mined {
-    /// Reads the hash, status, gas used and logs of a receipt.
-    fn of(receipt: &Value) -> Result<Mined> {
+    /// Reads the hash, status, gas used and logs of the receipt of a transaction that could use `gas_limit`.
+    fn of(receipt: &Value, gas_limit: u64) -> Result<Mined> {
         let hash = receipt["transactionHash"].as_str().with_context(|| format!("receipt has no hash: {receipt}"))?;
         let success = match receipt["status"].as_str() {
             Some("0x1") => true,
@@ -151,7 +155,7 @@ impl Mined {
         let logs = receipt["logs"].as_array().with_context(|| format!("receipt for {hash} has no logs array"))?;
         let logs =
             logs.iter().map(Log::of).collect::<Result<Vec<Log>>>().with_context(|| format!("receipt for {hash}"))?;
-        Ok(Mined { hash: hash.to_owned(), success, gas_used, fee, logs })
+        Ok(Mined { hash: hash.to_owned(), success, gas_limit, gas_used, fee, logs })
     }
 }
 
@@ -198,6 +202,10 @@ pub struct Trace {
     pub failed: bool,
     /// The return data, or the revert data of a failed transaction.
     pub output: Vec<u8>,
+    /// Gas before the first opcode.
+    gas_start: u64,
+    /// What the opcodes cost, by kind of work.
+    executed: Spent,
     /// Gas left after the last opcode, before a creation pays for its code, or 0 if that opcode ran out.
     gas_left: u64,
     /// The refund counter after the last opcode, before the EIP-3529 cap.
@@ -211,19 +219,28 @@ pub struct Gas {
     pub gross: u64,
     /// The refund granted, after the EIP-3529 cap. The receipt's `gasUsed` is `gross - refund`.
     pub refund: u64,
+    /// What `gross` paid for. It adds up to it exactly.
+    pub spent: Spent,
 }
 
 impl Trace {
-    /// The gross gas and refund of the traced transaction, whose gas limit was `limit`. They must account for the
-    /// receipt's `gasUsed` exactly. `installed` is the length of the runtime it installed, or 0.
-    fn gas(&self, mined: &Mined, limit: u64, installed: usize) -> Result<Gas> {
+    /// The gas of the traced transaction, which must account for the receipt's `gasUsed` exactly. `installed` is the length
+    /// of the runtime that it installed as a creation, or 0.
+    pub fn gas(&self, mined: &Mined, installed: usize) -> Result<Gas> {
         let deposit = CODE_DEPOSIT_GAS * installed as u64;
-        let gross = limit.checked_sub(self.gas_left).context("a trace has more gas left than its limit")? + deposit;
+        let above = "a trace has more gas left than its limit";
+        let gross = mined.gas_limit.checked_sub(self.gas_left).context(above)? + deposit;
         let refund = if self.failed { 0 } else { self.refund_counter.min(gross / MAX_REFUND_QUOTIENT) };
         if gross - refund != mined.gas_used {
             bail!("{}: gross gas {gross} less refund {refund} is not the receipt's {}", mined.hash, mined.gas_used);
         }
-        Ok(Gas { gross, refund })
+        let mut spent = self.executed;
+        spent.add(Work::Intrinsic, mined.gas_limit.checked_sub(self.gas_start).context(above)?);
+        spent.add(Work::CodeDeposit, deposit);
+        if spent.total() != gross {
+            bail!("{}: the kinds of work add up to {}, not to the gross gas {gross}", mined.hash, spent.total());
+        }
+        Ok(Gas { gross, refund, spent })
     }
 }
 
@@ -632,7 +649,12 @@ impl Node {
     /// returns its receipt status. A missing receipt, an RPC error or an out-of-gas failure is an error.
     pub fn transact(&self, to: &str, data: &[u8], value_wei: u64) -> Result<Mined> {
         let receipt = self.mine(&self.from, Some(to), data, value_wei)?;
-        Mined::of(&receipt)
+        Mined::of(&receipt, self.gas_limit(Some(to)))
+    }
+
+    /// The gas of a transaction to `to`, or of a creation when `None`.
+    fn gas_limit(&self, to: Option<&str>) -> u64 {
+        if to.is_some() { self.call_gas } else { CREATE_GAS }
     }
 
     /// Sends one transaction from `from` (to `to`, or a creation when `None`) with explicit gas and mines
@@ -640,7 +662,7 @@ impl Node {
     /// holds only it and the transaction left gas unused: an out-of-gas failure is not a revert.
     fn mine(&self, from: &str, to: Option<&str>, data: &[u8], value_wei: u64) -> Result<Value> {
         let block = self.block_number()?;
-        let gas = if to.is_some() { self.call_gas } else { CREATE_GAS };
+        let gas = self.gas_limit(to);
         let mut tx = json!({
             "from": from, "data": format!("0x{}", hex::encode(data)),
             "value": format!("0x{value_wei:x}"), "gas": format!("0x{gas:x}"),
@@ -671,20 +693,9 @@ impl Node {
         }
         if quantity(&receipt["gasUsed"])? >= gas {
             let why = format!("{hash} used all {gas} gas; an out-of-gas failure is not a revert");
-            return Err(OutOfGas { mined: Some(Mined::of(&receipt)?), why }.into());
+            return Err(OutOfGas { mined: Some(Mined::of(&receipt, gas)?), why }.into());
         }
         Ok(receipt)
-    }
-
-    /// The gross gas and refund of a call that this node mined and traced.
-    pub fn call_gas(&self, mined: &Mined, trace: &Trace) -> Result<Gas> {
-        trace.gas(mined, self.call_gas, 0)
-    }
-
-    /// The gross gas and refund of a creation that this node mined and traced, which installed `installed` bytes,
-    /// or 0 if it failed.
-    pub fn creation_gas(&self, mined: &Mined, trace: &Trace, installed: usize) -> Result<Gas> {
-        trace.gas(mined, CREATE_GAS, installed)
     }
 
     /// The opcode trace of a mined transaction. Fails on an empty trace, which would hide every SSTORE.
@@ -699,7 +710,9 @@ impl Node {
             bail!("debug_traceTransaction failed: {e}");
         }
         let t = env.result.with_context(|| format!("no trace result for {hash}"))?;
-        let Some(last) = t.struct_logs.last() else { bail!("no opcode trace for {hash}") };
+        let (Some(first), Some(last)) = (t.struct_logs.first(), t.struct_logs.last()) else {
+            bail!("no opcode trace for {hash}")
+        };
         let gas_left = last.gas.saturating_sub(last.gas_cost);
         let refund_counter = last.refund;
         let output =
@@ -714,7 +727,20 @@ impl Node {
             if t.failed { vec![] } else { committed(&t.struct_logs).with_context(|| format!("trace of {hash}"))? };
         let payees = payees(&t.struct_logs).with_context(|| format!("trace of {hash}"))?;
         let calls = t.struct_logs.iter().any(|s| matches!(s.op, TraceOp::Call | TraceOp::KeepFrame | TraceOp::Create));
-        Ok(Trace { stores, committed, payees, calls, failed: t.failed, output, gas_left, refund_counter })
+        let executed = spend::executed(&t.struct_logs).with_context(|| format!("trace of {hash}"))?;
+        let gas_start = first.gas;
+        Ok(Trace {
+            stores,
+            committed,
+            payees,
+            calls,
+            failed: t.failed,
+            output,
+            gas_start,
+            executed,
+            gas_left,
+            refund_counter,
+        })
     }
 
     /// The raw word in `slot` of `address` at the latest block.
@@ -843,22 +869,39 @@ struct RawStep {
     stack: Vec<[u8; 32]>,
 }
 
-/// The opcodes that decide who stored and who was paid.
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+/// An opcode. The named ones decide who stored and who was paid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TraceOp {
-    #[serde(rename = "SSTORE")]
     Sstore,
-    #[serde(rename = "CALL")]
     Call,
     /// A call that does not enter another account's storage.
-    #[serde(rename = "CALLCODE", alias = "DELEGATECALL", alias = "STATICCALL")]
     KeepFrame,
-    #[serde(rename = "CREATE", alias = "CREATE2")]
     Create,
-    #[serde(rename = "SELFDESTRUCT")]
     SelfDestruct,
-    #[serde(other)]
-    Other,
+    Other(Work),
+}
+
+impl TraceOp {
+    fn work(self) -> Work {
+        match self {
+            TraceOp::Sstore => Work::Storage,
+            TraceOp::Call | TraceOp::KeepFrame | TraceOp::Create | TraceOp::SelfDestruct => Work::Calls,
+            TraceOp::Other(work) => work,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TraceOp {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<TraceOp, D::Error> {
+        Ok(match <&str>::deserialize(deserializer)? {
+            "SSTORE" => TraceOp::Sstore,
+            "CALL" => TraceOp::Call,
+            "CALLCODE" | "DELEGATECALL" | "STATICCALL" => TraceOp::KeepFrame,
+            "CREATE" | "CREATE2" => TraceOp::Create,
+            "SELFDESTRUCT" => TraceOp::SelfDestruct,
+            op => TraceOp::Other(Work::of(op)),
+        })
+    }
 }
 
 /// How many words from the top of the stack `RawStep` keeps: a `CALL` is read down to its value.
@@ -922,7 +965,7 @@ fn committed(steps: &[RawStep]) -> Result<Vec<Committed>> {
             TraceOp::Call => pending = Some(frame(target(2)?, false)),
             TraceOp::KeepFrame => pending = Some(frame(current, false)),
             TraceOp::Create => pending = Some(frame(Owner::Created, true)),
-            TraceOp::SelfDestruct | TraceOp::Other => {}
+            TraceOp::SelfDestruct | TraceOp::Other(_) => {}
         }
     }
     if frames.len() != 1 {
@@ -1146,6 +1189,11 @@ mod tests {
     /// runtime is 6 bytes, then the refund cap and a revert, which grants none.
     #[test]
     fn gross_gas_and_refund_account_for_the_receipt() {
+        let spent = |work: &[(Work, u64)]| {
+            let mut spent = Spent::default();
+            work.iter().for_each(|(work, gas)| spent.add(*work, *gas));
+            spent
+        };
         let trace = |gas_left, refund_counter, failed| Trace {
             stores: vec![],
             committed: vec![],
@@ -1153,10 +1201,13 @@ mod tests {
             calls: false,
             failed,
             output: vec![],
+            gas_start: gas_left + 5,
+            executed: spent(&[(Work::Stack, 5)]),
             gas_left,
             refund_counter,
         };
-        let mined = |gas_used| Mined { hash: "0x".into(), success: true, gas_used, fee: 0, logs: vec![] };
+        let mined =
+            |gas_used, gas_limit| Mined { hash: "0x".into(), success: true, gas_limit, gas_used, fee: 0, logs: vec![] };
         for (t, receipt, (limit, installed), gross, refund) in [
             (trace(973_994, 4_800, false), 21_206, (TX_GAS, 0), 26_006, 4_800),
             (trace(9_924_572, 0, false), 76_628, (CREATE_GAS, 6), 76_628, 0),
@@ -1164,8 +1215,13 @@ mod tests {
             (trace(970_000, 9_600, true), 30_000, (TX_GAS, 0), 30_000, 0),
             (trace(7_970_000, 0, false), 30_000, (8_000_000, 0), 30_000, 0),
         ] {
-            assert_eq!(t.gas(&mined(receipt), limit, installed).unwrap(), Gas { gross, refund });
-            assert!(t.gas(&mined(receipt + 1), limit, installed).is_err());
+            let deposit = 200 * installed as u64;
+            let work = [(Work::Intrinsic, gross - deposit - 5), (Work::Stack, 5), (Work::CodeDeposit, deposit)];
+            assert_eq!(t.gas(&mined(receipt, limit), installed).unwrap(), Gas { gross, refund, spent: spent(&work) });
+            assert!(t.gas(&mined(receipt + 1, limit), installed).is_err());
+            // Work that the trace lost is an error even if the receipt adds up.
+            let lost = Trace { executed: Spent::default(), ..t };
+            assert!(lost.gas(&mined(receipt, limit), installed).is_err());
         }
     }
 

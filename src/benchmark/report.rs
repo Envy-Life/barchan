@@ -2,9 +2,14 @@
 
 use std::fmt::Write as _;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 
-use super::{AccessComparison, BenchmarkReport, Category, Comparison, GasPair, StepComparison, Target, Verdict};
+use super::{
+    AccessComparison, BenchmarkReport, Category, Comparison, GasPair, StepComparison, Target, Verdict, Workload,
+};
+use crate::compat::gas::{Pair, Scope};
+use crate::tools::anvil::{Spent, Work};
 
 impl BenchmarkReport {
     /// Serializes the benchmark report as structured JSON.
@@ -26,6 +31,7 @@ impl BenchmarkReport {
             })
             .collect();
         let targets = &self.targets;
+        let rows = |rows: &[Target]| rows.iter().map(target_json).collect::<Vec<_>>();
         json!({
             "schema": self.schema,
             "toolchain": {
@@ -48,9 +54,12 @@ impl BenchmarkReport {
                 "all_met": targets.all_met(),
                 "met": targets.count(Verdict::Met),
                 "missed": targets.count(Verdict::Missed),
+                "unequal": targets.count(Verdict::Unequal),
                 "unavailable": targets.count(Verdict::Unavailable),
-                "mandatory": targets.mandatory.iter().map(target_json).collect::<Vec<_>>(),
-                "failures": targets.failures.iter().map(target_json).collect::<Vec<_>>(),
+                "unscored": targets.count(Verdict::Unscored),
+                "mandatory": rows(&targets.mandatory),
+                "failures": rows(&targets.failures),
+                "controls": rows(&targets.controls),
             },
             "comparisons": {
                 "pool_over_barchan_tokens": comparison_json(&self.pool_over_barchan_tokens),
@@ -111,24 +120,72 @@ impl BenchmarkReport {
         let _ = writeln!(out, "\n## Targets\n");
         let _ = writeln!(
             out,
-            "Each mandatory row needs Barchan gas at most Solidity gas, compared exactly on the full deployment. No row offsets another. Met {}, missed {}, unavailable {} of {}: {}.",
-            t.count(Verdict::Met),
-            t.count(Verdict::Missed),
-            t.count(Verdict::Unavailable),
-            t.mandatory.len(),
-            if t.all_met() { "**all targets met**" } else { "**targets not met**" }
+            "Each mandatory row needs Barchan gas at most Solidity gas, compared exactly. No row offsets another. A case's row stands twice: in `subject` scope only the contract under test is Barchan's and its peers are Solidity's, in `whole` scope every contract that Barchan has is Barchan's."
         );
-        for (heading, rows) in [("Mandatory row", &t.mandatory), ("Matched failure", &t.failures)] {
-            let _ =
-                writeln!(out, "\n| {heading} | Barchan gas | Solidity gas | Delta (B - S) | Ratio (B / S) | Verdict |");
-            let _ = writeln!(out, "| --- | ---: | ---: | ---: | ---: | --- |");
+        let counts = Verdict::ALL.map(|v| format!("{} {}", t.count(v), v.as_str())).join(", ");
+        let _ = writeln!(
+            out,
+            "\nOf {} mandatory rows: {counts}. {}",
+            t.mandatory.len(),
+            if t.all_met() { "**All targets met.**" } else { "**Targets not met.**" }
+        );
+        let groups = [("Mandatory row", &t.mandatory), ("Matched failure", &t.failures), ("Control", &t.controls)];
+        for (heading, rows) in groups {
+            let _ = writeln!(
+                out,
+                "\n| {heading} | Scope | Workload | Barchan gas | Solidity gas | Delta (B - S) | Ratio (B / S) | Verdict |"
+            );
+            let _ = writeln!(out, "| --- | --- | --- | ---: | ---: | ---: | ---: | --- |");
             for row in rows {
-                let verdict = row.verdict().as_str();
-                let _ = match &row.gas {
-                    Ok(gas) => writeln!(out, "| {} | {} | {verdict} |", row.label, pair_markdown(gas)),
-                    Err(reason) => writeln!(out, "| {} | - | - | - | - | {verdict}: {reason} |", row.label),
+                let (scope, work, verdict) =
+                    (row.scope.name(), workload_markdown(&row.workload), row.verdict().as_str());
+                let _ = match &row.measured {
+                    Ok(costs) => {
+                        let gas = pair_markdown(&costs.receipt);
+                        writeln!(out, "| {} | {scope} | {work} | {gas} | {verdict} |", row.label)
+                    }
+                    Err(why) => {
+                        writeln!(out, "| {} | {scope} | {work} | - | - | - | - | {verdict}: {why} |", row.label)
+                    }
                 };
             }
+        }
+        self.write_code_sizes(out);
+        self.write_work(out);
+    }
+
+    /// The code of every deployment that a case makes. The script's contracts stand in the table above it.
+    fn write_code_sizes(&self, out: &mut String) {
+        let _ = writeln!(out, "\n### Code of the cases' deployments\n");
+        let _ = writeln!(out, "| Deployment | Creation bytes (B / S) | Runtime bytes (B / S) |");
+        let _ = writeln!(out, "| --- | ---: | ---: |");
+        // A deployment runs only its own constructor, so both scopes install the same code.
+        for row in self.targets.rows().filter(|row| row.scope == Scope::Subject) {
+            let Some(Pair { barchan: b, solidity: s }) = row.measured.as_ref().ok().and_then(|c| c.code.as_ref())
+            else {
+                continue;
+            };
+            let _ = writeln!(
+                out,
+                "| {} | {} / {} | {} / {} |",
+                row.label, b.creation_bytes, s.creation_bytes, b.runtime_bytes, s.runtime_bytes
+            );
+        }
+    }
+
+    /// Where the difference of every measured row comes from.
+    fn write_work(&self, out: &mut String) {
+        let _ = writeln!(
+            out,
+            "\n### Difference by kind of work\n\nBarchan minus Solidity, from the opcode traces. A row's kinds and its refund add up to its difference in the tables above.\n"
+        );
+        let kinds = Work::ALL.map(Work::name).join(" | ");
+        let _ = writeln!(out, "| Row | Scope | {kinds} | refund |");
+        let _ = writeln!(out, "| --- | --- |{}", " ---: |".repeat(Work::ALL.len() + 1));
+        for row in self.targets.rows() {
+            let Ok(costs) = &row.measured else { continue };
+            let kinds = Work::ALL.map(|work| format!("{:+}", costs.spent.map(|s| s.on(work)).delta())).join(" | ");
+            let _ = writeln!(out, "| {} | {} | {kinds} | {:+} |", row.label, row.scope.name(), -costs.refund.delta());
         }
     }
 }
@@ -144,8 +201,8 @@ fn pair_json(p: &GasPair) -> Value {
     })
 }
 
-/// A pair that only explains another: a refund or the setup, where a ratio means nothing.
-fn context_json(p: &GasPair) -> Value {
+/// A pair that only explains another, such as a refund or the setup, where a ratio means nothing.
+fn context_json<T: Serialize>(p: &Pair<T>) -> Value {
     json!({ "barchan": p.barchan, "solidity": p.solidity })
 }
 
@@ -153,11 +210,45 @@ fn pair_markdown(p: &GasPair) -> String {
     format!("{} | {} | {:+} | {:.4}x", p.barchan, p.solidity, p.delta(), p.ratio())
 }
 
+/// Names the work so that a reader can find it: operations of the script, or a step of a case.
+fn workload_markdown(workload: &Workload) -> String {
+    match workload {
+        Workload::Script(operations) => operations.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(" + "),
+        Workload::Case(step) => format!("`{}` step {}", step.case, step.index),
+    }
+}
+
 fn target_json(t: &Target) -> Value {
-    let mut row = json!({ "id": t.id, "label": t.label, "verdict": t.verdict().as_str() });
-    match &t.gas {
-        Ok(gas) => row["gas"] = pair_json(gas),
-        Err(reason) => row["reason"] = (*reason).into(),
+    let mut row = json!({
+        "id": t.id,
+        "label": t.label,
+        "scope": t.scope.name(),
+        "deployment": t.deployment,
+        "workload": match t.workload {
+            Workload::Script(operations) => json!({ "script": operations }),
+            Workload::Case(step) => json!({ "case": step.case, "step": step.index, "action": step.action }),
+        },
+        "verdict": t.verdict().as_str(),
+    });
+    match &t.measured {
+        Ok(costs) => {
+            row["components"] = json!({ "barchan": costs.barchan, "solidity": costs.solidity });
+            row["address"] = json!(costs.address);
+            row["gas"] = pair_json(&costs.receipt);
+            row["refund"] = context_json(&costs.refund);
+            row["by_work"] = context_json(&costs.spent.map(Spent::json));
+            if let Some(code) = &costs.code {
+                row["code"] = context_json(&code.map(|c| {
+                    json!({
+                        "creation_bytes": c.creation_bytes,
+                        "runtime_bytes": c.runtime_bytes,
+                        "creation_sha256": c.creation_sha256,
+                        "runtime_sha256": c.runtime_sha256,
+                    })
+                }));
+            }
+        }
+        Err(why) => row["reason"] = why.to_string().into(),
     }
     row
 }
