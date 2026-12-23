@@ -2,11 +2,10 @@
 #
 # Runs independently of fast CI (ci.yml) on pull requests and pushes to main. It downloads and SHA-256-verifies
 # only the pinned solc (0.8.30) and Foundry (1.5.1) binaries via `scripts/setup-toolchain.sh`, without Bazel,
-# Rattle or Lean, and runs `cargo test --locked -- --ignored --skip full_toolchain::`, so the 4 tests that need
+# Rattle or Lean. One job runs `scripts/ignored-tests.sh --skip full_toolchain::`, which leaves out the tests that need
 # Rattle or Lean (the `full_toolchain` modules of `tests/independent_verification.rs` and
-# `tests/program_verification.rs`) are reported as filtered out. Then it runs the RFC 0029 drop-in check, which needs
-# Node 22; npm installs its Ethereum client from a lock file without install scripts. The job uses no secret, so a fork
-# can run it.
+# `tests/program_verification.rs`). The other runs the RFC 0029 drop-in check, which needs Node 22; npm installs its
+# Ethereum client from a lock file without install scripts. No job uses a secret, so a fork can run them.
 name: anvil
 
 on:
@@ -29,6 +28,34 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Install Rust stable
+        run: rustup toolchain install stable --profile minimal
+      - name: Install pinned solc, Anvil, Forge and Cast
+        run: |
+          scripts/setup-toolchain.sh --evm-only
+          scripts/setup-toolchain.sh --only foundry
+          eval "$(scripts/setup-toolchain.sh --env)"
+          printf '%s\n' "$PWD/.toolchain/bin" >> "$GITHUB_PATH"
+          # Every tool that `--env` names, so that a test which needs another one finds it here too.
+          env | grep '^BARCHAN_' >> "$GITHUB_ENV"
+      - name: Print pinned tool versions
+        run: |
+          "$BARCHAN_SOLC" --version
+          "$BARCHAN_ANVIL" --version
+      - name: Run pinned solc and Anvil integration suite (all ignored tests but the full-toolchain ones)
+        run: |
+          scripts/ignored-tests.sh --skip full_toolchain::
+
+  # RFC 0029: the same Foundry tests and Ethereum client against every mix of Solidity and Barchan contracts, on
+  # unchecked builds from the saved MIR exports. compat/DROPIN.md documents this command. It is a job of its own, so a
+  # failure of the suite above does not hide its result.
+  drop-in:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -38,19 +65,7 @@ jobs:
         run: |
           scripts/setup-toolchain.sh --evm-only
           scripts/setup-toolchain.sh --only foundry
-          eval "$(scripts/setup-toolchain.sh --env)"
-          printf '%s\n' "$PWD/.toolchain/bin" >> "$GITHUB_PATH"
-          printf 'BARCHAN_SOLC=%s\n' "$BARCHAN_SOLC" >> "$GITHUB_ENV"
-          printf 'BARCHAN_ANVIL=%s\n' "$BARCHAN_ANVIL" >> "$GITHUB_ENV"
-          printf 'BARCHAN_FORGE=%s\n' "$BARCHAN_FORGE" >> "$GITHUB_ENV"
-      - name: Print pinned tool versions
-        run: |
-          "$BARCHAN_SOLC" --version
-          "$BARCHAN_ANVIL" --version
-      - name: Run pinned solc and Anvil integration suite (178 EVM-only tests; 4 full-toolchain filtered out)
-        run: |
-          cargo test --locked -- --ignored --skip full_toolchain::
-      # RFC 0029: the same Foundry tests and Ethereum client against every mix of Solidity and Barchan contracts, on
-      # unchecked builds from the saved MIR exports. compat/DROPIN.md documents this command.
       - name: Run the drop-in check
-        run: python3 -I compat/run-dropin.py --out out/dropin
+        run: |
+          eval "$(scripts/setup-toolchain.sh --env)"
+          python3 -I compat/run-dropin.py --out out/dropin
