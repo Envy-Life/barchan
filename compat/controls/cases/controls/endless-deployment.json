@@ -1,0 +1,39 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/endless-deployment",
+  "title": "A reference whose constructor never ends",
+  "capability": "controls.reference",
+  "class": "valid",
+  "derivation": "The deployment must succeed. The reference loops until its gas is gone and the Barchan side deploys: broken-reference.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Gas.sol",
+        "contract": "NeverDeployed"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Gas.sol",
+          "contract": "Good"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "run()",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    }
+  ]
+}

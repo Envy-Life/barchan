@@ -1,0 +1,63 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/needless-layout",
+  "title": "A storage layout that is the reference's",
+  "capability": "controls.expectation",
+  "class": "valid",
+  "derivation": "Both sides run the same code, so set(6) stores 6 in slot 0 on both and the declared layout is the reference's: stale-declaration.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Box.sol",
+          "contract": "Box"
+        }
+      },
+      "layout": {
+        "reason": "Deliberately untrue.",
+        "at": [
+          {
+            "step": 1,
+            "observable": "storage",
+            "observed": {
+              "C": {
+                "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "call": "C",
+      "signature": "set(uint256)",
+      "args": [
+        "6"
+      ]
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/halt-behind-a-caller",
+  "title": "An invalid instruction behind a caller that reverts",
+  "capability": "controls.refusal",
+  "class": "runtime-failure",
+  "derivation": "fail must revert, and relay reverts with it. The Barchan side takes all of the gas that relay gives it, and relay then still reverts with empty data: compiler-disagreement in what halts, although both transactions end alike.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Gas.sol",
+        "contract": "Good"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Gas.sol",
+          "contract": "Endless"
+        }
+      }
+    },
+    "V": {
+      "reference": {
+        "source": "Callers.sol",
+        "contract": "Caller"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "deploy": "V"
+    },
+    {
+      "call": "V",
+      "signature": "relay(address)",
+      "args": [
+        "@C"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

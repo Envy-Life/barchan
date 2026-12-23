@@ -23,6 +23,7 @@ pub mod address;
 pub mod artifacts;
 pub mod benchmark;
 pub mod codegen;
+pub mod compat;
 pub mod contract;
 pub(crate) mod declare;
 pub mod diagnostics;

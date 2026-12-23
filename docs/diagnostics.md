@@ -17,18 +17,18 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 | `barchan.portable-evidence/2` | The same for a `.barchan` program | The bundle of a program: `artifact_files`, `specification` (`{ "file", "sha256" }`, or `null` without a `SPEC`), `proof_files` (`null` without `--proof`) and the five identities |
 | `barchan.verification/1` | `barchan verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
 
-`foundry-artifact --out` writes a file with a schema of its own, `barchan.foundry-artifact/1`, which [`src/foundry.rs`](../src/foundry.rs) describes.
+Two commands also write files with schemas of their own. `foundry-artifact --out` writes `barchan.foundry-artifact/1`, which [`src/foundry.rs`](../src/foundry.rs) describes. `compat --out` writes `barchan.compat-report/1` as `report.json`, and a `barchan.compat-replay/1` file for each failure.
 
 ---
 
 ### Command envelope (`barchan.diagnostic/1`)
 
-Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
+Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
 
 | Field | Type | Always present | Description |
 | --- | --- | --- | --- |
 | `schema` | string | yes | Always `"barchan.diagnostic/1"`. |
-| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, or `"cli"` on CLI parse error). |
+| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, `"compat"`, `"compat-replay"`, or `"cli"` on CLI parse error). |
 | `ok` | boolean | yes | `true` on success, `false` on failure. |
 | `exit_code` | integer | yes | Process exit code (`0` when `ok` is `true`, otherwise `1..=10`). |
 | `verification_layer` | object | yes | Which verification layers actually ran; see [Verification layer](#verification-layer). |
@@ -76,6 +76,8 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `verify` | Full `barchan.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`). [What the claims mean for a program](specifications.md#give-the-proof-to-a-reviewer) |
 | `benchmark` | `{ "out": string, "markdown": string \| null }` |
 | `foundry-artifact` | `{ "artifact", "source", "profile" }`. `source` is the file that the source maps point into; see [Foundry-shaped artifacts](#foundry-shaped-artifacts) |
+| `compat` | `{ "gate": { "name", "pass": true, "problems": [] }, "totals": { "cases", "mandatory_cases", "outcomes", "outcomes_by_verdict", "capabilities", "capabilities_by_status" } }`. A gate that fails is a `test_failure` at stage `evm_test`, whose message names the first problem; `report.json` has them all |
+| `compat-replay` | `{ "case", "reproduced": true, "failure": { "class", "step", "observable", "message", "action", "detail", "against", "expected", "observed" }, "observations" }`. It succeeds when the saved failure happens again, and fails when it does not |
 | `doctor` | `{ "module", "checks": [{ "check", "ok": true }] }` |
 | `diff` | Campaign summary (`seed`, `fault`, `attempted`, `distinct_valid`, `duplicates`, `rejected_by_validator`, `rejected_by_analysis`, `timeouts`, `total_inputs_checked`, `refactor_pairs_checked`, `refactor_pair_disagreements`, `disagreements_found`, `layers`, `reproducers`) |
 | `replay` | `{ "repro", "layer", "kind", "fault", "reproduced", "detail" }` |
@@ -260,6 +262,7 @@ Values set on success by command:
 | `test` (pure, wrapper, stateless plan) | `true` | `false` | `true` | `true` | `"none"` |
 | `test` (stateful plan / multi-contract) | `true` | `false` | `false` | `true` | `"none"` |
 | `test-artifacts`, `test-deployments`, `benchmark` | `false` | `false` | `false` | `true` | `"none"` |
+| `compat`, `compat-replay` | `false` | `false` | `false` | `true` if a step ran on Anvil | `"none"` |
 | `verify` | `true`, or `false` for a program without items | `false` | `false` | `false` (`deployment_check` compares installed runtime bytes rather than running an Anvil oracle matrix) | `"proved"` or `"unchecked"` |
 | `diff` | `true` when Rattle proofs ran (`--rattle-limit > 0`), else `false` | `false` | `true` when Rattle host runs executed, else `false` | `true` when Anvil executed programs, else `false` | `"none"` |
 | `replay` | `false` | `false` | `false` | `true` when the reproducer ran on Anvil, else `false` | `"none"` |

@@ -15,7 +15,7 @@ anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 hex = "0.4"
 num-bigint = { version = "=0.4.8", default-features = false, features = ["std"] }
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tiny-keccak = { version = "2", features = ["keccak"] }
@@ -28,3 +28,9 @@ tempfile = "3"
 # debug assertions stay on.
 [profile.dev]
 opt-level = 1
+
+# The conformance suite (RFC 0029) hashes, encodes and parses gigabytes in a debug build. These three do most of it.
+[profile.dev.package]
+hex.opt-level = 3
+serde_json.opt-level = 3
+sha2.opt-level = 3

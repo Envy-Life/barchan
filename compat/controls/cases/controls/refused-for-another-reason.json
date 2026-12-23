@@ -1,0 +1,23 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/refused-for-another-reason",
+  "title": "A refusal with the wrong diagnostic",
+  "capability": "controls.refusal",
+  "class": "compile-rejection",
+  "derivation": "Both compilers refuse an undeclared name. The case asks Barchan for a diagnostic about a type: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "undeclared.sol",
+        "contract": "Undeclared"
+      },
+      "barchan": {
+        "program": "refused-program.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7576",
+    "barchan": "expected uint256"
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "barchan.compat-inventory/1",
+  "area": "controls",
+  "sections": [
+    {
+      "docs": "docs/rfcs/0029-compat.md",
+      "capabilities": [
+        "controls.shared",
+        "controls.refusal",
+        "controls.reference",
+        "controls.expectation",
+        "controls.acceptance",
+        "controls.storage"
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "controls.shared",
+      "title": "A mistake that both sides share or that differs between them",
+      "owner": "BASE"
+    },
+    {
+      "id": "controls.refusal",
+      "title": "A valid program that is refused, or a failure that is accepted",
+      "owner": "BASE"
+    },
+    {
+      "id": "controls.reference",
+      "title": "A broken reference",
+      "owner": "BASE"
+    },
+    {
+      "id": "controls.expectation",
+      "title": "A wrong expectation",
+      "owner": "BASE"
+    },
+    {
+      "id": "controls.acceptance",
+      "title": "A program that is wrongly accepted",
+      "owner": "BASE"
+    },
+    {
+      "id": "controls.storage",
+      "title": "State that differs where the expectations are silent",
+      "owner": "BASE"
+    }
+  ]
+}

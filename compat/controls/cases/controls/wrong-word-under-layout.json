@@ -1,0 +1,55 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/wrong-word-under-layout",
+  "title": "A wrong word in a slot of its own that no view reads",
+  "capability": "controls.storage",
+  "class": "valid",
+  "derivation": "set stores 1 and 2. The program gives each field a slot, so it must store 1 in slot 0 and 2 in slot 1. It stores 99 there, and first reads only slot 0: compiler-disagreement in the storage.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Pair.sol",
+        "contract": "Pair"
+      },
+      "barchan": {
+        "program": "wrong-word-under-layout.barchan"
+      },
+      "layout": {
+        "reason": "A program gives every field a whole slot.",
+        "at": [
+          {
+            "step": 1,
+            "observable": "storage",
+            "observed": {
+              "C": {
+                "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001",
+                "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000002"
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "call": "C",
+      "signature": "set()"
+    },
+    {
+      "view": "C",
+      "signature": "first()",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    }
+  ]
+}

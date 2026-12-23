@@ -1,0 +1,44 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/refusal-for-another-reason",
+  "title": "A declared refusal with another diagnostic",
+  "capability": "controls.refusal",
+  "class": "valid",
+  "derivation": "Barchan is declared to refuse a type and refuses an undeclared name: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "program": "refused-program.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Deliberately untrue.",
+    "refuses": "expected uint256"
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    }
+  ]
+}

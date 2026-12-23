@@ -1,0 +1,57 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/broken-reference-under-a-strict-caller",
+  "title": "A broken reference that another component refuses",
+  "capability": "controls.reference",
+  "class": "valid",
+  "derivation": "next(4) is 5, so ask returns 5. The reference of P returns 6. The reference of X passes it on and the Barchan side of X refuses it, so replacing X alone changes the failure. Replacing both meets the expectation, so every substitution is a broken-reference.",
+  "components": {
+    "P": {
+      "reference": {
+        "source": "OffByOne.sol",
+        "contract": "OffByOne"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Box.sol",
+          "contract": "Box"
+        }
+      }
+    },
+    "X": {
+      "reference": {
+        "source": "Callers.sol",
+        "contract": "Asker"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Callers.sol",
+          "contract": "StrictAsker"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "P"
+    },
+    {
+      "deploy": "X"
+    },
+    {
+      "call": "X",
+      "signature": "ask(address)",
+      "args": [
+        "@P"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/invalid-for-a-revert",
+  "title": "An invalid instruction where a revert is due",
+  "capability": "controls.refusal",
+  "class": "runtime-failure",
+  "derivation": "fail must revert, which returns the unused gas. The Barchan side takes all of it: compiler-disagreement in the status, although both fail with empty data.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Gas.sol",
+        "contract": "Good"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Gas.sol",
+          "contract": "Endless"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "fail()",
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

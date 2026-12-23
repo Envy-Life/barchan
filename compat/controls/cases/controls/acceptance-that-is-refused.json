@@ -1,0 +1,47 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/acceptance-that-is-refused",
+  "title": "A declared acceptance of a program that is refused",
+  "capability": "controls.expectation",
+  "class": "compile-rejection",
+  "derivation": "Barchan is declared to accept what solc refuses, and refuses it too: stale-declaration.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "undeclared.sol",
+        "contract": "Undeclared"
+      },
+      "barchan": {
+        "program": "refused-program.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Deliberately untrue.",
+    "accepts": true
+  },
+  "rejects": {
+    "reference": "7576"
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    }
+  ]
+}

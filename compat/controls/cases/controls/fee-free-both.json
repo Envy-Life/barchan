@@ -1,0 +1,122 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/fee-free-both",
+  "title": "A fee-free pool answers 909 on both sides",
+  "capability": "controls.shared",
+  "class": "valid",
+  "derivation": "The case is exchange/swap-906. Without the fee the swap pays floor(100 * 10000 / 1100) = 909. Both sides agree, so only the model and the pin show the mistake: shared-mismatch.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "reference": true
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "Y": {
+      "reference": {
+        "source": "../../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "reference": true
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "FeeFreePool.sol",
+        "contract": "FeeFreePool"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "FeeFreePool.sol",
+          "contract": "FeeFreePool"
+        }
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "../../../cases/exchange/swap-906.SCENARIO",
+  "pins": [
+    {
+      "line": "swap-x-for-y P a 100 906",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "906"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1100",
+                "9094"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1100"
+              ]
+            }
+          },
+          {
+            "of": "Y",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "9094"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "999999999999999999998900"
+              ]
+            }
+          },
+          {
+            "of": "Y",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "999999999999999999990906"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

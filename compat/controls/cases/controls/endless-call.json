@@ -1,0 +1,39 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/endless-call",
+  "title": "A call that never ends",
+  "capability": "controls.refusal",
+  "class": "valid",
+  "derivation": "run must return 1. The Barchan side loops until its gas is gone: compiler-disagreement in the status, not a tool failure.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Gas.sol",
+        "contract": "Good"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "Gas.sol",
+          "contract": "Endless"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "call": "C",
+      "signature": "run()",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/wrongly-accepted",
+  "title": "A valid program that must supposedly be refused",
+  "capability": "controls.acceptance",
+  "class": "compile-rejection",
+  "derivation": "solc accepts add.sol, so a case that needs a rejection fails: incorrect-acceptance.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "add.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "add.CONTRACT",
+        "mir": "../../../../tests/fixtures/managed/real-managed_token.txt"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7576",
+    "barchan": "unknown name"
+  }
+}

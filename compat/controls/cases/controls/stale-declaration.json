@@ -1,0 +1,48 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/stale-declaration",
+  "title": "A declared difference that is not there",
+  "capability": "controls.expectation",
+  "class": "valid",
+  "derivation": "2 + 3 = 5 on both sides, so the declared difference is stale: stale-declaration.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "add.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "add.CONTRACT",
+        "mir": "../../../../tests/fixtures/managed/real-managed_token.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "2",
+        "3"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    }
+  ],
+  "differs": {
+    "status": "partial",
+    "reason": "Deliberately untrue.",
+    "at": [
+      { "step": 1, "observable": "output", "observed": "0x" }
+    ]
+  }
+}

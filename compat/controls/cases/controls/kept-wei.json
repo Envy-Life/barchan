@@ -1,0 +1,35 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/kept-wei",
+  "title": "A payment that never arrives",
+  "capability": "controls.storage",
+  "class": "valid",
+  "derivation": "pay sends 5 wei on to c, and the other side keeps them. No expectation mentions a balance: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "CarelessBox.sol",
+          "contract": "CarelessBox"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "call": "C",
+      "signature": "pay(address)",
+      "args": [
+        "@c"
+      ],
+      "value": "5"
+    }
+  ]
+}

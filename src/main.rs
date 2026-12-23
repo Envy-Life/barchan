@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use barchan::artifacts::{self, Built, Published, sha256_hex};
 use barchan::codegen;
+use barchan::compat::{self, Gate};
 use barchan::contract::{Plan, Runner};
 use barchan::diagnostics::{
     self, ArtifactReport, Category, Diagnostic, OutputFormat, Report, Stage, ToolVersions, VerificationLayer,
@@ -278,6 +279,53 @@ struct DiffArgs {
     tools: Tools,
 }
 
+#[derive(Args)]
+struct CompatArgs {
+    /// The suite's directory.
+    #[arg(long, default_value = "compat")]
+    suite: PathBuf,
+    /// A new or empty directory for `report.json`, `report.md`, `observations/`, `replays/` and `artifacts/`.
+    #[arg(long)]
+    out: PathBuf,
+    /// Run only this solc profile. The other counts as skipped.
+    #[arg(long, value_parser = profile_parser())]
+    profile: Option<Profile>,
+    /// Run only this case, such as `exchange/swap-906`. Repeatable.
+    #[arg(long = "case")]
+    cases: Vec<String>,
+    /// Run only this area, such as `types`. Repeatable.
+    #[arg(long = "area")]
+    areas: Vec<String>,
+    /// What must hold to exit with 0: `parity` needs every mandatory case matched on the frozen suite, `declared`
+    /// needs the whole suite to do what it declares, gaps included, and `selection` needs that of the selected
+    /// cases only.
+    #[arg(long, value_parser = gate_parser(), default_value = Gate::Parity.name())]
+    gate: Gate,
+    /// Take the examples of one profile from proved artifacts, as `default=DIR` or `optimized=DIR`, where `DIR`
+    /// holds one published directory per crate. Repeatable.
+    #[arg(long, value_parser = parse_artifacts)]
+    artifacts: Vec<(Profile, PathBuf)>,
+    /// Record the suite's current files in its `FREEZE` first.
+    #[arg(long)]
+    freeze: bool,
+    #[arg(long, env = "BARCHAN_SOLC")]
+    solc: Option<PathBuf>,
+    #[arg(long, env = "BARCHAN_ANVIL")]
+    anvil: Option<PathBuf>,
+}
+
+/// Parses `--gate` through `Gate::name`, the one spelling of each gate.
+fn gate_parser() -> impl TypedValueParser<Value = Gate> {
+    PossibleValuesParser::new(Gate::ALL.map(Gate::name))
+        .map(|name| Gate::ALL.into_iter().find(|g| g.name() == name).expect("clap admits only the listed names"))
+}
+
+/// Parses `<profile>=<dir>`.
+fn parse_artifacts(text: &str) -> std::result::Result<(Profile, PathBuf), String> {
+    let (name, dir) = text.split_once('=').ok_or("expected `<profile>=<dir>`")?;
+    Ok((Profile::parse(name).ok_or_else(|| format!("unknown profile `{name}`"))?, dir.into()))
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Scaffold a standalone author-owned contract project outside the compiler checkout (RFC 0023).
@@ -514,6 +562,17 @@ enum Cmd {
     },
     /// RFC 0022: run a seeded differential testing campaign across generated programs and compiler layers.
     Diff(DiffArgs),
+    /// Compare Barchan with Solidity on the conformance suite (RFC 0029, `compat/README.md`).
+    Compat(CompatArgs),
+    /// Rerun a failure that `compat` saved, from that one file, and confirm that it fails the same way.
+    CompatReplay {
+        /// A `barchan.compat-replay/1` file.
+        file: PathBuf,
+        #[arg(long, env = "BARCHAN_SOLC")]
+        solc: Option<PathBuf>,
+        #[arg(long, env = "BARCHAN_ANVIL")]
+        anvil: Option<PathBuf>,
+    },
     /// RFC 0022: replay a saved `barchan.repro/1` bundle standalone without running the original search.
     Replay {
         /// Path to a `barchan.repro/1` JSON file.
@@ -659,6 +718,8 @@ fn command_name(cmd: &Cmd) -> &'static str {
         Cmd::FoundryArtifact { .. } => "foundry-artifact",
         Cmd::Doctor { .. } => "doctor",
         Cmd::Diff(_) => "diff",
+        Cmd::Compat(_) => "compat",
+        Cmd::CompatReplay { .. } => "compat-replay",
         Cmd::Replay { .. } => "replay",
     }
 }
@@ -818,6 +879,18 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
         }
         Cmd::Doctor { tools } => run_doctor(&tools, format),
         Cmd::Diff(args) => run_diff(&args, format),
+        Cmd::Compat(args) => run_compat(args, format),
+        Cmd::CompatReplay { file, solc, anvil } => {
+            let evm = EvmTools::resolve(solc.as_deref(), anvil.as_deref());
+            let compat::Reproduced { result, executed } =
+                compat::replay(&file, &evm.solc, &evm.anvil).at_stage(Stage::EvmTest)?;
+            if format == OutputFormat::Human {
+                let f = &result["failure"];
+                println!("reproduced {}: {} at step {} in {}", result["case"], f["class"], f["step"], f["observable"]);
+                println!("expected {}\nobserved {}", f["expected"], f["observed"]);
+            }
+            Ok(CommandSuccess { verification_layer: compat_layer(executed), artifacts: None, result })
+        }
         Cmd::Replay { repro, expect_disagreement, solc, anvil } => {
             let evm = EvmTools::resolve(solc.as_deref(), anvil.as_deref());
             run_replay(&repro, expect_disagreement, &evm.solc, &evm.anvil, format)
@@ -1554,6 +1627,46 @@ fn run_and_report_deployments(
         }
         None => report(evmtest::run_deployments_report(artifact_sets, anvil_path, deployments)?, format),
     }
+}
+
+/// RFC 0029: runs the conformance suite and fails if its gate does.
+fn run_compat(args: CompatArgs, format: OutputFormat) -> CmdResult {
+    let evm = EvmTools::resolve(args.solc.as_deref(), args.anvil.as_deref());
+    let mut artifacts = BTreeMap::new();
+    for (profile, dir) in args.artifacts {
+        if artifacts.insert(profile, dir).is_some() {
+            let error = anyhow!("--artifacts gives the {profile} profile twice");
+            return Err(CommandFailure::new(Stage::Config, error, None));
+        }
+    }
+    let summary = compat::run(&compat::Config {
+        suite: args.suite,
+        out: args.out,
+        profiles: args.profile.map_or_else(|| Profile::ALL.to_vec(), |p| vec![p]),
+        cases: args.cases,
+        areas: args.areas,
+        gate: args.gate,
+        artifacts,
+        freeze: args.freeze,
+        solc: evm.solc,
+        anvil: evm.anvil,
+    })
+    .at_stage(Stage::EvmTest)?;
+    if format == OutputFormat::Human {
+        print!("{}", summary.text);
+    }
+    if let [first, rest @ ..] = summary.problems.as_slice() {
+        let more = if rest.is_empty() { String::new() } else { format!(" (and {} more)", rest.len()) };
+        let error = anyhow!("the {} gate failed: {first}{more}", args.gate.name());
+        return Err(CommandFailure::new(Stage::EvmTest, error, None));
+    }
+    let result = json!({ "gate": summary.report["gate"], "totals": summary.report["totals"] });
+    Ok(CommandSuccess { verification_layer: compat_layer(summary.executed), artifacts: None, result })
+}
+
+/// What a conformance run or replay checked: the EVM only if a step ran there, because some cases only compile.
+fn compat_layer(executed: bool) -> VerificationLayer {
+    if executed { VerificationLayer::evm_only_test() } else { VerificationLayer::none() }
 }
 
 /// RFC 0022: runs a seeded differential testing campaign and prints its coverage summary.

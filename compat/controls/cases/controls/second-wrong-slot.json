@@ -1,0 +1,49 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/second-wrong-slot",
+  "title": "A wrong slot beside a declared one",
+  "capability": "controls.storage",
+  "class": "valid",
+  "derivation": "set(6) stores 6 in slot 1 instead of slot 0. The declaration pins the 6 in slot 1 only, so the 0 in slot 0 is undeclared: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "CarelessBox.sol",
+          "contract": "CarelessBox"
+        }
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Deliberately incomplete.",
+    "at": [
+      {
+        "step": 1,
+        "observable": "storage",
+        "observed": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "call": "C",
+      "signature": "set(uint256)",
+      "args": [
+        "6"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,68 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/fails-before-its-revert",
+  "title": "A failing case whose first mistake comes before its revert",
+  "capability": "controls.reference",
+  "class": "runtime-failure",
+  "derivation": "next(5) is 7 instead of 6 on the other side, before next(10) reverts: compiler-disagreement. The reduced case no longer reaches the revert.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "Box.sol",
+        "contract": "Box"
+      },
+      "barchan": {
+        "stand_in": {
+          "source": "CarelessBox.sol",
+          "contract": "CarelessBox"
+        }
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C"
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "6"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "signature": "next(uint256)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "revert",
+        "reason": "too large"
+      }
+    }
+  ]
+}
