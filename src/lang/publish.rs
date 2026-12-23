@@ -28,7 +28,7 @@ use crate::mir::validate::{is_word_profile, validate_export};
 use crate::tools::solc::{self, Profile};
 use crate::wrapper::parse_strict_json;
 
-pub use describe::{abi, coverage, sections, selectors};
+pub use describe::{abi, coverage, sections, selectors, unproved_functions};
 pub use proof::{UNCHECKED, UNPROVED, no_items_proof, unchecked_proof};
 pub use trace::{Current, trace};
 
@@ -455,7 +455,7 @@ pub fn unproved_summary(manifest: &Value) -> Option<String> {
     }
     let count = |pointer: &str| manifest.pointer(pointer).and_then(Value::as_array).map_or(0, Vec::len);
     let status = manifest["proof"]["status"].as_str().unwrap_or_default();
-    Some(unproved(status, count("/items/declared"), count("/coverage/program_code/functions")))
+    Some(unproved(status, count("/items/declared"), unproved_functions(&manifest["coverage"])))
 }
 
 /// One line on what is not known to be proved about a published program with this proof status. The proof files aren't

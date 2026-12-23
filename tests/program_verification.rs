@@ -247,6 +247,61 @@ fn every_reason_for_no_proof_has_its_own_code() {
     }
 }
 
+/// A specification says that value and unknown selectors revert. A program that does something else with them is
+/// refused by the reviewer's own sources, whatever the evidence says about itself and with any saved proof.
+#[test]
+fn a_program_that_takes_value_or_other_selectors_has_no_lean_proof() {
+    const QUOTE: &str = "fn quote(";
+    for (from, to, reason) in [
+        (
+            "external pure -> (uint256, uint256)",
+            "external payable -> (uint256, uint256)",
+            "`quote(uint64,uint8)` is payable",
+        ),
+        (QUOTE, "constructor() payable { }\n    fn quote(", "the constructor is payable"),
+        (QUOTE, "receive() external payable { }\n    fn quote(", "`receive` takes calls without calldata"),
+        (QUOTE, "fallback() external { }\n    fn quote(", "`fallback` takes calls that no entry point does"),
+    ] {
+        let t = Tariff::new();
+        // The stand-in proves whatever bytes it gets, as a driver that ignored the new form would.
+        t.package();
+        assert_eq!(t.claim("bundle", &["--require-lean-proof"], "lean_runtime_proof"), is("pass", ""));
+        fs::remove_file(t.0.path("lean/args")).unwrap();
+
+        t.0.edit("tariff/contract.barchan", from, to);
+        t.0.ok(&["build", "tariff"]);
+        t.prove("out/tariff");
+        t.save_proof();
+        t.0.ok(&["evidence", "tariff", "--out", "taking", "--proof", "saved"]);
+        // A manifest that hides the form.
+        copy_flat(&t.0.path("out/tariff"), &t.0.path("hidden"));
+        let mut m = common::manifest(&t.0.path("hidden"));
+        for section in ["receive", "fallback"] {
+            m.as_object_mut().unwrap().remove(section);
+        }
+        m["endpoints"][0]["mutability"] = "pure".into();
+        if let Some(constructor) = m["constructor"].as_object_mut() {
+            constructor.remove("mutability");
+        }
+        common::write_manifest(&t.0.path("hidden"), &m);
+
+        // The old bundle is evidence for other sources, and its proof is no more use.
+        for evidence in ["out/tariff", "taking", "hidden", "bundle"] {
+            let lean = |args: &[&str]| t.claim(evidence, args, "lean_runtime_proof");
+            assert_eq!(lean(&[]), is("unchecked", "PROOF_UNSUPPORTED"), "{reason}: {evidence}");
+            assert_eq!(lean(&["--require-lean-proof"]), is("fail", "PROOF_UNSUPPORTED"), "{reason}: {evidence}");
+        }
+        let report = t.verify("out/tariff", &["--require-lean-proof"]);
+        assert_eq!(report["failed_claims"], json!(["lean_runtime_proof"]), "{reason}");
+        let text = report["claims"]["lean_runtime_proof"].to_string();
+        assert!(text.contains(reason), "{reason}: {text}");
+        // Without a specification the reason is still the one that no specification could remove.
+        fs::remove_file(t.0.path("tariff/SPEC")).unwrap();
+        assert_eq!(t.claim("out/tariff", &[], "lean_runtime_proof"), is("unchecked", "PROOF_UNSUPPORTED"));
+        assert!(!t.0.path("lean/args").exists(), "{reason}: spec.sh is never asked");
+    }
+}
+
 #[test]
 fn the_specification_is_the_reviewers() {
     let t = Tariff::new();

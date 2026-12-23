@@ -32,6 +32,13 @@
 //! **`bytesN` in a program's storage.** Every field takes a whole word, and a program keeps a `bytesN` in the word's
 //! high bytes, where Solidity uses the low ones. A field's `offset` says so. A mapping's value has no offset, so its
 //! type is `bytes32`, the padded word that is really there.
+//!
+//! **Chosen slots and contract types.** A field `at` a slot is listed with that slot, in decimal as solc writes every
+//! slot, and in slot order. A contract type is `contract Name`, whose identifier has no AST number either.
+//!
+//! **Created contracts.** `children` gives the ABI, the selectors and the layout of each contract that a program
+//! creates. It is absent for a program that creates none. Their code is data after the program's own instructions, and
+//! a map covers only those, so no map covers it.
 
 use std::path::Path;
 
@@ -103,18 +110,40 @@ pub fn program_artifact(p: &publish::Published, solc: &Path) -> Result<Value> {
     let source_name = format!("{}.yul", p.name);
     let mapped = solc::compile_mapped(solc, &source_name, p.object(), &map_lines(&source_name, p.yul()), p.profile)?;
     check_mapped(&mapped, &p.name, &p.creation, &p.runtime, p.profile)?;
-    let methods = publish::selectors(&p.program).into_iter();
-    let methods = methods.map(|(signature, id)| (signature, id.trim_start_matches("0x").into())).collect();
-    assemble(Parts {
+    let mut artifact = assemble(Parts {
         object: p.object(),
         source_name: &source_name,
         content: p.yul(),
         abi: publish::abi(&p.program),
         mapped,
-        methods,
+        methods: method_identifiers(&p.program),
         fields: program_fields(&p.program),
         profile: p.profile,
+    })?;
+    if !p.program.children.is_empty() {
+        artifact["children"] = p.program.children.iter().map(|c| child(&source_name, c)).collect();
+    }
+    Ok(artifact)
+}
+
+/// What a tool needs to talk to a contract that the program creates. It has no artifact of its own, and its code is
+/// data in the program's.
+fn child(source_name: &str, program: &Program) -> Value {
+    let contract = format!("{source_name}:{}", yul::object_name(&program.name));
+    let children: Vec<Value> = program.children.iter().map(|c| child(source_name, c)).collect();
+    json!({
+        "contractName": program.name,
+        "abi": publish::abi(program),
+        "methodIdentifiers": method_identifiers(program),
+        "storageLayout": storage_layout(program_fields(program), &contract),
+        "children": children,
     })
+}
+
+/// Each entry point's signature and its selector, without `0x`, as `forge build` writes them.
+fn method_identifiers(program: &Program) -> Map<String, Value> {
+    let methods = publish::selectors(program).into_iter();
+    methods.map(|(signature, id)| (signature, id.trim_start_matches("0x").into())).collect()
 }
 
 /// The generated `yul`, with comments that map each line of its code to itself in the file `name`.
@@ -498,6 +527,29 @@ mod tests {
         let one = map_switch(&switch, &methods(&["01020304", "0a0b0c0d"])).unwrap();
         assert_eq!(one, "0:9:0:-:0;;;;;;;;;5:1:0:-:0;;;3:2;;7:1;");
         assert_eq!(map_switch(&switch, &Map::new()).unwrap(), map, "nothing to dispatch");
+    }
+
+    /// `tests/foundry_artifact.rs` compares the same kinds of entries with solc's.
+    #[test]
+    fn a_chosen_slot_and_a_contract_type_are_described() {
+        let source = "interface IPeer { fn get() external; }\n\
+                      contract C {\n    storage high: IPeer at 0x{}fe;\n    storage low: bool;\n\
+                      \x20   storage peers: IPeer => uint256;\n}\n";
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("contract.barchan"), source.replace("{}", &"ff".repeat(31))).unwrap();
+        let layout = storage_layout(program_fields(&publish::read(dir.path()).unwrap()), "c.yul:C");
+        let at = |i: usize| {
+            let e = &layout["storage"][i];
+            [&e["label"], &e["slot"], &e["type"]].map(|v| v.as_str().unwrap().to_owned())
+        };
+        let max = "115792089237316195423570985008687907853269984665640564039457584007913129639934";
+        assert_eq!(at(0), ["low", "0", "t_bool"]);
+        assert_eq!(at(1), ["peers", "1", "t_mapping(t_contract(IPeer),t_uint256)"]);
+        assert_eq!(at(2), ["high", max, "t_contract(IPeer)"]);
+        let types = &layout["types"];
+        let peer = json!({ "encoding": "inplace", "label": "contract IPeer", "numberOfBytes": "20" });
+        assert_eq!(types["t_contract(IPeer)"], peer);
+        assert_eq!(types["t_mapping(t_contract(IPeer),t_uint256)"]["label"], "mapping(contract IPeer => uint256)");
     }
 
     #[test]

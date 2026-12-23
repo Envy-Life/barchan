@@ -4,7 +4,8 @@
 //! override that it depends on. The checked form does. It is written here without source positions, and without the
 //! numbers of declarations, which shift when an unrelated declaration is added.
 //!
-//! A Rattle item appears by its name and signature only. Its body is in the export, not in the program.
+//! A Rattle item appears by its name and signature only. Its body is in the export, not in the program. Code that
+//! creates a contract, or reads its creation code, holds the digest of that contract's whole meaning.
 
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -12,7 +13,10 @@ use std::fmt::Write;
 
 use super::plain;
 use crate::artifacts::sha256_hex;
-use crate::lang::ir::{Expr, ExprKind, FnId, Function, LocalId, Place, Program, Projection, Stmt, StmtKind, Ty};
+use crate::lang::ir::{
+    Builtin, CallKind, CallOption, Expr, ExprKind, FnId, Function, LocalId, Mutability, Place, Program, Projection,
+    Stmt, StmtKind, Ty,
+};
 
 const VERSION: &str = "barchan.meaning/1";
 
@@ -27,12 +31,45 @@ pub struct Meaning {
 
 /// The meaning of every function of `program`, in its order.
 pub fn meanings(program: &Program) -> Vec<Meaning> {
-    let types = Types { program, structs: vec![OnceCell::new(); program.structs.len()] };
-    let written: Vec<Writer> = program.functions.iter().map(|f| Writer::function(&types, f)).collect();
+    let types = Types::new(program);
+    let written: Vec<Writer> = (0..program.functions.len()).map(|f| Writer::function(&types, f)).collect();
     let own: Vec<String> = written.iter().map(|w| sha256_hex(w.out.as_bytes())).collect();
     (0..written.len())
         .map(|root| Meaning { own: own[root].clone(), reached: sha256_hex(reached(root, &own, &written).as_bytes()) })
         .collect()
+}
+
+/// The digest of what a whole contract means: its creation, its interface, its storage and all the code behind them.
+pub fn contract_meaning(program: &Program) -> String {
+    let (types, meanings) = (Types::new(program), meanings(program));
+    let mut out = format!("{VERSION} contract {}\n", plain(&program.name));
+    if let Some(f) = program.constructor {
+        let _ = writeln!(out, "constructor {}", meanings[f].reached);
+    }
+    for e in &program.entries {
+        let results = types.text(&program.functions[e.function].result);
+        let (signature, mutability) = (program.signature(e), e.mutability.keyword());
+        let _ = writeln!(out, "entry {signature} {mutability} {results} {}", meanings[e.function].reached);
+    }
+    if let Some(f) = program.receive {
+        let _ = writeln!(out, "receive {}", meanings[f].reached);
+    }
+    if let Some((f, mutability)) = program.fallback {
+        let _ = writeln!(out, "fallback {} {}", mutability.keyword(), meanings[f].reached);
+    }
+    for f in &program.storage {
+        let (keys, ty) = (types.list(&f.keys), types.text(&f.ty));
+        let _ = writeln!(out, "storage {}.{}@{} {keys}=>{ty}", plain(&f.contract), f.name, f.slot);
+    }
+    sha256_hex(out.as_bytes())
+}
+
+/// Whether a transaction or creation that runs `f` may send value.
+fn accepts_value(program: &Program, f: FnId) -> bool {
+    program.receive == Some(f)
+        || program.fallback == Some((f, Mutability::Payable))
+        || (program.payable_constructor && program.constructor == Some(f))
+        || program.entries.iter().any(|e| e.function == f && e.mutability == Mutability::Payable)
 }
 
 /// `root` and everything it calls, numbered in the order in which the code first calls them. Names alone can't tell
@@ -61,9 +98,25 @@ struct Types<'a> {
     program: &'a Program,
     /// Each struct's name and the digest of its layout. A digest keeps nested structs from being written repeatedly.
     structs: Vec<OnceCell<String>>,
+    /// The meaning of each contract that the program creates.
+    children: Vec<OnceCell<String>>,
 }
 
 impl Types<'_> {
+    fn new(program: &Program) -> Types<'_> {
+        Types {
+            program,
+            structs: vec![OnceCell::new(); program.structs.len()],
+            children: vec![OnceCell::new(); program.children.len()],
+        }
+    }
+
+    fn child(&self, i: usize) -> String {
+        let child = &self.program.children[i];
+        let meaning = self.children[i].get_or_init(|| contract_meaning(child));
+        format!("{}#{meaning}", plain(&child.name))
+    }
+
     fn text(&self, ty: &Ty) -> String {
         match ty {
             Ty::Enum(i) => {
@@ -100,10 +153,14 @@ struct Writer<'a> {
 }
 
 impl<'a> Writer<'a> {
-    fn function(types: &'a Types<'a>, f: &'a Function) -> Writer<'a> {
+    fn function(types: &'a Types<'a>, id: FnId) -> Writer<'a> {
+        let f = &types.program.functions[id];
         let mut w = Writer { types, f, out: String::new(), calls: vec![] };
         w.list("fn", |w| {
             w.word(&plain(&f.name));
+            if accepts_value(types.program, id) {
+                w.word("payable");
+            }
             f.params.iter().for_each(|p| w.local(*p));
             w.word(&types.text(&f.result));
             w.block(&f.body);
@@ -129,6 +186,16 @@ impl<'a> Writer<'a> {
         self.word(&format!("%{local}:{ty}"));
     }
 
+    /// The locals that take the parts of a value. `_` drops one.
+    fn locals(&mut self, locals: &[Option<LocalId>]) {
+        for local in locals {
+            match local {
+                Some(l) => self.local(*l),
+                None => self.word("_"),
+            }
+        }
+    }
+
     fn block(&mut self, stmts: &[Stmt]) {
         self.list("do", |w| stmts.iter().for_each(|s| w.stmt(s)));
     }
@@ -140,12 +207,7 @@ impl<'a> Writer<'a> {
                 w.expr(value);
             }),
             StmtKind::LetTuple { locals, value } => self.list("let-tuple", |w| {
-                for local in locals {
-                    match local {
-                        Some(l) => w.local(*l),
-                        None => w.word("_"),
-                    }
-                }
+                w.locals(locals);
                 w.expr(value);
             }),
             StmtKind::Assign { place, value } => self.list("set", |w| {
@@ -196,12 +258,7 @@ impl<'a> Writer<'a> {
             StmtKind::RevertWith(e) => self.list("revert", |w| w.expr(e)),
             StmtKind::Try(t) => self.list("try", |w| {
                 w.expr(&t.call);
-                for local in &t.results {
-                    match local {
-                        Some(l) => w.local(*l),
-                        None => w.word("_"),
-                    }
-                }
+                w.locals(&t.results);
                 w.block(&t.body);
                 for (name, catch) in [("error", &t.error), ("panic", &t.panic), ("any", &t.any)] {
                     let Some(catch) = catch else { continue };
@@ -256,6 +313,75 @@ impl<'a> Writer<'a> {
         es.iter().for_each(|e| self.expr(e));
     }
 
+    /// What a builtin does, apart from its arguments.
+    fn builtin(&mut self, op: &Builtin) {
+        let name = match op {
+            Builtin::Value => "value",
+            Builtin::Data => "data",
+            Builtin::Sig => "sig",
+            Builtin::Origin => "origin",
+            Builtin::GasPrice => "gasprice",
+            Builtin::Number => "number",
+            Builtin::Timestamp => "timestamp",
+            Builtin::ChainId => "chainid",
+            Builtin::BaseFee => "basefee",
+            Builtin::BlobBaseFee => "blobbasefee",
+            Builtin::PrevRandao => "prevrandao",
+            Builtin::GasLimit => "gaslimit",
+            Builtin::Coinbase => "coinbase",
+            Builtin::GasLeft => "gasleft",
+            Builtin::BlockHash => "blockhash",
+            Builtin::BlobHash => "blobhash",
+            Builtin::Balance => "balance",
+            Builtin::Code => "code",
+            Builtin::CodeSize => "codesize",
+            Builtin::CodeHash => "codehash",
+            Builtin::Keccak256 => "keccak256",
+            Builtin::Sha256 => "sha256",
+            Builtin::Ripemd160 => "ripemd160",
+            Builtin::Ecrecover => "ecrecover",
+            Builtin::Text(_) => "text",
+            Builtin::Length => "length",
+            Builtin::Encode => "encode",
+            Builtin::EncodePacked => "encode-packed",
+            Builtin::EncodeCall(_) => "encode-call",
+            Builtin::EncodeWithSelector => "encode-with-selector",
+            Builtin::Decode => "decode",
+            Builtin::CreationCode(_) => "creation-code",
+            Builtin::Create { .. } => "create",
+            Builtin::Call(call) => match call.kind {
+                CallKind::Call => "call",
+                CallKind::Static => "static-call",
+                CallKind::Delegate => "delegate-call",
+            },
+        };
+        self.word(name);
+        match op {
+            Builtin::Text(bytes) => self.word(&format!("0x{}", hex::encode(bytes))),
+            Builtin::EncodeCall(method) => self.word(&method.signature),
+            Builtin::CreationCode(child) => self.word(&self.types.child(*child)),
+            Builtin::Create { child, options } => {
+                self.word(&self.types.child(*child));
+                self.options(options);
+            }
+            Builtin::Call(call) => {
+                self.word(call.method.as_ref().map_or("raw", |m| &m.signature));
+                self.options(&call.options);
+            }
+            _ => {}
+        }
+    }
+
+    /// The options, whose values are the arguments after the callee, in this order.
+    fn options(&mut self, options: &[CallOption]) {
+        let name = |o: &CallOption| match o {
+            CallOption::Value => "value",
+            CallOption::Gas => "gas",
+            CallOption::Salt => "salt",
+        };
+        self.word(&format!("{{{}}}", options.iter().map(name).collect::<Vec<_>>().join(",")));
+    }
+
     /// An expression, then its type.
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
@@ -296,7 +422,7 @@ impl<'a> Writer<'a> {
                 });
             }
             ExprKind::Builtin { op, args } => self.list("builtin", |w| {
-                w.word(&format!("{op:?}"));
+                w.builtin(op);
                 w.exprs(args);
             }),
             ExprKind::Item { item, args } => {

@@ -7,6 +7,7 @@ use std::process::Command;
 
 use super::*;
 use crate::artifacts::LoadedFile;
+use crate::lang::ir::{Mutability, Program};
 use crate::lang::project::Source;
 use crate::lang::publish::{self, Generated, SOURCES_FILE, UNPROVED};
 use crate::tools::bazel;
@@ -34,7 +35,9 @@ pub(super) fn check(
 
     let module = project::locate_module(opts.module);
     let (rattle, reproduction, generated, spec_run) = std::thread::scope(|s| {
-        let spec_run = s.spawn(|| run_spec(opts, module.as_deref().ok(), loaded, spec.as_deref(), packaged.as_ref()));
+        let spec_run = s.spawn(|| {
+            run_spec(opts, module.as_deref().ok(), &source.program, loaded, spec.as_deref(), packaged.as_ref())
+        });
         let (rattle, fresh) = check_items(opts, &module, &source, loaded);
         let (reproduction, generated) = check_reproduction(&source, fresh.as_ref(), loaded, &identities, opts.solc);
         (rattle, reproduction, generated, spec_run.join().expect("the thread that runs spec.sh does not panic"))
@@ -241,12 +244,32 @@ struct SpecRun {
     proof: &'static str,
 }
 
+/// Why the theorem of a specification cannot hold for `program`, if it cannot. Its dispatch rule says that value and
+/// unknown selectors revert. This reads the reviewer's own sources, so evidence whose manifest says otherwise changes
+/// nothing.
+fn outside_dispatch_rule(program: &Program) -> Option<String> {
+    let entries = program.entries.iter().filter(|e| e.mutability == Mutability::Payable);
+    let mut reasons: Vec<String> = entries.map(|e| format!("`{}` is payable", program.signature(e))).collect();
+    if program.payable_constructor {
+        reasons.push("the constructor is payable".to_owned());
+    }
+    if program.receive.is_some() {
+        reasons.push("`receive` takes calls without calldata".to_owned());
+    }
+    if program.fallback.is_some() {
+        reasons.push("`fallback` takes calls that no entry point does".to_owned());
+    }
+    (!reasons.is_empty())
+        .then(|| format!("{}; a {SPEC_FILE} says that value and unknown selectors revert", reasons.join(", ")))
+}
+
 /// Runs `spec.sh` on copies of the claimed files and of the saved proof, as they were read. So it never follows a link
 /// or waits for a pipe that the evidence holds; those fail the integrity claim. It gets the reviewer's `spec`; the
 /// evidence's copy only has to equal it.
 fn run_spec(
     opts: &VerifyOptions<'_>,
     module: Option<&Path>,
+    program: &Program,
     loaded: &LoadedArtifactDir,
     spec: Option<&[u8]>,
     packaged: Option<&Packaged>,
@@ -268,6 +291,9 @@ fn run_spec(
             detail,
             json!({ "project_sha256": spec.map(sha256_hex), "evidence_sha256": theirs.map(sha256_hex) }),
         ));
+    }
+    if let Some(reason) = outside_dispatch_rule(program) {
+        return Err(missing("PROOF_UNSUPPORTED", reason));
     }
     let spec = spec.ok_or_else(|| {
         let detail =

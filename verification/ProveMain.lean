@@ -89,6 +89,31 @@ def checkAbi (r : Parse.Result) (j : Json) : M Unit := do
   if r.init.params.map (Parse.abiName ·.2) != ps then
     refuse "SPEC_ABI" s!"the build's constructor takes ({String.intercalate "," ps})"
 
+/-- Why no specification can say what the build does, as far as its manifest shows. By `Model.call` and `Model.create`
+every call that sends value, every call with an unknown selector and every creation that sends value reverts. An entry
+point that accepts value, a payable constructor, `receive` and `fallback` do something else.
+
+This names the reason before a search, and nothing depends on it: `Verified` is about all of those calls to the exact
+bytes, so a manifest that hides the reason gets no proof either. -/
+def unsupported (j : Json) : List String :=
+  let list (j : Json) (k : String) : List Json := ((j.getObjValD k).getArr?.toOption.getD #[]).toList
+  let text (j : Json) (k : String) : String := (j.getObjValAs? String k).toOption.getD ""
+  let payable (j : Json) : Bool := text j "mutability" == "payable"
+  let dynamic (t : Json) : Bool := t == "bytes" || t == "string"
+  let ends := list j "endpoints"
+  let init := j.getObjValD "constructor"
+  let value := ends.filter payable |>.map fun e => s!"`{text e "signature"}` is payable, and a specification says that a call with value reverts"
+  let create := if payable init then ["the constructor is payable, and a specification says that a creation with value reverts"] else []
+  let special := [("receive", "takes calls without calldata"), ("fallback", "takes calls that no entry point does")].filterMap fun (k, what) =>
+    if (j.getObjValD k).isNull then none else some s!"`{k}` {what}, and a specification says that they revert"
+  let types := ends.filterMap fun e =>
+    if ((list e "inputs").map (·.getObjValD "type") ++ list e "outputs").any dynamic then some s!"`{text e "signature"}` takes or returns `bytes` or `string`" else none
+  let initTypes := if (list init "inputs").any (dynamic <| ·.getObjValD "type") then ["the constructor takes `bytes` or `string`"] else []
+  -- A slot that a JSON reader could round is written as text.
+  let slots := (list j "storage").filterMap fun f =>
+    if (f.getObjValD "slot").getStr?.isOk then some s!"the field `{text f "name"}` has the chosen slot {text f "slot"}, which a mapping's entry could share" else none
+  value ++ create ++ special ++ types ++ initTypes ++ slots
+
 /-- Where `part` last occurs in `whole`. After the runtime `solc` puts at most the constructor's own constants. -/
 def lastAt (part whole : List UInt8) : Option Nat :=
   let rec go : Nat → List UInt8 → Option Nat → Option Nat
@@ -99,6 +124,8 @@ def lastAt (part whole : List UInt8) : Option Nat :=
 def load (spec dir : FilePath) : M Job := do
   let text ← readText "SPEC_MISSING" spec
   let j ← orRefuse "BUILD_INVALID" (Json.parse (← readText "BUILD_INVALID" (dir / "build.json")))
+  let reasons := unsupported j
+  unless reasons.isEmpty do refuse "PROOF_UNSUPPORTED" ("; ".intercalate reasons)
   let r ← orRefuse "SPEC_INVALID" (Parse.read text (← orRefuse "BUILD_INVALID" (Build.layout j)))
   checkAbi r j
   let rt ← readHex (dir / "runtime.hex")

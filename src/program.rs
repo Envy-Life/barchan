@@ -41,7 +41,7 @@ impl ProgramBuild {
         result["proof_status"] = json!(self.proof_status);
         result["coverage"] = self.coverage.clone();
         let mut artifacts = ArtifactReport::current(&self.built.dir, &self.proof_status);
-        let unproved = self.coverage["program_code"]["functions"].as_array().map_or(0, Vec::len);
+        let unproved = publish::unproved_functions(&self.coverage);
         artifacts.unproved = Some(format!("{unproved} program function(s) are unproved"));
         CommandSuccess {
             verification_layer: match self.proof_status.as_str() {
@@ -189,6 +189,43 @@ pub(crate) fn translate(
         .map(|b| b.success())
 }
 
+/// Prints what `check` found in `program`, which `result` holds as the manifest's sections.
+fn print_program(program: &Program, result: &Value) {
+    println!("program:      {} ({} source files)", program.name, program.sources.files.len());
+    print_outside_files(program);
+    println!("contracts:    {} (most derived first)", program.linearization.join(", "));
+    for f in &program.storage {
+        println!("storage:      slot {} {}.{}", f.slot, f.contract, f.name);
+    }
+    for e in result["endpoints"].as_array().into_iter().flatten() {
+        println!(
+            "function:     {} selector {} {}",
+            text(&e["signature"]),
+            text(&e["selector"]),
+            text(&e["mutability"])
+        );
+        print_implementation(e);
+    }
+    if !result["constructor"].is_null() {
+        println!("constructor:  {}", result["constructor"]["mutability"].as_str().unwrap_or("nonpayable"));
+        print_implementation(&result["constructor"]);
+    }
+    if let Some(receive) = result.get("receive") {
+        println!("receive:      payable");
+        print_implementation(receive);
+    }
+    if let Some(fallback) = result.get("fallback") {
+        println!("fallback:     {}", text(&fallback["mutability"]));
+        print_implementation(fallback);
+    }
+    for e in result.get("errors").and_then(Value::as_array).into_iter().flatten() {
+        println!("error:        {} selector {}", text(&e["signature"]), text(&e["selector"]));
+    }
+    for c in &program.children {
+        println!("creates:      {}", c.name);
+    }
+}
+
 /// Checks the program in `dir` with no external tool, and shows what each entry point runs.
 pub(crate) fn check(dir: &Path, format: OutputFormat) -> CmdResult {
     let source = Source::load(dir).at_stage(Stage::Config)?;
@@ -200,25 +237,7 @@ pub(crate) fn check(dir: &Path, format: OutputFormat) -> CmdResult {
     }
     result["coverage"] = coverage.clone();
     if format == OutputFormat::Human {
-        println!("program:      {} ({} source files)", program.name, program.sources.files.len());
-        print_outside_files(program);
-        println!("contracts:    {} (most derived first)", program.linearization.join(", "));
-        for f in &program.storage {
-            println!("storage:      slot {} {}.{}", f.slot, f.contract, f.name);
-        }
-        for e in result["endpoints"].as_array().into_iter().flatten() {
-            println!(
-                "function:     {} selector {} {}",
-                text(&e["signature"]),
-                text(&e["selector"]),
-                text(&e["mutability"])
-            );
-            print_implementation(e);
-        }
-        if !result["constructor"].is_null() {
-            println!("constructor:");
-            print_implementation(&result["constructor"]);
-        }
+        print_program(program, &result);
         print_coverage(&coverage);
     }
     Ok(CommandSuccess { verification_layer: VerificationLayer::none(), artifacts: None, result })
@@ -328,6 +347,9 @@ fn print_coverage(c: &Value) {
     println!("source proof: {} (items: {})", status("rattle_source_proof"), list(&c["rattle_source_proof"]["items"]));
     println!("guard proof:  {} (items: {})", status("guard_proof"), list(&c["guard_proof"]["items"]));
     println!("NOT PROVED:   {}", list(&c["program_code"]["functions"]));
+    for (contract, functions) in c["program_code"]["children"].as_object().into_iter().flatten() {
+        println!("              and of {contract}, which it creates: {}", list(functions));
+    }
     println!("execution:    {}", status("execution"));
     println!("Lean theorem: {}", status("lean_runtime_theorem"));
 }
@@ -352,9 +374,15 @@ fn print_trace(t: &Value) {
         println!("  file:       sha256 {}", text(&t["file_sha256"]));
         println!("  calls:      {}", list(&t["calls"]["functions"]));
         println!("  items:      {}", list(&t["calls"]["items"]));
+        if !t["calls"]["creates"].is_null() {
+            println!("  creates:    {}", list(&t["calls"]["creates"]));
+        }
     }
     println!("proof:        {}", text(&t["proof"]));
     println!("coverage:     {}", text(&b["unproved"]));
+    if !t["child"].is_null() {
+        println!("runs in:      {}, which {} creates", text(&t["child"]), text(&b["contract"]));
+    }
     println!("reached from: {}", list(&t["reached_from"]));
     let s = &t["source"];
     if !s.is_null() {

@@ -1,16 +1,17 @@
 //! Traces a function of a published program: the source it was built from, the entry points that run it, and whether
 //! that source or its meaning has changed since.
 //!
-//! Functions are matched by file and plain name. The checker's own names depend on the import order.
+//! Functions are matched by file and plain name. The checker's own names depend on the import order. A name that the
+//! deployed contract does not run is looked up in the contracts that it creates, each a program of its own.
 
 use std::collections::BTreeSet;
 
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
 
-use super::describe::{Calls, implementation};
+use super::describe::{Calls, created, implementation};
 use super::meaning::{Meaning, meanings};
-use super::{Published, plain, source_digests, sources_json, unproved};
+use super::{Published, coverage, plain, source_digests, sources_json, unproved, unproved_functions};
 use crate::artifacts::{PROVED, sha256_hex};
 use crate::diagnostics::{Category, Diagnostic, Stage};
 use crate::inputs;
@@ -73,28 +74,48 @@ fn find(program: &Program, query: &str, matches: impl Fn(&str, &str) -> bool) ->
     match found.as_slice() {
         [] => Ok(None),
         [f] => Ok(Some(*f)),
-        _ => {
-            let names = labels(program, found).join(", ");
-            bail!(unknown_name(format!("`{query}` is ambiguous in this build; name one of {names}")))
-        }
+        _ => bail!(ambiguous(query, &labels(program, found))),
     }
 }
 
-enum Named {
-    Function(FnId),
+fn ambiguous(query: &str, names: &[String]) -> Diagnostic {
+    unknown_name(format!("`{query}` is ambiguous in this build; name one of {}", names.join(", ")))
+}
+
+enum Named<'a> {
+    /// A function of the deployed contract, or of one that it creates.
+    Function(&'a Program, FnId),
     Item(usize),
 }
 
-/// What `query` names: a function by its whole name, else an item, else a function by its last part.
-fn resolve(program: &Program, query: &str) -> Result<Option<Named>> {
-    if let Some(f) = find(program, query, |own, name| own == name)? {
-        return Ok(Some(Named::Function(f)));
+/// What `query` names: a function by its whole name, else an item, else a function by its last part. A function of the
+/// deployed contract comes before one of a contract that it creates.
+fn resolve<'a>(program: &'a Program, query: &str) -> Result<Option<Named<'a>>> {
+    let children = created(program);
+    let function = |matches: &dyn Fn(&str, &str) -> bool| -> Result<Option<Named<'a>>> {
+        if let Some(f) = find(program, query, matches)? {
+            return Ok(Some(Named::Function(program, f)));
+        }
+        let mut found: Vec<(&Program, FnId)> = vec![];
+        for p in &children {
+            let Some(f) = find(p, query, matches)? else { continue };
+            if !found.iter().any(|(q, g)| key(q, *g) == key(p, f)) {
+                found.push((p, f));
+            }
+        }
+        if let [_, _, ..] = found.as_slice() {
+            let names = found.iter().map(|(p, f)| key(p, *f)).map(|(file, name)| format!("{file}:{name}"));
+            bail!(ambiguous(query, &names.collect::<Vec<_>>()));
+        }
+        Ok(found.pop().map(|(p, f)| Named::Function(p, f)))
+    };
+    if let Some(named) = function(&|own, name| own == name)? {
+        return Ok(Some(named));
     }
     if let Some(i) = program.items.iter().position(|i| i.name == query) {
         return Ok(Some(Named::Item(i)));
     }
-    let last_part = |own: &str, name: &str| own.rsplit_once('.').is_some_and(|(_, last)| last == name);
-    Ok(find(program, query, last_part)?.map(Named::Function))
+    function(&|own, name| own.rsplit_once('.').is_some_and(|(_, last)| last == name))
 }
 
 /// Why no function or item of the build has the name `query`: what the sources declare by it, if anything.
@@ -113,7 +134,9 @@ fn not_found(built: &Published, query: &str) -> Result<Diagnostic> {
         Some((kind, path)) => format!("is {kind} in {path}, not a function"),
         None => "is not in it".to_owned(),
     };
-    let names = labels(program, 0..program.functions.len()).join(", ");
+    let all = |p: &Program| labels(p, 0..p.functions.len()).join(", ");
+    let children = created(program).into_iter().map(|c| format!("; {}, which it creates, holds {}", c.name, all(c)));
+    let names = all(program) + &children.collect::<String>();
     Ok(unknown_name(format!("`{query}` can't be traced in the build of {}: it {why}. It holds {names}", built.name)))
 }
 
@@ -157,7 +180,7 @@ fn kind(file: &File, name: &str) -> Option<&'static str> {
     found
 }
 
-/// The signatures of the entry points, and `constructor`, whose calls satisfy `reaches`.
+/// The signatures of the entry points, and `receive`, `fallback` and `constructor`, whose calls satisfy `reaches`.
 fn reached_from(program: &Program, reaches: impl Fn(&Calls) -> bool) -> Vec<String> {
     let mut out: Vec<String> = program
         .entries
@@ -165,8 +188,11 @@ fn reached_from(program: &Program, reaches: impl Fn(&Calls) -> bool) -> Vec<Stri
         .filter(|e| reaches(&Calls::reached(program, e.function)))
         .map(|e| program.signature(e))
         .collect();
-    if program.constructor.is_some_and(|c| reaches(&Calls::reached(program, c))) {
-        out.push("constructor".to_owned());
+    let fallback = program.fallback.map(|(f, _)| f);
+    for (name, root) in [("receive", program.receive), ("fallback", fallback), ("constructor", program.constructor)] {
+        if root.is_some_and(|f| reaches(&Calls::reached(program, f))) {
+            out.push(name.to_owned());
+        }
     }
     out
 }
@@ -209,10 +235,20 @@ fn same(is_same: bool) -> &'static str {
     if is_same { "same" } else { "changed" }
 }
 
-/// Compares the function `f` of `built`, whose program is `old`, with `current`.
+/// Compares the function `f` of `old`, which is the program of `built` or a contract that it creates, with `current`.
 fn compare(built: &Published, old: &Version, f: FnId, current: &Current) -> Value {
-    let new = Version::new(current.program);
-    let now = (0..new.program.functions.len()).find(|g| key(new.program, *g) == key(old.program, f));
+    let name = plain(&old.program.name);
+    let is_child = !std::ptr::eq(old.program, &built.program);
+    let mut namesakes = created(current.program);
+    namesakes.retain(|c| is_child && plain(&c.name) == name);
+    // Contracts of different files may share a name. The one that has this function is meant.
+    let has = |c: &&&Program| (0..c.functions.len()).any(|g| key(c, g) == key(old.program, f));
+    let child = namesakes.iter().find(has).or(namesakes.first()).copied();
+    let new = Version::new(child.unwrap_or(current.program));
+    // A contract that is no longer created runs nothing.
+    let runs = !is_child || child.is_some();
+    let same_key = |g: &FnId| key(new.program, *g) == key(old.program, f);
+    let now = (0..new.program.functions.len()).filter(|_| runs).find(same_key);
     let before = old.described(f);
     let after = now.map(|g| new.described(g));
     let compared = |field: &str| after.as_ref().map_or("not reached", |after| same(before[field] == after[field]));
@@ -267,25 +303,36 @@ pub fn trace(built: &Published, query: &str, current: Option<&Current>) -> Resul
         "build_sha256": built.build_sha256,
         "sources_sha256": sha256_hex(&sources_json(&program.sources)),
         "proof_status": built.proof_status,
-        "unproved": unproved(&built.proof_status, program.items.len(), program.functions.len()),
+        "unproved": unproved(
+            &built.proof_status,
+            program.items.len(),
+            unproved_functions(&coverage(program, &built.proof_status)),
+        ),
     });
     match (resolve(program, query)?, &built.export) {
-        (Some(Named::Function(f)), _) => {
-            let version = Version::new(program);
-            let calls = Calls::direct(&program.functions[f]);
-            Ok(json!({
+        (Some(Named::Function(owner, f)), _) => {
+            let version = Version::new(owner);
+            let calls = Calls::direct(&owner.functions[f]);
+            let mut t = json!({
                 "build": build,
                 "kind": "function",
                 "implementation": version.described(f),
-                "file_sha256": sha256_hex(program.sources.file(program.functions[f].span).text.as_bytes()),
+                "file_sha256": sha256_hex(owner.sources.file(owner.functions[f].span).text.as_bytes()),
                 "proof": "unproved",
-                "reached_from": reached_from(program, |c| c.functions.contains(&f)),
+                "reached_from": reached_from(owner, |c| c.functions.contains(&f)),
                 "calls": {
-                    "functions": labels(program, calls.functions),
-                    "items": calls.items.iter().map(|i| &program.items[*i].name).collect::<Vec<_>>(),
+                    "functions": labels(owner, calls.functions),
+                    "items": calls.items.iter().map(|i| &owner.items[*i].name).collect::<Vec<_>>(),
                 },
                 "source": current.map(|c| compare(built, &version, f, c)),
-            }))
+            });
+            if !std::ptr::eq(owner, program) {
+                t["child"] = owner.name.as_str().into();
+            }
+            if !calls.children.is_empty() {
+                t["calls"]["creates"] = calls.children.iter().map(|c| owner.children[*c].name.as_str()).collect();
+            }
+            Ok(t)
         }
         (Some(Named::Item(_)), Some(export)) if current.is_some() => bail!(unknown_name(format!(
             "`{query}` is a Rattle item of {}; --source compares only functions of {FILE} and its imports",

@@ -127,6 +127,32 @@ fn functions_with_one_name_are_told_apart_by_file() {
 }
 
 #[test]
+fn created_contracts_with_one_name_are_told_apart_by_file() {
+    let ws = vault_and_gate();
+    let child = |n: u8| format!("contract V {{ fn who() external pure -> uint8 {{ return {n}; }} }}\n");
+    ws.write("pair/a.barchan", &child(1));
+    ws.write("pair/b.barchan", &child(2));
+    let imports = "import { V as V1 } from \"a.barchan\";\nimport { V as V2 } from \"b.barchan\";\n";
+    let contract = "contract Pair { fn make() external { new V1(); new V2(); } }\n";
+    ws.write("pair/contract.barchan", &format!("{imports}{contract}"));
+    ws.ok(&["build", "pair"]);
+    let compared = |file: &str| {
+        let t = ws.ok(&["trace", "out/pair", &format!("{file}:V.who"), "--source", "pair"]);
+        assert_eq!(t["implementation"]["file"], file, "{t:#}");
+        (t["source"]["function"].clone(), t["source"]["meaning"].clone())
+    };
+    let (same, changed) = ((json!("same"), json!("same")), (json!("changed"), json!("changed")));
+    assert_eq!((compared("a.barchan"), compared("b.barchan")), (same.clone(), same.clone()));
+    ws.write("pair/b.barchan", &child(3));
+    assert_eq!((compared("a.barchan"), compared("b.barchan")), (same, changed));
+    for query in ["who", "V.who", "V$2.who"] {
+        let d = ws.fails(&["trace", "out/pair", query]);
+        let message = d["message"].as_str().unwrap();
+        assert!(message.contains("a.barchan:V.who") && message.contains("b.barchan:V.who"), "{message}");
+    }
+}
+
+#[test]
 fn a_trace_explains_a_name_or_directory_it_cannot_use() {
     let ws = vault_and_gate();
     ws.edit(
