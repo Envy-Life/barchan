@@ -4,8 +4,11 @@
 //! New fields are fine. The old layout is a program's build, or solc's `storageLayout` in a file: solc's own, that of an
 //! artifact of Forge, or that of `barchan foundry-artifact`.
 //!
-//! A build from before Barchan packed fields may no longer compile, because its contract now has to name a rule. Its
-//! manifest lists every field, and it stored each as `layout whole` does. That list is then taken as it stands.
+//! **Older versions.** Before Barchan packed fields, it stored each one as `layout whole` does, and neither its builds nor
+//! its artifacts said so. Solidity's rule read from such a file would accept a new field in bytes that an old `intN`
+//! wrote, so `read_file` finds out which version wrote a file that names no rule, and refuses one that it can't place. A
+//! build of that time may no longer compile, because its contract now has to name a rule. Its manifest lists every field,
+//! and that list is then taken as it stands.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -17,11 +20,12 @@ use anyhow::{Context, Result, bail, ensure};
 use num_bigint::BigUint;
 use serde_json::{Map, Value, json};
 
-use super::layout::{RULE_KEY, RULES, VALUE_KEY, WHOLE, enum_id, storage_layout};
-use super::{SOURCES_FILE, parse_sources, published};
-use crate::artifacts::{self, SCHEMA_5};
+use super::layout::{RULE_KEY, RULES, VALUE_KEY, WHOLE, enum_id, rule, storage_layout};
+use super::{SOURCES_FILE, parse_sources, published, sections};
+use crate::artifacts;
 use crate::foundry;
 use crate::lang::ast::{Decl, Enum, Name};
+use crate::lang::check;
 use crate::lang::ir::{Program, Region};
 use crate::lang::load;
 use crate::wrapper::parse_strict_json;
@@ -223,30 +227,49 @@ fn names_yul(layout: &Value) -> bool {
 }
 
 fn read_build(dir: &Path, notes: &mut Vec<String>) -> Result<Layout> {
-    let failed = match published(dir) {
-        Ok(p) => return Layout::of(&p.program),
+    let manifest = artifacts::read_digests_of_any_version(dir)?;
+    if artifacts::is_old_program(&manifest) {
+        read_old_build(dir, &manifest, notes)
+    } else {
+        Layout::of(&published(dir)?.program)
+    }
+}
+
+/// The layout of a program that an older version built. Its sources say the most, if they still give the places that its
+/// manifest records.
+fn read_old_build(dir: &Path, manifest: &Value, notes: &mut Vec<String>) -> Result<Layout> {
+    let sources = parse_sources(&fs::read(dir.join(SOURCES_FILE))?).with_context(|| format!("in {SOURCES_FILE}"))?;
+    let loaded = load::from_sources(sources)?;
+    let program = check::check(&loaded).map_err(anyhow::Error::from);
+    let same = program.and_then(|p| if has_places(&p, manifest) { Ok(p) } else { bail!("they give other places now") });
+    let failed = match same {
+        Ok(program) => return Layout::of(&program),
         Err(e) => e,
     };
-    let legacy = || -> Result<Option<Layout>> {
-        let manifest = artifacts::read_digests(dir)?;
-        if manifest["schema"] != SCHEMA_5 || !manifest["layout"].is_null() {
-            return Ok(None);
-        }
-        let sources = parse_sources(&fs::read(dir.join(SOURCES_FILE))?)?;
-        let files = load::from_sources(sources)?.files;
-        let rows = manifest["storage"].as_array().context("build.json lists no `storage`")?;
-        Ok(Some(recorded(rows, files.iter().flat_map(|f| &f.decls))?))
+    let what = "the old sources do not give the layout that build.json records";
+    ensure!(manifest["layout"].is_null(), "{what}: {failed:#}");
+    notes.push(format!("{what}, so build.json alone gives the old layout: {failed:#}"));
+    let rows = manifest["storage"].as_array().context("build.json lists no `storage`")?;
+    recorded(rows, loaded.files.iter().flat_map(|f| &f.decls))
+}
+
+/// Whether `manifest` records the fields of `program` where they are now, under the same rule.
+fn has_places(program: &Program, manifest: &Value) -> bool {
+    let places = |rows: &Value| -> Vec<[Value; 4]> {
+        let place = |row: &Value| ["name", "contract", "slot", "offset"].map(|key| row[key].clone());
+        rows.as_array().into_iter().flatten().map(place).collect()
     };
-    // A build that names a rule was made by this compiler, so it must read back whole.
-    match legacy() {
-        Ok(Some(layout)) => {
-            notes.push(format!(
-                "the old sources do not compile now, so build.json alone gives the old layout: {failed:#}"
-            ));
-            Ok(layout)
-        }
-        _ => Err(failed),
-    }
+    let sections: Map<String, Value> = sections(program).into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+    let same_rule = match &manifest["layout"]["rule"] {
+        // Every field that this version could store in two forms makes a contract name the rule.
+        Value::Null => rule(program) == "either",
+        recorded => recorded == rule(program),
+    };
+    // A changed `layout` is no evidence, whichever of the two is right.
+    let listed = |layout: &Value| places(&layout["storageLayout"]["storage"]);
+    let same_layout = manifest["layout"].is_null()
+        || listed(&manifest["layout"]) == listed(sections.get("layout").unwrap_or(&Value::Null));
+    same_rule && same_layout && sections.get("storage").map(places) == Some(places(&manifest["storage"]))
 }
 
 /// The number after `prefix`, such as 128 in `uint128`.

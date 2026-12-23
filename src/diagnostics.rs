@@ -358,6 +358,47 @@ impl fmt::Display for Diagnostic {
 
 impl std::error::Error for Diagnostic {}
 
+/// A failure whose origin knows its category, whatever command meets it. [`classify_error`] adds that command's stage.
+///
+/// As the context of another error, it decides the category in place of that error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownFailure {
+    category: Category,
+    message: String,
+    next_action: String,
+}
+
+impl KnownFailure {
+    /// The caller named something that is missing or that this command can't read.
+    pub fn config(message: impl Into<String>, next_action: impl Into<String>) -> Self {
+        Self { category: Category::ConfigError, message: message.into(), next_action: next_action.into() }
+    }
+
+    /// Files on disk are not what a build left, or must not be replaced.
+    pub fn conflict(message: impl Into<String>, next_action: impl Into<String>) -> Self {
+        Self { category: Category::ArtifactConflict, message: message.into(), next_action: next_action.into() }
+    }
+
+    /// The message and what to do about it, for a report that is not a failure.
+    pub fn advice(&self) -> String {
+        format!("{}. {}", self.message, self.next_action)
+    }
+
+    /// Adds the reason to the message.
+    pub fn because(mut self, reason: impl fmt::Display) -> Self {
+        let _ = write!(self.message, ": {reason}");
+        self
+    }
+}
+
+impl fmt::Display for KnownFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for KnownFailure {}
+
 /// Records which distinct verification layers a command actually ran (RFC 0023).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerificationLayer {
@@ -467,6 +508,8 @@ pub struct ArtifactReport {
     pub preserved: bool,
     /// For a program, what its proof status leaves unproved.
     pub unproved: Option<String>,
+    /// For a build of another version of Barchan, what to do about it.
+    pub outdated: Option<String>,
 }
 
 impl ArtifactReport {
@@ -479,6 +522,7 @@ impl ArtifactReport {
             changed_inputs: Vec::new(),
             preserved: false,
             unproved: None,
+            outdated: None,
         }
     }
 
@@ -493,6 +537,9 @@ impl ArtifactReport {
         });
         if let Some(unproved) = &self.unproved {
             v["unproved"] = unproved.as_str().into();
+        }
+        if let Some(outdated) = &self.outdated {
+            v["outdated"] = outdated.as_str().into();
         }
         v
     }
@@ -519,6 +566,7 @@ impl ArtifactReport {
             meta.push(format!("proof: {proof}"));
         }
         meta.extend(self.unproved.clone());
+        meta.extend(self.outdated.clone());
         if !self.changed_inputs.is_empty() {
             meta.push(format!("changed: {}", self.changed_inputs.join(", ")));
         }
@@ -705,7 +753,7 @@ struct ClassifyRule {
     next_action: &'static str,
 }
 
-// Precedence is significant: toolchain checks precede file/artifact conflicts, proof failures precede
+// Precedence is significant: toolchain checks precede init conflicts, proof failures precede
 // codegen/syntax/validation/config heuristics, and test failures precede CLI usage fallbacks.
 const CLASSIFY_RULES: &[ClassifyRule] = &[
     ClassifyRule {
@@ -731,12 +779,6 @@ const CLASSIFY_RULES: &[ClassifyRule] = &[
         category: Category::InitConflict,
         resolve_stage: |_, _| Stage::Init,
         next_action: "Choose an empty directory or move the conflicting files before running `barchan init`.",
-    },
-    ClassifyRule {
-        matches: is_artifact_conflict,
-        category: Category::ArtifactConflict,
-        resolve_stage: |_, s| if matches!(s, Stage::EvmTest | Stage::Evidence) { s } else { Stage::Publication },
-        next_action: "Choose a fresh --out directory, rebuild cleanly with `barchan build`, or write records outside the artifact directory.",
     },
     ClassifyRule {
         matches: |l, _| l.contains("could not publish "),
@@ -824,6 +866,9 @@ pub fn classify_error(stage: Stage, err: &anyhow::Error) -> Diagnostic {
     if let Some(diag) = err.downcast_ref::<Diagnostic>() {
         return diag.clone();
     }
+    if let Some(known) = err.downcast_ref::<KnownFailure>() {
+        return Diagnostic::new(known.category, stage, format!("{err:#}"), known.next_action.clone());
+    }
     if let Some(e) = err.downcast_ref::<LangError>() {
         return program_error(stage, e);
     }
@@ -870,10 +915,11 @@ pub fn classify_error(stage: Stage, err: &anyhow::Error) -> Diagnostic {
         Stage::Codegen | Stage::Solc => {
             (Category::CodegenError, "Inspect the code generation or `solc` output and re-run `barchan build`.")
         }
-        Stage::HostRun | Stage::EvmTest | Stage::Verify => {
-            (Category::TestFailure, "Inspect the failing verification or test checks above and re-run the command.")
+        Stage::HostRun | Stage::EvmTest => {
+            (Category::TestFailure, "Inspect the failing test checks above and re-run the command.")
         }
-        Stage::Init | Stage::Status | Stage::Publication | Stage::Evidence | Stage::Watch => {
+        // A claim of `verify` that fails is a diagnostic of its own.
+        Stage::Init | Stage::Status | Stage::Publication | Stage::Evidence | Stage::Verify | Stage::Watch => {
             (Category::InternalError, "Inspect the error details above and re-run the command.")
         }
     };
@@ -1422,30 +1468,6 @@ fn is_init_conflict(lower: &str, stage: Stage) -> bool {
             && contains_any(lower, &["already exists", "exists and is not a directory", "conflict", "not empty"]))
 }
 
-fn is_artifact_conflict(lower: &str, stage: Stage) -> bool {
-    contains_any(
-        lower,
-        &[
-            "refusing to replace",
-            "is inside the artifact directory",
-            "does not match its digest",
-            "another build replaced these artifacts",
-        ],
-    ) || (lower.contains("lists an output") && lower.contains("outside the directory"))
-        || (stage == Stage::Evidence
-            && contains_any(
-                lower,
-                &[
-                    "no published artifacts at ",
-                    "are stale (",
-                    "hold a `",
-                    "only `proved` builds can be packaged",
-                    "already exists; choose a fresh --out",
-                    "refusing to package non-regular",
-                ],
-            ))
-}
-
 fn is_guard_proof_failure(lower: &str, stage: Stage) -> bool {
     stage == Stage::GuardProof || lower.contains("_evm_guard")
 }
@@ -1533,7 +1555,6 @@ fn is_config_error(lower: &str) -> bool {
     contains_any(
         lower,
         &[
-            "has both evm.json and contract",
             "duplicate name",
             "unknown extern",
             "unknown item",
@@ -1579,8 +1600,6 @@ fn is_usage_error(lower: &str) -> bool {
             "applies only to",
             "is given twice",
             "--set takes",
-            "no crate at",
-            "no project at",
             "pass `--name`",
             "pass `--name <name>`",
         ],
@@ -1676,9 +1695,19 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_build_and_an_unreadable_source_tree_have_their_own_categories() {
-        let replaced = anyhow!("out/counter: another build replaced these artifacts during the run");
-        assert_eq!(classify_error(Stage::EvmTest, &replaced).category, Category::ArtifactConflict);
+    fn a_known_failure_keeps_its_category_at_every_stage_and_in_every_context() {
+        for stage in Stage::ALL {
+            let inner = anyhow!("could not run solc: failed to prove `x`");
+            let e = inner.context(KnownFailure::conflict("out/a changed", "Build again.")).context("in out");
+            let d = classify_error(stage, &e);
+            assert_eq!((d.category, d.stage), (Category::ArtifactConflict, stage));
+            assert_eq!(d.message, "in out: out/a changed: could not run solc: failed to prove `x`");
+            assert_eq!(d.next_action, "Build again.");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_source_tree_is_a_config_error() {
         let symlinked = anyhow!("specs is a symlink; source directories must be real directories");
         for stage in [Stage::Config, Stage::Status, Stage::Evidence] {
             assert_eq!(classify_error(stage, &symlinked).category, Category::ConfigError);
@@ -1753,17 +1782,6 @@ error: failed to prove `increment`
 ";
         let diag = parse_bazel_rattle_failure(progress, Stage::SourceProof, "//gen/project/new_counter:evm", None);
         assert_eq!(diag.category, Category::ProofFailure);
-
-        let ev_diag = classify_error(
-            Stage::Evidence,
-            &anyhow::anyhow!(
-                "artifacts at out/p hold a `optimized` build while `--profile default` was requested; \
-                 run `barchan evidence --profile optimized` to package the existing build"
-            ),
-        );
-        assert_eq!(ev_diag.category, Category::ArtifactConflict);
-        assert_eq!(ev_diag.category.exit_code(), 10);
-        assert_eq!(ev_diag.stage, Stage::Evidence);
     }
 
     #[test]
@@ -1855,10 +1873,6 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
         );
         assert_eq!(mismatched.category, Category::MismatchedTool);
 
-        let config_conflict =
-            classify_error(Stage::Config, &anyhow!("in scratch/declared_both: has both EVM.json and CONTRACT"));
-        assert_eq!(config_conflict.category, Category::ConfigError);
-
         let config_syntax = classify_error(
             Stage::Config,
             &anyhow!("in scratch/bad: CONTRACT: 3:5: expected a declaration, found `}}`"),
@@ -1871,13 +1885,6 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
             &anyhow!("wraps::increment: op 0: wrapping add is unsupported; only strict add is"),
         );
         assert_eq!(validation.category, Category::ValidationError);
-
-        let artifact_conflict = classify_error(
-            Stage::Publication,
-            &anyhow!("out/counter holds a proved build; refusing to replace it with unchecked output"),
-        );
-        assert_eq!(artifact_conflict.category, Category::ArtifactConflict);
-        assert_eq!(artifact_conflict.category.exit_code(), 10);
 
         let test_fail = classify_error(Stage::EvmTest, &anyhow!("3 EVM checks failed"));
         assert_eq!(test_fail.category, Category::TestFailure);
@@ -1906,6 +1913,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
             changed_inputs: vec!["src/lib.rt".into()],
             preserved: true,
             unproved: None,
+            outdated: None,
         };
         let human = artifacts.human_line().expect("stale preserved artifacts have a human line");
         assert!(human.contains("stale"));
@@ -1919,6 +1927,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
             changed_inputs: vec![],
             preserved: false,
             unproved: None,
+            outdated: None,
         };
         assert_eq!(absent.human_line(), None);
 
@@ -1982,6 +1991,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
             changed_inputs: vec!["src/lib.rt".into()],
             preserved: true,
             unproved: None,
+            outdated: None,
         };
         let rendered = format_human_error(&diag, Some(&stale));
         assert!(rendered.contains("error[proof_failure] (stage: source_proof): proof failed"));

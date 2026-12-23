@@ -448,7 +448,7 @@ fn edited_artifacts_fail_verification() {
     artifacts::publish(&dir, &files, artifacts::Proved::Nothing).unwrap();
     artifacts::read_verified(&dir).unwrap();
     std::fs::write(dir.join("runtime.hex"), "0x01\n").unwrap();
-    let err = artifacts::read_verified(&dir).unwrap_err().to_string();
+    let err = format!("{:#}", artifacts::read_verified(&dir).unwrap_err());
     assert!(err.contains("runtime.hex"), "{err}");
 }
 

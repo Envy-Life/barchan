@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
+use crate::project;
+
 /// The pinned Rattle module, relative to our module root (`rattle/MODULE.bazel` overrides it to this path).
 const RATTLE_MODULE: &str = "../vendor/rattle/rattle";
 
@@ -393,7 +395,7 @@ pub struct CrateDir {
 
 /// Finds the module and package of a crate directory, e.g. `rattle/examples/counter`.
 pub fn locate(crate_dir: &Path) -> Result<CrateDir> {
-    let dir = crate_dir.canonicalize().with_context(|| format!("no crate at {}", crate_dir.display()))?;
+    let dir = project::canonical_dir(crate_dir)?;
     if !dir.join("BUILD.bazel").is_file() || !dir.join("src/lib.rt").is_file() {
         bail!("{} is not a Rattle library crate (it needs BUILD.bazel and src/lib.rt)", dir.display());
     }

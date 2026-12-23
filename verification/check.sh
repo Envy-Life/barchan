@@ -109,8 +109,8 @@ require_tools jq
 # A program's own functions have no Rattle proof and no runtime theorem, so refuse it before the proof build.
 for d in "$artifacts" "${role_dirs[@]}"; do
   [[ -n $d ]] || continue
-  if [[ $(jq -r '.schema?' "$d/build.json" 2>/dev/null) == barchan.build/5 ]]; then
-    mismatch SCHEMA_UNKNOWN "$d holds a program (barchan.build/5): prove it against its specification with verification/spec.sh"
+  if [[ $(jq -r '.schema?' "$d/build.json" 2>/dev/null) == barchan.build/6 ]]; then
+    mismatch SCHEMA_UNKNOWN "$d holds a program (barchan.build/6): prove it against its specification with verification/spec.sh"
   fi
 done
 

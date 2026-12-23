@@ -7,11 +7,13 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use barchan::artifacts::{self, Built, Proved};
-use barchan::diagnostics::{ArtifactReport, Category, Diagnostic, OutputFormat, Stage, VerificationLayer};
+use barchan::diagnostics::{
+    ArtifactReport, Category, Diagnostic, KnownFailure, OutputFormat, Stage, VerificationLayer,
+};
 use barchan::inputs;
 use barchan::lang::ir::Program;
 use barchan::lang::project::{Source, item_names};
-use barchan::lang::publish::{self, Published};
+use barchan::lang::publish;
 use barchan::mir::export::Export;
 use barchan::mir::validate::validate_export;
 use barchan::tools::solc::{self, Profile};
@@ -192,13 +194,14 @@ pub(crate) fn translate(
 /// Fails unless `program` keeps the state of the layout at `old`: it names every field that it would misread.
 fn check_layout(program: &Program, old: &Path) -> Result<Value> {
     let found = publish::compare_layout(program, old).map_err(|e| {
-        Diagnostic::new(
-            Category::ConfigError,
-            Stage::Config,
-            format!("cannot read a storage layout from {}: {e:#}", old.display()),
-            "Pass the artifact directory of the deployed program, such as out/<name>, or a JSON file with solc's \
-             `storageLayout`.",
-        )
+        let what = format!("cannot read a storage layout from {}", old.display());
+        // It has its own advice.
+        if e.is::<KnownFailure>() {
+            return e.context(what);
+        }
+        let next = "Pass the artifact directory of the deployed program, such as out/<name>, or a JSON file with solc's \
+                    `storageLayout`.";
+        Diagnostic::new(Category::ConfigError, Stage::Config, format!("{what}: {e:#}"), next).into()
     })?;
     if found.changes.is_empty() {
         return Ok(found.json());
@@ -298,10 +301,10 @@ pub(crate) fn trace(
     solc: &Path,
     format: OutputFormat,
 ) -> CmdResult {
-    let built = read_build(artifact_dir).at_stage(Stage::Status)?;
+    let built = publish::published(artifact_dir).at_stage(Stage::Status)?;
     let bytecode = match solc::check_version(solc) {
         Ok(()) => {
-            built.check_reproduced(solc).map_err(|e| not_intact(artifact_dir, &e).into()).at_stage(Stage::Status)?;
+            built.check_reproduced(solc).at_stage(Stage::Status)?;
             json!({ "status": "reproduced", "note": format!("solc {} compiles the Yul to it", solc::VERSION) })
         }
         Err(e) => json!({ "status": "not checked", "note": format!("{e:#}") }),
@@ -314,36 +317,6 @@ pub(crate) fn trace(
         print_trace(&t);
     }
     Ok(CommandSuccess { verification_layer: VerificationLayer::none(), artifacts: None, result: t })
-}
-
-/// Reads the published program in `dir`. A directory without one is the caller's mistake; one that fails its checks
-/// was changed after its build.
-fn read_build(dir: &Path) -> Result<Published> {
-    let manifest = fs::read(dir.join("build.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    let missing = match &manifest {
-        None if !dir.is_dir() => Some("there is no such directory".to_owned()),
-        None if !dir.join("build.json").exists() => Some("it has no build.json".to_owned()),
-        Some(m) if m["schema"] != artifacts::SCHEMA_5 => Some(format!("its schema is {}", m["schema"])),
-        _ => None,
-    };
-    if let Some(why) = missing {
-        bail!(Diagnostic::new(
-            Category::ConfigError,
-            Stage::Status,
-            format!("{} does not hold a program's build: {why}", dir.display()),
-            "Pass the artifact directory that `barchan build` reports for a program, such as out/<name>.",
-        ));
-    }
-    publish::published(dir).map_err(|e| not_intact(dir, &e).into())
-}
-
-fn not_intact(dir: &Path, e: &anyhow::Error) -> Diagnostic {
-    Diagnostic::new(
-        Category::ArtifactConflict,
-        Stage::Status,
-        format!("{e:#}"),
-        format!("Something changed {} after its build. Build the program again.", dir.display()),
-    )
 }
 
 /// Why `test` can't run a program, and what to run instead.
@@ -444,6 +417,10 @@ fn print_trace(t: &Value) {
         );
         println!("  its calls:  changed: {}", list(&s["changed_calls"]));
         println!("  files:      changed: {}", list(&s["changed_files"]));
-        println!("  item files: changed: {}", list(&s["changed_item_files"]));
+        let item_files = &s["changed_item_files"];
+        println!(
+            "  item files: changed: {}",
+            if item_files.is_null() { "unknown".to_owned() } else { list(item_files) }
+        );
     }
 }

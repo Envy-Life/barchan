@@ -237,11 +237,8 @@ pub fn verify(opts: &VerifyOptions<'_>) -> Result<VerifyReport> {
     if let Some(out_path) = opts.out_report {
         remove_old_report(out_path, opts.evidence_path)?;
     }
-    let evidence_root = opts
-        .evidence_path
-        .canonicalize()
-        .with_context(|| format!("no evidence directory at {}", opts.evidence_path.display()))?;
-    let (bundle_json, artifact_dir) = resolve_evidence_input(&evidence_root)?;
+    project::canonical_dir(opts.project_dir)?;
+    let (evidence_root, bundle_json, artifact_dir) = resolve_evidence_input(opts.evidence_path)?;
 
     let loaded = LoadedArtifactDir::load(&artifact_dir)?;
     let is_program = wrapper::is_program(opts.project_dir)?;
@@ -302,11 +299,16 @@ pub fn remove_old_report(path: &Path, evidence: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Fails if one of the project and the evidence is a program and the other a readable build of another kind.
+/// Fails if one of the project and the evidence is a program and the other a readable build of another kind, or if
+/// another version of Barchan built the evidence. No claim about such evidence would say anything.
 fn require_same_kind(project_dir: &Path, is_program: bool, loaded: &LoadedArtifactDir) -> Result<()> {
-    let Some(schema) = loaded.manifest().map(|m| &m.value()["schema"]) else { return Ok(()) };
+    let Some(manifest) = loaded.manifest().map(|m| m.value()) else { return Ok(()) };
+    let schema = &manifest["schema"];
+    if artifacts::is_old_program(manifest) {
+        bail!(artifacts::built_by_another_version(&loaded.dir, schema));
+    }
     let contract = [artifacts::SCHEMA_2, artifacts::SCHEMA_3, artifacts::SCHEMA_4].iter().any(|s| schema == s);
-    let (project, evidence) = match (is_program, schema == artifacts::SCHEMA_5) {
+    let (project, evidence) = match (is_program, artifacts::is_program(manifest)) {
         (true, false) if contract => ("is a program", "of a plan or a pure contract"),
         (false, true) => ("is not a program", "of a program"),
         _ => return Ok(()),

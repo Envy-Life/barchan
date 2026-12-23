@@ -734,8 +734,9 @@ fn a_build_is_compared_with_its_successor() {
     rehash(&dir, "sources.json");
     let mut m = common::manifest(&dir);
     assert_eq!(m.as_object_mut().unwrap().remove("layout").unwrap()["rule"], "whole");
+    m["schema"] = json!("barchan.build/5");
     common::write_manifest(&dir, &m);
-    assert!(published_error(&dir).contains("write `layout packed` or `layout whole`"));
+    assert!(published_error(&dir).contains("built by another version of Barchan"));
     assert_eq!(checks(), 1, "the manifest's word is taken, and the result says so");
 
     // A build that names its rule must read back whole: an edited layout is not evidence.
@@ -745,7 +746,7 @@ fn a_build_is_compared_with_its_successor() {
     common::write_manifest(&dir, &m);
     assert!(published_error(&dir).contains("`layout` does not match"));
     let out = ws.run(&["check", "c", "--layout", "out/c"]);
-    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(out.status.code(), Some(10));
     assert!(String::from_utf8_lossy(&out.stderr).contains("`layout` does not match"));
 }
 

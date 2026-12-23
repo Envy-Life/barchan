@@ -310,7 +310,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
     let output = run_benchmark_cli(&cfg, &out, None);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
-    assert!(stderr.contains(&format!("{}: solc", pool.display())), "{stderr}");
+    assert!(stderr.contains(&format!("{} is not an intact build: solc", pool.display())), "{stderr}");
     assert!(stderr.contains("does not reproduce creation.hex and runtime.hex from pool.yul"), "{stderr}");
     assert!(!out.exists());
 
@@ -334,7 +334,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
     let output = run_benchmark_cli(&cfg, &out, None);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
-    assert!(stderr.contains(&format!("{}: solc", opt_pool.display())), "{stderr}");
+    assert!(stderr.contains(&format!("{} is not an intact build: solc", opt_pool.display())), "{stderr}");
     assert!(stderr.contains("does not reproduce creation.hex and runtime.hex from pool.yul"), "{stderr}");
     assert!(!out.exists());
 
@@ -355,7 +355,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
     let output = run_benchmark_cli(&cfg, &out, None);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "{stderr}");
-    assert!(stderr.contains(&format!("{}: solc", token.display())), "{stderr}");
+    assert!(stderr.contains(&format!("{} is not an intact build: solc", token.display())), "{stderr}");
     assert!(stderr.contains("does not reproduce creation.hex and runtime.hex from token.yul"), "{stderr}");
     assert!(!out.exists());
 }

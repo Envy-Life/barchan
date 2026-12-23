@@ -29,6 +29,7 @@ use std::sync::{Mutex, PoisonError};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
+use crate::diagnostics::KnownFailure;
 use crate::tools::anvil;
 use crate::tools::solc::{self, Profile};
 use build::Builder;
@@ -115,19 +116,14 @@ pub struct Summary {
 pub fn run(cfg: &Config) -> Result<Summary> {
     solc::check_version(&cfg.solc)?;
     anvil::check_version(&cfg.anvil)?;
-    let mut suite = Suite::load(&cfg.suite)?;
+    let mut suite = selection(cfg).with_context(|| {
+        KnownFailure::config(
+            "the suite cannot run as asked",
+            "Pass --suite, --case, --area and --artifacts values that exist; compat/README.md describes them.",
+        )
+    })?;
     if cfg.freeze {
         suite.write_freeze()?;
-    }
-    for id in &cfg.cases {
-        ensure!(suite.cases.iter().any(|l| l.case.id == *id), "{}", missing_case(&suite, id));
-    }
-    for a in &cfg.areas {
-        let known = suite.cases.iter().any(|l| l.area() == a) || suite.problems.iter().any(|p| p.area == *a);
-        ensure!(known, "no case is in area `{a}`");
-    }
-    for root in cfg.artifacts.values() {
-        ensure!(root.is_dir(), "no artifact directory {}", root.display());
     }
     prepare(&cfg.out)?;
 
@@ -148,6 +144,23 @@ pub fn run(cfg: &Config) -> Result<Summary> {
     };
     let results: Vec<(Slot, Outcome)> = slots.into_iter().enumerate().map(|(i, s)| (s, outcome(i))).collect();
     report::build(cfg, &suite, &builder, &results)
+}
+
+/// The suite that `cfg` names. Fails if it lacks a case or an area that `cfg` selects, or if an artifact directory does
+/// not exist.
+fn selection(cfg: &Config) -> Result<Suite> {
+    let suite = Suite::load(&cfg.suite)?;
+    for id in &cfg.cases {
+        ensure!(suite.cases.iter().any(|l| l.case.id == *id), "{}", missing_case(&suite, id));
+    }
+    for a in &cfg.areas {
+        let known = suite.cases.iter().any(|l| l.area() == a) || suite.problems.iter().any(|p| p.area == *a);
+        ensure!(known, "no case is in area `{a}`");
+    }
+    for root in cfg.artifacts.values() {
+        ensure!(root.is_dir(), "no artifact directory {}", root.display());
+    }
+    Ok(suite)
 }
 
 /// Every slot of the suite, in the order of the report.
@@ -212,7 +225,7 @@ fn missing_case(suite: &Suite, id: &str) -> String {
 /// Creates `out`, which must not already hold a report that this run could be mistaken for.
 fn prepare(out: &Path) -> Result<()> {
     if out.exists() && fs::read_dir(out).with_context(|| out.display().to_string())?.next().is_some() {
-        bail!("{} is not empty; give each run a fresh --out", out.display());
+        bail!(KnownFailure::conflict(format!("{} is not empty", out.display()), "Give each run a fresh --out."));
     }
     for dir in ["observations", "replays"] {
         fs::create_dir_all(out.join(dir)).with_context(|| format!("could not create {}", out.display()))?;

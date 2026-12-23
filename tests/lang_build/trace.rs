@@ -223,10 +223,10 @@ fn a_trace_explains_a_name_or_directory_it_cannot_use() {
         assert_eq!(d["category"], "usage", "{name}: {d:#}");
         assert!(d["message"].as_str().unwrap().contains(needle), "{name}: {d:#}");
     }
-    for dir in ["out/valt", "vault"] {
+    for (dir, needle) in [("out/valt", "there is no artifact directory"), ("vault", "does not hold a build")] {
         let d = ws.fails(&["trace", dir, "add"]);
         assert_eq!(d["category"], "config_error", "{d:#}");
-        assert!(d["message"].as_str().unwrap().contains("does not hold a program's build"), "{d:#}");
+        assert!(d["message"].as_str().unwrap().contains(needle), "{d:#}");
     }
     let dir = ws.path("out/vault");
     claim(&dir, &common::manifest(&dir), "/storage", json!([]));
@@ -464,4 +464,21 @@ contract Kid {
         let human = ws.human(&["trace", "out/dad", "spend"]);
         assert!(human.contains("Kid.more(uint256), Kid.constructor"), "{human}");
     }
+}
+
+#[test]
+fn a_trace_does_not_know_which_item_files_changed_after_a_saved_export() {
+    let ws = Workspace::new();
+    let program = "item spend(uint256, uint256) -> (uint256);
+contract C { fn f(a: uint256) external pure -> uint256 { return spend(a, 1); } }
+";
+    ws.write("item/contract.barchan", program);
+    let mir = common::fixture("lang/real-batch_lib.txt");
+    ws.ok(&["translate", mir.to_str().unwrap(), "--program", "item"]);
+    let trace = ["trace", "out/item", "C.f", "--source", "item"];
+    let source = &ws.ok(&trace)["source"];
+    assert_eq!((&source["items"], &source["changed_item_files"]), (&json!("unknown"), &Value::Null));
+    let human = ws.human(&trace);
+    let line = human.lines().find(|l| l.contains("item files:")).unwrap();
+    assert!(line.ends_with("changed: unknown"), "{human}");
 }

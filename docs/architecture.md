@@ -31,14 +31,14 @@ A crate with a `contract.barchan` holds a program in [the Barchan language](lang
 | Load | `lang::load` | Imports, their paths and cycles |
 | Check | `lang::check` | Names, types, conversions, visibility, mutability and inheritance. `check::builtin` owns calls, creation, encoding and what the language says about the chain, and `check::link` the contracts that each contract holds. The result, `lang::ir`, is fully explicit |
 | Lower | `lang::yul` | The Yul object, using `codegen::body` for the proved items |
-| Publish | `lang::publish` | `build/5`: the sources, the entry table, the digests of each function's text and meaning, and what has no proof |
+| Publish | `lang::publish` | `build/6`: the sources, the entry table, the digests of each function's text and meaning, and what has no proof |
 | Run on the host | `lang::interp` | A second implementation of the language, for tests only |
 
 One program is one deployed contract. The contracts that it creates are complete programs of their own in `ir::Program::children`, so their code is generated and published as part of it.
 
 `src/program.rs` holds the commands: `check`, `trace` and the program side of `build`. A published directory holds every source file in `sources.json`. Reading it back checks that the sources and `mir.txt` still produce the published ABI, Yul and manifest. `trace` answers which build used a helper, and whether its text or its meaning has changed since. The meaning is a digest of the checked form of the function and of everything it calls, so it also changes with a constant, a struct's layout, a storage slot, an event or an override. It names a Rattle item but doesn't cover its body. `trace` compares the files of the item's crate separately, if the build recorded them. It checks the bytecode against the Yul only when the pinned solc is available, and says so when it isn't.
 
-Program code has no Rattle proof. Only its `item`s do. A `SPEC` beside the program says what the contract does, and `verification/spec.sh` proves in Lean that the built bytes do it. `verify::bundle::program` packages the build with both, and `verify::claims::program` [checks them](specifications.md#give-the-proof-to-a-reviewer). `verification/check.sh`, which knows only proved contracts, refuses a `build/5` directory.
+Program code has no Rattle proof. Only its `item`s do. A `SPEC` beside the program says what the contract does, and `verification/spec.sh` proves in Lean that the built bytes do it. `verify::bundle::program` packages the build with both, and `verify::claims::program` [checks them](specifications.md#give-the-proof-to-a-reviewer). `verification/check.sh`, which knows only proved contracts, refuses a `build/6` directory.
 
 A program's Foundry-shaped artifact comes from `foundry::program_artifact`, which maps the bytecode to the published Yul.
 

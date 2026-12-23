@@ -1,4 +1,4 @@
-//! Publishes a program as `barchan.build/5` and reads the directory back.
+//! Publishes a program as `barchan.build/6` and reads the directory back.
 //!
 //! The directory is flat: the Yul, ABI and bytecode, `sources.json` with every source file, and `mir.txt` when the
 //! program declares items. Everything but the bytecode is derived again from `sources.json` and `mir.txt` on reading.
@@ -15,7 +15,7 @@ mod upgrade;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value, json};
@@ -23,7 +23,8 @@ use serde_json::{Map, Value, json};
 use super::ir::{Item, Program, Ty};
 use super::source::{Diag, LangError, SourceFile, Sources};
 use super::{FILE, check, load, yul};
-use crate::artifacts::{self, Built, PROVED, Proved, SCHEMA_5, pretty, sha256_hex};
+use crate::artifacts::{self, Built, PASS_A_BUILD, PROVED, Proved, SCHEMA_6, pretty, sha256_hex};
+use crate::diagnostics::KnownFailure;
 use crate::mir::export::{self, Export};
 use crate::mir::ir::{self as mir, IntTy};
 use crate::mir::validate::{is_word_profile, validate_export};
@@ -290,7 +291,7 @@ pub fn build(opts: &Options) -> Result<Built> {
     inputs.extend(opts.inputs.iter().map(|(name, sha256)| (name.clone(), digest_entry(sha256))));
 
     let mut manifest = Map::new();
-    manifest.insert("schema".into(), SCHEMA_5.into());
+    manifest.insert("schema".into(), SCHEMA_6.into());
     manifest.extend(sections);
     manifest.insert("proof".into(), opts.proof.clone());
     manifest.insert("inputs".into(), inputs.into());
@@ -315,6 +316,7 @@ pub fn build(opts: &Options) -> Result<Built> {
 
 /// A published program, checked against its own sources.
 pub struct Published {
+    dir: PathBuf,
     pub name: String,
     pub program: Program,
     /// The items' export, if the program declares any.
@@ -350,9 +352,11 @@ impl Published {
         let compiled = solc::compile(solc, &yul_name, &self.object, &self.yul, self.profile)?;
         ensure!(
             compiled.creation == self.creation && compiled.runtime == self.runtime,
-            "solc {} under the {} profile does not reproduce creation.hex and runtime.hex from {yul_name}",
-            solc::VERSION,
-            self.profile.name()
+            artifacts::altered(&self.dir).because(format!(
+                "solc {} under the {} profile does not reproduce creation.hex and runtime.hex from {yul_name}",
+                solc::VERSION,
+                self.profile.name()
+            ))
         );
         Ok(())
     }
@@ -360,15 +364,21 @@ impl Published {
 
 /// Reads `dir` and checks that it is one complete build of the program in its `sources.json`.
 pub fn published(dir: &Path) -> Result<Published> {
-    published_inner(dir).with_context(|| format!("{} is not an intact program build", dir.display()))
+    published_inner(dir).map_err(|e| artifacts::or_altered(dir, e))
 }
 
 fn published_inner(dir: &Path) -> Result<Published> {
     let manifest = artifacts::read_digests(dir)?;
     ensure!(
-        manifest["schema"] == SCHEMA_5,
-        "build.json has schema {}, expected {SCHEMA_5}; it does not hold a program",
-        manifest["schema"]
+        manifest["schema"] == SCHEMA_6,
+        KnownFailure::config(
+            format!(
+                "{} does not hold a program's build: its schema is {}, not {SCHEMA_6}",
+                dir.display(),
+                manifest["schema"]
+            ),
+            PASS_A_BUILD,
+        )
     );
     let profile = artifacts::profile_of(&manifest)?;
     let name = manifest["contract"]["name"].as_str().context("build.json: `contract.name` is missing")?;
@@ -400,7 +410,7 @@ fn published_inner(dir: &Path) -> Result<Published> {
     let own = ["schema", "proof", "inputs", "tools", "evm", "outputs"];
     let keys = manifest.as_object().into_iter().flatten().map(|(k, _)| k);
     if let Some(extra) = keys.into_iter().find(|k| !own.contains(&k.as_str()) && !derived.sections.contains_key(*k)) {
-        bail!("build.json: `{extra}` is not a field of {SCHEMA_5}");
+        bail!("build.json: `{extra}` is not a field of {SCHEMA_6}");
     }
     for (key, value) in &derived.sections {
         ensure!(manifest[key] == *value, "build.json: `{key}` does not match {SOURCES_FILE} and mir.txt");
@@ -426,6 +436,7 @@ fn published_inner(dir: &Path) -> Result<Published> {
     };
     let inputs = manifest["inputs"].as_object().into_iter().flatten();
     Ok(Published {
+        dir: dir.to_owned(),
         name: name.to_owned(),
         profile,
         proof_status: proof_status.to_owned(),
@@ -454,7 +465,7 @@ fn is_version(v: &str) -> bool {
 
 /// `unproved` for a program's `manifest`, or `None` for another build's.
 pub fn unproved_summary(manifest: &Value) -> Option<String> {
-    if manifest["schema"] != SCHEMA_5 {
+    if !artifacts::is_program(manifest) {
         return None;
     }
     let count = |pointer: &str| manifest.pointer(pointer).and_then(Value::as_array).map_or(0, Vec::len);

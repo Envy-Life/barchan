@@ -81,8 +81,8 @@ fn check_integrity(
     let broken = |detail: String| ClaimOutcome::fail_err("DIGEST_MISMATCH", detail, json!({}));
     let manifest = loaded.manifest.as_ref().map(ClaimedManifest).map_err(|reason| broken(reason.clone()))?;
     let schema = &manifest.value()["schema"];
-    if schema != artifacts::SCHEMA_5 {
-        return Err(broken(format!("{dir}/build.json has schema {schema}, expected {}", artifacts::SCHEMA_5)));
+    if schema != artifacts::SCHEMA_6 {
+        return Err(broken(format!("{dir}/build.json has schema {schema}, expected {}", artifacts::SCHEMA_6)));
     }
     let outputs = manifest.outputs().ok_or_else(|| broken(format!("{dir}/build.json lists no outputs")))?;
     let profile = check_files(loaded, manifest, outputs)?;

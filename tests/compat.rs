@@ -1044,7 +1044,7 @@ fn parity_needs_a_complete_and_frozen_suite_without_gaps() {
     assert!(compat::run(&again).err().unwrap().to_string().contains("is not empty"));
     again.out = t.tmp.path().join("unknown");
     again.cases = vec!["tiny/none".to_owned()];
-    assert!(compat::run(&again).err().unwrap().to_string().contains("no case `tiny/none`"));
+    assert!(format!("{:#}", compat::run(&again).err().unwrap()).contains("no case `tiny/none`"));
 
     // A filter leaves a mandatory run out.
     blocked(&t.run(|c| c.profiles = vec![Profile::Default]), "mandatory tiny/answer [optimized, C] is skipped");
@@ -1323,6 +1323,6 @@ fn only_a_replay_file_is_replayed() {
     let file = tmp.path().join("report.json");
     fs::write(&file, r#"{"schema": "barchan.compat-report/1"}"#).unwrap();
     let absent = Path::new("absent");
-    let err = compat::replay(&file, absent, absent).err().unwrap().to_string();
+    let err = format!("{:#}", compat::replay(&file, absent, absent).err().unwrap());
     assert!(err.contains("is not a replay"), "{err}");
 }

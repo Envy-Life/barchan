@@ -16,7 +16,8 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::artifacts::{self, SCHEMA_5, sha256_hex};
+use crate::artifacts::{self, SCHEMA_6, sha256_hex};
+use crate::diagnostics::KnownFailure;
 use crate::inputs;
 use crate::lang;
 use crate::legacy;
@@ -726,11 +727,22 @@ pub fn stage(project_dir: &Path, manifest: &ProjectManifest, module: &Path, clea
     })
 }
 
+/// The canonical path of the project or crate directory that a command names.
+pub fn canonical_dir(dir: &Path) -> Result<PathBuf> {
+    let found = dir.canonicalize().and_then(|d| if d.is_dir() { Ok(d) } else { Err(ErrorKind::NotADirectory.into()) });
+    found.with_context(|| {
+        KnownFailure::config(
+            format!("there is no project directory at {}", dir.display()),
+            "Pass the directory that holds `contract.barchan`, `barchan.json` or the crate's `BUILD.bazel`.",
+        )
+    })
+}
+
 /// Stages either a standalone `barchan.json` project or an in-repo crate into `overlay_module`,
 /// preserving mtimes of byte-identical files and returning `(CrateDir, snapshot)`.
 pub(crate) fn stage_target(project_dir: &Path, overlay_module: &Path) -> Result<(CrateDir, Vec<(String, String)>)> {
     if ProjectManifest::is_project(project_dir)? {
-        let canon = project_dir.canonicalize().with_context(|| format!("no project at {}", project_dir.display()))?;
+        let canon = canonical_dir(project_dir)?;
         let manifest = ProjectManifest::load(&canon)?;
         let staged = stage(&canon, &manifest, overlay_module, false)?;
         return Ok((staged.krate, staged.inputs));
@@ -1013,6 +1025,8 @@ pub struct ArtifactStatus {
     pub preserved: bool,
     /// For a program (RFC 0030), what `proof_status` leaves unproved.
     pub unproved: Option<String>,
+    /// For a build of another version of Barchan, which this one can't read: what to do about it.
+    pub outdated: Option<String>,
 }
 
 impl ArtifactStatus {
@@ -1026,6 +1040,10 @@ impl ArtifactStatus {
 
     /// For a program's build, says what its proof leaves out. Nothing holds that the manifest of a broken one claims.
     fn check_program(&mut self, manifest: &Value) {
+        if artifacts::is_old_program(manifest) {
+            self.status = Freshness::Stale;
+            self.outdated = Some(artifacts::built_by_another_version(&self.dir, &manifest["schema"]).advice());
+        }
         if is_broken_program(&self.dir, manifest) {
             self.report_changed("build.json");
             self.preserved = false;
@@ -1068,8 +1086,7 @@ pub fn inspect_target(
     allow_broken_manifest: bool,
 ) -> Result<TargetArtifacts> {
     if ProjectManifest::is_project(target_dir)? {
-        let project_dir =
-            target_dir.canonicalize().with_context(|| format!("no project at {}", target_dir.display()))?;
+        let project_dir = canonical_dir(target_dir)?;
         let manifest = match ProjectManifest::load(&project_dir) {
             Ok(m) => m,
             Err(err) => {
@@ -1094,7 +1111,7 @@ pub fn inspect_target(
     }
     let out_root = out_override.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("out"));
     if wrapper::present_named(target_dir, lang::FILE)? {
-        let dir = target_dir.canonicalize().with_context(|| format!("no program at {}", target_dir.display()))?;
+        let dir = canonical_dir(target_dir)?;
         let name = program_name(&dir)?;
         let artifact_dir = out_root.join(&name);
         return inspect_program(&dir, name, artifact_dir, expected_profile);
@@ -1144,7 +1161,7 @@ fn inspect_program(
         current.retain(|(name, _)| recorded.contains(name) || name.ends_with(".barchan"));
     }
     let mut status = inspect_artifacts_with_profile(&artifact_dir, &current, "", profile);
-    if status.status != Freshness::Absent && manifest["schema"] != SCHEMA_5 {
+    if status.status != Freshness::Absent && !artifacts::is_program(&manifest) {
         // Another kind of build, or a program's build that claims to be one.
         status.preserved = artifacts::published(&artifact_dir).is_ok();
         status.report_changed("build.json");
@@ -1154,7 +1171,7 @@ fn inspect_program(
 
 /// Whether `dir`, whose build.json is `manifest`, holds a program's build that its own sources don't produce.
 pub fn is_broken_program(dir: &Path, manifest: &Value) -> bool {
-    manifest["schema"] == SCHEMA_5 && lang::publish::published(dir).is_err()
+    manifest["schema"] == SCHEMA_6 && lang::publish::published(dir).is_err()
 }
 
 /// Whether a recorded input is an output of the export step, not a file of the project.
@@ -1202,6 +1219,7 @@ pub fn inspect_artifacts_with_profile(
         changed_inputs: vec!["build.json".into()],
         preserved: false,
         unproved: None,
+        outdated: None,
     };
 
     let manifest_path = artifact_dir.join("build.json");
@@ -1214,6 +1232,7 @@ pub fn inspect_artifacts_with_profile(
                 changed_inputs: vec![],
                 preserved: false,
                 unproved: None,
+                outdated: None,
             };
         }
         Ok(meta) if meta.file_type().is_file() => {}
@@ -1268,6 +1287,7 @@ pub fn inspect_artifacts_with_profile(
         changed_inputs,
         preserved: outputs_intact,
         unproved: None,
+        outdated: None,
     };
     status.check_program(&manifest);
     status
@@ -1407,6 +1427,7 @@ pub fn inspect_broken_project_artifacts(
                 changed_inputs,
                 preserved,
                 unproved: None,
+                outdated: None,
             };
             status.check_program(&manifest);
             status
@@ -1422,6 +1443,7 @@ pub fn inspect_broken_project_artifacts(
                 changed_inputs,
                 preserved: false,
                 unproved: None,
+                outdated: None,
             }
         }
     };
@@ -1824,6 +1846,7 @@ mod tests {
                 changed_inputs: vec![],
                 preserved: false,
                 unproved: None,
+                outdated: None,
             }
         );
 
