@@ -17,7 +17,7 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 | `barchan.portable-evidence/2` | The same for a `.barchan` program | The bundle of a program: `artifact_files`, `specification` (`{ "file", "sha256" }`, or `null` without a `SPEC`), `proof_files` (`null` without `--proof`) and the five identities |
 | `barchan.verification/1` | `barchan verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
 
-Two commands also write files with schemas of their own. `foundry-artifact --out` writes `barchan.foundry-artifact/1`, which [`src/foundry.rs`](../src/foundry.rs) describes. `compat --out` writes `barchan.compat-report/1` as `report.json`, and a `barchan.compat-replay/1` file for each failure; the [suite's README](../compat/README.md#run-it) says what a run writes.
+Two commands also write files with schemas of their own. `foundry-artifact --out` writes `barchan.foundry-artifact/2`, which [`src/foundry.rs`](../src/foundry.rs) describes. `compat --out` writes `barchan.compat-report/1` as `report.json`, and a `barchan.compat-replay/1` file for each failure; the [suite's README](../compat/README.md#run-it) says what a run writes.
 
 ---
 
@@ -94,7 +94,17 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 
 A build of a `CONTRACT` records its digest, and `--source` must be that exact file: even an edited comment is refused, because the maps point into the text. A contract built from `EVM.json` records none. Then `--source` need only declare the published contract, so a file whose parameters or event fields have other names is accepted and mislabels the ABI. Human output then says that the names are `UNCHECKED`; the JSON result does not. `--out` may not be the `--source` file.
 
-A program's `storageLayout` lists the fields of the contract and its bases in slot order, one field to a slot, whether the program [chooses the slot](language.md#contracts) or not. An `enum` parameter or field has the ABI type `uint8` and a contract the type `address`. `internalType` or the layout's `label` names it, as in solc. The ABI also lists `receive`, `fallback` and the errors, and gives each function's and the constructor's `stateMutability`.
+A program's `storageLayout` lists the fields of the contract and its bases in slot order, whether the program [chooses the slot](language.md#contracts) or not. Its `layoutRule` says how a slot holds them: `"packed"` as in Solidity, `"whole"` with one field to a slot, where a short `intN` or `bytesN` fills the slot and its entry has `"packing": "whole"`, or `"either"` if the program names no rule because both store its fields alike. A `CONTRACT`'s layout is `"whole"`. An `enum` parameter or field has the ABI type `uint8` and a contract the type `address`. `internalType` or the layout's `label` names it, as in solc. The ABI also lists `receive`, `fallback` and the errors, and gives each function's and the constructor's `stateMutability`.
+
+`barchan check --layout FILE` reads the layout by its rule:
+
+| `FILE` | Rule |
+| --- | --- |
+| `barchan.foundry-artifact/2` | Its `layoutRule` |
+| `barchan.foundry-artifact/1` with a `transientStorageLayout` | As the file says: every field that fills its slot is marked |
+| `barchan.foundry-artifact/1` without one, which an older Barchan or a `CONTRACT` gave | Every field fills its slot. The file lists each `bytesN` in a mapping as `bytes32`, so such a field is a change unless it still holds `bytes32`: compare with the artifact directory instead |
+| The output of solc or Forge | Packed |
+| Another Barchan schema, or a bare layout of a Yul file without a `layoutRule` | Refused as a `config_error` |
 
 ---
 

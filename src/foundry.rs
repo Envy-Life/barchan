@@ -29,9 +29,10 @@
 //! the runtime carries no metadata hash. `storageLayout`'s `astId` is the field's index among the declared fields,
 //! since no AST exists, and an enum's type identifier has no AST number.
 //!
-//! **Layout rules of a program.** `layout packed` is Solidity's layout, and the object is solc's. Under `layout whole` a
-//! word field has a slot of its own and an `intN` or `bytesN` fills it, so the object has `"layoutRule": "whole"`, and
-//! each such field `"packing": "whole"`. A `bytesN` is then in the slot's high bytes, as the field's `offset` says. A
+//! **Layout rules.** `storageLayout` always names its rule in `layoutRule`, which solc does not write. `packed` is
+//! Solidity's layout, and the rest of the object is solc's. Under `whole` a word field has a slot of its own and an
+//! `intN` or `bytesN` fills it, so each such field has `"packing": "whole"`. A `CONTRACT` is always `whole`, and its types
+//! read the same under both rules. `either` is a program that names no rule, because both would do the same. A `bytesN` is then in the slot's high bytes, as the field's `offset` says. A
 //! mapping's value has no offset, so its type is `bytes32`, the padded word that is really there.
 //!
 //! **Chosen slots and contract types.** A field `at` a slot is listed with that slot, in decimal as solc writes every
@@ -60,7 +61,7 @@ use crate::tools::solc::{self, Mapped, MappedCode, Profile};
 use crate::wrapper::Wrapper;
 
 /// The schema of the artifact.
-pub const SCHEMA: &str = "barchan.foundry-artifact/1";
+pub const SCHEMA: &str = "barchan.foundry-artifact/2";
 
 /// The Foundry-shaped artifact of the published build `p`. `source` is the name and text of the `CONTRACT` it was
 /// declared in, which must resolve to exactly the published plan. If the build recorded the file's digest, `source`
@@ -368,7 +369,7 @@ fn storage_layout(fields: Vec<StateField>, contract: &str) -> Value {
         .collect();
     storage.sort_by(|(a, _), (b, _)| a.cmp(b));
     let storage: Vec<Value> = storage.into_iter().map(|(_, entry)| entry).collect();
-    json!({ "storage": storage, "types": types })
+    json!({ "storage": storage, "types": types, publish::RULE_KEY: publish::WHOLE })
 }
 
 /// Adds a mapping from `keys`, outermost first, to `ty`, and every type inside it, to `types`. Returns its solc type

@@ -1,6 +1,6 @@
 # Barchan language fixtures (RFC 0030)
 
-`real-batch_lib.txt` is a real compiler export, and `real-batch-proof.json` is the record of a real proof. Everything else here is hand-written and is an independent peer or input, never compiler output.
+`real-batch_lib.txt` is a real compiler export, and `real-batch-proof.json` is the record of a real proof. `foundry-1-*.json` are output of an older Barchan. Everything else here is hand-written and is an independent peer or input, never compiler output.
 
 | File | Provenance |
 |---|---|
@@ -10,6 +10,12 @@
 | `values.barchan`, `Values.sol` | The fixed value examples, **hand-written** in both languages. |
 | `real-batch_lib.txt` | A **real export** of `rattle/examples/batch_lib` by `rattle/export` from the pinned compiler (hash `178810e5606b0129`, Rattle `3237c149`): `bazel build //examples/batch:evm` in `rattle/`, then `bazel-bin/examples/batch/evm.txt`. `//examples/batch_alt:evm` gives the same bytes. Regenerate it when the format, the exporter or the Rattle pin changes. |
 | `real-batch-proof.json` | `proof`, and the `inputs` that aren't `.barchan` files, **copied** from the `build.json` of a **real checked build** of `rattle/examples/batch` with that compiler: `barchan build rattle/examples/batch --out <dir>`. `tests/lang_build.rs` publishes the current sources with this record and `real-batch_lib.txt`, then reads the directory back. The record is not a proof of anything by itself. Copy it again whenever `real-batch_lib.txt` changes, from the same build. |
+| `foundry-1-signed.json`, `foundry-1-words.json` | **Output of an older Barchan**: `barchan foundry-artifact` built at `1c1c6b3`, before [RFC 0034](../../../docs/rfcs/0034-data.md) packed fields. The programs are below. No current version writes this form, so never regenerate them. |
+
+```
+contract C { storage n: int64; fn set(x: int64) external { n = x; } }
+contract C { storage a: address; storage tag: bytes4; storage n: int16; storage on: bool; storage by: bool => int16; storage tags: uint256 => bytes4; fn f() external { on = !on; } }
+```
 
 ## Settings and replay
 

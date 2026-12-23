@@ -115,6 +115,7 @@ fn shape(layout: &Value) -> Value {
         assert!(entry["astId"].is_u64() && entry["contract"].is_string() && entry["label"].is_string());
         entry.retain(|k, _| !matches!(k.as_str(), "astId" | "contract" | "label"));
     }
+    layout.as_object_mut().unwrap().remove("layoutRule");
     layout
 }
 
@@ -128,6 +129,10 @@ fn layouts_equal_solcs_and_maps_cover_the_published_code() {
         for profile in Profile::ALL {
             let dir = published(tmp.path(), &solc, name, profile);
             let a = artifact(&dir, name, &solc);
+            assert_eq!(
+                (&a["schema"], &a["storageLayout"]["layoutRule"]),
+                (&json!("barchan.foundry-artifact/2"), &json!("whole"))
+            );
             assert_eq!(shape(&a["storageLayout"]), shape(&solc_layout(&solc, &fixture(reference))), "{name}");
             assert_eq!(a["settings"]["profile"], profile.name());
             let content = a["sources"]["CONTRACT"]["content"].as_str().unwrap();

@@ -17,9 +17,10 @@ use anyhow::{Context, Result, bail, ensure};
 use num_bigint::BigUint;
 use serde_json::{Map, Value, json};
 
-use super::layout::{VALUE_KEY, WHOLE, enum_id, storage_layout};
+use super::layout::{RULE_KEY, RULES, VALUE_KEY, WHOLE, enum_id, storage_layout};
 use super::{SOURCES_FILE, parse_sources, published};
 use crate::artifacts::{self, SCHEMA_5};
+use crate::foundry;
 use crate::lang::ast::{Decl, Enum, Name};
 use crate::lang::ir::{Program, Region};
 use crate::lang::load;
@@ -87,6 +88,8 @@ struct Entry {
     ty: String,
     /// The `bytesN` that each entry of a mapping holds, if `ty` gives the padded word.
     value: Option<String>,
+    /// Whether `ty` gives the padded word of an entry that may hold any `bytesN`.
+    unknown_width: bool,
 }
 
 impl Entry {
@@ -144,6 +147,7 @@ fn entries(layout: &Value) -> Result<(Vec<Entry>, Types)> {
             fills: e["packing"] == WHOLE,
             ty: text("type")?.to_owned(),
             value: e[VALUE_KEY].as_str().map(str::to_owned),
+            unknown_width: false,
         })
     };
     let fields = list.iter().map(entry).collect::<Result<Vec<_>>>()?;
@@ -163,12 +167,59 @@ fn distinct(enums: impl Iterator<Item = (String, Vec<String>)>) -> HashMap<Strin
 fn read_file(path: &Path) -> Result<Layout> {
     let bytes = fs::read(path).with_context(|| format!("could not read {}", path.display()))?;
     let v = parse_strict_json(&bytes).with_context(|| format!("{} is not JSON", path.display()))?;
+    let before_packing = is_before_packing(&v).with_context(|| path.display().to_string())?;
     let layout = || match &v["storageLayout"] {
         Value::Null if v["storage"].is_array() => Layout::parse(&v, None),
         Value::Null => bail!("it has no `storageLayout`"),
         persistent => Layout::parse(persistent, Some(&v["transientStorageLayout"]).filter(|t| !t.is_null())),
     };
-    layout().with_context(|| format!("{} holds no storage layout", path.display()))
+    let mut layout = layout().with_context(|| format!("{} holds no storage layout", path.display()))?;
+    if before_packing {
+        for e in &mut layout.fields {
+            let value = layout.types.value_label(e);
+            (e.fills, e.unknown_width) = (is_short(value), value == "bytes32" && e.ty.starts_with("t_mapping("));
+        }
+    }
+    Ok(layout)
+}
+
+/// The artifacts of Barchan that did not always name the rule of their layout.
+const FOUNDRY_1: &str = "barchan.foundry-artifact/1";
+
+/// Whether a version of Barchan wrote `v` that stored every field as `layout whole` does and did not say so. `false` for
+/// the output of solc and Forge. Fails if `v` leaves the rule open.
+fn is_before_packing(v: &Value) -> Result<bool> {
+    let persistent = if v["storageLayout"].is_null() { v } else { &v["storageLayout"] };
+    let named = persistent.get(RULE_KEY);
+    if let Some(name) = named {
+        ensure!(RULES.iter().any(|r| name == r), "it has the unknown storage rule {name}");
+    }
+    let again = "pass the artifact directory of the deployed program instead, or its artifact written again by this \
+                 version of `barchan foundry-artifact`";
+    match v["schema"].as_str() {
+        Some(foundry::SCHEMA) => {
+            ensure!(named.is_some(), "its `storageLayout` has no `{RULE_KEY}`, which every {} has", foundry::SCHEMA);
+            Ok(false)
+        }
+        // Barchan packed fields in the same version that began to list transient ones, also when there are none. A
+        // `CONTRACT` has neither, nor a type that the rules store in different forms.
+        Some(FOUNDRY_1) => Ok(named.is_none() && v["transientStorageLayout"].is_null()),
+        Some(other) if other.starts_with("barchan.") || crate::legacy::is_legacy_id(other) => {
+            bail!("its schema is `{other}`, whose storage layout this version does not read; {again}")
+        }
+        // solc gives no layout for Yul, so this is the layout of a Barchan artifact without the artifact around it.
+        _ if named.is_none() && names_yul(persistent) => bail!(
+            "its fields belong to a Yul file, so Barchan wrote this layout, and without `{RULE_KEY}` nothing shows how \
+             an `intN` or `bytesN` is stored; {again}"
+        ),
+        _ => Ok(false),
+    }
+}
+
+/// Whether a field of the layout belongs to a contract in a Yul file.
+fn names_yul(layout: &Value) -> bool {
+    let fields = layout["storage"].as_array().into_iter().flatten();
+    fields.into_iter().filter_map(|e| e["contract"].as_str()).any(|contract| contract.contains(".yul:"))
 }
 
 fn read_build(dir: &Path, notes: &mut Vec<String>) -> Result<Layout> {
@@ -215,6 +266,11 @@ fn word_bytes(name: &str) -> Option<u32> {
     }
 }
 
+/// Whether `layout whole` stores the type in another form than Solidity does: an `intN` or `bytesN` that fills its slot.
+fn is_short(name: &str) -> bool {
+    number_after("int", name).is_some_and(|bits| bits < 256) || number_after("bytes", name).is_some_and(|n| n < 32)
+}
+
 /// The layout in the manifest of a build from before Barchan packed fields: words and mappings of words, each with slots
 /// of its own.
 fn recorded<'a>(rows: &[Value], decls: impl Iterator<Item = &'a Decl>) -> Result<Layout> {
@@ -240,7 +296,6 @@ fn recorded<'a>(rows: &[Value], decls: impl Iterator<Item = &'a Decl>) -> Result
         let slot = row["slot"].as_u64().map(|n| n.to_string()).or(row["slot"].as_str().map(str::to_owned));
         let name = text(&row["type"])?;
         let short_bytes = number_after("bytes", &name).filter(|n| *n < 32);
-        let short_int = number_after("int", &name).filter(|bits| *bits < 256);
         let value = if short_bytes.is_some() && !keys.is_empty() { "bytes32" } else { &name };
         let (mut ty, mut label) = word(value);
         for key in keys.iter().rev() {
@@ -257,9 +312,10 @@ fn recorded<'a>(rows: &[Value], decls: impl Iterator<Item = &'a Decl>) -> Result
             owner: Some(plain(&text(&row["contract"])?)),
             slot: slot.context("build.json: a storage field has no `slot`")?.parse()?,
             offset: short_bytes.filter(|_| keys.is_empty()).map_or(0, |n| u64::from(32 - n)),
-            fills: short_bytes.or(short_int).is_some(),
+            fills: is_short(&name),
             ty,
             value: (value != name).then_some(name),
+            unknown_width: false,
         });
     }
     types.extend(maps);
@@ -345,19 +401,29 @@ impl Types {
         self.fixed_array(e).filter(|_| e.label.trim_start_matches('_').starts_with("gap"))
     }
 
-    /// The length of the `bytesN` that the field, or each entry of its mapping, holds.
-    fn bytes_width(&self, e: &Entry) -> Option<u32> {
+    /// The label of the field's type, or of the values at the end of its mappings.
+    fn value_label(&self, e: &Entry) -> &str {
         let mut ty = e.ty.as_str();
         while let Some(value) = self.types[ty]["value"].as_str() {
             ty = value;
         }
-        e.value.as_deref().unwrap_or_else(|| self.text(ty, "label")).strip_prefix("bytes")?.parse().ok()
+        self.text(ty, "label")
+    }
+
+    /// The length of the `bytesN` that the field, or each entry of its mapping, holds.
+    fn bytes_width(&self, e: &Entry) -> Option<u32> {
+        number_after("bytes", e.value.as_deref().unwrap_or_else(|| self.value_label(e)))
     }
 }
 
 fn members(ty: &Value) -> impl Iterator<Item = &Value> {
     ty["members"].as_array().into_iter().flatten()
 }
+
+/// What is wrong with a mapping whose old artifact gives the padded word in place of the `bytesN`.
+const UNKNOWN_WIDTH: &str = "may get shorter values (the old version of Barchan that wrote this artifact lists every \
+                             `bytesN` in a mapping as `bytes32`; pass the artifact directory of that build, which \
+                             records the length)";
 
 /// How the old and the new values of a field differ.
 struct Comparison<'a> {
@@ -453,7 +519,7 @@ impl<'a> Comparison<'a> {
             what.push(format!("changes type ({why})"));
         } else if (a.value.is_some() || b.value.is_some()) && width.is_some() && new_width.is_some() {
             if width > new_width {
-                what.push("gets shorter values".to_owned());
+                what.push(if a.unknown_width { UNKNOWN_WIDTH.to_owned() } else { "gets shorter values".to_owned() });
             }
         } else if a.fills != b.fills {
             what.push(
