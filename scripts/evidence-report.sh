@@ -11,7 +11,8 @@
 # deployment, and runs two equivalent-work `barchan benchmark` passes to check reproducibility (RFC 0020).
 # It runs the translator suites, the ignored Anvil suites, the documentation check, every Lean check of
 # verification/README.md#commands including token-mutants.sh, pool-mutants.sh, check.sh --swap (both token
-# orders), swap-mutants.sh, check.sh --exchange (both token orders) and exchange-mutants.sh, and
+# orders), swap-mutants.sh, check.sh --exchange (both token orders), exchange-mutants.sh, check.sh --vault
+# (over both tokens) and vault-mutants.sh, and
 # scripts/failure-cases.sh, which clears rattle/scratch/ and .toolchain/failure-cases/, so run it alone in its
 # checkout. It compares the regenerated Anvil and replay evidence in OUT/evidence with verification/evidence/.
 #
@@ -115,9 +116,12 @@ declare -A optimized_theorem=([counter]=counterOpt_correct [add_two]=addTwoOpt_c
 # is a library that programs import, and is proved through them.
 examples=()
 programs=()
+# RFC 0033: the programs with a SPEC, which Lean proves about both profiles' bytes.
+specified=()
 for dir in rattle/examples/*/; do
   if [ -f "$dir/contract.barchan" ]; then
     programs+=("$(basename "$dir")")
+    if [ -f "$dir/SPEC" ]; then specified+=("$(basename "$dir")"); fi
   elif ! compgen -G "$dir*.barchan" > /dev/null; then
     examples+=("$(basename "$dir")")
   fi
@@ -144,6 +148,9 @@ known_checks+=(
 )
 for e in "${optimized[@]}"; do
   known_checks+=("test-optimized-$e")
+done
+for e in "${specified[@]}"; do
+  known_checks+=("build-optimized-$e")
 done
 known_checks+=(
   benchmark-optimized-run-1
@@ -195,7 +202,19 @@ known_checks+=(
   swap-mutants
   lean-proved-exchange
   lean-proved-exchange-swapped
+  lean-proved-exchange-optimized
+  lean-proved-exchange-optimized-swapped
   exchange-mutants
+  lean-proved-vault
+  lean-proved-vault-token_alt
+  vault-mutants
+)
+for e in "${specified[@]}"; do
+  known_checks+=("lean-spec-$e" "lean-spec-$e-optimized")
+done
+known_checks+=(
+  spec-mutants
+  spec-replay
   failure-cases
   first-contract
 )
@@ -246,8 +265,8 @@ skipped_required=0
 # category_of CHECK: map each check to compiler, proof, evm, or translator.
 category_of() {
   case $1 in
-    test-* | build-json-binding | failure-cases | first-contract) echo compiler ;;
-    lean-* | *-mutants | replay-* | opcodes | anvil-* | compare-evidence) echo proof ;;
+    test-* | build-* | failure-cases | first-contract) echo compiler ;;
+    lean-* | *-mutants | replay-* | spec-replay | opcodes | anvil-* | compare-evidence) echo proof ;;
     deployments-* | benchmark-* | cargo-test-ignored) echo evm ;;
     doctor | cargo-* | shellcheck | rustdoc | check-docs | check-names | translate-*) echo translator ;;
     *) die "no category defined for check $1" ;;
@@ -257,7 +276,8 @@ category_of() {
 # check_needs_bin CHECK: whether the check invokes target/debug/barchan.
 check_needs_bin() {
   case $1 in
-    doctor | test-* | deployments-* | benchmark-run-* | benchmark-optimized-run-* | translate-* | auto-mutants | failure-cases | first-contract) return 0 ;;
+    build-json-binding) return 1 ;;
+    doctor | test-* | build-* | deployments-* | benchmark-run-* | benchmark-optimized-run-* | translate-* | auto-mutants | spec-mutants | failure-cases | first-contract) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -399,7 +419,7 @@ detail() {
     failure-cases | first-contract) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
     lean-translated-* | lean-proved-*) last_line '^proved:' "$2" ;;
     opcodes) last_line '^agree:' "$2" ;;
-    lean-mutants | token-mutants | pool-mutants | swap-mutants | exchange-mutants | opt-mutants | auto-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
+    lean-mutants | token-mutants | pool-mutants | swap-mutants | exchange-mutants | vault-mutants | opt-mutants | auto-mutants) echo "$(grep -c '^ok ' "$2") ok, $(grep -c '^FAIL' "$2") FAIL" ;;
     # Cargo's own summary lines (could not compile, build failed, N warnings generated) are not lints.
     cargo-clippy)
       echo "$(grep -E '^(warning|error)(\[|: )' "$2" |
@@ -461,11 +481,29 @@ check() {
   fi
 }
 
-# build_json_binding: every checked build.json records the verified MIR, the harness theorem and the .rtm.
+# declares_items CRATE: whether a source of the crate's build declares a function that Rattle proves. Only a program can
+# have none, and the sources say so, not the build's own status.
+declares_items() {
+  [ -f "rattle/examples/$1/contract.barchan" ] || return 0
+  local sources
+  sources=$(jq -r '.inputs | keys[] | select(endswith(".barchan"))' "$out/artifacts/$1/build.json") && [ -n "$sources" ] || return 0
+  (cd "rattle/examples/$1" && xargs -d '\n' cat -- <<< "$sources" | grep -qE '^[[:space:]]*item[[:space:]]')
+}
+
+# build_json_binding: every checked build.json records the verified MIR, the harness theorem and the .rtm. One of a
+# program without items must claim no proof.
 # shellcheck disable=SC2329 # run through check
 build_json_binding() {
-  local e sha='^[0-9a-f]{64}$' missing=0
+  local e sha='^[0-9a-f]{64}$' missing=0 without=0
   for e in "${examples[@]}" "${programs[@]}"; do
+    if ! declares_items "$e"; then
+      without=$((without + 1))
+      jq -e '(.proof | .status == "unproved" and (has("crate") | not))
+        and .coverage.rattle_source_proof == {status: "none", items: []}
+        and (.inputs | (has("mir_export") or has("crate_mir")) | not)' "$out/artifacts/$e/build.json" > /dev/null ||
+        { echo "$e: build.json claims a proof, but its sources declare no items"; missing=$((missing + 1)); }
+      continue
+    fi
     jq -e --arg sha "$sha" '(.proof.status == "proved")
       and (.proof.crate.verified_mir.sha256 | test($sha)) and (.proof.crate.verified_mir.target | type == "string")
       and (.proof.crate.harness.sha256 | test($sha)) and (.proof.crate.harness.target | type == "string")
@@ -473,7 +511,7 @@ build_json_binding() {
       { echo "$e: build.json lacks the verified MIR, harness or .rtm"; missing=$((missing + 1)); }
   done
   local total=$((${#examples[@]} + ${#programs[@]}))
-  echo "$((total - missing)) of $total build.json files record the binding"
+  echo "$((total - missing)) of $total build.json files are right: $((total - without)) record the binding, and $without have no items and claim no proof"
   [ "$missing" -eq 0 ]
 }
 
@@ -620,6 +658,9 @@ opt=$out/artifacts-optimized
 for e in "${optimized[@]}"; do
   check "test-optimized-$e" "$bin" test "rattle/examples/$e" --profile optimized --out "$opt"
 done
+for e in "${specified[@]}"; do
+  check "build-optimized-$e" "$bin" build "rattle/examples/$e" --profile optimized --out "$opt"
+done
 for run in 1 2; do
   markdown=()
   if [ "$run" = 1 ]; then markdown=(--markdown "$out/benchmarks/optimized-run1.md"); fi
@@ -745,7 +786,7 @@ check lean-proved-swap-optimized-swapped verification/check.sh --swap "$opt/pool
   --out "$out/lean/proved-swap-optimized-swapped"
 check swap-mutants verification/swap-mutants.sh "$art/pool" "$art/token" "$art/token_alt" "$art/pool_alt"
 
-# 5c. Lean, RFC 0024: full three-contract exchange lifecycle from deployment through every endpoint and
+# 5c. Lean, RFC 0024 (default builds) and RFC 0033 (optimized builds): full three-contract exchange lifecycle from deployment through every endpoint and
 # finite history, in both token orders, plus constructor/rounding/share-debit negative controls.
 check lean-proved-exchange verification/check.sh --exchange "$art/pool" "$art/token" "$art/token_alt" \
   --pool-addr "$pool_addr" --token-x-addr "$token_x_addr" --token-y-addr "$token_y_addr" \
@@ -753,7 +794,39 @@ check lean-proved-exchange verification/check.sh --exchange "$art/pool" "$art/to
 check lean-proved-exchange-swapped verification/check.sh --exchange "$art/pool" "$art/token_alt" "$art/token" \
   --pool-addr "$pool_addr" --token-x-addr "$token_y_addr" --token-y-addr "$token_x_addr" \
   --out "$out/lean/proved-exchange-swapped"
-check exchange-mutants verification/exchange-mutants.sh "$art/pool" "$art/token" "$art/token_alt" "$art/pool_alt"
+check lean-proved-exchange-optimized verification/check.sh --exchange "$opt/pool" "$opt/token" "$opt/token_alt" \
+  --pool-addr "$pool_addr" --token-x-addr "$token_x_addr" --token-y-addr "$token_y_addr" \
+  --out "$out/lean/proved-exchange-optimized"
+check lean-proved-exchange-optimized-swapped verification/check.sh --exchange "$opt/pool" "$opt/token_alt" "$opt/token" \
+  --pool-addr "$pool_addr" --token-x-addr "$token_y_addr" --token-y-addr "$token_x_addr" \
+  --out "$out/lean/proved-exchange-optimized-swapped"
+check exchange-mutants verification/exchange-mutants.sh "$art/pool" "$art/token" "$art/token_alt" "$art/pool_alt" \
+  "$opt/pool" "$opt/token" "$opt/token_alt"
+
+# 5d. Lean, RFC 0033: the vault over each token, from deployment through every finite admitted history, plus
+# rounding, substituted-asset, wrong-byte and constructor negative controls. No deployment record covers a
+# vault, so the addresses are fixed ones.
+vault_addr=0x1111111111111111111111111111111111111111
+asset_addr=0x2222222222222222222222222222222222222222
+check lean-proved-vault verification/check.sh --vault "$art/vault" "$art/token" \
+  --vault-addr "$vault_addr" --token-addr "$asset_addr" --out "$out/lean/proved-vault"
+check lean-proved-vault-token_alt verification/check.sh --vault "$art/vault" "$art/token_alt" \
+  --vault-addr "$vault_addr" --token-addr "$asset_addr" --out "$out/lean/proved-vault-token_alt"
+check vault-mutants verification/vault-mutants.sh "$art/vault" "$art/vault_alt" "$art/token" "$art/token_alt"
+
+# 5e. Lean, RFC 0033: each program with a SPEC against it, creation and runtime bytes of both profiles. The search
+# starts from nothing and the kernel checks what it finds.
+for e in "${specified[@]}"; do
+  check "lean-spec-$e" verification/spec.sh "$art/$e" --spec "rattle/examples/$e/SPEC" --out "$out/lean/spec-$e"
+  check "lean-spec-$e-optimized" verification/spec.sh "$opt/$e" --spec "rattle/examples/$e/SPEC" \
+    --out "$out/lean/spec-$e-optimized"
+done
+
+check spec-mutants verification/spec-mutants.sh
+# The same specifications against the contracts on Anvil: sampled calls, so evidence that each says what is meant.
+specified_builds=()
+for e in "${specified[@]}"; do specified_builds+=("$art/$e" "$opt/$e"); done
+check spec-replay verification/spec-replay.sh "${specified_builds[@]}" --out "$out/spec-replay"
 
 # 6. Rejections: broken inputs, substituted MIR and declarations, plus RFC 0023 standalone workflow.
 check failure-cases scripts/failure-cases.sh
@@ -773,7 +846,7 @@ done
 # RFC 0025: the same for the optimized builds, and the decoded creation and runtime bytes of each.
 printf 'example\tfile\tsha256\n' > "$out/digests-optimized.tsv"
 printf 'example\tprofile\tcreation_sha256\tcreation_bytes\truntime_sha256\truntime_bytes\n' > "$out/bytes-optimized.tsv"
-for e in "${optimized[@]}"; do
+for e in "${optimized[@]}" "${specified[@]}"; do
   dir=$opt/$e
   [ -d "$dir" ] || continue
   for f in "$dir"/*; do

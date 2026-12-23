@@ -1,0 +1,89 @@
+// A postage calculator that keeps no state. Every price is in cents.
+
+enum Class { Letter, Parcel, Freight }
+
+const MAX_GRAMS: uint32 = 1_000_000;
+const LETTER_GRAMS: uint32 = 500;
+const SMALL_LETTER_GRAMS: uint32 = 50;
+const HEAVY_KILOS: uint256 = 20;
+const HEAVY_FEE: uint256 = 2_500;
+const FREIGHT_FEE: uint256 = 9_000;
+const MIN_PREMIUM: uint256 = 50;
+const CREDIT_LIMIT: int128 = -50_000;
+
+const CENTRE: bytes2 = 0x3130;
+const OUTER: bytes2 = 0x3400;
+const ISLANDS: bytes2 = 0x5a5a;
+
+contract Postage {
+    // The price zone of a destination, from the first two letters of its postal code.
+    fn zone(prefix: bytes2) public pure -> uint8 {
+        if prefix < OUTER {
+            if prefix < CENTRE { return 0; }
+            return 1;
+        }
+        if prefix == ISLANDS { return 3; }
+        return 2;
+    }
+
+    fn postage(class: Class, grams: uint32, prefix: bytes2) internal pure -> uint256 {
+        require(grams != 0 && grams <= MAX_GRAMS);
+        let rates: [uint256; 4] = [120, 180, 265, 410];
+        let rate = rates[zone(prefix)];
+        if class == Class.Letter {
+            require(grams <= LETTER_GRAMS);
+            if grams <= SMALL_LETTER_GRAMS { return rate; }
+            return rate + rate / 2;
+        }
+        let kilos = (uint256(grams) + 999) / 1000;
+        if class == Class.Parcel {
+            if kilos > HEAVY_KILOS { return rate * kilos + HEAVY_FEE; }
+            return rate * kilos;
+        }
+        return FREIGHT_FEE + rate * kilos * 3 / 4;
+    }
+
+    fn quote(class: Class, grams: uint32, prefix: bytes2, express: bool) external pure -> uint256 {
+        let price = postage(class, grams, prefix);
+        if express {
+            require(class != Class.Freight);
+            return price * 2;
+        }
+        return price;
+    }
+
+    // The premium and the full price of a parcel insured for `value` at `bps` ten-thousandths.
+    fn insure(class: Class, grams: uint32, prefix: bytes2, value: uint256, bps: uint16) external pure -> (uint256, uint256) {
+        let price = postage(class, grams, prefix);
+        let mut premium = value * bps / 10_000;
+        if premium < MIN_PREMIUM { premium = MIN_PREMIUM; }
+        return (premium, price + premium);
+    }
+
+    // An account after a payment (positive) or a charge (negative).
+    fn settle(balance: int128, change: int64) external pure -> int128 {
+        let next = balance + change;
+        require(next >= CREDIT_LIMIT);
+        return next;
+    }
+
+    // The cooling surcharge: a quarter cent for each degree away from 5, rounded toward zero, and what is left over.
+    fn cooling(celsius: int16) external pure -> (int16, int16) {
+        let away = celsius - 5;
+        return (away / 4, away % 4);
+    }
+
+    // Whether the caller asks about their own parcels, and the discount in percent.
+    fn discount(customer: address, parcels: uint16) external view -> (bool, uint8) {
+        require(customer != address(0));
+        let own = caller == customer;
+        if parcels >= 1_000 { return (own, own ? 25 : 15); }
+        if parcels >= 100 { return (own, 10); }
+        return (own, 0);
+    }
+
+    // What is printed on the parcel: the two letters, then the class as a digit.
+    fn label(class: Class, prefix: bytes2) external pure -> bytes3 {
+        return bytes3(prefix) | bytes3(uint24(48 + uint8(class)));
+    }
+}

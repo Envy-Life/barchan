@@ -1,6 +1,6 @@
 # The Barchan program language
 
-A program is a contract written in one or more `.barchan` files (RFC 0030). It works with whole values: amounts, recipients, structs and arrays. It can call functions proved in Rattle, and it says which of its code has no proof.
+A program is a contract written in one or more `.barchan` files (RFC 0030). It works with whole values: amounts, recipients, structs and arrays. It can call functions proved in Rattle, and the build says which of its code has no proof. A [specification](specifications.md) beside it can say what the whole contract does, and `verification/spec.sh` proves that of the compiled code.
 
 `contract.barchan` in a crate or project directory selects this language. [`CONTRACT`](../src/declare/mod.rs) and `EVM.json` stay as they are, with their own bytes and proofs. A directory may hold only one of the three.
 
@@ -147,7 +147,7 @@ Statements and the expressions inside them share the 128 levels, so an expressio
 
 An item can also be too large for the EVM stack: `solc` refuses a proved function that keeps too many limbs in use at once.
 
-These are limits of the compiler, not of a proof. **No loop, call or entry point of a program is proved at any size.** Only an `item` has a proof: it covers the inputs that its Rattle precondition admits, and a call outside them reverts with empty data. The build lists every other function as unproved.
+These are limits of the compiler, not of a proof. **`build` proves no loop, call or entry point of a program.** Only an `item` has a proof in it: it covers the inputs that its Rattle precondition admits, and a call outside them reverts with empty data. The build lists every other function as unproved. What the compiled contract does is proved apart from the build, [against a specification](specifications.md).
 
 ## Contracts
 

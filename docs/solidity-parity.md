@@ -68,7 +68,7 @@ Build on the [standalone author workflow](first-contract.md). Run the same edit,
 
 ### PROOF · Formal verification
 
-[Automatic proofs](verification-claims.md#exact-runtime-bytes-in-lean) currently cover three default-build families. [RFC 0033](rfcs/0033-proof.md) starts with the [batch ledger](../rattle/examples/batch_lib/ledger.barchan) and the existing exchange. Publish a separate coverage table for each compiler profile.
+[Automatic proofs](verification-claims.md#exact-runtime-bytes-in-lean) cover three default-build families, and every `.barchan` program that keeps to the [supported set](specifications.md#what-is-supported) and has a `SPEC`, in both profiles ([RFC 0033](rfcs/0033-proof.md)). The [coverage tables](verification-claims.md#coverage-by-profile-rfc-0033) list each profile separately, with what is still unproved.
 
 - **PROOF1 · General computation.** Automatically connect fresh multi-function arithmetic, branching and ABI guards to exact deployed runtimes. Exercise unseen constants and selectors. Reject a substituted runtime even with refreshed digests.
 - **PROOF2 · Stateful contracts.** Generalize proofs to mappings, events, approvals and bounded iteration. Prove supply conservation and rollback for a fresh token without hand-written per-contract Lean. State unsupported shapes explicitly.

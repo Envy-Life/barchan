@@ -1,0 +1,91 @@
+# What the locker hall must do, for every call and every history.
+specification Lockers
+
+field clerk: address
+# renter * 2 ** 96 + end * 2 ** 32 + fee, or 0 for a free locker.
+field rentals: uint16 => uint256
+field accounts: address => bytes4 => int256
+
+event Rented(uint16 indexed, address indexed, uint64, uint32)
+event Extended(uint16 indexed, uint64)
+event Released(uint16 indexed, address indexed)
+event Booked(address indexed, bytes4 indexed, int256, int256)
+
+const RENT = 0x52454e54 * 2 ** 224
+const TOP = 2 ** 255
+
+create(first: address) {
+  require first != 0
+  clerk := first
+}
+
+call rental(locker: uint16) -> (address, uint64, uint32) {
+  let word = rentals[locker]
+  return word / 2 ** 96, word / 2 ** 32 % 2 ** 64, word % 2 ** 32
+}
+
+call account(who: address, tag: bytes4) -> (int256) { return accounts[who][tag] }
+
+call rent(locker: uint16, renter: address, end: uint64, fee: uint32) {
+  require clerk < 2 ** 160 && caller == clerk
+  require renter != 0
+  require rentals[locker] == 0
+  rentals[locker] := renter * 2 ** 96 + end * 2 ** 32 + fee
+  emit Rented(locker, renter, end, fee)
+  let balance = signed(accounts[renter][RENT]) - fee
+  panic 0x11 unless balance >= -TOP
+  accounts[renter][RENT] := low(256, balance)
+  emit Booked(renter, RENT, low(256, -fee), low(256, balance))
+}
+
+call extend(locker: uint16, more: uint32) -> (uint64) {
+  let word = rentals[locker]
+  require word / 2 ** 96 == caller && caller != 0
+  let later = word / 2 ** 32 % 2 ** 64 + more
+  panic 0x11 unless later < 2 ** 64
+  # The renter and the fee stay.
+  rentals[locker] := caller * 2 ** 96 + later * 2 ** 32 + word % 2 ** 32
+  emit Extended(locker, later)
+  return later
+}
+
+call release(locker: uint16) {
+  let renter = rentals[locker] / 2 ** 96
+  require renter != 0
+  if renter != caller {
+    require clerk < 2 ** 160 && caller == clerk
+  }
+  rentals[locker] := 0
+  emit Released(locker, renter)
+}
+
+call settle(who: address, tag: bytes4, amount: int128) -> (int256) {
+  require clerk < 2 ** 160 && caller == clerk
+  let balance = signed(accounts[who][tag]) + signed(amount)
+  panic 0x11 unless -TOP <= balance && balance < TOP
+  accounts[who][tag] := low(256, balance)
+  emit Booked(who, tag, low(256, signed(amount)), low(256, balance))
+  return low(256, balance)
+}
+
+call instalments(balance: int256, count: int256) -> (int256, int256) {
+  let whole = signed(balance)
+  let parts = signed(count)
+  panic 0x12 unless parts != 0
+  panic 0x11 unless whole != -TOP || parts != -1
+  return low(256, quot(whole, parts)), low(256, rem(whole, parts))
+}
+
+# The Luhn check: from the right, every second digit counts double, and the digits of the products are added.
+call card(number: uint64) -> (bool) {
+  var rest = number
+  var total = 0
+  repeat i 16 {
+    let digit = rest % 16
+    rest := rest / 16
+    require digit <= 9
+    let twice = 2 * digit
+    total := total + (i % 2 == 0 ? digit : twice > 9 ? twice - 9 : twice)
+  }
+  return total % 10 == 0
+}

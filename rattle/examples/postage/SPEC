@@ -1,0 +1,82 @@
+# What the postage calculator answers. It keeps no state, so no call writes or logs anything.
+specification Postage
+
+# The first two letters of a postal code. A `bytes2` is the left end of its word.
+const CENTRE = 0x3130 * 2 ** 240   # "10"
+const OUTER = 0x34 * 2 ** 248      # "4"
+const ISLANDS = 0x5a5a * 2 ** 240  # "ZZ"
+const MAX = 2 ** 256
+
+create() { }
+
+call zone(prefix: bytes2) -> (uint8) {
+  return prefix < CENTRE ? 0 : prefix < OUTER ? 1 : prefix == ISLANDS ? 3 : 2
+}
+
+# class: 0 letter, 1 parcel, 2 freight
+call quote(class: enum 3, grams: uint32, prefix: bytes2, express: bool) -> (uint256) {
+  require grams >= 1 && grams <= 1000000
+  let rate = prefix < CENTRE ? 120 : prefix < OUTER ? 180 : prefix == ISLANDS ? 410 : 265
+  let kilos = (grams + 999) / 1000
+  var price = 0
+  if class == 0 {
+    require grams <= 500
+    price := grams <= 50 ? rate : rate + rate / 2
+  } else {
+    if class == 1 {
+      price := rate * kilos + (kilos > 20 ? 2500 : 0)
+    } else {
+      price := 9000 + rate * kilos * 3 / 4
+    }
+  }
+  if express {
+    require class != 2
+    price := price * 2
+  }
+  return price
+}
+
+call insure(class: enum 3, grams: uint32, prefix: bytes2, value: uint256, bps: uint16) -> (uint256, uint256) {
+  require grams >= 1 && grams <= 1000000
+  let rate = prefix < CENTRE ? 120 : prefix < OUTER ? 180 : prefix == ISLANDS ? 410 : 265
+  let kilos = (grams + 999) / 1000
+  var price = 0
+  if class == 0 {
+    require grams <= 500
+    price := grams <= 50 ? rate : rate + rate / 2
+  } else {
+    if class == 1 {
+      price := rate * kilos + (kilos > 20 ? 2500 : 0)
+    } else {
+      price := 9000 + rate * kilos * 3 / 4
+    }
+  }
+  panic 0x11 unless value * bps < MAX
+  let premium = max(50, value * bps / 10000)
+  panic 0x11 unless price + premium < MAX
+  return premium, price + premium
+}
+
+call settle(balance: int128, change: int64) -> (int128) {
+  let next = signed(balance) + signed(change)
+  panic 0x11 unless next >= -(2 ** 127) && next < 2 ** 127
+  require next >= -50000
+  return low(256, next)
+}
+
+call cooling(celsius: int16) -> (int16, int16) {
+  let away = signed(celsius) - 5
+  panic 0x11 unless away >= -32768
+  return low(256, quot(away, 4)), low(256, rem(away, 4))
+}
+
+call discount(customer: address, parcels: uint16) -> (bool, uint8) {
+  require customer != 0
+  let own = caller == customer
+  return own, parcels >= 1000 ? (own ? 25 : 15) : parcels >= 100 ? 10 : 0
+}
+
+call label(class: enum 3, prefix: bytes2) -> (bytes3) {
+  # The class follows the letters as a digit; "0" is 48.
+  return bor(prefix, (48 + class) * 2 ** 232)
+}
