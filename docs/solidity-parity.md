@@ -24,7 +24,7 @@ Freeze which cases are mandatory before scoring. A capability is **matched** whe
 
 When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-rfc) and include its ID in the title. Define the end-to-end outcome, the three milestones below and the evidence needed to close the branch. Keep milestones independently testable and update their status in that RFC. Leave implementation order and PR boundaries to the agents.
 
-Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md) and [0033 PROOF](rfcs/0033-proof.md).
+Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md) and [0035 EVM](rfcs/0035-evm.md).
 
 ### LANG · Language and contract authoring
 
@@ -44,7 +44,7 @@ Today [storage mappings](../src/contract.rs) use address keys. Solidity clients 
 
 ### EVM · Execution and composability
 
-Extend today's typed token calls to contracts that interact with independently written peers.
+[RFC 0035](rfcs/0035-evm.md) extends typed token calls to programs that interact with independent peers. Start with the [escrow](../compat/cases/applications/escrow-release-and-refund.json) and the [proxy upgrade](../compat/cases/applications/proxy-upgrade-keeps-storage.json).
 
 - **EVM1 · Value and context.** Support payable entry points, receive and fallback dispatch, balances and transaction and block context. A local escrow accepts value, rejects invalid calls and refunds the correct account.
 - **EVM2 · Nested calls.** Cover static and low-level calls, callbacks, return data, error propagation and caught failures. Compare balances, storage and ordered logs after an inner revert and after an outer revert using the [Solidity call semantics](https://docs.soliditylang.org/en/v0.8.30/control-structures.html).
