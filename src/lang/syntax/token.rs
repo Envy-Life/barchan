@@ -20,8 +20,11 @@ pub(super) enum Tok {
         value: BigUint,
         hex_digits: Option<usize>,
     },
-    /// A string. The span includes the quotes.
-    Str,
+    /// A string literal of any form, and the bytes that it stands for. The span includes the prefix and the quotes.
+    Str {
+        bytes: Vec<u8>,
+        hex: bool,
+    },
     Punct(Punct),
     /// The end of the text, or the place where the lexer failed.
     End,
@@ -199,7 +202,7 @@ pub(super) fn lex(file: u32, text: &str) -> (Vec<Token>, Option<Diag>) {
         let span = Span { file, start: 0, end: 0 };
         return (vec![Token { tok: Tok::End, span }], Some(Diag::new(span, "the file is larger than 4 GiB")));
     }
-    let mut lexer = Lexer { file, text, at: 0 };
+    let mut lexer = Lexer { file, text, at: 0, after_from: false };
     let mut tokens = vec![];
     loop {
         match lexer.next() {
@@ -223,6 +226,8 @@ struct Lexer<'a> {
     text: &'a str,
     /// The next byte, always at a character boundary.
     at: usize,
+    /// Whether the last token was `from`, so a string is an import's path.
+    after_from: bool,
 }
 
 impl Lexer<'_> {
@@ -235,10 +240,12 @@ impl Lexer<'_> {
         let word_len = rest.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(rest.len());
         let (tok, len) = if first.is_ascii_digit() {
             (self.number(&rest[..word_len])?, word_len)
+        } else if matches!(&rest[..word_len], "hex" | "unicode") && rest[word_len..].starts_with('"') {
+            self.string(rest, word_len)?
         } else if word_len > 0 {
             (self.word(&rest[..word_len])?, word_len)
         } else if first == '"' {
-            (Tok::Str, self.string(rest)?)
+            self.string(rest, 0)?
         } else if let Some(punct) = [3, 2, 1].iter().find_map(|len| Punct::from_text(rest.get(..*len)?)) {
             // The longest spelling wins.
             (Tok::Punct(punct), punct.text().len())
@@ -246,14 +253,20 @@ impl Lexer<'_> {
             return Err(self.unexpected(first));
         };
         let span = self.span(len);
+        self.after_from = &rest[..len] == "from";
         self.at += len;
         Ok(Token { tok, span })
     }
 
     /// The span of the next `len` bytes.
     fn span(&self, len: usize) -> Span {
+        self.part(0, len)
+    }
+
+    /// `len` bytes from byte `at` after the current one.
+    fn part(&self, at: usize, len: usize) -> Span {
         // `lex` checked that the text's length fits.
-        Span { file: self.file, start: self.at as u32, end: (self.at + len) as u32 }
+        Span { file: self.file, start: (self.at + at) as u32, end: (self.at + at + len) as u32 }
     }
 
     fn skip_blank(&mut self) -> Result<(), Diag> {
@@ -315,21 +328,76 @@ impl Lexer<'_> {
         Ok(Tok::Int { value: value * BigUint::from(10u8).pow(exponent as u32), hex_digits: None })
     }
 
-    /// The length of the string that starts `rest`, quotes included.
-    fn string(&self, rest: &str) -> Result<usize, Diag> {
-        for (i, c) in rest.char_indices().skip(1) {
+    /// The string literal that starts `rest`, with its length. A prefix, `hex` or `unicode`, takes `prefix` bytes.
+    fn string(&self, rest: &str, prefix: usize) -> Result<(Tok, usize), Diag> {
+        // An import path is plain text, in which a backslash is only a character.
+        let path = prefix == 0 && self.after_from;
+        let (hex, unicode) = (&rest[..prefix] == "hex", &rest[..prefix] == "unicode");
+        let mut bytes = vec![];
+        let mut at = prefix + 1;
+        while let Some(c) = rest[at..].chars().next() {
+            let mut len = c.len_utf8();
             match c {
-                '"' => return Ok(i + 1),
+                '"' => {
+                    if hex {
+                        let message = "`hex` takes pairs of hex digits, with `_` only between pairs";
+                        bytes =
+                            hex_bytes(&rest[prefix + 1..at]).ok_or_else(|| Diag::new(self.span(at + 1), message))?;
+                    }
+                    return Ok((Tok::Str { bytes, hex }, at + 1));
+                }
                 '\n' | '\r' => break,
-                ' '..='~' => {}
+                '\\' if !hex && !path => {
+                    let kind = rest[at + 1..].chars().next().filter(|c| !matches!(c, '\n' | '\r'));
+                    let Some(kind) = kind else { break };
+                    let escaped;
+                    (escaped, len) = self.escape(rest, at, kind)?;
+                    bytes.extend(escaped);
+                }
+                ' '..='~' => bytes.push(c as u8),
+                _ if unicode && !c.is_control() => bytes.extend(c.to_string().into_bytes()),
                 _ => {
-                    let start = self.span(i).end;
-                    let span = Span { file: self.file, start, end: start + c.len_utf8() as u32 };
-                    return Err(Diag::new(span, format!("{} may appear only in a comment", describe(c))));
+                    let why = if path {
+                        "may appear only in a comment"
+                    } else if unicode || hex {
+                        "may not appear in this string"
+                    } else {
+                        "may not appear in this string; write `unicode\"…\"`, or an escape such as `\\x0a`"
+                    };
+                    return Err(Diag::new(self.part(at, len), format!("{} {why}", describe(c))));
                 }
             }
+            at += len;
         }
-        Err(Diag::new(self.span(1), "this string has no closing `\"` on its line"))
+        Err(Diag::new(self.span(prefix + 1), "this string has no closing `\"` on its line"))
+    }
+
+    /// The bytes that the escape at byte `at` of `rest` stands for, and its length. `kind` follows its backslash.
+    fn escape(&self, rest: &str, at: usize, kind: char) -> Result<(Vec<u8>, usize), Diag> {
+        let digits = match kind {
+            'n' => return Ok((vec![b'\n'], 2)),
+            'r' => return Ok((vec![b'\r'], 2)),
+            't' => return Ok((vec![b'\t'], 2)),
+            '\\' | '"' | '\'' => return Ok((vec![kind as u8], 2)),
+            'x' => 2,
+            'u' => 4,
+            _ => {
+                let known = r#"`\n`, `\r`, `\t`, `\\`, `\"`, `\'`, `\xNN` and `\uNNNN`"#;
+                return Err(Diag::new(self.part(at, 1), format!("a string has no such escape; it has {known}")));
+            }
+        };
+        let len = 2 + digits;
+        let text = rest.get(at + 2..at + len).filter(|t| t.bytes().all(|b| b.is_ascii_hexdigit()));
+        let Some(code) = text.and_then(|t| u32::from_str_radix(t, 16).ok()) else {
+            return Err(Diag::new(self.part(at, 2), format!("`\\{kind}` needs {digits} hex digits")));
+        };
+        if kind == 'x' {
+            return Ok((vec![code as u8], len));
+        }
+        let Some(c) = char::from_u32(code) else {
+            return Err(Diag::new(self.part(at, len), "half of a surrogate pair is no character"));
+        };
+        Ok((c.to_string().into_bytes(), len))
     }
 
     fn unexpected(&self, c: char) -> Diag {
@@ -352,4 +420,13 @@ fn describe(c: char) -> String {
 fn digits(text: &str, radix: u32) -> Option<String> {
     let valid = text.split('_').all(|group| !group.is_empty() && group.chars().all(|c| c.is_digit(radix)));
     valid.then(|| text.replace('_', ""))
+}
+
+/// The bytes that `text` spells in hex. A `_` may separate two bytes.
+fn hex_bytes(text: &str) -> Option<Vec<u8>> {
+    if text.is_empty() {
+        return Some(vec![]);
+    }
+    let group = |group: &str| if group.is_empty() { None } else { hex::decode(group).ok() };
+    text.split('_').map(group).collect::<Option<Vec<_>>>().map(|groups| groups.concat())
 }

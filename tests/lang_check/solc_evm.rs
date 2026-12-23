@@ -253,13 +253,7 @@ fn conversions_of_contracts_and_dynamic_values_match_solc() {
             cases.push(Case { solidity: solidity(sol), barchan: barchan(bar), differs });
         };
         let base = "a contract converts to its base only through `address`";
-        let explicit = if upcast {
-            Some(base)
-        } else if from == "bytes" && matches!(to, "bytes20" | "bytes32") {
-            Some("`bytes` converts only to `string`")
-        } else {
-            None
-        };
+        let explicit = upcast.then_some(base);
         case(&format!("{to}(x);"), &format!("let z = {to}(x);"), explicit);
         case(&format!("{} z = x;", theirs(to)), &format!("let z: {to} = x;"), upcast.then_some(base));
         let related = (matches!((from, to), ("D", "B") | ("B", "D"))).then_some(base);

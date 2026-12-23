@@ -19,6 +19,6 @@
   },
   "rejects": {
     "reference": "8936",
-    "barchan": "may appear only in a comment"
+    "barchan": "may not appear in this string"
   }
 }

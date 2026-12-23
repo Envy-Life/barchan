@@ -53,7 +53,7 @@ impl Signature {
             Home::Parts => (0, 0),
         };
         let types = f.result.components();
-        let on_stack = types.len() <= max_results && types.iter().all(Ty::is_abi);
+        let on_stack = types.len() <= max_results && types.iter().all(Ty::is_simple);
         Signature {
             args_in_memory: f.params.len() > max_params,
             results: if on_stack { Results::Stack(types.len()) } else { Results::Out },
@@ -279,7 +279,7 @@ impl Lower<'_> {
     /// Binds a parameter. A mutable struct or array is copied, since the pointer leads to the caller's value.
     fn bind_param(&mut self, id: LocalId, word: Word) {
         let local = &self.f.locals[id];
-        self.locals[id] = Some(if local.ty.is_abi() {
+        self.locals[id] = Some(if local.ty.is_simple() {
             Loc::Word(word)
         } else if local.mutable {
             Loc::At(self.copied(word.read(), self.p.words(&local.ty)))
@@ -316,6 +316,7 @@ impl Lower<'_> {
         match &s.kind {
             StmtKind::Let { local, value } => self.bind_local(*local, value),
             StmtKind::LetTuple { locals, value } => self.bind_tuple(locals, value),
+            StmtKind::Push { .. } | StmtKind::Pop(_) | StmtKind::Delete(_) => todo!("RFC 0034"),
             StmtKind::Assign { place, value } => self.scoped(|l| {
                 l.share_slots(std::slice::from_ref(place), value);
                 l.assign_place(place, value);
@@ -388,7 +389,7 @@ impl Lower<'_> {
     }
 
     fn bind_local(&mut self, id: LocalId, value: &Expr) {
-        if !value.ty.is_abi() {
+        if !value.ty.is_simple() {
             let at = self.local_aggregate(id);
             self.scoped(|l| l.evaluate_into(&at, value));
             return;
@@ -417,7 +418,7 @@ impl Lower<'_> {
             return;
         }
         for id in locals.iter().flatten() {
-            if self.f.locals[*id].ty.is_abi() {
+            if self.f.locals[*id].ty.is_simple() {
                 let word = self.local_word(*id);
                 self.declare_empty(&word);
             } else {
@@ -460,7 +461,7 @@ impl Lower<'_> {
 
     /// The slot of a mapping entry whose keys have one value in the whole function and are free to read.
     fn fixed_slot(&self, place: &Place) -> Option<Y> {
-        let Place::Storage { field, keys } = place else { return None };
+        let Place::Storage { field, keys, .. } = place else { return None };
         let key = |e: &Expr| match &e.kind {
             ExprKind::Const(n) => Some(ops::literal(n)),
             ExprKind::Caller => Some(Y::call("caller", [])),
@@ -475,7 +476,7 @@ impl Lower<'_> {
 
     fn assign_place(&mut self, place: &Place, value: &Expr) {
         let address = effects::address(self.p, place);
-        if !value.ty.is_abi()
+        if !value.ty.is_simple()
             && let Place::Local { local, .. } = place
             && address.is_none()
             && !mentions(value, *local)
@@ -509,7 +510,7 @@ impl Lower<'_> {
                 let y = apply(self, Y::load(at.clone()));
                 self.out.push(run("mstore", [at, y]));
             }
-            Place::Storage { field, keys } => {
+            Place::Storage { field, keys, .. } => {
                 let slot = self.slot(*field, keys);
                 let slot = self.bind(slot);
                 let old = self.load_slot(*field, slot.clone());
@@ -522,20 +523,20 @@ impl Lower<'_> {
     /// Stores a word, or copies the struct or array that `y` points to.
     fn store(&mut self, place: &Place, y: Y) {
         match place {
-            Place::Local { local, path } if path.is_empty() && self.f.locals[*local].ty.is_abi() => {
+            Place::Local { local, path } if path.is_empty() && self.f.locals[*local].ty.is_simple() => {
                 let word = self.word_loc(*local).clone();
                 self.assign(&word, y);
             }
             Place::Local { .. } => {
                 let at = self.place_pointer(place);
                 let ty = self.place_type(place);
-                if ty.is_abi() {
+                if ty.is_simple() {
                     self.out.push(run("mstore", [at, y]));
                 } else {
                     self.copy(at, y, self.p.words(ty));
                 }
             }
-            Place::Storage { field, keys } => {
+            Place::Storage { field, keys, .. } => {
                 let slot = self.slot(*field, keys);
                 self.out.push(run("sstore", [slot, y]));
             }
@@ -550,7 +551,7 @@ impl Lower<'_> {
         if !matches!(value.kind, ExprKind::Call { .. } | ExprKind::Item { .. } | ExprKind::Builtin { .. }) {
             for (y, ty) in values.iter_mut().zip(types) {
                 let value = y.clone();
-                *y = if ty.is_abi() { self.snapshot(value) } else { self.copied(value, self.p.words(ty)) };
+                *y = if ty.is_simple() { self.snapshot(value) } else { self.copied(value, self.p.words(ty)) };
             }
         }
         for (place, y) in places.iter().zip(values) {
@@ -591,7 +592,7 @@ impl Lower<'_> {
         let init = vec![at.declare(start), end.declare(at.read().offset(len * words))];
         let post = vec![at.set(at.read().offset(words))];
         let (body, ()) = self.collect(|l| {
-            if element.is_abi() {
+            if element.is_simple() {
                 let word = l.local_word(local);
                 l.out.push(word.declare(Y::load(at.read())));
             } else {
@@ -693,6 +694,7 @@ fn any(e: &Expr, is: &impl Fn(&Expr) -> bool) -> bool {
             ExprKind::Const(_) | ExprKind::Caller | ExprKind::This => false,
             ExprKind::Load(Place::Local { path, .. }) => path.iter().any(in_index),
             ExprKind::Load(Place::Storage { keys, .. }) => within(keys),
+            ExprKind::RepeatList(..) | ExprKind::StoredLength(_) => todo!("RFC 0034"),
             ExprKind::Project(e, proj) => any(e, is) || in_index(proj),
             ExprKind::Unary(_, a) | ExprKind::Convert(a) | ExprKind::Repeat(a) => any(a, is),
             ExprKind::Binary(_, a, b) => any(a, is) || any(b, is),

@@ -103,7 +103,7 @@ abstract contract Quota is Book {
     }
 }
 
-contract Till is Joint, Pausable, Quota {
+contract Till is Joint, Pausable, Quota layout whole {
     constructor(a: address, b: address, supply: uint256, most: uint16) Owned(a) Joint(b) Book(b, supply) Quota(most) { }
 
     fn authorized(who: address) internal view override(Joint, Pausable, Owned) -> bool {

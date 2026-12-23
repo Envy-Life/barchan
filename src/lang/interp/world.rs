@@ -267,6 +267,9 @@ impl<'p> World<'p> {
         program: &'p Program,
         items: Option<&'p Export>,
     ) -> Result<Arc<Contract<'p>>> {
+        if program.has_new_forms() {
+            todo!("RFC 0034");
+        }
         let contract = Contract::new(program, items)?;
         self.install_code(address, Code::Contract(contract.clone()));
         Ok(contract)

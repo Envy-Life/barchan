@@ -83,6 +83,11 @@ impl Calls {
                 self.expr(end);
                 self.block(body);
             }
+            StmtKind::Push { place, value } => {
+                value.iter().for_each(|e| self.expr(e));
+                self.place(place);
+            }
+            StmtKind::Pop(place) | StmtKind::Delete(place) => self.place(place),
             StmtKind::ForEach { array, body, .. } => {
                 self.expr(array);
                 self.block(body);
@@ -96,13 +101,17 @@ impl Calls {
     fn place(&mut self, p: &Place) {
         match p {
             Place::Local { path, .. } => path.iter().for_each(|p| self.projection(p)),
-            Place::Storage { keys, .. } => self.exprs(keys),
+            Place::Storage { keys, path, .. } => {
+                self.exprs(keys);
+                path.iter().for_each(|p| self.projection(p));
+            }
         }
     }
 
     fn projection(&mut self, p: &Projection) {
-        if let Projection::Index { index, .. } = p {
-            self.expr(index);
+        match p {
+            Projection::Index { index: e, .. } | Projection::Element(e) | Projection::Key(e) => self.expr(e),
+            Projection::Field(_) => {}
         }
     }
 
@@ -113,13 +122,13 @@ impl Calls {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Const(_) | ExprKind::Caller | ExprKind::This => {}
-            ExprKind::Load(place) => self.place(place),
+            ExprKind::Load(place) | ExprKind::StoredLength(place) => self.place(place),
             ExprKind::Project(value, projection) => {
                 self.expr(value);
                 self.projection(projection);
             }
             ExprKind::Unary(_, a) | ExprKind::Convert(a) | ExprKind::Repeat(a) => self.expr(a),
-            ExprKind::Binary(_, a, b) => {
+            ExprKind::Binary(_, a, b) | ExprKind::RepeatList(a, b) => {
                 self.expr(a);
                 self.expr(b);
             }

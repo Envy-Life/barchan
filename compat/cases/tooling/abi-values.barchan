@@ -1,6 +1,6 @@
 enum Mode { Off, On }
 
-contract Values {
+contract Values layout whole {
     storage private one: uint8;
     storage private two: int16;
     storage private three: address;

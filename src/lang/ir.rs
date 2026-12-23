@@ -32,6 +32,10 @@ pub enum Ty {
     Struct(usize),
     /// The element type and the length.
     Array(Box<Ty>, usize),
+    /// `[T]`: any number of elements. A copy is a value of its own, as for an `Array`.
+    List(Box<Ty>),
+    /// A mapping from a key to a value. Only storage holds one: `Program::is_storage_only`.
+    Map(Box<Ty>, Box<Ty>),
     /// No value: the type of a call with no result.
     Unit,
     /// At least two types.
@@ -39,9 +43,10 @@ pub enum Ty {
 }
 
 impl Ty {
-    /// Whether a value is one word: everything but structs, arrays, tuples, unit, `bytes` and `string`.
+    /// Whether a value is one word: everything but structs, arrays, mappings, tuples, unit, `bytes` and `string`.
     pub fn is_word(&self) -> bool {
-        !matches!(self, Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_)) && !self.is_dynamic()
+        let compound = matches!(self, Ty::Struct(_) | Ty::Array(..) | Ty::List(_) | Ty::Map(..));
+        !compound && !matches!(self, Ty::Unit | Ty::Tuple(_)) && !self.is_dynamic()
     }
 
     /// `bytes` or `string`.
@@ -49,8 +54,8 @@ impl Ty {
         matches!(self, Ty::DynBytes | Ty::String)
     }
 
-    /// Whether the type can cross a call: a word, `bytes` or `string`.
-    pub fn is_abi(&self) -> bool {
+    /// Whether a conversion can have the type: a word, `bytes` or `string`.
+    pub fn is_simple(&self) -> bool {
         self.is_word() || self.is_dynamic()
     }
 
@@ -96,6 +101,9 @@ pub struct Program {
     pub enums: Vec<EnumDef>,
     /// The names of all contracts and interfaces, for `Ty::Contract`.
     pub contracts: Vec<String>,
+    /// The layout rule that the deployed contract names. `None` when it names none, so that both rules give the same
+    /// storage. `Field::packing` says how each field is stored.
+    pub packing: Option<Packing>,
     /// In declaration order, most base-like contract first.
     pub storage: Vec<Field>,
     /// The events of the deployed contract and its bases, most base-like contract first.
@@ -106,7 +114,7 @@ pub struct Program {
     pub items: Vec<Item>,
     /// Every function reachable from an entry point or the constructor, and no others.
     pub functions: Vec<Function>,
-    /// The external interface, ordered by function name.
+    /// The external interface, ordered by function name and then by signature.
     pub entries: Vec<Entry>,
     /// Runs for empty calldata. It takes and returns nothing and accepts value.
     pub receive: Option<FnId>,
@@ -136,8 +144,8 @@ impl Program {
         }
     }
 
-    /// The type's ABI spelling. An enum is a `uint8` and a contract an `address`. Only `Ty::is_abi` types have one.
-    pub(crate) fn abi_name(&self, ty: &Ty) -> String {
+    /// The type's ABI spelling. An enum is a `uint8` and a contract an `address`. Storage-only types have none.
+    pub fn abi_name(&self, ty: &Ty) -> String {
         match ty {
             Ty::Uint(n) => format!("uint{n}"),
             Ty::Int(n) => format!("int{n}"),
@@ -148,7 +156,23 @@ impl Program {
             Ty::Contract(_) => "address".to_owned(),
             Ty::DynBytes => "bytes".to_owned(),
             Ty::String => "string".to_owned(),
-            Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("not an ABI type"),
+            Ty::Struct(i) => {
+                let fields: Vec<String> = self.structs[*i].fields.iter().map(|(_, ty)| self.abi_name(ty)).collect();
+                format!("({})", fields.join(","))
+            }
+            Ty::Array(element, len) => format!("{}[{len}]", self.abi_name(element)),
+            Ty::List(element) => format!("{}[]", self.abi_name(element)),
+            Ty::Map(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("not an ABI type"),
+        }
+    }
+
+    /// Whether only storage can hold a value of the type, because a mapping is part of it.
+    pub fn is_storage_only(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Map(..) => true,
+            Ty::Struct(i) => self.structs[*i].fields.iter().any(|(_, ty)| self.is_storage_only(ty)),
+            Ty::Array(element, _) | Ty::List(element) => self.is_storage_only(element),
+            _ => false,
         }
     }
 
@@ -156,6 +180,12 @@ impl Program {
     /// `enum Math.Rounding` for an enum, `contract IToken` for a contract, and the ABI type otherwise.
     pub(crate) fn internal_name(&self, ty: &Ty) -> String {
         let (kind, name) = match ty {
+            Ty::Struct(i) => ("struct", &self.structs[*i].name),
+            Ty::Array(element, len) => return format!("{}[{len}]", self.internal_name(element)),
+            Ty::List(element) => return format!("{}[]", self.internal_name(element)),
+            Ty::Map(key, value) => {
+                return format!("mapping({} => {})", self.internal_name(key), self.internal_name(value));
+            }
             Ty::Enum(i) => ("enum", &self.enums[*i].name),
             Ty::Contract(i) => ("contract", &self.contracts[*i]),
             _ => return self.abi_name(ty),
@@ -187,6 +217,37 @@ impl Program {
             || self.entries.iter().any(|e| e.mutability == Mutability::Payable)
     }
 
+    /// Whether the interface, storage or values have a form of RFC 0034. Code that would treat it as an older form asks
+    /// this first. It goes once the generator, the interpreter and the publisher handle every form.
+    pub(crate) fn has_new_forms(&self) -> bool {
+        let new_field = |f: &Field| {
+            let new_rule = f.packing == Packing::Packed || f.region == Region::Transient;
+            new_rule || !f.ty.is_word() || f.keys.iter().any(|k| !k.is_word())
+        };
+        let compound = |f: FnId| {
+            let f = &self.functions[f];
+            f.param_types().chain(f.result.components()).any(|ty| !ty.is_simple())
+        };
+        self.storage.iter().any(new_field)
+            || self.entries.iter().any(|e| compound(e.function))
+            || self.constructor.is_some_and(compound)
+            || self.events.iter().any(|e| e.anonymous || e.fields.iter().any(|f| !f.ty.is_word()))
+            || self.errors.iter().any(|e| e.fields.iter().any(|(_, ty)| !ty.is_simple()))
+            || self.functions.iter().flat_map(|f| &f.locals).any(|l| self.is_new_value(&l.ty))
+            || self.children.iter().any(Program::has_new_forms)
+    }
+
+    /// Whether a value of the type has a part whose size varies, other than itself.
+    fn is_new_value(&self, ty: &Ty) -> bool {
+        let new_part = |ty: &Ty| ty.is_dynamic() || self.is_new_value(ty);
+        match ty {
+            Ty::List(_) | Ty::Map(..) => true,
+            Ty::Struct(i) => self.structs[*i].fields.iter().any(|(_, ty)| new_part(ty)),
+            Ty::Array(element, _) => new_part(element),
+            _ => false,
+        }
+    }
+
     /// The event's canonical signature, whose hash is topic 0.
     pub fn event_signature(&self, event: &Event) -> String {
         self.signature_of(&event.name, event.fields.iter().map(|f| &f.ty))
@@ -198,13 +259,40 @@ impl Program {
     }
 }
 
-/// A storage field: `keys` and `ty` are word types.
+/// Where a contract keeps a field. The two have separate slots, both numbered from 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Region {
+    Persistent,
+    /// Cleared when the transaction ends. Its fields have word types and no keys.
+    Transient,
+}
+
+/// How the deployed contract places its fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Packing {
+    /// Solidity's rule: a word field shares the slot of the one before it when both fit.
+    Packed,
+    /// Every field starts a slot. The parts inside a struct or array still pack.
+    Whole,
+}
+
+/// A storage field. The first byte of a slot is its least significant one, as in Solidity's layout output.
 #[derive(Debug, Clone)]
 pub struct Field {
     pub name: String,
     /// The contract that declares it.
     pub contract: String,
+    pub region: Region,
     pub slot: BigUint,
+    /// The field's first byte in its slot: 0 unless it shares the slot.
+    pub offset: u8,
+    /// The rule that placed it. `Whole` when the contract chose neither and both store every value alike.
+    ///
+    /// Under `Whole`, a word that is the field's whole value, or its mapping's, fills its slot: a `bytesN` from the most
+    /// significant byte, an `intN` with its sign extended. A read reverts unless all 32 bytes are canonical. Every other
+    /// stored word has only its own bytes, at the least significant end of its place, as in Solidity. A read checks
+    /// those bytes and a write keeps the others.
+    pub packing: Packing,
     /// Mapping keys, outermost first; empty for a plain field.
     pub keys: Vec<Ty>,
     /// The stored value's type.
@@ -216,15 +304,18 @@ pub struct Field {
 #[derive(Debug, Clone)]
 pub struct ErrorDef {
     pub name: String,
-    /// Each field's name and type, all `Ty::is_abi`.
+    /// Each field's name and type, none of them storage-only.
     pub fields: Vec<(String, Ty)>,
     pub span: Span,
 }
 
-/// An event, whose fields have word types.
+/// An event. An indexed field that is not a word is the hash of its topic encoding: its parts in order, each padded to
+/// whole words, with no offset or length.
 #[derive(Debug, Clone)]
 pub struct Event {
     pub name: String,
+    /// It has no signature topic, so four fields may be indexed.
+    pub anonymous: bool,
     pub fields: Vec<EventField>,
     pub span: Span,
 }
@@ -247,7 +338,7 @@ pub struct Item {
     pub span: Span,
 }
 
-/// A function that a transaction can call. Its parameters and results are `Ty::is_abi`.
+/// A function that a transaction can call. Its parameters and results can cross the ABI.
 #[derive(Debug, Clone)]
 pub struct Entry {
     /// The ABI name.
@@ -256,13 +347,15 @@ pub struct Entry {
     pub function: FnId,
     /// The one that the implementation declares.
     pub mutability: Mutability,
+    /// For the getter of a storage field, the names of its results. Its parameters have no names.
+    pub getter: Option<Vec<String>>,
 }
 
 /// A function or constructor.
 #[derive(Debug, Clone)]
 pub struct Function {
     /// The qualified name, unique in the program: `Owned.only_owner`, `Math.min`, `helper` or
-    /// `Payroll.constructor`.
+    /// `Payroll.constructor`. A later file's equal name ends in `$2`, and a second overload in `$$2`.
     pub name: String,
     /// The locals that hold the parameters, in order.
     pub params: Vec<LocalId>,
@@ -364,6 +457,19 @@ pub enum StmtKind {
     Revert,
     /// Reverts with the value, a `DynBytes`, as the whole revert data.
     RevertWith(Expr),
+    /// Appends to the `List` at a storage place: evaluates `value`, then the place, then stores. Without a value the
+    /// new element is the initial value, and its slots are not written. Panics with `panic::MEMORY` when the array already
+    /// has 2^64 elements.
+    Push {
+        place: Place,
+        value: Option<Expr>,
+    },
+    /// Removes the last element of the `List` at a storage place and clears it. Panics with `panic::EMPTY_POP` when
+    /// there is none.
+    Pop(Place),
+    /// Sets the place to its type's initial value. A `List`, `bytes` or `string` in storage also clears its data. A
+    /// mapping inside the value keeps its entries.
+    Delete(Place),
     Try(Box<Try>),
     /// Evaluates one argument per field of the event, in field order, then logs.
     Emit {
@@ -418,8 +524,9 @@ pub struct Catch {
 pub enum Place {
     /// A local, or the part of it that `path` leads to, outermost step first.
     Local { local: LocalId, path: Vec<Projection> },
-    /// An index into `Program::storage`, and one key per key type.
-    Storage { field: usize, keys: Vec<Expr> },
+    /// An index into `Program::storage`, one key per key type, and the part of the field's value that `path` leads
+    /// to. Keys and indexes are evaluated in source order.
+    Storage { field: usize, keys: Vec<Expr>, path: Vec<Projection> },
 }
 
 /// A step from a struct or array to one of its parts.
@@ -429,6 +536,11 @@ pub enum Projection {
     Field(usize),
     /// An index of any unsigned type. Panics with `panic::INDEX` when it is not below `len`.
     Index { index: Box<Expr>, len: usize },
+    /// An element of a `List`, by an index of any unsigned type. Panics with `panic::INDEX` when it is not below the
+    /// length at that moment.
+    Element(Box<Expr>),
+    /// The entry of a `Map` at this key. Only in a storage place.
+    Key(Box<Expr>),
 }
 
 /// An expression whose value has type `ty`.
@@ -458,7 +570,8 @@ pub enum ExprKind {
     Binary(BinOp, Box<Expr>, Box<Expr>),
     /// Evaluates only the chosen arm.
     Conditional(Box<Expr>, Box<Expr>, Box<Expr>),
-    /// Converts to this expression's type, by any implicit or explicit conversion of the language.
+    /// Converts to this expression's type, by any implicit or explicit conversion of the language. `bytes` to `bytesN`
+    /// keeps the first bytes, and zeros stand for missing ones.
     Convert(Box<Expr>),
     /// `(field index, value)`, in evaluation order. Every field appears once.
     Struct(Vec<(usize, Expr)>),
@@ -466,6 +579,12 @@ pub enum ExprKind {
     Array(Vec<Expr>),
     /// Evaluates the value once and copies it into every element.
     Repeat(Box<Expr>),
+    /// A `List`: evaluates the value, then the length, of any unsigned type. Panics with `panic::MEMORY` when the
+    /// length is 2^64 or more.
+    RepeatList(Box<Expr>, Box<Expr>),
+    /// The number of elements of the `List`, or bytes of the `bytes` or `string`, at a storage place. Reads no more
+    /// than its slot.
+    StoredLength(Place),
     /// Only as the value of `Return`, `LetTuple` or `AssignTuple`.
     Tuple(Vec<Expr>),
     /// One argument per parameter, in order.
@@ -478,7 +597,7 @@ pub enum ExprKind {
 
 /// What the language does with the chain, with other contracts and with bytes. Each says its arguments and result.
 ///
-/// "Encoding" is the ABI's strict encoding of the arguments as a tuple, each of a `Ty::is_abi` type. "Decoding" is
+/// "Encoding" is the ABI's strict encoding of the arguments as a tuple, none of them storage-only. "Decoding" is
 /// Solidity's: offsets may be anywhere in the data, extra data is ignored, and data that is too short or a word that
 /// is not canonical reverts with empty data.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -533,8 +652,17 @@ pub enum Builtin {
     Ecrecover,
     /// `() -> bytes` or `string`: these bytes.
     Text(Vec<u8>),
-    /// `(bytes or string) -> uint256`: the number of bytes.
+    /// `(bytes, string or List) -> uint256`: the number of bytes or elements.
     Length,
+    /// `(bytes, an unsigned integer) -> bytes1`. Panics with `panic::INDEX` when the index is not below the length.
+    ByteAt,
+    /// `(bytes, uint256, uint256) -> bytes`: from the first index up to the second, or to the end when `open`, which
+    /// takes no second one. Reverts with empty data unless start <= end <= length.
+    Slice {
+        open: bool,
+    },
+    /// `(…) -> bytes` or `string`: the arguments, `bytes`, `bytesN` or `string`, one after another.
+    Concat,
     /// `(…) -> bytes`: the encoding.
     Encode,
     /// `(…) -> bytes`: each argument in its own width, `bytes` and `string` as they are, with no padding.
@@ -622,6 +750,12 @@ pub mod panic {
     pub const DIVISION: u8 = 0x12;
     /// An integer with no enum variant.
     pub const ENUM: u8 = 0x21;
+    /// A stored `bytes` or `string` whose length contradicts its form.
+    pub const CORRUPT: u8 = 0x22;
+    /// A `pop` of an empty array.
+    pub const EMPTY_POP: u8 = 0x31;
     /// An array index out of range.
     pub const INDEX: u8 = 0x32;
+    /// An allocation that is too large.
+    pub const MEMORY: u8 = 0x41;
 }

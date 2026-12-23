@@ -65,6 +65,7 @@ pub fn of(p: &Program, e: &Expr) -> Effects {
         ExprKind::Struct(fields) => fields.iter().fold(Effects::NONE, |acc, (_, e)| acc | of(p, e)),
         ExprKind::Array(es) | ExprKind::Tuple(es) => all(es),
         ExprKind::Repeat(a) => of(p, a),
+        ExprKind::RepeatList(..) | ExprKind::StoredLength(_) => todo!("RFC 0034"),
         ExprKind::Call { .. } => Effects::ALL,
         ExprKind::Builtin { op, args } => all(args) | builtin(op),
         ExprKind::Item { args, .. } => all(args) | Effects(EMPTY),
@@ -101,6 +102,7 @@ fn builtin(op: &Builtin) -> Effects {
         | Builtin::EncodeWithSelector
         | Builtin::CreationCode(_) => Effects(MEMORY),
         // A call or creation changes them.
+        Builtin::ByteAt | Builtin::Slice { .. } | Builtin::Concat => todo!("RFC 0034"),
         Builtin::Balance | Builtin::CodeSize | Builtin::CodeHash => Effects(READS),
         Builtin::Code => Effects(READS | MEMORY),
         Builtin::Decode => Effects(EMPTY | MEMORY),
@@ -150,6 +152,7 @@ pub fn constant_index(index: &Expr, len: usize) -> Option<usize> {
 pub fn projection(p: &Program, proj: &Projection) -> Effects {
     match proj {
         Projection::Field(_) => Effects::NONE,
+        Projection::Element(_) | Projection::Key(_) => todo!("RFC 0034"),
         Projection::Index { index, len } if constant_index(index, *len).is_some() => Effects::NONE,
         Projection::Index { index, .. } => of(p, index) | Effects::INDEX,
     }

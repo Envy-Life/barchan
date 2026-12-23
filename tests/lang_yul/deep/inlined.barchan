@@ -21,7 +21,7 @@ fn h3(v17: uint8, v18: [S; 2], v19: uint8) pure -> (uint256, Q) {
     assert(v25 == 1);
     return ((uint256(v24.m) << 255), v24);
 }
-contract Fuzz {
+contract Fuzz layout whole {
     storage small: uint8;
     storage tag: bytes4;
     storage total: uint256;

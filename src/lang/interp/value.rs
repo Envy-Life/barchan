@@ -101,7 +101,7 @@ impl Value {
             Value::Address(a) => word[12..].copy_from_slice(&a.0),
             Value::Bytes(b) => word[..b.len()].copy_from_slice(b),
             Value::Enum(i) => word[31] = u8::try_from(*i).expect("checked: at most 256 variants"),
-            Value::Data(_) | Value::Parts(_) => unreachable!("checked: a word type"),
+            Value::Data(_) | Value::Parts(_) => todo!("RFC 0034"),
         }
         word
     }
@@ -123,7 +123,14 @@ pub fn decode(program: &Program, ty: &Ty, word: &Word) -> Option<Value> {
             let index = usize::from(word[31]);
             (zero(&word[..31]) && index < program.enums[*i].variants.len()).then_some(Value::Enum(index))
         }
-        Ty::DynBytes | Ty::String | Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => {
+        Ty::DynBytes
+        | Ty::String
+        | Ty::Struct(_)
+        | Ty::Array(..)
+        | Ty::List(_)
+        | Ty::Map(..)
+        | Ty::Unit
+        | Ty::Tuple(_) => {
             unreachable!("checked: a word type")
         }
     }
@@ -300,6 +307,7 @@ pub fn convert(program: &Program, value: Value, to: &Ty) -> Result<Value, Panic>
         (Value::Address(a), Ty::Uint(_)) => Value::Num(BigInt::from_bytes_be(Sign::Plus, &a.0)),
         (Value::Address(a), Ty::Bytes(_)) => Value::Bytes(a.0.to_vec()),
         (Value::Enum(i), Ty::Uint(_) | Ty::Int(_)) => wrapped(BigInt::from(i), to),
+        (Value::Data(_), Ty::Bytes(_)) => todo!("RFC 0034"),
         // A conversion to the value's own type, between an address and a contract, or between `bytes` and `string`.
         (value @ (Value::Bool(_) | Value::Address(_) | Value::Data(_) | Value::Enum(_) | Value::Parts(_)), _) => value,
         (value, to) => unreachable!("checked: {value:?} does not convert to {to:?}"),

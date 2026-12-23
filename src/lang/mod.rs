@@ -12,6 +12,7 @@ pub mod ast;
 pub mod check;
 pub mod interp;
 pub mod ir;
+pub mod layout;
 pub mod load;
 pub mod project;
 pub mod publish;

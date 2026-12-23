@@ -40,7 +40,7 @@ contract Vault is Owned {
 ";
 const GATE: &str = "\
 import { Owned } from \"../shared/policy.barchan\";
-contract Gate is Owned {
+contract Gate is Owned layout whole {
     storage private open: bool;
     constructor(owner: address) Owned(owner) {}
     fn set(value: bool) external { only_owner(); open = value; }

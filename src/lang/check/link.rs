@@ -13,6 +13,7 @@ use crate::lang::source::{Diag, Sources, Span};
 use super::body::Constructor;
 use super::call::Target;
 use super::decls::{Owner, Sym};
+use super::place::{self, getter};
 use super::types::Cx;
 
 /// The checked code of every function and constructor. Its calls index `Cx::calls`, and its storage fields and events
@@ -31,6 +32,8 @@ enum Origin {
     Fn(usize),
     /// The constructor of a contract. The deployed contract's also runs all the others.
     Constructor(usize),
+    /// The getter of a storage field of the deployed contract, by the field's index in `Program::storage`.
+    Getter(usize),
 }
 
 /// The most contracts in a chain where each creates the next. Each holds the code of those after it.
@@ -53,7 +56,7 @@ struct Linker<'c, 'a> {
     /// Linking a function takes its code from here.
     checked: Checked,
     deployed: usize,
-    /// The slot of each storage field, and the number of each event, of the deployed contract.
+    /// The storage fields and events of the deployed contract: the index of each in the program, by that in `Decls`.
     fields: HashMap<usize, usize>,
     events: HashMap<usize, usize>,
     names: HashMap<Sym, String>,
@@ -109,8 +112,9 @@ fn link_within(
         children: vec![],
         refused: None,
     };
-    let (storage, events) = linker.state()?;
-    let entries = linker.entries();
+    let (structs, enums) = cx.type_tables(&|sym| linker.names[&sym].clone());
+    let (storage, events) = linker.state(&structs)?;
+    let (entries, names): (Vec<Entry>, Vec<Span>) = linker.entries(&storage, &structs).into_iter().unzip();
     let receive = linker.special(FnKind::Receive).map(|(f, _)| f);
     let fallback = linker.special(FnKind::Fallback);
     let has_constructor = linear.iter().any(|c| linker.checked.constructors.contains_key(c));
@@ -120,6 +124,7 @@ fn link_within(
         functions.push(match origin {
             Origin::Fn(f) => linker.function(f),
             Origin::Constructor(c) => linker.constructor(c),
+            Origin::Getter(i) => getter(i, &storage[i], &structs).0,
         });
     }
     if let Some(refused) = linker.refused {
@@ -130,7 +135,6 @@ fn link_within(
     let children = children.collect::<Result<_, _>>()?;
     creation.creators.pop();
     let own = cx.decls.contracts[deployed].ast.constructor.as_ref();
-    let (structs, enums) = cx.type_tables(&|sym| linker.names[&sym].clone());
     let items = cx.decls.items.iter().zip(&cx.items).map(|(at, signature)| ir::Item {
         name: at.ast.name.text.clone(),
         params: signature.params.clone(),
@@ -143,6 +147,7 @@ fn link_within(
         structs,
         enums,
         contracts: (0..cx.decls.contracts.len()).map(|c| linker.names[&Sym::Contract(c)].clone()).collect(),
+        packing: cx.decls.contracts[deployed].ast.layout.as_ref().and_then(|l| l.packing),
         storage,
         events,
         errors: linker.error_defs(),
@@ -156,7 +161,7 @@ fn link_within(
         children,
         linearization: linear.iter().map(|c| linker.names[&Sym::Contract(*c)].clone()).collect(),
     };
-    check_selectors(cx, deployed, &program)?;
+    check_selectors(&program, &names)?;
     Ok(program)
 }
 
@@ -169,8 +174,21 @@ fn names(cx: &Cx) -> HashMap<Sym, String> {
     let mut names: HashMap<Sym, String> = HashMap::new();
     let syms = (0..decls.contracts.len()).map(Sym::Contract).chain((0..decls.libraries.len()).map(Sym::Library));
     let syms = syms.chain((0..decls.structs.len()).map(Sym::Struct)).chain((0..decls.enums.len()).map(Sym::Enum));
+    // For each function name in each scope, its first function and how many there are so far.
+    let mut overloads: HashMap<(usize, Owner, &str), (Sym, usize)> = HashMap::new();
     // An owner comes before its members.
     for sym in syms.chain((0..decls.fns.len()).map(Sym::Fn)) {
+        if let Sym::Fn(f) = sym {
+            let at = decls.fns[f];
+            let scope = (at.home.file, at.home.owner, at.ast.name.text.as_str());
+            let (first, count) = overloads.entry(scope).or_insert((sym, 0));
+            *count += 1;
+            if *count > 1 {
+                // The Yul generator numbers the parts of a large function with a single `$`.
+                names.insert(sym, format!("{}$${count}", names[first]));
+                continue;
+            }
+        }
         let text = &decls.name(sym).text;
         let plain = match decls.owner(sym) {
             Owner::File => text.clone(),
@@ -188,19 +206,18 @@ fn event(cx: &Cx, i: usize) -> ir::Event {
     let ast = cx.decls.events[i].ast;
     let fields = ast.fields.iter().zip(&cx.events[i]);
     let fields = fields.map(|(f, ty)| ir::EventField { name: f.name.text.clone(), ty: ty.clone(), indexed: f.indexed });
-    ir::Event { name: ast.name.text.clone(), fields: fields.collect(), span: ast.span }
+    ir::Event { name: ast.name.text.clone(), anonymous: ast.anonymous, fields: fields.collect(), span: ast.span }
 }
 
-/// Refuses two entry points with one selector.
-fn check_selectors(cx: &Cx, deployed: usize, program: &Program) -> Result<(), Diag> {
-    let mut selectors: HashMap<[u8; 4], &Entry> = HashMap::new();
-    for entry in &program.entries {
+/// Refuses two entry points with one selector. `names` says where each entry's name stands.
+fn check_selectors(program: &Program, names: &[Span]) -> Result<(), Diag> {
+    let mut selectors: HashMap<[u8; 4], (&Entry, Span)> = HashMap::new();
+    for (entry, &span) in program.entries.iter().zip(names) {
         let selector = selector(&program.signature(entry));
-        if let Some(other) = selectors.insert(selector, entry) {
-            let span = |e: &Entry| cx.decls.name(Sym::Fn(cx.most_derived(deployed, &e.name))).span;
+        if let Some((other, other_span)) = selectors.insert(selector, (entry, span)) {
             let message = format!("`{}` and `{}` have the same selector", entry.name, other.name);
             let note = format!("both are 0x{}", hex::encode(selector));
-            return Err(Diag::new(span(entry), message).note(span(other), note));
+            return Err(Diag::new(span, message).note(other_span, note));
         }
     }
     Ok(())
@@ -216,34 +233,15 @@ impl Linker<'_, '_> {
 
     /// The storage fields and the events of the deployed contract and its bases, most base-like contract first. Also
     /// numbers them, and lists the errors that these contracts declare.
-    fn state(&mut self) -> Result<(Vec<Field>, Vec<ir::Event>), Diag> {
+    fn state(&mut self, structs: &[ir::StructDef]) -> Result<(Vec<Field>, Vec<ir::Event>), Diag> {
         let cx = self.cx;
-        let (mut storage, mut events) = (vec![], vec![]);
-        let mut next_slot = 0u32;
+        let name = |c| self.names[&Sym::Contract(c)].clone();
+        let (fields, storage) = place::fields(cx, self.deployed, structs, &name)?;
+        self.fields = fields;
+        let mut events = vec![];
         for &c in cx.lineages[self.deployed].linear.iter().rev() {
-            for &(name, sym) in &cx.decls.contract_members[c].list {
+            for &(_, sym) in &cx.decls.contract_members[c].list {
                 match sym {
-                    Sym::Storage(i) => {
-                        self.fields.insert(i, storage.len());
-                        let types = &cx.fields[i];
-                        let slot = types.slot.clone().unwrap_or_else(|| {
-                            next_slot += 1;
-                            (next_slot - 1).into()
-                        });
-                        let span = cx.decls.storage[i].ast.span;
-                        if let Some(other) = storage.iter().find(|f: &&Field| f.slot == slot) {
-                            let message = format!("`{}` and `{}` have the same slot, {slot}", name.text, other.name);
-                            return Err(Diag::new(span, message).note(other.span, "the other field"));
-                        }
-                        storage.push(Field {
-                            name: name.text.clone(),
-                            contract: self.names[&Sym::Contract(c)].clone(),
-                            slot,
-                            keys: types.keys.clone(),
-                            ty: types.ty.clone(),
-                            span,
-                        });
-                    }
                     Sym::Event(i) => {
                         self.events.insert(i, events.len());
                         events.push(event(cx, i));
@@ -268,22 +266,35 @@ impl Linker<'_, '_> {
         errors.collect()
     }
 
-    /// The external interface, ordered by name.
-    fn entries(&mut self) -> Vec<Entry> {
+    /// The origin of entry `f` of `Decls::fns`, which may be a getter.
+    fn origin(&self, f: usize) -> Origin {
+        self.cx.decls.getters.get(&f).map_or(Origin::Fn(f), |field| Origin::Getter(self.fields[field]))
+    }
+
+    /// The external interface, ordered by name and then by signature. Each entry comes with the place of its name.
+    fn entries(&mut self, storage: &[Field], structs: &[ir::StructDef]) -> Vec<(Entry, Span)> {
         let cx = self.cx;
         let mut entries = vec![];
-        for (name, sym) in &cx.lineages[self.deployed].members {
-            let Sym::Fn(f) = *sym else { continue };
-            let ast = cx.decls.fns[f].ast;
-            if ast.kind == FnKind::Named && ast.is_entry() {
-                entries.push((*name, f));
-            }
+        for (name, functions) in &cx.lineages[self.deployed].functions {
+            let functions = functions.iter().filter(|f| cx.is_entry(**f));
+            entries.extend(functions.map(|f| (*name, cx.signature(name, &cx.fns[*f].params), *f)));
         }
         entries.sort_unstable();
-        let entry = |(name, f): (&str, usize)| Entry {
-            name: name.to_owned(),
-            function: self.id(Origin::Fn(f)),
-            mutability: cx.decls.fns[f].ast.mutability,
+        // The functions take their ids in the order of the entries, and the getters then in that of the fields.
+        let mut origins: Vec<Origin> = entries.iter().map(|(.., f)| self.origin(*f)).collect();
+        origins.sort_by_key(|origin| if let Origin::Getter(field) = origin { Some(*field) } else { None });
+        for origin in origins {
+            self.id(origin);
+        }
+        let entry = |(name, _, f): (&str, String, usize)| {
+            let origin = self.origin(f);
+            let entry = Entry {
+                name: name.to_owned(),
+                function: self.ids[&origin],
+                mutability: cx.decls.fns[f].ast.mutability,
+                getter: if let Origin::Getter(i) = origin { Some(getter(i, &storage[i], structs).1) } else { None },
+            };
+            (entry, cx.decls.name(Sym::Fn(f)).span)
         };
         entries.into_iter().map(entry).collect()
     }
@@ -291,9 +302,8 @@ impl Linker<'_, '_> {
     /// The most derived `receive` or `fallback`.
     fn special(&mut self, kind: FnKind) -> Option<(FnId, Mutability)> {
         let cx = self.cx;
-        let mut members = cx.lineages[self.deployed].members.values();
-        let is = |sym: &Sym| if let Sym::Fn(f) = *sym { (cx.decls.fns[f].ast.kind == kind).then_some(f) } else { None };
-        let f = members.find_map(is)?;
+        let mut functions = cx.lineages[self.deployed].functions.values().flatten().copied();
+        let f = functions.find(|f| cx.decls.fns[*f].ast.kind == kind)?;
         Some((self.id(Origin::Fn(f)), cx.decls.fns[f].ast.mutability))
     }
 
@@ -380,13 +390,12 @@ impl Linker<'_, '_> {
     /// The function that a call at `span` runs.
     fn callee(&mut self, call: usize, span: Span) -> FnId {
         let cx = self.cx;
-        let name = |f: usize| &cx.decls.name(Sym::Fn(f)).text;
         let target = cx.calls.borrow()[call];
         let runs = match target {
             Target::Exact(f) => f,
-            Target::Virtual(f) => cx.most_derived(self.deployed, name(f)),
+            Target::Virtual(f) => cx.most_derived(self.deployed, f),
             Target::Super { function, from, may } => {
-                let next = cx.next_after(self.deployed, from, name(function));
+                let next = cx.next_after(self.deployed, from, function);
                 let runs = next.expect("the checker found an implementation");
                 self.check_super(runs, may, span);
                 runs
@@ -431,6 +440,11 @@ impl Linker<'_, '_> {
                     places.iter_mut().flatten().for_each(|p| self.place(p));
                 }
                 StmtKind::Expr(e) | StmtKind::Require(e) | StmtKind::Assert(e) => self.expr(e),
+                StmtKind::Push { place, value } => {
+                    value.iter_mut().for_each(|e| self.expr(e));
+                    self.place(place);
+                }
+                StmtKind::Pop(place) | StmtKind::Delete(place) => self.place(place),
                 StmtKind::If { cond, then_body, else_body } => {
                     self.expr(cond);
                     self.stmts(then_body);
@@ -487,7 +501,7 @@ impl Linker<'_, '_> {
                 *function = self.callee(*function, e.span);
                 args.iter_mut().for_each(|a| self.expr(a));
             }
-            ExprKind::Load(place) => self.place(place),
+            ExprKind::Load(place) | ExprKind::StoredLength(place) => self.place(place),
             ExprKind::Builtin { op, args } => {
                 if let Builtin::Create { child, .. } | Builtin::CreationCode(child) = op {
                     let known = self.children.iter().position(|(c, _)| c == child);
@@ -515,13 +529,13 @@ fn rename(e: &mut Expr, held: &[LocalId]) {
 fn parts(kind: &mut ExprKind, visit: &mut dyn FnMut(&mut Expr)) {
     match kind {
         ExprKind::Const(_) | ExprKind::Caller | ExprKind::This => {}
-        ExprKind::Load(place) => place_exprs(place, visit),
+        ExprKind::Load(place) | ExprKind::StoredLength(place) => place_exprs(place, visit),
         ExprKind::Project(e, part) => {
             visit(e);
             projection_exprs(part, visit);
         }
         ExprKind::Unary(_, e) | ExprKind::Convert(e) | ExprKind::Repeat(e) => visit(e),
-        ExprKind::Binary(_, a, b) => [a, b].into_iter().for_each(|e| visit(e)),
+        ExprKind::Binary(_, a, b) | ExprKind::RepeatList(a, b) => [a, b].into_iter().for_each(|e| visit(e)),
         ExprKind::Conditional(a, b, c) => [a, b, c].into_iter().for_each(|e| visit(e)),
         ExprKind::Struct(fields) => fields.iter_mut().for_each(|(_, e)| visit(e)),
         ExprKind::Array(es) | ExprKind::Tuple(es) => es.iter_mut().for_each(visit),
@@ -534,12 +548,16 @@ fn parts(kind: &mut ExprKind, visit: &mut dyn FnMut(&mut Expr)) {
 fn place_exprs(place: &mut Place, visit: &mut dyn FnMut(&mut Expr)) {
     match place {
         Place::Local { path, .. } => path.iter_mut().for_each(|p| projection_exprs(p, visit)),
-        Place::Storage { keys, .. } => keys.iter_mut().for_each(visit),
+        Place::Storage { keys, path, .. } => {
+            keys.iter_mut().for_each(&mut *visit);
+            path.iter_mut().for_each(|p| projection_exprs(p, visit));
+        }
     }
 }
 
 fn projection_exprs(part: &mut Projection, visit: &mut dyn FnMut(&mut Expr)) {
-    if let Projection::Index { index, .. } = part {
-        visit(index);
+    match part {
+        Projection::Index { index: e, .. } | Projection::Element(e) | Projection::Key(e) => visit(e),
+        Projection::Field(_) => {}
     }
 }

@@ -39,7 +39,7 @@ Source is UTF-8, and only comments may hold non-ASCII text. `//` and `/* */` sta
 
 An integer literal is decimal (`1_000`, `10e18` is ten times 10^18) or `0x` hex. `_` may separate digits. A decimal literal may start with zeros: `007` is 7. A hex literal keeps its digit count, which matters for `address` (exactly 40 digits) and `bytesN` (exactly 2N digits).
 
-A string literal is `"text"` on one line. It holds the printable ASCII characters between its quotes, spaces included, and has no escapes. So it cannot hold `"` or `\`.
+A string literal is `"text"` on one line. It holds printable ASCII characters and the escapes `\n`, `\r`, `\t`, `\\`, `\"`, `\'`, `\xNN` and `\uNNNN`. `unicode"…"` may also hold other characters. `hex"00ff_10"` gives bytes in hex, with `_` only between bytes. An import path is plain text with no escapes.
 
 ## Files and names
 
@@ -60,7 +60,7 @@ A contract, an abstract contract and an interface may also declare `const`, `str
 
 An import path is relative to the importing file and ends in `.barchan`. It may not lead through a symbolic link: import the file by its own path. An import brings in only the names it lists. Two paths to one file name the same declarations. An import cycle is an error at the import that closes it, and the message lists the chain.
 
-Every name in a file, and every member visible in a contract, has one meaning. A local may not reuse the name of a visible local, member or file-level declaration. There is no overloading, and an error or a `receive` counts as a member like any other. `private` library functions are visible only inside their library.
+Every name in a file, and every member visible in a contract, has one meaning. A local may not reuse the name of a visible local, member or file-level declaration. Only functions can share a name, if their [parameter types differ](data.md#overloads). An error or a `receive` counts as a member like any other. `private` library functions are visible only inside their library.
 
 An `item` is a function of the crate's Rattle export, with the word layout of [RFC 0010](rfcs/0010-contract-core.md): `uint256` is two `u128` limbs, low first, `uint64` one, and results are `uint256` or `bool`. The build proves the item and its guard. If the arguments violate the guard, the call reverts with empty data.
 
@@ -76,13 +76,16 @@ An `item` is a function of the crate's Rattle export, with the word layout of [R
 | `enum` | the variant's index; at most 256 variants |
 | a contract or an interface | its address, as for `address` |
 | `bytes`, `string` | not a word: any number of bytes |
+| `[T]` | not a word: any number of elements |
 | `struct`, `[T; N]` | not a word: the fields or elements in order. `N` is a constant from 1 to 1024, and a type holds at most 4096 words |
 
-A struct may not contain itself. "Word type" below means every type of the table but the last two rows. Tuples exist only as a function's results, in `return (a, b)` and in destructuring.
+A struct may not contain itself. "Word type" below means every type of the table but the last three rows. A struct field may be a mapping `K => V`; such a struct exists only in storage. Tuples exist only as a function's results, in `return (a, b)` and in destructuring.
 
 **Contracts are types.** `IToken` is the type of an address at which the program expects an `IToken`. `IToken(a)` checks nothing: only a [call](#calling-other-contracts) finds out what is there.
 
-**`bytes` and `string`** hold bytes that nothing changes once they exist; a `mut` variable can be given another value. They can be locals, parameters, results and fields of an error. They cannot be stored, or stand in a struct, an array, a mapping key, an event or a `const`. `b.length` is the number of bytes, for a `string` too. There is no index, slice or comparison: compare their `keccak256`. Nothing checks that a `string` is UTF-8.
+**`bytes` and `string`** hold bytes that nothing changes once they exist; a `mut` variable can be given another value. They can stand wherever another type can, except in a `const`. `b.length` is the number of bytes, for a `string` too. `b[i]` is a `bytes1`, and `b[i..j]`, `b[i..]` and `b[..j]` are parts of a `bytes`. An index out of range panics with `0x32`, and a part out of range reverts with empty data. `bytes.concat(…)` and `string.concat(…)` join values. There is no comparison: compare their `keccak256`. Nothing checks that a `string` is UTF-8.
+
+**`[T]`** is an array whose length is known only when the program runs. `[e; n]` makes one of `n` elements, and so does an array literal where a `[T]` is wanted. Its elements can change, but only an [array in storage](data.md#stored-values) can grow. A length that memory cannot hold panics with `0x41`.
 
 **Values are copied.** Binding, assigning, storing in a struct or array, returning and iterating copy the whole value. Two names never share storage or memory that can change. Solidity's memory structs and arrays alias; see [differences](#differences-from-solidity).
 
@@ -95,11 +98,11 @@ A struct may not contain itself. "Word type" below means every type of the table
 - `bytesN` to and from `uint(8·N)`; `address` to and from `uint160` and `bytes20`.
 - `enum` to any unsigned integer, and an unsigned integer to an `enum`, which panics with `0x21` if no such variant exists.
 - `address` to and from a contract type. Any contract type goes to another one, even to its own base, by way of `address`: `IOther(address(token))`.
-- `bytes` to and from `string`, which keeps the bytes. Neither converts to or from `bytesN`.
+- `bytes` to and from `string`, which keeps the bytes. `bytes` to `bytesN` keeps the first bytes, with zeros for missing ones.
 
-**Literals.** An integer literal has no type until something gives it one: a declaration, a parameter, the other operand, or a conversion. Two literal bounds of a range, and a literal index, are `uint256`. If nothing gives a type, it is an error. An operation whose operands are all literals is computed exactly, and the result must fit its type: `let x: uint8 = 255 + 1;` does not compile. This holds for the wrapping operators too. A literal division must be exact. `bytesN` and `address` take a literal with the exact digit count. A conversion also accepts `0` for `bytesN`, and any literal that fits `uint160` for `address` or a contract type: `address(1)`. The digit count does not stop a hex literal from being an integer. A string literal is a `bytes` where one is wanted, and a `string` otherwise.
+**Literals.** An integer literal has no type until something gives it one: a declaration, a parameter, the other operand, or a conversion. Two literal bounds of a range, and a literal index, are `uint256`. If nothing gives a type, it is an error. An operation whose operands are all literals is computed exactly, and the result must fit its type: `let x: uint8 = 255 + 1;` does not compile. This holds for the wrapping operators too. A literal division must be exact. `bytesN` and `address` take a literal with the exact digit count. A conversion also accepts `0` for `bytesN`, and any literal that fits `uint160` for `address` or a contract type: `address(1)`. The digit count does not stop a hex literal from being an integer. A string literal is a `bytes`, or a `bytesN` that it fits, where one is wanted, and a `string` otherwise. A `hex` literal is a `bytes` or `bytesN`.
 
-`T.max` and `T.min` are an integer type's bounds. `a.length` is an array's length, a `uint256` constant. Nothing evaluates `a`, so it must be a local, or a field or constant index of one; bind anything else with `let` first. That does not hold for the length of `bytes` or a `string`, which is computed like any other value.
+`T.max` and `T.min` are an integer type's bounds. `a.length` is an array's length, a `uint256` constant. Nothing evaluates `a`, so it must be a local, or a field or constant index of one; bind anything else with `let` first. That does not hold for the length of `bytes`, a `string` or a `[T]`, which is computed like any other value.
 
 A `const` has a word type. Its value is an expression over literals, other constants, `T.max`, `f.selector` and `keccak256` of a string literal.
 
@@ -136,7 +139,7 @@ try p.f(x) -> (a, _) { … } catch Error(reason) { … } catch Panic(code) { …
 ```
 
 - A `let`, parameter or loop variable is immutable without `mut`. `mut` is allowed on parameters.
-- An assignment evaluates the right side, then the target's indexes and keys left to right, then stores. A compound assignment evaluates its target once, after the right side. A tuple assignment evaluates its whole right side, then handles the targets left to right. Compound forms exist for every binary arithmetic, shift and bitwise operator, including `+%=`.
+- An assignment evaluates the right side, then the target's indexes and keys left to right, then stores. A compound assignment evaluates its target once, after the right side. `a.push(v)` is an assignment to a new element: it evaluates `v`, then the indexes and keys of `a`. A tuple assignment evaluates its whole right side, then handles the targets left to right. Compound forms exist for every binary arithmetic, shift and bitwise operator, including `+%=`.
 - `for i in a..b` evaluates both bounds once, runs for `a ≤ i < b`, and not at all if `a ≥ b`. The bounds are unsigned integers of a common type. `for x in array` iterates over a copy taken before the first iteration.
 - A function with results must return on every path, and a `while` loop counts as one that can finish. A `try` returns if its first block and each clause do. Code after `return`, `break`, `continue` or `revert` in the same block is an error.
 - `require(c)` and `revert()` revert with **empty** data. The other forms are under [Errors](#errors-and-try). `assert(c)` panics with `0x01`.
@@ -159,7 +162,7 @@ The compiler refuses a program beyond these sizes, at the place that exceeds the
 | Contracts in a chain where each inherits from the next | 128 |
 | Contracts in a chain where each creates the next | 16 |
 | Contracts that one holds the code of, counted once for each that creates them | 1,024 |
-| `indexed` fields of an event | 3 |
+| `indexed` fields of an event | 3, or 4 in an `anonymous` one |
 | Nested levels of an expression or a statement | 128 |
 | Digits of a literal | 1,024 |
 | Bits of an exact result between literals | 4,096 |
@@ -196,7 +199,7 @@ A function reads `fn name(params) VISIBILITY [MUTABILITY] [virtual] [override | 
 
 A function with no body ends in `;`. It must be `virtual` in an abstract contract, and is implicitly so in an interface.
 
-**Storage.** A field is `storage [private] name: K1 => K2 => V [at SLOT];`. Keys and the value are word types. Fields without `at` take consecutive slots from 0 in declaration order, base contracts first in linearization order. Every field takes a whole slot. A mapping entry is at `keccak256(key ++ slot)`, as in Solidity. A value read from storage must be canonical for its type; otherwise the read reverts with empty data.
+**Storage.** A field is `storage [private | public] [override] [transient] name: K1 => K2 => V [at SLOT];`. A key is a word type, `bytes` or `string`, and a value is of any type. A contract chooses [how its fields share slots](data.md#choose-a-storage-layout) with `layout packed`, as in Solidity, or `layout whole`. Fields without `at` follow one another from the first slot in declaration order, base contracts first in linearization order. A mapping entry is at `keccak256(key ++ slot)`, as in Solidity. A value read from storage must be canonical for its type; otherwise the read reverts with empty data. [Data](data.md) says how to change stored arrays, structs and mappings, and what a `public` field's getter does.
 
 `at SLOT` chooses the slot, by a constant `uint256` or `bytes32`. It is how a proxy and its implementation agree on a field that neither's other fields can reach:
 
@@ -205,13 +208,13 @@ storage private implementation: address at 0x360894a13ba1a3210667c828492db98dca3
 storage private paused: bool at bytes32(uint256(keccak256("app.paused")) - 1);
 ```
 
-A chosen slot takes no number from the other fields. Two fields of a contract and its bases with the same slot do not compile. Nothing compares a slot with the entries of a mapping, which are at hashes.
+A chosen slot takes no number from the other fields. A chosen slot that another field uses does not compile. Nothing compares a slot with the entries of a mapping, which are at hashes.
 
 **Inheritance.** `is A, B` lists bases from most base-like to most derived, and the order of all contracts is Solidity's C3 linearization. A call to a virtual function runs the most derived override. `super.f()` runs the next one in the linearization of the deployed contract. That may be a function of a base its author never saw, so the build refuses one that the calling function could not call itself: one that writes when the caller is `view`, for example. `A.f()` names one. An override repeats the signature. It may turn `external` into `public`, and may tighten the mutability: nothing to `view` or `pure`, and `view` to `pure`. A `payable` function is overridden only by a `payable` one, and overrides no other. When a function reaches a contract from several bases with different definitions, the contract must override it with `override(A, B)`, naming exactly the contracts whose definitions meet there. They need not be direct bases. An `override` that overrides nothing is an error. Implementing an interface function needs no `override`.
 
 **Construction.** The arguments of every base constructor are evaluated first, then the constructor bodies run from the most base to the most derived. Each base with constructor parameters gets its arguments exactly once. `payable` stands right after the parameters: `constructor(a: address) payable Owned(a) { … }`. Without it, a creation that sends value reverts with empty data. The `payable` of a base's constructor has no effect on the contracts derived from it.
 
-**Entry points** are the `external` and `public` functions of the linearized contract. A call picks one by the first four bytes of its calldata. Parameters and results are word types, `bytes` or `string`. In the ABI an `enum` is a `uint8` and a contract an `address`, and `internalType` names them as solc does: `enum Mode`, `enum Owner.Mode` for a member, or `contract IToken`. Calldata shorter than the parameters, a noncanonical argument, or an offset or length that leads out of the calldata reverts with empty data. Extra calldata is ignored. Value sent to a function that is not `payable` reverts with empty data. Constructor arguments follow the same rules.
+**Entry points** are the `external` and `public` functions of the linearized contract. A call picks one by the first four bytes of its calldata. Parameters and results have any type but one with a mapping. In the ABI a struct is a tuple, an `enum` is a `uint8` and a contract an `address`. `internalType` names them as solc does: `enum Mode`, `enum Owner.Mode` for a member, or `contract IToken`. Calldata shorter than the parameters, a noncanonical argument, or an offset or length that leads out of the calldata reverts with empty data. Extra calldata is ignored. Value sent to a function that is not `payable` reverts with empty data. Constructor arguments follow the same rules.
 
 **Other calldata.** A contract may say what runs when no entry point does:
 
@@ -282,7 +285,7 @@ let code = Vault.creationCode;                      // bytes
 
 ## Errors and `try`
 
-`error Refused(who: address, reason: string);` declares a custom error, in a file or in a library, contract or interface. Its fields are word types, `bytes` or `string`. An error cannot be named `Error` or `Panic`, nor have the selector `0x00000000` or `0xffffffff`.
+`error Refused(who: address, reason: string);` declares a custom error, in a file or in a library, contract or interface. Its fields have any type but one with a mapping. `Refused.selector` gives its `bytes4` selector. An error cannot be named `Error` or `Panic`, nor have the selector `0x00000000` or `0xffffffff`.
 
 | Statement | Revert data |
 | --- | --- |
@@ -348,7 +351,7 @@ These belong to a value or a declaration. Only a member of `C` itself named `cre
 | `I.f.selector`, `this.f.selector` | `bytes4` | the selector of an `external` or `public` function; a constant | `pure` |
 | `C.creationCode` | `bytes` | see [Creating contracts](#creating-contracts) | `pure` |
 
-**Encoding.** The arguments are words, `bytes` or `string`. An integer literal has no type here, so convert it: `uint256(1)`.
+**Encoding.** The arguments have any type but one with a mapping. `encodePacked` takes no struct and no nested array. An integer literal has no type here, so convert it: `uint256(1)`.
 
 | Expression | Gives |
 | --- | --- |
@@ -364,13 +367,19 @@ The selector of a signature that no interface declares is `bytes4(keccak256("f(u
 
 | Barchan | Solidity 0.8.30 |
 | --- | --- |
-| Structs and arrays are values; `let b = a;` copies | A memory reference aliases |
+| Structs and arrays are values; `let b = a;` copies. No local refers to storage | A memory or storage reference aliases |
 | Left-to-right evaluation is guaranteed | The order is unspecified, and the legacy pipeline evaluates some right operands first |
 | Import cycles are an error | Allowed |
-| Every storage field takes a whole slot | Small fields share a slot |
+| `layout packed` or `layout whole` says whether small fields share a slot. A program that this changes must say it | Small fields share a slot |
 | Missing `return` is a compile error | Returns zero values |
+| A struct may not contain itself, even in an array or a mapping. The state of such a Solidity contract cannot be taken over | Allowed in storage, through a dynamic array or a mapping |
+| `a[i()].push(v())` runs `v` before `i`, like an assignment. If both fail, the failure of `v` is the one that shows | Runs `i` first. If `v` then removes `a[i()]`, the push writes to the removed place |
+| Inherited fields come first at every `layout at` | 0.8.30 puts them last if the layout ends within about 2^64 slots of the end of storage. `barchan check --layout` finds the difference |
 | A tuple assignment stores left to right | The order is unspecified |
 | Reading a noncanonical storage word reverts | Masks the word |
+| A length in the input that memory cannot hold reverts with empty data | Panics with `0x41` |
+| `[e; n]` panics with `0x41` if memory cannot hold `n` elements | `new T[](n)` runs out of gas for some of these `n` |
+| A stored length that memory cannot hold panics with `0x41` | Runs out of gas, or gives a wrong array |
 | Converting a signed integer to an `enum` is refused | Allowed |
 | In `x * 256`, the literal takes the type of `x`, and must fit it | The literal gets its own smallest type |
 | A decimal literal may start with zeros: `007` is 7 | Refused |
@@ -387,7 +396,6 @@ The selector of a signature that no interface declares is `bytes4(keccak256("f(u
 | No `++` or `--`: write `x += 1` or `x -= 1`. Both are errors, so two negations need parentheses or a space: `-(-x)` | They change the variable, before or after giving its value |
 | An assignment is a statement, not a value | `y = z = 1` and `return y = 1` are allowed |
 | No `do … while`: write `while true { …; if !c { break; } }` | `do { … } while (c);` runs the body before the test |
-| No `delete`: write the initial value, as in `balances[a] = 0` | `delete x` resets any variable |
 | A `const` whose value overflows does not compile: `K + 100` for a `uint8` `K` of 200 | It compiles, and panics with `0x11` where the constant is used |
 | A constant index is computed and checked even through a conversion: `a[uint8(7) % 4]` on 3 elements does not compile | Only literals are computed; this one panics with `0x32` at run time |
 | Only Barchan's keywords and type names are reserved: `final` is an ordinary name | `final` and others are reserved for later use |
@@ -399,7 +407,9 @@ The selector of a signature that no interface declares is `bytes4(keccak256("f(u
 | A function is not a value: it can only be called or give its `.selector` | Function types, internal and external |
 | No immutables: use a `const`, or a `storage` field that only the constructor sets | `immutable` |
 | An import lists the names it brings in | `import "a.sol";` and `import * as A from "a.sol";` are allowed |
-| No overloading, modifiers, `unchecked` blocks or `**` | Supported |
+| No modifiers, `unchecked` blocks or `**` | Supported |
+| An overloaded call may pick a function where solc sees none or several, and the reverse, if an argument is a literal. Both never pick different ones | A literal has a type of its own |
+| `C.field.selector` gives a getter's selector | Only `this.field.selector` |
 | `caller` is the immediate caller | `msg.sender` |
 | Value can be sent to any `address` or `payable` function | Only to an `address payable` |
 | No `transfer` or `send`: use `call` with a `value`, and check the result | They pass on 2,300 gas |
@@ -409,14 +419,12 @@ The selector of a signature that no interface declares is `bytes4(keccak256("f(u
 | A contract converts to its base only by way of `address`, and never implicitly | Implicitly |
 | Contracts have no order: `<` is refused | Compares their addresses |
 | Any address converts to a contract type | One that can receive value needs an `address payable` |
-| `bytes` has no index or slice, cannot change in place, and does not convert to `bytesN` | `b[i]`, `b[i:j]`, `b[i] = x`, `bytes32(b)` |
-| `string.concat(a, b)` is `string(abi.encodePacked(a, b))` | Supported |
-| A string literal has no escapes, does not convert to `bytesN`, and there is no `hex"…"`: write `abi.encodePacked(bytes5(0xdeadbeef01))` | Supported |
+| `bytes` cannot change in place. A slice is `b[i..j]`, of any `bytes` | `b[i] = x`. A slice is `b[i:j]`, only of calldata |
+| Adjacent string literals do not join: use `string.concat` | `"a" "b"` is `"ab"` |
 | `abi.encode(1)` needs a type: `abi.encode(uint256(1))` | Allowed in `encode`, and refused in `encodePacked` |
 | `abi.decode(data, T, U)` and `abi.encodeCall(I.f, a, b)` | `abi.decode(data, (T, U))` and `abi.encodeCall(I.f, (a, b))` |
 | Data that claims a length of 2⁶⁴ or more reverts with empty data | `Panic(0x41)` in some cases |
 | No `abi.encodeWithSignature`: use `abi.encodeCall`, or a selector from `keccak256` | Supported |
-| An error has no `selector`: write `bytes4(keccak256("E(uint256)"))` | `E.selector` |
 | No `type(I).interfaceId`, `runtimeCode` or `name` | Supported |
 | No `addmod` or `mulmod` | Supported |
 | An interface declares no `receive` or `fallback` | It may |
@@ -427,5 +435,3 @@ The selector of a signature that no interface declares is `bytes4(keccak256("f(u
 | No `selfdestruct` or `callcode` | `selfdestruct` is deprecated |
 | No inline assembly | `assembly { … }` |
 | No deployed or linked libraries: every library function is internal | `external` and `public` library functions |
-
-Compound types in the ABI and in storage belong to [DATA](solidity-parity.md#data--abi-and-storage).

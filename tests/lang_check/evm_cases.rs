@@ -6,17 +6,11 @@ pub const STATEMENTS: &[(&str, &str)] = &[
     (r#"let x = v != "a";"#, "contract.barchan:13:11: `!=` does not apply to `string`; compare their `keccak256`"),
     ("let x = d < d;", "contract.barchan:13:11: `<` does not apply to `bytes`"),
     ("let x = d + d;", "contract.barchan:13:11: `+` does not apply to `bytes`"),
-    ("let x = d[0];", "contract.barchan:13:9: `bytes` cannot be indexed"),
     ("for x in d { }", "contract.barchan:13:10: `for` needs an array or a range, not `bytes`"),
-    (r#"let x: bytes32 = "abc";"#, "contract.barchan:13:18: expected `bytes32`, found `string`"),
     ("let x: bytes = s;", "contract.barchan:13:16: expected `bytes`, found `string`; `bytes(…)` converts it"),
     ("let x: string = d;", "contract.barchan:13:17: expected `string`, found `bytes`; `string(…)` converts it"),
-    ("let x = bytes32(d);", "contract.barchan:13:9: `bytes` does not convert to `bytes32`"),
     ("let x = bytes(5);", "contract.barchan:13:15: expected `bytes`, found an integer"),
     ("let x = d.size;", "contract.barchan:13:11: `bytes` has no member `size`"),
-    ("let x = [s, s];", "contract.barchan:13:9: an array cannot hold `bytes` or `string` values"),
-    ("let x: [bytes; 2] = [d, d];", "contract.barchan:13:8: an array cannot hold `bytes` or `string` values"),
-    ("let x = [s; 2];", "contract.barchan:13:9: an array cannot hold `bytes` or `string` values"),
     ("let x: IPeer = a;", "contract.barchan:13:16: expected `IPeer`, found `address`; `IPeer(…)` converts it"),
     ("let x: address = p;", "contract.barchan:13:18: expected `address`, found `IPeer`; `address(…)` converts it"),
     ("let x: IPeer = 0;", "contract.barchan:13:16: expected `IPeer`, found an integer"),
@@ -196,7 +190,7 @@ pub const STATEMENTS: &[(&str, &str)] = &[
     ("msg.value = 1;", "contract.barchan:13:1: `f` is not `payable`, so `msg.value` is always 0 here"),
     ("a.balance = 1;", "contract.barchan:13:1: only a local, a storage field or a part of a local can be assigned"),
     ("d.length = 1;", "contract.barchan:13:1: only a local, a storage field or a part of a local can be assigned"),
-    ("d[0] = b;", "contract.barchan:13:1: `bytes` cannot be indexed"),
+    ("d[0] = b;", "contract.barchan:13:1: a `bytes` value does not change; build a new one"),
     ("gasleft(1);", "contract.barchan:13:1: `gasleft` takes 0 arguments, not 1"),
     ("let x = gasleft;", "contract.barchan:13:9: unknown name `gasleft`"),
     ("let x = blockhash(i);", "contract.barchan:13:19: expected `uint256`, found `int8`"),
@@ -216,8 +210,6 @@ pub const STATEMENTS: &[(&str, &str)] = &[
         "let x = abi.encodePacked(d, 1);",
         "contract.barchan:13:29: nothing gives this literal a type; convert it, as in `uint256(1)`",
     ),
-    ("let x = abi.encode([w, w]);", "contract.barchan:13:20: a `[uint256; 2]` cannot be encoded"),
-    ("let x = abi.encode(Pair { a: 1, b: 2 });", "contract.barchan:13:20: a `Pair` cannot be encoded"),
     ("let x = abi.encodeCall();", "contract.barchan:13:13: `encodeCall` needs an argument"),
     (
         "let x = abi.encodeCall(helper);",
@@ -260,9 +252,8 @@ pub const STATEMENTS: &[(&str, &str)] = &[
     ("let x = abi.decode();", "contract.barchan:13:13: `decode` needs an argument"),
     ("let x = abi.decode(d);", "contract.barchan:13:9: name the types, as in `abi.decode(data, uint256, address)`"),
     ("let x = abi.decode(w, bool);", "contract.barchan:13:20: expected `bytes`, found `uint256`"),
-    ("let x = abi.decode(d, w);", "contract.barchan:13:23: expected a word type, `bytes` or `string`"),
-    ("let x = abi.decode(d, Pair);", "contract.barchan:13:23: expected a word type, `bytes` or `string`"),
-    ("let x = abi.decode(d, Lib);", "contract.barchan:13:23: expected a word type, `bytes` or `string`"),
+    ("let x = abi.decode(d, w);", "contract.barchan:13:23: expected a type"),
+    ("let x = abi.decode(d, Lib);", "contract.barchan:13:23: expected a type"),
     (
         "let x = abi.decode(d, uint256, bool);",
         "contract.barchan:13:9: this call returns 2 values; bind them with `let (…)`",
@@ -278,11 +269,6 @@ pub const STATEMENTS: &[(&str, &str)] = &[
   contract.barchan:2:11: `IPeer` is declared here"#,
     ),
     (
-        "let x = IPeer.Peer.selector;",
-        r#"contract.barchan:13:15: `Peer` is an error, not a value
-  contract.barchan:3:11: declared here"#,
-    ),
-    (
         "let x = this.helper.selector;",
         r#"contract.barchan:13:14: `helper` is not `external` or `public`, so no other contract can call it
   contract.barchan:11:8: declared here"#,
@@ -293,11 +279,6 @@ pub const STATEMENTS: &[(&str, &str)] = &[
   contract.barchan:9:5: declared here"#,
     ),
     ("let x = p.get.selector;", "contract.barchan:13:11: `IPeer` has no member `get`; a function must be called"),
-    (
-        "let x = Own.selector;",
-        r#"contract.barchan:13:9: `Own` is an error, not a value
-  contract.barchan:8:11: declared here"#,
-    ),
     (
         "let x = Own(1);",
         r#"contract.barchan:13:9: revert with an error with `revert Own(…)`
@@ -443,14 +424,6 @@ pub const STATEMENTS: &[(&str, &str)] = &[
 
 /// Members. Each source stands in `in_contract`, on line 2.
 pub const MEMBERS: &[(&str, &str)] = &[
-    ("storage s: bytes;", "contract.barchan:2:12: a stored value must be a word type"),
-    ("storage s: string;", "contract.barchan:2:12: a stored value must be a word type"),
-    ("storage s: bytes => bool;", "contract.barchan:2:12: a mapping key must be a word type"),
-    ("event E(a: bytes);", "contract.barchan:2:12: an event field must be a word type"),
-    ("event E(a: string indexed);", "contract.barchan:2:12: an event field must be a word type"),
-    ("struct S { a: uint8, b: bytes }", "contract.barchan:2:25: a struct cannot hold `bytes`"),
-    ("struct S { a: string }", "contract.barchan:2:15: a struct cannot hold `string`"),
-    ("struct S { a: [string; 2] }", "contract.barchan:2:15: an array cannot hold `bytes` or `string` values"),
     (r#"const S: string = "a";"#, "contract.barchan:2:10: a constant holds one word, so it cannot be a `string`"),
     (r#"const S: bytes = "a";"#, "contract.barchan:2:10: a constant holds one word, so it cannot be a `bytes`"),
     (r#"const S: bytes32 = keccak256("a", "b");"#, "contract.barchan:2:20: this is not a constant expression"),
@@ -468,7 +441,6 @@ pub const MEMBERS: &[(&str, &str)] = &[
         "contract.barchan:2:20: a constant expression cannot depend on a call or on state",
     ),
     (r#"const S: uint256 = "abc".length;"#, "contract.barchan:2:20: this is not a constant expression"),
-    ("error E(a: [uint8; 2]);", "contract.barchan:2:12: an error field must be a word type, `bytes` or `string`"),
     (
         "error E(a: uint8, a: uint8);",
         r#"contract.barchan:2:19: `a` is already declared
@@ -483,11 +455,6 @@ pub const MEMBERS: &[(&str, &str)] = &[
         "error E(); event E();",
         r#"contract.barchan:2:18: `E` is already declared
   contract.barchan:2:7: the other declaration"#,
-    ),
-    ("fn f(a: [bytes; 1]) external { }", "contract.barchan:2:9: an array cannot hold `bytes` or `string` values"),
-    (
-        "fn f() external -> [uint8; 2] { return [1, 2]; }",
-        "contract.barchan:2:20: a result of an entry point must be a word type, `bytes` or `string`",
     ),
     (
         "fn f() external view -> uint256 { return msg.value; }",
@@ -616,12 +583,12 @@ pub const MEMBERS: &[(&str, &str)] = &[
     ),
     (
         "receive() external payable { } receive() external payable { }",
-        r#"contract.barchan:2:32: `receive` is already declared, and functions cannot be overloaded
+        r#"contract.barchan:2:32: `receive` is already declared
   contract.barchan:2:1: the other declaration"#,
     ),
     (
         "receive() external payable { } fn receive() external { }",
-        r#"contract.barchan:2:35: `receive` is already declared, and functions cannot be overloaded
+        r#"contract.barchan:2:35: `receive` is already declared
   contract.barchan:2:1: the other declaration"#,
     ),
     ("fallback() { }", "contract.barchan:2:1: `fallback` must be `external`"),
@@ -654,8 +621,8 @@ pub const MEMBERS: &[(&str, &str)] = &[
   contract.barchan:2:1: the other field"#,
     ),
     (
-        "storage b: uint8 at 1; storage a: uint8; storage c: uint8;",
-        r#"contract.barchan:2:42: `c` and `b` have the same slot, 1
+        "storage b: uint8 at 1; storage a: uint256; storage c: uint256;",
+        r#"contract.barchan:2:44: `c` and `b` have the same slot, 1
   contract.barchan:2:1: the other field"#,
     ),
     (
@@ -693,7 +660,7 @@ pub const MEMBERS: &[(&str, &str)] = &[
     ),
     (
         "fn f(a: C) external { } fn f(a: address) external { }",
-        r#"contract.barchan:2:28: `f` is already declared, and functions cannot be overloaded
+        r#"contract.barchan:2:28: `f(address)` and `f(C)` have the same ABI signature, `f(address)`
   contract.barchan:2:4: the other declaration"#,
     ),
     (
@@ -856,7 +823,7 @@ contract D { storage a: bool; storage b: bool at 0; }"#,
     ),
     (
         "interface I { fn f(a: I) external; } contract C is I { fn f(a: address) external { } }",
-        r#"contract.barchan:1:59: `f` must repeat the signature that it overrides
-  contract.barchan:1:18: `I` defines it here"#,
+        r#"contract.barchan:1:59: `f(address)` and `f(I)` have the same ABI signature, `f(address)`
+  contract.barchan:1:18: the other declaration"#,
     ),
 ];

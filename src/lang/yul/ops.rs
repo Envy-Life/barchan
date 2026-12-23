@@ -231,6 +231,7 @@ pub fn convert(p: &Program, helpers: &mut Helpers, from: &Ty, to: &Ty, a: Y) -> 
     let right_align = |n: u8, a: Y| if n == 32 { a } else { Y::call("shr", [Y::num(256 - 8 * u16::from(n)), a]) };
     match (from, to) {
         // `bytes` and `string` have the same representation.
+        (Ty::DynBytes, Ty::Bytes(_)) => todo!("RFC 0034"),
         (Ty::DynBytes | Ty::String, _) => a,
         (Ty::Bytes(m), Ty::Bytes(n)) => {
             if n >= m {
@@ -283,7 +284,14 @@ pub fn canonical(p: &Program, helpers: &mut Helpers, ty: &Ty, a: Y) -> Y {
         Ty::Address | Ty::Contract(_) => "shr(160, a)".to_owned(),
         Ty::Bytes(n) => format!("shl({}, a)", 8 * u16::from(*n)),
         Ty::Enum(i) => format!("iszero(lt(a, {}))", p.enums[*i].variants.len()),
-        Ty::DynBytes | Ty::String | Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => {
+        Ty::DynBytes
+        | Ty::String
+        | Ty::Struct(_)
+        | Ty::Array(..)
+        | Ty::List(_)
+        | Ty::Map(..)
+        | Ty::Unit
+        | Ty::Tuple(_) => {
             unreachable!("checked: a word type")
         }
     };

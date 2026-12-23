@@ -113,7 +113,9 @@ pub const RULES: &[(Accepts, &str, &str)] = &[
 
 pub fn barchan(ty: &str, value: &str) -> String {
     let fields: String = FIELDS.iter().map(|(ty, name)| format!("    storage {name}: {ty};\n")).collect();
-    format!("enum E {{ A, B }}\ncontract Rule {{\n{fields}    fn f() external view {{ let r: {ty} = {value}; }}\n}}\n")
+    format!(
+        "enum E {{ A, B }}\ncontract Rule layout whole {{\n{fields}    fn f() external view {{ let r: {ty} = {value}; }}\n}}\n"
+    )
 }
 
 pub fn solidity(ty: &str, value: &str) -> String {

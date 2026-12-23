@@ -2,20 +2,20 @@
 
 use std::collections::HashMap;
 
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 
 use crate::lang::ast::{self, BinOp, Mutability, Name, UnOp};
 use crate::lang::ir::{Builtin, Expr, ExprKind, Place, Projection, Ty};
 use crate::lang::source::{Diag, Span};
 
 use super::body::Body;
-use super::consts::{Literal, bounds, compare, encode, fits, fold_binary, fold_unary};
+use super::consts::{Literal, Stop, bounds, compare, encode, fits, fold_binary, fold_unary};
 use super::decls::{Sym, kind};
 use super::types::{admits, admits_unary, common, explicit, spelling, unary_spelling, unique};
 
 /// Whether an expression has a type of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shape {
+pub enum Shape {
     /// Only literals: an exact integer.
     Literal,
     /// No literal value, but the type must come from outside: `c ? 1 : 2`.
@@ -23,7 +23,7 @@ enum Shape {
     Typed,
 }
 
-fn shape(e: &ast::Expr) -> Shape {
+pub fn shape(e: &ast::Expr) -> Shape {
     let both = |a, b| match (shape(a), shape(b)) {
         (Shape::Literal, Shape::Literal) => Shape::Literal,
         (Shape::Typed, _) | (_, Shape::Typed) => Shape::Typed,
@@ -113,11 +113,24 @@ impl<'a> Body<'_, 'a> {
         match &e.kind {
             ast::ExprKind::Int { .. } => unreachable!("a literal has the literal shape"),
             ast::ExprKind::Bool(b) => Ok(constant(&BigInt::from(u8::from(*b)), Ty::Bool, e.span)),
-            ast::ExprKind::Str(text) => {
+            ast::ExprKind::Str { bytes, hex } => self.text(bytes, *hex, want, e.span),
+            ast::ExprKind::Slice(base, start, end) => {
                 self.runtime_only(e.span)?;
-                let ty = if want == Some(&Ty::DynBytes) { Ty::DynBytes } else { Ty::String };
-                let kind = ExprKind::Builtin { op: Builtin::Text(text.clone().into_bytes()), args: vec![] };
-                Ok(typed_expr(kind, ty, e.span))
+                let base = self.typed(base, None)?;
+                if base.ty != Ty::DynBytes {
+                    let message = format!("only `bytes` has slices, not `{}`", self.cx.show(&base.ty));
+                    return Err(Diag::new(base.span, message));
+                }
+                let start = match start {
+                    Some(start) => self.expect(start, &Ty::Uint(256))?,
+                    None => constant(&BigInt::ZERO, Ty::Uint(256), e.span),
+                };
+                let mut args = vec![base, start];
+                if let Some(end) = end {
+                    args.push(self.expect(end, &Ty::Uint(256))?);
+                }
+                let op = Builtin::Slice { open: end.is_none() };
+                Ok(typed_expr(ExprKind::Builtin { op, args }, Ty::DynBytes, e.span))
             }
             ast::ExprKind::New(name) => {
                 Err(Diag::new(e.span, format!("create a contract with `new {}(…)`", name.text)))
@@ -171,25 +184,60 @@ impl<'a> Body<'_, 'a> {
             ast::ExprKind::Array(elements) => self.array(elements, want, e.span),
             ast::ExprKind::Repeat(value, count) => {
                 self.runtime_only(e.span)?;
-                let count = self.length(count)?;
-                let element = if let Some(Ty::Array(t, _)) = want { Some(&**t) } else { None };
+                let length = self.unsigned(count, "an array length")?;
+                let (element, is_list) = match want {
+                    Some(Ty::Array(element, _)) => (Some(&**element), false),
+                    Some(Ty::List(element)) => (Some(&**element), true),
+                    _ => (None, matches!(self.eval(&length), Err(Stop::Runtime(_)))),
+                };
+                let count = if is_list { None } else { Some(self.length(count)?) };
                 let value = match element {
                     Some(ty) => self.expect(value, ty)?,
                     None => self.typed(value, None)?,
                 };
-                let ty = self.cx.array(value.ty.clone(), count, e.span)?;
-                Ok(typed_expr(ExprKind::Repeat(Box::new(value)), ty, e.span))
+                let (kind, ty) = match count {
+                    Some(count) => {
+                        let ty = self.cx.array(value.ty.clone(), count, e.span)?;
+                        (ExprKind::Repeat(Box::new(value)), ty)
+                    }
+                    None => {
+                        let ty = Ty::List(Box::new(value.ty.clone()));
+                        (ExprKind::RepeatList(Box::new(value), Box::new(length)), ty)
+                    }
+                };
+                Ok(typed_expr(kind, ty, e.span))
             }
         }
     }
 
     /// The value that a name, index or member denotes.
     pub fn read(&self, post: Post, span: Span) -> Result<Expr, Diag> {
+        if let Post::Place(_, ty) = &post {
+            self.cx.require_value(ty, span)?;
+        }
         match post {
             Post::Place(place, ty) => Ok(typed_expr(ExprKind::Load(place), ty, span)),
             Post::Value(value) => Ok(Expr { span, ..value }),
             Post::Mapping { field, keys } => Err(self.missing_keys(field, keys.len(), span)),
         }
+    }
+
+    /// A string literal. It is a `string`, or a `bytes` or `bytesN` where the context wants one.
+    fn text(&self, bytes: &[u8], hex: bool, want: Option<&Ty>, span: Span) -> Result<Expr, Diag> {
+        if let Some(Ty::Bytes(n)) = want {
+            if bytes.len() > usize::from(*n) {
+                return Err(Diag::new(span, format!("{} bytes do not fit `bytes{n}`", bytes.len())));
+            }
+            let mut padded = bytes.to_vec();
+            padded.resize(usize::from(*n), 0);
+            return Ok(constant(&BigInt::from_bytes_be(Sign::Plus, &padded), Ty::Bytes(*n), span));
+        }
+        self.runtime_only(span)?;
+        let ty = if hex || want == Some(&Ty::DynBytes) { Ty::DynBytes } else { Ty::String };
+        if ty == Ty::String && std::str::from_utf8(bytes).is_err() {
+            return Err(Diag::new(span, "a `string` literal must be UTF-8; as `bytes`, it can hold anything"));
+        }
+        Ok(typed_expr(ExprKind::Builtin { op: Builtin::Text(bytes.to_vec()), args: vec![] }, ty, span))
     }
 
     fn binary(
@@ -307,7 +355,7 @@ impl<'a> Body<'_, 'a> {
     }
 
     /// Computes an expression of literals.
-    fn fold(&self, e: &ast::Expr) -> Result<Literal, Diag> {
+    pub fn fold(&self, e: &ast::Expr) -> Result<Literal, Diag> {
         let (value, hex) = match &e.kind {
             ast::ExprKind::Int { value, hex_digits } => (BigInt::from(value.clone()), *hex_digits),
             ast::ExprKind::Unary(op, a) => (fold_unary(*op, &self.fold(a)?.value), None),
@@ -320,7 +368,7 @@ impl<'a> Body<'_, 'a> {
     }
 
     /// Gives a literal a type. `convert` says that the source asks for the conversion.
-    fn literal(&self, literal: &Literal, ty: &Ty, convert: bool) -> Result<Expr, Diag> {
+    pub fn literal(&self, literal: &Literal, ty: &Ty, convert: bool) -> Result<Expr, Diag> {
         let (value, span) = (&literal.value, literal.span);
         let shown = || self.cx.show(ty);
         let digits = |n: usize| {
@@ -358,6 +406,9 @@ impl<'a> Body<'_, 'a> {
 
     /// Checks `T(e)`.
     pub fn conversion(&mut self, ty: Ty, arg: &'a ast::Expr, span: Span) -> Result<Expr, Diag> {
+        if let (ast::ExprKind::Str { .. }, Ty::Bytes(_) | Ty::DynBytes) = (&arg.kind, &ty) {
+            return Ok(Expr { span, ..self.typed(arg, Some(&ty))? });
+        }
         let value = match shape(arg) {
             Shape::Literal => return Ok(Expr { span, ..self.literal(&self.fold(arg)?, &ty, true)? }),
             Shape::Open if matches!(ty, Ty::Uint(_) | Ty::Int(_)) => self.expect(arg, &ty)?,
@@ -391,6 +442,7 @@ impl<'a> Body<'_, 'a> {
         let Ty::Struct(id) = ty else {
             return Err(Diag::new(last.span, format!("`{}` is not a struct", last.text)));
         };
+        self.cx.require_value(&ty, last.span)?;
         let declared = self.cx.decls.structs[id].ast;
         let types = self.cx.struct_fields(id);
         let mut values = vec![];
@@ -423,6 +475,10 @@ impl<'a> Body<'_, 'a> {
             let values: Vec<Expr> = elements.iter().map(|e| self.expect(e, element)).collect::<Result<_, _>>()?;
             let ty = self.cx.array((**element).clone(), values.len(), span)?;
             return Ok(typed_expr(ExprKind::Array(values), ty, span));
+        }
+        if let Some(ty @ Ty::List(element)) = want {
+            let values = elements.iter().map(|e| self.expect(e, element)).collect::<Result<_, _>>()?;
+            return Ok(typed_expr(ExprKind::Array(values), ty.clone(), span));
         }
         // The parser refuses an empty array. Elements with a type decide it for the others.
         let mut values: Vec<Option<Expr>> = vec![];
@@ -479,7 +535,7 @@ impl<'a> Body<'_, 'a> {
         self.effect(needed, name.span, &format!("{verb} storage field `{}`", name.text), None)?;
         let types = &self.cx.fields[field];
         Ok(if types.keys.is_empty() {
-            Post::Place(Place::Storage { field, keys: vec![] }, types.ty.clone())
+            Post::Place(Place::Storage { field, keys: vec![], path: vec![] }, types.ty.clone())
         } else {
             Post::Mapping { field, keys: vec![] }
         })
@@ -593,12 +649,14 @@ impl<'a> Body<'_, 'a> {
         }
     }
 
-    /// Whether `base` is a local or a part of one that surely exists. A constant index was compared with the length.
+    /// Whether `base` is a local, a storage field or a part of one that surely exists. A constant index was compared
+    /// with the length.
     fn cannot_fail(&self, base: &Post) -> bool {
-        let Post::Place(Place::Local { path, .. }, _) = base else { return false };
+        let Post::Place(Place::Local { path, .. } | Place::Storage { path, .. }, _) = base else { return false };
         path.iter().all(|part| match part {
             Projection::Field(_) => true,
-            Projection::Index { index, .. } => self.eval(index).is_ok(),
+            Projection::Index { index, .. } | Projection::Key(index) => self.eval(index).is_ok(),
+            Projection::Element(_) => false,
         })
     }
 
@@ -609,7 +667,7 @@ impl<'a> Body<'_, 'a> {
                 let types = &self.cx.fields[field];
                 keys.push(self.expect(index, &types.keys[keys.len()])?);
                 return Ok(if keys.len() == types.keys.len() {
-                    Post::Place(Place::Storage { field, keys }, types.ty.clone())
+                    Post::Place(Place::Storage { field, keys, path: vec![] }, types.ty.clone())
                 } else {
                     Post::Mapping { field, keys }
                 });
@@ -618,6 +676,24 @@ impl<'a> Body<'_, 'a> {
         };
         let (element, len) = match post.ty().expect("only a mapping has no type") {
             Ty::Array(element, len) => ((**element).clone(), *len),
+            Ty::List(element) => {
+                let element = (**element).clone();
+                let index = self.unsigned(index, "an index")?;
+                return Ok(project(post, Projection::Element(Box::new(index)), element, span));
+            }
+            Ty::Map(key, value) => {
+                let (key, value) = (key.clone(), (**value).clone());
+                let key = self.expect(index, &key)?;
+                return Ok(project(post, Projection::Key(Box::new(key)), value, span));
+            }
+            Ty::DynBytes => {
+                if access == Access::Write {
+                    return Err(Diag::new(base.span, "a `bytes` value does not change; build a new one"));
+                }
+                let args = vec![self.read(post, base.span)?, self.unsigned(index, "an index")?];
+                let kind = ExprKind::Builtin { op: Builtin::ByteAt, args };
+                return Ok(Post::Value(typed_expr(kind, Ty::Bytes(1), span)));
+            }
             ty => return Err(Diag::new(base.span, format!("`{}` cannot be indexed", self.cx.show(ty)))),
         };
         let index = self.unsigned(index, "an index")?;
@@ -638,9 +714,11 @@ fn project(base: Post, part: Projection, ty: Ty, span: Span) -> Post {
             path.push(part);
             Post::Place(Place::Local { local, path }, ty)
         }
-        Post::Value(value) => Post::Value(typed_expr(ExprKind::Project(Box::new(value), part), ty, span)),
-        Post::Place(Place::Storage { .. }, _) | Post::Mapping { .. } => {
-            unreachable!("a storage field holds one word, which has no parts")
+        Post::Place(Place::Storage { field, keys, mut path }, _) => {
+            path.push(part);
+            Post::Place(Place::Storage { field, keys, path }, ty)
         }
+        Post::Value(value) => Post::Value(typed_expr(ExprKind::Project(Box::new(value), part), ty, span)),
+        Post::Mapping { .. } => unreachable!("a mapping without its keys has no parts"),
     }
 }

@@ -1059,7 +1059,7 @@ fn a_storage_layout_of_its_own_must_be_declared() {
     );
     t.write(
         "cases/tiny/pair.barchan",
-        "contract Pair { storage a: uint128; storage b: uint128; fn set() external { a = 1; b = 2; } fn sum() external view -> uint256 { return uint256(a) + b; } }\n",
+        "contract Pair layout whole { storage a: uint128; storage b: uint128; fn set() external { a = 1; b = 2; } fn sum() external view -> uint256 { return uint256(a) + b; } }\n",
     );
     let mut component = json!({
         "reference": { "source": "pair.sol", "contract": "Pair" }, "barchan": { "program": "pair.barchan" },

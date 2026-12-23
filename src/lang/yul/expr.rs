@@ -22,20 +22,25 @@ impl Lower<'_> {
     /// A word, or the pointer to a struct or array.
     ///
     /// `bytes` and `string` count as words here and in `func`: each is one, the pointer that `abi` describes. So
-    /// `Ty::is_abi` tells what is one word on the stack.
+    /// `Ty::is_simple` tells what is one word on the stack.
     pub(super) fn value(&mut self, e: &Expr) -> Y {
-        if e.ty.is_abi() { self.word(e) } else { self.pointer(e) }
+        match &e.ty {
+            Ty::List(_) => todo!("RFC 0034"),
+            ty if ty.is_simple() => self.word(e),
+            _ => self.pointer(e),
+        }
     }
 
     pub(super) fn word(&mut self, e: &Expr) -> Y {
         match &e.kind {
             ExprKind::Const(n) => ops::literal(n),
             ExprKind::Builtin { op, args } => self.builtin(op, args, &e.ty).pop().expect("checked: one value"),
+            ExprKind::RepeatList(..) | ExprKind::StoredLength(_) => todo!("RFC 0034"),
             ExprKind::Caller => Y::call("caller", []),
             ExprKind::This => Y::call("address", []),
             ExprKind::Load(Place::Local { local, path }) if path.is_empty() => self.word_loc(*local).read(),
             ExprKind::Load(Place::Local { .. }) | ExprKind::Project(..) => Y::load(self.pointer(e)),
-            ExprKind::Load(Place::Storage { field, keys }) => {
+            ExprKind::Load(Place::Storage { field, keys, .. }) => {
                 let slot = self.slot(*field, keys);
                 self.load_slot(*field, slot)
             }
@@ -181,11 +186,12 @@ impl Lower<'_> {
     /// Evaluates `e` and writes its words from `at`, which no part of `e` may read.
     pub(super) fn evaluate_into(&mut self, at: &Y, e: &Expr) {
         match &e.kind {
+            _ if matches!(e.ty, Ty::List(_)) => todo!("RFC 0034"),
             ExprKind::Call { function, args } if self.sigs[*function].results == Results::Out => {
                 let call = self.call(*function, args, Some(at.clone()));
                 self.out.push(S::Do(call));
             }
-            _ if e.ty.is_abi() => {
+            _ if e.ty.is_simple() => {
                 let y = self.word(e);
                 self.out.push(run("mstore", [at.clone(), y]));
             }
@@ -264,7 +270,7 @@ impl Lower<'_> {
                 self.evaluate_into(&at, e);
                 let mut out = vec![];
                 for ty in types {
-                    out.push(if ty.is_abi() { Y::load(at.clone()) } else { at.clone() });
+                    out.push(if ty.is_simple() { Y::load(at.clone()) } else { at.clone() });
                     at = at.offset(self.p.words(ty));
                 }
                 out

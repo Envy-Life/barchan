@@ -29,11 +29,14 @@ pub struct Sized {
     pub ty: Ty,
     words: usize,
     depth: usize,
+    /// It holds a mapping, so only storage can hold it.
+    storage_only: bool,
 }
 
 #[derive(Debug, Clone)]
 struct StructInfo {
     fields: Vec<Ty>,
+    storage_only: bool,
     words: usize,
     depth: usize,
 }
@@ -81,6 +84,9 @@ pub struct Cx<'a> {
     pub lineages: Vec<Lineage<'a>>,
     /// One per entry of `Decls::fns`.
     pub fns: Vec<Signature>,
+    /// For each function, the first one with its name and parameter types. Two functions with equal ones have one
+    /// form: in a contract, one replaces the other.
+    pub forms: Vec<usize>,
     pub items: Vec<Signature>,
     pub fields: Vec<FieldTypes>,
     pub events: Vec<Vec<Ty>>,
@@ -113,6 +119,7 @@ impl<'a> Cx<'a> {
             decls,
             lineages,
             fns: vec![],
+            forms: vec![],
             items: vec![],
             fields: vec![],
             events: vec![],
@@ -123,7 +130,32 @@ impl<'a> Cx<'a> {
 
     /// Resolves a type outside a function body.
     pub fn ty(&self, home: Home, ty: &'a ast::Type) -> Result<Ty, Diag> {
+        let resolved = self.stored_ty(home, ty)?;
+        self.require_value(&resolved, ty.span)?;
+        Ok(resolved)
+    }
+
+    /// Resolves a type that only storage may be able to hold.
+    pub fn stored_ty(&self, home: Home, ty: &'a ast::Type) -> Result<Ty, Diag> {
         self.sized(home, ty, &mut |e| Body::constant(self, home).length(e)).map(|s| s.ty)
+    }
+
+    /// Refuses a type that only storage can hold.
+    pub fn require_value(&self, ty: &Ty, span: Span) -> Result<(), Diag> {
+        if !self.is_storage_only(ty) {
+            return Ok(());
+        }
+        let message = format!("`{}` holds a mapping, so it exists only in storage and has no value", self.show(ty));
+        Err(Diag::new(span, message))
+    }
+
+    pub fn is_storage_only(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Map(..) => true,
+            Ty::Struct(i) => self.known_struct(*i).storage_only,
+            Ty::Array(element, _) | Ty::List(element) => self.is_storage_only(element),
+            _ => false,
+        }
     }
 
     /// Resolves several types outside a function body.
@@ -138,7 +170,7 @@ impl<'a> Cx<'a> {
         ty: &'a ast::Type,
         length: &mut dyn FnMut(&'a ast::Expr) -> Result<usize, Diag>,
     ) -> Result<Sized, Diag> {
-        let word = |ty| Ok(Sized { ty, words: 1, depth: 0 });
+        let word = |ty| Ok(Sized { ty, words: 1, depth: 0, storage_only: false });
         match &ty.kind {
             TypeKind::Uint(n) => word(Ty::Uint(*n)),
             TypeKind::Int(n) => word(Ty::Int(*n)),
@@ -150,7 +182,8 @@ impl<'a> Cx<'a> {
             TypeKind::Named(path) => match self.named(home, path)? {
                 Ty::Struct(i) => {
                     let info = self.struct_info(i, path.last().expect("a path has a name"))?;
-                    Ok(Sized { ty: Ty::Struct(i), words: info.words, depth: info.depth })
+                    let StructInfo { words, depth, storage_only, .. } = *info;
+                    Ok(Sized { ty: Ty::Struct(i), words, depth, storage_only })
                 }
                 ty => word(ty),
             },
@@ -159,13 +192,23 @@ impl<'a> Cx<'a> {
                 let count = length(count)?;
                 array_type(element, count, ty.span)
             }
+            TypeKind::List(element) => {
+                let element = self.sized(home, element, length)?;
+                nested(Ty::List(Box::new(element.ty)), element.depth, element.storage_only, ty.span)
+            }
+            TypeKind::Map(key, value) => {
+                let key_type = self.sized(home, key, length)?.ty;
+                require_key(&key_type, key.span)?;
+                let value = self.sized(home, value, length)?;
+                nested(Ty::Map(Box::new(key_type), Box::new(value.ty)), value.depth, true, ty.span)
+            }
         }
     }
 
     /// The type of an array whose element type comes from its elements.
     pub fn array(&self, element: Ty, count: usize, span: Span) -> Result<Ty, Diag> {
         let (words, depth) = self.measure(&element);
-        array_type(Sized { ty: element, words, depth }, count, span).map(|s| s.ty)
+        array_type(Sized { ty: element, words, depth, storage_only: false }, count, span).map(|s| s.ty)
     }
 
     /// A checked type's words and nesting depth.
@@ -179,6 +222,7 @@ impl<'a> Cx<'a> {
                 let (words, depth) = self.measure(t);
                 (words * n, depth + 1)
             }
+            Ty::List(t) => (1, self.measure(t).1 + 1),
             _ => (1, 0),
         }
     }
@@ -216,21 +260,22 @@ impl<'a> Cx<'a> {
         let at = self.decls.structs[i];
         let name = &at.ast.name;
         if self.active_structs.borrow().contains(&i) {
-            return Err(Diag::new(used.span, format!("struct `{}` contains itself", name.text))
-                .note(name.span, "the struct is declared here"));
+            return Err(Diag::new(
+                used.span,
+                format!("struct `{}` contains itself; it may not, even in an array or a mapping", name.text),
+            )
+            .note(name.span, "the struct is declared here"));
         }
         if self.active_structs.borrow().len() > MAX_NESTING {
-            return Err(Diag::new(used.span, format!("types nest more than {MAX_NESTING} deep")));
+            return Err(nested_too_deep(used.span));
         }
         self.active_structs.borrow_mut().push(i);
-        let mut info = StructInfo { fields: vec![], words: 0, depth: 0 };
+        let mut info = StructInfo { fields: vec![], storage_only: false, words: 0, depth: 0 };
         let mut seen = HashMap::new();
         for (field, ty) in &at.ast.fields {
             unique(&mut seen, field)?;
             let sized = self.sized(at.home, ty, &mut |e| Body::constant(self, at.home).length(e))?;
-            if sized.ty.is_dynamic() {
-                return Err(Diag::new(ty.span, format!("a struct cannot hold `{}`", self.show(&sized.ty))));
-            }
+            info.storage_only |= sized.storage_only;
             info.words += sized.words;
             info.depth = info.depth.max(sized.depth + 1);
             info.fields.push(sized.ty);
@@ -239,7 +284,7 @@ impl<'a> Cx<'a> {
                 return Err(Diag::new(name.span, message));
             }
             if info.depth > MAX_NESTING {
-                return Err(Diag::new(ty.span, format!("types nest more than {MAX_NESTING} deep")));
+                return Err(nested_too_deep(ty.span));
             }
         }
         self.active_structs.borrow_mut().pop();
@@ -279,7 +324,7 @@ impl<'a> Cx<'a> {
         drop(active);
         self.active_consts.borrow_mut().push((i, 0));
         let ty = match &at.ast.ty.kind {
-            TypeKind::Array(..) => None,
+            TypeKind::Array(..) | TypeKind::List(_) => None,
             TypeKind::Named(path) => Some(self.named(at.home, path)?),
             _ => Some(self.ty(at.home, &at.ast.ty)?),
         };
@@ -352,6 +397,10 @@ impl<'a> Cx<'a> {
             _ => (None, false),
         };
         let base_name = self.decls.name(base);
+        // Some functions of the name may be private, and others not.
+        if let (Some(Sym::Fn(_)), Some(&f)) = (found, self.functions_of(home, base, &name.text).first()) {
+            return Ok(Sym::Fn(f));
+        }
         match found {
             Some(&sym) if inside || !self.decls.is_private(sym) => Ok(sym),
             Some(&sym) => Err(self.decls.inaccessible(name, sym)),
@@ -387,6 +436,8 @@ impl<'a> Cx<'a> {
             Ty::String => "string".to_owned(),
             Ty::Struct(i) => self.decls.structs[*i].ast.name.text.clone(),
             Ty::Array(t, n) => format!("[{}; {n}]", self.show(t)),
+            Ty::List(t) => format!("[{}]", self.show(t)),
+            Ty::Map(k, v) => format!("{} => {}", self.show(k), self.show(v)),
             Ty::Unit => "()".to_owned(),
             Ty::Tuple(ts) => {
                 let ts: Vec<String> = ts.iter().map(|t| self.show(t)).collect();
@@ -411,6 +462,9 @@ impl<'a> Cx<'a> {
         match ty {
             Ty::Enum(_) => "uint8".to_owned(),
             Ty::Contract(_) => "address".to_owned(),
+            Ty::Struct(i) => self.signature("", self.struct_fields(*i)),
+            Ty::Array(t, n) => format!("{}[{n}]", self.abi_name(t)),
+            Ty::List(t) => format!("{}[]", self.abi_name(t)),
             _ => self.show(ty),
         }
     }
@@ -433,10 +487,11 @@ impl<'a> Cx<'a> {
     }
 }
 
+fn nested_too_deep(span: Span) -> Diag {
+    Diag::new(span, format!("types nest more than {MAX_NESTING} deep"))
+}
+
 fn array_type(element: Sized, count: usize, span: Span) -> Result<Sized, Diag> {
-    if element.ty.is_dynamic() {
-        return Err(Diag::new(span, "an array cannot hold `bytes` or `string` values"));
-    }
     if count > MAX_ELEMENTS {
         return Err(Diag::new(span, format!("an array holds at most {MAX_ELEMENTS} elements, not {count}")));
     }
@@ -445,9 +500,22 @@ fn array_type(element: Sized, count: usize, span: Span) -> Result<Sized, Diag> {
         return Err(Diag::new(span, format!("this value holds {words} words, and the most is {MAX_WORDS}")));
     }
     if depth > MAX_NESTING {
-        return Err(Diag::new(span, format!("types nest more than {MAX_NESTING} deep")));
+        return Err(nested_too_deep(span));
     }
-    Ok(Sized { ty: Ty::Array(Box::new(element.ty), count), words, depth })
+    Ok(Sized { ty: Ty::Array(Box::new(element.ty), count), words, depth, storage_only: element.storage_only })
+}
+
+/// A type of one word in memory whose element or value nests `below` deep.
+fn nested(ty: Ty, below: usize, storage_only: bool, span: Span) -> Result<Sized, Diag> {
+    if below + 1 > MAX_NESTING {
+        return Err(nested_too_deep(span));
+    }
+    Ok(Sized { ty, words: 1, depth: below + 1, storage_only })
+}
+
+/// Refuses a mapping key that is not a word, `bytes` or `string`.
+pub fn require_key(ty: &Ty, span: Span) -> Result<(), Diag> {
+    if ty.is_simple() { Ok(()) } else { Err(Diag::new(span, "a mapping key must be a word type, `bytes` or `string`")) }
 }
 
 /// Refuses a name that an earlier entry of the same list has. `seen` holds those entries.
@@ -477,8 +545,8 @@ pub fn explicit(from: &Ty, to: &Ty) -> bool {
         // Solidity gives an enum no conversion to a signed integer.
         (Ty::Enum(_), Ty::Uint(_)) | (Ty::Uint(_), Ty::Enum(_)) => true,
         (Ty::Address, Ty::Contract(_)) | (Ty::Contract(_), Ty::Address) => true,
-        (Ty::DynBytes, Ty::String) | (Ty::String, Ty::DynBytes) => true,
-        _ => from == to && from.is_abi(),
+        (Ty::DynBytes, Ty::String | Ty::Bytes(_)) | (Ty::String, Ty::DynBytes) => true,
+        _ => from == to && from.is_simple(),
     }
 }
 

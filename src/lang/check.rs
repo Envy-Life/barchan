@@ -4,7 +4,7 @@
 //!
 //! 1. `decls` lists the declarations and gives each file its names.
 //! 2. `contracts` linearizes the contracts and gives each its members, and `overrides` applies the override rules.
-//! 3. `types` resolves types and constants. `consts` computes values.
+//! 3. `types` resolves types and constants. `consts` computes values. `overload` tells functions of one name apart.
 //! 4. `body`, `expr`, `call` and `builtin` check code. Their calls still name the function that the source names.
 //! 5. `link` finds the function that each call runs in the deployed contract.
 
@@ -16,7 +16,9 @@ mod contracts;
 mod decls;
 mod expr;
 mod link;
+mod overload;
 mod overrides;
+mod place;
 mod types;
 
 use std::collections::HashMap;
@@ -29,7 +31,7 @@ use super::source::{Diag, LangError, Span};
 use body::Body;
 use decls::{At, Decls, Home, Owner};
 use link::Checked;
-use types::{Cx, FieldTypes, Signature, unique};
+use types::{Cx, FieldTypes, Signature, require_key, unique};
 
 /// The checker recurses over expressions, blocks, types and chains of constants. The parser and `types` limit how
 /// deep each goes, and this much stack holds the deepest of them. The system commits only the pages that are used.
@@ -37,6 +39,8 @@ const STACK: usize = 256 << 20;
 
 /// The most indexed fields of an event. The EVM's largest log has four topics, and the signature takes one.
 const MAX_INDEXED: usize = 3;
+/// An anonymous event leaves the signature's topic to a field.
+const MAX_ANONYMOUS_INDEXED: usize = 4;
 /// The most parameters of an item. Each is up to two limbs, and all of them are on the EVM stack at once.
 const MAX_ITEM_PARAMS: usize = 8;
 
@@ -61,6 +65,7 @@ fn program(loaded: &Loaded) -> Result<Program, Diag> {
     cx.check_values()?;
     cx.check_modifiers()?;
     cx.fns = functions(&cx)?;
+    cx.resolve_overloads(&order)?;
     cx.items = items(&cx)?;
     cx.fields = fields(&cx)?;
     cx.events = events(&cx)?;
@@ -79,48 +84,18 @@ fn program(loaded: &Loaded) -> Result<Program, Diag> {
     link::link(&cx, &Checked { fns, constructors }, deployed, &loaded.sources)
 }
 
-/// Resolves `types`, each of which must be a word. `what` says what they are for.
-fn word_types<'a>(
-    cx: &Cx<'a>,
-    home: Home,
-    types: impl IntoIterator<Item = &'a ast::Type, IntoIter: Clone>,
-    what: &str,
-) -> Result<Vec<Ty>, Diag> {
-    let types = types.into_iter();
-    let resolved = cx.tys(home, types.clone())?;
-    require(types, &resolved, Ty::is_word, &format!("{what} must be a word type"))?;
-    Ok(resolved)
-}
-
-/// Refuses a type among `types` that cannot cross a call. `resolved` holds what each means.
-fn require_abi<'a>(types: impl IntoIterator<Item = &'a ast::Type>, resolved: &[Ty], what: &str) -> Result<(), Diag> {
-    require(types, resolved, Ty::is_abi, &format!("{what} must be a word type, `bytes` or `string`"))
-}
-
-/// Fails with `message` at the first of `types` whose meaning, in `resolved`, does not fit.
-fn require<'a>(
-    types: impl IntoIterator<Item = &'a ast::Type>,
-    resolved: &[Ty],
-    fits: impl Fn(&Ty) -> bool,
-    message: &str,
-) -> Result<(), Diag> {
-    let misfit = types.into_iter().zip(resolved).find(|(_, ty)| !fits(ty));
-    misfit.map_or(Ok(()), |(ast, _)| Err(Diag::new(ast.span, message)))
-}
-
 /// Resolves the parameters and results of every function.
 fn functions(cx: &Cx) -> Result<Vec<Signature>, Diag> {
-    let signature = |at: &At<ast::Function>| {
+    let signature = |(i, at): (usize, &At<ast::Function>)| {
+        if let Some(field) = cx.decls.getters.get(&i) {
+            return cx.getter_signature(*field);
+        }
         let f = at.ast;
         let params = cx.tys(at.home, f.params.iter().map(|p| &p.ty))?;
         let results = cx.tys(at.home, &f.results)?;
-        if f.is_entry() {
-            require_abi(f.params.iter().map(|p| &p.ty), &params, "a parameter of an entry point")?;
-            require_abi(&f.results, &results, "a result of an entry point")?;
-        }
         Ok(Signature::new(params, results))
     };
-    cx.decls.fns.iter().map(signature).collect()
+    cx.decls.fns.iter().enumerate().map(signature).collect()
 }
 
 fn items(cx: &Cx) -> Result<Vec<Signature>, Diag> {
@@ -144,8 +119,15 @@ fn items(cx: &Cx) -> Result<Vec<Signature>, Diag> {
 
 fn fields(cx: &Cx) -> Result<Vec<FieldTypes>, Diag> {
     let types = |at: &At<ast::Storage>| {
-        let keys = word_types(cx, at.home, &at.ast.keys, "a mapping key")?;
-        let ty = word_types(cx, at.home, [&at.ast.ty], "a stored value")?.remove(0);
+        let keys = cx.tys(at.home, &at.ast.keys)?;
+        at.ast.keys.iter().zip(&keys).try_for_each(|(ast, ty)| require_key(ty, ast.span))?;
+        let ty = cx.stored_ty(at.home, &at.ast.ty)?;
+        if at.ast.transient && (!keys.is_empty() || !ty.is_word()) {
+            return Err(Diag::new(at.ast.ty.span, "a transient field holds one word"));
+        }
+        if let (true, Some(slot)) = (at.ast.transient, &at.ast.slot) {
+            return Err(Diag::new(slot.span, "a transient field cannot choose its slot"));
+        }
         let slot = at.ast.slot.as_ref().map(|e| Body::constant(cx, at.home).slot(e)).transpose()?;
         Ok(FieldTypes { keys, ty, slot })
     };
@@ -158,10 +140,12 @@ fn events(cx: &Cx) -> Result<Vec<Vec<Ty>>, Diag> {
         let fields = &at.ast.fields;
         let mut seen = HashMap::new();
         fields.iter().try_for_each(|f| unique(&mut seen, &f.name))?;
-        if let Some(extra) = fields.iter().filter(|f| f.indexed).nth(MAX_INDEXED) {
-            return Err(Diag::new(extra.name.span, format!("an event has at most {MAX_INDEXED} indexed fields")));
+        let most = if at.ast.anonymous { MAX_ANONYMOUS_INDEXED } else { MAX_INDEXED };
+        if let Some(extra) = fields.iter().filter(|f| f.indexed).nth(most) {
+            let what = if at.ast.anonymous { "an anonymous event" } else { "an event" };
+            return Err(Diag::new(extra.name.span, format!("{what} has at most {most} indexed fields")));
         }
-        word_types(cx, at.home, fields.iter().map(|f| &f.ty), "an event field")
+        cx.tys(at.home, fields.iter().map(|f| &f.ty))
     };
     cx.decls.events.iter().map(types).collect()
 }
@@ -173,7 +157,6 @@ fn errors(cx: &Cx) -> Result<Vec<Vec<Ty>>, Diag> {
         let mut seen = HashMap::new();
         fields.iter().try_for_each(|(name, _)| unique(&mut seen, name))?;
         let resolved = cx.tys(at.home, fields.iter().map(|(_, ty)| ty))?;
-        require_abi(fields.iter().map(|(_, ty)| ty), &resolved, "an error field")?;
         let name = &at.ast.name;
         if matches!(name.text.as_str(), "Error" | "Panic") {
             let message = format!("`{}` is built in, so a program cannot declare it", name.text);
@@ -195,12 +178,7 @@ fn constructors(cx: &Cx) -> Result<Vec<Vec<Ty>>, Diag> {
     let types = |(c, at): (usize, &At<ast::Contract>)| {
         let home = Home { file: at.home.file, owner: Owner::Contract(c) };
         let params = at.ast.constructor.as_ref().map_or(&[][..], |k| k.params.as_slice());
-        let resolved = cx.tys(home, params.iter().map(|p| &p.ty))?;
-        if at.ast.kind == ast::ContractKind::Contract {
-            let what = "a constructor's parameter in a contract that is not abstract";
-            require_abi(params.iter().map(|p| &p.ty), &resolved, what)?;
-        }
-        Ok(resolved)
+        cx.tys(home, params.iter().map(|p| &p.ty))
     };
     cx.decls.contracts.iter().enumerate().map(types).collect()
 }

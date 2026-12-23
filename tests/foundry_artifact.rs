@@ -453,7 +453,7 @@ fn forge_and_cast_read_the_artifact_unedited() {
 
 /// Every kind of word type a program stores, each with a value that a wrong offset or width would misread.
 const WORDS: &str = "enum Mode { Off, On, Max }
-contract Words {
+contract Words layout whole {
     storage flag: bool;
     storage small: uint64;
     storage signed: int16;

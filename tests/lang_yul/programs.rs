@@ -360,7 +360,7 @@ contract Flow {
 /// Construction, storage and events.
 pub const STATE: &str = r#"
 struct Limits { low: int16, high: int16 }
-contract State {
+contract State layout whole {
     storage owner: address;
     storage total: uint256;
     storage limit: int16;

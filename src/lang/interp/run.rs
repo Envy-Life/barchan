@@ -237,6 +237,7 @@ impl<'w, 'p> Run<'w, 'p> {
                     }
                 }
             }
+            StmtKind::Push { .. } | StmtKind::Pop(_) | StmtKind::Delete(_) => todo!("RFC 0034"),
             StmtKind::Break => return Ok(Flow::Break),
             StmtKind::Continue => return Ok(Flow::Continue),
             StmtKind::Return(value) => {
@@ -315,6 +316,7 @@ impl<'w, 'p> Run<'w, 'p> {
                 let word = word_of(n).expect("checked: a constant is below 2^256");
                 decode(frame.contract.program, &e.ty, &word).expect("checked: a constant is canonical")
             }
+            ExprKind::RepeatList(..) | ExprKind::StoredLength(_) => todo!("RFC 0034"),
             ExprKind::Load(place) => {
                 let target = self.target(place, frame)?;
                 self.load(&target, frame)?
@@ -400,6 +402,7 @@ impl<'w, 'p> Run<'w, 'p> {
     fn project(&mut self, projection: &'p Projection, frame: &mut Frame<'_, 'p>) -> Result<usize, Stop> {
         match projection {
             Projection::Field(i) => Ok(*i),
+            Projection::Element(_) | Projection::Key(_) => todo!("RFC 0034"),
             Projection::Index { index, len } => {
                 let index = usize::try_from(self.eval(index, frame)?.num()).ok().filter(|i| i < len);
                 Ok(index.ok_or(Panic(panic::INDEX))?)
@@ -424,7 +427,8 @@ impl<'w, 'p> Run<'w, 'p> {
                 }
                 Ok(Target { ty, at: At::Local { local: *local, path: indexes } })
             }
-            Place::Storage { field, keys } => {
+            Place::Storage { path, .. } if !path.is_empty() => todo!("RFC 0034"),
+            Place::Storage { field, keys, .. } => {
                 let field = &frame.contract.program.storage[*field];
                 let mut slot = word_of(&field.slot).expect("checked: a slot is below 2^256");
                 for key in self.eval_all(keys, frame)? {

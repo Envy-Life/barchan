@@ -1,4 +1,4 @@
-contract Pair {
+contract Pair layout whole {
     storage a: uint128;
     storage b: uint128;
 

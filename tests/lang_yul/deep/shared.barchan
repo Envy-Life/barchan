@@ -1,7 +1,7 @@
 enum Mode { Off, On, Auto }
 struct S { a: uint8, b: int16, c: bytes4 }
 struct Q { s: S, xs: [uint128; 3], m: Mode, f: [[int8; 2]; 2], on: bool }
-contract Fuzz {
+contract Fuzz layout whole {
     storage small: uint8;
     storage wide: int256;
     storage mode: Mode;
