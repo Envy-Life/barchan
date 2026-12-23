@@ -1,6 +1,6 @@
 # Example crates
 
-Each directory is one Rattle crate that `barchan` builds and tests as a contract. It holds:
+Each directory is a Rattle crate or a [program](#programs-rfc-0030) that `barchan` builds as a contract. A program without proved items needs only `contract.barchan`, and a `SPEC` if it is proved against one. A crate holds:
 
 - `BUILD.bazel`, with a `barchan_export` target named `evm` that exports the crate's functions;
 - `src/` and `proofs/`, the Rattle source and its proofs;
@@ -22,7 +22,7 @@ Each directory is one Rattle crate that `barchan` builds and tests as a contract
 
 The formats are documented with the code that reads them: `ORACLE` in [`src/oracle/mod.rs`](../../src/oracle/mod.rs), `VECTORS` in [`src/vectors.rs`](../../src/vectors.rs), `SCENARIOS` in [`src/scenarios.rs`](../../src/scenarios.rs) and `CONTRACT` in [`src/declare/mod.rs`](../../src/declare/mod.rs). A multi-contract `SCENARIOS` file is documented in [`src/scenarios/deployments.rs`](../../src/scenarios/deployments.rs) and `SETS` in [`src/scenarios/sets.rs`](../../src/scenarios/sets.rs).
 
-Every example needs a `<name>_alt` crate that changes the expected result, so a check that ignores the change fails. `scripts/evidence-report.sh` picks up every directory here; there is no list to update.
+Every example that Rattle proves needs a counterpart, usually `<name>_alt`, that changes the expected result, so a check that ignores the change fails. `scripts/evidence-report.sh` picks up every directory here; there is no list to update.
 
 ## Programs (RFC 0030)
 

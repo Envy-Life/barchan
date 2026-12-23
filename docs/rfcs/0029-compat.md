@@ -11,7 +11,7 @@ The [benchmark](../../src/benchmark/suite.rs) already compares paired deployment
 ## COMPAT1 · Executable inventory
 
 - [x] Index the pinned [language](https://docs.soliditylang.org/en/v0.8.30/types.html), [contract features](https://docs.soliditylang.org/en/v0.8.30/contracts.html) and tool outputs by capability. Distinguish valid programs, compile-time rejection and runtime failure. Give even missing features a runnable reference and an explicit Barchan gap. Publish the [shared case information](../solidity-parity.md#shared-cases).
-  - Evidence: [`compat/inventory/`](../../compat/inventory/) covers every section of 17 pinned pages, and the roadmap's applications, with 183 capabilities and 465 cases. [What is in scope](../../compat/README.md#inventory).
+  - Evidence: [`compat/inventory/`](../../compat/inventory/) covers every section of 17 pinned pages, and the roadmap's applications, with 183 capabilities. The frozen run of the findings had 465 cases, and later branches added more. [What is in scope](../../compat/README.md#inventory).
 - [x] Pair the [token](../../tests/fixtures/token/ReferenceToken.sol) and [pool](../../tests/fixtures/pool/ReferencePool.sol) with their Barchan equivalents. Check both token orders and both profiles. Compare each side to independently derived outcomes. Identify the first differing step and observable.
   - Evidence: the 30 mandatory cases in [`compat/cases/exchange/`](../../compat/cases/exchange/), such as [`swap-906`](../../compat/cases/exchange/swap-906.json) and its reversed order. [`tests/compat.rs`](../../tests/compat.rs) checks the first difference that each control reports.
 - [x] Show that a fee-free answer of 909 fails even when both sides return it. Separately reject a compiler that refuses the valid 906 case. Vary reserves, caller and allowance, including approval of just 99 X. Preserve the failed case and the reason in each report.
@@ -22,7 +22,7 @@ The [benchmark](../../src/benchmark/suite.rs) already compares paired deployment
 - [x] Run unchanged Foundry assertions and a standard Ethereum client against reference, mixed and all-Barchan deployments. Replace one component at a time. Exercise a Solidity caller of a Barchan pool and a Barchan caller of Solidity tokens. Only deployment bindings may change between runs.
   - Evidence: the 16 runs of the [drop-in check](../../compat/DROPIN.md).
 - [ ] Consume ABI, creation and runtime bytecode, events, errors, source maps and storage layout through ordinary tooling without editing generated files. Decode a receipt and a revert, locate the failing expression and read a populated field from its reported slot. Corrupt one artifact at a time and show the corresponding check fails.
-  - Missing: no Barchan contract declares a custom error to decode, and the client reads source maps with a decoder written for this check, not with ordinary tooling. The [drop-in check](../../compat/DROPIN.md#what-it-checks) shows the rest.
+  - Missing: neither contract of the drop-in check declares a custom error to decode. Programs have declared them since [RFC 0035](0035-evm.md), but none is in the check. Also, the client reads source maps with a decoder written for this check, not with ordinary tooling. The [drop-in check](../../compat/DROPIN.md#what-it-checks) shows the rest.
 - [x] Compare raw return and revert bytes, ordered log emitters, topics and data, balances and relevant storage. Document any address correspondence. Keep raw observations available. Different implementation bytes are expected. A changed assertion or missing log is a gap.
   - Evidence: [how the suite compares state](../../compat/README.md#state), the raw `observations/` of each run, and the drop-in check's [comparison](../../compat/DROPIN.md#what-it-checks) and [addresses](../../compat/DROPIN.md#addresses).
 
@@ -37,6 +37,6 @@ The [benchmark](../../src/benchmark/suite.rs) already compares paired deployment
 
 Run the [integrated suite](../solidity-parity.md#finish-on-one-revision) on one revision. Require every mandatory substitution to pass and publish remaining language differences, replay commands and [verification scope](../verification-claims.md) separately. A complete report with red cases is useful evidence and leaves COMPAT open.
 
-**COMPAT is open.** 32 of 48 mandatory cases match. The others need DATA, EVM and LIB: collectibles, the vault and the router over it, the proxy, and token metadata. [The findings](../rfc-0029-findings.md) list every total, the smallest example of each gap and what CI runs.
+**COMPAT is open.** 84 of 97 mandatory cases match. The other 13 need only LIB: seven for collectibles, four for the vault and two for the router over it. No missing compiler feature blocks them; the contracts are not written yet. [The findings](../rfc-0029-findings.md) describe the first frozen run, when 32 of 48 matched, and what CI runs.
 
 GAS can consume the token and pool cases immediately. DATA, EVM, DX and LIB supply richer artifacts and peers as they land. Use the [existing checks](../../.agents/skills/verify/SKILL.md) alongside the new client and replay tests.

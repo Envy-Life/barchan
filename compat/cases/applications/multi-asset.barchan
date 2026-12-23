@@ -1,5 +1,5 @@
-// The part of ERC-1155 that needs neither dynamic data nor a call to the recipient: minting, balances, operators and
-// interface detection. Every transfer of multi-asset.sol takes `bytes`, so none is here.
+// Part of multi-asset.sol: minting, balances, operators and interface detection. The transfers, which take arrays and
+// `bytes` and call the recipient, are left out. A program can do all of that; the whole token is LIB2's.
 
 contract MultiAsset {
     storage private held: uint256 => address => uint256;

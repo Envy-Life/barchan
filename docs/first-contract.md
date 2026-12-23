@@ -38,7 +38,7 @@ barchan doctor
 What each step does:
 
 - `scripts/setup-toolchain.sh --rattle` downloads and SHA-256-verifies `solc`, Bazel and Foundry (`anvil`, `forge`, `cast`) into `.toolchain/bin/`, writes `rattle/setup.bazelrc`, and builds Rattle once. Building Rattle from source takes about 84 minutes on 28 cores (4 to 6 hours on 12 cores). The script stores a verified copy in `~/.cache/barchan/` and reuses it on subsequent checkouts of the same revision.
-- `eval "$(scripts/setup-toolchain.sh --env)"` puts `.toolchain/bin` on `PATH` and exports `BARCHAN_SOLC`, `BARCHAN_BAZEL`, `BARCHAN_ANVIL`, `BARCHAN_FORGE` and `BARCHAN_MODULE` so `barchan` finds the compiler's `rattle/` module from any working directory.
+- `eval "$(scripts/setup-toolchain.sh --env)"` puts `.toolchain/bin` on `PATH` and exports `BARCHAN_SOLC`, `BARCHAN_BAZEL`, `BARCHAN_ANVIL`, `BARCHAN_FORGE`, `BARCHAN_CAST` and `BARCHAN_MODULE` so `barchan` finds the compiler's `rattle/` module from any working directory.
 - `barchan doctor` checks the `vendor/rattle` revision, bootstrapped Rattle binary, `rattle/setup.bazelrc`, `rattle/COMPILER_HASH`, `solc`, `anvil`, `forge` and `bazel`.
 
 If a single tool is missing, corrupted or mismatched, recover only that tool without reinstalling unrelated ones:
@@ -48,7 +48,7 @@ scripts/setup-toolchain.sh --only solc      # or foundry, bazel, bazelrc, rattle
 barchan doctor
 ```
 
-`--only` also accepts `anvil`, `forge` and `lean`. Re-run `barchan doctor` (or `barchan doctor --format json`) to confirm every check passes.
+`--only` also accepts `anvil`, `forge`, `cast` and `lean`. Re-run `barchan doctor` (or `barchan doctor --format json`) to confirm every check passes.
 
 ### Standalone prefix installation without a compiler checkout (RFC 0026)
 
@@ -71,7 +71,7 @@ barchan init /tmp/my-counter
 cd /tmp/my-counter
 ```
 
-`init` derives the crate name `my_counter` from the directory name (pass `--name <crate_name>` if the directory name is not a valid lowercase identifier). You never write or edit a `BUILD.bazel` file; `barchan` stages your project into `rattle/gen/project/<name>` automatically during builds.
+`init` derives the crate name `my_counter` from the directory name (pass `--name <crate_name>` if the directory name is not a valid lowercase identifier). You never write or edit a `BUILD.bazel` file; `barchan` stages your project into its own `.barchan/workspace/` automatically during builds.
 
 ### Which files to commit, regenerate and ignore
 
@@ -81,7 +81,7 @@ cd /tmp/my-counter
 | `src/` (`src/lib.rt`) | **Commit** | Rattle source functions with `requires` / `ensures` specifications. |
 | `proofs/` (`proofs/Lib.antt`) | **Commit** | AnTT tactics and proof modules (plus optional `specs/` and `lemmas/` directories). |
 | `ORACLE` | **Commit** | Independent expectation checked by `barchan test` (`increment add 1`). |
-| `CONTRACT` or `EVM.json` (optional) | **Commit** | Contract declarations or wrapper configuration, when moving beyond a pure contract. |
+| `CONTRACT`, `EVM.json` or `contract.barchan` (optional) | **Commit** | Contract declarations, wrapper configuration or a program, when moving beyond a pure contract. |
 | `VECTORS`, `SCENARIOS` (optional) | **Commit** | Input vectors or stateful transaction histories for contract plans. |
 | `.gitignore`, `README.md` | **Commit** | Ignore rules and project usage notes. |
 | `out/` (`out/<name>/`) | **Regenerate** (`barchan build`) | Published artifacts: `abi.json`, `creation.hex`, `runtime.hex`, `<name>.yul`, `mir.txt`, `build.json` (and `EVM.json` when configured). Listed in `.gitignore`. |
@@ -248,7 +248,7 @@ Add `--test` to run the host interpreter and Anvil call matrix after every passi
 Watch mode tracks content hashes across:
 
 - Rattle sources (`src/`), specifications (`specs/`), lemmas (`lemmas/`) and proofs (`proofs/`),
-- the project manifest (`barchan.json`) and contract declarations (`CONTRACT` or `EVM.json`), and
+- the project manifest (`barchan.json`) and contract declarations (`CONTRACT` or `EVM.json`) or the program (`contract.barchan` and its imports), and
 - test inputs (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`) when `--test` is enabled.
 
 When you edit one file, `barchan` preserves modification times on unchanged staged files so Bazel reuses cached Rattle `core` proofs and unchanged targets instead of rebuilding from scratch. If another edit arrives while a build is still running, watch mode marks the finished result as `stale` (never `current`) and immediately starts a fresh rebuild on the settled inputs.

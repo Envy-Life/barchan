@@ -26,10 +26,10 @@ scratch=$(mktemp -d)
 ```sh
 target/debug/barchan translate tests/fixtures/real-counter.txt --out "$scratch"
 target/debug/barchan test-artifacts "$scratch/counter" --oracle rattle/examples/counter/ORACLE
-cargo test --locked -- --ignored --skip full_toolchain::
+scripts/ignored-tests.sh --skip full_toolchain::
 ```
 
-(Pass `--skip full_toolchain::` when Rattle and Lean are not installed so Cargo reports `4 filtered out` explicitly; omit `--skip` with the full toolchain to run all 182 ignored tests.)
+(The script runs what `cargo test --locked -- --ignored` does, several test binaries at a time, and names each one that fails. The tests that need Rattle or Lean are in modules named `full_toolchain`; omit `--skip` when both are installed.)
 
 **Checked build.** Use the affected [example](../../../rattle/examples/) and its alternate when available. A fresh root prevents replay output from masking a build failure.
 

@@ -14,7 +14,7 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 | `barchan.watch-event/1` | `barchan watch --format json` | Newline-delimited JSON (NDJSON) stream, one object per build cycle |
 | `barchan.project/1` | `barchan.json` in a standalone author project | Standalone project manifest |
 | `barchan.portable-evidence/1` | `evidence.json` written by `barchan evidence --out <dir>` | Path-free portable evidence bundle with five canonical recomputable identities |
-| `barchan.portable-evidence/2` | The same for a `.barchan` program | The bundle of a program: `artifact_files`, `specification` (`{ "file", "sha256" }`, or `null` without a `SPEC`), `proof_files` (`null` without `--proof`) and the five identities |
+| `barchan.portable-evidence/2` | The same for a `.barchan` program | The bundle of a program: `artifact_files`, `specification` (`{ "file", "sha256" }`, or `null` without a `SPEC`), `proof_files` (`null` without `--proof`; the `proof.json` among them must be a `barchan.spec-proof/2`) and the five identities |
 | `barchan.verification/1` | `barchan verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
 
 Two commands also write files with schemas of their own. `foundry-artifact --out` writes `barchan.foundry-artifact/2`, which [`src/foundry.rs`](../src/foundry.rs) describes. `compat --out` writes `barchan.compat-report/1` as `report.json`, and a `barchan.compat-replay/1` file for each failure; the [suite's README](../compat/README.md#run-it) says what a run writes.
@@ -33,7 +33,7 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `exit_code` | integer | yes | Process exit code (`0` when `ok` is `true`, otherwise `1..=10`). |
 | `verification_layer` | object | yes | Which verification layers actually ran; see [Verification layer](#verification-layer). |
 | `tools` | object | yes | Pinned tool versions (`barchan`, `rattle_revision`, `solc`, `anvil`, `bazel`). |
-| `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `evidence`, `verify`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `diff`, `replay`, or errors before a target is resolved). |
+| `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `evidence`, `verify`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `check`, `trace`, `foundry-artifact`, `diff`, `replay`, `compat-replay`, or errors before a target is resolved). |
 | `result` | object or `null` | yes | Command-specific structured result when `ok` is `true`; `null` on failure. |
 | `diagnostic` | object or `null` | yes | Structured error object when `ok` is `false`; `null` on success. |
 
@@ -68,7 +68,7 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `status` | `{ "project", "status", "dir", "proof_status", "changed_inputs": string[] }`, and `outdated` or `unproved` where [they apply](#artifact-status-semantics) |
 | `build`, `translate` | `{ "crate", "target", "dir", "functions": [{ "signature", "selector" }], "creation_len", "runtime_len" }` |
 | `build`, `translate --program` of a program | The same with `name` as `crate`, plus `{ "contract", "proof_status", "coverage" }` |
-| `check` | `{ "name", "contract", "linearization", "storage", "endpoints", "constructor", "functions", "coverage" }`, as `build.json` records them. Each entry of `functions` has the digest of its text (`sha256`) and of its meaning (`meaning_sha256`) |
+| `check` | `{ "name", "contract", "linearization", "storage", "endpoints", "constructor", "functions", "coverage" }`, as `build.json` records them. Each entry of `functions` has the digest of its text (`sha256`) and of its meaning (`meaning_sha256`). With `--layout` there is also `upgrade` |
 | `trace` of a function | `{ "build", "kind": "function", "implementation", "file_sha256", "proof": "unproved", "reached_from", "calls", "source" }`; see [Trace](#trace) |
 | `trace` of an item | `{ "build", "kind": "item", "crate", "mir_sha256", "proof", "reached_from" }`; see [Trace](#trace) |
 | `test`, `test-artifacts`, `test-deployments` | `{ "passed": integer, "failed": 0, "record"?: string }` |
@@ -172,7 +172,7 @@ Every process exit code in `0..=10` and every `diagnostic.category` value is sta
 | `7` | `codegen_error` | Yul code generation or `solc` compilation failed. |
 | `8` | `test_failure` | Host interpreter run, Anvil EVM test assertions, independent verification claim checks (`barchan verify`), or differential/replay equivalence checks (`diff`, `replay`) failed. The check ran: an input that cannot be read is a `config_error`. |
 | `9` | `init_conflict` | `barchan init` refused to overwrite existing files or conflicting paths; no files were modified. |
-| `10` | `artifact_conflict` | Publication or verification refused an unsafe overwrite (such as `translate` over a `proved` directory), an output inside an artifact directory, an artifact directory that was altered, or one that [another version of Barchan](#artifact-status-semantics) built; or `barchan evidence` found no build, a stale one, or one for another profile. |
+| `10` | `artifact_conflict` | Publication or verification refused an unsafe overwrite (such as `translate` over a `proved` directory), an output inside an artifact directory, an artifact directory that was altered, or one that [another version of Barchan](#artifact-status-semantics) built; or `barchan evidence` found no build, a stale one, or one for another profile; or `check --layout` found that the new layout would misread deployed state. |
 
 ## Pipeline stages
 
@@ -182,7 +182,7 @@ Every `diagnostic.stage` names one of 17 `snake_case` stages matching [`src/diag
 | --- | --- |
 | `init` | Project scaffolding (`barchan init`). |
 | `doctor` | Toolchain diagnostics (`barchan doctor`). |
-| `status` | Read-only project and artifact freshness inspection (`barchan status`). |
+| `status` | Read-only project and artifact freshness inspection (`barchan status`), and `barchan trace`. |
 | `toolchain` | Binary discovery, version checks, `COMPILER_HASH` pin check, and Bazel preflight. |
 | `config` | Reading and resolving `barchan.json`, `CONTRACT`, `EVM.json`, and test inputs (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`). |
 | `source_proof` | Proving the Rattle crate and its dependencies with Bazel. |
@@ -233,7 +233,7 @@ To check a directory, build the same sources again with the same `--profile` and
 
 ## Trace
 
-`barchan trace <artifact_dir> <function>` reads a program's build and checks it against its own sources first. A name is looked up as a whole function name (`Contract.function`), then as an item, then as the last part of a function's name. Write `file:name` when several files declare a function of that name, and add the parameter types to tell overloads apart, as in `Vault.f(uint8)`. If two types of overloads share a name, their files are part of it: `Top.f(struct b.barchan:S)`. `build.json` and `check` list functions by these names, and the error for an ambiguous name lists names that each lead to one function.
+`barchan trace <artifact_dir> <function>` reads a program's build and checks it against its own sources first. A name is looked up as a whole function name (`Contract.function`), then as an item, then as the last part of a function's name. Write `file:name` when several files declare a function of that name, and add the parameter types to tell overloads apart, as in `Vault.f(uint8)`. If two types of overloads share a name, their files are part of it: `Top.f(struct b.barchan:S)`. `build.json` and `check` list functions by these names, and the error for an ambiguous name lists names that each lead to one function. `--source` compares functions only, so with an item it is an error.
 
 | Field | Description |
 | --- | --- |

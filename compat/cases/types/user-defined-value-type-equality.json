@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program cannot declare a value type. A struct with one field has no == either, but it has no ABI type."
+        "reason": "A program cannot declare a value type. A struct with one field has no == either, but its ABI type is the tuple `(uint256)`, not `uint256`."
       }
     }
   },
