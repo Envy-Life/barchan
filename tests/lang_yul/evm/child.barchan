@@ -1,0 +1,23 @@
+import { Grand } from "grand.barchan";
+error Refused(code: uint256, why: string);
+contract Child {
+    storage owner: address;
+    storage note: bytes32;
+    storage grand: Grand;
+    event Born(parent: address indexed, value: uint256, size: uint256);
+    constructor(o: address, text: string, how: uint256) payable {
+        owner = o;
+        note = keccak256(bytes(text));
+        emit Born(caller, msg.value, bytes(text).length + msg.data.length + (this.code.length > 0 ? 1000 : 0));
+        require(how != 1, "no child");
+        require(how != 2, Refused(7, text));
+        if how == 3 { revert(bytes(text)); }
+        if how == 4 { revert(); }
+        assert(how != 5);
+        grand = new Grand(o);
+    }
+    receive() external payable { }
+    fn info() external view -> (address, bytes32, uint256, address, uint256) {
+        return (owner, note, this.balance, grand.whose(), address(grand).code.length > 0 ? 1 : 0);
+    }
+}

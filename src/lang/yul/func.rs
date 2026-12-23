@@ -1,8 +1,9 @@
 //! Lowers functions and statements.
 //!
-//! Words live on the stack, and structs and arrays in the function's frame: a block of memory with a fixed size,
-//! taken from the free memory pointer on entry and given back on return. Every local and temporary has a fixed
-//! place in it, so a loop needs no more memory than one iteration, and a recursive call has its own frame.
+//! Words live on the stack, `bytes` and `string` values past the frames (`abi`), and structs and arrays in the
+//! function's frame: a block of memory with a fixed size, taken from the free memory pointer on entry and given back on
+//! return. Every local and temporary has a fixed place in it, so a loop needs no more memory than one iteration, and a
+//! recursive call has its own frame.
 //!
 //! The EVM reaches only the top 16 words of the stack. A function that may need more is lowered again to keep its
 //! words in the frame too (`Home`).
@@ -52,7 +53,7 @@ impl Signature {
             Home::Parts => (0, 0),
         };
         let types = f.result.components();
-        let on_stack = types.len() <= max_results && types.iter().all(Ty::is_word);
+        let on_stack = types.len() <= max_results && types.iter().all(Ty::is_abi);
         Signature {
             args_in_memory: f.params.len() > max_params,
             results: if on_stack { Results::Stack(types.len()) } else { Results::Out },
@@ -62,14 +63,15 @@ impl Signature {
 
 /// A place for one word that a function assigns.
 #[derive(Debug, Clone)]
-pub(super) enum Word {
+pub enum Word {
     Var(String),
     /// The word in memory at this pointer.
     At(Y),
 }
 
 impl Word {
-    pub(super) fn read(&self) -> Y {
+    /// The word's value now.
+    pub fn read(&self) -> Y {
         match self {
             Word::Var(name) => Y::var(name),
             Word::At(at) => Y::load(at.clone()),
@@ -77,7 +79,7 @@ impl Word {
     }
 
     /// Assigns the word, which `declare` or `Lower::fresh` introduced.
-    pub(super) fn set(&self, y: Y) -> S {
+    pub fn set(&self, y: Y) -> S {
         match self {
             Word::Var(name) => S::Set(vec![name.clone()], y),
             Word::At(at) => run("mstore", [at.clone(), y]),
@@ -85,7 +87,7 @@ impl Word {
     }
 
     /// Introduces the word with a first value.
-    pub(super) fn declare(&self, y: Y) -> S {
+    pub fn declare(&self, y: Y) -> S {
         match self {
             Word::Var(name) => S::Let(vec![name.clone()], Some(y)),
             Word::At(_) => self.set(y),
@@ -107,6 +109,8 @@ pub(super) struct Lower<'a> {
     pub(super) f: &'a Function,
     pub(super) sigs: &'a [Signature],
     pub(super) helpers: &'a mut Helpers,
+    /// The Yul object of each of `Program::children`.
+    pub(super) objects: &'a [String],
     /// The function's words are in its frame.
     pub(super) spill: bool,
     /// The statements of the block under construction.
@@ -123,7 +127,14 @@ pub(super) struct Lower<'a> {
 }
 
 /// Lowers function `id`.
-pub fn lower(p: &Program, id: usize, sigs: &[Signature], helpers: &mut Helpers, home: Home) -> Func {
+pub fn lower(
+    p: &Program,
+    id: usize,
+    sigs: &[Signature],
+    helpers: &mut Helpers,
+    objects: &[String],
+    home: Home,
+) -> Func {
     let f = &p.functions[id];
     let sig = sigs[id];
     let mut l = Lower {
@@ -131,6 +142,7 @@ pub fn lower(p: &Program, id: usize, sigs: &[Signature], helpers: &mut Helpers, 
         f,
         sigs,
         helpers,
+        objects,
         spill: home != Home::Stack,
         out: vec![],
         results: sig.results,
@@ -168,9 +180,11 @@ pub fn lower(p: &Program, id: usize, sigs: &[Signature], helpers: &mut Helpers, 
         l.out.push(S::Release);
     }
     let mut body = l.out;
-    if l.size == 0 {
+    // A `bytes` or `string` result may lie past the frame, so the memory of such a call stays in use.
+    if l.size == 0 || f.result.components().iter().any(Ty::is_dynamic) {
         drop_releases(&mut body);
-    } else {
+    }
+    if l.size > 0 {
         let end = Y::var("frame").offset(l.size);
         let enter = [S::Let(vec!["frame".to_owned()], Some(free_memory())), run("mstore", [Y::num(64), end])];
         body.splice(0..0, enter);
@@ -205,6 +219,11 @@ impl Lower<'_> {
     /// A word for a temporary value, not yet declared.
     pub(super) fn temporary(&mut self) -> Word {
         if self.spill { Word::At(self.alloc(1)) } else { Word::Var(self.name()) }
+    }
+
+    /// As `temporary`, if `needed`.
+    pub(super) fn temporary_if(&mut self, needed: bool) -> Option<Word> {
+        needed.then(|| self.temporary())
     }
 
     /// A declared word without a value.
@@ -260,7 +279,7 @@ impl Lower<'_> {
     /// Binds a parameter. A mutable struct or array is copied, since the pointer leads to the caller's value.
     fn bind_param(&mut self, id: LocalId, word: Word) {
         let local = &self.f.locals[id];
-        self.locals[id] = Some(if local.ty.is_word() {
+        self.locals[id] = Some(if local.ty.is_abi() {
             Loc::Word(word)
         } else if local.mutable {
             Loc::At(self.copied(word.read(), self.p.words(&local.ty)))
@@ -270,7 +289,7 @@ impl Lower<'_> {
     }
 
     /// The place for a new local word.
-    fn local_word(&mut self, id: LocalId) -> Word {
+    pub(super) fn local_word(&mut self, id: LocalId) -> Word {
         let word = if self.spill { Word::At(self.alloc(1)) } else { Word::Var(local_name(self.f, id)) };
         self.locals[id] = Some(Loc::Word(word.clone()));
         word
@@ -283,7 +302,7 @@ impl Lower<'_> {
     }
 
     /// A block: its locals end with it.
-    fn body(&mut self, stmts: &[Stmt]) {
+    pub(super) fn body(&mut self, stmts: &[Stmt]) {
         let top = self.top;
         stmts.iter().for_each(|s| self.stmt(s));
         self.top = top;
@@ -297,7 +316,6 @@ impl Lower<'_> {
         match &s.kind {
             StmtKind::Let { local, value } => self.bind_local(*local, value),
             StmtKind::LetTuple { locals, value } => self.bind_tuple(locals, value),
-            StmtKind::RevertWith(_) | StmtKind::Try(_) => todo!("RFC 0035"),
             StmtKind::Assign { place, value } => self.scoped(|l| {
                 l.share_slots(std::slice::from_ref(place), value);
                 l.assign_place(place, value);
@@ -360,12 +378,17 @@ impl Lower<'_> {
                 l.out.push(S::If(y.negated(), vec![fail]));
             }),
             StmtKind::Revert => self.out.push(revert_empty()),
+            StmtKind::RevertWith(e) => self.scoped(|l| {
+                let data = l.word(e);
+                l.out.push(run("revert_with", [data]));
+            }),
+            StmtKind::Try(t) => self.scoped(|l| l.attempt(t)),
             StmtKind::Emit { event, args } => self.scoped(|l| l.emit(*event, args)),
         }
     }
 
     fn bind_local(&mut self, id: LocalId, value: &Expr) {
-        if !value.ty.is_word() {
+        if !value.ty.is_abi() {
             let at = self.local_aggregate(id);
             self.scoped(|l| l.evaluate_into(&at, value));
             return;
@@ -394,7 +417,7 @@ impl Lower<'_> {
             return;
         }
         for id in locals.iter().flatten() {
-            if self.f.locals[*id].ty.is_word() {
+            if self.f.locals[*id].ty.is_abi() {
                 let word = self.local_word(*id);
                 self.declare_empty(&word);
             } else {
@@ -452,7 +475,7 @@ impl Lower<'_> {
 
     fn assign_place(&mut self, place: &Place, value: &Expr) {
         let address = effects::address(self.p, place);
-        if !value.ty.is_word()
+        if !value.ty.is_abi()
             && let Place::Local { local, .. } = place
             && address.is_none()
             && !mentions(value, *local)
@@ -499,14 +522,14 @@ impl Lower<'_> {
     /// Stores a word, or copies the struct or array that `y` points to.
     fn store(&mut self, place: &Place, y: Y) {
         match place {
-            Place::Local { local, path } if path.is_empty() && self.f.locals[*local].ty.is_word() => {
+            Place::Local { local, path } if path.is_empty() && self.f.locals[*local].ty.is_abi() => {
                 let word = self.word_loc(*local).clone();
                 self.assign(&word, y);
             }
             Place::Local { .. } => {
                 let at = self.place_pointer(place);
                 let ty = self.place_type(place);
-                if ty.is_word() {
+                if ty.is_abi() {
                     self.out.push(run("mstore", [at, y]));
                 } else {
                     self.copy(at, y, self.p.words(ty));
@@ -524,10 +547,10 @@ impl Lower<'_> {
         let mut values = self.components(value);
         // An element may name a target that an earlier store changes, so take every value first. A call's
         // results are already apart from every place.
-        if !matches!(value.kind, ExprKind::Call { .. } | ExprKind::Item { .. }) {
+        if !matches!(value.kind, ExprKind::Call { .. } | ExprKind::Item { .. } | ExprKind::Builtin { .. }) {
             for (y, ty) in values.iter_mut().zip(types) {
                 let value = y.clone();
-                *y = if ty.is_word() { self.snapshot(value) } else { self.copied(value, self.p.words(ty)) };
+                *y = if ty.is_abi() { self.snapshot(value) } else { self.copied(value, self.p.words(ty)) };
             }
         }
         for (place, y) in places.iter().zip(values) {
@@ -540,9 +563,14 @@ impl Lower<'_> {
     /// Evaluates `e` for its effects.
     fn discard(&mut self, e: &Expr) {
         if e.ty == Ty::Unit {
-            let ExprKind::Call { function, args } = &e.kind else { unreachable!("checked: only a call has no value") };
-            let call = self.call(*function, args, None);
-            self.out.push(S::Do(call));
+            match &e.kind {
+                ExprKind::Call { function, args } => {
+                    let call = self.call(*function, args, None);
+                    self.out.push(S::Do(call));
+                }
+                ExprKind::Builtin { op, args } => drop(self.builtin(op, args, &e.ty)),
+                _ => unreachable!("checked: only a call has no value"),
+            }
             return;
         }
         for y in self.components(e) {
@@ -563,7 +591,7 @@ impl Lower<'_> {
         let init = vec![at.declare(start), end.declare(at.read().offset(len * words))];
         let post = vec![at.set(at.read().offset(words))];
         let (body, ()) = self.collect(|l| {
-            if element.is_word() {
+            if element.is_abi() {
                 let word = l.local_word(local);
                 l.out.push(word.declare(Y::load(at.read())));
             } else {
@@ -646,6 +674,7 @@ fn assigns(stmts: &[Stmt], id: LocalId) -> bool {
         StmtKind::While { body, .. } | StmtKind::ForRange { body, .. } | StmtKind::ForEach { body, .. } => {
             assigns(body, id)
         }
+        StmtKind::Try(t) => assigns(&t.body, id) || t.catches().any(|c| assigns(&c.body, id)),
         _ => false,
     })
 }

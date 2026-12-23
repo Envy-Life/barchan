@@ -1,0 +1,5 @@
+contract Grand {
+    storage who: address;
+    constructor(w: address) { who = w; }
+    fn whose() external view -> address { return who; }
+}

@@ -1,0 +1,42 @@
+import { Child } from "child.barchan";
+import { Once } from "once.barchan";
+contract Parent {
+    storage made: Child;
+    storage count: uint256;
+    storage once: Once;
+    constructor(text: string, x: uint8, more: bytes) payable {
+        once = new Once{value: msg.value / 2}(text, x);
+        count = more.length;
+    }
+    receive() external payable { }
+    fn state() external view -> (uint256, uint256, bytes32) { let (a, b) = once.held(); return (count, a, b); }
+    fn make(text: string, how: uint256, v: uint256) external payable -> Child {
+        count += 1;
+        made = new Child{value: v}(caller, text, how);
+        count += 10;
+        return made;
+    }
+    fn info() external view -> (address, bytes32, uint256, address, uint256) { return made.info(); }
+    fn attempt(text: string, how: uint256, v: uint256) external -> (uint256, bytes) {
+        count += 1;
+        try new Child{value: v}(caller, text, how) -> (c) { made = c; count += 100; return (1, abi.encode(c)); }
+        catch Error(why) { return (2, bytes(why)); }
+        catch Panic(code) { return (3, abi.encode(code)); }
+        catch (data) { return (4, data); }
+    }
+    fn attempt_twice(how: uint256) external -> bool {
+        try new Child(caller, "", 0) { count += 1; } catch { count += 1000; }
+        try new Child(caller, "", how) { return true; } catch { return false; }
+    }
+    fn salted(salt: bytes32, text: string, how: uint256, v: uint256) external payable -> (address, address, bytes32, bytes32) {
+        let whole = keccak256(abi.encodePacked(Child.creationCode, abi.encode(caller, text, how)));
+        let expected = address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), this, salt, whole)))));
+        let c = new Child{salt: salt, value: v}(caller, text, how);
+        return (address(c), expected, keccak256(Child.creationCode), address(c).codehash);
+    }
+    fn salted_or_not(salt: bytes32, text: string, how: uint256) external -> (uint256, bytes) {
+        try new Child{salt: salt}(caller, text, how) { return (1, ""); }
+        catch Error(why) { return (2, bytes(why)); }
+        catch (data) { return (3, data); }
+    }
+}

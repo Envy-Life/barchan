@@ -20,14 +20,17 @@ use crate::lang::ir::{BinOp, Expr, ExprKind, Place, Projection, Ty};
 
 impl Lower<'_> {
     /// A word, or the pointer to a struct or array.
+    ///
+    /// `bytes` and `string` count as words here and in `func`: each is one, the pointer that `abi` describes. So
+    /// `Ty::is_abi` tells what is one word on the stack.
     pub(super) fn value(&mut self, e: &Expr) -> Y {
-        if e.ty.is_word() { self.word(e) } else { self.pointer(e) }
+        if e.ty.is_abi() { self.word(e) } else { self.pointer(e) }
     }
 
     pub(super) fn word(&mut self, e: &Expr) -> Y {
         match &e.kind {
             ExprKind::Const(n) => ops::literal(n),
-            ExprKind::Builtin { .. } => todo!("RFC 0035"),
+            ExprKind::Builtin { op, args } => self.builtin(op, args, &e.ty).pop().expect("checked: one value"),
             ExprKind::Caller => Y::call("caller", []),
             ExprKind::This => Y::call("address", []),
             ExprKind::Load(Place::Local { local, path }) if path.is_empty() => self.word_loc(*local).read(),
@@ -182,7 +185,7 @@ impl Lower<'_> {
                 let call = self.call(*function, args, Some(at.clone()));
                 self.out.push(S::Do(call));
             }
-            _ if e.ty.is_word() => {
+            _ if e.ty.is_abi() => {
                 let y = self.word(e);
                 self.out.push(run("mstore", [at.clone(), y]));
             }
@@ -252,6 +255,7 @@ impl Lower<'_> {
         let Ty::Tuple(types) = &e.ty else { return vec![self.value(e)] };
         match &e.kind {
             ExprKind::Tuple(values) => self.operands(values),
+            ExprKind::Builtin { op, args } => self.builtin(op, args, &e.ty),
             _ => {
                 if let Some(call) = self.multi_call(e) {
                     return self.bind_results(call, types.len());
@@ -260,7 +264,7 @@ impl Lower<'_> {
                 self.evaluate_into(&at, e);
                 let mut out = vec![];
                 for ty in types {
-                    out.push(if ty.is_word() { Y::load(at.clone()) } else { at.clone() });
+                    out.push(if ty.is_abi() { Y::load(at.clone()) } else { at.clone() });
                     at = at.offset(self.p.words(ty));
                 }
                 out

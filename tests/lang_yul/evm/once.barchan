@@ -1,0 +1,6 @@
+contract Once {
+    storage a: uint256;
+    storage b: bytes32;
+    constructor(text: string, x: uint8) payable { a = msg.value * 1000 + x; b = keccak256(bytes(text)); require(x < 200, text); }
+    fn held() external view -> (uint256, bytes32) { return (a, b); }
+}

@@ -47,7 +47,12 @@ impl Y {
 
     /// The pointer `words` words after `self`.
     pub fn offset(self, words: usize) -> Y {
-        if words == 0 {
+        self.plus(32 * words)
+    }
+
+    /// The pointer `bytes` bytes after `self`.
+    pub fn plus(self, bytes: usize) -> Y {
+        if bytes == 0 {
             return self;
         }
         if let Y::Call(name, args) = &self
@@ -55,9 +60,9 @@ impl Y {
             && let [base, Y::Num(n)] = args.as_slice()
             && let Ok(n) = n.parse::<usize>()
         {
-            return Y::call("add", [base.clone(), Y::num(n + 32 * words)]);
+            return Y::call("add", [base.clone(), Y::num(n + bytes)]);
         }
-        Y::call("add", [self, Y::num(32 * words)])
+        Y::call("add", [self, Y::num(bytes)])
     }
 
     /// Whether `self` is zero exactly when `iszero` of the result is not. Only for conditions.
@@ -137,6 +142,15 @@ pub enum S {
     Break,
     Continue,
     Leave,
+}
+
+impl S {
+    /// The text of a statement that prints as one line.
+    pub fn to_line(&self) -> String {
+        let mut lines = vec![];
+        print(std::slice::from_ref(self), 0, &mut lines);
+        lines.join(" ")
+    }
 }
 
 /// Calls a builtin or function for its effect.
@@ -387,6 +401,29 @@ fn is_builtin(name: &str) -> bool {
         "pop",
         "return",
         "revert",
+        "gas",
+        "origin",
+        "gasprice",
+        "number",
+        "timestamp",
+        "chainid",
+        "basefee",
+        "blobbasefee",
+        "prevrandao",
+        "gaslimit",
+        "coinbase",
+        "blockhash",
+        "blobhash",
+        "balance",
+        "selfbalance",
+        "extcodesize",
+        "extcodehash",
+        "returndatasize",
+        "call",
+        "staticcall",
+        "delegatecall",
+        "create",
+        "create2",
     ];
     BUILTINS.contains(&name)
 }

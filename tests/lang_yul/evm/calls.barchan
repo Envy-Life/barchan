@@ -1,0 +1,202 @@
+interface IPeer {
+    fn word(how: uint256, raw: bytes) external payable -> uint8;
+    fn wide(how: uint256, raw: bytes) external -> uint256;
+    fn pair(how: uint256, raw: bytes) external payable -> (uint256, bytes);
+    fn three(how: uint256, raw: bytes) external -> (bool, address, bytes3);
+    fn none(how: uint256, raw: bytes) external payable;
+    fn look(how: uint256, raw: bytes) external view -> uint256;
+    fn look_none(how: uint256, raw: bytes) external view;
+    fn pure_text(how: uint256, raw: bytes) external pure -> string;
+}
+error Wrapped(why: string, code: uint256);
+error Small(a: uint8);
+contract Calls {
+    storage n: uint256;
+    storage m: address => uint256;
+    storage far: uint256 at keccak256("a chosen slot");
+    event Step(at: uint256 indexed, seen: uint256);
+    constructor() payable { }
+    receive() external payable { }
+    fn value() external view -> uint256 { return n; }
+    fn chosen(x: uint256) external -> uint256 { far += x; m[caller] = far; return far; }
+    fn bump() external -> uint256 { n = n * 2 + 1; return n; }
+
+    fn word(p: IPeer, how: uint256, raw: bytes) external -> uint8 { return p.word(how, raw); }
+    fn pair(p: IPeer, how: uint256, raw: bytes) external payable -> (uint256, bytes) { return p.pair{value: msg.value}(how, raw); }
+    fn pair_length(p: IPeer, how: uint256, raw: bytes) external -> uint256 { let (_, b) = p.pair(how, raw); return b.length; }
+    fn three(p: IPeer, how: uint256, raw: bytes) external -> (bool, address, bytes3) { return p.three(how, raw); }
+    fn none(p: IPeer, how: uint256, raw: bytes) external payable { p.none{value: msg.value}(how, raw); }
+    fn look(p: IPeer, how: uint256, raw: bytes) external view -> uint256 { return p.look{gas: 50000}(how, raw); }
+    fn look_none(p: IPeer, how: uint256, raw: bytes) external view { p.look_none{gas: 50000}(how, raw); }
+    fn text(p: IPeer, how: uint256, raw: bytes) external view -> string { return p.pure_text(how, raw); }
+    fn ignored(p: IPeer, how: uint256, raw: bytes) external { p.pair(how, raw); }
+    fn sends(p: IPeer, how: uint256, v: uint256, g: uint256) external -> uint256 {
+        let (a, b) = p.pair{gas: g, value: v}(how, "xyz");
+        let (_, w) = p.pair{value: v, gas: g}(how, "xyz");
+        return a + b.length * 1000000 + w.length * 100000000;
+    }
+    fn low(to: address, data: bytes, v: uint256) external -> (bool, bytes) { return to.call{value: v}(data); }
+    fn low_static(to: address, data: bytes) external view -> (bool, bytes) { return to.staticcall{gas: 60000}(data); }
+    fn low_delegate(to: address, data: bytes) external payable -> (bool, bytes, uint256) {
+        let (ok, out) = to.delegatecall(data);
+        return (ok, out, n);
+    }
+    fn low_all(to: address, data: bytes) external -> (bool, bool, bool, uint256) {
+        let (a, x) = to.call(data);
+        let (b, _) = to.staticcall{gas: 60000}(data);
+        let (c, z) = to.delegatecall{gas: 60000}(data);
+        n = x.length + z.length;
+        return (a, b, c, n);
+    }
+
+    fn attempt(p: IPeer, how: uint256, raw: bytes) external payable -> (uint256, bytes) {
+        n += 1;
+        emit Step(1, n);
+        try p.word{value: msg.value}(how, raw) -> (x) { n += 10; return (1, abi.encode(x)); }
+        catch Error(reason) { n += 100; return (2, bytes(reason)); }
+        catch Panic(code) { n += 1000; return (3, abi.encode(code)); }
+        catch (data) { emit Step(2, data.length); return (4, data); }
+    }
+    fn attempt_error(p: IPeer, how: uint256, raw: bytes) external -> (uint256, bytes) {
+        try p.pair(how, raw) -> (a, b) { return (a, b); } catch Error(reason) { return (2, bytes(reason)); }
+    }
+    fn attempt_panic(p: IPeer, how: uint256, raw: bytes) external -> (uint256, bytes) {
+        try p.pair(how, raw) -> (_, b) { return (1, b); } catch Panic(code) { return (3, abi.encode(code)); } catch { return (4, ""); }
+    }
+    fn attempt_any(p: IPeer, how: uint256, raw: bytes) external -> uint256 {
+        let mut out: uint256 = 0;
+        try p.pair(how, raw) { out = 1; } catch { out = 2; }
+        return out;
+    }
+    fn attempt_data(p: IPeer, how: uint256, raw: bytes) external -> bytes {
+        try p.none(how, raw) { } catch (data) { return abi.encodePacked("caught", data); }
+        return "fine";
+    }
+    fn attempt_view(p: IPeer, how: uint256, raw: bytes) external view -> uint256 {
+        try p.look{gas: 60000}(how, raw) -> (x) { return x; } catch Error(_) { return 2; } catch { return 3; }
+    }
+    // The first clause ends with other data to read. No later clause may look at it.
+    fn attempt_once(p: IPeer, how: uint256, raw: bytes) external -> (uint256, uint256) {
+        let mut steps: uint256 = 0;
+        let (_, before) = address(p).call(abi.encodeCall(IPeer.none, 4, ""));
+        try p.none(how, raw) { steps += 1; }
+        catch Error(reason) { steps += 10; let (_, d) = address(p).call(abi.encodeCall(IPeer.none, 4, raw)); steps += d.length + bytes(reason).length; }
+        catch Panic(code) { steps += 1000; let (_, d) = address(p).call(abi.encodeCall(IPeer.none, 5, raw)); steps += d.length + code; }
+        catch (data) { steps += 100000 + data.length; }
+        return (steps, before.length);
+    }
+    fn attempt_loop(p: IPeer, raw: bytes) external -> (uint256, uint256) {
+        let mut sum: uint256 = 0;
+        for how in uint256(0)..9 {
+            try p.look{gas: 60000}(how, raw) -> (x) { if x > 1000 { continue; } sum += x; }
+            catch Error(_) { sum += 100; if how == 5 { break; } }
+            catch Panic(_) { sum += 1000; continue; }
+            catch { if how == 7 { return (sum, 7); } sum += 10000; }
+            sum += 1;
+        }
+        return (sum, 8);
+    }
+    fn attempt_inside(p: IPeer, how: uint256, raw: bytes) external -> uint256 {
+        let mut trail: uint256 = 0;
+        try p.none(0, "") {
+            try p.none(how, raw) { trail = trail * 10 + 1; } catch Error(_) { trail = trail * 10 + 2; } catch (a) { trail = trail * 10 + 3 + a.length; }
+        } catch { trail = 9; }
+        try p.none(1, raw) { trail = trail * 10 + 4; }
+        catch (outer) {
+            try p.none(how, outer) { trail = trail * 10 + 5; } catch (inner) { trail = trail * 1000 + inner.length + outer.length; }
+        }
+        return trail;
+    }
+    fn self_call(x: uint256) external -> uint256 { n = 5; return this.chosen(x) + this.value() + this.bump() + n; }
+    fn self_try() external -> bool { try this.refuses(1) { return false; } catch (d) { return keccak256(d) == keccak256(abi.encodeWithSelector(0x12345678, uint256(1))); } }
+    fn refuses(x: uint256) external { n = 1000 + x; revert(abi.encodeWithSelector(0x12345678, x)); }
+
+    fn caches(p: IPeer) external -> (uint256, uint256, uint256, uint256, uint256) {
+        n = 5;
+        let a = n + p.wide(10, "") * 1000 + n;
+        n += p.wide(10, "");
+        let b = n;
+        m[this] = p.wide(10, "") + n;
+        let (seen, _) = p.pair(12, "abc");
+        n = seen + n;
+        return (a, b, m[this], seen, n);
+    }
+    fn caches_key(p: IPeer) external -> (uint256, uint256) {
+        m[address(p)] = 1;
+        m[address(p)] += p.wide(11, "") + m[address(p)];
+        n = m[address(p)];
+        m[address(p)] = m[address(p)] + p.wide(10, "") + m[address(p)] + n;
+        return (m[address(p)], n);
+    }
+    fn balances(to: address, v: uint256) external -> (uint256, uint256, uint256, bool) {
+        let a = this.balance;
+        let (ok, _) = to.call{value: v}("");
+        return (a - this.balance, a - v, to.balance, ok);
+    }
+    fn back(how: uint256) external { n += how; if n > 100 { revert("back"); } }
+    fn undone(p: IPeer, v: uint256, fail: bool) external {
+        n += 3;
+        emit Step(3, n);
+        p.none{value: v}(2, "abc");
+        let (ok, _) = address(p).call{value: v}("");
+        n += ok ? 5 : 7;
+        emit Step(4, n);
+        if fail { revert("undone"); }
+    }
+    fn wraps(p: IPeer, raw: bytes) external {
+        try p.none(1, raw) { } catch Error(why) { revert Wrapped(why, 1); } catch Panic(code) { revert Wrapped("", code); } catch (d) { revert(d); }
+    }
+    fn errors(how: uint256, who: string) external pure -> uint256 {
+        require(how != 0, "how is zero");
+        require(how != 1, Wrapped(who, how));
+        require(how != 2, Small(uint8(how)));
+        if how == 3 { revert(who); }
+        if how == 4 { revert(""); }
+        if how == 5 { revert Wrapped("a text that needs more than one word to hold it", ~uint256(0)); }
+        if how == 6 { revert(abi.encodePacked("raw")); }
+        if how == 7 { revert(); }
+        assert(how != 8);
+        return how;
+    }
+
+    // More values than the stack reaches, live around every kind of call.
+    fn large(p: IPeer, raw: bytes, x: uint256) external payable -> (uint256, bytes, uint256, bytes32) {
+        let a0 = x + 1; let a1 = a0 * 2; let a2 = a1 + a0; let a3 = a2 + a1; let a4 = a3 + a2; let a5 = a4 + a3;
+        let b0 = abi.encode(a0, raw, a1); let b1 = abi.encodePacked(raw, a2, b0); let b2 = abi.encodeCall(IPeer.pair, a3, b1);
+        let mut total: uint256 = a5;
+        let mut trail = raw;
+        let xs = [a0, a1, a2, a3];
+        for y in xs {
+            for how in uint256(0)..7 {
+                try p.pair{gas: 200000, value: y % 2}(how, abi.encode(y, raw)) -> (got, more) {
+                    total += got + more.length;
+                    trail = abi.encodePacked(trail, uint8(how), keccak256(more));
+                } catch Error(reason) {
+                    total += bytes(reason).length;
+                    if y == a3 { break; }
+                } catch Panic(code) {
+                    total += code * a0;
+                } catch (data) {
+                    trail = abi.encodePacked(keccak256(trail), data.length);
+                    if data.length == 0 { continue; }
+                    total += xs[data.length % 4];
+                }
+                total += how;
+            }
+        }
+        let (ok, reply) = address(p).call(b2);
+        let c0 = sha256(b0); let c1 = keccak256(b1); let c2 = ripemd160(b2);
+        n = total + a0 + a1 + a2 + a3 + a4 + a5 + (ok ? 1 : 0);
+        return (n, trail, reply.length + msg.value, keccak256(abi.encode(c0, c1, c2, trail, b0, b1, b2, a4, a5)));
+    }
+    fn walk(p: IPeer, raw: bytes, depth: uint256) internal -> (bytes, uint256) {
+        if depth == 0 { return (raw, 0); }
+        let here = [depth, raw.length];
+        let (inner, count) = walk(p, abi.encodePacked(raw, uint8(depth)), depth - 1);
+        try p.pair(0, abi.encode(depth, inner)) -> (d, got) {
+            let (more, c) = walk(p, got, d - 1);
+            return (abi.encodePacked(more, here[1]), count + c + here[0]);
+        } catch { return ("", 0); }
+    }
+    fn walks(p: IPeer, raw: bytes, depth: uint256) external -> (bytes, uint256) { return walk(p, raw, depth); }
+}
