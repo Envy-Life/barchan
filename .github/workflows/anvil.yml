@@ -1,10 +1,10 @@
 # Pinned solc and Anvil integration suite (RFC 0020).
 #
 # Runs independently of fast CI (ci.yml) on pull requests and pushes to main. It downloads and SHA-256-verifies
-# only the pinned solc (0.8.30) and Anvil (1.5.1) binaries via `scripts/setup-toolchain.sh --evm-only`, without
-# Bazel, Rattle or Lean, and runs `cargo test --locked -- --ignored --skip full_toolchain::` so the 4 tests
-# that need Rattle or Lean (the `full_toolchain` modules of `tests/independent_verification.rs` and
-# `tests/program_verification.rs`) are reported as filtered out instead of returning early as fake passes. The job uses no secret, so a fork can run it.
+# only the pinned solc (0.8.30) and Foundry (1.5.1) binaries via `scripts/setup-toolchain.sh`, without Bazel,
+# Rattle or Lean, and runs `cargo test --locked -- --ignored --skip full_toolchain::`, so the 4 tests that need
+# Rattle or Lean (the `full_toolchain` modules of `tests/independent_verification.rs` and
+# `tests/program_verification.rs`) are reported as filtered out. The job uses no secret, so a fork can run it.
 name: anvil
 
 on:
@@ -29,17 +29,19 @@ jobs:
           persist-credentials: false
       - name: Install Rust stable
         run: rustup toolchain install stable --profile minimal
-      - name: Install pinned solc and Anvil
+      - name: Install pinned solc, Anvil, Forge and Cast
         run: |
           scripts/setup-toolchain.sh --evm-only
+          scripts/setup-toolchain.sh --only foundry
           eval "$(scripts/setup-toolchain.sh --env)"
           printf '%s\n' "$PWD/.toolchain/bin" >> "$GITHUB_PATH"
           printf 'BARCHAN_SOLC=%s\n' "$BARCHAN_SOLC" >> "$GITHUB_ENV"
           printf 'BARCHAN_ANVIL=%s\n' "$BARCHAN_ANVIL" >> "$GITHUB_ENV"
+          printf 'BARCHAN_FORGE=%s\n' "$BARCHAN_FORGE" >> "$GITHUB_ENV"
       - name: Print pinned tool versions
         run: |
           "$BARCHAN_SOLC" --version
           "$BARCHAN_ANVIL" --version
-      - name: Run pinned solc and Anvil integration suite (88 EVM-only tests; 4 full-toolchain filtered out)
+      - name: Run pinned solc and Anvil integration suite (99 EVM-only tests; 4 full-toolchain filtered out)
         run: |
           cargo test --locked -- --ignored --skip full_toolchain::

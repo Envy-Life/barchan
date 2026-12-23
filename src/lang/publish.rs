@@ -28,7 +28,7 @@ use crate::mir::validate::{is_word_profile, validate_export};
 use crate::tools::solc::{self, Profile};
 use crate::wrapper::parse_strict_json;
 
-pub use describe::{coverage, sections, selectors};
+pub use describe::{abi, coverage, sections, selectors};
 pub use proof::{UNCHECKED, UNPROVED, no_items_proof, unchecked_proof};
 pub use trace::{Current, trace};
 
@@ -330,6 +330,16 @@ pub struct Published {
 }
 
 impl Published {
+    /// The published Yul, which is also what the generator derives from the program.
+    pub fn yul(&self) -> &str {
+        &self.yul
+    }
+
+    /// The name of the Yul object, and so of the contract in solc's output.
+    pub fn object(&self) -> &str {
+        &self.object
+    }
+
     /// Fails unless `solc` compiles the program's Yul to exactly the published bytecode.
     pub fn check_reproduced(&self, solc: &Path) -> Result<()> {
         let yul_name = format!("{}.yul", self.name);

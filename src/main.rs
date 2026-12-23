@@ -38,7 +38,7 @@ use barchan::vectors::Vectors;
 use barchan::verify::{self, ClaimStatus, DeploymentTarget, EvidenceOptions, VerifyOptions};
 use barchan::watch::{self, Snapshot, StatCache, WatchConfig, WatchTarget};
 use barchan::wrapper::{Source, Wrapper, WrapperFile};
-use barchan::{RATTLE_REVISION, benchmark, evmtest, wrapper};
+use barchan::{RATTLE_REVISION, benchmark, evmtest, foundry, wrapper};
 
 mod program;
 
@@ -488,6 +488,25 @@ enum Cmd {
         #[command(flatten)]
         profile: ProfileArg,
     },
+    /// RFC 0029: write a published build as one Foundry-shaped JSON artifact, with source maps and a storage layout.
+    /// A program's bytecode maps to its published Yul.
+    FoundryArtifact {
+        /// An artifact directory written by `build`, `test` or `translate`, e.g. out/pool.
+        dir: PathBuf,
+        /// The `CONTRACT` the build was declared in. Bytecode then maps to it and the ABI takes its names; without
+        /// it, bytecode maps to the published Yul. A program takes no `--source`.
+        ///
+        /// It must be the exact file that the build recorded, comments included. A build configured by `EVM.json`
+        /// records no `CONTRACT`, so only the declared contract is compared: wrong parameter and event names go
+        /// unnoticed.
+        #[arg(long)]
+        source: Option<PathBuf>,
+        /// Write the artifact here, outside DIR and not over the `--source` file.
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, env = "BARCHAN_SOLC")]
+        solc: Option<PathBuf>,
+    },
     /// Check the toolchain: the Rattle checkout and compiler, the machine settings, solc, Anvil, Forge and Bazel.
     Doctor {
         #[command(flatten)]
@@ -637,6 +656,7 @@ fn command_name(cmd: &Cmd) -> &'static str {
         Cmd::TestArtifacts { .. } => "test-artifacts",
         Cmd::TestDeployments { .. } => "test-deployments",
         Cmd::Benchmark { .. } => "benchmark",
+        Cmd::FoundryArtifact { .. } => "foundry-artifact",
         Cmd::Doctor { .. } => "doctor",
         Cmd::Diff(_) => "diff",
         Cmd::Replay { .. } => "replay",
@@ -792,6 +812,9 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
                 markdown.as_deref(),
                 format,
             )
+        }
+        Cmd::FoundryArtifact { dir, source, out, solc } => {
+            run_foundry_artifact(&dir, source.as_deref(), &out, &Tool::Solc.resolve(solc.as_deref()), format)
         }
         Cmd::Doctor { tools } => run_doctor(&tools, format),
         Cmd::Diff(args) => run_diff(&args, format),
@@ -1321,6 +1344,83 @@ fn run_translate(mir: &Path, out: &Path, solc_path: &Path, profile: Profile, for
         artifacts: Some(ArtifactReport::current(&built.dir, "unchecked")),
         result: built_json(&export.crate_name, &export.target, &built.built()),
     })
+}
+
+/// RFC 0029: writes the published build in `dir` as a Foundry-shaped artifact.
+fn run_foundry_artifact(
+    dir: &Path,
+    source: Option<&Path>,
+    out: &Path,
+    solc_path: &Path,
+    format: OutputFormat,
+) -> CmdResult {
+    let out = record_path(&[dir], out).at_stage(Stage::Publication)?;
+    // `record_path` resolved every link in `out`.
+    if source.and_then(|s| s.canonicalize().ok()).is_some_and(|s| s == out) {
+        let error =
+            anyhow!("--out {} is the --source file, which it would overwrite; name another file", out.display());
+        return Err(CommandFailure::new(Stage::Config, error, None));
+    }
+    let manifest = artifacts::read_digests(dir).at_stage(Stage::Publication)?;
+    let (artifact, profile) = if manifest["schema"] == artifacts::SCHEMA_5 {
+        program_artifact(dir, source, solc_path)?
+    } else {
+        contract_artifact(dir, source, solc_path, format)?
+    };
+    fs::write(&out, artifacts::pretty(&artifact))
+        .with_context(|| format!("could not write {}", out.display()))
+        .at_stage(Stage::Publication)?;
+    if format == OutputFormat::Human {
+        print_profile(profile);
+        println!("artifact:     {}", out.display());
+    }
+    Ok(CommandSuccess {
+        verification_layer: VerificationLayer::none(),
+        artifacts: None,
+        result: json!({
+            "artifact": out.display().to_string(),
+            "source": artifact["sourceName"],
+            "profile": profile.name(),
+        }),
+    })
+}
+
+/// The Foundry-shaped artifact of a crate's build, and its profile.
+fn contract_artifact(
+    dir: &Path,
+    source: Option<&Path>,
+    solc_path: &Path,
+    format: OutputFormat,
+) -> CmdResult<(Value, Profile)> {
+    let p = artifacts::published(dir).at_stage(Stage::Publication)?;
+    let text = source
+        .map(|s| fs::read_to_string(s).with_context(|| format!("could not read {}", s.display())))
+        .transpose()
+        .at_stage(Stage::Config)?;
+    let name = source.and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let source = text.as_deref().map(|t| (name.as_str(), t));
+    let artifact = foundry::artifact(&p, source, solc_path).at_stage(Stage::Solc)?;
+    if format == OutputFormat::Human && source.is_some() && p.source_digest.is_none() {
+        println!(
+            "names:        UNCHECKED (build.json records no CONTRACT digest, so {name} may name parameters differently)"
+        );
+    }
+    Ok((artifact, p.profile))
+}
+
+/// The Foundry-shaped artifact of a program's build, and its profile. No `CONTRACT` describes a program.
+fn program_artifact(dir: &Path, source: Option<&Path>, solc_path: &Path) -> CmdResult<(Value, Profile)> {
+    if source.is_some() {
+        let error = anyhow!(
+            "{} holds a program ({}), so --source, which takes a CONTRACT, does not apply; leave it out, and the \
+             bytecode maps to the program's published Yul",
+            dir.display(),
+            artifacts::SCHEMA_5
+        );
+        return Err(CommandFailure::new(Stage::Config, error, None));
+    }
+    let p = publish::published(dir).at_stage(Stage::Publication)?;
+    Ok((foundry::program_artifact(&p, solc_path).at_stage(Stage::Solc)?, p.profile))
 }
 
 struct ArtifactTestInputs<'a> {

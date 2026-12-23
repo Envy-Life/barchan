@@ -1,0 +1,13 @@
+storage supply: uint256 @ 0
+event Minted(holder: address indexed, amount: uint256)
+
+constructor(holder: address, amount: uint256) {
+    supply = amount
+    emit Minted(holder, amount)
+    emit Minted(0, 7)
+}
+
+view totalSupply() -> (uint256) {
+    let total = supply
+    return total
+}

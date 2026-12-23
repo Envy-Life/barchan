@@ -8,6 +8,7 @@ use std::fmt;
 use anyhow::{Result, anyhow, bail};
 
 use super::Pos;
+use super::origins::{Labelled, Span};
 use crate::codegen::abi::{AbiType, Mutability};
 
 const KEYWORDS: &[&str] = &[
@@ -76,14 +77,22 @@ impl fmt::Display for Tok {
 }
 
 /// Lexes and parses a whole file into its declarations, in document order.
-pub(super) fn parse(text: &str) -> Result<Vec<Decl>> {
-    let tokens = lex(text)?;
-    Parser { tokens, at: 0 }.file()
+pub(super) fn parse(text: &str) -> Result<Vec<Declared>> {
+    Parser { tokens: lex(text)?, at: 0, params: vec![], stmts: vec![] }.file()
 }
 
-fn lex(text: &str) -> Result<Vec<(Tok, Pos)>> {
+/// A token and where it is written.
+#[derive(Debug)]
+struct Token {
+    tok: Tok,
+    pos: Pos,
+    span: Span,
+}
+
+fn lex(text: &str) -> Result<Vec<Token>> {
     let mut out = vec![];
-    for (l, line) in text.lines().enumerate() {
+    let mut line_start = 0;
+    for (l, line) in text.split('\n').enumerate() {
         let chars: Vec<char> = line.chars().collect();
         let mut c = 0;
         while c < chars.len() {
@@ -96,22 +105,25 @@ fn lex(text: &str) -> Result<Vec<(Tok, Pos)>> {
                 c += 1;
                 continue;
             }
-            if ch.is_ascii_alphanumeric() || ch == '_' {
+            let (tok, len) = if ch.is_ascii_alphanumeric() || ch == '_' {
                 let len = chars[c..].iter().take_while(|x| x.is_ascii_alphanumeric() || **x == '_').count();
                 let word: String = chars[c..c + len].iter().collect();
-                c += len;
                 let tok = if ch.is_ascii_digit() { literal(word, pos)? } else { Tok::Ident(word) };
-                out.push((tok, pos));
+                (tok, len)
             } else if let Some(sym) = SYMBOLS.iter().find(|s| s.chars().eq(chars[c..].iter().take(s.len()).copied())) {
-                out.push((Tok::Sym(sym), pos));
-                c += sym.len();
+                (Tok::Sym(sym), sym.len())
             } else {
                 bail!("{pos}: unexpected character `{ch}`");
-            }
+            };
+            // The text before a token may not be ASCII; the token always is, so `len` also counts its bytes.
+            let start = line_start + chars[..c].iter().map(|x| x.len_utf8()).sum::<usize>();
+            out.push(Token { tok, pos, span: Span { start, end: start + len } });
+            c += len;
         }
+        line_start += line.len() + 1;
     }
-    let end = Pos { line: text.lines().count() + 1, col: 1 };
-    out.push((Tok::End, end));
+    let pos = Pos { line: text.lines().count() + 1, col: 1 };
+    out.push(Token { tok: Tok::End, pos, span: Span { start: text.len(), end: text.len() } });
     Ok(out)
 }
 
@@ -232,26 +244,43 @@ pub(super) enum Decl {
     Endpoint { name: Name, mutability: Mutability, params: Vec<Param>, outputs: Vec<AbiType>, body: Vec<Stmt> },
 }
 
+/// A declaration and where its parts are written.
+#[derive(Debug)]
+pub(super) struct Declared {
+    pub(super) decl: Decl,
+    /// The declaration, without a body.
+    pub(super) head: Span,
+    /// The parameters of an extern, endpoint or constructor.
+    pub(super) params: Vec<Labelled>,
+    /// Every statement of the body in document order, which is how resolution numbers steps. A final `return` is
+    /// last, though it is no step.
+    pub(super) stmts: Vec<Span>,
+}
+
 struct Parser {
-    tokens: Vec<(Tok, Pos)>,
+    tokens: Vec<Token>,
     at: usize,
+    /// The current declaration's `Declared::params`.
+    params: Vec<Labelled>,
+    /// The current declaration's `Declared::stmts`.
+    stmts: Vec<Span>,
 }
 
 impl Parser {
     fn peek(&self) -> &Tok {
-        &self.tokens[self.at].0
+        &self.tokens[self.at].tok
     }
 
     fn pos(&self) -> Pos {
-        self.tokens[self.at].1
+        self.tokens[self.at].pos
     }
 
     fn next(&mut self) -> (Tok, Pos) {
-        let t = self.tokens[self.at].clone();
-        if t.0 != Tok::End {
+        let (tok, pos) = (self.peek().clone(), self.pos());
+        if tok != Tok::End {
             self.at += 1;
         }
-        t
+        (tok, pos)
     }
 
     fn is_sym(&self, sym: &str) -> bool {
@@ -316,10 +345,23 @@ impl Parser {
         Ok(out)
     }
 
-    fn file(mut self) -> Result<Vec<Decl>> {
+    /// The byte range from token `first` to the last token read.
+    fn span_from(&self, first: usize) -> Span {
+        Span { start: self.tokens[first].span.start, end: self.tokens[self.at - 1].span.end }
+    }
+
+    fn file(mut self) -> Result<Vec<Declared>> {
         let mut decls = vec![];
         while *self.peek() != Tok::End {
-            decls.push(self.decl()?);
+            let first = self.at;
+            let decl = self.decl()?;
+            let mut head = self.span_from(first);
+            if matches!(decl, Decl::Constructor { .. } | Decl::Endpoint { .. }) {
+                let open = (first..self.at).find(|i| self.tokens[*i].tok == Tok::Sym("{")).expect("a body was parsed");
+                head.end = self.tokens[open - 1].span.end;
+            }
+            let (params, stmts) = (std::mem::take(&mut self.params), std::mem::take(&mut self.stmts));
+            decls.push(Declared { decl, head, params, stmts });
         }
         Ok(decls)
     }
@@ -408,9 +450,12 @@ impl Parser {
             if !out.is_empty() {
                 self.expect_sym(",")?;
             }
+            let first = self.at;
             let name = self.name("a parameter name")?;
             self.expect_sym(":")?;
-            out.push(Param { name, ty: self.ty()? });
+            let ty = self.ty()?;
+            self.params.push(Labelled { label: name.text.clone(), span: self.span_from(first) });
+            out.push(Param { name, ty });
         }
         Ok(out)
     }
@@ -424,7 +469,35 @@ impl Parser {
         Ok(out)
     }
 
+    /// One statement. Its range joins `stmts`.
     fn stmt(&mut self) -> Result<Stmt> {
+        if self.is_word("if") {
+            return self.if_stmt();
+        }
+        let first = self.at;
+        let stmt = self.simple_stmt()?;
+        self.stmts.push(self.span_from(first));
+        Ok(stmt)
+    }
+
+    /// An `if`. Its range ends with its condition and joins `stmts` before those of its arms.
+    fn if_stmt(&mut self) -> Result<Stmt> {
+        let first = self.at;
+        self.next();
+        let cond = self.cond()?;
+        self.stmts.push(self.span_from(first));
+        let then_stmts = self.block()?;
+        let else_stmts = if self.is_word("else") {
+            self.next();
+            self.block()?
+        } else {
+            vec![]
+        };
+        Ok(Stmt::If { cond, then_stmts, else_stmts })
+    }
+
+    /// A statement that holds no other statement.
+    fn simple_stmt(&mut self) -> Result<Stmt> {
         let pos = self.pos();
         if self.is_word("let") {
             self.next();
@@ -466,18 +539,6 @@ impl Parser {
             self.next();
             return Ok(Stmt::Require(self.cond()?));
         }
-        if self.is_word("if") {
-            self.next();
-            let cond = self.cond()?;
-            let then_stmts = self.block()?;
-            let else_stmts = if self.is_word("else") {
-                self.next();
-                self.block()?
-            } else {
-                vec![]
-            };
-            return Ok(Stmt::If { cond, then_stmts, else_stmts });
-        }
         if self.is_word("emit") {
             self.next();
             let event = self.name("an event name")?;
@@ -514,7 +575,7 @@ impl Parser {
 
     /// Whether a value and a `.` come next, which start an external call.
     fn is_external_call(&self) -> bool {
-        matches!(self.tokens.get(self.at + 1), Some((Tok::Sym("."), _)))
+        matches!(self.tokens.get(self.at + 1), Some(Token { tok: Tok::Sym("."), .. }))
     }
 
     /// `target.name(…)`.

@@ -149,7 +149,7 @@ fn code_block(main: &[S], funcs: &[Func], helpers: &Helpers, export: Option<&Exp
         lines.extend(f.lines());
     }
     if let Some(export) = export {
-        lines.extend(functions(export, |f| reached.contains(format!("item_{}", f.name()).as_str()), &[]));
+        lines.extend(functions(export, |f| reached.contains(format!("item_{}", f.name()).as_str()), &[], None));
     }
     for (_, text) in helpers.0.iter().filter(|(name, _)| reached.contains(name.as_str())) {
         lines.push(String::new());

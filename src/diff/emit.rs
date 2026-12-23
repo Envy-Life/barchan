@@ -1688,7 +1688,7 @@ mod tests {
                 let Wrapper::Contract(contract_plan) = Wrapper::parse(plan_json.as_bytes()).expect("parse plan") else {
                     panic!("expected version 2 contract plan");
                 };
-                plan::lower(&contract_plan, &parsed).expect("lower plan");
+                plan::lower(&contract_plan, &parsed, None).expect("lower plan");
             }
         }
     }

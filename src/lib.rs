@@ -28,6 +28,7 @@ pub(crate) mod declare;
 pub mod diagnostics;
 pub mod diff;
 pub mod evmtest;
+pub mod foundry;
 pub mod guard;
 pub mod inputs;
 pub mod lang;

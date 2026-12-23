@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 
 use crate::codegen::abi::{Abi, AbiType};
 use crate::codegen::{self, yul};
+use crate::declare;
 use crate::mir::export::{self, Export};
 use crate::mir::ir::Function;
 use crate::mir::validate::validate_export;
@@ -218,6 +219,7 @@ pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Published>
     publish(&dir, &files, Proved::of(&manifest))?;
     Ok(Published {
         dir,
+        source_digest: source_digest(&manifest, export),
         profile: opts.profile,
         export: export.clone(),
         wrapper: wrapper.map(|w| w.wrapper.clone()),
@@ -312,6 +314,12 @@ fn source_item(f: &Function) -> Value {
 /// The exported MIR items, in export order, as schema 3 records them under `mir.items`.
 pub(crate) fn source_items(export: &Export) -> Value {
     export.functions.iter().map(source_item).collect()
+}
+
+/// The digest that `manifest` records for the `CONTRACT` of `export`'s crate, if any.
+fn source_digest(manifest: &Value, export: &Export) -> Option<String> {
+    let source_key = format!("{}/{}", export.package(), declare::FILE);
+    manifest["inputs"][source_key]["sha256"].as_str().map(str::to_owned)
 }
 
 /// The pure function entries as schema 2 records them under `functions`.
@@ -514,7 +522,7 @@ fn refuse_program(manifest: &Value, dir: &Path) -> Result<()> {
     ensure!(
         manifest["schema"] != SCHEMA_5,
         "{} holds a program ({SCHEMA_5}): its own functions have no proof and no independent oracle, so only \
-         `build`, `check`, `status` and `trace` read it",
+         `build`, `check`, `status`, `trace` and `foundry-artifact` read it",
         dir.display()
     );
     Ok(())
@@ -841,6 +849,8 @@ pub struct Published {
     pub abi: Abi,
     pub creation: Vec<u8>,
     pub runtime: Vec<u8>,
+    /// The SHA-256 of the crate's `CONTRACT`, if `build.json` records it. A build configured by `EVM.json` does not.
+    pub source_digest: Option<String>,
     build_json_sha256: String,
     solc_version: Option<String>,
     yul: String,
@@ -869,6 +879,7 @@ impl Published {
         };
         Ok(Self {
             dir: loaded.dir.clone(),
+            source_digest: source_digest(manifest, &export),
             profile,
             export,
             wrapper,
@@ -879,6 +890,11 @@ impl Published {
             solc_version: manifest["tools"]["solc"].as_str().map(str::to_owned),
             yul: source,
         })
+    }
+
+    /// The published Yul, which is also what the translator generates from `mir.txt` and the wrapper.
+    pub fn yul(&self) -> &str {
+        &self.yul
     }
 
     pub fn built(&self) -> Built {

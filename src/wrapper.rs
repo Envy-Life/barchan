@@ -93,6 +93,22 @@ impl WrapperFile {
         let wrapper = Wrapper::parse(&bytes)?;
         Ok(WrapperFile { wrapper, source: Source::Json, source_bytes: bytes.clone(), bytes })
     }
+
+    /// RFC 0017: the plan that declarations read from `path` describe, with the `EVM.json` published for it.
+    pub fn from_declared(source_bytes: Vec<u8>, path: &Path) -> Result<WrapperFile> {
+        let text = std::str::from_utf8(&source_bytes).with_context(|| format!("{} is not UTF-8", path.display()))?;
+        let plan = declare::parse(text).with_context(|| format!("invalid declarations {}", path.display()))?;
+        let mut bytes = serde_json::to_vec_pretty(&plan.file_json()).expect("a JSON value serializes");
+        bytes.push(b'\n');
+        // The published EVM.json must read back as the plan that is compiled.
+        let wrapper = Wrapper::Contract(plan);
+        let published = Wrapper::parse(&bytes)
+            .with_context(|| format!("the {FILE} generated from {} does not parse", path.display()))?;
+        if published != wrapper {
+            bail!("the {FILE} generated from {} reads back as a different plan", path.display());
+        }
+        Ok(WrapperFile { wrapper, bytes, source: Source::Declared, source_bytes })
+    }
 }
 
 impl Wrapper {
@@ -178,18 +194,7 @@ impl Wrapper {
                 .map(Some)
                 .with_context(|| format!("invalid wrapper {}", path.display()));
         }
-        let text = std::str::from_utf8(&source_bytes).with_context(|| format!("{} is not UTF-8", path.display()))?;
-        let plan = declare::parse(text).with_context(|| format!("invalid declarations {}", path.display()))?;
-        let mut bytes = serde_json::to_vec_pretty(&plan.file_json()).expect("a JSON value serializes");
-        bytes.push(b'\n');
-        // The published EVM.json must read back as the plan that is compiled.
-        let wrapper = Wrapper::Contract(plan);
-        let published = Wrapper::parse(&bytes)
-            .with_context(|| format!("the {FILE} generated from {} does not parse", path.display()))?;
-        if published != wrapper {
-            bail!("the {FILE} generated from {} reads back as a different plan", path.display());
-        }
-        Ok(Some(WrapperFile { wrapper, bytes, source: Source::Declared, source_bytes }))
+        WrapperFile::from_declared(source_bytes, &path).map(Some)
     }
 
     /// The configuration as recorded in `build.json`.

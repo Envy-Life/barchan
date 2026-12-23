@@ -64,13 +64,17 @@
 //! `div_check`. `divmod` names nothing else: no item, field, event, parameter or local may take it, though an
 //! endpoint may.
 
+pub(crate) mod origins;
 mod resolve;
 mod syntax;
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use anyhow::Result;
 
+use self::origins::{BodyOrigins, Labelled, Origins, Span};
+use self::syntax::{Decl, Declared, Stmt};
 use crate::contract::Plan;
 
 /// The declarations' file name, in the crate's directory.
@@ -92,7 +96,49 @@ impl fmt::Display for Pos {
 /// Parses and resolves a whole `CONTRACT` file. Errors start with the line and column of the offending token
 /// and, for a conflict, name where the other declaration is.
 pub fn parse(text: &str) -> Result<Plan> {
-    resolve::resolve(syntax::parse(text)?)
+    Ok(parse_with_origins(text)?.0)
+}
+
+/// `parse`, with where each part of the plan is written (RFC 0029).
+pub(crate) fn parse_with_origins(text: &str) -> Result<(Plan, Origins)> {
+    let mut origins = Origins {
+        file: Span { start: 0, end: text.len() },
+        items: BTreeMap::new(),
+        externs: BTreeMap::new(),
+        events: vec![],
+        constructor: None,
+        endpoints: vec![],
+    };
+    let mut decls = vec![];
+    for Declared { decl, head, params, stmts } in syntax::parse(text)? {
+        match &decl {
+            Decl::Item { name, .. } => {
+                origins.items.insert(name.text.clone(), head);
+            }
+            Decl::Extern { name, .. } => {
+                origins.externs.insert(name.text.clone(), head);
+            }
+            Decl::Event { fields, .. } => {
+                origins.events.push(fields.iter().map(|f| f.label.text.clone()).collect());
+            }
+            Decl::Constructor { body, .. } => {
+                origins.constructor = Some(body_origins(head, params, stmts, body));
+            }
+            Decl::Endpoint { body, .. } => origins.endpoints.push(body_origins(head, params, stmts, body)),
+            Decl::Storage { .. } => {}
+        }
+        decls.push(decl);
+    }
+    Ok((resolve::resolve(decls)?, origins))
+}
+
+/// The origins of `body` from its statements' spans, of which a final `return` is the last but no step.
+fn body_origins(head: Span, params: Vec<Labelled>, mut stmts: Vec<Span>, body: &[Stmt]) -> BodyOrigins {
+    let end = match body.last() {
+        Some(Stmt::Return { .. }) => stmts.pop().expect("one span per statement"),
+        _ => head,
+    };
+    BodyOrigins { head, params, steps: stmts, end }
 }
 
 #[cfg(test)]

@@ -281,7 +281,7 @@ pub enum Step {
 
 impl Step {
     /// The values this step itself uses, not those of a branch's arms.
-    fn values(&self) -> Vec<&PlanValue> {
+    pub(crate) fn values(&self) -> Vec<&PlanValue> {
         match self {
             Step::Call { args, .. } | Step::Emit { args, .. } => args.iter().collect(),
             Step::Require(c) | Step::Branch { condition: c, .. } => c.values(),
