@@ -318,18 +318,9 @@ impl Host<'_, '_, '_> {
         self.run.world.load(Region::Persistent, self.cx.this, &slot)
     }
 
-    pub fn load_transient(&self, slot: Word) -> Word {
-        self.run.world.load(Region::Transient, self.cx.this, &slot)
-    }
-
     /// Fails in a static call.
     pub fn store(&mut self, slot: Word, word: Word) -> Result<(), Halt> {
         Ok(self.run.store(self.cx, Region::Persistent, slot, word)?)
-    }
-
-    /// Fails in a static call.
-    pub fn store_transient(&mut self, slot: Word, word: Word) -> Result<(), Halt> {
-        Ok(self.run.store(self.cx, Region::Transient, slot, word)?)
     }
 
     /// Fails in a static call.

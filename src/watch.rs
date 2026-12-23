@@ -254,12 +254,6 @@ impl Default for WatchConfig {
     }
 }
 
-/// Polls `target` until its content snapshot differs from `previous`, then waits for rapid edits to settle.
-pub fn wait_for_change(target: &WatchTarget, previous: &Snapshot, config: &WatchConfig) -> Result<Snapshot> {
-    let mut cache = StatCache::default();
-    wait_for_change_cached(target, previous, config, &mut cache)
-}
-
 /// Polls `target` using `cache` until its content snapshot differs from `previous`, then settles rapid edits.
 pub fn wait_for_change_cached(
     target: &WatchTarget,
@@ -274,12 +268,6 @@ pub fn wait_for_change_cached(
             return settle_from_cached(target, current, config.debounce, cache);
         }
     }
-}
-
-/// Waits until two snapshots separated by `debounce` agree, coalescing rapid bursts of writes.
-pub fn settle_from(target: &WatchTarget, current: Snapshot, debounce: Duration) -> Result<Snapshot> {
-    let mut cache = StatCache::default();
-    settle_from_cached(target, current, debounce, &mut cache)
 }
 
 /// Waits until two cached snapshots separated by `debounce` agree, coalescing rapid bursts of writes.
