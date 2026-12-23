@@ -15,6 +15,7 @@ use crate::compat::case::{Barchan, Case, Component, DeclaredSource, Observable, 
 use crate::compat::judge::{Failure, FailureClass, Outcome, Runner, bare_paths};
 use crate::compat::reduce;
 use crate::compat::suite::Loaded;
+use crate::diagnostics::KnownFailure;
 use crate::tools::solc::{self, Profile};
 use crate::tools::{ScratchDir, anvil};
 
@@ -372,11 +373,20 @@ pub struct Reproduced {
 /// Runs the replay in `file`, which needs nothing else but the pinned tools, and returns what it showed. Fails
 /// unless the same sources compile to the same code and fail again in every recorded field.
 pub fn replay(file: &Path, solc: &Path, anvil_path: &Path) -> Result<Reproduced> {
-    let r = Replay::read(file)?;
-    let case = r.case().with_context(|| file.display().to_string())?;
+    let read = || {
+        let r = Replay::read(file)?;
+        let case = r.case()?;
+        let profile = Profile::parse(&r.profile).with_context(|| format!("unknown profile `{}`", r.profile))?;
+        Ok((r, case, profile))
+    };
+    let (r, case, profile) = read().map_err(|e: anyhow::Error| {
+        e.context(KnownFailure::config(
+            format!("cannot replay {}", file.display()),
+            "Pass an unchanged `barchan.compat-replay/1` file that this version of `barchan compat` wrote.",
+        ))
+    })?;
     solc::check_version(solc)?;
     anvil::check_version(anvil_path)?;
-    let profile = Profile::parse(&r.profile).with_context(|| format!("unknown profile `{}`", r.profile))?;
     let scratch = ScratchDir::new("barchan-compat-")?;
     let dir = scratch.path();
     for (name, text) in &r.files {

@@ -274,21 +274,75 @@ pub fn selectors(program: &Program) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The types of the function's parameters, which tell overloads apart, as `(uint256,Side)`.
-pub fn parameter_types(program: &Program, f: FnId) -> String {
-    let types: Vec<String> = params(&program.functions[f]).map(|(_, ty)| program.internal_name(ty)).collect();
+/// The type as solc labels it, with the file of each struct, enum or contract that `needs_file`, as in
+/// `struct shapes.barchan:Pair[2]`.
+fn type_label(program: &Program, ty: &Ty, needs_file: &dyn Fn(&Ty) -> bool) -> String {
+    let file = match ty {
+        Ty::Array(element, len) => return format!("{}[{len}]", type_label(program, element, needs_file)),
+        Ty::List(element) => return format!("{}[]", type_label(program, element, needs_file)),
+        Ty::Map(key, value) => {
+            let [key, value] = [key, value].map(|ty| type_label(program, ty, needs_file));
+            return format!("mapping({key} => {value})");
+        }
+        Ty::Struct(i) => program.structs[*i].file,
+        Ty::Enum(i) => program.enums[*i].file,
+        Ty::Contract(i) => program.contracts[*i].file,
+        _ => return program.internal_name(ty),
+    };
+    let label = program.internal_name(ty);
+    match label.split_once(' ') {
+        Some((kind, name)) if needs_file(ty) => format!("{kind} {}:{name}", program.sources.files[file].path),
+        _ => label,
+    }
+}
+
+fn type_labels(program: &Program, f: FnId, needs_file: &dyn Fn(&Ty) -> bool) -> String {
+    let types: Vec<String> = params(&program.functions[f]).map(|(_, ty)| type_label(program, ty, needs_file)).collect();
     format!("({})", types.join(","))
+}
+
+/// The types of the function's parameters, each struct, enum and contract with its file. No other function of the same
+/// name and file has these.
+pub fn located_parameter_types(program: &Program, f: FnId) -> String {
+    type_labels(program, f, &|_| true)
+}
+
+/// The types of the function's parameters by their names alone, which overloads may share.
+pub fn short_parameter_types(program: &Program, f: FnId) -> String {
+    type_labels(program, f, &|_| false)
+}
+
+/// The types of the function's parameters, which tell overloads apart, as `(uint256,enum Side)`. If another overload has
+/// types of the same names from other files, those that share a name also have their files.
+pub fn parameter_types(program: &Program, f: FnId) -> String {
+    let types = short_parameter_types(program, f);
+    let base = overloaded_name(&program.functions[f]);
+    let clashes = |g: FnId| {
+        g != f && overloaded_name(&program.functions[g]) == base && short_parameter_types(program, g) == types
+    };
+    if !(0..program.functions.len()).any(clashes) {
+        return types;
+    }
+    let mut labels: BTreeMap<String, usize> = BTreeMap::new();
+    let declared = (0..program.structs.len()).map(Ty::Struct).chain((0..program.enums.len()).map(Ty::Enum));
+    for ty in declared.chain((0..program.contracts.len()).map(Ty::Contract)) {
+        *labels.entry(program.internal_name(&ty)).or_default() += 1;
+    }
+    type_labels(program, f, &|ty| labels[&program.internal_name(ty)] > 1)
+}
+
+/// The function's name without the number that tells overloads apart.
+fn overloaded_name(f: &Function) -> &str {
+    f.name.split("$$").next().unwrap_or_default()
 }
 
 /// The function's name in a manifest or report. An overloaded one has its parameter types, as in `Token.mint(uint256)`,
 /// in place of the number that the checker gives each overload after the first, as in `Token.mint$$2`.
 fn function_name(program: &Program, f: FnId) -> String {
-    fn base(f: &Function) -> &str {
-        f.name.split("$$").next().unwrap_or_default()
-    }
     let function = &program.functions[f];
-    let name = base(function);
-    let is_overload = name != function.name || program.functions.iter().filter(|g| base(g) == name).count() > 1;
+    let name = overloaded_name(function);
+    let is_overload =
+        name != function.name || program.functions.iter().filter(|g| overloaded_name(g) == name).count() > 1;
     if is_overload { format!("{name}{}", parameter_types(program, f)) } else { name.to_owned() }
 }
 
@@ -516,9 +570,9 @@ pub fn coverage(program: &Program, items: &str) -> Value {
     let item_names: Vec<&str> = program.items.iter().map(|i| i.name.as_str()).collect();
     let functions: Vec<String> = function_names(program).collect();
     let mut program_code = json!({ "status": "unproved", "functions": functions });
-    let mut children: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    let mut children: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
     for child in created(program) {
-        children.entry(&child.name).or_default().extend(child.functions.iter().map(|f| f.name.as_str()));
+        children.entry(&child.name).or_default().extend(function_names(child));
     }
     if !children.is_empty() {
         program_code["children"] = json!(children);

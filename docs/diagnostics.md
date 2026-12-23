@@ -17,7 +17,7 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 | `barchan.portable-evidence/2` | The same for a `.barchan` program | The bundle of a program: `artifact_files`, `specification` (`{ "file", "sha256" }`, or `null` without a `SPEC`), `proof_files` (`null` without `--proof`) and the five identities |
 | `barchan.verification/1` | `barchan verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
 
-Two commands also write files with schemas of their own. `foundry-artifact --out` writes `barchan.foundry-artifact/1`, which [`src/foundry.rs`](../src/foundry.rs) describes. `compat --out` writes `barchan.compat-report/1` as `report.json`, and a `barchan.compat-replay/1` file for each failure; the [suite's README](../compat/README.md#run-it) says what a run writes.
+Two commands also write files with schemas of their own. `foundry-artifact --out` writes `barchan.foundry-artifact/2`, which [`src/foundry.rs`](../src/foundry.rs) describes. `compat --out` writes `barchan.compat-report/1` as `report.json`, and a `barchan.compat-replay/1` file for each failure; the [suite's README](../compat/README.md#run-it) says what a run writes.
 
 ---
 
@@ -65,7 +65,7 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | Command | `result` fields |
 | --- | --- |
 | `init` | `{ "dir", "name", "created": string[] }` |
-| `status` | `{ "project", "status", "dir", "proof_status", "changed_inputs": string[] }` |
+| `status` | `{ "project", "status", "dir", "proof_status", "changed_inputs": string[] }`, and `outdated` or `unproved` where [they apply](#artifact-status-semantics) |
 | `build`, `translate` | `{ "crate", "target", "dir", "functions": [{ "signature", "selector" }], "creation_len", "runtime_len" }` |
 | `build`, `translate --program` of a program | The same with `name` as `crate`, plus `{ "contract", "proof_status", "coverage" }` |
 | `check` | `{ "name", "contract", "linearization", "storage", "endpoints", "constructor", "functions", "coverage" }`, as `build.json` records them. Each entry of `functions` has the digest of its text (`sha256`) and of its meaning (`meaning_sha256`) |
@@ -90,11 +90,21 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | --- | --- | --- |
 | A build of a `CONTRACT` | The `CONTRACT` it was built from | `CONTRACT`, or `<crate>.yul` without `--source` |
 | Any other build of a crate | Leave it out | `<crate>.yul` |
-| A program (`build/5`) | Refused as a `config_error`, because no `CONTRACT` describes a program | `<name>.yul`: a build does not record which statement each part of its Yul came from |
+| A program (`build/6`) | Refused as a `config_error`, because no `CONTRACT` describes a program | `<name>.yul`: a build does not record which statement each part of its Yul came from |
 
 A build of a `CONTRACT` records its digest, and `--source` must be that exact file: even an edited comment is refused, because the maps point into the text. A contract built from `EVM.json` records none. Then `--source` need only declare the published contract, so a file whose parameters or event fields have other names is accepted and mislabels the ABI. Human output then says that the names are `UNCHECKED`; the JSON result does not. `--out` may not be the `--source` file.
 
-A program's `storageLayout` lists the fields of the contract and its bases in slot order, one field to a slot, whether the program [chooses the slot](language.md#contracts) or not. An `enum` parameter or field has the ABI type `uint8` and a contract the type `address`. `internalType` or the layout's `label` names it, as in solc. The ABI also lists `receive`, `fallback` and the errors, and gives each function's and the constructor's `stateMutability`.
+A program's `storageLayout` lists the fields of the contract and its bases in slot order, whether the program [chooses the slot](language.md#contracts) or not. Its `layoutRule` says how a slot holds them: `"packed"` as in Solidity, `"whole"` with one field to a slot, where a short `intN` or `bytesN` fills the slot and its entry has `"packing": "whole"`, or `"either"` if the program names no rule because both store its fields alike. A `CONTRACT`'s layout is `"whole"`. An `enum` parameter or field has the ABI type `uint8` and a contract the type `address`. `internalType` or the layout's `label` names it, as in solc. The ABI also lists `receive`, `fallback` and the errors, and gives each function's and the constructor's `stateMutability`.
+
+`barchan check --layout FILE` reads the layout by its rule:
+
+| `FILE` | Rule |
+| --- | --- |
+| `barchan.foundry-artifact/2` | Its `layoutRule` |
+| `barchan.foundry-artifact/1` with a `transientStorageLayout` | As the file says: every field that fills its slot is marked |
+| `barchan.foundry-artifact/1` without one, which an older Barchan or a `CONTRACT` gave | Every field fills its slot. The file lists each `bytesN` in a mapping as `bytes32`, so such a field is a change unless it still holds `bytes32`: compare with the artifact directory instead |
+| The output of solc or Forge | Packed |
+| Another Barchan schema, or a bare layout of a Yul file without a `layoutRule` | Refused as a `config_error` |
 
 ---
 
@@ -155,14 +165,14 @@ Every process exit code in `0..=10` and every `diagnostic.category` value is sta
 | `3` | `toolchain_config` | Toolchain setup, submodule checkout, `rattle/setup.bazelrc`, or Bazel module preflight failed, or Bazel could not compile the Rattle tools. |
 | `4` | `syntax_error` | Lexing, parsing or type-checking failed on Rattle source, `CONTRACT` declarations, or JSON input. |
 | `4` | `program_error` | A `.barchan` program does not compile. `location` names the file, line and column, and `cause` includes the notes. |
-| `4` | `config_error` | Contract configuration, declaration resolution, manifest validation or test input files (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`) are invalid. |
+| `4` | `config_error` | Contract configuration, declaration resolution, manifest validation or test input files (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`) are invalid, or an input that a command names (a project, an artifact directory, an export, an evidence bundle, a suite or a replay file) is missing or is not what the command reads. |
 | `5` | `proof_failure` | Rattle source proof, verdict MIR binding or proof-provider check failed. |
 | `5` | `guard_proof_failure` | Generated Rattle guard proof failed because the EVM guard admits inputs outside the source function's `requires` precondition. |
 | `6` | `validation_error` | MIR validation rejected an unsupported operation, type or control-flow shape. |
 | `7` | `codegen_error` | Yul code generation or `solc` compilation failed. |
-| `8` | `test_failure` | Host interpreter run, Anvil EVM test assertions, independent verification claim checks (`barchan verify`), or differential/replay equivalence checks (`diff`, `replay`) failed. |
+| `8` | `test_failure` | Host interpreter run, Anvil EVM test assertions, independent verification claim checks (`barchan verify`), or differential/replay equivalence checks (`diff`, `replay`) failed. The check ran: an input that cannot be read is a `config_error`. |
 | `9` | `init_conflict` | `barchan init` refused to overwrite existing files or conflicting paths; no files were modified. |
-| `10` | `artifact_conflict` | Publication or verification refused an unsafe overwrite (such as `translate` over a `proved` directory), a record inside an artifact directory, or a tampered artifact digest; or `barchan evidence` found no build, a stale one, or one for another profile. |
+| `10` | `artifact_conflict` | Publication or verification refused an unsafe overwrite (such as `translate` over a `proved` directory), an output inside an artifact directory, an artifact directory that was altered, or one that [another version of Barchan](#artifact-status-semantics) built; or `barchan evidence` found no build, a stale one, or one for another profile. |
 
 ## Pipeline stages
 
@@ -199,6 +209,7 @@ The `artifacts` object reports the freshness of `<out>/<crate>/` relative to cur
 | `proof_status` | string or `null` | `proof.status` recorded in `build.json` (`"proved"`, `"unchecked"`, or `"unproved"` for a program that declares no proved function), or `null` if absent/unreadable. |
 | `changed_inputs` | array of strings | Project-relative input or output files whose digests differ from `build.json` (sorted, deduplicated). For standalone projects, changes to the generated `BUILD.bazel` are mapped back to `"barchan.json"`. |
 | `preserved` | boolean | Whether an existing published build was left untouched on disk. |
+| `outdated` | string | Only for a program that another version of Barchan built: that it did, and how to go on. `status` repeats it in `result`. |
 | `unproved` | string | Only for a program: what `proof_status` leaves unproved, and, for a `proved` build read from disk, that its proofs were [not checked again](#recorded-proofs). `status` repeats it in `result`. |
 
 Status meanings:
@@ -209,6 +220,7 @@ Status meanings:
   - When a build fails after an earlier good build, `status` is `"stale"`, `preserved` is `true`, and `changed_inputs` lists what changed since that good build.
   - On `barchan status`, if an output file inside `<out>/<crate>/` was deleted or tampered with, `status` is `"stale"`, `changed_inputs` includes that output filename, and `preserved` is `false`.
   - A program's build must also follow from its own `sources.json` and `mir.txt`. If it doesn't, `status` is `"stale"`, `changed_inputs` includes `"build.json"`, `preserved` is `false`, `proof_status` is `null` and `unproved` is absent.
+  - A program's build with an older schema, such as `barchan.build/5`, is `"stale"` with `outdated` set. It may be intact, so `"build.json"` is not in `changed_inputs`. Every command that reads what such a build says refuses it as an `artifact_conflict`: build the program again with this version. `barchan check --layout <dir>` still reads its storage, so compare the storage first if the program is deployed.
   - `translate --program` records only the `.barchan` files and the export, so a later edit to the items' crate doesn't make its output stale.
 
 **Non-mutation guarantee:** Publication writes to a staging directory and renames it into `<out>/<crate>/` only after every stage succeeds. A failed `build`, `test`, `translate`, or `watch` cycle never mutates or deletes an existing `<out>/<crate>/`. In addition, an unchecked `translate`, and a `build` of a program without items, refuses to overwrite an existing `proved` directory and exits with code `10` (`artifact_conflict`). By the same rule a program with items, whose proofs cover only those items, refuses to overwrite the `proved` build of a plan, wrapper or pure crate. `build` checks this before it proves anything.
@@ -221,13 +233,14 @@ To check a directory, build the same sources again with the same `--profile` and
 
 ## Trace
 
-`barchan trace <artifact_dir> <function>` reads a program's build and checks it against its own sources first. A name is looked up as a whole function name (`Contract.function`), then as an item, then as the last part of a function's name. Write `file:name` when several files declare a function of that name.
+`barchan trace <artifact_dir> <function>` reads a program's build and checks it against its own sources first. A name is looked up as a whole function name (`Contract.function`), then as an item, then as the last part of a function's name. Write `file:name` when several files declare a function of that name, and add the parameter types to tell overloads apart, as in `Vault.f(uint8)`. If two types of overloads share a name, their files are part of it: `Top.f(struct b.barchan:S)`. `build.json` and `check` list functions by these names, and the error for an ambiguous name lists names that each lead to one function.
 
 | Field | Description |
 | --- | --- |
 | `build.unproved` | As in [`artifacts`](#artifact-status-semantics): what is unproved, and that recorded proofs were [not checked again](#recorded-proofs). |
 | `build.bytecode` | `{ "status", "note" }`. `"reproduced"` if the pinned solc compiled the published Yul to exactly this bytecode, or `"not checked"` if that solc isn't available. A difference is an `artifact_conflict`. |
-| `implementation` | `function`, `file` and `line`, with `sha256` of the declaration's text and `meaning_sha256` of its checked form and that of everything it calls. Comments and line numbers don't change the meaning. |
+| `reached_from` | The signatures of the entry points that run it, and `receive`, `fallback` and `constructor`. For an item, the entry points of the contracts that the program creates follow, each after its contract: `Kid.constructor`. |
+| `implementation` | `function` as `functions` in `build.json` lists it, `file` and `line`, with `sha256` of the declaration's text and `meaning_sha256` of its checked form and that of everything it calls. Comments and line numbers don't change the meaning. |
 | `proof` | `"unproved"` for a program's function. For an item, `"recorded as proved, not checked again"` or `"unchecked"`. |
 | `source.function`, `source.meaning` | With `--source`: whether the text and the meaning are `"same"`, `"changed"` or `"not reached"` now. |
 | `source.changed_calls` | The functions it reaches whose own text or meaning changed. |
@@ -235,7 +248,7 @@ To check a directory, build the same sources again with the same `--profile` and
 | `source.program`, `source.changed_files` | Whether any `.barchan` file changed, and which. |
 | `source.current_implementation`, `source.sources_sha256` | The function and the digest of all sources now. |
 
-An unknown or ambiguous name is a `usage` error, a directory without a program's build is a `config_error`, and a changed build is an `artifact_conflict`.
+An unknown or ambiguous name is a `usage` error, a directory without a program's build is a `config_error`, and a changed build, or one by another version of Barchan, is an `artifact_conflict`.
 
 ## Verification layer
 

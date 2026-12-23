@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::ensure_outside_dir;
 use super::identities::{CanonicalIdentities, compute_identities_from_loaded};
 use crate::artifacts::{self, LoadedArtifactDir, LoadedFile, PROVED, Published};
+use crate::diagnostics::KnownFailure;
 use crate::lang::publish::UNPROVED;
 use crate::project::{self, Freshness};
 use crate::tools::solc::Profile;
@@ -58,49 +59,54 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
     let is_program = wrapper::is_program(opts.project_dir)?;
     ensure!(
         is_program || opts.proof.is_none(),
-        "--proof packages a proof of a program's {SPEC_FILE}, and {} is not a program",
-        opts.project_dir.display()
+        KnownFailure::config(
+            format!(
+                "--proof packages a proof of a program's {SPEC_FILE}, and {} is not a program",
+                opts.project_dir.display()
+            ),
+            "Leave out --proof. `barchan verify` proves a plan or a pure contract without a saved proof.",
+        )
     );
     let inspected = project::inspect_target(opts.project_dir, opts.build_out_root, Some(opts.profile), false)?;
     let crate_name = inspected.name;
     let artifact_dir = inspected.artifact_dir;
     let status = inspected.status;
 
+    let build = format!("Run `barchan build --profile {}`, then package its evidence.", opts.profile);
     match status.status {
         Freshness::Absent => {
-            bail!(
-                "no published artifacts at {}; run `barchan build --profile {}` before packaging evidence",
-                artifact_dir.display(),
-                opts.profile.name()
-            );
+            bail!(KnownFailure::conflict(format!("no published artifacts at {}", artifact_dir.display()), build));
         }
         Freshness::Stale => {
+            // It fails with what is wrong, if this version can't read the build at all.
+            artifacts::read_digests(&artifact_dir)?;
             if status.changed_inputs.as_slice() == ["profile"]
                 && let Ok(manifest) = project::load_build_json(&artifact_dir)
                 && let Ok(built_profile) = artifacts::profile_of(&manifest)
                 && built_profile != opts.profile
             {
-                bail!(
-                    "artifacts at {} hold a `{}` build while `--profile {}` was requested; \
-                     run `barchan evidence --profile {}` to package the existing build, or \
-                     `barchan build --profile {}` first",
-                    artifact_dir.display(),
-                    built_profile.name(),
-                    opts.profile.name(),
-                    built_profile.name(),
-                    opts.profile.name()
-                );
+                bail!(KnownFailure::conflict(
+                    format!(
+                        "artifacts at {} hold a `{built_profile}` build while `--profile {}` was requested",
+                        artifact_dir.display(),
+                        opts.profile
+                    ),
+                    format!(
+                        "Run `barchan evidence --profile {built_profile}` to package the existing build, or \
+                         `barchan build --profile {}` first.",
+                        opts.profile
+                    ),
+                ));
             }
             let changed = if status.changed_inputs.is_empty() {
                 "build.json".to_owned()
             } else {
                 status.changed_inputs.join(", ")
             };
-            bail!(
-                "artifacts at {} are stale (changed: {changed}); run `barchan build --profile {}` before packaging evidence",
-                artifact_dir.display(),
-                opts.profile.name()
-            );
+            bail!(KnownFailure::conflict(
+                format!("artifacts at {} are stale (changed: {changed})", artifact_dir.display()),
+                build,
+            ));
         }
         Freshness::Current => {}
     }
@@ -108,17 +114,22 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
     // A program without items is `unproved`: Rattle had nothing to prove.
     let without_items = is_program && status.proof_status.as_deref() == Some(UNPROVED);
     if status.proof_status.as_deref() != Some(PROVED) && !without_items {
-        bail!(
-            "artifacts at {} have proof.status `{}`; only `{PROVED}` builds can be packaged as evidence",
-            artifact_dir.display(),
-            status.proof_status.as_deref().unwrap_or("unknown")
-        );
+        bail!(KnownFailure::conflict(
+            format!(
+                "artifacts at {} have proof.status `{}`; only `{PROVED}` builds can be packaged as evidence",
+                artifact_dir.display(),
+                status.proof_status.as_deref().unwrap_or("unknown")
+            ),
+            build,
+        ));
     }
 
     ensure!(
         opts.bundle_dir.symlink_metadata().is_err(),
-        "evidence bundle destination {} already exists; choose a fresh --out directory",
-        opts.bundle_dir.display()
+        KnownFailure::conflict(
+            format!("evidence bundle destination {} already exists", opts.bundle_dir.display()),
+            "Choose a fresh --out directory.",
+        )
     );
     ensure_outside_dir(opts.bundle_dir, &artifact_dir, "artifact directory")?;
     if is_program {
@@ -185,9 +196,10 @@ fn finish(
 fn require_regular(dir: &Path, non_regular: &[String]) -> Result<()> {
     ensure!(
         non_regular.is_empty(),
-        "refusing to package non-regular entries in {}: {}",
-        dir.display(),
-        non_regular.join(", ")
+        KnownFailure::conflict(
+            format!("refusing to package non-regular entries in {}: {}", dir.display(), non_regular.join(", ")),
+            "Remove the links and directories that no build put there.",
+        )
     );
     Ok(())
 }
@@ -211,7 +223,23 @@ pub(super) fn write_files(
 
 /// Resolves an evidence root directory as either a portable evidence bundle (containing `evidence.json`)
 /// or a raw published artifact directory (containing `build.json`), rejecting symlinks and duplicate JSON keys.
-pub(crate) fn resolve_evidence_input(evidence_root: &Path) -> Result<(Option<Value>, PathBuf)> {
+/// Returns the canonical root, the bundle's `evidence.json` and the artifact directory.
+pub(crate) fn resolve_evidence_input(path: &Path) -> Result<(PathBuf, Option<Value>, PathBuf)> {
+    let resolve = || {
+        let root = path.canonicalize()?;
+        let (bundle, artifact_dir) = resolve_in(&root)?;
+        Ok((root, bundle, artifact_dir))
+    };
+    resolve().map_err(|e: anyhow::Error| {
+        e.context(KnownFailure::config(
+            format!("cannot read evidence from {}", path.display()),
+            "Pass a bundle that `barchan evidence` wrote, or the artifact directory of a build.",
+        ))
+    })
+}
+
+/// `resolve_evidence_input` for a canonical path, without the root in the result.
+fn resolve_in(evidence_root: &Path) -> Result<(Option<Value>, PathBuf)> {
     let evidence_file = evidence_root.join("evidence.json");
     if let Ok(meta) = evidence_file.symlink_metadata() {
         ensure!(meta.file_type().is_file(), "{} must be a regular file, not a symlink", evidence_file.display());
@@ -341,6 +369,7 @@ mod tests {
 
     use super::*;
     use crate::artifacts::Options;
+    use crate::diagnostics::{Category, Stage, classify_error};
     use crate::mir::export;
     use crate::project::ProjectManifest;
     use crate::tools::solc;
@@ -394,12 +423,13 @@ mod tests {
             solc: &fake_solc,
             proof: None,
         })
-        .unwrap_err()
-        .to_string();
+        .unwrap_err();
+        let d = classify_error(Stage::Evidence, &err);
 
-        assert!(err.contains("hold a `optimized` build"), "{err}");
-        assert!(err.contains("`--profile default` was requested"), "{err}");
-        assert!(err.contains("barchan evidence --profile optimized"), "{err}");
-        assert!(err.contains("barchan build --profile default"), "{err}");
+        assert_eq!((d.category, d.stage), (Category::ArtifactConflict, Stage::Evidence));
+        assert!(d.message.contains("hold a `optimized` build"), "{d:?}");
+        assert!(d.message.contains("`--profile default` was requested"), "{d:?}");
+        assert!(d.next_action.contains("barchan evidence --profile optimized"), "{d:?}");
+        assert!(d.next_action.contains("barchan build --profile default"), "{d:?}");
     }
 }

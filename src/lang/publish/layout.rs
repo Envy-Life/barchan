@@ -1,8 +1,9 @@
 //! Where a program keeps its fields, in the form of solc's `storageLayout` and `transientStorageLayout`.
 //!
 //! The form has no place for how a value fills its slot. Under `layout whole` an `intN` or `bytesN` fills it, where
-//! Solidity uses the low bytes. So the object for such a layout has `"layoutRule": "whole"`, which solc never writes, and
-//! each field stored that way has `"packing": "whole"`. The positions are the true ones: a `bytes4` field is at byte 28,
+//! Solidity uses the low bytes. So the object for the persistent fields names the rule in `layoutRule`, which solc never
+//! writes: `packed`, `whole`, or `either` when both would do the same. Each field stored in the other form has
+//! `"packing": "whole"`. The positions are the true ones: a `bytes4` field is at byte 28,
 //! and a mapping to `bytes4` is one to `bytes32`, the padded word that is really there, with `"valueType": "bytes4"`.
 //!
 //! No AST exists. An `astId` is an index: a field's among the declared fields, or a member's in its struct. A struct's
@@ -14,9 +15,11 @@ use serde_json::{Map, Value, json};
 use crate::lang::ir::{Field, Packing, Program, Region, Ty};
 use crate::lang::layout;
 
-/// The key and value that mark a layout that is not Solidity's.
+/// The key with the name of the rule that places the persistent fields.
 pub const RULE_KEY: &str = "layoutRule";
 pub const WHOLE: &str = "whole";
+/// Every name that `rule` gives.
+pub(super) const RULES: [&str; 3] = ["packed", WHOLE, "either"];
 /// The key with the declared type of a mapping's values where the layout gives the padded word.
 pub(super) const VALUE_KEY: &str = "valueType";
 
@@ -67,8 +70,8 @@ pub fn storage_layout(program: &Program, region: Region, contract: &str) -> Valu
     entries.sort_by_key(|(slot, offset, _)| (*slot, *offset));
     let storage: Vec<Value> = entries.into_iter().map(|(_, _, entry)| entry).collect();
     let mut out = json!({ "storage": storage, "types": types.out });
-    if region == Region::Persistent && program.packing == Some(Packing::Whole) {
-        out[RULE_KEY] = WHOLE.into();
+    if region == Region::Persistent {
+        out[RULE_KEY] = rule(program).into();
     }
     out
 }
@@ -126,7 +129,7 @@ impl Types<'_> {
             word => {
                 let id = match word {
                     Ty::Enum(i) => enum_id(&program.enums[*i].name),
-                    Ty::Contract(i) => format!("t_contract({})", program.contracts[*i]),
+                    Ty::Contract(i) => format!("t_contract({})", program.contracts[*i].name),
                     _ => format!("t_{}", program.abi_name(word)),
                 };
                 let width = layout::width(word).expect("every other stored type is a word");

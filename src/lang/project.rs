@@ -29,7 +29,7 @@ pub struct Source {
 impl Source {
     /// Reads and checks the program in `dir`, and fingerprints the files it came from.
     pub fn load(dir: &Path) -> Result<Source> {
-        let dir = dir.canonicalize().with_context(|| format!("no directory at {}", dir.display()))?;
+        let dir = project::canonical_dir(dir)?;
         if !wrapper::is_program(&dir)? {
             bail!("{} has no {}; this command reads only programs", dir.display(), FILE);
         }

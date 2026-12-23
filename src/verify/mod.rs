@@ -23,6 +23,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
+use crate::diagnostics::KnownFailure;
+
 pub use crate::tools::ScratchDir;
 
 mod bundle;
@@ -46,7 +48,10 @@ pub(crate) fn ensure_outside_dir(target: &Path, forbidden_dir: &Path, label: &st
         forbidden_dir.canonicalize().with_context(|| format!("could not resolve {}", forbidden_dir.display()))?;
     let resolved = resolve_nonexistent(target)?;
     if resolved.starts_with(&forbidden) {
-        bail!("{} lies inside the {label} {}; choose a path outside it", target.display(), forbidden.display());
+        bail!(KnownFailure::conflict(
+            format!("{} lies inside the {label} {}", target.display(), forbidden.display()),
+            "Choose a path outside it.",
+        ));
     }
     Ok(())
 }

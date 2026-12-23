@@ -153,7 +153,7 @@ fn an_item_free_program_builds_without_bazel_and_claims_no_proof() {
     assert_eq!(names, ["abi.json", "build.json", "creation.hex", "runtime.hex", "sources.json", "vault.yul"]);
 
     let m = common::manifest(&dir);
-    assert_eq!(m["schema"], "barchan.build/5");
+    assert_eq!(m["schema"], "barchan.build/6");
     assert_eq!(m["proof"]["status"], "unproved");
     assert_eq!(m["linearization"], json!(["Vault", "Owned"]));
     let slots: Vec<(&str, u64)> = m["storage"]
@@ -575,6 +575,144 @@ fn a_directory_with_two_configurations_is_an_error() {
     }
 }
 
+/// The category, exit status and message of a command that fails.
+fn failure(ws: &Workspace, args: &[&str]) -> (String, i32, String) {
+    let (v, code) = ws.report(args);
+    let d = &v["diagnostic"];
+    let text = |v: &Value| v.as_str().unwrap_or_else(|| panic!("{args:?} succeeded: {d}")).to_owned();
+    (text(&d["category"]), code.unwrap(), format!("{} {}", text(&d["message"]), text(&d["next_action"])))
+}
+
+#[test]
+fn a_build_of_another_version_is_not_called_altered() {
+    let ws = vault_and_gate();
+    ws.ok(&["build", "gate"]);
+    ws.ok(&["evidence", "gate", "--out", "bundle"]);
+    let dir = ws.path("out/gate");
+    let oracle = common::example_dir("token").join("ORACLE");
+    let oracle = oracle.to_str().unwrap();
+    // Nothing else tells an old build from an altered one.
+    for dir in [&dir, &ws.path("bundle/artifacts/gate")] {
+        let mut m = common::manifest(dir);
+        m["schema"] = json!("barchan.build/5");
+        m["functions"][0].as_object_mut().unwrap().remove("meaning_sha256");
+        common::write_manifest(dir, &m);
+    }
+    let before = files(&dir);
+    for args in [
+        &["trace", "out/gate", "set"][..],
+        &["foundry-artifact", "out/gate", "--out", "gate.json"],
+        &["evidence", "gate", "--out", "new"],
+        &["verify", "gate", "--evidence", "out/gate"],
+        &["verify", "gate", "--evidence", "bundle"],
+        &["test-artifacts", "out/gate", "--oracle", oracle],
+    ] {
+        let (category, code, text) = failure(&ws, args);
+        assert_eq!((category.as_str(), code), ("artifact_conflict", 10), "{args:?}: {text}");
+        assert!(text.contains("was built by another version of Barchan"), "{args:?}: {text}");
+        assert!(text.contains("barchan build") && !text.contains("Something changed"), "{args:?}: {text}");
+    }
+    let status = ws.ok(&["status", "gate"]);
+    assert_eq!((&status["status"], &status["changed_inputs"]), (&json!("stale"), &json!([])), "{status:#}");
+    assert!(status["outdated"].as_str().unwrap().contains("barchan build"), "{status:#}");
+    assert!(ws.human(&["status", "gate"]).contains("outdated:"));
+    // It still shows whether an upgrade keeps the storage, and gives way to a new build.
+    assert_eq!(ws.ok(&["check", "gate", "--layout", "out/gate"])["upgrade"]["changes"], json!([]));
+    assert_eq!(files(&dir), before);
+    ws.ok(&["build", "gate"]);
+    let status = ws.ok(&["status", "gate"]);
+    assert_eq!((&status["status"], &status["outdated"]), (&json!("current"), &Value::Null));
+}
+
+#[test]
+fn one_mistake_has_one_category_in_every_command() {
+    let ws = vault_and_gate();
+    ws.ok(&["build", "vault"]);
+    ws.write("empty/note", "");
+    let oracle = common::example_dir("token").join("ORACLE");
+    let oracle = oracle.to_str().unwrap();
+    let config = ("config_error", 4);
+    let conflict = ("artifact_conflict", 10);
+    let check = |args: &[&str], (category, code): (&str, i32), needle: &str| {
+        let (found, status, text) = failure(&ws, args);
+        assert_eq!((found.as_str(), status), (category, code), "{args:?}: {text}");
+        assert!(text.contains(needle), "{args:?}: {text}");
+    };
+    for command in [
+        &["build", "nope"][..],
+        &["check", "nope"],
+        &["status", "nope"],
+        &["evidence", "nope", "--out", "e"],
+        &["verify", "nope", "--evidence", "out/vault"],
+    ] {
+        check(command, config, "there is no project directory at");
+    }
+    for dir in ["nope", "empty"] {
+        for command in [
+            &["trace", dir, "add"][..],
+            &["foundry-artifact", dir, "--out", "a.json"],
+            &["test-artifacts", dir, "--oracle", oracle],
+        ] {
+            check(command, config, dir);
+        }
+        check(&["verify", "vault", "--evidence", dir], config, "cannot read evidence from");
+    }
+    ws.write("bad.json", "{}");
+    for file in ["nope.json", "bad.json"] {
+        check(&["compat-replay", file], config, "cannot replay");
+        check(&["replay", file], config, file);
+    }
+    check(&["compat", "--suite", "nope", "--out", "c"], config, "the suite cannot run as asked");
+
+    check(&["evidence", "vault", "--out", "out/vault/bundle"], conflict, "out/vault");
+    check(&["foundry-artifact", "out/vault", "--out", "out/vault/a.json"], conflict, "out/vault");
+    let dir = ws.path("out/vault");
+    let good = common::manifest(&dir);
+    claim(&dir, &good, "/storage", json!([]));
+    for command in [
+        &["trace", "out/vault", "add"][..],
+        &["foundry-artifact", "out/vault", "--out", "a.json"],
+        &["check", "vault", "--layout", "out/vault"],
+    ] {
+        check(command, conflict, "is not an intact build");
+    }
+    common::write_manifest(&dir, &good);
+
+    ws.write("vault/CONTRACT", "{}");
+    for command in [
+        &["build", "vault"][..],
+        &["check", "vault"],
+        &["evidence", "vault", "--out", "e"],
+        &["verify", "vault", "--evidence", "out/vault"],
+    ] {
+        check(command, config, "CONTRACT");
+    }
+    for made in ["e", "c", "a.json", "out/vault/bundle", "out/vault/a.json"] {
+        assert!(!ws.path(made).exists(), "{made}");
+    }
+}
+
+/// `verify --require-lean-proof` fails without a proof, so a bundle may ask for it only if it holds one.
+#[test]
+fn a_bundle_asks_for_a_lean_proof_only_if_it_holds_one() {
+    let ws = vault_and_gate();
+    let packaged = |name: &str| {
+        ws.ok(&["build", name]);
+        let human = ws.human(&["evidence", name, "--out", &format!("{name}-bundle")]);
+        (common::read_json(&ws.path(&format!("{name}-bundle/evidence.json")))["replay"].clone(), human)
+    };
+    let (replay, human) = packaged("gate");
+    for command in ["verify_offline", "verify_deployed"] {
+        let command = replay[command].as_str().unwrap();
+        assert!(command.starts_with("barchan verify ") && !command.contains("--require-lean-proof"), "{command}");
+    }
+    assert!(human.contains("without a SPEC there is nothing to prove"), "{human}");
+    ws.write("vault/SPEC", "");
+    ws.edit("vault/contract.barchan", "storage total: uint256;", "storage total: uint256; storage transient t: bool;");
+    let (_, human) = packaged("vault");
+    assert!(human.contains("no SPEC can describe this contract: the field `t` is transient"), "{human}");
+}
+
 #[test]
 fn commands_for_proved_contracts_refuse_a_program() {
     let ws = vault_and_gate();
@@ -583,6 +721,19 @@ fn commands_for_proved_contracts_refuse_a_program() {
     assert!(d["message"].as_str().unwrap().contains("no independent model"), "{d:#}");
     let e = artifacts::published(&ws.path("out/vault")).err().expect("a program is not a plan").to_string();
     assert!(e.contains("have no proof"), "{e}");
+    let oracle = common::example_dir("token").join("ORACLE");
+    let oracle = oracle.to_str().unwrap();
+    ws.write("SCENARIOS", "account a 0x1111111111111111111111111111111111111111\ncontract X token\ndeploy X a a 1\n");
+    for command in [
+        &["test-artifacts", "out/vault", "--oracle", oracle][..],
+        &["test-deployments", "--set", "token", "out/vault", oracle, "SCENARIOS"],
+    ] {
+        let d = ws.fails(command);
+        let next = d["next_action"].as_str().unwrap();
+        for reads in ["status", "trace", "foundry-artifact", "evidence", "verify"] {
+            assert!(next.contains(&format!("`{reads}`")), "{command:?}: {d:#}");
+        }
+    }
 }
 
 #[test]
@@ -593,12 +744,13 @@ fn an_unproved_build_never_replaces_a_proved_one() {
     for (name, args) in [("vault", &["build", "vault"][..]), ("batch", &translate)] {
         let dir = ws.path("out").join(name);
         fs::create_dir_all(&dir).unwrap();
-        for schema in ["barchan.build/5", "barchan.build/4"] {
+        for schema in ["barchan.build/6", "barchan.build/5", "barchan.build/4"] {
             common::write_manifest(&dir, &json!({ "schema": schema, "proof": { "status": "proved" } }));
             let before = files(&dir);
             let (v, code) = ws.report(args);
             let d = &v["diagnostic"];
-            assert_eq!((&d["category"], code), (&json!("artifact_conflict"), Some(10)), "{d:#}");
+            let expected = (&json!("artifact_conflict"), &json!("publication"), Some(10));
+            assert_eq!((&d["category"], &d["stage"], code), expected, "{d:#}");
             let message = d["message"].as_str().unwrap();
             assert!(message.contains("Delete it, or choose another --out"), "{message}");
             assert_eq!(files(&dir), before);
@@ -621,7 +773,8 @@ fn a_program_never_replaces_a_proved_contract() {
     // The command refuses before it needs Bazel.
     let (v, code) = ws.report(&["build", "rattle/examples/batch"]);
     let d = &v["diagnostic"];
-    assert_eq!((&d["category"], code), (&json!("artifact_conflict"), Some(10)), "{d:#}");
+    let expected = (&json!("artifact_conflict"), &json!("publication"), Some(10));
+    assert_eq!((&d["category"], &d["stage"], code), expected, "{d:#}");
     assert!(d["message"].as_str().unwrap().contains("Delete it, or choose another --out"), "{d:#}");
     assert_eq!(files(&dir), before);
     common::write_manifest(&dir, &json!({ "schema": "barchan.build/4", "proof": { "status": "unchecked" } }));

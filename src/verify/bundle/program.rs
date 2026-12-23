@@ -18,6 +18,7 @@ use super::{EvidenceOptions, EvidenceResult, RootEntry, finish, require_regular,
 use crate::artifacts::{self, LoadedArtifactDir, LoadedFile, read_flat_dir, sha256_hex};
 use crate::diagnostics::{Category, Diagnostic, Stage};
 use crate::lang::publish;
+use crate::verify::claims::outside_specifications;
 use crate::verify::identities::program_identities;
 use crate::wrapper::{parse_strict_json, present_named};
 
@@ -56,6 +57,9 @@ pub(super) fn package(opts: &EvidenceOptions<'_>, name: &str, artifact_dir: &Pat
     }
     let proof_files = proof.map(|files| write_files(opts.bundle_dir, PROOF_DIR, &files)).transpose()?;
 
+    // Only a bundle with a proof can promise that Lean checks one: without it, `verify` searches and may find none.
+    let verify = "barchan verify <project-dir> --evidence <bundle-dir> --no-cache";
+    let verify = if proof_files.is_some() { format!("{verify} --require-lean-proof") } else { verify.to_owned() };
     let evidence_json = json!({
         "schema": PROGRAM_EVIDENCE_SCHEMA,
         "artifact_dir": artifacts_rel,
@@ -65,11 +69,18 @@ pub(super) fn package(opts: &EvidenceOptions<'_>, name: &str, artifact_dir: &Pat
         "identities": identities,
         "guard": manifest.get("/proof/guard"),
         "replay": {
-            "verify_offline": "barchan verify <project-dir> --evidence <bundle-dir> --no-cache --require-lean-proof",
-            "verify_deployed": "barchan verify <project-dir> --evidence <bundle-dir> --no-cache --require-lean-proof --rpc-url <rpc-url> --address <0x-contract-address>",
+            "verify_offline": verify,
+            "verify_deployed": format!("{verify} --rpc-url <rpc-url> --address <0x-contract-address>"),
         },
     });
     let digest = spec.as_deref().map(sha256_hex);
+    let no_proof = if digest.is_none() {
+        format!("none (without a {SPEC_FILE} there is nothing to prove)")
+    } else if let Some(reason) = outside_specifications(&published.program) {
+        format!("none (no {SPEC_FILE} can describe this contract: {reason})")
+    } else {
+        "none (`barchan verify` will search for one)".to_owned()
+    };
     let summary = vec![
         ("program", format!("{} ({})", published.name, published.program.name)),
         ("profile", published.profile.name().to_owned()),
@@ -81,13 +92,7 @@ pub(super) fn package(opts: &EvidenceOptions<'_>, name: &str, artifact_dir: &Pat
                 |d| format!("{SPEC_FILE} (sha256 {d})"),
             ),
         ),
-        (
-            "proof",
-            proof_files.map_or_else(
-                || "none (`barchan verify` will search for one)".to_owned(),
-                |f| format!("{} files in {PROOF_DIR}/", f.len()),
-            ),
-        ),
+        ("proof", proof_files.map_or_else(|| no_proof, |f| format!("{} files in {PROOF_DIR}/", f.len()))),
     ];
     finish(opts, summary, evidence_json)
 }

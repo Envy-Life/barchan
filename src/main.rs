@@ -15,7 +15,8 @@ use barchan::codegen;
 use barchan::compat::{self, Gate};
 use barchan::contract::{Plan, Runner};
 use barchan::diagnostics::{
-    self, ArtifactReport, Category, Diagnostic, OutputFormat, Report, Stage, ToolVersions, VerificationLayer,
+    self, ArtifactReport, Category, Diagnostic, KnownFailure, OutputFormat, Report, Stage, ToolVersions,
+    VerificationLayer,
 };
 use barchan::diff;
 use barchan::diff::exec::Fault;
@@ -783,6 +784,7 @@ fn artifact_report_from_status(status: &ArtifactStatus) -> ArtifactReport {
         changed_inputs: status.changed_inputs.clone(),
         preserved: status.preserved,
         unproved: status.unproved.clone(),
+        outdated: status.outdated.clone(),
     }
 }
 
@@ -1101,6 +1103,9 @@ fn run_status(target: &Target, format: OutputFormat) -> CmdResult {
         if let Some(unproved) = &status.unproved {
             println!("coverage:     {unproved}");
         }
+        if let Some(outdated) = &status.outdated {
+            println!("outdated:     {outdated}");
+        }
         if !status.changed_inputs.is_empty() {
             println!("changed:      {}", status.changed_inputs.join(", "));
         }
@@ -1114,6 +1119,9 @@ fn run_status(target: &Target, format: OutputFormat) -> CmdResult {
     });
     if let Some(unproved) = status.unproved {
         result["unproved"] = unproved.into();
+    }
+    if let Some(outdated) = status.outdated {
+        result["outdated"] = outdated.into();
     }
     Ok(CommandSuccess { verification_layer: VerificationLayer::none(), artifacts: Some(report), result })
 }
@@ -1265,11 +1273,7 @@ fn run_watch(
     format: OutputFormat,
 ) -> CmdResult<()> {
     let standalone = project::ProjectManifest::is_project(&target.crate_dir).at_stage(Stage::Watch)?;
-    let root = target
-        .crate_dir
-        .canonicalize()
-        .with_context(|| format!("no directory at {}", target.crate_dir.display()))
-        .at_stage(Stage::Watch)?;
+    let root = project::canonical_dir(&target.crate_dir).at_stage(Stage::Watch)?;
     if config.max_runs == Some(0) {
         return Ok(());
     }
@@ -1382,7 +1386,7 @@ fn preserved_unchecked_artifact(dir: &Path) -> Option<ArtifactReport> {
     if !dir.join("build.json").is_file() {
         return None;
     }
-    let intact = artifacts::read_digests(dir).ok().filter(|m| !project::is_broken_program(dir, m));
+    let intact = artifacts::read_digests_of_any_version(dir).ok().filter(|m| !project::is_broken_program(dir, m));
     let proof_status = intact.as_ref().and_then(|v| v["proof"]["status"].as_str().map(ToOwned::to_owned));
     Some(ArtifactReport {
         status: Freshness::Stale.as_str(),
@@ -1391,6 +1395,10 @@ fn preserved_unchecked_artifact(dir: &Path) -> Option<ArtifactReport> {
         changed_inputs: vec![],
         preserved: intact.is_some(),
         unproved: intact.as_ref().and_then(publish::unproved_summary),
+        outdated: intact
+            .as_ref()
+            .filter(|m| artifacts::is_old_program(m))
+            .map(|m| artifacts::built_by_another_version(dir, &m["schema"]).advice()),
     })
 }
 
@@ -1432,6 +1440,7 @@ fn run_foundry_artifact(
     solc_path: &Path,
     format: OutputFormat,
 ) -> CmdResult {
+    let manifest = artifacts::read_digests(dir).at_stage(Stage::Publication)?;
     let out = record_path(&[dir], out).at_stage(Stage::Publication)?;
     // `record_path` resolved every link in `out`.
     if source.and_then(|s| s.canonicalize().ok()).is_some_and(|s| s == out) {
@@ -1439,8 +1448,7 @@ fn run_foundry_artifact(
             anyhow!("--out {} is the --source file, which it would overwrite; name another file", out.display());
         return Err(CommandFailure::new(Stage::Config, error, None));
     }
-    let manifest = artifacts::read_digests(dir).at_stage(Stage::Publication)?;
-    let (artifact, profile) = if manifest["schema"] == artifacts::SCHEMA_5 {
+    let (artifact, profile) = if manifest["schema"] == artifacts::SCHEMA_6 {
         program_artifact(dir, source, solc_path)?
     } else {
         contract_artifact(dir, source, solc_path, format)?
@@ -1493,7 +1501,7 @@ fn program_artifact(dir: &Path, source: Option<&Path>, solc_path: &Path) -> CmdR
             "{} holds a program ({}), so --source, which takes a CONTRACT, does not apply; leave it out, and the \
              bytecode maps to the program's published Yul",
             dir.display(),
-            artifacts::SCHEMA_5
+            artifacts::SCHEMA_6
         );
         return Err(CommandFailure::new(Stage::Config, error, None));
     }
@@ -1800,7 +1808,14 @@ fn run_diff(args: &DiffArgs, format: OutputFormat) -> CmdResult {
 
 /// RFC 0022: replays a saved `barchan.repro/1` bundle standalone.
 fn run_replay(repro: &Path, expect_disagreement: bool, solc: &Path, anvil: &Path, format: OutputFormat) -> CmdResult {
-    let bundle = Reproducer::read_file(repro).map_err(|e| CommandFailure::new(Stage::EvmTest, e, None))?;
+    let bundle = Reproducer::read_file(repro)
+        .with_context(|| {
+            KnownFailure::config(
+                format!("cannot replay {}", repro.display()),
+                "Pass a `barchan.repro/1` file that `barchan diff` wrote.",
+            )
+        })
+        .at_stage(Stage::EvmTest)?;
     let res = diff::repro::replay(&bundle, Some(solc), Some(anvil))
         .map_err(|e| CommandFailure::new(Stage::EvmTest, e, None))?;
     if format == OutputFormat::Human {
@@ -2023,11 +2038,7 @@ fn prepare_standalone_workspace(
     items: &[String],
 ) -> CmdResult<PreparedWorkspace> {
     let fail = || best_effort_failure_artifacts(target);
-    let project_dir = target
-        .crate_dir
-        .canonicalize()
-        .with_context(|| format!("no project at {}", target.crate_dir.display()))
-        .at_stage_with(Stage::Config, fail)?;
+    let project_dir = project::canonical_dir(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
     let mut manifest = ProjectManifest::load(&project_dir).at_stage_with(Stage::Config, fail)?;
     if manifest.functions.is_empty() {
         manifest.functions = items.to_vec();
@@ -2685,7 +2696,10 @@ fn record_path(dirs: &[&Path], path: &Path) -> Result<PathBuf> {
     for dir in dirs {
         let dir = dir.canonicalize().with_context(|| format!("could not resolve {}", dir.display()))?;
         if resolved.starts_with(&dir) {
-            bail!("{} is inside the artifact directory {}; write the record elsewhere", path.display(), dir.display());
+            bail!(KnownFailure::conflict(
+                format!("{} is inside the artifact directory {}", path.display(), dir.display()),
+                "Write the file outside the artifact directory, whose files are only those of its build.",
+            ));
         }
     }
     Ok(resolved)

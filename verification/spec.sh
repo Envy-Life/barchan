@@ -62,8 +62,8 @@ cp -- "$spec" "$work/SPEC"
 cp -rL -- "$artifacts" "$work/artifacts"
 spec=$work/SPEC artifacts=$work/artifacts
 
-[[ $(jq -r '.schema?' "$artifacts/build.json" 2>/dev/null) == barchan.build/5 ]] ||
-  mismatch SCHEMA_UNKNOWN "the directory is not a program's build (barchan.build/5)"
+[[ $(jq -r '.schema?' "$artifacts/build.json" 2>/dev/null) == barchan.build/6 ]] ||
+  mismatch SCHEMA_UNKNOWN "the directory is not a program's build (barchan.build/6); build it again if an older version of Barchan made it"
 jq -e '.outputs | type == "object" and has("runtime.hex") and has("creation.hex") and all(.[]; .sha256 | type == "string")' \
   "$artifacts/build.json" >/dev/null || mismatch BUILD_INVALID "build.json does not list its outputs with their digests"
 jq -r '.outputs | to_entries[] | "\(.value.sha256)  \(.key)"' "$artifacts/build.json" >"$work/sums"

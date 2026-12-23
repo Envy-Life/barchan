@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::address::Address;
 use crate::contract::{self, Plan};
 use crate::declare;
+use crate::diagnostics::KnownFailure;
 use crate::lang;
 
 /// The configuration's file name, in the crate's directory.
@@ -178,11 +179,7 @@ impl Wrapper {
         let json = present(crate_dir)?;
         let declared = present_named(crate_dir, declare::FILE)?;
         if json && declared {
-            bail!(
-                "{} has both {FILE} and {}; keep one, since either alone configures the contract",
-                crate_dir.display(),
-                declare::FILE
-            );
+            bail!(has_both(crate_dir, FILE, declare::FILE));
         }
         if !json && !declared {
             return Ok(None);
@@ -217,6 +214,14 @@ pub fn present(dir: &Path) -> Result<bool> {
     present_named(dir, FILE)
 }
 
+/// `dir` holds two files that each configure its contract.
+fn has_both(dir: &Path, one: &str, other: &str) -> KnownFailure {
+    KnownFailure::config(
+        format!("{} has both {one} and {other}, and either alone configures the contract", dir.display()),
+        "Keep one of the two files.",
+    )
+}
+
 /// Whether `dir` holds a program's `contract.barchan` (RFC 0030). Fails if it also holds another configuration.
 pub fn is_program(dir: &Path) -> Result<bool> {
     if !present_named(dir, lang::FILE)? {
@@ -224,12 +229,7 @@ pub fn is_program(dir: &Path) -> Result<bool> {
     }
     for source in Source::ALL {
         if present_named(dir, source.file_name())? {
-            bail!(
-                "{} has both {} and {}; keep one, since either alone configures the contract",
-                dir.display(),
-                lang::FILE,
-                source.file_name()
-            );
+            bail!(has_both(dir, lang::FILE, source.file_name()));
         }
     }
     Ok(true)

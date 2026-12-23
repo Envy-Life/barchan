@@ -81,8 +81,8 @@ fn check_integrity(
     let broken = |detail: String| ClaimOutcome::fail_err("DIGEST_MISMATCH", detail, json!({}));
     let manifest = loaded.manifest.as_ref().map(ClaimedManifest).map_err(|reason| broken(reason.clone()))?;
     let schema = &manifest.value()["schema"];
-    if schema != artifacts::SCHEMA_5 {
-        return Err(broken(format!("{dir}/build.json has schema {schema}, expected {}", artifacts::SCHEMA_5)));
+    if schema != artifacts::SCHEMA_6 {
+        return Err(broken(format!("{dir}/build.json has schema {schema}, expected {}", artifacts::SCHEMA_6)));
     }
     let outputs = manifest.outputs().ok_or_else(|| broken(format!("{dir}/build.json lists no outputs")))?;
     let profile = check_files(loaded, manifest, outputs)?;
@@ -272,6 +272,11 @@ fn outside_word_model(program: &Program) -> Option<String> {
     (!reasons.is_empty()).then(|| format!("{}; in a {SPEC_FILE} {rule}", reasons.join(", ")))
 }
 
+/// What about `program` no `SPEC` can describe, or `None` if one can describe it all.
+pub(in crate::verify) fn outside_specifications(program: &Program) -> Option<String> {
+    outside_dispatch_rule(program).or_else(|| outside_word_model(program))
+}
+
 /// Runs `spec.sh` on copies of the claimed files and of the saved proof, as they were read. So it never follows a link
 /// or waits for a pipe that the evidence holds; those fail the integrity claim. It gets the reviewer's `spec`; the
 /// evidence's copy only has to equal it.
@@ -301,7 +306,7 @@ fn run_spec(
             json!({ "project_sha256": spec.map(sha256_hex), "evidence_sha256": theirs.map(sha256_hex) }),
         ));
     }
-    if let Some(reason) = outside_dispatch_rule(program).or_else(|| outside_word_model(program)) {
+    if let Some(reason) = outside_specifications(program) {
         return Err(missing("PROOF_UNSUPPORTED", reason));
     }
     let spec = spec.ok_or_else(|| {

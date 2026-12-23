@@ -118,6 +118,10 @@ fn normalized(layout: &Value) -> Value {
         text = out;
     }
     let mut layout: Value = serde_json::from_str(&text).unwrap();
+    // Barchan alone says how it stores a field. Its other keys are solc's.
+    if let Some(rule) = layout.as_object_mut().unwrap().remove("layoutRule") {
+        assert_eq!(rule, "packed");
+    }
     let strip = |list: &mut Value| {
         for entry in list.as_array_mut().into_iter().flatten() {
             let entry = entry.as_object_mut().unwrap();
@@ -201,7 +205,7 @@ fn a_whole_layout_has_its_true_positions_and_a_mark() {
         (&whole["storage"][3]["valueType"], &whole["storage"][1]["valueType"]),
         (&json!("bytes4"), &Value::Null)
     );
-    assert_eq!((&packed["layoutRule"], &whole["layoutRule"]), (&Value::Null, &json!("whole")));
+    assert_eq!((&packed["layoutRule"], &whole["layoutRule"]), (&json!("packed"), &json!("whole")));
     let members = &whole["types"]["t_struct(P)0_storage"]["members"];
     assert_eq!((&members[1]["slot"], &members[1]["offset"]), (&json!("0"), &json!(1)), "a struct always packs");
     for (rule, named) in [("packed", "packed"), ("whole", "whole"), ("at 5", "either")] {
@@ -601,6 +605,94 @@ fn an_incomplete_layout_is_refused() {
     assert!(cut > 15, "{cut}");
 }
 
+/// The artifact of a Barchan from before RFC 0034, which filled a slot with every field and did not say so.
+#[test]
+fn an_artifact_from_before_packing_has_whole_slots() {
+    let ws = Workspace::new();
+    let old = |name: &str| common::fixture(&format!("lang/foundry-1-{name}.json")).to_str().unwrap().to_owned();
+    let signed = |rule: &str, more: &str| {
+        format!("contract C layout {rule} {{ storage n: int64;{more} fn set(x: int64) external {{ n = x; }} }}")
+    };
+    // -1 filled the slot, so its high bytes would be the value of a field after `n`.
+    for more in ["", " storage z: uint64;"] {
+        let error = upgrade(&ws, &signed("packed", more), &old("signed")).unwrap_err();
+        assert!(error.contains("slot 0 byte 0 `int64`, filling the slot, now slot 0 byte 0 `int64`"), "{error}");
+    }
+    let kept = upgrade(&ws, &signed("whole", " storage z: uint64;"), &old("signed")).unwrap();
+    assert_eq!(kept, json!({ "changes": [], "notes": [], "appended": ["`z` at slot 1 byte 0 `uint64`"] }));
+
+    let words = |tags: &str| {
+        let fields = "storage a: address; storage tag: bytes4; storage n: int16; storage on: bool;
+                      storage by: bool => int16;";
+        format!("contract C layout whole {{ {fields} {tags} fn f() external {{ on = !on; }} }}")
+    };
+    // That artifact gave every `bytesN` in a mapping as `bytes32`, so only a real `bytes32` could be told from it.
+    let error = upgrade(&ws, &words("storage tags: uint256 => bytes4;"), &old("words")).unwrap_err();
+    assert_eq!(error.lines().count(), 2, "nothing else differs: {error}");
+    assert!(error.contains("`tags` may get shorter values") && error.contains("artifact directory"), "{error}");
+}
+
+/// Every layout says which rule it follows, or its schema does. One that does neither is refused, not guessed.
+#[test]
+fn a_layout_is_read_by_the_rule_of_its_schema() {
+    let ws = Workspace::new();
+    let source = |rule: &str| format!("contract C layout {rule} {{ storage n: int64; storage b: bool; }}");
+    let compare = |file: &Value, rule: &str| {
+        fs::write(ws.path("old.json"), file.to_string()).unwrap();
+        ws.write("new/contract.barchan", &source(rule));
+        let (v, code) = ws.report(&["check", "new", "--layout", "old.json"]);
+        (code, v["diagnostic"]["message"].as_str().unwrap_or_default().to_owned())
+    };
+    for (rule, other) in [("packed", "whole"), ("whole", "packed")] {
+        deployed(&ws, &source(rule));
+        let bare: Value = serde_json::from_slice(&fs::read(ws.path("old.json")).unwrap()).unwrap();
+        let with = |schema: &str| {
+            let mut file = bare.clone();
+            file["schema"] = json!(schema);
+            file
+        };
+        let without_rule = |mut file: Value| {
+            file["storageLayout"].as_object_mut().unwrap().remove("layoutRule").unwrap();
+            file
+        };
+        let current = with("barchan.foundry-artifact/2");
+        // After RFC 0034, version 1 listed transient fields too and named only `whole`.
+        let mut first = with("barchan.foundry-artifact/1");
+        if rule == "packed" {
+            first = without_rule(first);
+        }
+        for file in [&bare, &current, &first] {
+            assert_eq!(compare(file, rule).0, Some(0), "{rule}: {file:#}");
+            assert_eq!(compare(file, other).0, Some(10), "{rule}: {file:#}");
+        }
+        let mut odd = current.clone();
+        odd["storageLayout"]["layoutRule"] = json!("tight");
+        for (file, needle) in [
+            (without_rule(current), "has no `layoutRule`"),
+            (odd, "unknown storage rule \"tight\""),
+            (with("barchan.foundry-artifact/3"), "its schema is `barchan.foundry-artifact/3`"),
+            (with("barchan.build/6"), "its schema is `barchan.build/6`"),
+        ] {
+            let (code, message) = compare(&file, rule);
+            assert_eq!(code, Some(4), "{message}");
+            assert!(message.contains(needle), "{message}");
+        }
+        // The same layout with no artifact around it: only the name of a Yul file shows that solc did not write it.
+        let mut yul = without_rule(bare.clone());
+        yul["storageLayout"]["storage"][0]["contract"] = json!("c.yul:C");
+        let (code, message) = compare(&yul, rule);
+        assert_eq!(code, Some(4), "{message}");
+        assert!(message.contains("belong to a Yul file") && message.contains("artifact directory"), "{message}");
+    }
+    // Forge's artifact, whose `id` is a number and whose layout is solc's.
+    deployed(&ws, &source("packed"));
+    let mut forge: Value = serde_json::from_slice(&fs::read(ws.path("old.json")).unwrap()).unwrap();
+    forge.as_object_mut().unwrap().remove("transientStorageLayout");
+    forge["storageLayout"].as_object_mut().unwrap().remove("layoutRule");
+    forge["id"] = json!(3);
+    assert_eq!((compare(&forge, "packed").0, compare(&forge, "whole").0), (Some(0), Some(10)));
+}
+
 /// A build is compared through its directory, also one from before contracts had to name a rule.
 #[test]
 fn a_build_is_compared_with_its_successor() {
@@ -642,8 +734,9 @@ fn a_build_is_compared_with_its_successor() {
     rehash(&dir, "sources.json");
     let mut m = common::manifest(&dir);
     assert_eq!(m.as_object_mut().unwrap().remove("layout").unwrap()["rule"], "whole");
+    m["schema"] = json!("barchan.build/5");
     common::write_manifest(&dir, &m);
-    assert!(published_error(&dir).contains("write `layout packed` or `layout whole`"));
+    assert!(published_error(&dir).contains("built by another version of Barchan"));
     assert_eq!(checks(), 1, "the manifest's word is taken, and the result says so");
 
     // A build that names its rule must read back whole: an edited layout is not evidence.
@@ -653,7 +746,7 @@ fn a_build_is_compared_with_its_successor() {
     common::write_manifest(&dir, &m);
     assert!(published_error(&dir).contains("`layout` does not match"));
     let out = ws.run(&["check", "c", "--layout", "out/c"]);
-    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(out.status.code(), Some(10));
     assert!(String::from_utf8_lossy(&out.stderr).contains("`layout` does not match"));
 }
 

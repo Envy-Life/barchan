@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -12,6 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::codegen::abi::{Abi, AbiType};
 use crate::codegen::{self, yul};
 use crate::declare;
+use crate::diagnostics::{KnownFailure, Stage};
 use crate::mir::export::{self, Export};
 use crate::mir::ir::Function;
 use crate::mir::validate::validate_export;
@@ -26,8 +28,21 @@ pub const SCHEMA_2: &str = "barchan.build/2";
 pub const SCHEMA_3: &str = "barchan.build/3";
 /// The manifest schema of a contract plan (RFC 0010): schema 3's layout, with `wrapper` holding the plan.
 pub const SCHEMA_4: &str = "barchan.build/4";
-/// The manifest schema of a program (RFC 0030), which `lang::publish` writes and reads.
+/// The manifest schema of a program before RFC 0034 and RFC 0035 were complete. Its sections do not mean the same in
+/// every build that has it, so only `check --layout` reads one.
 pub const SCHEMA_5: &str = "barchan.build/5";
+/// The manifest schema of a program (RFC 0030), which `lang::publish` writes and reads.
+pub const SCHEMA_6: &str = "barchan.build/6";
+
+/// Whether this or an older version of Barchan built a program with `manifest`.
+pub fn is_program(manifest: &Value) -> bool {
+    manifest["schema"] == SCHEMA_6 || is_old_program(manifest)
+}
+
+/// Whether a version of Barchan whose builds of programs this one no longer reads wrote `manifest`.
+pub fn is_old_program(manifest: &Value) -> bool {
+    manifest["schema"] == SCHEMA_5
+}
 
 /// Whether a manifest has schema 3's layout: ordered endpoints, source items and the saved wrapper.
 fn layered(schema: &Value) -> bool {
@@ -98,7 +113,7 @@ impl Proved {
     pub fn of(manifest: &Value) -> Proved {
         if manifest["proof"]["status"] != PROVED {
             Proved::Nothing
-        } else if manifest["schema"] == SCHEMA_5 {
+        } else if is_program(manifest) {
             Proved::Items
         } else {
             Proved::Contract
@@ -289,11 +304,10 @@ pub fn profile_of(manifest: &Value) -> Result<Profile> {
 pub fn require_profile(dir: &Path, built: Profile, requested: Profile) -> Result<()> {
     ensure!(
         built == requested,
-        "{}: built with the {} profile, but this run uses the {} profile; rebuild it with --profile {}",
-        dir.display(),
-        built.name(),
-        requested.name(),
-        requested.name()
+        KnownFailure::config(
+            format!("{}: built with the {built} profile, but this run uses the {requested} profile", dir.display()),
+            format!("Run this command with --profile {built}, or build again with --profile {requested}."),
+        )
     );
     Ok(())
 }
@@ -389,6 +403,9 @@ pub fn publish(dir: &Path, files: &[(String, Vec<u8>)], proved: Proved) -> Resul
     result.with_context(|| format!("could not publish {}", dir.display()))
 }
 
+/// The next step after a refusal to replace a directory.
+const OTHER_OUT: &str = "Pass a fresh --out directory, or delete the old one if you no longer need it.";
+
 /// Fails if a build that proves `proved` must not replace what `dir` holds.
 pub fn require_replaceable(dir: &Path, proved: Proved) -> Result<()> {
     if !dir.exists() {
@@ -396,7 +413,13 @@ pub fn require_replaceable(dir: &Path, proved: Proved) -> Result<()> {
     }
     let manifest = dir.join("build.json");
     if !manifest.is_file() {
-        bail!("{} exists and is not a barchan artifact directory; refusing to replace it", dir.display());
+        bail!(
+            KnownFailure::conflict(
+                format!("{} exists and is not a barchan artifact directory; refusing to replace it", dir.display()),
+                OTHER_OUT,
+            )
+            .at(Stage::Publication)
+        );
     }
     let previous: Value = serde_json::from_slice(&fs::read(&manifest)?).unwrap_or(Value::Null);
     if Proved::of(&previous) <= proved {
@@ -407,8 +430,14 @@ pub fn require_replaceable(dir: &Path, proved: Proved) -> Result<()> {
         _ => ("build", "unchecked output"),
     };
     bail!(
-        "{} holds a proved {held}; refusing to replace it with {new}. Delete it, or choose another --out",
-        dir.display()
+        KnownFailure::conflict(
+            format!(
+                "{} holds a proved {held}; refusing to replace it with {new}. Delete it, or choose another --out",
+                dir.display()
+            ),
+            OTHER_OUT,
+        )
+        .at(Stage::Publication)
     )
 }
 
@@ -486,16 +515,64 @@ fn is_published_up_to_date(dir: &Path, files: &[(String, Vec<u8>)]) -> bool {
     present.is_empty()
 }
 
-/// Checks the schema of `dir`'s `manifest`, then that `digest_of` gives every output it lists the recorded digest.
+/// The next step when a directory is not a build that this command reads.
+pub(crate) const PASS_A_BUILD: &str = "Pass the artifact directory that `barchan build` reports, such as out/<name>.";
+
+/// `dir` is not what a build of this version left there.
+pub(crate) fn altered(dir: &Path) -> KnownFailure {
+    KnownFailure::conflict(
+        format!("{} is not an intact build", dir.display()),
+        format!(
+            "Something changed {} after its build, or another version of Barchan made it. Run `barchan build` again.",
+            dir.display()
+        ),
+    )
+}
+
+/// Adds `altered(dir)` to an error, unless its origin already says what is wrong with the directory.
+pub(crate) fn or_altered(dir: &Path, e: anyhow::Error) -> anyhow::Error {
+    if e.is::<KnownFailure>() { e } else { e.context(altered(dir)) }
+}
+
+/// What to say about `dir`, which another version of Barchan built with this `schema`.
+pub fn built_by_another_version(dir: &Path, schema: &Value) -> KnownFailure {
+    let layout = if schema == SCHEMA_5 {
+        " To compare the storage of a deployed program first, pass this directory to `barchan check --layout`."
+    } else {
+        ""
+    };
+    KnownFailure::conflict(
+        format!(
+            "{} was built by another version of Barchan: build.json has schema {schema}, and this version writes \
+             {SCHEMA_6} for a program",
+            dir.display()
+        ),
+        format!("Run `barchan build` again with this version.{layout}"),
+    )
+}
+
+/// Fails unless this version reads builds with `manifest`'s schema.
+fn check_schema(manifest: &Value, dir: &Path) -> Result<()> {
+    let schema = &manifest["schema"];
+    if *schema == SCHEMA_2 || *schema == SCHEMA_6 || layered(schema) {
+        return Ok(());
+    }
+    if schema.as_str().is_some_and(|s| s.starts_with("barchan.build/")) {
+        bail!(built_by_another_version(dir, schema));
+    }
+    bail!(KnownFailure::config(
+        format!(
+            "{} has schema {schema}, expected {SCHEMA_2}, {SCHEMA_3}, {SCHEMA_4} or {SCHEMA_6}{}",
+            dir.join("build.json").display(),
+            crate::legacy::schema_note(&schema.to_string())
+        ),
+        PASS_A_BUILD,
+    ))
+}
+
+/// Checks that `digest_of` gives every output that `dir`'s `manifest` lists the recorded digest.
 fn check_outputs(manifest: &Value, dir: &Path, digest_of: impl Fn(&str, &Path) -> Result<String>) -> Result<()> {
     let path = dir.join("build.json");
-    let schema = &manifest["schema"];
-    ensure!(
-        *schema == SCHEMA_2 || *schema == SCHEMA_5 || layered(schema),
-        "{} has schema {schema}, expected {SCHEMA_2}, {SCHEMA_3} or {SCHEMA_4}{}",
-        path.display(),
-        crate::legacy::schema_note(&schema.to_string())
-    );
     let outputs = manifest["outputs"].as_object().with_context(|| format!("{} lists no outputs", path.display()))?;
     for (name, entry) in outputs {
         if name.contains('/') || name.contains('\\') || name.starts_with('.') {
@@ -520,28 +597,76 @@ pub fn read_verified(dir: &Path) -> Result<Value> {
 /// Fails if `manifest`, which describes `dir`, is a program's.
 fn refuse_program(manifest: &Value, dir: &Path) -> Result<()> {
     ensure!(
-        manifest["schema"] != SCHEMA_5,
-        "{} holds a program ({SCHEMA_5}): its own functions have no proof and no independent oracle, so only \
-         `build`, `check`, `status`, `trace` and `foundry-artifact` read it",
-        dir.display()
+        !is_program(manifest),
+        KnownFailure::config(
+            format!(
+                "{} holds a program ({}): its own functions have no proof and no independent oracle, so this command \
+                 does not read it",
+                dir.display(),
+                manifest["schema"].as_str().unwrap_or_default()
+            ),
+            "Run `status`, `trace`, `foundry-artifact`, `evidence` or `verify` on a program's build, and `build` or \
+             `check` on its project.",
+        )
     );
     Ok(())
 }
 
 /// `read_verified` for every schema, a program's included.
 pub fn read_digests(dir: &Path) -> Result<Value> {
+    let manifest = read_manifest(dir)?;
+    check_schema(&manifest, dir)?;
+    check_files(&manifest, dir)?;
+    Ok(manifest)
+}
+
+/// `read_digests` that also accepts a program's build of an older version. Nothing but its files' digests is checked.
+pub fn read_digests_of_any_version(dir: &Path) -> Result<Value> {
+    let manifest = read_manifest(dir)?;
+    if !is_old_program(&manifest) {
+        check_schema(&manifest, dir)?;
+    }
+    check_files(&manifest, dir)?;
+    Ok(manifest)
+}
+
+/// Fails unless `dir` is a directory.
+fn require_dir(dir: &Path) -> Result<()> {
+    ensure!(
+        dir.is_dir(),
+        KnownFailure::config(format!("there is no artifact directory at {}", dir.display()), PASS_A_BUILD)
+    );
+    Ok(())
+}
+
+/// Says that `dir` has no `build.json`.
+fn no_manifest(dir: &Path) -> KnownFailure {
+    KnownFailure::config(format!("{} does not hold a build: it has no build.json", dir.display()), PASS_A_BUILD)
+}
+
+fn read_manifest(dir: &Path) -> Result<Value> {
+    require_dir(dir)?;
     let path = dir.join("build.json");
-    let meta = path.symlink_metadata().with_context(|| format!("could not read {}", path.display()))?;
-    ensure!(meta.file_type().is_file(), "{} must be a regular file, not a symlink or directory", path.display());
-    let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
-    let manifest =
-        wrapper::parse_strict_json(&bytes).with_context(|| format!("{} is not valid JSON", path.display()))?;
-    check_outputs(&manifest, dir, |_, file| {
+    let meta = match path.symlink_metadata() {
+        Err(e) if e.kind() == ErrorKind::NotFound => bail!(no_manifest(dir)),
+        meta => meta.with_context(|| format!("could not read {}", path.display()))?,
+    };
+    let read = || {
+        ensure!(meta.file_type().is_file(), "{} must be a regular file, not a symlink or directory", path.display());
+        let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
+        wrapper::parse_strict_json(&bytes).with_context(|| format!("{} is not valid JSON", path.display()))
+    };
+    read().map_err(|e| or_altered(dir, e))
+}
+
+/// Fails unless `dir` holds every output that its `manifest` lists, with the recorded digest.
+fn check_files(manifest: &Value, dir: &Path) -> Result<()> {
+    check_outputs(manifest, dir, |_, file| {
         let meta = file.symlink_metadata().with_context(|| format!("could not read {}", file.display()))?;
         ensure!(meta.file_type().is_file(), "{} must be a regular file", file.display());
         Ok(sha256_hex(&fs::read(file).with_context(|| format!("could not read {}", file.display()))?))
-    })?;
-    Ok(manifest)
+    })
+    .map_err(|e| or_altered(dir, e))
 }
 
 /// Decodes a hex bytecode file (with optional single `0x` prefix), rejecting non-UTF-8 text,
@@ -713,7 +838,11 @@ impl LoadedArtifactDir {
 
     /// Checks `build.json` schema and verifies that every listed output is a regular file matching its digest.
     pub(crate) fn verify_manifest(&self) -> Result<&Value> {
+        if !self.files.contains_key("build.json") && !self.non_regular.iter().any(|n| n == "build.json") {
+            bail!(no_manifest(&self.dir));
+        }
         let manifest = self.manifest.as_ref().map_err(|reason| anyhow!("{reason}"))?;
+        check_schema(manifest, &self.dir)?;
         check_outputs(manifest, &self.dir, |name, path| {
             ensure!(!self.non_regular.iter().any(|n| n == name), "{} must be a regular file", path.display());
             let file = self.files.get(name).with_context(|| format!("could not read {}", path.display()))?;
@@ -860,6 +989,10 @@ impl Published {
     /// Builds and verifies a [`Published`] snapshot directly from an already-loaded [`LoadedArtifactDir`]
     /// without re-reading any file from disk.
     pub(crate) fn from_loaded(loaded: &LoadedArtifactDir) -> Result<Self> {
+        Self::checked(loaded).map_err(|e| or_altered(&loaded.dir, e))
+    }
+
+    fn checked(loaded: &LoadedArtifactDir) -> Result<Self> {
         let manifest = loaded.verify_manifest()?;
         let profile = profile_of(manifest).with_context(|| loaded.dir.join("build.json").display().to_string())?;
         let mir_path = loaded.dir.join("mir.txt");
@@ -920,8 +1053,10 @@ impl Published {
         let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
         ensure!(
             sha256_hex(&bytes) == self.build_json_sha256,
-            "{}: another build replaced these artifacts during the run",
-            self.dir.display()
+            KnownFailure::conflict(
+                format!("{}: another build replaced these artifacts during the run", self.dir.display()),
+                "Run the command again, and build nothing else into that directory while it runs.",
+            )
         );
         Ok(())
     }
@@ -931,10 +1066,11 @@ impl Published {
     pub fn check_reproduced(&self, solc: &Path) -> Result<()> {
         ensure!(
             self.solc_version.as_deref() == Some(solc::VERSION),
-            "{}: built with solc {}, requires {}",
-            self.dir.display(),
-            self.solc_version.as_deref().unwrap_or("unknown"),
-            solc::VERSION
+            altered(&self.dir).because(format!(
+                "built with solc {}, requires {}",
+                self.solc_version.as_deref().unwrap_or("unknown"),
+                solc::VERSION
+            ))
         );
         let crate_name = &self.export.crate_name;
         let yul_name = format!("{crate_name}.yul");
@@ -943,11 +1079,12 @@ impl Published {
             .with_context(|| format!("could not recompile {}", path.display()))?;
         ensure!(
             compiled.creation == self.creation && compiled.runtime == self.runtime,
-            "{}: solc {} under the {} profile that build.json records does not reproduce creation.hex and runtime.hex \
-             from {yul_name}; the recorded `evm` does not describe these bytes",
-            self.dir.display(),
-            solc::VERSION,
-            self.profile.name()
+            altered(&self.dir).because(format!(
+                "solc {} under the {} profile that build.json records does not reproduce creation.hex and runtime.hex \
+                 from {yul_name}; the recorded `evm` does not describe these bytes",
+                solc::VERSION,
+                self.profile.name()
+            ))
         );
         Ok(())
     }
@@ -958,6 +1095,7 @@ impl Published {
 /// and a layered manifest's recorded configuration, endpoints and MIR items must match too. Nothing here starts
 /// a node.
 pub fn published(dir: &Path) -> Result<Published> {
+    require_dir(dir)?;
     let loaded = LoadedArtifactDir::load(dir)?;
     Published::from_loaded(&loaded)
 }

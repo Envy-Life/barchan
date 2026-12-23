@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use barchan::artifacts::sha256_hex;
 
+use super::common::workspace::Workspace;
 use super::{claim, common, files, rehash, vault_and_gate};
 
 const TOLLS: &str = "\
@@ -107,10 +108,13 @@ fn functions_with_one_name_are_told_apart_by_file() {
     let contract = "contract Twins { fn both() external pure -> uint256 { return use1() * 10 + use2(); } }\n";
     ws.write("twins/contract.barchan", &format!("{a}{b}{contract}"));
     ws.ok(&["build", "twins"]);
+    let m = common::manifest(&ws.path("out/twins"));
     ws.write("twins/contract.barchan", &format!("{b}{a}{contract}"));
     for (file, user) in [("a.barchan", "use1"), ("b.barchan", "use2")] {
         let t = ws.ok(&["trace", "out/twins", &format!("{file}:helper"), "--source", "twins"]);
-        assert_eq!((&t["implementation"]["function"], &t["implementation"]["file"]), (&json!("helper"), &json!(file)));
+        let listed = m["functions"].as_array().unwrap().iter().find(|f| f["file"] == file && f["line"] == 1).unwrap();
+        assert_eq!(t["implementation"]["function"], listed["function"], "build.json and the trace agree");
+        assert_eq!(t["implementation"]["file"], file);
         assert_eq!(t["source"]["current_implementation"]["file"], file);
         assert_eq!((&t["source"]["function"], &t["source"]["meaning"]), (&json!("same"), &json!("same")), "{t:#}");
         let t = ws.ok(&["trace", "out/twins", user, "--source", "twins"]);
@@ -219,10 +223,10 @@ fn a_trace_explains_a_name_or_directory_it_cannot_use() {
         assert_eq!(d["category"], "usage", "{name}: {d:#}");
         assert!(d["message"].as_str().unwrap().contains(needle), "{name}: {d:#}");
     }
-    for dir in ["out/valt", "vault"] {
+    for (dir, needle) in [("out/valt", "there is no artifact directory"), ("vault", "does not hold a build")] {
         let d = ws.fails(&["trace", dir, "add"]);
         assert_eq!(d["category"], "config_error", "{d:#}");
-        assert!(d["message"].as_str().unwrap().contains("does not hold a program's build"), "{d:#}");
+        assert!(d["message"].as_str().unwrap().contains(needle), "{d:#}");
     }
     let dir = ws.path("out/vault");
     claim(&dir, &common::manifest(&dir), "/storage", json!([]));
@@ -320,4 +324,161 @@ contract C { fn f(a: uint256) external pure -> uint256 { return Money.save(Money
         let t = trace(name);
         assert_eq!((&t["kind"], &t["implementation"]["function"]), (&json!("function"), &json!(function)));
     }
+}
+
+/// Two files with a `Vault`, overloads whose structs share a name, and functions and a library with one name.
+fn namesakes() -> Workspace {
+    let ws = Workspace::new();
+    let shared = |f: &str, n: u8| {
+        format!(
+            "struct S {{ a: uint8, b: uint8 }}
+library L {{ fn h(s: S) pure -> uint8 {{ return s.a + {n}; }} }}
+contract Vault {{ {f} fn m() external pure -> uint8 {{ return {n}; }} }}
+"
+        )
+    };
+    let overloads = "fn f(x: uint8) external pure -> uint8 { return x; }
+        fn f(x: uint16) external pure -> uint16 { return x; }";
+    ws.write("shared/a.barchan", &shared(overloads, 1));
+    ws.write("top/b.barchan", &shared("fn f(x: uint8) external pure -> uint8 { return x; }", 2));
+    let imports = "import { S as S1, L as L1, Vault as V1 } from \"../shared/a.barchan\";
+import { S as S2, L as L2, Vault as V2 } from \"b.barchan\";
+struct S { a: uint16 }
+";
+    let contract = "contract Top {
+    fn make() external { new V1(); new V2(); }
+    fn g(s: S) external pure -> uint16 { return s.a; }
+    fn g(s: S1) external pure -> uint8 { return pick(s) + L1.h(s); }
+    fn g(s: S2, t: S2) external pure -> uint8 { return L2.h(s) + pick(t); }
+    fn pick(s: S1) internal pure -> uint8 { return s.a; }
+    fn pick(s: S2) internal pure -> uint8 { return s.b; }
+}
+";
+    ws.write("top/contract.barchan", &format!("{imports}{contract}"));
+    ws.ok(&["build", "top"]);
+    ws
+}
+
+/// The names that the diagnostic of an ambiguous or unknown name offers.
+fn offered(message: &str) -> Vec<String> {
+    let names = message.split_once("name one of ").or_else(|| message.split_once("It holds ")).expect(message).1;
+    let names = names.split("; ").map(|part| part.split_once(" which it creates, holds ").map_or(part, |(_, n)| n));
+    names.flat_map(|part| part.split(", ")).map(str::to_owned).collect()
+}
+
+#[test]
+fn every_name_that_a_trace_offers_leads_to_one_function() {
+    let ws = namesakes();
+    let m = common::manifest(&ws.path("out/top"));
+    let mut asked = vec!["nothing".to_owned()];
+    for f in m["functions"].as_array().unwrap() {
+        asked.push(f["function"].as_str().unwrap().to_owned());
+    }
+    asked.extend(["f", "Vault.f", "Vault.f(uint8)", "Vault", "m", "g", "Top.g", "pick", "L.h", "h"].map(str::to_owned));
+    asked.extend(["../shared/a.barchan:Vault.f", "contract.barchan:Top.pick"].map(str::to_owned));
+    let mut followed = 0;
+    let mut places = std::collections::BTreeMap::new();
+    for query in &asked {
+        let (v, code) = ws.report(&["trace", "out/top", query]);
+        if code == Some(0) {
+            continue;
+        }
+        let message = v["diagnostic"]["message"].as_str().unwrap();
+        let names = offered(message);
+        assert!(names.len() > 1, "{message}");
+        for name in names {
+            let t = ws.ok(&["trace", "out/top", &name]);
+            let i = &t["implementation"];
+            let place = (i["file"].to_string(), i["line"].to_string(), i["sha256"].to_string());
+            // One name is one function, and each function has one name in every list.
+            assert_eq!(places.entry(name.clone()).or_insert(place.clone()), &place, "{name}");
+            assert_eq!(places.values().filter(|p| **p == place).count(), 1, "{name}: {places:#?}");
+            followed += 1;
+        }
+    }
+    assert!(followed > 25 && places.len() == 13, "{followed} {places:#?}");
+}
+
+#[test]
+fn reports_agree_on_the_name_of_a_function() {
+    let ws = namesakes();
+    let m = common::manifest(&ws.path("out/top"));
+    let names = |list: &Value| -> Vec<String> {
+        let list = list.as_array().unwrap().iter();
+        let mut names: Vec<_> = list.map(|f| f["function"].as_str().or(f.as_str()).unwrap().to_owned()).collect();
+        names.sort_unstable();
+        names
+    };
+    let functions = names(&m["functions"]);
+    for name in ["Top.pick(struct ../shared/a.barchan:S)", "Top.pick(struct b.barchan:S)"] {
+        assert!(functions.contains(&name.to_owned()), "{functions:?}");
+        let t = ws.ok(&["trace", "out/top", name, "--source", "top"]);
+        assert_eq!(t["implementation"]["function"], name);
+        assert_eq!((&t["source"]["function"], &t["source"]["meaning"]), (&json!("same"), &json!("same")), "{t:#}");
+    }
+    assert_eq!(functions.iter().collect::<std::collections::BTreeSet<_>>().len(), functions.len(), "{functions:?}");
+    assert_eq!(names(&m["coverage"]["program_code"]["functions"]), functions);
+
+    // What a created contract leaves unproved has the names under which `children` lists it.
+    let children = m["children"].as_array().unwrap();
+    let unproved = m["coverage"]["program_code"]["children"].as_object().unwrap();
+    assert_eq!((children.len(), unproved.len()), (2, 2), "{m:#}");
+    let mut listed = vec![];
+    for child in children {
+        assert_eq!(names(&child["functions"]), names(&unproved[child["contract"].as_str().unwrap()]));
+        listed.extend(names(&child["functions"]));
+    }
+    assert!(listed.contains(&"Vault.f(uint8)".to_owned()) && listed.contains(&"Vault.f(uint16)".to_owned()));
+    for text in [ws.human(&["check", "top"]), ws.human(&["build", "top"]), m["coverage"].to_string()] {
+        assert!(!text.contains("$$"), "{text}");
+        assert!(text.contains("Vault.f(uint16)"), "{text}");
+    }
+    let t = ws.ok(&["trace", "out/top", "../shared/a.barchan:Vault.f(uint8)"]);
+    assert_eq!(t["implementation"]["function"], "Vault.f(uint8)");
+}
+
+#[test]
+fn an_item_that_a_created_contract_calls_is_traced_to_it() {
+    let ws = Workspace::new();
+    let kid = "item spend(uint256, uint256) -> (uint256);
+contract Kid {
+    storage left: uint256;
+    constructor(a: uint256) { left = spend(a, 1); }
+    fn more(a: uint256) external { left = spend(left, a); }
+    fn none() external view -> uint256 { return left; }
+}
+";
+    let contract = |body: &str| {
+        format!(
+            "import {{ Kid, spend }} from \"kid.barchan\";\ncontract Dad {{ fn go(a: uint256) external {{ {body} }} }}\n"
+        )
+    };
+    ws.write("dad/kid.barchan", kid);
+    let mir = common::fixture("lang/real-batch_lib.txt");
+    for (body, own) in [("new Kid(a);", &[][..]), ("new Kid(spend(a, 2));", &["go(uint256)"])] {
+        ws.write("dad/contract.barchan", &contract(body));
+        ws.ok(&["translate", mir.to_str().unwrap(), "--program", "dad"]);
+        let t = ws.ok(&["trace", "out/dad", "spend"]);
+        let expected = [own, &["Kid.more(uint256)", "Kid.constructor"]].concat();
+        assert_eq!((&t["kind"], &t["reached_from"]), (&json!("item"), &json!(expected)), "{t:#}");
+        let human = ws.human(&["trace", "out/dad", "spend"]);
+        assert!(human.contains("Kid.more(uint256), Kid.constructor"), "{human}");
+    }
+}
+
+#[test]
+fn a_trace_does_not_know_which_item_files_changed_after_a_saved_export() {
+    let ws = Workspace::new();
+    let program = "item spend(uint256, uint256) -> (uint256);
+contract C { fn f(a: uint256) external pure -> uint256 { return spend(a, 1); } }
+";
+    ws.write("item/contract.barchan", program);
+    let mir = common::fixture("lang/real-batch_lib.txt");
+    ws.ok(&["translate", mir.to_str().unwrap(), "--program", "item"]);
+    let trace = ["trace", "out/item", "C.f", "--source", "item"];
+    let source = &ws.ok(&trace)["source"];
+    assert_eq!((&source["items"], &source["changed_item_files"]), (&json!("unknown"), &Value::Null));
+    let human = ws.human(&trace);
+    let line = human.lines().find(|l| l.contains("item files:")).unwrap();
+    assert!(line.ends_with("changed: unknown"), "{human}");
 }

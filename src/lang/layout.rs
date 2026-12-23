@@ -97,6 +97,7 @@ mod tests {
         // Solidity's documentation: a struct and an array start a slot, and what follows them starts another.
         let pair = StructDef {
             name: "Pair".to_owned(),
+            file: 0,
             fields: vec![("a".to_owned(), Ty::Uint(16)), ("b".to_owned(), Ty::Uint(128))],
         };
         let array = |ty, n| Ty::Array(Box::new(ty), n);
