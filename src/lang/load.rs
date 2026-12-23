@@ -431,7 +431,10 @@ mod tests {
     fn a_bad_import_is_an_error_at_its_path() {
         for (path, message) in [
             ("gone.barchan", "cannot read `gone.barchan`: No such file or directory (os error 2)"),
-            ("../../x/gone.barchan", "cannot read `../../x/gone.barchan`: No such file or directory (os error 2)"),
+            (
+                "../../no-such-barchan-dir/gone.barchan",
+                "cannot read `../../no-such-barchan-dir/gone.barchan`: No such file or directory (os error 2)",
+            ),
             ("a.sol", "`a.sol` does not end in `.barchan`"),
             ("", "`` does not end in `.barchan`"),
             ("/a.barchan", "`/a.barchan` is absolute; an import path is relative to the importing file"),

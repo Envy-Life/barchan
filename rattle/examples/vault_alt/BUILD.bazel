@@ -1,0 +1,22 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+load("//:defs.bzl", "barchan_export")
+
+# proved and proves_on_build default to True, so building the crate checks its theorem.
+rattle_library(
+    name = "vault_alt",
+    visibility = ["//visibility:public"],
+)
+
+# barchan reads the target named `evm`. `mul_add` is a helper that the other items call, so it is exported
+# too and its body is checked and translated with its callers.
+barchan_export(
+    name = "evm",
+    crate = ":vault_alt",
+    functions = [
+        "mul_add",
+        "conversion_terms",
+        "floor",
+        "increase",
+        "decrease",
+    ],
+)

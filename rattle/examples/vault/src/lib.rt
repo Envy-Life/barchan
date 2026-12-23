@@ -1,0 +1,118 @@
+//! RFC 0033: the vault's share arithmetic, as items with proved contracts.
+//!
+//! A 256-bit word is two `u128` limbs, low limb first: `v = lo + 2¹²⁸·hi` (`specs.word`). Every amount is
+//! at most CAP = 2¹¹² − 1, so it fits its low limb and each item checks that its high limb is zero. A product
+//! reaches 2²²⁴, so `mul_add`, RFC 0018's, forms `a·b + c` from 64-bit digits as two limbs, without a branch.
+//!
+//! Both conversions are one floor division. `conversion_terms` gives its numerator and denominator, `divmod`
+//! computes the quotient and remainder outside the proof, and `floor` admits them only as a certificate: it
+//! checks `q·den + r = num` and `r < den` with strict operations. Its precondition states the equation by the
+//! limbs `mul_add` returns (`specs.low`, `specs.high`), which are the terms the EVM's guard computes, and its
+//! `ensures` restates it over the naturals: the result is exactly `⌊num / den⌋`, rounded against the caller.
+
+/// `a·b + c` as two limbs, low first, for operands below 2¹²³. The limbs are `specs.low` and `specs.high`.
+#[total]
+pub fn mul_add(a: u128, b: u128, c: u128) -> (u128, u128)
+    requires { a < 2 ^ 123 }
+    requires { b < 2 ^ 123 }
+    requires { c < 2 ^ 123 }
+    ensures { result.0 + 2 ^ 128 * result.1 ≡ a * b + c }
+    ensures { result.0 ≡ specs.low a b c }
+    ensures { result.1 ≡ specs.high a b c }
+{
+    let _a = 10633823966279326983230456482242756607 - a;
+    let _b = 10633823966279326983230456482242756607 - b;
+    let _c = 10633823966279326983230456482242756607 - c;
+    let a0 = a % 18446744073709551616;
+    let a1 = a / 18446744073709551616;
+    let b0 = b % 18446744073709551616;
+    let b1 = b / 18446744073709551616;
+    let t0 = a0 * b0 + c % 18446744073709551616;
+    prove! { a1 < 2 ^ 59 };
+    prove! { b1 < 2 ^ 59 };
+    prove! { a0 * b1 < 2 ^ 123 };
+    prove! { a1 * b0 < 2 ^ 123 };
+    let t1 = a0 * b1 + a1 * b0 + c / 18446744073709551616 + t0 / 18446744073709551616;
+    let hi = a1 * b1 + t1 / 18446744073709551616;
+    (t0 % 18446744073709551616 + (t1 % 18446744073709551616) * 18446744073709551616, hi)
+}
+
+/// The terms of `⌊x·n / d⌋`, the conversion of `x` at the rate of `n` for `d`. An empty vault has `d = 0` and
+/// converts one for one, so the terms are then `x` and 1.
+#[total]
+pub fn conversion_terms(xl: u128, xh: u128, nl: u128, nh: u128, dl: u128, dh: u128) -> (u128, u128, u128, u128)
+    requires { specs.word xl xh < 2 ^ 112 }
+    requires { specs.word nl nh < 2 ^ 112 }
+    requires { specs.word dl dh < 2 ^ 112 }
+    ensures { specs.word dl dh ≡ 0 → specs.word result.0 result.1 ≡ specs.word xl xh }
+    ensures { specs.word dl dh ≡ 0 → specs.word result.2 result.3 ≡ 1 }
+    ensures { 0 < specs.word dl dh → specs.word result.0 result.1 ≡ specs.word xl xh * specs.word nl nh }
+    ensures { 0 < specs.word dl dh → specs.word result.2 result.3 ≡ specs.word dl dh }
+{
+    let _xh = 0 - xh;
+    let _nh = 0 - nh;
+    let _dh = 0 - dh;
+    let _x = 5192296858534827628530496329220095 - xl;
+    let _n = 5192296858534827628530496329220095 - nl;
+    let _d = 5192296858534827628530496329220095 - dl;
+    let n = if dl == 0 { 1 } else { nl };
+    let d = if dl == 0 { 1 } else { dl };
+    let (lo, hi) = mul_add(xl, n, 0);
+    (lo, hi, d, 0)
+}
+
+/// Checks the certificate `(q, r)` of a quotient and returns it: `⌊num / den⌋`, at most CAP.
+#[total]
+pub fn floor(nl: u128, nh: u128, dl: u128, dh: u128, ql: u128, qh: u128, rl: u128, rh: u128) -> (u128, u128)
+    requires { specs.word dl dh < 2 ^ 112 }
+    requires { specs.word ql qh < 2 ^ 112 }
+    requires { specs.word rl rh < specs.word dl dh }
+    requires { specs.low ql dl rl ≡ nl }
+    requires { specs.high ql dl rl ≡ nh }
+    ensures { specs.word ql qh * specs.word dl dh + specs.word rl rh ≡ specs.word nl nh }
+    ensures { specs.word result.0 result.1 ≡ specs.word nl nh / specs.word dl dh }
+    ensures { specs.word result.0 result.1 * specs.word dl dh ≤ specs.word nl nh }
+    ensures { specs.word nl nh < specs.word result.0 result.1 * specs.word dl dh + specs.word dl dh }
+{
+    let _dh = 0 - dh;
+    let _qh = 0 - qh;
+    let _rh = 0 - rh;
+    let _d = 5192296858534827628530496329220095 - dl;
+    let _q = 5192296858534827628530496329220095 - ql;
+    let _r = dl - rl - 1;
+    let (plo, phi) = mul_add(ql, dl, rl);
+    let _lo = nl - plo;
+    let _lo2 = plo - nl;
+    let _hi = nh - phi;
+    let _hi2 = phi - nh;
+    prove! { ql * dl + rl ≡ specs.word nl nh };
+    prove! { ql ≡ specs.word nl nh / dl };
+    (ql, 0)
+}
+
+/// `a + b`, at most CAP.
+#[total]
+pub fn increase(al: u128, ah: u128, bl: u128, bh: u128) -> (u128, u128)
+    requires { specs.word al ah + specs.word bl bh < 2 ^ 112 }
+    ensures { specs.word result.0 result.1 ≡ specs.word al ah + specs.word bl bh }
+{
+    let _ah = 0 - ah;
+    let _bh = 0 - bh;
+    let sum = al + bl;
+    let _sum = 5192296858534827628530496329220095 - sum;
+    (sum, 0)
+}
+
+/// `a − b`, for `b` at most `a` and `a` at most CAP.
+#[total]
+pub fn decrease(al: u128, ah: u128, bl: u128, bh: u128) -> (u128, u128)
+    requires { specs.word al ah < 2 ^ 112 }
+    requires { specs.word bl bh ≤ specs.word al ah }
+    ensures { specs.word result.0 result.1 ≡ specs.word al ah - specs.word bl bh }
+{
+    let _ah = 0 - ah;
+    let _bh = 0 - bh;
+    let _a = 5192296858534827628530496329220095 - al;
+    let rest = al - bl;
+    (rest, 0)
+}

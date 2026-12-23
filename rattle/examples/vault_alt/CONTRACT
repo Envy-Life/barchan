@@ -1,0 +1,122 @@
+# `vault` at other storage roots, with its views before its other endpoints (RFC 0033). Only the roots and the
+# order differ: see rattle/examples/vault/CONTRACT for the rules. Every bound and quotient comes from the proved
+# items in src/lib.rt. A uint256 is two u128 limbs, low first.
+item conversion_terms(uint256, uint256, uint256) -> (uint256, uint256)
+item floor(uint256, uint256, uint256, uint256) -> (uint256)
+item increase(uint256, uint256) -> (uint256)
+item decrease(uint256, uint256) -> (uint256)
+
+# Each token call reverts unless the token has code, the call succeeds and it returns one canonical bool.
+extern transfer(to: address, value: uint256) -> (bool)
+extern transferFrom(from: address, to: address, value: uint256) -> (bool)
+
+storage asset: address @ 9
+storage totalAssets: uint256 @ 6
+storage totalSupply: uint256 @ 8
+storage balanceOf: address => uint256 @ 5
+
+event Deposit(sender: address indexed, owner: address indexed, assets: uint256, shares: uint256)
+event Withdraw(sender: address indexed, receiver: address indexed, owner: address indexed, assets: uint256, shares: uint256)
+event Donate(sender: address indexed, assets: uint256)
+
+constructor(token: address) {
+    require token != 0
+    asset = token
+}
+
+view asset() -> (address) {
+    let token = asset
+    return token
+}
+
+view totalAssets() -> (uint256) {
+    let managed = totalAssets
+    return managed
+}
+
+view totalSupply() -> (uint256) {
+    let total = totalSupply
+    return total
+}
+
+view balanceOf(account: address) -> (uint256) {
+    let owned = balanceOf[account]
+    return owned
+}
+
+view convertToShares(assets: uint256) -> (uint256) {
+    let managed = totalAssets
+    let total = totalSupply
+    let (num, den) = conversion_terms(assets, total, managed)
+    let (q, r) = divmod(num, den)
+    let shares = floor(num, den, q, r)
+    return shares
+}
+
+view convertToAssets(shares: uint256) -> (uint256) {
+    let managed = totalAssets
+    let total = totalSupply
+    let (num, den) = conversion_terms(shares, managed, total)
+    let (q, r) = divmod(num, den)
+    let assets = floor(num, den, q, r)
+    return assets
+}
+
+# Pulls `assets` and mints ⌊assets·totalSupply / totalAssets⌋ shares to `receiver`. The pull comes first, so a
+# deposit too small for one share, or above a cap, fails after the asset has moved and rolls the transfer back.
+nonpayable deposit(assets: uint256, receiver: address) -> (uint256) {
+    require receiver != 0
+    let token = asset
+    let pulled = token.transferFrom(caller, this, assets)
+    require pulled == true
+    let managed = totalAssets
+    let total = totalSupply
+    let (num, den) = conversion_terms(assets, total, managed)
+    let (q, r) = divmod(num, den)
+    let shares = floor(num, den, q, r)
+    require shares != 0
+    let managed_after = increase(managed, assets)
+    let total_after = increase(total, shares)
+    let owned = balanceOf[receiver]
+    let owned_after = increase(owned, shares)
+    totalAssets = managed_after
+    totalSupply = total_after
+    balanceOf[receiver] = owned_after
+    emit Deposit(caller, receiver, assets, shares)
+    return shares
+}
+
+# Burns `shares` of the caller's and pays ⌊shares·totalAssets / totalSupply⌋ to `receiver`.
+nonpayable redeem(shares: uint256, receiver: address, owner: address) -> (uint256) {
+    require owner == caller
+    let managed = totalAssets
+    let total = totalSupply
+    let owned = balanceOf[caller]
+    let (num, den) = conversion_terms(shares, managed, total)
+    let (q, r) = divmod(num, den)
+    let assets = floor(num, den, q, r)
+    let owned_after = decrease(owned, shares)
+    let total_after = decrease(total, shares)
+    let managed_after = decrease(managed, assets)
+    totalAssets = managed_after
+    totalSupply = total_after
+    balanceOf[caller] = owned_after
+    let token = asset
+    let paid = token.transfer(receiver, assets)
+    require paid == true
+    emit Withdraw(caller, receiver, caller, assets, shares)
+    return assets
+}
+
+# Pulls `assets` as yield for the current shareholders and mints nothing.
+nonpayable donate(assets: uint256) {
+    let token = asset
+    let pulled = token.transferFrom(caller, this, assets)
+    require pulled == true
+    let total = totalSupply
+    require total != 0
+    let managed = totalAssets
+    let managed_after = increase(managed, assets)
+    totalAssets = managed_after
+    emit Donate(caller, assets)
+}

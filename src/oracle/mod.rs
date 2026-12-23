@@ -31,11 +31,13 @@
 //!                                    RFC 0017's managed token, likewise (`managed`)
 //! pool tokenX <R> tokenY <R> reserveX <R> reserveY <R> totalShares <R> shares <R>
 //!                                    RFC 0018's pool, likewise (`pool`)
+//! vault asset <R> totalAssets <R> totalSupply <R> shares <R>
+//!                                    RFC 0033's vault, likewise (`vault`)
 //! double supply <R> balances <R> allowances <R> mode <R> nth <R> calls <R>
 //!                                    RFC 0018's misbehaving token, likewise (`double`)
 //! ```
 //!
-//! A pool or double line describes one artifact set of a multi-contract `SCENARIOS` file, which
+//! A pool, vault or double line describes one artifact set of a multi-contract `SCENARIOS` file, which
 //! `world::World` runs together with the `token` sets it names.
 //!
 //! A word line names a contract plan's ABI endpoint rather than a MIR function, so the binding of words to
@@ -65,6 +67,7 @@ pub mod managed;
 pub mod pool;
 pub(crate) mod pool_math;
 pub mod token;
+pub mod vault;
 pub(crate) mod words;
 pub mod world;
 
@@ -73,6 +76,7 @@ pub(crate) use ledger::LedgerModel;
 pub use managed::ManagedModel;
 pub(crate) use pool::PoolModel;
 pub(crate) use token::TokenModel;
+pub(crate) use vault::VaultModel;
 pub(crate) use words::Words;
 
 use num_bigint::BigUint;
@@ -206,6 +210,8 @@ pub enum Expected {
     Managed(ManagedModel),
     /// RFC 0018's pool model, under the name `pool`.
     Pool(PoolModel),
+    /// RFC 0033's vault model, under the name `vault`.
+    Vault(VaultModel),
     /// RFC 0018's misbehaving token, under the name `double`.
     Double(DoubleModel),
 }
@@ -222,6 +228,7 @@ impl Expected {
             | Expected::Token(_)
             | Expected::Managed(_)
             | Expected::Pool(_)
+            | Expected::Vault(_)
             | Expected::Double(_) => return None,
         };
         (y <= max).then_some(y)
@@ -240,7 +247,7 @@ impl Oracle {
         for (i, line) in text.lines().enumerate() {
             let bad = || {
                 anyhow!(
-                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers|spend|mul|div|select|select_swapped|divmod|divmod_swapped|pool_quote|pool_swap|pool_swap_feeless|pool_seed|pool_join_terms|pool_join|pool_exit_terms|pool_exit` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>` or `managed owner <R> minters <R> supply <R> balances <R> allowances <R>` or `pool tokenX <R> tokenY <R> reserveX <R> reserveY <R> totalShares <R> shares <R>` or `double supply <R> balances <R> allowances <R> mode <R> nth <R> calls <R>`, found `{line}`",
+                    "ORACLE line {}: expected `<function> add <K>`, `<function> piecewise <T> <A> <M>` or `<endpoint> transfer|transfer_swapped|covers|spend|mul|div|select|select_swapped|divmod|divmod_swapped|pool_quote|pool_swap|pool_swap_feeless|pool_seed|pool_join_terms|pool_join|pool_exit_terms|pool_exit` or `ledger supply <R> balances <R>` or `token supply <R> balances <R> allowances <R>` or `managed owner <R> minters <R> supply <R> balances <R> allowances <R>` or `pool tokenX <R> tokenY <R> reserveX <R> reserveY <R> totalShares <R> shares <R>` or `vault asset <R> totalAssets <R> totalSupply <R> shares <R>` or `double supply <R> balances <R> allowances <R> mode <R> nth <R> calls <R>`, found `{line}`",
                     i + 1
                 )
             };
@@ -292,6 +299,14 @@ impl Oracle {
                         shares_root,
                     };
                     ("pool", Expected::Pool(m))
+                }
+                ["vault", "asset", a, "totalAssets", ta, "totalSupply", ts, "shares", sh] => {
+                    let root = |r: &str| decimal::<u64>(r).map_err(|_| bad());
+                    let roots = [root(a)?, root(ta)?, root(ts)?, root(sh)?];
+                    distinct(&roots, "the vault's", i)?;
+                    let [asset_root, total_assets_root, total_supply_root, shares_root] = roots;
+                    let m = VaultModel { asset_root, total_assets_root, total_supply_root, shares_root };
+                    ("vault", Expected::Vault(m))
                 }
                 ["double", "supply", s, "balances", b, "allowances", a, "mode", m, "nth", n, "calls", c] => {
                     let root = |r: &str| decimal::<u64>(r).map_err(|_| bad());
@@ -379,6 +394,14 @@ impl Oracle {
         }
     }
 
+    /// RFC 0033's vault model, if the oracle selects it.
+    pub fn vault(&self) -> Option<VaultModel> {
+        match self.expected("vault")? {
+            Expected::Vault(m) => Some(m),
+            _ => None,
+        }
+    }
+
     /// RFC 0018's misbehaving token, if the oracle selects it.
     pub fn double(&self) -> Option<DoubleModel> {
         match self.expected("double")? {
@@ -446,6 +469,16 @@ mod tests {
             "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4",
             "double supply 0 balances 1 allowances 2 mode 3 nth 4 calls 4",
         ] {
+            assert!(Oracle::parse(bad).is_err(), "`{bad}` was accepted");
+        }
+    }
+
+    #[test]
+    fn the_vault_line_names_four_distinct_roots() {
+        let o = Oracle::parse("vault asset 0 totalAssets 1 totalSupply 2 shares 3\n").unwrap();
+        assert_eq!(o.vault().map(|v| (v.asset_root, v.shares_root)), Some((0, 3)));
+        assert_eq!(o.pool(), None);
+        for bad in ["vault asset 0 totalAssets 1 totalSupply 1 shares 3", "vault asset 0 totalAssets 1 totalSupply 2"] {
             assert!(Oracle::parse(bad).is_err(), "`{bad}` was accepted");
         }
     }

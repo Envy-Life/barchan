@@ -1,0 +1,307 @@
+barchan-mir 5
+adapter barchan-export 0.5.0
+compiler 178810e5606b0129
+limits max-type-depth 128
+crate vault
+target //examples/vault:vault
+functions 5
+function 14535430234247653051 vault::mul_add
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 3 u128 u128 u128
+result term.1
+locals 50
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 var term.1
+local 4 var u128
+local 5 var u128
+local 6 var u128
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var u128
+local 20 var u128
+local 21 var u128
+local 22 var u128
+local 23 var u128
+local 24 var u128
+local 25 var u128
+local 26 var u128
+local 27 var u128
+local 28 var u128
+local 29 var u128
+local 30 var u128
+local 31 var u128
+local 32 var u128
+local 33 var u128
+local 34 var u128
+local 35 var u128
+local 36 var u128
+local 37 var u128
+local 38 var u128
+local 39 var u128
+local 40 var u128
+local 41 var u128
+local 42 var non-null
+local 43 var non-null
+local 44 var usize
+local 45 var u32
+local 46 var unit
+local 47 var raw-pointer
+local 48 var non-null
+local 49 var non-null
+ops 40 40
+op 0 assign 14 operand wide-const u128 10633823966279326983230456482242756607
+op 1 assign 4 binary sub strict u128 copy 14 copy 0
+op 2 assign 15 operand wide-const u128 10633823966279326983230456482242756607
+op 3 assign 5 binary sub strict u128 copy 15 copy 1
+op 4 assign 16 operand wide-const u128 10633823966279326983230456482242756607
+op 5 assign 6 binary sub strict u128 copy 16 copy 2
+op 6 assign 17 operand wide-const u128 18446744073709551616
+op 7 assign 7 binary rem strict u128 copy 0 copy 17
+op 8 assign 18 operand wide-const u128 18446744073709551616
+op 9 assign 8 binary div strict u128 copy 0 copy 18
+op 10 assign 19 operand wide-const u128 18446744073709551616
+op 11 assign 9 binary rem strict u128 copy 1 copy 19
+op 12 assign 20 operand wide-const u128 18446744073709551616
+op 13 assign 10 binary div strict u128 copy 1 copy 20
+op 14 assign 21 binary mul strict u128 copy 7 copy 9
+op 15 assign 23 operand wide-const u128 18446744073709551616
+op 16 assign 22 binary rem strict u128 copy 2 copy 23
+op 17 assign 11 binary add strict u128 copy 21 copy 22
+op 18 assign 26 binary mul strict u128 copy 7 copy 10
+op 19 assign 27 binary mul strict u128 copy 8 copy 9
+op 20 assign 25 binary add strict u128 copy 26 copy 27
+op 21 assign 29 operand wide-const u128 18446744073709551616
+op 22 assign 28 binary div strict u128 copy 2 copy 29
+op 23 assign 24 binary add strict u128 copy 25 copy 28
+op 24 assign 31 operand wide-const u128 18446744073709551616
+op 25 assign 30 binary div strict u128 copy 11 copy 31
+op 26 assign 12 binary add strict u128 copy 24 copy 30
+op 27 assign 32 binary mul strict u128 copy 8 copy 10
+op 28 assign 34 operand wide-const u128 18446744073709551616
+op 29 assign 33 binary div strict u128 copy 12 copy 34
+op 30 assign 13 binary add strict u128 copy 32 copy 33
+op 31 assign 37 operand wide-const u128 18446744073709551616
+op 32 assign 36 binary rem strict u128 copy 11 copy 37
+op 33 assign 40 operand wide-const u128 18446744073709551616
+op 34 assign 39 binary rem strict u128 copy 12 copy 40
+op 35 assign 41 operand wide-const u128 18446744073709551616
+op 36 assign 38 binary mul strict u128 copy 39 copy 41
+op 37 assign 35 binary add strict u128 copy 36 copy 38
+op 38 assign 3 construct term.1 0 2 copy 35 copy 13
+op 39 return copy 3
+end
+function 3036367100572826745 vault::conversion_terms
+generics 0 3
+terms 3
+term 0 type u128
+term 1 tuple 4 0 0 0 0
+term 2 tuple 2 0 0
+entry start
+params 6 u128 u128 u128 u128 u128 u128
+result term.1
+locals 31
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 var term.1
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var u128
+local 20 var bool
+local 21 var bool
+local 22 var term.2
+local 23 var non-null
+local 24 var non-null
+local 25 var usize
+local 26 var u32
+local 27 var unit
+local 28 var raw-pointer
+local 29 var non-null
+local 30 var non-null
+ops 18 22
+op 0 assign 7 binary sub strict u128 const u128 0 copy 1
+op 1 assign 8 binary sub strict u128 const u128 0 copy 3
+op 2 assign 9 binary sub strict u128 const u128 0 copy 5
+op 3 assign 17 operand wide-const u128 5192296858534827628530496329220095
+op 4 assign 10 binary sub strict u128 copy 17 copy 0
+op 5 assign 18 operand wide-const u128 5192296858534827628530496329220095
+op 6 assign 11 binary sub strict u128 copy 18 copy 2
+op 7 assign 19 operand wide-const u128 5192296858534827628530496329220095
+op 8 assign 12 binary sub strict u128 copy 19 copy 4
+op 9 assign 20 binary eq - u128 copy 4 const u128 0
+op 10 cond copy 20 then 1 else 1
+op 10.then.0 assign 13 operand const u128 1
+op 10.else.0 assign 13 operand copy 2
+op 11 assign 21 binary eq - u128 copy 4 const u128 0
+op 12 cond copy 21 then 1 else 1
+op 12.then.0 assign 14 operand const u128 1
+op 12.else.0 assign 14 operand copy 4
+op 13 call 22 14535430234247653051 3 copy 0 copy 13 const u128 0
+op 14 assign 15 extract copy 22 0 0
+op 15 assign 16 extract copy 22 0 1
+op 16 assign 6 construct term.1 0 4 copy 15 copy 16 copy 14 const u128 0
+op 17 return copy 6
+end
+function 7441939265068677243 vault::floor
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 8 u128 u128 u128 u128 u128 u128 u128 u128
+result term.1
+locals 33
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 param u128
+local 5 param u128
+local 6 param u128
+local 7 param u128
+local 8 var term.1
+local 9 var u128
+local 10 var u128
+local 11 var u128
+local 12 var u128
+local 13 var u128
+local 14 var u128
+local 15 var u128
+local 16 var u128
+local 17 var u128
+local 18 var u128
+local 19 var u128
+local 20 var u128
+local 21 var u128
+local 22 var u128
+local 23 var u128
+local 24 var term.1
+local 25 var non-null
+local 26 var non-null
+local 27 var usize
+local 28 var u32
+local 29 var unit
+local 30 var raw-pointer
+local 31 var non-null
+local 32 var non-null
+ops 18 18
+op 0 assign 9 binary sub strict u128 const u128 0 copy 3
+op 1 assign 10 binary sub strict u128 const u128 0 copy 5
+op 2 assign 11 binary sub strict u128 const u128 0 copy 7
+op 3 assign 21 operand wide-const u128 5192296858534827628530496329220095
+op 4 assign 12 binary sub strict u128 copy 21 copy 2
+op 5 assign 22 operand wide-const u128 5192296858534827628530496329220095
+op 6 assign 13 binary sub strict u128 copy 22 copy 4
+op 7 assign 23 binary sub strict u128 copy 2 copy 6
+op 8 assign 14 binary sub strict u128 copy 23 const u128 1
+op 9 call 24 14535430234247653051 3 copy 4 copy 2 copy 6
+op 10 assign 15 extract copy 24 0 0
+op 11 assign 16 extract copy 24 0 1
+op 12 assign 17 binary sub strict u128 copy 0 copy 15
+op 13 assign 18 binary sub strict u128 copy 15 copy 0
+op 14 assign 19 binary sub strict u128 copy 1 copy 16
+op 15 assign 20 binary sub strict u128 copy 16 copy 1
+op 16 assign 8 construct term.1 0 2 copy 4 const u128 0
+op 17 return copy 8
+end
+function 102214035216823237 vault::increase
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 4 u128 u128 u128 u128
+result term.1
+locals 18
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 var term.1
+local 5 var u128
+local 6 var u128
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var non-null
+local 11 var non-null
+local 12 var usize
+local 13 var u32
+local 14 var unit
+local 15 var raw-pointer
+local 16 var non-null
+local 17 var non-null
+ops 7 7
+op 0 assign 5 binary sub strict u128 const u128 0 copy 1
+op 1 assign 6 binary sub strict u128 const u128 0 copy 3
+op 2 assign 7 binary add strict u128 copy 0 copy 2
+op 3 assign 9 operand wide-const u128 5192296858534827628530496329220095
+op 4 assign 8 binary sub strict u128 copy 9 copy 7
+op 5 assign 4 construct term.1 0 2 copy 7 const u128 0
+op 6 return copy 4
+end
+function 12892143522297859825 vault::decrease
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 4 u128 u128 u128 u128
+result term.1
+locals 18
+local 0 param u128
+local 1 param u128
+local 2 param u128
+local 3 param u128
+local 4 var term.1
+local 5 var u128
+local 6 var u128
+local 7 var u128
+local 8 var u128
+local 9 var u128
+local 10 var non-null
+local 11 var non-null
+local 12 var usize
+local 13 var u32
+local 14 var unit
+local 15 var raw-pointer
+local 16 var non-null
+local 17 var non-null
+ops 7 7
+op 0 assign 5 binary sub strict u128 const u128 0 copy 1
+op 1 assign 6 binary sub strict u128 const u128 0 copy 3
+op 2 assign 9 operand wide-const u128 5192296858534827628530496329220095
+op 3 assign 7 binary sub strict u128 copy 9 copy 0
+op 4 assign 8 binary sub strict u128 copy 0 copy 2
+op 5 assign 4 construct term.1 0 2 copy 8 const u128 0
+op 6 return copy 4
+end

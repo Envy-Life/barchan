@@ -223,7 +223,10 @@ impl Stateful for ManagedModel {
             | Action::Swap { .. }
             | Action::Seed { .. }
             | Action::AddLiquidity { .. }
-            | Action::RemoveLiquidity { .. } => bail!("the managed token model has no {action:?}"),
+            | Action::RemoveLiquidity { .. }
+            | Action::Deposit { .. }
+            | Action::Redeem { .. }
+            | Action::Donate { .. } => bail!("the managed token model has no {action:?}"),
         };
         if value != 0 {
             return Ok(None);

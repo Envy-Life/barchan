@@ -1,0 +1,20 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Certificates ⦃this_target : ThisTarget⦄ where
+
+-- The converse of `floor`'s certificate check: the quotient and remainder of `num` by `den` meet its
+-- precondition, so the precondition is exactly the certificate `q·den + r = num`, `r < den` within the bounds.
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌
+from std.Path use ◌≡◌
+from Rattle.vault_alt.specs use low, high
+
+-- `mul_add`'s limbs form `a·b + c` for every `a`, `b` and `c`, and the low one is below 2¹²⁸.
+pub limbs-value : (a b c : ℕ) → low a b c + 2 ^ 128 * high a b c ≡ a * b + c
+limbs-value a b c = grind
+
+pub low-small : (a b c : ℕ) → low a b c < 2 ^ 128
+low-small a b c = omega
+
+-- So they are the limbs of any word equal to that value.
+pub limbs-are : (a b c lo hi : ℕ) → lo < 2 ^ 128 → a * b + c ≡ lo + 2 ^ 128 * hi → (low a b c ≡ lo) × (high a b c ≡ hi)
+limbs-are a b c lo hi small e = omega (limbs-value a b c, low-small a b c)

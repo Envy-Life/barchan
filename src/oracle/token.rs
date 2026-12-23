@@ -281,7 +281,10 @@ impl Stateful for TokenModel {
             | Action::Swap { .. }
             | Action::Seed { .. }
             | Action::AddLiquidity { .. }
-            | Action::RemoveLiquidity { .. } => bail!("the token model has no {action:?}"),
+            | Action::RemoveLiquidity { .. }
+            | Action::Deposit { .. }
+            | Action::Redeem { .. }
+            | Action::Donate { .. } => bail!("the token model has no {action:?}"),
         };
         if value != 0 {
             return Ok(None);
