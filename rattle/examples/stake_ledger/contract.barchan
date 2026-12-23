@@ -1,0 +1,131 @@
+// A staking ledger. An operator books deposits and withdrawals, members bond what they have, and the admin may slash.
+
+enum Role { Admin, Operator }
+enum Reason { Downtime, DoubleSign, Other }
+
+abstract contract Roles {
+    storage private admin: address;
+    storage private operator: address;
+    storage private paused: bool;
+
+    event RoleGranted(role: Role indexed, previous: address indexed, next: address indexed);
+    event Paused(on: bool);
+
+    constructor(first: address, agent: address) {
+        require(first != address(0) && agent != address(0));
+        admin = first;
+        operator = agent;
+        emit RoleGranted(Role.Admin, address(0), first);
+        emit RoleGranted(Role.Operator, address(0), agent);
+    }
+
+    fn roles() external view -> (address, address, bool) {
+        return (admin, operator, paused);
+    }
+
+    fn grant(role: Role, next: address) external {
+        only_admin();
+        require(next != address(0));
+        if role == Role.Admin {
+            emit RoleGranted(role, admin, next);
+            admin = next;
+        } else {
+            emit RoleGranted(role, operator, next);
+            operator = next;
+        }
+    }
+
+    fn pause(on: bool) external {
+        only_admin();
+        require(paused != on);
+        paused = on;
+        emit Paused(on);
+    }
+
+    fn only_admin() internal view {
+        require(caller == admin);
+    }
+
+    fn only_operator() internal view {
+        require(caller == operator);
+    }
+
+    fn while_live() internal view {
+        require(!paused);
+    }
+}
+
+contract StakeLedger is Roles {
+    storage private deposited: uint256;
+    storage private bonded: uint256;
+    storage private idle: address => uint256;
+    storage private stakes: address => uint256;
+
+    event Deposited(who: address indexed, amount: uint256);
+    event Withdrawn(who: address indexed, amount: uint256);
+    event Bonded(who: address indexed, amount: uint256);
+    event Unbonded(who: address indexed, amount: uint256);
+    event Slashed(who: address indexed, reason: Reason indexed, amount: uint256);
+
+    constructor(first: address, agent: address) Roles(first, agent) {}
+
+    fn totals() external view -> (uint256, uint256) {
+        return (deposited, bonded);
+    }
+
+    fn accountOf(who: address) external view -> (uint256, uint256) {
+        return (idle[who], stakes[who]);
+    }
+
+    fn deposit(who: address, amount: uint256) external {
+        only_operator();
+        require(who != address(0));
+        deposited += amount;
+        idle[who] += amount;
+        emit Deposited(who, amount);
+    }
+
+    fn withdraw(who: address, amount: uint256) external {
+        only_operator();
+        take_idle(who, amount);
+        deposited -= amount;
+        emit Withdrawn(who, amount);
+    }
+
+    fn bond(amount: uint256) external {
+        while_live();
+        require(amount != 0);
+        take_idle(caller, amount);
+        bonded += amount;
+        stakes[caller] += amount;
+        emit Bonded(caller, amount);
+    }
+
+    /// Members may leave even while the ledger is paused.
+    fn unbond(amount: uint256) external {
+        let held = stakes[caller];
+        require(amount != 0 && amount <= held);
+        stakes[caller] = held - amount;
+        bonded -= amount;
+        idle[caller] += amount;
+        emit Unbonded(caller, amount);
+    }
+
+    /// Destroys up to `amount` of a member's stake, and returns how much that was.
+    fn slash(who: address, amount: uint256, reason: Reason) external -> uint256 {
+        only_admin();
+        let held = stakes[who];
+        let taken = amount < held ? amount : held;
+        stakes[who] = held - taken;
+        bonded -= taken;
+        deposited -= taken;
+        emit Slashed(who, reason, taken);
+        return taken;
+    }
+
+    fn take_idle(who: address, amount: uint256) private {
+        let held = idle[who];
+        require(held >= amount);
+        idle[who] = held - amount;
+    }
+}

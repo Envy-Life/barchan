@@ -1,0 +1,101 @@
+// A guild's token. The warden mints, freezes and collects a toll of one percent on transfers.
+
+const TOLL_DIVISOR: uint256 = 100;
+
+contract GuildToken {
+    storage frozen: bool;
+    storage limits: address => address => uint256;
+    storage burned: uint256;
+    storage warden: address;
+    storage purses: address => uint256;
+    storage minted: uint256;
+
+    event Transfer(from: address indexed, to: address indexed, value: uint256);
+    event Approval(holder: address indexed, spender: address indexed, value: uint256);
+    event Frozen(state: bool);
+    event WardenChanged(from: address indexed, to: address indexed);
+
+    // Ten shares: five to the first founder, three to the second, two to the third. The founders may coincide.
+    constructor(keeper: address, first: address, second: address, third: address, share: uint256) {
+        require(keeper != address(0) && first != address(0) && second != address(0) && third != address(0));
+        warden = keeper;
+        minted = 10 * share;
+        purses[first] += 5 * share;
+        emit Transfer(address(0), first, 5 * share);
+        purses[second] += 3 * share;
+        emit Transfer(address(0), second, 3 * share);
+        purses[third] += 2 * share;
+        emit Transfer(address(0), third, 2 * share);
+    }
+
+    fn only_warden() private view { require(caller == warden); }
+
+    // Moves `amount` out of `from`. One percent, rounded down, goes to the warden, with a `Transfer` of its own.
+    fn move(from: address, to: address, amount: uint256) private {
+        require(!frozen);
+        require(to != address(0));
+        require(purses[from] >= amount);
+        let toll = amount / TOLL_DIVISOR;
+        purses[from] -= amount;
+        purses[to] += amount - toll;
+        emit Transfer(from, to, amount - toll);
+        if toll != 0 {
+            purses[warden] += toll;
+            emit Transfer(from, warden, toll);
+        }
+    }
+
+    fn balanceOf(who: address) external view -> uint256 { return purses[who]; }
+    fn allowance(holder: address, spender: address) external view -> uint256 { return limits[holder][spender]; }
+    fn totalSupply() external view -> uint256 { return minted - burned; }
+    fn state() external view -> (address, bool) { return (warden, frozen); }
+
+    fn transfer(to: address, amount: uint256) external -> bool {
+        move(caller, to, amount);
+        return true;
+    }
+
+    fn approve(spender: address, amount: uint256) external -> bool {
+        limits[caller][spender] = amount;
+        emit Approval(caller, spender, amount);
+        return true;
+    }
+
+    // An allowance of the largest number is never used up.
+    fn transferFrom(from: address, to: address, amount: uint256) external -> bool {
+        let limit = limits[from][caller];
+        if limit != uint256.max {
+            require(limit >= amount);
+            limits[from][caller] = limit - amount;
+        }
+        move(from, to, amount);
+        return true;
+    }
+
+    fn mint(to: address, amount: uint256) external {
+        only_warden();
+        require(to != address(0));
+        minted += amount;
+        purses[to] += amount;
+        emit Transfer(address(0), to, amount);
+    }
+
+    fn burn(amount: uint256) external {
+        purses[caller] -= amount;
+        burned += amount;
+        emit Transfer(caller, address(0), amount);
+    }
+
+    fn freeze(on: bool) external {
+        only_warden();
+        frozen = on;
+        emit Frozen(on);
+    }
+
+    fn appoint(next: address) external {
+        only_warden();
+        require(next != address(0));
+        emit WardenChanged(warden, next);
+        warden = next;
+    }
+}

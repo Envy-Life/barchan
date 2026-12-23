@@ -1,0 +1,71 @@
+// A cinema's box office. It keeps no state: each entry point prices something or refuses the request.
+// Prices are in cents.
+
+const ADULT: uint256 = 1_200;
+const CHILD: uint256 = 700;
+const SENIOR: uint256 = 900;
+const PARTY_LIMIT: uint32 = 200;
+
+enum Day { Monday, Midweek, Weekend }
+
+contract BoxOffice {
+    /// The price of one seat. Mondays are a quarter cheaper, weekends cost 3.00 more, and members pay 85%.
+    fn seat(age: uint8, day: Day, member: bool) private pure -> uint256 {
+        let mut cents = ADULT;
+        if age < 12 {
+            cents = CHILD;
+        } else if age >= 65 {
+            cents = SENIOR;
+        }
+        if day == Day.Weekend {
+            cents += 300;
+        } else if day == Day.Monday {
+            cents -= cents / 4;
+        }
+        return member ? cents * 85 / 100 : cents;
+    }
+
+    fn ticket(age: uint8, day: Day, member: bool) external pure -> uint256 {
+        return seat(age, day, member);
+    }
+
+    /// The price of a party and its number of seats. From ten seats it is a tenth cheaper. A host who books in
+    /// person sits for free.
+    fn party(host: address, adults: uint16, children: uint16, day: Day, member: bool)
+        external view -> (uint256, uint32)
+    {
+        require(host != address(0));
+        let seats = uint32(adults) + children;
+        require(adults != 0 && seats <= PARTY_LIMIT);
+        let each = seat(30, day, member);
+        let mut due = adults * each + children * seat(8, day, member);
+        if seats >= 10 {
+            due -= due / 10;
+        }
+        if host == caller {
+            due -= each;
+        }
+        return (due, seats);
+    }
+
+    /// What a screening brings in after the distributor's fee.
+    fn takings(price: uint256, sold: uint256, fee: uint256) external pure -> uint256 {
+        return price * sold - fee;
+    }
+
+    /// What goes back to the customer, and what the cinema keeps.
+    fn refund(paid: uint128, notice: uint32, cancelled: bool) external pure -> (uint128, uint128) {
+        let mut back: uint128 = 0;
+        if cancelled || notice >= 48 {
+            back = paid;
+        } else if notice >= 24 {
+            back = paid / 2;
+        }
+        return (back, paid - back);
+    }
+
+    /// Shares a bill. The remainder is left over.
+    fn share(bill: uint256, people: uint8) external pure -> (uint256, uint256) {
+        return (bill / people, bill % people);
+    }
+}

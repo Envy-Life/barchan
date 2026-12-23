@@ -1,0 +1,100 @@
+// A luggage locker hall. A rental is packed into one word, accounts may go below zero, and card numbers are checked.
+
+/// The tag of the account that rent is charged to: "RENT".
+const RENT: bytes4 = 0x52454e54;
+
+contract Lockers {
+    storage private clerk: address;
+    // The renter in the high 160 bits, then the end time in 64 bits and the fee in 32. Zero is a free locker.
+    storage private rentals: uint16 => uint256;
+    storage private accounts: address => bytes4 => int256;
+
+    event Rented(locker: uint16 indexed, renter: address indexed, end: uint64, fee: uint32);
+    event Extended(locker: uint16 indexed, end: uint64);
+    event Released(locker: uint16 indexed, renter: address indexed);
+    event Booked(who: address indexed, tag: bytes4 indexed, amount: int256, balance: int256);
+
+    constructor(first: address) {
+        require(first != address(0));
+        clerk = first;
+    }
+
+    fn rental(locker: uint16) external view -> (address, uint64, uint32) {
+        return unpack(rentals[locker]);
+    }
+
+    fn account(who: address, tag: bytes4) external view -> int256 {
+        return accounts[who][tag];
+    }
+
+    fn rent(locker: uint16, renter: address, end: uint64, fee: uint32) external {
+        require(caller == clerk);
+        require(renter != address(0) && rentals[locker] == 0);
+        rentals[locker] = pack(renter, end, fee);
+        emit Rented(locker, renter, end, fee);
+        book(renter, RENT, -int256(uint256(fee)));
+    }
+
+    /// The renter keeps the locker for longer.
+    fn extend(locker: uint16, more: uint32) external -> uint64 {
+        let (renter, end, fee) = unpack(rentals[locker]);
+        require(renter == caller && renter != address(0));
+        let later = end + more;
+        rentals[locker] = pack(renter, later, fee);
+        emit Extended(locker, later);
+        return later;
+    }
+
+    /// The renter or the clerk gives the locker back.
+    fn release(locker: uint16) external {
+        let (renter, _, _) = unpack(rentals[locker]);
+        require(renter != address(0) && (renter == caller || caller == clerk));
+        rentals[locker] = 0;
+        emit Released(locker, renter);
+    }
+
+    /// Books a payment, or a charge below zero.
+    fn settle(who: address, tag: bytes4, amount: int128) external -> int256 {
+        require(caller == clerk);
+        return book(who, tag, amount);
+    }
+
+    /// Splits a balance into equal instalments and a rest, both rounded toward zero.
+    fn instalments(balance: int256, count: int256) external pure -> (int256, int256) {
+        return (balance / count, balance % count);
+    }
+
+    /// The Luhn check of a card number of 16 decimal digits, four bits each, the check digit last.
+    fn card(number: uint64) external pure -> bool {
+        let mut rest = number;
+        let mut total: uint64 = 0;
+        for i in 0..16 {
+            let mut digit = rest & 0xf;
+            require(digit <= 9);
+            if i % 2 == 1 {
+                digit *= 2;
+                if digit > 9 {
+                    digit -= 9;
+                }
+            }
+            total += digit;
+            rest >>= 4;
+        }
+        return total % 10 == 0;
+    }
+
+    fn book(who: address, tag: bytes4, amount: int256) private -> int256 {
+        let balance = accounts[who][tag] + amount;
+        accounts[who][tag] = balance;
+        emit Booked(who, tag, amount, balance);
+        return balance;
+    }
+
+    fn pack(renter: address, end: uint64, fee: uint32) private pure -> uint256 {
+        return uint256(uint160(renter)) << 96 | uint256(end) << 32 | fee;
+    }
+
+    fn unpack(word: uint256) private pure -> (address, uint64, uint32) {
+        return (address(uint160(word >> 96)), uint64(word >> 32), uint32(word));
+    }
+}

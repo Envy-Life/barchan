@@ -1,0 +1,120 @@
+specification GuildToken
+
+field purses: address => uint256
+field limits: address => address => uint256
+field minted: uint256
+field burned: uint256
+field warden: address
+field frozen: bool
+
+event Transfer(address indexed, address indexed, uint256)
+event Approval(address indexed, address indexed, uint256)
+event Frozen(bool)
+event WardenChanged(address indexed, address indexed)
+
+const MAX = 2 ** 256
+const ACCOUNTS = 2 ** 160
+
+# What was minted and not burned is exactly what all accounts hold.
+invariant conserved: minted - burned = sum purses
+
+create(keeper: address, first: address, second: address, third: address, share: uint256) {
+  require keeper != 0 && first != 0 && second != 0 && third != 0
+  panic 0x11 unless 10 * share < MAX
+  warden := keeper
+  minted := 10 * share
+  purses[first] := purses[first] + 5 * share
+  emit Transfer(0, first, 5 * share)
+  purses[second] := purses[second] + 3 * share
+  emit Transfer(0, second, 3 * share)
+  purses[third] := purses[third] + 2 * share
+  emit Transfer(0, third, 2 * share)
+}
+
+call balanceOf(who: address) -> (uint256) { return purses[who] }
+call allowance(holder: address, spender: address) -> (uint256) { return limits[holder][spender] }
+call totalSupply() -> (uint256) {
+  panic 0x11 unless minted >= burned
+  return minted - burned
+}
+call state() -> (address, bool) {
+  require warden < ACCOUNTS && frozen <= 1
+  return warden, frozen
+}
+
+call transfer(to: address, amount: uint256) -> (bool) {
+  require frozen == 0
+  require to != 0
+  require purses[caller] >= amount
+  let toll = amount / 100
+  purses[caller] := purses[caller] - amount
+  panic 0x11 unless purses[to] + amount - toll < MAX
+  purses[to] := purses[to] + amount - toll
+  emit Transfer(caller, to, amount - toll)
+  if toll > 0 {
+    require warden < ACCOUNTS
+    panic 0x11 unless purses[warden] + toll < MAX
+    purses[warden] := purses[warden] + toll
+    emit Transfer(caller, warden, toll)
+  }
+  return 1
+}
+
+call approve(spender: address, amount: uint256) -> (bool) {
+  limits[caller][spender] := amount
+  emit Approval(caller, spender, amount)
+  return 1
+}
+
+call transferFrom(from: address, to: address, amount: uint256) -> (bool) {
+  if limits[from][caller] != MAX - 1 {
+    require limits[from][caller] >= amount
+    limits[from][caller] := limits[from][caller] - amount
+  }
+  require frozen == 0
+  require to != 0
+  require purses[from] >= amount
+  let toll = amount / 100
+  purses[from] := purses[from] - amount
+  panic 0x11 unless purses[to] + amount - toll < MAX
+  purses[to] := purses[to] + amount - toll
+  emit Transfer(from, to, amount - toll)
+  if toll > 0 {
+    require warden < ACCOUNTS
+    panic 0x11 unless purses[warden] + toll < MAX
+    purses[warden] := purses[warden] + toll
+    emit Transfer(from, warden, toll)
+  }
+  return 1
+}
+
+call mint(to: address, amount: uint256) {
+  require caller == warden
+  require to != 0
+  panic 0x11 unless minted + amount < MAX
+  minted := minted + amount
+  panic 0x11 unless purses[to] + amount < MAX
+  purses[to] := purses[to] + amount
+  emit Transfer(0, to, amount)
+}
+
+call burn(amount: uint256) {
+  panic 0x11 unless purses[caller] >= amount
+  purses[caller] := purses[caller] - amount
+  panic 0x11 unless burned + amount < MAX
+  burned := burned + amount
+  emit Transfer(caller, 0, amount)
+}
+
+call freeze(on: bool) {
+  require caller == warden
+  frozen := on
+  emit Frozen(on)
+}
+
+call appoint(next: address) {
+  require caller == warden
+  require next != 0
+  emit WardenChanged(warden, next)
+  warden := next
+}

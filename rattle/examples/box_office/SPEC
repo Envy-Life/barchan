@@ -1,0 +1,43 @@
+# The box office. Every call returns the exact price or reverts, and none writes or logs.
+specification BoxOffice
+
+const MAX = 2 ** 256 - 1
+
+create() { }
+
+# Day 0 is Monday, a quarter cheaper. Day 2 is the weekend, 3.00 more. Members pay 85%, rounded down.
+call ticket(age: uint8, day: enum 3, member: bool) -> (uint256) {
+  let full = age < 12 ? 700 : age >= 65 ? 900 : 1_200
+  let shown = day == 0 ? full - full / 4 : day == 2 ? full + 300 : full
+  return member == 1 ? shown * 85 / 100 : shown
+}
+
+call party(host: address, adults: uint16, children: uint16, day: enum 3, member: bool) -> (uint256, uint32) {
+  require host != 0
+  let seats = adults + children
+  require 1 <= adults && seats <= 200
+  let adult = day == 0 ? 900 : day == 2 ? 1_500 : 1_200
+  let child = day == 0 ? 525 : day == 2 ? 1_000 : 700
+  let each = member == 1 ? adult * 85 / 100 : adult
+  let small = member == 1 ? child * 85 / 100 : child
+  let gross = adults * each + children * small
+  let due = seats >= 10 ? gross - gross / 10 : gross
+  # The host sits for free when the host is the caller.
+  return host == caller ? due - each : due, seats
+}
+
+call takings(price: uint256, sold: uint256, fee: uint256) -> (uint256) {
+  panic 0x11 unless price * sold <= MAX
+  panic 0x11 unless price * sold >= fee
+  return price * sold - fee
+}
+
+call refund(paid: uint128, notice: uint32, cancelled: bool) -> (uint128, uint128) {
+  let back = cancelled == 1 || notice >= 48 ? paid : notice >= 24 ? paid / 2 : 0
+  return back, paid - back
+}
+
+call share(bill: uint256, people: uint8) -> (uint256, uint256) {
+  panic 0x12 unless people != 0
+  return bill / people, bill % people
+}

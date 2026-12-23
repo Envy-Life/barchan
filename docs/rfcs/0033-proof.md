@@ -1,6 +1,6 @@
 # RFC 0033 · PROOF · Verify the contract a user actually calls
 
-**Status** Proposed · **Date** 2026-12-23 · **Baseline** `c8a6b0d` · [Parity roadmap](../solidity-parity.md#proof--formal-verification)
+**Status** Implemented, except agreement with LIB's ERC-4626 reference · **Date** 2026-12-23 · **Baseline** `c8a6b0d` · [Parity roadmap](../solidity-parity.md#proof--formal-verification)
 
 An author writes a Barchan contract and states what it must guarantee. A reviewer with the sources, portable evidence and deployment addresses can independently check those guarantees against the exact installed code. Neither should need to write Lean for a new contract in a supported family.
 
@@ -14,21 +14,21 @@ Choose how authors express properties and how proofs are generated. Make the sta
 
 ## PROOF1 · General computation
 
-- [ ] After freezing the verifier, have a second author write a multi-entry `.barchan` program with a shared helper, branching, arithmetic and ABI guards. Vary selectors, widths, thresholds and constants. Automatically prove dispatch, exact return and revert bytes and absence of writes or logs for every call in the stated domain. Include short calldata, unknown selectors, nonzero value and arithmetic boundaries.
-- [ ] Check the same specification against the exact default and optimized runtimes independently. Exchange two valid runtimes and refresh the bundle digests. Reject the wrong binding. Separately change one branch while keeping the property fixed and show that semantic verification fails even with internally consistent build artifacts.
-- [ ] Reproduce the [deployment substitution test](../../tests/independent_verification.rs). Valid source and evidence for `x + 17` against deployed `x + 16` must preserve the other six passing claims and fail only with `DEPLOYMENT_CODE_MISMATCH`.
+- [x] After freezing the verifier, have a second author write a multi-entry `.barchan` program with a shared helper, branching, arithmetic and ABI guards. Vary selectors, widths, thresholds and constants. Automatically prove dispatch, exact return and revert bytes and absence of writes or logs for every call in the stated domain. Include short calldata, unknown selectors, nonzero value and arithmetic boundaries.
+- [x] Check the same specification against the exact default and optimized runtimes independently. Exchange two valid runtimes and refresh the bundle digests. Reject the wrong binding. Separately change one branch while keeping the property fixed and show that semantic verification fails even with internally consistent build artifacts.
+- [x] Reproduce the [deployment substitution test](../../tests/independent_verification.rs). Valid source and evidence for `x + 17` against deployed `x + 16` must preserve the other six passing claims and fail only with `DEPLOYMENT_CODE_MISMATCH`.
 
 ## PROOF2 · Stateful contracts
 
-- [ ] Prove Payroll from construction through arbitrary finite histories. Cover both zero-payment modes, repeated recipients, self-payments, unauthorized callers and counts of four and five. Relate bounded iteration to the actual loop. Prove exact debits, credits, untouched keys, ordered logs and rollback. Repeat with a changed imported policy.
-- [ ] Generate proofs for a fresh token with balances, nested allowances, approvals and delegated transfers. Establish that supply equals the sum of balances over **all** accounts from initialization through every admitted history. Bind approval changes to the correct owner and spender. Prove that a failed transfer restores the allowance. Reject a build that debits a different owner's allowance while preserving supply.
-- [ ] Have the reviewer vary the storage layout, names and initial distribution after the verifier is frozen. Require automatic replay without adding per-contract Lean, bytecode tables or special cases. State the mapping layout and key separation assumptions. Show that an unsupported loop or external effect cannot inherit a helper's proof.
+- [x] Prove Payroll from construction through arbitrary finite histories. Cover both zero-payment modes, repeated recipients, self-payments, unauthorized callers and counts of four and five. Relate bounded iteration to the actual loop. Prove exact debits, credits, untouched keys, ordered logs and rollback. Repeat with a changed imported policy.
+- [x] Generate proofs for a fresh token with balances, nested allowances, approvals and delegated transfers. Establish that supply equals the sum of balances over **all** accounts from initialization through every admitted history. Bind approval changes to the correct owner and spender. Prove that a failed transfer restores the allowance. Reject a build that debits a different owner's allowance while preserving supply.
+- [x] Have the reviewer vary the storage layout, names and initial distribution after the verifier is frozen. Require automatic replay without adding per-contract Lean, bytecode tables or special cases. State the mapping layout and key separation assumptions. Show that an unsupported loop or external effect cannot inherit a helper's proof.
 
 ## PROOF3 · Composed applications
 
 - [ ] Bind a vault and its actual asset contract. Prove share supply, asset movement, rounding and rollback over admitted histories against the agreed [ERC-4626](https://eips.ethereum.org/EIPS/eip-4626) reference. For a fee-free rate of three assets per two shares, depositing four assets yields two shares. Catch rounding up to three. Cover initialization, the last redemption and an outer failure after a successful asset transfer.
-- [ ] Extend the full exchange lifecycle to optimized creation and runtime bytes in both token orders. Preserve the default theorem's domain through deployment, seed, liquidity changes, both swap directions, views, final withdrawal and reseeding. Include malformed calls and rollback. Replay both profiles and reject a substituted peer at the expected address.
-- [ ] State the allowed histories, callback behavior, storage assumptions, call depth and execution fuel. Demonstrate reachable successes and failures within those assumptions. Distinguish reusable automation from application-specific lemmas and expose every outstanding obligation.
+- [x] Extend the full exchange lifecycle to optimized creation and runtime bytes in both token orders. Preserve the default theorem's domain through deployment, seed, liquidity changes, both swap directions, views, final withdrawal and reseeding. Include malformed calls and rollback. Replay both profiles and reject a substituted peer at the expected address.
+- [x] State the allowed histories, callback behavior, storage assumptions, call depth and execution fuel. Demonstrate reachable successes and failures within those assumptions. Distinguish reusable automation from application-specific lemmas and expose every outstanding obligation.
 
 ## Close PROOF
 

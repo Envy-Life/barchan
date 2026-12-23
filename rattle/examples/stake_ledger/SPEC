@@ -1,0 +1,117 @@
+# What the staking ledger must do, for every call and every history.
+specification StakeLedger
+
+field admin: address
+field operator: address
+field paused: bool
+field deposited: uint256
+field bonded: uint256
+field idle: address => uint256
+field stakes: address => uint256
+
+# Role 0 is the admin and role 1 the operator.
+event RoleGranted(uint8 indexed, address indexed, address indexed)
+event Paused(bool)
+event Deposited(address indexed, uint256)
+event Withdrawn(address indexed, uint256)
+event Bonded(address indexed, uint256)
+event Unbonded(address indexed, uint256)
+event Slashed(address indexed, uint8 indexed, uint256)
+
+const MAX = 2 ** 256 - 1
+
+# Every unit that was deposited belongs to one member, either idle or at stake.
+invariant backed: deposited = sum idle + sum stakes
+invariant at_stake: bonded = sum stakes
+
+create(first: address, agent: address) {
+  require first != 0 && agent != 0
+  admin := first
+  operator := agent
+  emit RoleGranted(0, 0, first)
+  emit RoleGranted(1, 0, agent)
+}
+
+call roles() -> (address, address, bool) {
+  require admin < 2 ** 160 && operator < 2 ** 160 && paused <= 1
+  return admin, operator, paused
+}
+
+call totals() -> (uint256, uint256) { return deposited, bonded }
+call accountOf(who: address) -> (uint256, uint256) { return idle[who], stakes[who] }
+
+call grant(role: enum 2, next: address) {
+  require admin < 2 ** 160 && caller == admin
+  require next != 0
+  if role == 0 {
+    emit RoleGranted(0, admin, next)
+    admin := next
+  } else {
+    require operator < 2 ** 160
+    emit RoleGranted(1, operator, next)
+    operator := next
+  }
+}
+
+call pause(on: bool) {
+  require admin < 2 ** 160 && caller == admin
+  require paused <= 1 && paused != on
+  paused := on
+  emit Paused(on)
+}
+
+call deposit(who: address, amount: uint256) {
+  require operator < 2 ** 160 && caller == operator
+  require who != 0
+  panic 0x11 unless deposited + amount <= MAX
+  deposited := deposited + amount
+  panic 0x11 unless idle[who] + amount <= MAX
+  idle[who] := idle[who] + amount
+  emit Deposited(who, amount)
+}
+
+call withdraw(who: address, amount: uint256) {
+  require operator < 2 ** 160 && caller == operator
+  require idle[who] >= amount
+  idle[who] := idle[who] - amount
+  panic 0x11 unless deposited >= amount
+  deposited := deposited - amount
+  emit Withdrawn(who, amount)
+}
+
+call bond(amount: uint256) {
+  require paused == 0
+  require amount != 0
+  require idle[caller] >= amount
+  idle[caller] := idle[caller] - amount
+  panic 0x11 unless bonded + amount <= MAX
+  bonded := bonded + amount
+  panic 0x11 unless stakes[caller] + amount <= MAX
+  stakes[caller] := stakes[caller] + amount
+  emit Bonded(caller, amount)
+}
+
+# Allowed while paused.
+call unbond(amount: uint256) {
+  require amount != 0
+  require stakes[caller] >= amount
+  stakes[caller] := stakes[caller] - amount
+  panic 0x11 unless bonded >= amount
+  bonded := bonded - amount
+  panic 0x11 unless idle[caller] + amount <= MAX
+  idle[caller] := idle[caller] + amount
+  emit Unbonded(caller, amount)
+}
+
+# Takes the whole stake if it is smaller than the amount.
+call slash(who: address, amount: uint256, reason: enum 3) -> (uint256) {
+  require admin < 2 ** 160 && caller == admin
+  let taken = min(amount, stakes[who])
+  stakes[who] := stakes[who] - taken
+  panic 0x11 unless bonded >= taken
+  bonded := bonded - taken
+  panic 0x11 unless deposited >= taken
+  deposited := deposited - taken
+  emit Slashed(who, reason, taken)
+  return taken
+}
