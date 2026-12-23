@@ -420,8 +420,8 @@ fn load_rattle_set(cfg: &Config<'_>, dir: &Path, label: &str, oracle_spec: &str)
     let oracle = Oracle::parse(oracle_spec).expect("built-in benchmark oracle is valid");
     let p = artifacts::published(dir)
         .with_context(|| format!("could not load Rattle {label} artifacts from {}", dir.display()))?;
-    p.check_reproduced(dir, cfg.solc)?;
-    ArtifactSet::from_published(dir, p, &oracle, cfg.profile)
+    p.check_reproduced(cfg.solc)?;
+    ArtifactSet::from_published(p, &oracle, cfg.profile)
         .with_context(|| format!("could not load Rattle {label} artifacts from {}", dir.display()))
 }
 

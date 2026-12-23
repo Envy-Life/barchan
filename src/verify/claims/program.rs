@@ -6,8 +6,10 @@
 use std::process::Command;
 
 use super::*;
+use crate::artifacts::LoadedFile;
 use crate::lang::project::Source;
 use crate::lang::publish::{self, Generated, SOURCES_FILE, UNPROVED};
+use crate::tools::bazel;
 use crate::verify::bundle::{PROGRAM_EVIDENCE_SCHEMA, Packaged, SPEC_FILE, read_spec, write_files};
 use crate::verify::identities::program_identities;
 
@@ -74,8 +76,7 @@ fn check_integrity(
 ) -> ClaimStep {
     let dir = loaded.dir.display();
     let broken = |detail: String| ClaimOutcome::fail_err("DIGEST_MISMATCH", detail, json!({}));
-    let manifest =
-        loaded.manifest().ok_or_else(|| broken(loaded.manifest_err.clone().unwrap_or("no build.json".into())))?;
+    let manifest = loaded.manifest.as_ref().map(ClaimedManifest).map_err(|reason| broken(reason.clone()))?;
     let schema = &manifest.value()["schema"];
     if schema != artifacts::SCHEMA_5 {
         return Err(broken(format!("{dir}/build.json has schema {schema}, expected {}", artifacts::SCHEMA_5)));
@@ -114,7 +115,7 @@ fn check_items(
         let claims = ["no source proof to check", "no verified MIR to compare", "no guard proof to check"];
         return (claims.map(nothing), None);
     }
-    let workspace = VerifyWorkspace::for_module(module, opts);
+    let workspace = workspace_for(module, opts);
     let stage = |overlay: &Path| stage_items(source, overlay);
     let (source_proof, fresh) = check_source_proof(&stage, workspace.as_ref(), opts.no_cache, loaded);
     let correspondence = check_verdict_mir_correspondence(fresh.as_ref(), loaded);
@@ -131,11 +132,8 @@ fn stage_items(source: &Source, overlay: &Path) -> Result<Staged> {
         source.require_staged(&staged.inputs, &staged.krate.package)?;
         return Ok(Staged { item_package: staged.krate.package.clone(), krate: staged.krate, snapshot });
     };
-    let own = bazel::locate_package(&source.dir)?;
-    for krate in [&items, &own] {
-        project::stage_crate_dir(&krate.dir, &overlay.join(&krate.package))?;
-    }
-    let krate = CrateDir { dir: overlay.join(&own.package), module: overlay.to_path_buf(), package: own.package };
+    project::stage_repo_crate(&items, overlay)?;
+    let (krate, _) = project::stage_repo_crate(&bazel::locate_package(&source.dir)?, overlay)?;
     Ok(Staged { krate, item_package: items.package, snapshot })
 }
 
@@ -190,7 +188,7 @@ fn reproduce(
         ClaimOutcome::fail_err("REPRODUCTION_FAILED", format!("{e:#}"), json!({ "profile": profile.name() }))
     })?);
 
-    let claimed_inputs = recorded_source_inputs(manifest);
+    let claimed_inputs = recorded_source_inputs(manifest.value());
     let changed = inputs::changed(&claimed_inputs, &source.snapshot);
     let yul = format!("{name}.yul");
     for (file, code) in [(SOURCES_FILE, "STALE_SOURCES"), ("abi.json", "ABI_MISMATCH"), (&yul, "YUL_MISMATCH")] {
@@ -403,21 +401,15 @@ fn read_report(report: &Value, run: &SpecRun, loaded: &LoadedArtifactDir, built:
     let axioms = audit_axiom_array(axioms, "axioms", &ALLOWED_LEAN_AXIOMS.into_iter().collect())?;
 
     let spec_sha256 = sha256_hex(spec);
+    let digest = |code: &Option<LoadedFile>| code.as_ref().map(|c| c.sha256.clone());
+    let (claimed_runtime, claimed_creation) = (digest(&loaded.runtime), digest(&loaded.creation));
     let (runtime, creation) = ("/artifact/runtime_bytes_sha256", "/artifact/creation_bytes_sha256");
     for (pointer, what, expected) in [
         ("/specification/sha256", "the project's SPEC", Some(spec_sha256.clone())),
-        (runtime, "claimed runtime.hex", loaded.runtime_bytes_sha256.clone()),
-        (creation, "claimed creation.hex", loaded.creation_bytes_sha256.clone()),
-        (
-            runtime,
-            "the reproduced runtime",
-            built.map(|b| sha256_hex(&b.runtime)).or(loaded.runtime_bytes_sha256.clone()),
-        ),
-        (
-            creation,
-            "the reproduced creation code",
-            built.map(|b| sha256_hex(&b.creation)).or(loaded.creation_bytes_sha256.clone()),
-        ),
+        (runtime, "claimed runtime.hex", claimed_runtime.clone()),
+        (creation, "claimed creation.hex", claimed_creation.clone()),
+        (runtime, "the reproduced runtime", built.map(|b| sha256_hex(&b.runtime)).or(claimed_runtime)),
+        (creation, "the reproduced creation code", built.map(|b| sha256_hex(&b.creation)).or(claimed_creation)),
     ] {
         if text(pointer).is_none() || text(pointer) != expected.as_deref() {
             return Err(ClaimOutcome::fail_err(

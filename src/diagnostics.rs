@@ -15,8 +15,8 @@ pub const SCHEMA: &str = "barchan.diagnostic/1";
 /// JSON schema identifier for newline-delimited watch-mode events.
 pub const WATCH_EVENT_SCHEMA: &str = "barchan.watch-event/1";
 
-/// Note explaining the separate scope of Lean runtime proofs in every verification layer report.
-const LEAN_NOTE: &str = "Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`.";
+/// Note explaining the scope of Lean bytecode proofs in every verification layer report.
+pub const LEAN_NOTE: &str = "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`.";
 
 /// Maximum number of relevant lines kept in a Bazel/Rattle diagnostic excerpt.
 const MAX_EXCERPT_LINES: usize = 30;
@@ -77,6 +77,25 @@ pub enum Category {
 }
 
 impl Category {
+    /// Every error category in declaration order.
+    pub const ALL: [Category; 15] = [
+        Category::Usage,
+        Category::MissingTool,
+        Category::MismatchedTool,
+        Category::ToolchainConfig,
+        Category::SyntaxError,
+        Category::ProgramError,
+        Category::ConfigError,
+        Category::ProofFailure,
+        Category::GuardProofFailure,
+        Category::ValidationError,
+        Category::CodegenError,
+        Category::TestFailure,
+        Category::InitConflict,
+        Category::ArtifactConflict,
+        Category::InternalError,
+    ];
+
     /// Returns the stable `snake_case` category identifier for JSON and human output.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -155,6 +174,27 @@ pub enum Stage {
 }
 
 impl Stage {
+    /// Every pipeline stage in declaration order.
+    pub const ALL: [Stage; 17] = [
+        Stage::Init,
+        Stage::Doctor,
+        Stage::Status,
+        Stage::Toolchain,
+        Stage::Config,
+        Stage::SourceProof,
+        Stage::MirExport,
+        Stage::Validation,
+        Stage::GuardProof,
+        Stage::Codegen,
+        Stage::Solc,
+        Stage::Publication,
+        Stage::HostRun,
+        Stage::EvmTest,
+        Stage::Evidence,
+        Stage::Verify,
+        Stage::Watch,
+    ];
+
     /// Returns the stable `snake_case` stage identifier.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -693,9 +733,9 @@ const CLASSIFY_RULES: &[ClassifyRule] = &[
         next_action: "Choose an empty directory or move the conflicting files before running `barchan init`.",
     },
     ClassifyRule {
-        matches: |l, _| is_artifact_conflict(l),
+        matches: is_artifact_conflict,
         category: Category::ArtifactConflict,
-        resolve_stage: |_, s| if s == Stage::EvmTest { s } else { Stage::Publication },
+        resolve_stage: |_, s| if matches!(s, Stage::EvmTest | Stage::Evidence) { s } else { Stage::Publication },
         next_action: "Choose a fresh --out directory, rebuild cleanly with `barchan build`, or write records outside the artifact directory.",
     },
     ClassifyRule {
@@ -908,8 +948,22 @@ fn classify_bazel_failure(
         );
     }
 
+    // Rattle is compiled from source, so rustc or the linker can fail before any user file is read.
+    if failed_action(lower, "compiling rust ") {
+        return (
+            Category::ToolchainConfig,
+            stage,
+            format!("Bazel could not compile the Rattle tools needed for {target}"),
+            "Inspect the compiler or linker error in the excerpt, check that no other toolchain's `ld.lld` or `clang` precedes the system tools on `PATH`, run `barchan doctor`, then re-run `barchan build`.",
+        );
+    }
+
     let has_tactic_goals = has_goals || lower.contains("has goals that its tactic doesn't prove");
-    if !has_tactic_goals && (lower.contains("running the mir step of") || has_rattle_syntax_error(lower)) {
+    if !has_tactic_goals
+        && (failed_action(lower, "checking the contracts of ")
+            || failed_action(lower, "running the mir step of ")
+            || has_rattle_syntax_error(lower))
+    {
         return (
             Category::SyntaxError,
             stage,
@@ -955,17 +1009,9 @@ fn classify_bazel_failure(
     }
 
     if has_goals
-        || contains_any(
-            lower,
-            &[
-                "checking the theorem of",
-                "theorem of ",
-                "checking the verdict over",
-                "failed to prove",
-                "has goals that its tactic doesn't prove",
-                "unsolved",
-            ],
-        )
+        || failed_action(lower, "theorem of ")
+        || failed_action(lower, "checking the verdict over ")
+        || contains_any(lower, &["failed to prove", "has goals that its tactic doesn't prove", "unsolved"])
     {
         return (
             Category::ProofFailure,
@@ -1218,6 +1264,12 @@ fn remap_text<'a>(text: &'a str, prefix: Option<&str>) -> Cow<'a, str> {
     if text.contains(&slash) { Cow::Owned(text.replace(&slash, "")) } else { Cow::Borrowed(text) }
 }
 
+/// Whether Bazel reported that the action described by `step` failed. Its progress lines name the same step while
+/// it runs, whether or not it passes.
+fn failed_action(lower: &str, step: &str) -> bool {
+    lower.lines().any(|line| line.starts_with("error: ") && line.contains(step) && line.contains(" failed: "))
+}
+
 fn has_rattle_syntax_error(lower: &str) -> bool {
     contains_any(
         lower,
@@ -1235,6 +1287,8 @@ fn has_rattle_syntax_error(lower: &str) -> bool {
             "unknown identifier",
             "cannot find ",
             "not found in this scope",
+            "is not in scope",
+            "not in scope",
             "unresolved",
         ],
     )
@@ -1342,7 +1396,8 @@ fn is_mismatched_tool(lower: &str) -> bool {
             "pins compiler",
             "another version of the compiler",
         ],
-    ) || (lower.contains("it is at ") && lower.contains("git submodule update"))
+    ) || (lower.contains("it is at ")
+        && (lower.contains("git submodule update") || lower.contains("setup-toolchain.sh --install")))
 }
 
 fn is_toolchain_config(lower: &str, stage: Stage) -> bool {
@@ -1350,6 +1405,8 @@ fn is_toolchain_config(lower: &str, stage: Stage) -> bool {
         lower,
         &[
             "not checked out",
+            "not installed",
+            "missing or invalid revision stamp",
             "not bootstrapped",
             "setup.bazelrc",
             "toolchain checks failed",
@@ -1365,9 +1422,28 @@ fn is_init_conflict(lower: &str, stage: Stage) -> bool {
             && contains_any(lower, &["already exists", "exists and is not a directory", "conflict", "not empty"]))
 }
 
-fn is_artifact_conflict(lower: &str) -> bool {
-    contains_any(lower, &["refusing to replace", "is inside the artifact directory", "does not match its digest"])
-        || (lower.contains("lists an output") && lower.contains("outside the directory"))
+fn is_artifact_conflict(lower: &str, stage: Stage) -> bool {
+    contains_any(
+        lower,
+        &[
+            "refusing to replace",
+            "is inside the artifact directory",
+            "does not match its digest",
+            "another build replaced these artifacts",
+        ],
+    ) || (lower.contains("lists an output") && lower.contains("outside the directory"))
+        || (stage == Stage::Evidence
+            && contains_any(
+                lower,
+                &[
+                    "no published artifacts at ",
+                    "are stale (",
+                    "hold a `",
+                    "only `proved` builds can be packaged",
+                    "already exists; choose a fresh --out",
+                    "refusing to package non-regular",
+                ],
+            ))
 }
 
 fn is_guard_proof_failure(lower: &str, stage: Stage) -> bool {
@@ -1476,6 +1552,7 @@ fn is_config_error(lower: &str) -> bool {
             "must take one u8",
             "found a bool",
             "is not a rattle library crate",
+            "source directories must be real directories",
         ],
     ) || (lower.contains("contract:") && contains_any(lower, &["expected ", "extern "]))
 }
@@ -1525,6 +1602,7 @@ mod tests {
             (Category::MismatchedTool, "mismatched_tool", 3),
             (Category::ToolchainConfig, "toolchain_config", 3),
             (Category::SyntaxError, "syntax_error", 4),
+            (Category::ProgramError, "program_error", 4),
             (Category::ConfigError, "config_error", 4),
             (Category::ProofFailure, "proof_failure", 5),
             (Category::GuardProofFailure, "guard_proof_failure", 5),
@@ -1535,6 +1613,7 @@ mod tests {
             (Category::ArtifactConflict, "artifact_conflict", 10),
             (Category::InternalError, "internal_error", 1),
         ];
+        assert_eq!(cases.map(|(cat, _, _)| cat), Category::ALL);
         for (cat, expected_name, expected_code) in cases {
             assert_eq!(cat.as_str(), expected_name, "category name for {cat:?}");
             assert_eq!(cat.exit_code(), expected_code, "exit code for {cat:?}");
@@ -1558,8 +1637,11 @@ mod tests {
             (Stage::Publication, "publication"),
             (Stage::HostRun, "host_run"),
             (Stage::EvmTest, "evm_test"),
+            (Stage::Evidence, "evidence"),
+            (Stage::Verify, "verify"),
             (Stage::Watch, "watch"),
         ];
+        assert_eq!(cases.map(|(stage, _)| stage), Stage::ALL);
         for (stage, expected) in cases {
             assert_eq!(stage.as_str(), expected);
         }
@@ -1594,6 +1676,16 @@ mod tests {
     }
 
     #[test]
+    fn a_replaced_build_and_an_unreadable_source_tree_have_their_own_categories() {
+        let replaced = anyhow!("out/counter: another build replaced these artifacts during the run");
+        assert_eq!(classify_error(Stage::EvmTest, &replaced).category, Category::ArtifactConflict);
+        let symlinked = anyhow!("specs is a symlink; source directories must be real directories");
+        for stage in [Stage::Config, Stage::Status, Stage::Evidence] {
+            assert_eq!(classify_error(stage, &symlinked).category, Category::ConfigError);
+        }
+    }
+
+    #[test]
     fn parse_bazel_rattle_failure_handles_live_syntax_error_and_remaps_prefix() {
         let output = "\
 Loading: 0 packages loaded
@@ -1622,6 +1714,56 @@ INFO: Elapsed time: 1.2s
         assert!(!excerpt.contains("Loading:"));
         assert!(!excerpt.contains("INFO:"));
         assert!(!excerpt.contains("gen/project/my_counter/src/lib.rt"));
+    }
+
+    #[test]
+    fn parse_bazel_rattle_failure_classifies_contract_clause_scope_error_as_syntax_error() {
+        let output = "\
+ERROR: /work/rattle/gen/project/new_counter/BUILD.bazel:5:15: Checking the contracts of //gen/project/new_counter:new_counter failed: (Exit 1): rattle failed
+error: `<=` is not in scope
+ --> gen/project/new_counter/src/lib.rt:3:18
+  |
+3 |     requires { x <= 254 }
+  |                  ^^
+";
+        let diag = parse_bazel_rattle_failure(
+            output,
+            Stage::SourceProof,
+            "//gen/project/new_counter:evm",
+            Some("gen/project/new_counter/"),
+        );
+        assert_eq!(diag.category, Category::SyntaxError);
+        assert_eq!(diag.category.exit_code(), 4);
+        assert_eq!(diag.stage, Stage::SourceProof);
+        assert_eq!(diag.message, "`<=` is not in scope");
+        assert_eq!(diag.location, Some(Location { file: "src/lib.rt".into(), line: Some(3), column: Some(18) }));
+        assert_eq!(diag.obligation, None);
+
+        // Any other error of that step is the author's syntax or typing too, not an internal one.
+        let mistyped = output.replace("`<=` is not in scope", "expected a proposition");
+        let diag = parse_bazel_rattle_failure(&mistyped, Stage::SourceProof, "//gen/project/new_counter:evm", None);
+        assert_eq!(diag.category, Category::SyntaxError);
+
+        // Bazel's progress lines name steps that passed, so they must not decide the category.
+        let progress = "\
+[1 / 3] Checking the contracts of //gen/project/new_counter:new_counter; 1s linux-sandbox
+[2 / 3] Running the mir step of //gen/project/new_counter:new_counter; 1s linux-sandbox
+ERROR: /work/rattle/gen/project/new_counter/BUILD.bazel:5:15: Checking the theorem of //gen/project/new_counter:new_counter failed: (Exit 1): rattle failed
+error: failed to prove `increment`
+";
+        let diag = parse_bazel_rattle_failure(progress, Stage::SourceProof, "//gen/project/new_counter:evm", None);
+        assert_eq!(diag.category, Category::ProofFailure);
+
+        let ev_diag = classify_error(
+            Stage::Evidence,
+            &anyhow::anyhow!(
+                "artifacts at out/p hold a `optimized` build while `--profile default` was requested; \
+                 run `barchan evidence --profile optimized` to package the existing build"
+            ),
+        );
+        assert_eq!(ev_diag.category, Category::ArtifactConflict);
+        assert_eq!(ev_diag.category.exit_code(), 10);
+        assert_eq!(ev_diag.stage, Stage::Evidence);
     }
 
     #[test]
@@ -1804,7 +1946,10 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
         assert_eq!(val["verification_layer"]["checked_build"], true);
         assert_eq!(val["verification_layer"]["unchecked_translation"], false);
         assert_eq!(val["verification_layer"]["lean_proof"], "none");
-        assert!(val["verification_layer"]["lean_note"].as_str().unwrap().contains("verification/check.sh"));
+        assert_eq!(val["verification_layer"]["lean_note"], LEAN_NOTE);
+        assert!(LEAN_NOTE.contains("barchan verify"));
+        assert!(LEAN_NOTE.contains("verification/check.sh"));
+        assert!(LEAN_NOTE.contains("automatic default-profile single-contract families"));
         assert_eq!(val["artifacts"]["status"], "stale");
         assert_eq!(val["artifacts"]["preserved"], true);
         assert_eq!(val["artifacts"]["changed_inputs"], json!(["src/lib.rt"]));
@@ -1956,7 +2101,16 @@ error: counter.rtm has no function counter::does_not_exist
         assert_eq!(diag.category.exit_code(), 4);
         assert_eq!(diag.stage, Stage::Config);
 
-        let oom = "ERROR: Bazel server crashed unexpectedly (OOM)\n";
+        let link = "\
+ERROR: /cache/external/rules_rust+/util/process_wrapper/BUILD.bazel:5:36: Compiling Rust (without process_wrapper) bin process_wrapper (6 files) [for tool] failed: (Exit 1): bootstrap_process_wrapper.sh failed: error executing Rustc command
+error: linking with `/usr/bin/gcc` failed: exit status: 1
+error: aborting due to 1 previous error
+";
+        let diag = parse_bazel_rattle_failure(link, Stage::SourceProof, "//gen/project/foo:evm", None);
+        assert_eq!(diag.category, Category::ToolchainConfig);
+        assert_eq!(diag.obligation, None);
+
+        let oom = "[2 / 3] Checking the theorem of //gen/project/foo:foo; 9s linux-sandbox\nERROR: Bazel server crashed unexpectedly (OOM)\n";
         let diag = parse_bazel_rattle_failure(oom, Stage::SourceProof, "//gen/project/foo:evm", None);
         assert_eq!(diag.category, Category::InternalError);
         assert_eq!(diag.category.exit_code(), 1);

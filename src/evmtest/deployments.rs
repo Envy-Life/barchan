@@ -55,10 +55,10 @@ pub struct ArtifactSet {
 }
 
 impl ArtifactSet {
-    /// Builds an artifact set from an already verified [`Published`] directory in `dir`, under the model `oracle`
-    /// selects. Its ABI must have every function the model needs, and its `build.json` must record `profile`
-    /// (RFC 0025).
-    pub fn from_published(dir: &Path, p: Published, oracle: &Oracle, profile: Profile) -> Result<ArtifactSet> {
+    /// Builds an artifact set from an already verified [`Published`] directory, under the model `oracle` selects.
+    /// Its ABI must have every function the model needs, and its `build.json` must record `profile` (RFC 0025).
+    pub fn from_published(p: Published, oracle: &Oracle, profile: Profile) -> Result<ArtifactSet> {
+        let dir = &p.dir;
         require_profile(dir, p.profile, profile)?;
         let Some(Wrapper::Contract(plan)) = &p.wrapper else {
             bail!("{} has no contract plan; SCENARIOS apply only to an EVM.json version 2 contract", dir.display());
@@ -79,7 +79,7 @@ impl ArtifactSet {
     /// A published stateful contract plan in `dir`, under the model `oracle` selects. Its ABI must have every
     /// function the model needs, and its `build.json` must record the run's `profile` (RFC 0025).
     pub fn published(dir: &Path, oracle: &Oracle, profile: Profile) -> Result<ArtifactSet> {
-        Self::from_published(dir, published(dir)?, oracle, profile)
+        Self::from_published(published(dir)?, oracle, profile)
     }
 
     /// Bytecode from elsewhere, such as a hand-written Solidity reference compiled under `profile`, under the

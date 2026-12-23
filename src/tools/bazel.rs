@@ -1,6 +1,5 @@
 //! Runs Bazel in the `rattle/` module, which builds and proves the Rattle crates against vendor/rattle.
 
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +14,13 @@ const RATTLE_MODULE: &str = "../vendor/rattle/rattle";
 
 /// Default `--max_idle_secs` for temporary and overlay Bazel servers so they exit promptly when idle.
 pub const OVERLAY_MAX_IDLE_SECS: u64 = 60;
+
+/// Output groups requested from `barchan_export` during checked builds and independent verification.
+pub const EXPORT_OUTPUT_GROUPS: [&str; 6] =
+    ["export", "theorem", "verified", "harness_theorem", "mir", "harness_label"];
+
+/// A built target's files by output group.
+pub type OutputGroups = BTreeMap<String, Vec<PathBuf>>;
 
 static BEP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -42,7 +48,6 @@ pub struct Bazel {
     pub repository_cache: Option<PathBuf>,
     /// Disk cache configuration passed to build/query verbs.
     pub disk_cache: DiskCache,
-    exec_root: OnceCell<PathBuf>,
 }
 
 /// Captures a failed `bazel build` invocation along with its stderr and stdout for structured diagnostics.
@@ -73,7 +78,6 @@ impl Bazel {
             max_idle_secs: None,
             repository_cache: None,
             disk_cache: DiskCache::Default,
-            exec_root: OnceCell::new(),
         }
     }
 
@@ -198,27 +202,18 @@ impl Bazel {
     /// bootstrapped compiler, or no machine settings from `scripts/setup-toolchain.sh`.
     pub fn preflight(&self) -> Result<()> {
         let rattle = self.rattle_module();
+        let install = module_install_prefix(&self.module)
+            .map(|prefix| format!("re-run `scripts/setup-toolchain.sh --install {}`", prefix.display()));
+        let fix = |in_checkout: &str| install.clone().unwrap_or_else(|| format!("run `{in_checkout}`"));
         if !rattle.join("MODULE.bazel").is_file() {
-            bail!("{} is not checked out; run `git submodule update --init`", rattle.display());
+            let absent = if install.is_some() { "installed" } else { "checked out" };
+            bail!("{} is not {absent}; {}", rattle.display(), fix("git submodule update --init"));
         }
         if !rattle.join("build/rattle").is_file() {
-            bail!("the Rattle compiler is not bootstrapped; run `scripts/setup-toolchain.sh --rattle`");
+            bail!("the Rattle compiler is not bootstrapped; {}", fix("scripts/setup-toolchain.sh --rattle"));
         }
         if !self.module.join("setup.bazelrc").is_file() {
-            bail!("{} has no setup.bazelrc; run `scripts/setup-toolchain.sh`", self.module.display());
-        }
-        Ok(())
-    }
-
-    /// Builds the targets. Bazel's own output goes to our stderr, so a failed proof is visible.
-    pub fn build(&self, targets: &[String]) -> Result<()> {
-        let status = self
-            .command("build")
-            .args(targets)
-            .status()
-            .with_context(|| format!("could not run {}", self.program.display()))?;
-        if !status.success() {
-            bail!("bazel build {} failed ({status})", targets.join(" "));
+            bail!("{} has no setup.bazelrc; {}", self.module.display(), fix("scripts/setup-toolchain.sh"));
         }
         Ok(())
     }
@@ -226,7 +221,7 @@ impl Bazel {
     /// Builds `target` with its default outputs plus each requested output group, and returns the files in
     /// every requested group directly from Bazel's Build Event Protocol JSON without extra `cquery` or `info`
     /// invocations. Every returned file is checked to exist on disk.
-    pub fn build_outputs(&self, target: &str, groups: &[&str]) -> Result<BTreeMap<String, Vec<PathBuf>>> {
+    pub fn build_outputs(&self, target: &str, groups: &[&str]) -> Result<OutputGroups> {
         let mut all = self.build_outputs_many(&[target.to_owned()], groups)?;
         Ok(all.remove(target).unwrap_or_default())
     }
@@ -234,11 +229,7 @@ impl Bazel {
     /// Builds every target in `targets` in a single Bazel invocation with its default outputs plus each
     /// requested output group, returning a map from requested target label to `group -> files`. Every returned
     /// file is checked to exist on disk.
-    pub fn build_outputs_many(
-        &self,
-        targets: &[String],
-        groups: &[&str],
-    ) -> Result<BTreeMap<String, BTreeMap<String, Vec<PathBuf>>>> {
+    pub fn build_outputs_many(&self, targets: &[String], groups: &[&str]) -> Result<BTreeMap<String, OutputGroups>> {
         if targets.is_empty() {
             return Ok(BTreeMap::new());
         }
@@ -286,7 +277,7 @@ impl Bazel {
     }
 
     /// Extracts the single file in `group` from `outputs`, failing if absent or multiple.
-    pub fn single_output(outputs: &BTreeMap<String, Vec<PathBuf>>, target: &str, group: &str) -> Result<PathBuf> {
+    pub fn single_output(outputs: &OutputGroups, target: &str, group: &str) -> Result<PathBuf> {
         match outputs.get(group).map(Vec::as_slice) {
             Some([one]) => Ok(one.clone()),
             Some(files) => {
@@ -295,54 +286,24 @@ impl Bazel {
             None => bail!("{target} produced no output group `{group}`"),
         }
     }
+}
 
-    /// The files in one of a target's output groups, as absolute paths. Each must exist: run after `build`.
-    pub fn files(&self, target: &str, group: &str) -> Result<Vec<PathBuf>> {
-        let out = self
-            .command("cquery")
-            .args(["--output=files", &format!("--output_groups={group}"), target])
-            .output()
-            .with_context(|| format!("could not run {}", self.program.display()))?;
-        if !out.status.success() {
-            bail!("bazel cquery {target} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
-        }
-        let exec_root = self.execution_root()?;
-        let files: Vec<PathBuf> =
-            String::from_utf8(out.stdout)?.lines().filter(|l| !l.is_empty()).map(|l| exec_root.join(l)).collect();
-        if let Some(missing) = files.iter().find(|f| !f.is_file()) {
-            bail!("{target} did not build {}", missing.display());
-        }
-        Ok(files)
-    }
-
-    fn execution_root(&self) -> Result<&Path> {
-        if let Some(root) = self.exec_root.get() {
-            return Ok(root.as_path());
-        }
-        let root = self.info("execution_root")?;
-        let _ = self.exec_root.set(root);
-        Ok(self.exec_root.get().expect("initialized above").as_path())
-    }
-
-    /// The single file in a target's output group.
-    pub fn file(&self, target: &str, group: &str) -> Result<PathBuf> {
-        match self.files(target, group)?.as_slice() {
-            [one] => Ok(one.clone()),
-            files => bail!("{target} has {} files in output group `{group}`, expected one: {files:?}", files.len()),
-        }
-    }
-
-    pub fn info(&self, key: &str) -> Result<PathBuf> {
-        let out = self
-            .command("info")
-            .arg(key)
-            .output()
-            .with_context(|| format!("could not run {}", self.program.display()))?;
-        if !out.status.success() {
-            bail!("bazel info {key} failed: {}", String::from_utf8_lossy(&out.stderr).trim());
-        }
-        Ok(PathBuf::from(String::from_utf8(out.stdout)?.trim()))
-    }
+/// Returns `Some(prefix)` when `module` (following an overlay's `MODULE.bazel` symlink when present) lives
+/// outside a Git checkout (for example a standalone `setup-toolchain.sh --install <prefix>` tree), or `None`
+/// when `module`'s parent (or `vendor/rattle`) is a Git checkout.
+pub fn module_install_prefix(module: &Path) -> Option<PathBuf> {
+    let canonical_mod = module
+        .join("MODULE.bazel")
+        .canonicalize()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .or_else(|| module.canonicalize().ok())
+        .unwrap_or_else(|| resolve_abs(module.to_path_buf()));
+    let parent = canonical_mod.parent().filter(|p| !p.as_os_str().is_empty())?;
+    let in_git = parent.join(".git").exists()
+        || parent.join("vendor/rattle/.git").exists()
+        || parent.join("vendor/rattle/rattle/.git").exists();
+    (!in_git).then(|| parent.to_path_buf())
 }
 
 /// RAII guard for a temporary Bazel `--output_base`, shutting down its Bazel server on drop.
@@ -464,11 +425,7 @@ struct FileSet {
 
 /// Parses a Bazel Build Event Protocol NDJSON stream for every target in `targets` and collects the file
 /// paths of each requested output group per requested target label.
-fn parse_bep_outputs_many(
-    text: &str,
-    targets: &[String],
-    groups: &[&str],
-) -> Result<BTreeMap<String, BTreeMap<String, Vec<PathBuf>>>> {
+fn parse_bep_outputs_many(text: &str, targets: &[String], groups: &[&str]) -> Result<BTreeMap<String, OutputGroups>> {
     let mut sets: HashMap<String, FileSet> = HashMap::new();
     let requested: HashSet<&str> = targets.iter().map(|t| normalize_label(t)).collect();
     let mut completed_groups: HashMap<String, BTreeMap<String, Vec<String>>> = HashMap::new();
@@ -631,5 +588,37 @@ mod tests {
         let rel = mk(Some(PathBuf::from("relative/base"))).output_base.unwrap();
         assert!(rel.is_absolute());
         assert_eq!(rel, cwd.join("relative/base"));
+    }
+
+    #[test]
+    fn preflight_emits_prefix_reinstall_outside_git_and_git_commands_inside_git() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        // 1. Standalone prefix without `.git` -> suggests `setup-toolchain.sh --install <prefix>`.
+        let prefix = tmp.path().join("installed-prefix");
+        let prefix_mod = prefix.join("rattle");
+        fs::create_dir_all(&prefix_mod).unwrap();
+        fs::write(prefix_mod.join("MODULE.bazel"), "module(name = \"barchan\")\n").unwrap();
+
+        let b_prefix = Bazel::new(prefix_mod.clone(), PathBuf::from("bazel"));
+        let err = b_prefix.preflight().unwrap_err().to_string();
+        assert!(err.contains("setup-toolchain.sh --install"), "{err}");
+        assert!(!err.contains("git submodule"), "{err}");
+
+        fs::create_dir_all(prefix.join("vendor/rattle/rattle")).unwrap();
+        fs::write(prefix.join("vendor/rattle/rattle/MODULE.bazel"), "module(name = \"rattle\")\n").unwrap();
+        let err = b_prefix.preflight().unwrap_err().to_string();
+        assert!(err.contains("setup-toolchain.sh --install"), "{err}");
+
+        // 2. Git checkout (`.git` present at parent) -> suggests `git submodule update --init`.
+        let repo = tmp.path().join("git-repo");
+        let repo_mod = repo.join("rattle");
+        fs::create_dir_all(&repo_mod).unwrap();
+        fs::write(repo.join(".git"), "gitdir: .git\n").unwrap();
+        fs::write(repo_mod.join("MODULE.bazel"), "module(name = \"barchan\")\n").unwrap();
+
+        let b_repo = Bazel::new(repo_mod, PathBuf::from("bazel"));
+        let err = b_repo.preflight().unwrap_err().to_string();
+        assert!(err.contains("git submodule update --init"), "{err}");
     }
 }

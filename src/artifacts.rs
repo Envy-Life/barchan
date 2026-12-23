@@ -1,11 +1,11 @@
 //! Translates an export to a full artifact directory, staged and published only on complete success, and reads
 //! a published directory back (`published`), checking it against what the translator derives.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -122,6 +122,7 @@ pub struct Options<'a> {
     pub inputs: Vec<(String, String)>,
 }
 
+/// What a build reports about the contract it published.
 pub struct Built {
     pub dir: PathBuf,
     /// Each public endpoint's signature and selector, in order.
@@ -147,7 +148,7 @@ fn output_names(crate_name: &str, wrapped: bool) -> Vec<String> {
 }
 
 /// Builds the contract that `wrapper` selects, or the pure one without it, under the schema `schema_for` picks.
-pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
+pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Published> {
     let export = opts.export;
     validate_export(export)?;
     let (abi, source) = codegen::contract(export, wrapper.map(|w| &w.wrapper))?;
@@ -156,7 +157,7 @@ pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
 
     let hex_file = |code: &[u8]| format!("0x{}\n", hex::encode(code)).into_bytes();
     let contents = [
-        source.into_bytes(),
+        source.as_bytes().to_vec(),
         pretty(&abi.json()),
         hex_file(&compiled.creation),
         hex_file(&compiled.runtime),
@@ -209,16 +210,23 @@ pub fn build(opts: &Options, wrapper: Option<&WrapperFile>) -> Result<Built> {
     put("evm", evm(opts.profile));
     put("outputs", outputs.into());
     let manifest = Value::Object(manifest);
-    files.push(("build.json".into(), pretty(&manifest)));
+    let build_json = pretty(&manifest);
+    let build_json_sha256 = sha256_hex(&build_json);
+    files.push(("build.json".into(), build_json));
 
     let dir = opts.out_root.join(&export.crate_name);
     publish(&dir, &files, Proved::of(&manifest))?;
-    Ok(Built {
+    Ok(Published {
         dir,
-        functions: abi.functions.iter().map(|a| (a.signature(), a.selector_hex())).collect(),
-        creation_len: compiled.creation.len(),
-        runtime_len: compiled.runtime.len(),
         profile: opts.profile,
+        export: export.clone(),
+        wrapper: wrapper.map(|w| w.wrapper.clone()),
+        abi,
+        creation: compiled.creation,
+        runtime: compiled.runtime,
+        build_json_sha256,
+        solc_version: Some(solc::VERSION.to_owned()),
+        yul: source,
     })
 }
 
@@ -293,7 +301,7 @@ pub fn require_profile(dir: &Path, built: Profile, requested: Profile) -> Result
 /// digest intact, then cannot pass one profile's bytes off as another's. Returns the checked profile.
 pub fn check_reproduced(dir: &Path, solc: &Path) -> Result<Profile> {
     let p = published(dir)?;
-    p.check_reproduced(dir, solc)?;
+    p.check_reproduced(solc)?;
     Ok(p.profile)
 }
 
@@ -470,18 +478,46 @@ fn is_published_up_to_date(dir: &Path, files: &[(String, Vec<u8>)]) -> bool {
     present.is_empty()
 }
 
+/// Checks the schema of `dir`'s `manifest`, then that `digest_of` gives every output it lists the recorded digest.
+fn check_outputs(manifest: &Value, dir: &Path, digest_of: impl Fn(&str, &Path) -> Result<String>) -> Result<()> {
+    let path = dir.join("build.json");
+    let schema = &manifest["schema"];
+    ensure!(
+        *schema == SCHEMA_2 || *schema == SCHEMA_5 || layered(schema),
+        "{} has schema {schema}, expected {SCHEMA_2}, {SCHEMA_3} or {SCHEMA_4}{}",
+        path.display(),
+        crate::legacy::schema_note(&schema.to_string())
+    );
+    let outputs = manifest["outputs"].as_object().with_context(|| format!("{} lists no outputs", path.display()))?;
+    for (name, entry) in outputs {
+        if name.contains('/') || name.contains('\\') || name.starts_with('.') {
+            bail!("{} lists an output `{name}` outside the directory", path.display());
+        }
+        let file = dir.join(name);
+        if entry["sha256"] != digest_of(name, &file)? {
+            bail!("{} does not match its digest in build.json", file.display());
+        }
+    }
+    Ok(())
+}
+
 /// Reads `build.json` and checks that every output it lists has the recorded digest, so a test never runs
 /// on a mixed or edited directory.
 pub fn read_verified(dir: &Path) -> Result<Value> {
     let manifest = read_digests(dir)?;
-    if manifest["schema"] == SCHEMA_5 {
-        bail!(
-            "{} holds a program ({SCHEMA_5}): its own functions have no proof and no independent oracle, so only \
-             `build`, `check`, `status` and `trace` read it",
-            dir.display()
-        );
-    }
+    refuse_program(&manifest, dir)?;
     Ok(manifest)
+}
+
+/// Fails if `manifest`, which describes `dir`, is a program's.
+fn refuse_program(manifest: &Value, dir: &Path) -> Result<()> {
+    ensure!(
+        manifest["schema"] != SCHEMA_5,
+        "{} holds a program ({SCHEMA_5}): its own functions have no proof and no independent oracle, so only \
+         `build`, `check`, `status` and `trace` read it",
+        dir.display()
+    );
+    Ok(())
 }
 
 /// `read_verified` for every schema, a program's included.
@@ -492,47 +528,312 @@ pub fn read_digests(dir: &Path) -> Result<Value> {
     let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
     let manifest =
         wrapper::parse_strict_json(&bytes).with_context(|| format!("{} is not valid JSON", path.display()))?;
-    if manifest["schema"] != SCHEMA_2 && manifest["schema"] != SCHEMA_5 && !layered(&manifest["schema"]) {
-        bail!(
-            "{} has schema {}, expected {SCHEMA_2}, {SCHEMA_3} or {SCHEMA_4}{}",
-            path.display(),
-            manifest["schema"],
-            crate::legacy::schema_note(&manifest["schema"].to_string())
-        );
-    }
-    let outputs = manifest["outputs"].as_object().with_context(|| format!("{} lists no outputs", path.display()))?;
-    for (name, entry) in outputs {
-        if name.contains('/') || name.contains('\\') || name.starts_with('.') {
-            bail!("{} lists an output `{name}` outside the directory", path.display());
-        }
-        let file = dir.join(name);
-        let file_meta = file.symlink_metadata().with_context(|| format!("could not read {}", file.display()))?;
-        ensure!(file_meta.file_type().is_file(), "{} must be a regular file", file.display());
-        let bytes = fs::read(&file).with_context(|| format!("could not read {}", file.display()))?;
-        if entry["sha256"] != sha256_hex(&bytes) {
-            bail!("{} does not match its digest in build.json", file.display());
-        }
-    }
+    check_outputs(&manifest, dir, |_, file| {
+        let meta = file.symlink_metadata().with_context(|| format!("could not read {}", file.display()))?;
+        ensure!(meta.file_type().is_file(), "{} must be a regular file", file.display());
+        Ok(sha256_hex(&fs::read(file).with_context(|| format!("could not read {}", file.display()))?))
+    })?;
     Ok(manifest)
 }
 
-pub(crate) fn read_hex(path: &Path) -> Result<Vec<u8>> {
-    let text = fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
-    Ok(hex::decode(text.trim().trim_start_matches("0x"))?)
+/// Decodes a hex bytecode file (with optional single `0x` prefix), rejecting non-UTF-8 text,
+/// duplicate `0x`/`0X` prefixes, and invalid hex digits.
+pub(crate) fn decode_hex_file(bytes: &[u8], path: &Path) -> Result<Vec<u8>> {
+    let text = std::str::from_utf8(bytes).with_context(|| format!("{} is not UTF-8", path.display()))?;
+    let trimmed = text.trim();
+    let hex_body = trimmed.strip_prefix("0x").unwrap_or(trimmed);
+    ensure!(
+        !hex_body.starts_with("0x") && !hex_body.starts_with("0X"),
+        "{} has a duplicate `0x` prefix",
+        path.display()
+    );
+    hex::decode(hex_body).with_context(|| format!("{} is not valid hex", path.display()))
 }
 
-/// Reads and checks the export published with the artifacts.
-fn published_export(dir: &Path) -> Result<Export> {
-    let path = dir.join("mir.txt");
-    let export =
-        export::parse(&fs::read_to_string(&path).with_context(|| format!("could not read {}", path.display()))?)
-            .with_context(|| format!("could not decode {}", path.display()))?;
-    validate_export(&export)?;
-    Ok(export)
+/// Fails unless `manifest`, which describes `dir`, lists exactly the `expected` outputs and the files `present`
+/// there are exactly those and `build.json`.
+pub(crate) fn check_file_set(
+    dir: &Path,
+    manifest: &Value,
+    expected: Vec<String>,
+    present: impl IntoIterator<Item = String>,
+) -> Result<()> {
+    let expected: BTreeSet<String> = expected.into_iter().collect();
+    let listed: BTreeSet<String> =
+        manifest["outputs"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
+    let present: BTreeSet<String> = present.into_iter().filter(|name| name != "build.json").collect();
+    ensure!(
+        listed == expected && present == expected,
+        "{}: expected exactly the outputs {expected:?}; build.json lists {listed:?} and the directory holds {present:?}",
+        dir.join("build.json").display()
+    );
+    Ok(())
+}
+
+/// Extracts sorted source `(name, sha256)` pairs from `build.json["inputs"]`, excluding `mir_export`,
+/// `crate_mir`, and top-level `EVM.json`.
+pub fn recorded_source_inputs(manifest: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Some(obj) = manifest["inputs"].as_object() {
+        for (key, entry) in obj {
+            if matches!(key.as_str(), "mir_export" | "crate_mir" | wrapper::FILE) {
+                continue;
+            }
+            let sha = entry.get("sha256").and_then(Value::as_str).unwrap_or_default().to_owned();
+            out.push((key.clone(), sha));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Typed read-only accessor over a strictly parsed `build.json` manifest.
+#[derive(Clone, Copy)]
+pub(crate) struct ClaimedManifest<'a>(pub(crate) &'a Value);
+
+impl<'a> ClaimedManifest<'a> {
+    pub(crate) fn value(self) -> &'a Value {
+        self.0
+    }
+
+    pub(crate) fn str(self, pointer: &str) -> Option<&'a str> {
+        self.0.pointer(pointer).and_then(Value::as_str)
+    }
+
+    pub(crate) fn get(self, pointer: &str) -> Option<&'a Value> {
+        self.0.pointer(pointer)
+    }
+
+    pub(crate) fn outputs(self) -> Option<&'a serde_json::Map<String, Value>> {
+        self.0.get("outputs").and_then(Value::as_object)
+    }
+
+    pub(crate) fn profile(self) -> Result<Profile> {
+        profile_of(self.0)
+    }
+}
+
+/// Bytes loaded from an artifact directory with their SHA-256 digest.
+pub(crate) struct LoadedFile {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) sha256: String,
+}
+
+impl LoadedFile {
+    fn new(bytes: Vec<u8>) -> Self {
+        let sha256 = sha256_hex(&bytes);
+        Self { bytes, sha256 }
+    }
+}
+
+/// Reads every regular file in `dir` once, and names its other entries, without following symlinks.
+pub(crate) fn read_flat_dir(dir: &Path) -> Result<(BTreeMap<String, LoadedFile>, Vec<String>)> {
+    let mut files = BTreeMap::new();
+    let mut non_regular = Vec::new();
+    for entry in fs::read_dir(dir).with_context(|| format!("could not read {}", dir.display()))? {
+        let entry = entry.with_context(|| format!("could not read entry in {}", dir.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ft = entry.file_type().with_context(|| format!("could not inspect {}", entry.path().display()))?;
+        if !ft.is_file() {
+            non_regular.push(name);
+            continue;
+        }
+        let path = entry.path();
+        let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
+        files.insert(name, LoadedFile::new(bytes));
+    }
+    non_regular.sort();
+    Ok((files, non_regular))
+}
+
+/// Single-pass snapshot of an artifact directory: regular-file check, raw bytes, SHA-256 digests,
+/// strictly parsed `build.json`, and the bytecode of `runtime.hex` and `creation.hex`.
+pub(crate) struct LoadedArtifactDir {
+    pub(crate) dir: PathBuf,
+    pub(crate) files: BTreeMap<String, LoadedFile>,
+    pub(crate) non_regular: Vec<String>,
+    /// The parsed `build.json`, or why it could not be read.
+    pub(crate) manifest: std::result::Result<Value, String>,
+    /// The code that `runtime.hex` spells, unless it is absent or malformed.
+    pub(crate) runtime: Option<LoadedFile>,
+    /// The code that `creation.hex` spells, unless it is absent or malformed.
+    pub(crate) creation: Option<LoadedFile>,
+}
+
+impl LoadedArtifactDir {
+    /// Reads every regular file in `dir` once, recording any non-regular entries (symlinks or subdirectories)
+    /// without following symlinks, strictly parsing `build.json`, and hex-decoding bytecode files.
+    pub(crate) fn load(dir: &Path) -> Result<Self> {
+        let (files, non_regular) = read_flat_dir(dir)?;
+
+        let manifest = match files.get("build.json") {
+            Some(f) => wrapper::parse_strict_json(&f.bytes)
+                .map_err(|e| format!("{}/build.json is not valid JSON: {e:#}", dir.display())),
+            None if non_regular.iter().any(|n| n == "build.json") => {
+                Err(format!("{}/build.json must be a regular file, not a symlink or directory", dir.display()))
+            }
+            None => Err(format!("could not read {}/build.json: no such file", dir.display())),
+        };
+        let decode = |name: &str| {
+            let code = decode_hex_file(&files.get(name)?.bytes, &dir.join(name)).ok()?;
+            Some(LoadedFile::new(code))
+        };
+        let (runtime, creation) = (decode("runtime.hex"), decode("creation.hex"));
+
+        Ok(Self { dir: dir.to_path_buf(), files, non_regular, manifest, runtime, creation })
+    }
+
+    pub(crate) fn manifest(&self) -> Option<ClaimedManifest<'_>> {
+        self.manifest.as_ref().ok().map(ClaimedManifest)
+    }
+
+    pub(crate) fn file(&self, name: &str) -> Option<&LoadedFile> {
+        self.files.get(name)
+    }
+
+    pub(crate) fn file_bytes(&self, name: &str) -> Option<&[u8]> {
+        self.files.get(name).map(|f| f.bytes.as_slice())
+    }
+
+    pub(crate) fn file_sha256(&self, name: &str) -> Option<&str> {
+        self.files.get(name).map(|f| f.sha256.as_str())
+    }
+
+    pub(crate) fn file_text(&self, name: &str) -> Option<&str> {
+        self.files.get(name).and_then(|f| std::str::from_utf8(&f.bytes).ok())
+    }
+
+    /// Checks `build.json` schema and verifies that every listed output is a regular file matching its digest.
+    pub(crate) fn verify_manifest(&self) -> Result<&Value> {
+        let manifest = self.manifest.as_ref().map_err(|reason| anyhow!("{reason}"))?;
+        check_outputs(manifest, &self.dir, |name, path| {
+            ensure!(!self.non_regular.iter().any(|n| n == name), "{} must be a regular file", path.display());
+            let file = self.files.get(name).with_context(|| format!("could not read {}", path.display()))?;
+            Ok(file.sha256.clone())
+        })?;
+        refuse_program(manifest, &self.dir)?;
+        Ok(manifest)
+    }
+
+    /// Reads and validates the wrapper recorded in `manifest` from in-memory loaded files.
+    fn read_wrapper(&self, manifest: &Value) -> Result<Option<Wrapper>> {
+        if !layered(&manifest["schema"]) {
+            self.check_no_wrapper_file(manifest)?;
+            return Ok(None);
+        }
+        if manifest["wrapper"].is_null() {
+            return Ok(None);
+        }
+        let build_json = self.dir.join("build.json");
+        let at = build_json.display();
+        let file = self.files.get(wrapper::FILE).with_context(|| format!("{at}: the wrapper has no EVM.json"))?;
+        let w = Wrapper::parse(&file.bytes).with_context(|| format!("{at}: the saved EVM.json is invalid"))?;
+        self.check_wrapper_record(manifest, &w)?;
+        Ok(Some(w))
+    }
+
+    /// Fails if a manifest whose schema records no wrapper comes with an `EVM.json`.
+    fn check_no_wrapper_file(&self, manifest: &Value) -> Result<()> {
+        let has_config = self.files.contains_key(wrapper::FILE)
+            || self.non_regular.iter().any(|n| n == wrapper::FILE)
+            || manifest["outputs"].get(wrapper::FILE).is_some();
+        ensure!(!has_config, "{} has {} but schema {}", self.dir.display(), wrapper::FILE, manifest["schema"]);
+        Ok(())
+    }
+
+    /// Checks that `manifest` records `w` and the digest of the saved `EVM.json`.
+    fn check_wrapper_record(&self, manifest: &Value, w: &Wrapper) -> Result<()> {
+        let build_json = self.dir.join("build.json");
+        let at = build_json.display();
+        let file = self.files.get(wrapper::FILE).with_context(|| format!("{at}: the wrapper has no EVM.json"))?;
+        ensure!(manifest["wrapper"] == w.json(), "{at}: `wrapper` does not match the saved EVM.json");
+        ensure!(
+            manifest["inputs"][wrapper::FILE]["sha256"] == file.sha256,
+            "{at}: the EVM.json input digest does not match the saved file"
+        );
+        Ok(())
+    }
+
+    /// Validates in memory that `build.json` and every loaded artifact file match the translator's derived
+    /// `abi`, `yul`, `wrapper`, schema, endpoints, and MIR items without re-reading disk.
+    pub(crate) fn verify_and_check_derived(
+        &self,
+        export: &Export,
+        wrapper: Option<&Wrapper>,
+        abi: &Abi,
+        yul: &str,
+    ) -> Result<()> {
+        let manifest = self.verify_manifest()?;
+        if !layered(&manifest["schema"]) {
+            self.check_no_wrapper_file(manifest)?;
+        } else if let Some(w) = wrapper {
+            self.check_wrapper_record(manifest, w)?;
+        } else {
+            let at = self.dir.join("build.json");
+            ensure!(manifest["wrapper"].is_null(), "{}: `wrapper` is not null for an unwrapped build", at.display());
+        }
+        self.check_manifest_derived(manifest, export, wrapper, abi, yul)
+    }
+
+    /// The checks that follow once `manifest`'s outputs and `wrapper` record are known to be right.
+    fn check_manifest_derived(
+        &self,
+        manifest: &Value,
+        export: &Export,
+        wrapper: Option<&Wrapper>,
+        abi: &Abi,
+        yul: &str,
+    ) -> Result<()> {
+        let build_json = self.dir.join("build.json");
+        let at = build_json.display();
+        let present = self.files.keys().chain(&self.non_regular).cloned();
+        check_file_set(&self.dir, manifest, output_names(&export.crate_name, wrapper.is_some()), present)?;
+        ensure!(manifest["contract"] == contract_meta(export), "{at}: `contract` metadata does not match mir.txt");
+        if layered(&manifest["schema"]) {
+            ensure!(
+                manifest["endpoints"] == endpoints(export, abi),
+                "{at}: `endpoints` differ from those the wrapper and MIR define"
+            );
+            ensure!(
+                manifest["mir"] == json!({ "schema": export.schema, "items": source_items(export) }),
+                "{at}: `mir` does not describe mir.txt"
+            );
+        } else if manifest["schema"] == SCHEMA_2 {
+            ensure!(
+                manifest["functions"] == schema2_functions(export, abi),
+                "{at}: `functions` differ from those derived from mir.txt"
+            );
+        }
+        let yul_name = format!("{}.yul", export.crate_name);
+        ensure!(
+            self.file_text(&yul_name) == Some(yul),
+            "{at}: {yul_name} is not what the translator generates from mir.txt and the wrapper"
+        );
+        ensure!(
+            self.file_bytes("abi.json") == Some(pretty(&abi.json()).as_slice()),
+            "{at}: abi.json differs from the endpoints"
+        );
+        // The labels must describe mir.txt: a relabelled manifest would have skipped layered checks above.
+        let schema = schema_for(export, wrapper);
+        ensure!(
+            manifest["schema"] == schema,
+            "{at}: schema {} does not match mir.txt (MIR schema {}), which needs {schema}",
+            manifest["schema"],
+            export.schema
+        );
+        ensure!(
+            manifest["rattle"]["adapter_version"] == export.adapter_version.as_str(),
+            "{at}: `rattle.adapter_version` does not match mir.txt"
+        );
+        Ok(())
+    }
 }
 
 /// A verified artifact directory: its decoded export, wrapper and ABI, and the bytecode to deploy.
+#[derive(Clone)]
 pub struct Published {
+    /// The directory that holds the build, as the caller named it.
+    pub dir: PathBuf,
     /// The solc settings that `build.json` records for the bytecode.
     pub profile: Profile,
     pub export: Export,
@@ -540,31 +841,95 @@ pub struct Published {
     pub abi: Abi,
     pub creation: Vec<u8>,
     pub runtime: Vec<u8>,
+    build_json_sha256: String,
     solc_version: Option<String>,
     yul: String,
 }
 
 impl Published {
+    /// Builds and verifies a [`Published`] snapshot directly from an already-loaded [`LoadedArtifactDir`]
+    /// without re-reading any file from disk.
+    pub(crate) fn from_loaded(loaded: &LoadedArtifactDir) -> Result<Self> {
+        let manifest = loaded.verify_manifest()?;
+        let profile = profile_of(manifest).with_context(|| loaded.dir.join("build.json").display().to_string())?;
+        let mir_path = loaded.dir.join("mir.txt");
+        let mir_bytes =
+            loaded.file_bytes("mir.txt").with_context(|| format!("could not read {}", mir_path.display()))?;
+        let mir_text =
+            std::str::from_utf8(mir_bytes).with_context(|| format!("could not read {}", mir_path.display()))?;
+        let export = export::parse(mir_text).with_context(|| format!("could not decode {}", mir_path.display()))?;
+        validate_export(&export)?;
+        let wrapper = loaded.read_wrapper(manifest)?;
+        let (abi, source) = codegen::contract(&export, wrapper.as_ref())?;
+        loaded.check_manifest_derived(manifest, &export, wrapper.as_ref(), &abi, &source)?;
+        let decode_bytecode = |name: &str| -> Result<Vec<u8>> {
+            let path = loaded.dir.join(name);
+            let raw = loaded.file_bytes(name).with_context(|| format!("could not read {}", path.display()))?;
+            decode_hex_file(raw, &path)
+        };
+        Ok(Self {
+            dir: loaded.dir.clone(),
+            profile,
+            export,
+            wrapper,
+            abi,
+            creation: decode_bytecode("creation.hex")?,
+            runtime: decode_bytecode("runtime.hex")?,
+            build_json_sha256: loaded.file_sha256("build.json").context("missing build.json")?.to_owned(),
+            solc_version: manifest["tools"]["solc"].as_str().map(str::to_owned),
+            yul: source,
+        })
+    }
+
+    pub fn built(&self) -> Built {
+        Built {
+            dir: self.dir.clone(),
+            functions: self.abi.functions.iter().map(|a| (a.signature(), a.selector_hex())).collect(),
+            creation_len: self.creation.len(),
+            runtime_len: self.runtime.len(),
+            profile: self.profile,
+        }
+    }
+
+    /// SHA-256 of the `build.json` this snapshot was published with or loaded from.
+    pub fn build_json_sha256(&self) -> &str {
+        &self.build_json_sha256
+    }
+
+    /// Fails unless `self.dir` still holds this build with every output intact. Another build may have published
+    /// there since, once the workspace lock was released.
+    pub fn check_current(&self) -> Result<()> {
+        read_verified(&self.dir)?;
+        let path = self.dir.join("build.json");
+        let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
+        ensure!(
+            sha256_hex(&bytes) == self.build_json_sha256,
+            "{}: another build replaced these artifacts during the run",
+            self.dir.display()
+        );
+        Ok(())
+    }
+
     /// RFC 0025: checks that `build.json` records the pinned `solc` version and recompiles `<crate>.yul` with
     /// `solc` under the recorded profile, failing unless the result is exactly `creation.hex` and `runtime.hex`.
-    pub fn check_reproduced(&self, dir: &Path, solc: &Path) -> Result<()> {
+    pub fn check_reproduced(&self, solc: &Path) -> Result<()> {
         ensure!(
             self.solc_version.as_deref() == Some(solc::VERSION),
             "{}: built with solc {}, requires {}",
-            dir.display(),
+            self.dir.display(),
             self.solc_version.as_deref().unwrap_or("unknown"),
             solc::VERSION
         );
         let crate_name = &self.export.crate_name;
         let yul_name = format!("{crate_name}.yul");
-        let path = dir.join(&yul_name);
+        let path = self.dir.join(&yul_name);
         let compiled = solc::compile(solc, &yul_name, &yul::object_name(crate_name), &self.yul, self.profile)
             .with_context(|| format!("could not recompile {}", path.display()))?;
         ensure!(
             compiled.creation == self.creation && compiled.runtime == self.runtime,
             "{}: solc {} under the {} profile that build.json records does not reproduce creation.hex and runtime.hex \
              from {yul_name}; the recorded `evm` does not describe these bytes",
-            dir.display(),
+            self.dir.display(),
             solc::VERSION,
             self.profile.name()
         );
@@ -577,114 +942,8 @@ impl Published {
 /// and a layered manifest's recorded configuration, endpoints and MIR items must match too. Nothing here starts
 /// a node.
 pub fn published(dir: &Path) -> Result<Published> {
-    let manifest = read_verified(dir)?;
-    let profile = profile_of(&manifest).with_context(|| dir.join("build.json").display().to_string())?;
-    let export = published_export(dir)?;
-    let wrapper = read_wrapper(dir, &manifest)?;
-    let (abi, source) = codegen::contract(&export, wrapper.as_ref())?;
-    check_derived(dir, &manifest, &export, &abi, &source, wrapper.is_some())?;
-    // The labels must describe mir.txt: a relabelled manifest would have skipped layered checks above.
-    let at = dir.join("build.json");
-    let schema = schema_for(&export, wrapper.as_ref());
-    ensure!(
-        manifest["schema"] == schema,
-        "{}: schema {} does not match mir.txt (MIR schema {}), which needs {schema}",
-        at.display(),
-        manifest["schema"],
-        export.schema
-    );
-    ensure!(
-        manifest["rattle"]["adapter_version"] == export.adapter_version.as_str(),
-        "{}: `rattle.adapter_version` does not match mir.txt",
-        at.display()
-    );
-    Ok(Published {
-        profile,
-        export,
-        wrapper,
-        abi,
-        creation: read_hex(&dir.join("creation.hex"))?,
-        runtime: read_hex(&dir.join("runtime.hex"))?,
-        solc_version: manifest["tools"]["solc"].as_str().map(str::to_owned),
-        yul: source,
-    })
-}
-
-/// The wrapper `dir` was built with: none under schema 2, which must not hold an `EVM.json`, else the saved
-/// file, which must match the recorded `wrapper` and input digest.
-fn read_wrapper(dir: &Path, manifest: &Value) -> Result<Option<Wrapper>> {
-    let build_json = dir.join("build.json");
-    let config = dir.join(wrapper::FILE);
-    if !layered(&manifest["schema"]) {
-        let has_config = wrapper::present(dir)? || manifest["outputs"].get(wrapper::FILE).is_some();
-        ensure!(!has_config, "{} has {} but schema {}", dir.display(), wrapper::FILE, manifest["schema"]);
-        return Ok(None);
-    }
-    if manifest["wrapper"].is_null() {
-        return Ok(None);
-    }
-    let at = build_json.display();
-    let bytes = fs::read(&config).with_context(|| format!("{at}: the wrapper has no EVM.json"))?;
-    let w = Wrapper::parse(&bytes).with_context(|| format!("{at}: the saved EVM.json is invalid"))?;
-    ensure!(manifest["wrapper"] == w.json(), "{at}: `wrapper` does not match the saved EVM.json");
-    ensure!(
-        manifest["inputs"][wrapper::FILE]["sha256"] == sha256_hex(&bytes),
-        "{at}: the EVM.json input digest does not match the saved file"
-    );
-    Ok(Some(w))
-}
-
-/// Fails unless `manifest` lists exactly the `expected` outputs and `dir` holds exactly those and `build.json`.
-pub(crate) fn check_file_set(dir: &Path, manifest: &Value, expected: Vec<String>) -> Result<()> {
-    let build_json = dir.join("build.json");
-    let at = build_json.display();
-    let expected: BTreeSet<String> = expected.into_iter().collect();
-    let listed: BTreeSet<String> =
-        manifest["outputs"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
-    let mut present = BTreeSet::new();
-    for e in fs::read_dir(dir).with_context(|| format!("could not read {}", dir.display()))? {
-        let name = e?.file_name().to_string_lossy().into_owned();
-        if name != "build.json" {
-            present.insert(name);
-        }
-    }
-    ensure!(
-        listed == expected && present == expected,
-        "{at}: expected exactly the outputs {expected:?}; build.json lists {listed:?} and the directory holds {present:?}"
-    );
-    Ok(())
-}
-
-/// Checks a published directory against what the translator derives from its `mir.txt` and wrapper: for every
-/// schema, exactly the expected files and the saved Yul and ABI; for layered schemas, also the recorded
-/// endpoints and MIR items.
-fn check_derived(dir: &Path, manifest: &Value, export: &Export, abi: &Abi, yul: &str, wrapped: bool) -> Result<()> {
-    check_file_set(dir, manifest, output_names(&export.crate_name, wrapped))?;
-    let build_json = dir.join("build.json");
-    let at = build_json.display();
-    ensure!(manifest["contract"] == contract_meta(export), "{at}: `contract` metadata does not match mir.txt");
-    if layered(&manifest["schema"]) {
-        ensure!(
-            manifest["endpoints"] == endpoints(export, abi),
-            "{at}: `endpoints` differ from those the wrapper and MIR define"
-        );
-        ensure!(
-            manifest["mir"] == json!({ "schema": export.schema, "items": source_items(export) }),
-            "{at}: `mir` does not describe mir.txt"
-        );
-    } else if manifest["schema"] == SCHEMA_2 {
-        ensure!(
-            manifest["functions"] == schema2_functions(export, abi),
-            "{at}: `functions` differ from those derived from mir.txt"
-        );
-    }
-    let yul_name = format!("{}.yul", export.crate_name);
-    ensure!(
-        fs::read_to_string(dir.join(&yul_name))? == yul,
-        "{at}: {yul_name} is not what the translator generates from mir.txt and the wrapper"
-    );
-    ensure!(fs::read(dir.join("abi.json"))? == pretty(&abi.json()), "{at}: abi.json differs from the endpoints");
-    Ok(())
+    let loaded = LoadedArtifactDir::load(dir)?;
+    Published::from_loaded(&loaded)
 }
 
 #[cfg(test)]
@@ -809,6 +1068,19 @@ mod tests {
         for (what, recorded, needle) in cases {
             let err = profile_of(&json!({ "evm": recorded })).expect_err(what).to_string();
             assert!(err.contains(needle), "{what}: expected `{needle}`, got `{err}`");
+        }
+    }
+
+    #[test]
+    fn decode_hex_file_rejects_duplicate_0x_prefixes() {
+        let path = Path::new("runtime.hex");
+        assert_eq!(decode_hex_file(b"0x6000\n", path).unwrap(), vec![0x60, 0x00]);
+        assert_eq!(decode_hex_file(b"6000", path).unwrap(), vec![0x60, 0x00]);
+        assert_eq!(decode_hex_file(b"0x\n", path).unwrap(), Vec::<u8>::new());
+
+        for bad in [b"0x0x00\n".as_slice(), b"0x0X00\n".as_slice()] {
+            let err = decode_hex_file(bad, path).unwrap_err().to_string();
+            assert!(err.contains("duplicate `0x` prefix"), "{err}");
         }
     }
 }

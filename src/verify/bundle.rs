@@ -7,9 +7,9 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
+use super::ensure_outside_dir;
 use super::identities::{CanonicalIdentities, compute_identities_from_loaded};
-use super::{LoadedArtifactDir, LoadedFile, ensure_outside_dir};
-use crate::artifacts::{self, PROVED};
+use crate::artifacts::{self, LoadedArtifactDir, LoadedFile, PROVED, Published};
 use crate::lang::publish::UNPROVED;
 use crate::project::{self, Freshness};
 use crate::tools::solc::Profile;
@@ -75,6 +75,22 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
             );
         }
         Freshness::Stale => {
+            if status.changed_inputs.as_slice() == ["profile"]
+                && let Ok(manifest) = project::load_build_json(&artifact_dir)
+                && let Ok(built_profile) = artifacts::profile_of(&manifest)
+                && built_profile != opts.profile
+            {
+                bail!(
+                    "artifacts at {} hold a `{}` build while `--profile {}` was requested; \
+                     run `barchan evidence --profile {}` to package the existing build, or \
+                     `barchan build --profile {}` first",
+                    artifact_dir.display(),
+                    built_profile.name(),
+                    opts.profile.name(),
+                    built_profile.name(),
+                    opts.profile.name()
+                );
+            }
             let changed = if status.changed_inputs.is_empty() {
                 "build.json".to_owned()
             } else {
@@ -109,18 +125,14 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
         return program::package(opts, &crate_name, &artifact_dir);
     }
 
-    let published = artifacts::published(&artifact_dir)?;
-    artifacts::require_profile(&artifact_dir, published.profile, opts.profile)?;
-    published.check_reproduced(&artifact_dir, opts.solc)?;
-
     let loaded = LoadedArtifactDir::load(&artifact_dir)?;
+    let published = Published::from_loaded(&loaded)?;
+    artifacts::require_profile(&artifact_dir, published.profile, opts.profile)?;
+    published.check_reproduced(opts.solc)?;
     require_regular(&artifact_dir, &loaded.non_regular)?;
-    let manifest = loaded
-        .manifest()
-        .with_context(|| loaded.manifest_err.clone().unwrap_or_else(|| "invalid build.json".to_owned()))?;
+    let manifest = loaded.manifest().expect("`from_loaded` read it");
     let mir_text = loaded
-        .mir_text
-        .as_deref()
+        .file_text("mir.txt")
         .with_context(|| format!("could not read {}", artifact_dir.join("mir.txt").display()))?;
 
     let identities = compute_identities_from_loaded(
@@ -321,4 +333,73 @@ pub(super) fn find_bundle_stray_entries(
 
     stray.sort();
     Ok(stray)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use super::*;
+    use crate::artifacts::Options;
+    use crate::mir::export;
+    use crate::project::ProjectManifest;
+    use crate::tools::solc;
+
+    fn write_fake_solc(dir: &Path) -> PathBuf {
+        let path = dir.join("fake-solc");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"solc, the solidity compiler commandline interface\"\n  echo \"Version: {}.Linux.g++\"\n  exit 0\nfi\ncat >/dev/null\necho '{{\"contracts\":{{\"counter.yul\":{{\"Counter\":{{\"evm\":{{\"bytecode\":{{\"object\":\"60016000\"}},\"deployedBytecode\":{{\"object\":\"6000\"}}}}}}}}}}}}'\n",
+            solc::VERSION
+        );
+        // A child writes it, so no process that another test thread starts can hold it open ("Text file busy").
+        let write = "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"";
+        let status = Command::new("sh").args(["-c", write, "sh"]).arg(&path).arg(script).status().unwrap();
+        assert!(status.success());
+        path
+    }
+
+    #[test]
+    fn package_evidence_explains_profile_mismatch_with_both_commands() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("counter");
+        project::init(&proj, None).unwrap();
+        let manifest = ProjectManifest::load(&proj).unwrap();
+        let fake_solc = write_fake_solc(tmp.path());
+
+        let mir_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/real-counter.txt");
+        let mir_text = fs::read_to_string(mir_path).unwrap();
+        let parsed = export::parse(&mir_text).unwrap();
+        let inputs = project::expected_source_inputs(&proj, &manifest).unwrap();
+        let out_root = proj.join(&manifest.out);
+
+        artifacts::build(
+            &Options {
+                export: &parsed,
+                export_bytes: mir_text.as_bytes(),
+                out_root: &out_root,
+                solc: &fake_solc,
+                profile: Profile::Optimized,
+                proof: json!({ "status": PROVED }),
+                inputs,
+            },
+            None,
+        )
+        .unwrap();
+
+        let err = package_evidence(&EvidenceOptions {
+            project_dir: &proj,
+            build_out_root: None,
+            bundle_dir: &tmp.path().join("bundle"),
+            profile: Profile::Default,
+            solc: &fake_solc,
+            proof: None,
+        })
+        .unwrap_err()
+        .to_string();
+
+        assert!(err.contains("hold a `optimized` build"), "{err}");
+        assert!(err.contains("`--profile default` was requested"), "{err}");
+        assert!(err.contains("barchan evidence --profile optimized"), "{err}");
+        assert!(err.contains("barchan build --profile default"), "{err}");
+    }
 }

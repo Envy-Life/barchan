@@ -254,6 +254,11 @@ pub fn model(f: &Function, functions: &[Function]) -> Result<Model> {
     if is_word_profile(f) { paths(f, functions).map(Model::Paths) } else { shape(f).map(Model::Shape) }
 }
 
+/// The model of each of an export's `functions`, in order.
+pub fn models(functions: &[Function]) -> Result<Vec<Model>> {
+    functions.iter().map(|f| model(f, functions)).collect()
+}
+
 /// A value of a word-profile function (RFC 0010) in terms of its parameters, over the naturals.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {

@@ -15,11 +15,10 @@ use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
 use super::{EvidenceOptions, EvidenceResult, RootEntry, finish, require_regular, write_files};
-use crate::artifacts::{self, sha256_hex};
+use crate::artifacts::{self, LoadedArtifactDir, LoadedFile, read_flat_dir, sha256_hex};
 use crate::diagnostics::{Category, Diagnostic, Stage};
 use crate::lang::publish;
 use crate::verify::identities::program_identities;
-use crate::verify::{LoadedArtifactDir, LoadedFile, read_flat_dir};
 use crate::wrapper::{parse_strict_json, present_named};
 
 /// JSON schema identifier for the evidence bundle of a program.
@@ -119,8 +118,8 @@ fn read_proof(dir: &Path, spec: Option<&[u8]>, loaded: &LoadedArtifactDir) -> Re
     let spec_sha256 = sha256_hex(spec);
     for (field, what, actual) in [
         ("spec_sha256", "another specification", Some(&spec_sha256)),
-        ("runtime_bytes_sha256", "other runtime bytes", loaded.runtime_bytes_sha256.as_ref()),
-        ("creation_bytes_sha256", "other creation bytes", loaded.creation_bytes_sha256.as_ref()),
+        ("runtime_bytes_sha256", "other runtime bytes", loaded.runtime.as_ref().map(|c| &c.sha256)),
+        ("creation_bytes_sha256", "other creation bytes", loaded.creation.as_ref().map(|c| &c.sha256)),
     ] {
         ensure!(head[field].as_str() == actual.map(String::as_str), "the proof in {} is for {what}", dir.display());
     }

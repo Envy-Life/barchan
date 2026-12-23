@@ -14,7 +14,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-use crate::artifacts::{self, Published, published, sha256_hex};
+use crate::artifacts::{self, Published, sha256_hex};
 use crate::codegen::abi::{AbiFunction, AbiType, word};
 use crate::contract::Runner;
 use crate::mir::interp::interpret;
@@ -56,20 +56,19 @@ impl Report {
 /// RFC 0010: tests a contract plan's endpoints on `vectors` against the oracle's word models. `host` holds
 /// Rattle's host run of the plan's items.
 pub fn run_contract(
-    dir: &Path,
+    p: &Published,
     anvil: &Path,
     oracle: &Oracle,
     vectors: &Vectors,
     host: Option<&[plan::HostRows]>,
 ) -> Result<Report> {
-    let p = published(dir)?;
     let Some(Wrapper::Contract(contract)) = &p.wrapper else {
-        bail!("{} has no contract plan; VECTORS apply only to an EVM.json version 2 contract", dir.display());
+        bail!("{} has no contract plan; VECTORS apply only to an EVM.json version 2 contract", p.dir.display());
     };
-    plan::testable(contract).with_context(|| format!("{} cannot be tested with VECTORS", dir.display()))?;
+    plan::testable(contract).with_context(|| format!("{} cannot be tested with VECTORS", p.dir.display()))?;
     let node = Node::start_without_tracing(anvil)?;
     let mut report = Report { passed: vec![], failed: vec![] };
-    let Some(address) = deploy(&node, &p, &mut report)? else { return Ok(report) };
+    let Some(address) = deploy(&node, p, &mut report)? else { return Ok(report) };
     let c = plan::Context {
         node: &node,
         address: &address,
@@ -88,48 +87,45 @@ pub fn run_contract(
 /// RFC 0007's `token` or RFC 0017's `managed`) on mined transactions. Each `deploy` line creates a fresh
 /// contract from the published creation code. Returns the report and the deployment record (D9), which the
 /// caller keeps only if every check passed.
-pub fn run_scenarios(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<(Report, Value)> {
-    let (report, record) = run_scenarios_inner(dir, anvil, oracle, scenarios, true)?;
+pub fn run_scenarios(p: &Published, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<(Report, Value)> {
+    let (report, record) = run_scenarios_inner(p, anvil, oracle, scenarios, true)?;
     Ok((report, record.expect("record built when requested")))
 }
 
 /// Like [`run_scenarios`], but skips building the JSON deployment record when the caller does not request
 /// `--record`. Every on-chain transaction, trace, getter, supply and storage check still runs identically.
-pub fn run_scenarios_report(dir: &Path, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<Report> {
-    let (report, _) = run_scenarios_inner(dir, anvil, oracle, scenarios, false)?;
+pub fn run_scenarios_report(p: &Published, anvil: &Path, oracle: &Oracle, scenarios: &Scenarios) -> Result<Report> {
+    let (report, _) = run_scenarios_inner(p, anvil, oracle, scenarios, false)?;
     Ok(report)
 }
 
 fn run_scenarios_inner(
-    dir: &Path,
+    p: &Published,
     anvil: &Path,
     oracle: &Oracle,
     scenarios: &Scenarios,
     keep_record: bool,
 ) -> Result<(Report, Option<Value>)> {
-    let p = published(dir)?;
     let Some(Wrapper::Contract(plan)) = &p.wrapper else {
-        bail!("{} has no contract plan; SCENARIOS apply only to an EVM.json version 2 contract", dir.display());
+        bail!("{} has no contract plan; SCENARIOS apply only to an EVM.json version 2 contract", p.dir.display());
     };
     if plan.runner() != Runner::Scenarios {
-        bail!("{} declares no state, events or constructor; test it with VECTORS", dir.display());
+        bail!("{} declares no state, events or constructor; test it with VECTORS", p.dir.display());
     }
     let node = Node::start(anvil)?;
     let mut report = Report { passed: vec![], failed: vec![] };
     let steps = match (oracle.ledger(), oracle.token(), oracle.managed()) {
-        (Some(model), None, None) => stateful::run(&node, &p, &model, scenarios, keep_record, &mut report)?,
-        (None, Some(model), None) => stateful::run(&node, &p, &model, scenarios, keep_record, &mut report)?,
-        (None, None, Some(model)) => stateful::run(&node, &p, &model, scenarios, keep_record, &mut report)?,
+        (Some(model), None, None) => stateful::run(&node, p, &model, scenarios, keep_record, &mut report)?,
+        (None, Some(model), None) => stateful::run(&node, p, &model, scenarios, keep_record, &mut report)?,
+        (None, None, Some(model)) => stateful::run(&node, p, &model, scenarios, keep_record, &mut report)?,
         (None, None, None) => {
             bail!("the oracle does not select a stateful model such as `ledger`, `token` or `managed`")
         }
         _ => bail!("the oracle selects more than one of `ledger`, `token` and `managed`; a contract has one model"),
     };
     let record = if keep_record {
-        let manifest = dir.join("build.json");
-        let build_json = std::fs::read(&manifest).with_context(|| format!("could not read {}", manifest.display()))?;
         let mut artifacts = json!({
-            "build_json_sha256": sha256_hex(&build_json),
+            "build_json_sha256": p.build_json_sha256(),
             "creation_sha256": sha256_hex(&p.creation),
             "runtime_sha256": sha256_hex(&p.runtime),
         });
@@ -151,11 +147,10 @@ fn run_scenarios_inner(
 /// `oracle` must list exactly the exported functions, by their source names. `host`, if given, holds what
 /// Rattle's interpreter returned for each function (in export order) on the inputs `0..host[i].len()`, its
 /// guard's domain; inputs past it were never given to the Rattle function, and must revert on the chain.
-pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>) -> Result<Report> {
-    let p = published(dir)?;
+pub fn run(p: &Published, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>) -> Result<Report> {
     let export = &p.export;
     if let Some(Wrapper::Contract(_)) = &p.wrapper {
-        bail!("{} holds a contract plan (RFC 0010); test it on a VECTORS file", dir.display());
+        bail!("{} holds a contract plan (RFC 0010); test it on a VECTORS file", p.dir.display());
     }
     for f in &export.functions {
         if !oracle.lists(f.name()) {
@@ -171,7 +166,7 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
 
     let node = if p.wrapper.is_none() { Node::start_without_tracing(anvil)? } else { Node::start(anvil)? };
     let mut report = Report { passed: vec![], failed: vec![] };
-    let Some(address) = deploy(&node, &p, &mut report)? else { return Ok(report) };
+    let Some(address) = deploy(&node, p, &mut report)? else { return Ok(report) };
 
     match &p.wrapper {
         None => {
@@ -184,11 +179,11 @@ pub fn run(dir: &Path, anvil: &Path, oracle: &Oracle, host: Option<&[Vec<u128>]>
         }
         Some(Wrapper::StoredCounter(c)) => {
             let host = host.map(|h| h[0].as_slice());
-            storage::run(&node, &address, &p, c, oracle, host, &mut report)?;
+            storage::run(&node, &address, p, c, oracle, host, &mut report)?;
         }
         Some(Wrapper::Caller(c)) => {
             let host = host.map(|h| h[0].as_slice());
-            caller::run(&node, &address, &p, c, oracle, host, &mut report)?;
+            caller::run(&node, &address, p, c, oracle, host, &mut report)?;
         }
         Some(Wrapper::Contract(_)) => unreachable!("rejected above"),
     }

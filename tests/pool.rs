@@ -1156,14 +1156,8 @@ fn run_until(d: &Deployments, sets: &BTreeMap<String, ArtifactSet>, anvil: &Path
     evmtest::run_deployments_report(sets, anvil, &prefix).unwrap()
 }
 
-/// The 1-based line number and label of the step `text` in the section whose comment starts with `# {title}`.
-fn line_of(title: &str, text: &str) -> (usize, String) {
-    let file = std::fs::read_to_string(example_dir("pool").join("SCENARIOS")).unwrap();
-    let lines: Vec<&str> = file.lines().collect();
-    let start = lines.iter().position(|l| l.starts_with(&format!("# {title}"))).expect("the section");
-    let end = lines[start + 1..].iter().position(|l| l.starts_with("# ")).map_or(lines.len(), |n| start + 1 + n);
-    let line = start + lines[start..end].iter().position(|l| *l == text).expect("the step in the section") + 1;
-    (line, format!("SCENARIOS line {line} `{text}`"))
+fn line_of(section: &str, text: &str) -> (usize, String) {
+    common::mutants::line_of("pool", section, text)
 }
 
 /// The hand-written reference pool, the reference token and the doubles pass every step of the file: the D4

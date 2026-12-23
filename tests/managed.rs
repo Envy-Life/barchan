@@ -24,6 +24,7 @@ use barchan::scenarios::{Action, Scenarios};
 use barchan::tools::anvil::{Node, Outcome};
 use barchan::word::to_word;
 
+use common::mutants::{self, Mutant};
 use common::{declared, example, load, publish, snapshot, swap_bytecode, tools, wrapper};
 
 /// The real export of `rattle/examples/managed_token`, whose items both managed plans call.
@@ -520,7 +521,7 @@ fn calldata(call: &Call) -> Vec<u8> {
 fn run(dir: &Path, anvil: &Path, name: &str) -> Report {
     let oracle = Oracle::parse(&example(name, "ORACLE")).unwrap();
     let scenarios = Scenarios::parse(&example(name, "SCENARIOS")).unwrap();
-    evmtest::run_scenarios_report(dir, anvil, &oracle, &scenarios).unwrap()
+    evmtest::run_scenarios_report(&artifacts::published(dir).unwrap(), anvil, &oracle, &scenarios).unwrap()
 }
 
 /// Both plans over the real export pass every scenario. Not a proved run: use `barchan test`.
@@ -545,43 +546,14 @@ fn the_managed_scenarios_run_on_anvil() {
     assert!(other.is_empty(), "managed_token_alt differs from managed_token beyond its layout: {other:#?}");
 }
 
-/// The line number of the first step `text` after the comment that starts with `# {section}`.
-fn line_of(section: &str, text: &str) -> String {
-    let file = example("managed_token", "SCENARIOS");
-    let lines: Vec<&str> = file.lines().collect();
-    let start = lines.iter().position(|l| l.starts_with(&format!("# {section}"))).expect("the section");
-    let i = start + lines[start..].iter().position(|l| *l == text).expect("the step in the section");
-    format!("SCENARIOS line {} `{text}`", i + 1)
+fn line_of(section: &str, text: &str) -> (usize, String) {
+    mutants::line_of("managed_token", section, text)
 }
 
-/// One textual edit of the published Yul: the text and its replacement. A text that starts with
-/// `function_name: ` is replaced inside that Yul function only, where it must occur once.
-type Edit = (&'static str, String);
-
-/// Applies `edit` to `yul` once, failing unless its text occurs exactly once in its scope.
-fn apply(yul: &str, (from, to): &Edit, what: &str) -> String {
-    let (start, end, from) = match from.split_once(": ") {
-        Some((function, text)) if function.starts_with("fn_") => {
-            let start = yul.find(&format!("function {function}(")).expect("the function");
-            let end = yul[start + 1..].find("function fn_").map_or(yul.len(), |i| start + 1 + i);
-            (start, end, text)
-        }
-        _ => (0, yul.len(), *from),
-    };
-    assert_eq!(yul[start..end].matches(from).count(), 1, "{what}: `{from}` must occur once");
-    format!("{}{}{}", &yul[..start], yul[start..end].replacen(from, to, 1), &yul[end..])
-}
-
-/// Negative controls: each mutant runtime differs from the published Yul in one place, and the named
-/// scenario step must report it.
-#[test]
-#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
-fn the_runner_catches_managed_mutants() {
-    let (solc, anvil) = tools();
-    let tmp = tempfile::tempdir().unwrap();
+fn managed_mutants() -> Vec<Mutant<&'static str>> {
     let transfer = hex::encode(keccak256(b"Transfer(address,address,uint256)"));
     let mint_credit = "sstore(sl4, or(s5_2, shl(128, s5_3)))";
-    let mutants: Vec<(&str, Vec<Edit>, String)> = vec![
+    vec![
         (
             "grant skips the owner check",
             vec![(
@@ -669,22 +641,21 @@ fn the_runner_catches_managed_mutants() {
             ],
             line_of("row 3a", "burn a 8"),
         ),
-    ];
-    for (i, (what, edits, needle)) in mutants.iter().enumerate() {
-        let dir = publish(&tmp.path().join(format!("m{i}")), &solc, EXPORT, Some(&declared("managed_token")));
-        let mut yul = std::fs::read_to_string(dir.join("managed_token.yul")).unwrap();
-        for edit in edits {
-            yul = apply(&yul, edit, what);
-        }
-        swap_bytecode(&dir, &solc, &yul);
-        let report = run(&dir, &anvil, "managed_token");
-        assert!(
-            report.failed.iter().any(|f| f.contains(needle.as_str())),
-            "{what}: not caught at {needle}; failures {:#?}",
-            report.failed.iter().take(5).collect::<Vec<_>>()
-        );
-        println!("{what}: caught at {needle}");
-    }
+    ]
+}
+
+#[test]
+fn the_managed_mutants_apply_uniquely_and_target_parsed_steps() {
+    let mutants = managed_mutants();
+    assert_eq!(mutants.len(), 13);
+    mutants::assert_apply("managed_token", EXPORT, &mutants);
+}
+
+/// The managed token's negative controls.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn the_runner_catches_managed_mutants() {
+    mutants::assert_caught("managed_token", EXPORT, &managed_mutants());
 }
 
 /// The published managed token at `dir` is called directly by its owner H and through a deployed forwarder

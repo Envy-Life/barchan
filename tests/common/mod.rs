@@ -4,10 +4,12 @@
 //! Each test crate uses a different subset, so unused helpers are expected.
 #![allow(dead_code)]
 
+pub mod mutants;
 pub mod workspace;
 
-use std::os::unix::fs::PermissionsExt;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
@@ -99,9 +101,21 @@ pub fn fake_solc(dir: &Path) -> PathBuf {
     let script = format!(
         "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo \"Version: 0.8.30+commit.73712a01.Linux.g++\"; exit; }}\ncat >/dev/null\necho '{{\"contracts\":{{\"counter.yul\":{{\"Counter\":{evm}}}}}}}'\n"
     );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&path, &script);
     path
+}
+
+/// Writes `script` to `path` as an executable. A child process does the writing: if this one held the file open, a
+/// process that another test thread starts could inherit it, and running the script would fail with "Text file busy".
+pub fn write_executable(path: &Path, script: &str) {
+    let mut sh = Command::new("sh")
+        .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sh.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    assert!(sh.wait().unwrap().success(), "could not write {}", path.display());
 }
 
 /// Builds `fixture` into `<out>/<crate>/` under the default profile, wrapped by `config` if given, and returns
@@ -166,4 +180,15 @@ pub fn swap_bytecode(dir: &Path, solc: &Path, yul: &str) {
         m["outputs"][name] = json!({ "sha256": artifacts::sha256_hex(text.as_bytes()) });
     }
     write_manifest(dir, &m);
+}
+
+/// Copies every regular file from `src` into `dst` (creating `dst` if needed).
+pub fn copy_dir_flat(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap();
+    for entry in std::fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            std::fs::copy(entry.path(), dst.join(entry.file_name())).unwrap();
+        }
+    }
 }
