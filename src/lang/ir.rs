@@ -119,6 +119,15 @@ impl Program {
         }
     }
 
+    /// The type as solc spells it in an ABI's `internalType` and a storage layout's `label`: `enum Mode` or
+    /// `enum Math.Rounding` for an enum, and the ABI type otherwise.
+    pub(crate) fn internal_name(&self, ty: &Ty) -> String {
+        let Ty::Enum(i) = ty else { return self.abi_name(ty) };
+        // solc does not number the equal names of several files.
+        let parts = self.enums[*i].name.split('.').map(|part| part.split('$').next().unwrap_or(part));
+        format!("enum {}", parts.collect::<Vec<_>>().join("."))
+    }
+
     /// The entry point's canonical signature, e.g. `transfer(address,uint256)`.
     pub fn signature(&self, entry: &Entry) -> String {
         let f = &self.functions[entry.function];

@@ -41,4 +41,5 @@ jobs:
           "$BARCHAN_SOLC" --version
           "$BARCHAN_ANVIL" --version
       - name: Run pinned solc and Anvil integration suite (88 EVM-only tests; 4 full-toolchain filtered out)
-        run: cargo test --locked -- --ignored --skip full_toolchain::
+        run: |
+          cargo test --locked -- --ignored --skip full_toolchain::

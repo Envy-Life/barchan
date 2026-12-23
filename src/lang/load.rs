@@ -13,7 +13,7 @@ use super::ast::File;
 use super::source::{Diag, SourceFile, Sources, Span};
 use super::syntax;
 
-const EXTENSION: &str = ".barchan";
+pub(crate) const EXTENSION: &str = ".barchan";
 
 /// A program's parsed files.
 #[derive(Debug, Clone)]

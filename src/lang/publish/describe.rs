@@ -147,9 +147,9 @@ fn results(ty: &Ty) -> Vec<&Ty> {
     }
 }
 
-/// The function's parameters as `(name, ABI type)`.
-fn params(program: &Program, f: &Function) -> Vec<(String, String)> {
-    f.params.iter().map(|p| (f.locals[*p].name.clone(), program.abi_name(&f.locals[*p].ty))).collect()
+/// The function's parameters as `(name, type)`.
+fn params(f: &Function) -> impl Iterator<Item = (&str, &Ty)> {
+    f.params.iter().map(|p| (f.locals[*p].name.as_str(), &f.locals[*p].ty))
 }
 
 /// A word type as the program spells it: an enum by its name.
@@ -163,14 +163,14 @@ fn spelled(program: &Program, ty: &Ty) -> String {
 /// The Solidity ABI JSON: the entry points, then the constructor and events if any. Unlike a plan's, it names the
 /// parameters.
 pub fn abi(program: &Program) -> Value {
-    let param = |name: &str, ty: &str| json!({ "name": name, "type": ty, "internalType": ty });
-    let inputs = |f: &Function| params(program, f).iter().map(|(n, t)| param(n, t)).collect::<Vec<_>>();
+    let param = |name: &str, ty: &Ty| json!({ "name": name, "type": program.abi_name(ty), "internalType": program.internal_name(ty) });
+    let inputs = |f: &Function| params(f).map(|(name, ty)| param(name, ty)).collect::<Vec<_>>();
     let mut out: Vec<Value> = program
         .entries
         .iter()
         .map(|e| {
             let f = &program.functions[e.function];
-            let outputs: Vec<Value> = results(&f.result).iter().map(|t| param("", &program.abi_name(t))).collect();
+            let outputs: Vec<Value> = results(&f.result).iter().map(|t| param("", t)).collect();
             json!({
                 "type": "function",
                 "name": e.name,
@@ -189,7 +189,7 @@ pub fn abi(program: &Program) -> Value {
             .fields
             .iter()
             .map(|f| {
-                let mut p = param(&f.name, &program.abi_name(&f.ty));
+                let mut p = param(&f.name, &f.ty);
                 p["indexed"] = f.indexed.into();
                 p
             })
@@ -226,7 +226,7 @@ pub fn implementation(program: &Program, f: FnId) -> Value {
 
 /// A function's parameters, as an endpoint or the constructor lists them.
 fn inputs(program: &Program, f: &Function) -> Vec<Value> {
-    params(program, f).into_iter().map(|(name, ty)| json!({ "name": name, "type": ty })).collect()
+    params(f).map(|(name, ty)| json!({ "name": name, "type": program.abi_name(ty) })).collect()
 }
 
 fn names(program: &Program, calls: &Calls) -> Value {

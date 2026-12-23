@@ -149,7 +149,21 @@ impl Parser<'_> {
         Ok(lhs)
     }
 
+    /// The next token with the one before or after it, if the two touch and are the same, as in `++`, or are `**=`.
+    fn doubled(&self) -> Option<Span> {
+        let pair = |first: usize| {
+            let [a, b] = self.tokens.get(first..first + 2)? else { return None };
+            let same = a.tok == b.tok || (&a.tok, &b.tok) == (&Punct::Star.into(), &Punct::StarEq.into());
+            (same && a.span.end == b.span.start).then(|| a.span.to(b.span))
+        };
+        self.at.checked_sub(1).and_then(pair).or_else(|| pair(self.at))
+    }
+
     fn unary(&mut self, what: &str) -> Result<Tree, Diag> {
+        // Read as two negations, `--x` would give `x`, where Solidity decrements it.
+        if let (Some(span), Tok::Punct(Punct::Minus)) = (self.doubled(), self.peek()) {
+            return Err(Diag::new(span, "there is no `--`; write `x -= 1`, or `-(-x)` for two negations"));
+        }
         let Some(op) = unary_op(self.peek()) else { return self.postfix(what) };
         let start = self.bump();
         let operand = self.nested(|p| p.unary("an expression"))?;
@@ -175,6 +189,10 @@ impl Parser<'_> {
                     Tree::node(ExprKind::Index(Box::new(base.expr), Box::new(index.expr)), start.to(end), below)?
                 }
                 Tok::Punct(Punct::Dot) => {
+                    let last = &self.tokens[self.at - 1];
+                    if matches!((&last.tok, self.peek_at(1)), (Tok::Int { .. }, Tok::Int { .. })) {
+                        return Err(self.fractional(last.span));
+                    }
                     self.bump();
                     let name = self.name("a member's name after `.`")?;
                     let span = start.to(name.span);
@@ -222,16 +240,25 @@ impl Parser<'_> {
         Ok(Tree::leaf(kind, span))
     }
 
+    /// The error for a literal such as `2.5` or `.5`, which begins at `start` and whose `.` is the next token.
+    fn fractional(&self, start: Span) -> Diag {
+        let span = start.to(self.tokens[self.at + 1].span);
+        let message = format!(
+            "fractional literals are not supported, such as `{}`; write an integer, such as `25e17` for `2.5e18`",
+            self.text(span)
+        );
+        Diag::new(span, message)
+    }
+
     /// The error for a token that starts no expression.
     fn no_operand(&self, what: &str) -> Diag {
-        let last = self.at.checked_sub(1).map(|i| &self.tokens[i]);
-        let doubled = last.filter(|last| last.tok == *self.peek() && last.span.end == self.span().start);
-        match (doubled, self.peek()) {
-            (Some(last), Tok::Punct(Punct::Plus)) => {
-                Diag::new(last.span.to(self.span()), "there is no `++`; write `x += 1`")
-            }
-            (Some(last), Tok::Punct(Punct::Star)) => {
-                Diag::new(last.span.to(self.span()), "there is no `**`; multiply, or write a literal such as `10e18`")
+        if self.is(Punct::Dot) && matches!(self.peek_at(1), Tok::Int { .. }) {
+            return self.fractional(self.span());
+        }
+        match (self.doubled(), self.peek()) {
+            (Some(span), Tok::Punct(Punct::Plus)) => Diag::new(span, "there is no `++`; write `x += 1`"),
+            (Some(span), Tok::Punct(Punct::Star | Punct::StarEq)) => {
+                Diag::new(span, "there is no `**`; multiply, or write a literal such as `10e18`")
             }
             _ => self.expected(what),
         }

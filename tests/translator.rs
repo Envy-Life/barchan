@@ -357,6 +357,24 @@ fn tree(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
     files
 }
 
+/// Threads that write and run scripts at once never find one busy, though each starts processes while others write.
+#[test]
+fn a_fake_solc_runs_while_other_threads_start_processes() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::thread::scope(|s| {
+        for thread in 0..16 {
+            let dir = tmp.path().join(thread.to_string());
+            std::fs::create_dir(&dir).unwrap();
+            s.spawn(move || {
+                for round in 0..50 {
+                    let run = std::process::Command::new(fake_solc(&dir)).arg("--version").output();
+                    assert!(run.unwrap_or_else(|e| panic!("round {round}: {e}")).status.success());
+                }
+            });
+        }
+    });
+}
+
 /// A rebuild that fails leaves the artifacts already published byte for byte as they were, through the
 /// library and the CLI, for a pure and a wrapped directory. Each rebuild would change the output: it uses a
 /// different export of the same crate.
