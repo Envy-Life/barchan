@@ -12,9 +12,6 @@
       "barchan": {"program": "collectible.barchan"}
     }
   },
-  "differs": {"status": "partial", "reason": "There are no immutables, so the issuer takes the slot after the mappings instead of a place in the code (LANG3). Every other slot matches.", "at": [
-      {"step": 0, "observable": "storage", "observed": {"Token": {"0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000001111111111111111111111111111111111111111"}}}
-    ]},
   "steps": [
     {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
     {"call": "Token", "from": "b", "signature": "mint(address,uint256)", "args": ["@b", "7"], "expect": {"status": "revert"}},

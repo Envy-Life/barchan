@@ -4,7 +4,7 @@
 contract MultiAsset {
     storage private held: uint256 => address => uint256;
     storage private operators: address => address => bool;
-    storage private issuer: address;
+    immutable private issuer: address;
 
     event TransferSingle(
         operator: address indexed, from: address indexed, to: address indexed, id: uint256, value: uint256

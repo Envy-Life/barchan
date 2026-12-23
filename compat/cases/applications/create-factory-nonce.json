@@ -9,8 +9,7 @@
   "components": {
     "Factory": {
       "reference": {"source": "factory.sol", "contract": "Factory"},
-      "barchan": {"program": "factory.barchan"},
-      "layout": {"reason": "The child's value and parent are immutables in the reference and storage fields here, because Barchan has no immutables: they take the child's slots 0 and 1.", "at": [{"step": 1, "observable": "storage", "observed": {"First": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005", "0x0000000000000000000000000000000000000000000000000000000000000001": "@Factory"}}}, {"step": 2, "observable": "storage", "observed": {"Second": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005", "0x0000000000000000000000000000000000000000000000000000000000000001": "@Factory"}}}]}
+      "barchan": {"program": "factory.barchan"}
     }
   },
   "created": {"First": {"by": "Factory", "reference": {"source": "factory.sol", "contract": "Child"}, "barchan": {"program": "factory-child.barchan"}, "nonce": 1}, "Second": {"by": "Factory", "reference": {"source": "factory.sol", "contract": "Child"}, "barchan": {"program": "factory-child.barchan"}, "nonce": 2}},

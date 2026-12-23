@@ -1,15 +1,12 @@
-// The child of factory.sol. It has no immutables, so its value and its parent take slots 0 and 1.
+// The child of factory.sol.
 
 contract Child {
-    storage private amount: uint256;
-    storage private creator: address;
+    immutable public value: uint256;
+    immutable public parent: address;
 
     constructor(first: uint256) payable {
         require(first != 0);
-        amount = first;
-        creator = caller;
+        value = first;
+        parent = caller;
     }
-
-    fn value() external view -> uint256 { return amount; }
-    fn parent() external view -> address { return creator; }
 }
