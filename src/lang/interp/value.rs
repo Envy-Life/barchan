@@ -83,7 +83,7 @@ pub fn decode(program: &Program, ty: &Ty, word: &Word) -> Option<Value> {
         Ty::Uint(_) => Some(BigInt::from_bytes_be(Sign::Plus, word)).filter(|n| fits(n, ty)).map(Value::Num),
         Ty::Int(_) => Some(BigInt::from_signed_bytes_be(word)).filter(|n| fits(n, ty)).map(Value::Num),
         Ty::Bool => (zero(&word[..31]) && word[31] < 2).then(|| Value::Bool(word[31] == 1)),
-        Ty::Address => zero(&word[..12]).then(|| Value::Address(address(&word[12..]))),
+        Ty::Address | Ty::Contract(_) => zero(&word[..12]).then(|| Value::Address(address(&word[12..]))),
         Ty::Bytes(n) => {
             let (bytes, padding) = word.split_at(usize::from(*n));
             zero(padding).then(|| Value::Bytes(bytes.to_vec()))
@@ -92,7 +92,9 @@ pub fn decode(program: &Program, ty: &Ty, word: &Word) -> Option<Value> {
             let index = usize::from(word[31]);
             (zero(&word[..31]) && index < program.enums[*i].variants.len()).then_some(Value::Enum(index))
         }
-        Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("checked: a word type"),
+        Ty::DynBytes | Ty::String | Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => {
+            unreachable!("checked: a word type")
+        }
     }
 }
 

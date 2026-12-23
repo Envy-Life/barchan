@@ -34,7 +34,7 @@ fn compiler(sources: &BTreeMap<usize, String>) -> Value {
 }
 
 /// Solc's syntax tree of each source that it accepts, by index.
-fn accepted(sources: &[String]) -> BTreeMap<usize, Value> {
+pub(super) fn accepted(sources: &[String]) -> BTreeMap<usize, Value> {
     let numbered: Vec<(usize, String)> = sources.iter().cloned().enumerate().collect();
     let batches: Mutex<Vec<_>> = Mutex::new(numbered.chunks(BATCH).collect());
     let trees = Mutex::new(BTreeMap::new());

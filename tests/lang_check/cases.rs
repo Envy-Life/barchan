@@ -108,12 +108,8 @@ pub const EXPRESSIONS: &[(&str, &str)] = &[
     ("let x = f(u, i, b, a, e, w, t);", "contract.barchan:7:9: this call returns nothing"),
     ("let x = address.max;", "contract.barchan:7:17: type `address` has no member `max`"),
     ("let x: nope = u;", "contract.barchan:7:8: unknown name `nope`"),
-    (
-        "let x: C = u;",
-        r#"contract.barchan:7:8: `C` is a contract, not a type
-  contract.barchan:3:10: declared here"#,
-    ),
-    ("w.x();", "contract.barchan:7:3: `x` is not a function"),
+    ("let x: C = u;", "contract.barchan:7:12: expected `C`, found `uint8`"),
+    ("w.x();", "contract.barchan:7:3: `uint256` has no function `x`"),
     ("let x = super.f();", "contract.barchan:7:15: no base of `C` defines `f`"),
     ("let x = uint256;", "contract.barchan:7:9: a type is not a value"),
     ("let x = [u, u][2];", "contract.barchan:7:16: index 2 is out of range for an array of length 2"),
@@ -316,7 +312,10 @@ pub const MEMBERS: &[(&str, &str)] = &[
         r#"contract.barchan:2:44: `f` is `view` but calls `g`, which is neither `view` nor `pure`
   contract.barchan:2:4: declared here"#,
     ),
-    ("fn f(a: [uint8; 2]) external { }", "contract.barchan:2:9: a parameter of an entry point must be a word type"),
+    (
+        "fn f(a: [uint8; 2]) external { }",
+        "contract.barchan:2:9: a parameter of an entry point must be a word type, `bytes` or `string`",
+    ),
     (
         "event E(a: uint8 indexed, b: uint8 indexed, c: uint8 indexed, d: uint8 indexed);",
         "contract.barchan:2:63: an event has at most 3 indexed fields",
@@ -359,7 +358,8 @@ pub const MEMBERS: &[(&str, &str)] = &[
     ),
     (
         "constructor(a: [uint8; 2]) { }",
-        "contract.barchan:2:16: a parameter of the deployed contract's constructor must be a word type",
+        "contract.barchan:2:16: a constructor's parameter in a contract that is not abstract must be a word type, \
+         `bytes` or `string`",
     ),
     (
         "const N: uint8 = 2; fn f(a: [bool; N]) internal pure -> bool { return a[N - 1] || a[N]; }",
@@ -378,14 +378,8 @@ pub const FILES: &[(&str, &str)] = &[
     ("const A: uint8 = 1;", "contract.barchan:1:1: the root file defines no contract to deploy"),
     (
         "contract A { } contract B { }",
-        r#"contract.barchan:1:25: a program deploys one contract
+        r#"contract.barchan:1:25: a program deploys one contract; one that it creates goes in a file of its own
   contract.barchan:1:10: the first contract"#,
-    ),
-    (
-        r#"import { X } from "x.barchan"; contract A { }
---- x.barchan
-const X: uint8 = 1; contract B { }"#,
-        "x.barchan:1:30: only the root file may define a contract; make `B` abstract",
     ),
     (
         r#"import { Y } from "x.barchan"; contract A { }

@@ -131,6 +131,7 @@ fn kind(file: &File, name: &str) -> Option<&'static str> {
             Decl::Const(c) => see(None, &c.name, "a constant"),
             Decl::Struct(s) => see(None, &s.name, "a struct"),
             Decl::Enum(e) => see(None, &e.name, "an enum"),
+            Decl::Error(e) => see(None, &e.name, "an error"),
             Decl::Fn(f) => see(None, &f.name, "function"),
             Decl::Item(i) => see(None, &i.name, "a Rattle item"),
             Decl::Library(l) => {
@@ -138,6 +139,7 @@ fn kind(file: &File, name: &str) -> Option<&'static str> {
                 l.consts.iter().for_each(|c| see(Some(&l.name), &c.name, "a constant"));
                 l.structs.iter().for_each(|s| see(Some(&l.name), &s.name, "a struct"));
                 l.enums.iter().for_each(|e| see(Some(&l.name), &e.name, "an enum"));
+                l.errors.iter().for_each(|e| see(Some(&l.name), &e.name, "an error"));
                 l.functions.iter().for_each(|f| see(Some(&l.name), &f.name, "function"));
             }
             Decl::Contract(c) => {
@@ -147,6 +149,7 @@ fn kind(file: &File, name: &str) -> Option<&'static str> {
                 c.enums.iter().for_each(|e| see(Some(&c.name), &e.name, "an enum"));
                 c.storage.iter().for_each(|s| see(Some(&c.name), &s.name, "a storage field"));
                 c.events.iter().for_each(|e| see(Some(&c.name), &e.name, "an event"));
+                c.errors.iter().for_each(|e| see(Some(&c.name), &e.name, "an error"));
                 c.functions.iter().for_each(|f| see(Some(&c.name), &f.name, "function"));
             }
         }

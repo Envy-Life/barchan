@@ -36,6 +36,7 @@
 use std::path::Path;
 
 use anyhow::{Context, Result, bail, ensure};
+use num_bigint::BigUint;
 use serde_json::{Map, Value, json};
 
 use crate::artifacts::{Published, sha256_hex};
@@ -265,7 +266,7 @@ fn label(abi: &mut Value, origins: &Origins) {
 /// A declared storage field: its root slot, its mapping keys, outermost first, and its value's type.
 struct StateField {
     name: String,
-    root: u64,
+    root: BigUint,
     keys: Vec<WordType>,
     ty: WordType,
 }
@@ -298,7 +299,13 @@ impl WordType {
                 let id = format!("t_enum({})", program.enums[*i].name);
                 return WordType { id, label: program.internal_name(ty), bytes: 1, left_aligned: false };
             }
-            Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("storage holds word types"),
+            Ty::Contract(i) => {
+                let id = format!("t_contract({})", program.contracts[*i]);
+                return WordType { id, label: program.internal_name(ty), bytes: 20, left_aligned: false };
+            }
+            Ty::DynBytes | Ty::String | Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => {
+                unreachable!("storage holds word types")
+            }
         };
         WordType::elementary(program.abi_name(ty), bytes)
     }
@@ -322,7 +329,7 @@ fn state_fields(wrapper: Option<&Wrapper>) -> Vec<StateField> {
         Some(Wrapper::Contract(plan)) => {
             let field = |f: &Field| StateField {
                 name: f.name.clone(),
-                root: f.root,
+                root: f.root.into(),
                 keys: f.keys.iter().map(|k| WordType::from(*k)).collect(),
                 ty: f.ty.into(),
             };
@@ -331,7 +338,7 @@ fn state_fields(wrapper: Option<&Wrapper>) -> Vec<StateField> {
         // RFC 0002 stores one byte and does not name it.
         Some(Wrapper::StoredCounter(c)) => {
             let ty = AbiType::Int(IntTy::U8).into();
-            vec![StateField { name: "value".to_owned(), root: c.slot, keys: vec![], ty }]
+            vec![StateField { name: "value".to_owned(), root: c.slot.into(), keys: vec![], ty }]
         }
         Some(Wrapper::Caller(_)) | None => vec![],
     }
@@ -345,7 +352,7 @@ fn program_fields(program: &Program) -> Vec<StateField> {
             ty = WordType::elementary("bytes32".to_owned(), 32);
         }
         let keys = f.keys.iter().map(|k| WordType::of(program, k)).collect();
-        StateField { name: f.name.clone(), root: f.slot, keys, ty }
+        StateField { name: f.name.clone(), root: f.slot.clone(), keys, ty }
     };
     program.storage.iter().map(field).collect()
 }
@@ -353,7 +360,7 @@ fn program_fields(program: &Program) -> Vec<StateField> {
 /// solc's `storageLayout` for `fields`, in slot order.
 fn storage_layout(fields: Vec<StateField>, contract: &str) -> Value {
     let mut types = Map::new();
-    let mut storage: Vec<(u64, Value)> = fields
+    let mut storage: Vec<(BigUint, Value)> = fields
         .into_iter()
         .enumerate()
         .map(|(id, StateField { name, root, keys, ty })| {
@@ -366,7 +373,7 @@ fn storage_layout(fields: Vec<StateField>, contract: &str) -> Value {
             (root, entry)
         })
         .collect();
-    storage.sort_by_key(|(root, _)| *root);
+    storage.sort_by(|(a, _), (b, _)| a.cmp(b));
     let storage: Vec<Value> = storage.into_iter().map(|(_, entry)| entry).collect();
     json!({ "storage": storage, "types": types })
 }

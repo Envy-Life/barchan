@@ -73,6 +73,34 @@ fn each_limit_admits_its_last_value_and_refuses_the_next() {
     });
 }
 
+#[test]
+fn creation_is_limited() {
+    // The root creates `A1`, which creates `A2`, and so on.
+    limit("creators", 16, "contracts create each other more than 16 deep", |n| {
+        let file = |i: usize| {
+            let (import, create) = match i + 1 {
+                next if next < n => {
+                    (format!("import {{ A{next} }} from \"a{next}.barchan\";"), format!("new A{next}();"))
+                }
+                _ => Default::default(),
+            };
+            let separator = if i == 0 { String::new() } else { format!("--- a{i}.barchan\n") };
+            format!("{separator}{import}\ncontract A{i} {{ fn f() external {{ {create} }} }}\n")
+        };
+        (0..n).map(file).collect::<String>()
+    });
+    limit("contracts created", 1024, "this program holds more than 1024 contracts", |n| {
+        let names: Vec<String> = (1..n).map(|i| format!("A{i}")).collect();
+        let create: String = names.iter().map(|a| format!("new {a}(); ")).collect();
+        let created: String = names.iter().map(|a| format!("contract {a} {{ }}\n")).collect();
+        let imports = names.join(", ");
+        format!(
+            "import {{ {imports} }} from \"a.barchan\";\ncontract C {{ fn f() external {{ {create} }} }}
+--- a.barchan\n{created}"
+        )
+    });
+}
+
 /// The bound is far above what these need. Work that grows with the square or cube of their size exceeds it.
 #[test]
 fn large_programs_check_quickly() {
@@ -90,6 +118,23 @@ fn large_programs_check_quickly() {
             layer(l).iter().for_each(|name| source += &format!("interface {name} {bases} {{ }}\n"));
         }
         drop(compile_all(&source).unwrap());
+    });
+    quickly("15 layers where each of 3 contracts creates all of the next", &|| {
+        let layer = |l: usize| (0..3).map(|i| format!("L{l}_{i}")).collect::<Vec<_>>();
+        let mut source = String::new();
+        for l in 0..15 {
+            let next = if l < 14 { layer(l + 1) } else { vec![] };
+            if l < 14 {
+                source += &format!("import {{ {} }} from \"l{}.barchan\";\n", next.join(", "), l + 1);
+            }
+            let body: String = next.iter().map(|name| format!("new {name}(); ")).collect();
+            let names = if l == 0 { vec!["C".to_owned()] } else { layer(l) };
+            names.iter().for_each(|name| source += &format!("contract {name} {{ fn f() external {{ {body} }} }}\n"));
+            if l < 14 {
+                source += &format!("--- l{}.barchan\n", l + 1);
+            }
+        }
+        assert!(compile_all(&source).unwrap_err().contains("more than 1024 contracts"));
     });
     quickly("a chain of 20,000 files that each define `f`", &|| {
         let path = |i: usize| if i == 0 { "contract.barchan".to_owned() } else { format!("f{i}.barchan") };

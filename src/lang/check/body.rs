@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use num_bigint::{BigInt, BigUint};
 
-use crate::lang::ast::{self, Binding, Mutability, Name};
+use crate::lang::ast::{self, Binding, CatchKind, FnKind, Mutability, Name};
 use crate::lang::ir::{self, ExprKind, LocalId, Place, StmtKind, Ty};
 use crate::lang::source::{Diag, Span};
 
@@ -21,8 +21,13 @@ enum Role<'a> {
     Function {
         name: &'a str,
         mutability: Mutability,
+        /// Whether transactions can call it.
+        entry: bool,
+        kind: FnKind,
     },
-    Constructor,
+    Constructor {
+        payable: bool,
+    },
 }
 
 /// Checks the code of one function, constructor or constant.
@@ -42,6 +47,7 @@ pub struct Body<'c, 'a> {
 }
 
 /// A checked constructor.
+#[derive(Clone)]
 pub struct Constructor {
     /// Locals 0 up to this number hold the parameters.
     pub params: usize,
@@ -65,7 +71,12 @@ impl<'c, 'a> Body<'c, 'a> {
     pub fn function(cx: &'c Cx<'a>, f: usize) -> Result<(Vec<ir::Local>, Vec<ir::Stmt>), Diag> {
         let at = cx.decls.fns[f];
         let signature = &cx.fns[f];
-        let role = Role::Function { name: &at.ast.name.text, mutability: at.ast.mutability };
+        let role = Role::Function {
+            name: &at.ast.name.text,
+            mutability: at.ast.mutability,
+            entry: at.ast.is_entry(),
+            kind: at.ast.kind,
+        };
         let mut body = Body::new(cx, at.home, role, signature.result.clone());
         body.params(&at.ast.params, &signature.params)?;
         let mut stmts = vec![];
@@ -84,7 +95,7 @@ impl<'c, 'a> Body<'c, 'a> {
         let ast = cx.decls.contracts[c].ast.constructor.as_ref().expect("the contract has a constructor");
         let (file, params) = (cx.decls.contracts[c].home.file, &cx.constructors[c]);
         let home = Home { file, owner: Owner::Contract(c) };
-        let mut body = Body::new(cx, home, Role::Constructor, Ty::Unit);
+        let mut body = Body::new(cx, home, Role::Constructor { payable: ast.payable }, Ty::Unit);
         body.params(&ast.params, params)?;
         let mut arguments = vec![];
         for (name, args) in &ast.bases {
@@ -140,9 +151,9 @@ impl<'c, 'a> Body<'c, 'a> {
     /// Checks that the function may do something that needs at least `needed`. `what` completes "`f` is `pure` but".
     pub fn effect(&self, needed: Mutability, span: Span, what: &str, note: Option<(Span, String)>) -> Result<(), Diag> {
         let message = match &self.role {
-            Role::Constructor => return Ok(()),
+            Role::Constructor { .. } => return Ok(()),
             Role::Function { mutability, .. } if *mutability >= needed => return Ok(()),
-            Role::Function { name, mutability } => format!("`{name}` is `{}` but {what}", mutability.keyword()),
+            Role::Function { name, mutability, .. } => format!("`{name}` is `{}` but {what}", mutability.keyword()),
             Role::Constant => "a constant expression cannot depend on a call or on state".to_owned(),
         };
         let mut diag = Diag::new(span, message);
@@ -153,9 +164,27 @@ impl<'c, 'a> Body<'c, 'a> {
     /// The most that a function called from here may do.
     pub fn mutability(&self) -> Mutability {
         match self.role {
-            Role::Function { mutability, .. } => mutability,
-            Role::Constructor | Role::Constant => Mutability::Nonpayable,
+            Role::Function { mutability, .. } => mutability.effects(),
+            Role::Constructor { .. } | Role::Constant => Mutability::Nonpayable,
         }
+    }
+
+    /// Whether this is the code of a `receive`.
+    pub fn in_receive(&self) -> bool {
+        matches!(self.role, Role::Function { kind: FnKind::Receive, .. })
+    }
+
+    /// Checks that `msg.value` may be read here. An entry point that refuses value would always read 0.
+    pub fn reads_value(&self, span: Span) -> Result<(), Diag> {
+        self.effect(Mutability::View, span, "reads `msg.value`", None)?;
+        let name = match self.role {
+            Role::Function { name, mutability, entry: true, .. } if mutability != Mutability::Payable => {
+                format!("`{name}`")
+            }
+            Role::Constructor { payable: false } => "this constructor".to_owned(),
+            _ => return Ok(()),
+        };
+        Err(Diag::new(span, format!("{name} is not `payable`, so `msg.value` is always 0 here")))
     }
 
     /// Refuses an expression that constants do not have.
@@ -170,6 +199,16 @@ impl<'c, 'a> Body<'c, 'a> {
     pub fn word(&mut self, e: &'a ast::Expr, ty: &Ty) -> Result<BigUint, Diag> {
         let e = self.expect(e, ty)?;
         Ok(encode(&self.known(&e)?, ty))
+    }
+
+    /// Evaluates the slot that a storage field chooses.
+    pub fn slot(&mut self, e: &'a ast::Expr) -> Result<BigUint, Diag> {
+        let slot = self.typed(e, Some(&Ty::Uint(256)))?;
+        if !matches!(slot.ty, Ty::Uint(256) | Ty::Bytes(32)) {
+            let message = format!("a slot is a `uint256` or `bytes32`, not `{}`", self.cx.show(&slot.ty));
+            return Err(Diag::new(e.span, message));
+        }
+        Ok(encode(&self.known(&slot)?, &slot.ty))
     }
 
     /// The value of a checked expression of word type, if it depends on nothing but constants.
@@ -295,9 +334,18 @@ impl<'c, 'a> Body<'c, 'a> {
             ast::StmtKind::Break => StmtKind::Break,
             ast::StmtKind::Continue => StmtKind::Continue,
             ast::StmtKind::Return(value) => self.ret(value.as_ref(), stmt.span, out)?,
-            ast::StmtKind::Require(cond) => StmtKind::Require(self.expect(cond, &Ty::Bool)?),
+            ast::StmtKind::Require(cond, None) => StmtKind::Require(self.expect(cond, &Ty::Bool)?),
+            ast::StmtKind::Require(cond, Some(failure)) => {
+                let holds = Box::new(self.expect(cond, &Ty::Bool)?);
+                let cond = ir::Expr { kind: ExprKind::Unary(ast::UnOp::Not, holds), ty: Ty::Bool, span: cond.span };
+                let fail = StmtKind::RevertWith(self.failure(failure, None)?);
+                let then_body = vec![ir::Stmt { kind: fail, span: failure.span }];
+                StmtKind::If { cond, then_body, else_body: vec![] }
+            }
             ast::StmtKind::Assert(cond) => StmtKind::Assert(self.expect(cond, &Ty::Bool)?),
             ast::StmtKind::Revert => StmtKind::Revert,
+            ast::StmtKind::RevertWith { failure, named } => StmtKind::RevertWith(self.failure(failure, Some(*named))?),
+            ast::StmtKind::Try(attempt) => StmtKind::Try(Box::new(self.attempt(attempt)?)),
             ast::StmtKind::Emit { event, args } => self.emit(event, args, stmt.span)?,
         };
         out.push(ir::Stmt { kind, span: stmt.span });
@@ -329,6 +377,89 @@ impl<'c, 'a> Body<'c, 'a> {
         self.effect(Mutability::Nonpayable, span, &format!("emits `{}`", event.text), None)?;
         let args = self.arguments(event, sym, args, &self.cx.events[id])?;
         Ok(StmtKind::Emit { event: id, args })
+    }
+
+    /// Checks a `try` statement.
+    fn attempt(&mut self, attempt: &'a ast::Try) -> Result<ir::Try, Diag> {
+        let e = &attempt.call;
+        let refuse = || Diag::new(e.span, "`try` needs one external call or `new`; it catches no other failure");
+        let ast::ExprKind::Call(callee, args) = &e.kind else { return Err(refuse()) };
+        // A conversion to the type that a value already has leaves no trace in what `call` returns.
+        if self.is_conversion(callee)? {
+            return Err(refuse());
+        }
+        let call = self.call(e, callee, args)?;
+        match &call.kind {
+            ExprKind::Builtin { op: ir::Builtin::Call(ir::Call { method: None, .. }), .. } => {
+                return Err(Diag::new(e.span, "a low-level call returns whether it succeeded, so `try` has no use"));
+            }
+            ExprKind::Builtin { op: ir::Builtin::Call(_) | ir::Builtin::Create { .. }, .. } => {}
+            _ => return Err(refuse()),
+        }
+        let outer = self.visible.len();
+        let mut results = vec![];
+        if let Some((names, span)) = &attempt.results {
+            let types = call.ty.components().to_vec();
+            if types.len() != names.len() {
+                let plural = if types.len() == 1 { "" } else { "s" };
+                let message = format!("this call returns {} value{plural}, not {}", types.len(), names.len());
+                return Err(Diag::new(*span, message));
+            }
+            for (name, ty) in names.iter().zip(types) {
+                results.push(name.as_ref().map(|n| self.declare(n, ty, false)).transpose()?);
+            }
+        }
+        let body = self.block(&attempt.body)?;
+        self.leave(outer);
+        let mut out = ir::Try { call, results, body, error: None, panic: None, any: None };
+        for catch in &attempt.catches {
+            let (place, ty) = match catch.kind {
+                CatchKind::Error => (&mut out.error, Ty::String),
+                CatchKind::Panic => (&mut out.panic, Ty::Uint(256)),
+                CatchKind::Any => (&mut out.any, Ty::DynBytes),
+            };
+            let local = catch.name.as_ref().map(|n| self.declare(n, ty, false)).transpose()?;
+            let clause = ir::Catch { local, body: self.block(&catch.body)? };
+            self.leave(outer);
+            if place.replace(clause).is_some() {
+                return Err(Diag::new(catch.span, "an earlier `catch` already takes this failure"));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Checks what a revert carries: a custom error, a reason or raw data. `named` says whether the source writes
+    /// `revert E(…)` or `revert(…)`, and is `None` in a `require`, where both fit.
+    fn failure(&mut self, e: &'a ast::Expr, named: Option<bool>) -> Result<ir::Expr, Diag> {
+        if let ast::ExprKind::Call(callee, args) = &e.kind
+            && let Some((name, error)) = self.error(callee)?
+        {
+            if named == Some(false) {
+                return Err(Diag::new(e.span, format!("write `revert {}(…)`, without parentheses", name.text)));
+            }
+            let args = self.arguments(name, Sym::Error(error), args, &self.cx.errors[error])?;
+            let signature = self.cx.error_signature(error);
+            self.cx.reverts.borrow_mut().insert(e.span, error);
+            return Ok(encode_call(signature, args, e.span));
+        }
+        if named == Some(true) {
+            if let ast::ExprKind::Call(callee, _) = &e.kind
+                && let ast::ExprKind::Name(name) = &callee.kind
+                && self.local(&name.text).is_none()
+            {
+                self.cx.resolve(self.home, name)?;
+            }
+            return Err(Diag::new(e.span, "`revert` takes a custom error, as in `revert Refused(who)`"));
+        }
+        let value = self.typed(e, None)?;
+        match value.ty {
+            Ty::String => Ok(encode_call(ir::REASON.to_owned(), vec![value], e.span)),
+            Ty::DynBytes => Ok(value),
+            ref ty => {
+                let shown = self.cx.show(ty);
+                Err(Diag::new(e.span, format!("a revert carries an error, a `string` or `bytes`, not `{shown}`")))
+            }
+        }
     }
 
     /// Resolves the target of an assignment to a place that may change.
@@ -446,12 +577,21 @@ impl<'c, 'a> Body<'c, 'a> {
         }
         if !implicit(&e.ty, ty) {
             let (found, wanted) = (self.cx.show(&e.ty), self.cx.show(ty));
-            let hint = if explicit(&e.ty, ty) { format!("; `{wanted}(…)` converts it") } else { String::new() };
+            let hint = match (&e.ty, ty) {
+                (Ty::Contract(_), Ty::Contract(_)) => format!("; `{wanted}(address(…))` converts it"),
+                (from, to) if explicit(from, to) => format!("; `{wanted}(…)` converts it"),
+                _ => String::new(),
+            };
             return Err(Diag::new(e.span, format!("expected `{wanted}`, found `{found}`{hint}")));
         }
         let span = e.span;
         Ok(ir::Expr { kind: ExprKind::Convert(Box::new(e)), ty: ty.clone(), span })
     }
+}
+
+fn encode_call(signature: String, args: Vec<ir::Expr>, span: Span) -> ir::Expr {
+    let op = ir::Builtin::EncodeCall(ir::Method { signature });
+    ir::Expr { kind: ExprKind::Builtin { op, args }, ty: Ty::DynBytes, span }
 }
 
 fn tuple(values: Vec<ir::Expr>, span: Span) -> ir::Expr {
@@ -461,14 +601,16 @@ fn tuple(values: Vec<ir::Expr>, span: Span) -> ir::Expr {
 
 /// Whether control never passes this statement, so that what follows it in the block is an error.
 fn ends(kind: &ast::StmtKind) -> bool {
-    use ast::StmtKind::{Break, Continue, Return, Revert};
-    matches!(kind, Break | Continue | Return(_) | Revert)
+    use ast::StmtKind::{Break, Continue, Return, Revert, RevertWith};
+    matches!(kind, Break | Continue | Return(_) | Revert | RevertWith { .. })
 }
 
 /// Whether control never reaches the end of the block. A loop may always end.
 fn leaves(block: &ast::Block) -> bool {
     block.stmts.iter().any(|s| match &s.kind {
         ast::StmtKind::If { then_block, else_block: Some(else_block), .. } => leaves(then_block) && leaves(else_block),
+        // A failure that no clause takes reverts, so it does not go on either.
+        ast::StmtKind::Try(t) => leaves(&t.body) && t.catches.iter().all(|c| leaves(&c.body)),
         kind => ends(kind),
     })
 }

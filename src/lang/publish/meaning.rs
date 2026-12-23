@@ -70,6 +70,7 @@ impl Types<'_> {
                 let e = &self.program.enums[*i];
                 format!("enum {}{{{}}}", plain(&e.name), e.variants.join(","))
             }
+            Ty::Contract(i) => format!("contract {}", plain(&self.program.contracts[*i])),
             Ty::Struct(i) => self.structs[*i].get_or_init(|| self.layout(*i)).clone(),
             Ty::Array(element, len) => format!("[{};{len}]", self.text(element)),
             Ty::Unit => "()".to_owned(),
@@ -192,6 +193,24 @@ impl<'a> Writer<'a> {
             StmtKind::Require(e) => self.list("require", |w| w.expr(e)),
             StmtKind::Assert(e) => self.list("assert", |w| w.expr(e)),
             StmtKind::Revert => self.list("revert", |_| {}),
+            StmtKind::RevertWith(e) => self.list("revert", |w| w.expr(e)),
+            StmtKind::Try(t) => self.list("try", |w| {
+                w.expr(&t.call);
+                for local in &t.results {
+                    match local {
+                        Some(l) => w.local(*l),
+                        None => w.word("_"),
+                    }
+                }
+                w.block(&t.body);
+                for (name, catch) in [("error", &t.error), ("panic", &t.panic), ("any", &t.any)] {
+                    let Some(catch) = catch else { continue };
+                    w.list(name, |w| {
+                        catch.local.iter().for_each(|l| w.local(*l));
+                        w.block(&catch.body);
+                    });
+                }
+            }),
             StmtKind::Emit { event, args } => {
                 let event = &self.types.program.events[*event];
                 self.list("emit", |w| {
@@ -276,6 +295,10 @@ impl<'a> Writer<'a> {
                     w.exprs(args);
                 });
             }
+            ExprKind::Builtin { op, args } => self.list("builtin", |w| {
+                w.word(&format!("{op:?}"));
+                w.exprs(args);
+            }),
             ExprKind::Item { item, args } => {
                 let i = &self.types.program.items[*item];
                 self.list("item", |w| {

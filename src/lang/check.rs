@@ -5,10 +5,11 @@
 //! 1. `decls` lists the declarations and gives each file its names.
 //! 2. `contracts` linearizes the contracts and gives each its members, and `overrides` applies the override rules.
 //! 3. `types` resolves types and constants. `consts` computes values.
-//! 4. `body`, `expr` and `call` check code. Their calls still name the function that the source names.
+//! 4. `body`, `expr`, `call` and `builtin` check code. Their calls still name the function that the source names.
 //! 5. `link` finds the function that each call runs in the deployed contract.
 
 mod body;
+mod builtin;
 mod call;
 mod consts;
 mod contracts;
@@ -19,10 +20,10 @@ mod overrides;
 mod types;
 
 use std::collections::HashMap;
-use std::{slice, thread};
+use std::thread;
 
-use super::ast::{self, Visibility};
-use super::ir::{Program, Ty};
+use super::ast;
+use super::ir::{Method, Program, Ty};
 use super::load::Loaded;
 use super::source::{Diag, LangError, Span};
 use body::Body;
@@ -63,6 +64,7 @@ fn program(loaded: &Loaded) -> Result<Program, Diag> {
     cx.items = items(&cx)?;
     cx.fields = fields(&cx)?;
     cx.events = events(&cx)?;
+    cx.errors = errors(&cx)?;
     cx.constructors = constructors(&cx)?;
     for c in order {
         cx.check_overrides(c)?;
@@ -74,15 +76,36 @@ fn program(loaded: &Loaded) -> Result<Program, Diag> {
             constructors.insert(c, Body::constructor(&cx, c)?);
         }
     }
-    link::link(&cx, Checked { fns, constructors }, deployed, &loaded.sources)
+    link::link(&cx, &Checked { fns, constructors }, deployed, &loaded.sources)
 }
 
-/// Refuses a type among `types` that is not a word. `resolved` holds what each means.
-fn words<'a>(types: impl Iterator<Item = &'a ast::Type>, resolved: &[Ty], what: &str) -> Result<(), Diag> {
-    match types.zip(resolved).find(|(_, ty)| !ty.is_word()) {
-        Some((ast, _)) => Err(Diag::new(ast.span, format!("{what} must be a word type"))),
-        None => Ok(()),
-    }
+/// Resolves `types`, each of which must be a word. `what` says what they are for.
+fn word_types<'a>(
+    cx: &Cx<'a>,
+    home: Home,
+    types: impl IntoIterator<Item = &'a ast::Type, IntoIter: Clone>,
+    what: &str,
+) -> Result<Vec<Ty>, Diag> {
+    let types = types.into_iter();
+    let resolved = cx.tys(home, types.clone())?;
+    require(types, &resolved, Ty::is_word, &format!("{what} must be a word type"))?;
+    Ok(resolved)
+}
+
+/// Refuses a type among `types` that cannot cross a call. `resolved` holds what each means.
+fn require_abi<'a>(types: impl IntoIterator<Item = &'a ast::Type>, resolved: &[Ty], what: &str) -> Result<(), Diag> {
+    require(types, resolved, Ty::is_abi, &format!("{what} must be a word type, `bytes` or `string`"))
+}
+
+/// Fails with `message` at the first of `types` whose meaning, in `resolved`, does not fit.
+fn require<'a>(
+    types: impl IntoIterator<Item = &'a ast::Type>,
+    resolved: &[Ty],
+    fits: impl Fn(&Ty) -> bool,
+    message: &str,
+) -> Result<(), Diag> {
+    let misfit = types.into_iter().zip(resolved).find(|(_, ty)| !fits(ty));
+    misfit.map_or(Ok(()), |(ast, _)| Err(Diag::new(ast.span, message)))
 }
 
 /// Resolves the parameters and results of every function.
@@ -91,9 +114,9 @@ fn functions(cx: &Cx) -> Result<Vec<Signature>, Diag> {
         let f = at.ast;
         let params = cx.tys(at.home, f.params.iter().map(|p| &p.ty))?;
         let results = cx.tys(at.home, &f.results)?;
-        if matches!(f.visibility, Some((Visibility::External | Visibility::Public, _))) {
-            words(f.params.iter().map(|p| &p.ty), &params, "a parameter of an entry point")?;
-            words(f.results.iter(), &results, "a result of an entry point")?;
+        if f.is_entry() {
+            require_abi(f.params.iter().map(|p| &p.ty), &params, "a parameter of an entry point")?;
+            require_abi(&f.results, &results, "a result of an entry point")?;
         }
         Ok(Signature::new(params, results))
     };
@@ -121,11 +144,10 @@ fn items(cx: &Cx) -> Result<Vec<Signature>, Diag> {
 
 fn fields(cx: &Cx) -> Result<Vec<FieldTypes>, Diag> {
     let types = |at: &At<ast::Storage>| {
-        let keys = cx.tys(at.home, &at.ast.keys)?;
-        words(at.ast.keys.iter(), &keys, "a mapping key")?;
-        let ty = cx.ty(at.home, &at.ast.ty)?;
-        words([&at.ast.ty].into_iter(), slice::from_ref(&ty), "a stored value")?;
-        Ok(FieldTypes { keys, ty })
+        let keys = word_types(cx, at.home, &at.ast.keys, "a mapping key")?;
+        let ty = word_types(cx, at.home, [&at.ast.ty], "a stored value")?.remove(0);
+        let slot = at.ast.slot.as_ref().map(|e| Body::constant(cx, at.home).slot(e)).transpose()?;
+        Ok(FieldTypes { keys, ty, slot })
     };
     cx.decls.storage.iter().map(types).collect()
 }
@@ -139,11 +161,33 @@ fn events(cx: &Cx) -> Result<Vec<Vec<Ty>>, Diag> {
         if let Some(extra) = fields.iter().filter(|f| f.indexed).nth(MAX_INDEXED) {
             return Err(Diag::new(extra.name.span, format!("an event has at most {MAX_INDEXED} indexed fields")));
         }
-        let resolved = cx.tys(at.home, fields.iter().map(|f| &f.ty))?;
-        words(fields.iter().map(|f| &f.ty), &resolved, "an event field")?;
-        Ok(resolved)
+        word_types(cx, at.home, fields.iter().map(|f| &f.ty), "an event field")
     };
     cx.decls.events.iter().map(types).collect()
+}
+
+/// Resolves the field types of every error.
+fn errors(cx: &Cx) -> Result<Vec<Vec<Ty>>, Diag> {
+    let types = |at: &At<ast::Error>| {
+        let fields = &at.ast.fields;
+        let mut seen = HashMap::new();
+        fields.iter().try_for_each(|(name, _)| unique(&mut seen, name))?;
+        let resolved = cx.tys(at.home, fields.iter().map(|(_, ty)| ty))?;
+        require_abi(fields.iter().map(|(_, ty)| ty), &resolved, "an error field")?;
+        let name = &at.ast.name;
+        if matches!(name.text.as_str(), "Error" | "Panic") {
+            let message = format!("`{}` is built in, so a program cannot declare it", name.text);
+            return Err(Diag::new(name.span, message));
+        }
+        // Solidity's tools take these two for no error at all.
+        let method = Method { signature: cx.signature(&name.text, &resolved) };
+        if matches!(method.selector(), [0, 0, 0, 0] | [0xff, 0xff, 0xff, 0xff]) {
+            let message = format!("the selector of `{}` is reserved; rename it", method.signature);
+            return Err(Diag::new(name.span, message));
+        }
+        Ok(resolved)
+    };
+    cx.decls.errors.iter().map(types).collect()
 }
 
 /// Resolves the constructor parameters of every contract.
@@ -153,7 +197,8 @@ fn constructors(cx: &Cx) -> Result<Vec<Vec<Ty>>, Diag> {
         let params = at.ast.constructor.as_ref().map_or(&[][..], |k| k.params.as_slice());
         let resolved = cx.tys(home, params.iter().map(|p| &p.ty))?;
         if at.ast.kind == ast::ContractKind::Contract {
-            words(params.iter().map(|p| &p.ty), &resolved, "a parameter of the deployed contract's constructor")?;
+            let what = "a constructor's parameter in a contract that is not abstract";
+            require_abi(params.iter().map(|p| &p.ty), &resolved, what)?;
         }
         Ok(resolved)
     };

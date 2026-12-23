@@ -43,6 +43,7 @@ pub enum Decl {
     Enum(Enum),
     Fn(Function),
     Item(Item),
+    Error(Error),
     Library(Library),
     /// A contract, abstract contract or interface.
     Contract(Contract),
@@ -79,13 +80,22 @@ pub struct Item {
     pub span: Span,
 }
 
-/// A library holds constants, types and functions.
+/// `error Name(field: T, …);`
+#[derive(Debug, Clone)]
+pub struct Error {
+    pub name: Name,
+    pub fields: Vec<(Name, Type)>,
+    pub span: Span,
+}
+
+/// A library holds constants, types, errors and functions.
 #[derive(Debug, Clone)]
 pub struct Library {
     pub name: Name,
     pub consts: Vec<Const>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
+    pub errors: Vec<Error>,
     pub functions: Vec<Function>,
     pub span: Span,
 }
@@ -106,6 +116,7 @@ pub struct Contract {
     pub consts: Vec<Const>,
     pub structs: Vec<Struct>,
     pub enums: Vec<Enum>,
+    pub errors: Vec<Error>,
     pub storage: Vec<Storage>,
     pub events: Vec<Event>,
     pub constructor: Option<Constructor>,
@@ -113,7 +124,7 @@ pub struct Contract {
     pub span: Span,
 }
 
-/// `storage [private] name: K => V;`
+/// `storage [private] name: K => V [at SLOT];`
 #[derive(Debug, Clone)]
 pub struct Storage {
     pub name: Name,
@@ -121,6 +132,8 @@ pub struct Storage {
     /// The mapping keys, outermost first.
     pub keys: Vec<Type>,
     pub ty: Type,
+    /// The slot that the source chooses. Other fields take consecutive ones.
+    pub slot: Option<Expr>,
     pub span: Span,
 }
 
@@ -141,6 +154,7 @@ pub struct EventField {
 #[derive(Debug, Clone)]
 pub struct Constructor {
     pub params: Vec<Param>,
+    pub payable: bool,
     /// Base constructor arguments: `Owned(owner)`.
     pub bases: Vec<(Name, Vec<Expr>)>,
     pub body: Block,
@@ -167,21 +181,42 @@ pub enum Mutability {
     Pure,
     View,
     Nonpayable,
+    /// Only an entry point. It may do what a `Nonpayable` function may, and accepts value.
+    Payable,
 }
 
 impl Mutability {
+    /// What a caller must be allowed to do to call such a function. Accepting value asks nothing of an internal caller.
+    pub fn effects(self) -> Mutability {
+        self.min(Mutability::Nonpayable)
+    }
+
     /// The ABI's name for it, which is also the source's keyword, except that a `Nonpayable` function has none.
     pub fn keyword(self) -> &'static str {
         match self {
             Mutability::Pure => "pure",
             Mutability::View => "view",
             Mutability::Nonpayable => "nonpayable",
+            Mutability::Payable => "payable",
         }
     }
 }
 
+/// How a call reaches a function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FnKind {
+    /// By name.
+    Named,
+    /// `receive() external payable { … }`, by empty calldata.
+    Receive,
+    /// `fallback(input: bytes) external -> bytes { … }`, by calldata that nothing else takes.
+    Fallback,
+}
+
 #[derive(Debug, Clone)]
 pub struct Function {
+    pub kind: FnKind,
+    /// `receive` and `fallback` for those kinds.
     pub name: Name,
     pub params: Vec<Param>,
     /// As written. The checker requires one in a contract and refuses all but `private` in a library.
@@ -194,6 +229,13 @@ pub struct Function {
     /// `None` when the declaration ends in `;`.
     pub body: Option<Block>,
     pub span: Span,
+}
+
+impl Function {
+    /// Whether transactions and other contracts can call it: it is `external` or `public`.
+    pub fn is_entry(&self) -> bool {
+        matches!(self.visibility, Some((Visibility::External | Visibility::Public, _)))
+    }
 }
 
 /// `override` or `override(A, B)`.
@@ -217,7 +259,10 @@ pub enum TypeKind {
     Address,
     /// `bytes1` to `bytes32`, by length.
     Bytes(u8),
-    /// A struct or enum: `Payment`, or `Lib.Payment`.
+    /// `bytes`
+    DynBytes,
+    String,
+    /// A struct, enum or contract: `Payment`, or `Lib.Payment`.
     Named(Vec<Name>),
     /// `[T; N]`, where `N` is a constant expression.
     Array(Box<Type>, Box<Expr>),
@@ -295,13 +340,51 @@ pub enum StmtKind {
     Break,
     Continue,
     Return(Option<Expr>),
-    Require(Expr),
+    /// `require(c);`, or with what it reverts with: `require(c, "reason");` or `require(c, E(x));`
+    Require(Expr, Option<Expr>),
     Assert(Expr),
     Revert,
+    /// `revert(e);`, or `revert E(x);` when `named`.
+    RevertWith {
+        failure: Expr,
+        named: bool,
+    },
+    Try(Box<Try>),
     Emit {
         event: Name,
         args: Vec<Expr>,
     },
+}
+
+/// `try call -> (a, _) { … } catch Error(reason) { … } catch Panic(code) { … } catch (data) { … }`
+#[derive(Debug, Clone)]
+pub struct Try {
+    pub call: Expr,
+    /// The names after `->`, and where the list stands. `None` drops a value.
+    pub results: Option<(Vec<Option<Name>>, Span)>,
+    pub body: Block,
+    /// In source order.
+    pub catches: Vec<Catch>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CatchKind {
+    /// `catch Error(reason)`
+    Error,
+    /// `catch Panic(code)`
+    Panic,
+    /// `catch` or `catch (data)`
+    Any,
+}
+
+#[derive(Debug, Clone)]
+pub struct Catch {
+    pub kind: CatchKind,
+    /// `None` when the source writes `_` or gives no name.
+    pub name: Option<Name>,
+    pub body: Block,
+    /// From `catch` up to the body.
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -318,6 +401,8 @@ pub enum ExprKind {
         hex_digits: Option<usize>,
     },
     Bool(bool),
+    /// The text between the quotes.
+    Str(String),
     Name(Name),
     Caller,
     This,
@@ -335,6 +420,10 @@ pub enum ExprKind {
     Member(Box<Expr>, Name),
     Super,
     Call(Box<Expr>, Vec<Expr>),
+    /// `new C`, which only a call can follow.
+    New(Name),
+    /// `f{value: v, gas: g}`, which only a call can follow.
+    Options(Box<Expr>, Vec<(Name, Expr)>),
     /// `T(e)` or `T.max` for a built-in type, where the type stands as an expression. A named type is a `Name`.
     Type(Type),
     /// `Path { field: e, … }`

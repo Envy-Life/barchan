@@ -40,14 +40,13 @@ fn solidity_hint(word: &str) -> Option<&'static str> {
         "constant" => "write `const NAME: T = value;`",
         "immutable" => "use a `const` or a `storage` field",
         "memory" | "calldata" => "values are copied, so nothing has a data location",
-        "msg" => "write `caller` for `msg.sender`",
         "unchecked" => "write wrapping arithmetic as `+%`, `-%`, `*%`, `/%`",
         "modifier" => "write an internal function and call it first",
-        "payable" => "payable functions are not supported",
-        "string" | "bytes" => "dynamic types are not supported",
         "pragma" => "a file has no version line",
         "do" => "write `while`",
         "delete" => "assign the zero value",
+        "payable" => "any `address` can be sent value",
+        "assembly" => "there is no inline assembly",
         _ => return None,
     })
 }

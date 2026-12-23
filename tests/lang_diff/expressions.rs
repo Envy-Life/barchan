@@ -318,6 +318,7 @@ impl Gen<'_> {
                 let elements: Vec<String> = (0..*n).map(|_| self.expr(element, depth)).collect();
                 format!("[{}]", elements.join(", "))
             }
+            Ty::Contract(_) | Ty::DynBytes | Ty::String => unreachable!("not generated"),
             Ty::Unit | Ty::Tuple(_) => unreachable!("not a value type"),
         }
     }

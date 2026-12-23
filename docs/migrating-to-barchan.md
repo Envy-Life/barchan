@@ -1,5 +1,7 @@
 # Migrating to Barchan
 
+To rewrite a Solidity contract, start with [From Solidity to Barchan](#from-solidity-to-barchan). The rest of this guide moves a project from the former name.
+
 [RFC 0028](rfcs/0028-barchan.md) renamed the project from rattle-evm to Barchan. The rename is a clean break under the [compatibility policy](maintenance.md#compatibility): Barchan reads none of the old names, and rejects each one it recognizes with a pointer to this guide. Rattle, the upstream language and compiler, keeps its name. Contract behavior and proof coverage did not change.
 
 ## What changed
@@ -77,3 +79,92 @@ git submodule update --init --recursive
 Some recorded revisions were rebased before they merged and are on no branch: `475d43e` (`wave-3`), `ac39372` (`rfc-0020`) and `67b313d` (`rfc-0025`). Their reports stay as records of those runs. To check a claim one makes against the current tree, run the current command that the [verification claims](verification-claims.md) list for it.
 
 `scripts/check-names.py` fails if the former name appears anywhere else.
+
+## From Solidity to Barchan
+
+This is for Solidity 0.8 and [the program language](language.md), whose page is the definition. Its [differences](language.md#differences-from-solidity) list every place where the same text means something else.
+
+| Solidity | Barchan |
+| --- | --- |
+| `function f(uint256 x) public view returns (bool)` | `fn f(x: uint256) public view -> bool` |
+| `uint256 x = 1;` | `let mut x: uint256 = 1;`, or without `mut` if nothing assigns to it |
+| `mapping(address => uint256) balances;` | `storage balances: address => uint256;` |
+| `modifier onlyOwner()` | an internal function, called first: `only_owner();` |
+| `unchecked { x += y; }` | `x +%= y;` |
+| `msg.sender` | `caller` |
+| `msg.value`, `msg.data`, `msg.sig`, `tx.origin`, `block.timestamp` | the same |
+| `address payable`, `payable(a)` | `address`, `a` |
+| `type(uint8).max`, `type(C).creationCode` | `uint8.max`, `C.creationCode` |
+
+**Sending value**
+
+| Solidity | Barchan |
+| --- | --- |
+| `payable(to).transfer(v);` | `let (ok, _) = to.call{value: v}(""); require(ok);` |
+| `bool ok = payable(to).send(v);` | `let (ok, _) = to.call{value: v}("");` |
+| `(bool ok, bytes memory r) = to.call{value: v}(data);` | `let (ok, r) = to.call{value: v}(data);` |
+
+`transfer` and `send` pass on 2,300 gas, which stops most recipients from calling back. A `call` passes on nearly all. Finish every write before it, or keep a lock. `call{value: v, gas: 2300}` is not the same either: the EVM adds 2,300 gas to a call with value.
+
+**Calls and creation**
+
+| Solidity | Barchan |
+| --- | --- |
+| `IToken(a).transfer(to, x);` | the same |
+| `pool.swap{value: v, gas: g}(x)` | the same |
+| `IBase b = token;`, where `IToken is IBase` | `let b = IBase(address(token));` |
+| `a.staticcall(data)`, `a.delegatecall(data)` | the same |
+| `new Vault{salt: s}(owner)` | the same, with `Vault` imported from another file |
+| `try p.f() returns (uint256 x) { … } catch (bytes memory e) { … }` | `try p.f() -> (x) { … } catch (e) { … }` |
+| `catch Error(string memory r)`, `catch Panic(uint256 c)` | `catch Error(r)`, `catch Panic(c)` |
+
+**Bytes and encoding**
+
+| Solidity | Barchan |
+| --- | --- |
+| `abi.encode(a, 1)` | `abi.encode(a, uint256(1))` |
+| `abi.encodeCall(I.f, (a, b))` | `abi.encodeCall(I.f, a, b)` |
+| `abi.encodeWithSignature("f(uint256)", x)` | `abi.encodeCall(I.f, x)`, or `abi.encodeWithSelector(bytes4(keccak256("f(uint256)")), x)` |
+| `abi.decode(data, (uint256, address))` | `abi.decode(data, uint256, address)` |
+| `keccak256(bytes(a)) == keccak256(bytes(b))` | the same; there is no `==` for strings |
+| `string.concat(a, b)` | `string(abi.encodePacked(a, b))` |
+| `bytes memory b`, `string calldata s` | `b: bytes`, `s: string` |
+
+**Errors**
+
+| Solidity | Barchan |
+| --- | --- |
+| `error Refused(address who);` | `error Refused(who: address);` |
+| `revert Refused(a);`, `revert("no");`, `require(c, "no");`, `require(c, Refused(a));` | the same |
+| `assembly { revert(add(e, 32), mload(e)) }` | `revert(e);`, with `e` a `bytes` |
+| `Refused.selector` | `bytes4(keccak256("Refused(address)"))` |
+
+`require(c, Refused(f()))` calls `f` only if `c` is false. Solidity always calls it.
+
+**Payable, `receive` and `fallback`**
+
+| Solidity | Barchan |
+| --- | --- |
+| `function f() external payable`, `constructor() payable` | `fn f() external payable`, `constructor() payable` |
+| `receive() external payable { }`, `fallback() external payable { }` | the same |
+| `fallback(bytes calldata d) external returns (bytes memory)` | `fallback(d: bytes) external -> bytes` |
+
+**Proxies.** A field at a chosen slot replaces the assembly that reads and writes it, and a `fallback` that returns `bytes` replaces the assembly that forwards the reply:
+
+```text
+contract Proxy {
+    storage private implementation: address at 0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc;
+
+    constructor(first: address) { implementation = first; }
+
+    fallback(input: bytes) external payable -> bytes {
+        let (ok, reply) = implementation.delegatecall(input);
+        if !ok { revert(reply); }
+        return reply;
+    }
+}
+```
+
+This has no `receive`, so an empty call with value also reaches the implementation. The implementation runs on the proxy's storage. Its own fields take slots from 0, where the proxy must have none. A Barchan field takes a whole slot, so an implementation that shares its layout with a Solidity contract must not rely on packed fields.
+
+**Not offered.** `selfdestruct`, inline assembly, function values, deployed libraries and `immutable` have no counterpart. Use a `const` or a `storage` field that only the constructor sets in place of an `immutable`.

@@ -89,6 +89,7 @@ pub fn spell(ty: &Ty) -> String {
         Ty::Enum(_) => "Mode".to_owned(),
         Ty::Struct(i) => ["S", "Q"][*i].to_owned(),
         Ty::Array(ty, n) => format!("[{}; {n}]", spell(ty)),
+        Ty::Contract(_) | Ty::DynBytes | Ty::String => unreachable!("not generated"),
         Ty::Unit | Ty::Tuple(_) => unreachable!("not a value type"),
     }
 }

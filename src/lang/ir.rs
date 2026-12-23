@@ -7,6 +7,7 @@ use num_bigint::BigUint;
 
 pub use super::ast::{BinOp, Mutability, UnOp};
 use super::source::{Sources, Span};
+use crate::codegen::abi::selector;
 
 /// A value type. `Tuple` is only the type of a call with several results, or of a `Tuple` expression.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -19,6 +20,12 @@ pub enum Ty {
     Address,
     /// Length: 1 to 32.
     Bytes(u8),
+    /// A contract's address, by an index into `Program::contracts`.
+    Contract(usize),
+    /// `bytes`: any number of bytes, which nothing changes once they exist.
+    DynBytes,
+    /// `string`: as `DynBytes`. The language does not check that it is UTF-8.
+    String,
     /// An index into `Program::enums`.
     Enum(usize),
     /// An index into `Program::structs`.
@@ -32,9 +39,19 @@ pub enum Ty {
 }
 
 impl Ty {
-    /// Whether a value is one word: everything but structs, arrays, tuples and unit.
+    /// Whether a value is one word: everything but structs, arrays, tuples, unit, `bytes` and `string`.
     pub fn is_word(&self) -> bool {
-        !matches!(self, Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_))
+        !matches!(self, Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_)) && !self.is_dynamic()
+    }
+
+    /// `bytes` or `string`.
+    pub fn is_dynamic(&self) -> bool {
+        matches!(self, Ty::DynBytes | Ty::String)
+    }
+
+    /// Whether the type can cross a call: a word, `bytes` or `string`.
+    pub fn is_abi(&self) -> bool {
+        self.is_word() || self.is_dynamic()
     }
 
     /// The types of a function's results, whose result type is `self`: none for `Unit`, and a tuple's own.
@@ -77,19 +94,32 @@ pub struct Program {
     pub sources: Sources,
     pub structs: Vec<StructDef>,
     pub enums: Vec<EnumDef>,
-    /// In slot order.
+    /// The names of all contracts and interfaces, for `Ty::Contract`.
+    pub contracts: Vec<String>,
+    /// In declaration order, most base-like contract first.
     pub storage: Vec<Field>,
     /// The events of the deployed contract and its bases, most base-like contract first.
     pub events: Vec<Event>,
+    /// The errors of the deployed contract and its bases, and any others that its code can revert with.
+    pub errors: Vec<ErrorDef>,
     /// The Rattle functions the program declares.
     pub items: Vec<Item>,
     /// Every function reachable from an entry point or the constructor, and no others.
     pub functions: Vec<Function>,
     /// The external interface, ordered by function name.
     pub entries: Vec<Entry>,
+    /// Runs for empty calldata. It takes and returns nothing and accepts value.
+    pub receive: Option<FnId>,
+    /// Runs for calldata that no entry and no `receive` takes, with its mutability: `Nonpayable` or `Payable`.
+    /// It has no parameter and no result, or takes the whole calldata as `bytes` and returns the raw output.
+    pub fallback: Option<(FnId, Mutability)>,
     /// The creation code: a function that takes the constructor's parameters. It evaluates base arguments and runs
     /// each constructor body. `None` when no contract of the program has a constructor.
     pub constructor: Option<FnId>,
+    /// Whether creation accepts value.
+    pub payable_constructor: bool,
+    /// The contracts that this one creates or whose creation code it reads, each complete.
+    pub children: Vec<Program>,
     /// The linearized contracts, most derived first.
     pub linearization: Vec<String>,
 }
@@ -106,7 +136,7 @@ impl Program {
         }
     }
 
-    /// The type's ABI spelling. An enum is a `uint8`. Only word types have one.
+    /// The type's ABI spelling. An enum is a `uint8` and a contract an `address`. Only `Ty::is_abi` types have one.
     pub(crate) fn abi_name(&self, ty: &Ty) -> String {
         match ty {
             Ty::Uint(n) => format!("uint{n}"),
@@ -115,30 +145,56 @@ impl Program {
             Ty::Address => "address".to_owned(),
             Ty::Bytes(n) => format!("bytes{n}"),
             Ty::Enum(_) => "uint8".to_owned(),
-            Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("not a word type"),
+            Ty::Contract(_) => "address".to_owned(),
+            Ty::DynBytes => "bytes".to_owned(),
+            Ty::String => "string".to_owned(),
+            Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("not an ABI type"),
         }
     }
 
     /// The type as solc spells it in an ABI's `internalType` and a storage layout's `label`: `enum Mode` or
-    /// `enum Math.Rounding` for an enum, and the ABI type otherwise.
+    /// `enum Math.Rounding` for an enum, `contract IToken` for a contract, and the ABI type otherwise.
     pub(crate) fn internal_name(&self, ty: &Ty) -> String {
-        let Ty::Enum(i) = ty else { return self.abi_name(ty) };
+        let (kind, name) = match ty {
+            Ty::Enum(i) => ("enum", &self.enums[*i].name),
+            Ty::Contract(i) => ("contract", &self.contracts[*i]),
+            _ => return self.abi_name(ty),
+        };
         // solc does not number the equal names of several files.
-        let parts = self.enums[*i].name.split('.').map(|part| part.split('$').next().unwrap_or(part));
-        format!("enum {}", parts.collect::<Vec<_>>().join("."))
+        let parts = name.split('.').map(|part| part.split('$').next().unwrap_or(part));
+        format!("{kind} {}", parts.collect::<Vec<_>>().join("."))
     }
 
     /// The entry point's canonical signature, e.g. `transfer(address,uint256)`.
     pub fn signature(&self, entry: &Entry) -> String {
-        let f = &self.functions[entry.function];
-        let types: Vec<String> = f.params.iter().map(|p| self.abi_name(&f.locals[*p].ty)).collect();
-        format!("{}({})", entry.name, types.join(","))
+        self.signature_of(&entry.name, self.functions[entry.function].param_types())
+    }
+
+    /// The error's canonical signature, whose hash starts with its selector.
+    pub fn error_signature(&self, error: &ErrorDef) -> String {
+        self.signature_of(&error.name, error.fields.iter().map(|(_, ty)| ty))
+    }
+
+    /// Whether some transaction or creation may send value.
+    pub fn accepts_value(&self) -> bool {
+        self.payable_constructor || self.runtime_accepts_value()
+    }
+
+    /// Whether some call of the deployed contract may send value.
+    pub(crate) fn runtime_accepts_value(&self) -> bool {
+        self.receive.is_some()
+            || matches!(self.fallback, Some((_, Mutability::Payable)))
+            || self.entries.iter().any(|e| e.mutability == Mutability::Payable)
     }
 
     /// The event's canonical signature, whose hash is topic 0.
     pub fn event_signature(&self, event: &Event) -> String {
-        let types: Vec<String> = event.fields.iter().map(|f| self.abi_name(&f.ty)).collect();
-        format!("{}({})", event.name, types.join(","))
+        self.signature_of(&event.name, event.fields.iter().map(|f| &f.ty))
+    }
+
+    fn signature_of<'t>(&self, name: &str, types: impl Iterator<Item = &'t Ty>) -> String {
+        let types: Vec<String> = types.map(|ty| self.abi_name(ty)).collect();
+        format!("{name}({})", types.join(","))
     }
 }
 
@@ -148,11 +204,20 @@ pub struct Field {
     pub name: String,
     /// The contract that declares it.
     pub contract: String,
-    pub slot: u64,
+    pub slot: BigUint,
     /// Mapping keys, outermost first; empty for a plain field.
     pub keys: Vec<Ty>,
     /// The stored value's type.
     pub ty: Ty,
+    pub span: Span,
+}
+
+/// A custom error. Reverting with it is a `StmtKind::RevertWith` of its encoded arguments.
+#[derive(Debug, Clone)]
+pub struct ErrorDef {
+    pub name: String,
+    /// Each field's name and type, all `Ty::is_abi`.
+    pub fields: Vec<(String, Ty)>,
     pub span: Span,
 }
 
@@ -182,7 +247,7 @@ pub struct Item {
     pub span: Span,
 }
 
-/// A function that a transaction can call. Its parameters and results have word types.
+/// A function that a transaction can call. Its parameters and results are `Ty::is_abi`.
 #[derive(Debug, Clone)]
 pub struct Entry {
     /// The ABI name.
@@ -208,6 +273,13 @@ pub struct Function {
     pub body: Vec<Stmt>,
     /// The whole declaration, from `fn` to the closing brace.
     pub span: Span,
+}
+
+impl Function {
+    /// The parameters' types, in order.
+    pub(crate) fn param_types(&self) -> impl Iterator<Item = &Ty> + Clone {
+        self.params.iter().map(|p| &self.locals[*p].ty)
+    }
 }
 
 /// A variable of one function.
@@ -290,12 +362,55 @@ pub enum StmtKind {
     Assert(Expr),
     /// Reverts with empty data.
     Revert,
+    /// Reverts with the value, a `DynBytes`, as the whole revert data.
+    RevertWith(Expr),
+    Try(Box<Try>),
     /// Evaluates one argument per field of the event, in field order, then logs.
     Emit {
         /// An index into `Program::events`.
         event: usize,
         args: Vec<Expr>,
     },
+}
+
+/// Runs an external call or a creation, and goes on by how it ends.
+///
+/// Only a failure of the callee is caught. A failure before the call or in decoding its reply reverts the caller, as
+/// does a revert that no clause takes, with the callee's data. The first of these clauses that fits runs.
+#[derive(Debug, Clone)]
+pub struct Try {
+    /// A `Builtin::Call` with a method, or a `Builtin::Create`.
+    pub call: Expr,
+    /// One per result, or empty when the source names none.
+    pub results: Vec<Option<LocalId>>,
+    pub body: Vec<Stmt>,
+    /// Runs for `Error(string)` data that decodes and has at least 64 bytes after the selector, as in Solidity. Binds
+    /// the `String`.
+    pub error: Option<Catch>,
+    /// Runs for `Panic(uint256)` data that decodes, and binds the `Uint(256)`.
+    pub panic: Option<Catch>,
+    /// Runs for anything else, and binds the raw `DynBytes`.
+    pub any: Option<Catch>,
+}
+
+impl Try {
+    /// The clauses in the order in which they are tried.
+    pub fn catches(&self) -> impl Iterator<Item = &Catch> {
+        [&self.error, &self.panic, &self.any].into_iter().flatten()
+    }
+
+    /// As `catches`.
+    pub fn catches_mut(&mut self) -> impl Iterator<Item = &mut Catch> {
+        [&mut self.error, &mut self.panic, &mut self.any].into_iter().flatten()
+    }
+}
+
+/// A clause of a `Try`.
+#[derive(Debug, Clone)]
+pub struct Catch {
+    /// Holds what the clause binds, if the source names it.
+    pub local: Option<LocalId>,
+    pub body: Vec<Stmt>,
 }
 
 /// A location that holds a value.
@@ -357,7 +472,143 @@ pub enum ExprKind {
     Call { function: FnId, args: Vec<Expr> },
     /// An index into `Program::items`. Reverts with empty data when the arguments violate the item's guard.
     Item { item: usize, args: Vec<Expr> },
+    /// Evaluates the arguments left to right, then does what `op` says.
+    Builtin { op: Builtin, args: Vec<Expr> },
 }
+
+/// What the language does with the chain, with other contracts and with bytes. Each says its arguments and result.
+///
+/// "Encoding" is the ABI's strict encoding of the arguments as a tuple, each of a `Ty::is_abi` type. "Decoding" is
+/// Solidity's: offsets may be anywhere in the data, extra data is ignored, and data that is too short or a word that
+/// is not canonical reverts with empty data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Builtin {
+    /// `() -> uint256`: the value sent with this call.
+    Value,
+    /// `() -> bytes`: the whole calldata. During creation it is empty.
+    Data,
+    /// `() -> bytes4`: its first four bytes, with zeros for missing ones.
+    Sig,
+    /// `() -> address`
+    Origin,
+    /// `() -> uint256`
+    GasPrice,
+    /// `() -> uint256`
+    Number,
+    /// `() -> uint256`
+    Timestamp,
+    /// `() -> uint256`
+    ChainId,
+    /// `() -> uint256`
+    BaseFee,
+    /// `() -> uint256`
+    BlobBaseFee,
+    /// `() -> uint256`
+    PrevRandao,
+    /// `() -> uint256`: the block's gas limit.
+    GasLimit,
+    /// `() -> address`
+    Coinbase,
+    /// `() -> uint256`: the gas left at this point of the evaluation.
+    GasLeft,
+    /// `(uint256) -> bytes32`
+    BlockHash,
+    /// `(uint256) -> bytes32`
+    BlobHash,
+    /// `(address) -> uint256`
+    Balance,
+    /// `(address) -> bytes`
+    Code,
+    /// `(address) -> uint256`: the length of `Code`, without copying it.
+    CodeSize,
+    /// `(address) -> bytes32`
+    CodeHash,
+    /// `(bytes) -> bytes32`
+    Keccak256,
+    /// `(bytes) -> bytes32`
+    Sha256,
+    /// `(bytes) -> bytes20`
+    Ripemd160,
+    /// `(bytes32, uint8, bytes32, bytes32) -> address`: hash, v, r and s. Zero for an invalid signature.
+    Ecrecover,
+    /// `() -> bytes` or `string`: these bytes.
+    Text(Vec<u8>),
+    /// `(bytes or string) -> uint256`: the number of bytes.
+    Length,
+    /// `(…) -> bytes`: the encoding.
+    Encode,
+    /// `(…) -> bytes`: each argument in its own width, `bytes` and `string` as they are, with no padding.
+    EncodePacked,
+    /// `(…) -> bytes`: the selector of this signature, then the encoding.
+    EncodeCall(Method),
+    /// `(bytes4, …) -> bytes`: the first argument, then the encoding of the others.
+    EncodeWithSelector,
+    /// `(bytes) -> the expression's type`: decodes one value, or a `Tuple`.
+    Decode,
+    /// `() -> bytes`: the creation code of `Program::children[_]`, without constructor arguments.
+    CreationCode(usize),
+    Call(Call),
+    /// Creates `Program::children[child]` with the encoding of the arguments after its creation code. Arguments: the
+    /// options, then the constructor's arguments. Result: the new contract, a `Contract`. Reverts with the
+    /// constructor's revert data if it fails.
+    Create {
+        child: usize,
+        options: Vec<CallOption>,
+    },
+}
+
+/// Arguments: the callee, an `address` or `Contract`; one for each option; then the method's arguments, or
+/// one `bytes` with the whole calldata when there is no method.
+///
+/// With a method, the result is the expression's type, decoded from the reply. If the method has no result, a callee
+/// without code reverts with empty data before the call. A failed call reverts with the callee's revert data.
+///
+/// Without one, the result is `(bool, bytes)`: whether the call succeeded, and the raw reply or revert data. Nothing
+/// reverts, and a call of an account without code succeeds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub kind: CallKind,
+    pub options: Vec<CallOption>,
+    pub method: Option<Method>,
+}
+
+/// How a call runs the callee's code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallKind {
+    /// On the callee's own storage and balance.
+    Call,
+    /// Reverts every write, log, creation and transfer that the callee tries.
+    Static,
+    /// Runs the callee's code on this contract's storage, balance, caller and value. Never has a method.
+    Delegate,
+}
+
+/// An option of a call or creation, in the order in which the source gives them. Each appears at most once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallOption {
+    /// The wei to send. A delegated or static call has none.
+    Value,
+    /// The most gas to pass on, instead of all but one 64th. A creation has none.
+    Gas,
+    /// The `bytes32` salt of a `CREATE2`. Only a creation has one.
+    Salt,
+}
+
+/// A function or error of another contract, by its canonical signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Method {
+    pub signature: String,
+}
+
+impl Method {
+    /// What calldata or revert data of this function or error starts with.
+    pub fn selector(&self) -> [u8; 4] {
+        selector(&self.signature)
+    }
+}
+
+/// `Error(string)`, which a revert with a reason encodes.
+pub const REASON: &str = "Error(string)";
 
 /// Solidity's panic codes. A panic reverts with `SELECTOR` followed by the code as one word.
 pub mod panic {

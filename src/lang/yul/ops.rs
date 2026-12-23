@@ -270,18 +270,20 @@ pub fn canonical(p: &Program, helpers: &mut Helpers, ty: &Ty, a: Y) -> Y {
         Ty::Uint(n) => format!("shr({n}, a)"),
         Ty::Int(n) => format!("iszero(eq(a, {}))", sign_extend(*n, Y::var("a"))),
         Ty::Bool => "gt(a, 1)".to_owned(),
-        Ty::Address => "shr(160, a)".to_owned(),
+        Ty::Address | Ty::Contract(_) => "shr(160, a)".to_owned(),
         Ty::Bytes(n) => format!("shl({}, a)", 8 * u16::from(*n)),
         Ty::Enum(i) => format!("iszero(lt(a, {}))", p.enums[*i].variants.len()),
-        Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("checked: a word type"),
+        Ty::DynBytes | Ty::String | Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => {
+            unreachable!("checked: a word type")
+        }
     };
     let lines = [format!("if {invalid} {{ revert(0, 0) }}"), "r := a".to_owned()];
     Y::call(helpers.define(format!("canonical_{}", suffix(p, ty)), "a", &lines), [a])
 }
 
 /// The slot of the entry at `keys`, outermost first, of the field at `slot`.
-pub fn map_slot(slot: u64, keys: Vec<Y>) -> Y {
-    keys.into_iter().fold(Y::num(slot), |parent, key| Y::call("map_slot", [key, parent]))
+pub fn map_slot(slot: &BigUint, keys: Vec<Y>) -> Y {
+    keys.into_iter().fold(literal(slot), |parent, key| Y::call("map_slot", [key, parent]))
 }
 
 /// The pointer to element `index` of an array of `len` elements of `words` words. Panics out of bounds.

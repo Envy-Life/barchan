@@ -1,11 +1,13 @@
 //! Assembles the deployed contract: finds the functions it reaches, and the one that each call runs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 
-use crate::codegen::abi::keccak256;
-use crate::lang::ast::{Mutability, Visibility};
-use crate::lang::ir::{self, Entry, Expr, ExprKind, Field, FnId, LocalId, Place, Program, Projection, StmtKind, Ty};
+use crate::codegen::abi::selector;
+use crate::lang::ast::{FnKind, Mutability, Visibility};
+use crate::lang::ir::{
+    self, Builtin, Entry, Expr, ExprKind, Field, FnId, LocalId, Place, Program, Projection, StmtKind, Ty,
+};
 use crate::lang::source::{Diag, Sources, Span};
 
 use super::body::Constructor;
@@ -15,6 +17,7 @@ use super::types::Cx;
 
 /// The checked code of every function and constructor. Its calls index `Cx::calls`, and its storage fields and events
 /// the tables of `Decls`.
+#[derive(Clone)]
 pub struct Checked {
     /// One per entry of `Decls::fns`: its locals and body.
     pub fns: Vec<(Vec<ir::Local>, Vec<ir::Stmt>)>,
@@ -30,6 +33,21 @@ enum Origin {
     Constructor(usize),
 }
 
+/// The most contracts in a chain where each creates the next. Each holds the code of those after it.
+const MAX_CREATORS: usize = 16;
+/// The most contracts that one holds, directly and inside others, counted once for each that creates them. Their code
+/// is far larger than the EVM admits.
+const MAX_CREATED: usize = 1024;
+
+/// How far linking has gone into contracts that create others.
+#[derive(Default)]
+struct Creation {
+    /// The contracts being linked, outermost first. Each creates the next.
+    creators: Vec<usize>,
+    /// How many contracts are linked, the deployed one included.
+    linked: usize,
+}
+
 struct Linker<'c, 'a> {
     cx: &'c Cx<'a>,
     /// Linking a function takes its code from here.
@@ -42,55 +60,59 @@ struct Linker<'c, 'a> {
     ids: HashMap<Origin, FnId>,
     /// In the order of their ids. `link` takes them in this order, and linking one may add others.
     origins: Vec<Origin>,
+    /// The errors that a reached revert names, and the contracts that the program creates, each with its first use.
+    errors: Vec<usize>,
+    children: Vec<(usize, Span)>,
     /// The first call that may not run what it finds in this contract.
     refused: Option<Diag>,
 }
 
-pub fn link(cx: &Cx, checked: Checked, deployed: usize, sources: &Sources) -> Result<Program, Diag> {
+pub fn link(cx: &Cx, checked: &Checked, deployed: usize, sources: &Sources) -> Result<Program, Diag> {
+    let used = cx.decls.contracts[deployed].ast.name.span;
+    link_within(cx, checked, (deployed, used), sources, &mut Creation::default())
+}
+
+/// Links `deployed`, which the last contract of `creation` creates at `used`.
+fn link_within(
+    cx: &Cx,
+    checked: &Checked,
+    (deployed, used): (usize, Span),
+    sources: &Sources,
+    creation: &mut Creation,
+) -> Result<Program, Diag> {
+    let name = |c: usize| &cx.decls.contracts[c].ast.name;
+    if let Some(start) = creation.creators.iter().position(|c| *c == deployed) {
+        let cycle = creation.creators[start..].iter().chain([&deployed]).map(|c| name(*c).text.as_str());
+        let cycle = format!("the cycle is {}", cycle.collect::<Vec<_>>().join(" -> "));
+        let message = format!("`{}` would hold its own creation code", name(deployed).text);
+        return Err(Diag::new(used, message).note(name(deployed).span, cycle));
+    }
+    if creation.creators.len() == MAX_CREATORS {
+        return Err(Diag::new(used, format!("contracts create each other more than {MAX_CREATORS} deep")));
+    }
+    creation.linked += 1;
+    if creation.linked > MAX_CREATED {
+        let message = format!("this program holds more than {MAX_CREATED} contracts, counting each for every creator");
+        return Err(Diag::new(used, message));
+    }
     let linear = &cx.lineages[deployed].linear;
     let mut linker = Linker {
         cx,
-        checked,
+        checked: checked.clone(),
         deployed,
         fields: HashMap::new(),
         events: HashMap::new(),
         names: names(cx),
         ids: HashMap::new(),
         origins: vec![],
+        errors: vec![],
+        children: vec![],
         refused: None,
     };
-    let (mut storage, mut events) = (vec![], vec![]);
-    for &c in linear.iter().rev() {
-        for &(name, sym) in &cx.decls.contract_members[c].list {
-            match sym {
-                Sym::Storage(i) => {
-                    linker.fields.insert(i, storage.len());
-                    let types = &cx.fields[i];
-                    storage.push(Field {
-                        name: name.text.clone(),
-                        contract: linker.names[&Sym::Contract(c)].clone(),
-                        slot: storage.len() as u64,
-                        keys: types.keys.clone(),
-                        ty: types.ty.clone(),
-                        span: cx.decls.storage[i].ast.span,
-                    });
-                }
-                Sym::Event(i) => {
-                    linker.events.insert(i, events.len());
-                    let ast = cx.decls.events[i].ast;
-                    let fields = ast.fields.iter().zip(&cx.events[i]);
-                    let fields = fields.map(|(f, ty)| ir::EventField {
-                        name: f.name.text.clone(),
-                        ty: ty.clone(),
-                        indexed: f.indexed,
-                    });
-                    events.push(ir::Event { name: name.text.clone(), fields: fields.collect(), span: ast.span });
-                }
-                _ => {}
-            }
-        }
-    }
+    let (storage, events) = linker.state()?;
     let entries = linker.entries();
+    let receive = linker.special(FnKind::Receive).map(|(f, _)| f);
+    let fallback = linker.special(FnKind::Fallback);
     let has_constructor = linear.iter().any(|c| linker.checked.constructors.contains_key(c));
     let constructor = has_constructor.then(|| linker.id(Origin::Constructor(deployed)));
     let mut functions = vec![];
@@ -103,6 +125,11 @@ pub fn link(cx: &Cx, checked: Checked, deployed: usize, sources: &Sources) -> Re
     if let Some(refused) = linker.refused {
         return Err(refused);
     }
+    creation.creators.push(deployed);
+    let children = linker.children.iter().map(|child| link_within(cx, checked, *child, sources, creation));
+    let children = children.collect::<Result<_, _>>()?;
+    creation.creators.pop();
+    let own = cx.decls.contracts[deployed].ast.constructor.as_ref();
     let (structs, enums) = cx.type_tables(&|sym| linker.names[&sym].clone());
     let items = cx.decls.items.iter().zip(&cx.items).map(|(at, signature)| ir::Item {
         name: at.ast.name.text.clone(),
@@ -115,12 +142,18 @@ pub fn link(cx: &Cx, checked: Checked, deployed: usize, sources: &Sources) -> Re
         sources: sources.clone(),
         structs,
         enums,
+        contracts: (0..cx.decls.contracts.len()).map(|c| linker.names[&Sym::Contract(c)].clone()).collect(),
         storage,
         events,
+        errors: linker.error_defs(),
         items: items.collect(),
         functions,
         entries,
+        receive,
+        fallback,
         constructor,
+        payable_constructor: own.is_some_and(|k| k.payable),
+        children,
         linearization: linear.iter().map(|c| linker.names[&Sym::Contract(*c)].clone()).collect(),
     };
     check_selectors(cx, deployed, &program)?;
@@ -151,16 +184,23 @@ fn names(cx: &Cx) -> HashMap<Sym, String> {
     names
 }
 
+fn event(cx: &Cx, i: usize) -> ir::Event {
+    let ast = cx.decls.events[i].ast;
+    let fields = ast.fields.iter().zip(&cx.events[i]);
+    let fields = fields.map(|(f, ty)| ir::EventField { name: f.name.text.clone(), ty: ty.clone(), indexed: f.indexed });
+    ir::Event { name: ast.name.text.clone(), fields: fields.collect(), span: ast.span }
+}
+
 /// Refuses two entry points with one selector.
 fn check_selectors(cx: &Cx, deployed: usize, program: &Program) -> Result<(), Diag> {
-    let mut selectors: HashMap<Vec<u8>, &Entry> = HashMap::new();
+    let mut selectors: HashMap<[u8; 4], &Entry> = HashMap::new();
     for entry in &program.entries {
-        let selector = keccak256(program.signature(entry).as_bytes())[..4].to_vec();
-        if let Some(other) = selectors.insert(selector.clone(), entry) {
+        let selector = selector(&program.signature(entry));
+        if let Some(other) = selectors.insert(selector, entry) {
             let span = |e: &Entry| cx.decls.name(Sym::Fn(cx.most_derived(deployed, &e.name))).span;
             let message = format!("`{}` and `{}` have the same selector", entry.name, other.name);
-            let selector: String = selector.iter().map(|b| format!("{b:02x}")).collect();
-            return Err(Diag::new(span(entry), message).note(span(other), format!("both are 0x{selector}")));
+            let note = format!("both are 0x{}", hex::encode(selector));
+            return Err(Diag::new(span(entry), message).note(span(other), note));
         }
     }
     Ok(())
@@ -174,13 +214,68 @@ impl Linker<'_, '_> {
         })
     }
 
+    /// The storage fields and the events of the deployed contract and its bases, most base-like contract first. Also
+    /// numbers them, and lists the errors that these contracts declare.
+    fn state(&mut self) -> Result<(Vec<Field>, Vec<ir::Event>), Diag> {
+        let cx = self.cx;
+        let (mut storage, mut events) = (vec![], vec![]);
+        let mut next_slot = 0u32;
+        for &c in cx.lineages[self.deployed].linear.iter().rev() {
+            for &(name, sym) in &cx.decls.contract_members[c].list {
+                match sym {
+                    Sym::Storage(i) => {
+                        self.fields.insert(i, storage.len());
+                        let types = &cx.fields[i];
+                        let slot = types.slot.clone().unwrap_or_else(|| {
+                            next_slot += 1;
+                            (next_slot - 1).into()
+                        });
+                        let span = cx.decls.storage[i].ast.span;
+                        if let Some(other) = storage.iter().find(|f: &&Field| f.slot == slot) {
+                            let message = format!("`{}` and `{}` have the same slot, {slot}", name.text, other.name);
+                            return Err(Diag::new(span, message).note(other.span, "the other field"));
+                        }
+                        storage.push(Field {
+                            name: name.text.clone(),
+                            contract: self.names[&Sym::Contract(c)].clone(),
+                            slot,
+                            keys: types.keys.clone(),
+                            ty: types.ty.clone(),
+                            span,
+                        });
+                    }
+                    Sym::Event(i) => {
+                        self.events.insert(i, events.len());
+                        events.push(event(cx, i));
+                    }
+                    Sym::Error(i) => self.errors.push(i),
+                    _ => {}
+                }
+            }
+        }
+        Ok((storage, events))
+    }
+
+    /// The errors of the ABI, each once.
+    fn error_defs(&self) -> Vec<ir::ErrorDef> {
+        let mut seen = HashSet::new();
+        let errors = self.errors.iter().filter(|i| seen.insert(**i)).map(|&i| {
+            let ast = self.cx.decls.errors[i].ast;
+            let types = self.cx.errors[i].iter().cloned();
+            let fields = ast.fields.iter().map(|(name, _)| name.text.clone()).zip(types).collect();
+            ir::ErrorDef { name: ast.name.text.clone(), fields, span: ast.span }
+        });
+        errors.collect()
+    }
+
     /// The external interface, ordered by name.
     fn entries(&mut self) -> Vec<Entry> {
         let cx = self.cx;
         let mut entries = vec![];
         for (name, sym) in &cx.lineages[self.deployed].members {
             let Sym::Fn(f) = *sym else { continue };
-            if matches!(cx.decls.visibility(f), Some(Visibility::External | Visibility::Public)) {
+            let ast = cx.decls.fns[f].ast;
+            if ast.kind == FnKind::Named && ast.is_entry() {
                 entries.push((*name, f));
             }
         }
@@ -191,6 +286,15 @@ impl Linker<'_, '_> {
             mutability: cx.decls.fns[f].ast.mutability,
         };
         entries.into_iter().map(entry).collect()
+    }
+
+    /// The most derived `receive` or `fallback`.
+    fn special(&mut self, kind: FnKind) -> Option<(FnId, Mutability)> {
+        let cx = self.cx;
+        let mut members = cx.lineages[self.deployed].members.values();
+        let is = |sym: &Sym| if let Sym::Fn(f) = *sym { (cx.decls.fns[f].ast.kind == kind).then_some(f) } else { None };
+        let f = members.find_map(is)?;
+        Some((self.id(Origin::Fn(f)), cx.decls.fns[f].ast.mutability))
     }
 
     fn function(&mut self, f: usize) -> ir::Function {
@@ -297,7 +401,7 @@ impl Linker<'_, '_> {
         let decls = &self.cx.decls;
         let ast = decls.fns[runs].ast;
         let external = matches!(ast.visibility, Some((Visibility::External, _)));
-        if self.refused.is_some() || (ast.mutability <= may && !external) {
+        if self.refused.is_some() || (ast.mutability.effects() <= may && !external) {
             return;
         }
         let deployed = &self.names[&Sym::Contract(self.deployed)];
@@ -347,6 +451,21 @@ impl Linker<'_, '_> {
                 }
                 StmtKind::Return(value) => value.iter_mut().for_each(|e| self.expr(e)),
                 StmtKind::Break | StmtKind::Continue | StmtKind::Revert => {}
+                StmtKind::RevertWith(e) => {
+                    if let Some(&error) = self.cx.reverts.borrow().get(&e.span) {
+                        // A signature stands for one ABI entry, whichever declaration gives it.
+                        let signature = self.cx.error_signature(error);
+                        if !self.errors.iter().any(|i| self.cx.error_signature(*i) == signature) {
+                            self.errors.push(error);
+                        }
+                    }
+                    self.expr(e);
+                }
+                StmtKind::Try(attempt) => {
+                    self.expr(&mut attempt.call);
+                    self.stmts(&mut attempt.body);
+                    attempt.catches_mut().for_each(|c| self.stmts(&mut c.body));
+                }
                 StmtKind::Emit { event, args } => {
                     *event = self.events[event];
                     args.iter_mut().for_each(|e| self.expr(e));
@@ -369,6 +488,16 @@ impl Linker<'_, '_> {
                 args.iter_mut().for_each(|a| self.expr(a));
             }
             ExprKind::Load(place) => self.place(place),
+            ExprKind::Builtin { op, args } => {
+                if let Builtin::Create { child, .. } | Builtin::CreationCode(child) = op {
+                    let known = self.children.iter().position(|(c, _)| c == child);
+                    *child = known.unwrap_or_else(|| {
+                        self.children.push((*child, e.span));
+                        self.children.len() - 1
+                    });
+                }
+                args.iter_mut().for_each(|a| self.expr(a));
+            }
             kind => parts(kind, &mut |e| self.expr(e)),
         }
     }
@@ -396,7 +525,9 @@ fn parts(kind: &mut ExprKind, visit: &mut dyn FnMut(&mut Expr)) {
         ExprKind::Conditional(a, b, c) => [a, b, c].into_iter().for_each(|e| visit(e)),
         ExprKind::Struct(fields) => fields.iter_mut().for_each(|(_, e)| visit(e)),
         ExprKind::Array(es) | ExprKind::Tuple(es) => es.iter_mut().for_each(visit),
-        ExprKind::Call { args, .. } | ExprKind::Item { args, .. } => args.iter_mut().for_each(visit),
+        ExprKind::Call { args, .. } | ExprKind::Item { args, .. } | ExprKind::Builtin { args, .. } => {
+            args.iter_mut().for_each(visit)
+        }
     }
 }
 

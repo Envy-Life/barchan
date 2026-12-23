@@ -32,6 +32,9 @@ impl<'a> Body<'_, 'a> {
                 if self.local(&name.text).is_some() {
                     return Err(Diag::new(name.span, format!("`{}` is a local, not a function", name.text)));
                 }
+                if let Some(call) = self.builtin_call(name, args, e.span)? {
+                    return Ok(call);
+                }
                 let sym = self.cx.resolve(self.home, name)?;
                 self.call_sym(sym, name, args, e.span, false)
             }
@@ -48,7 +51,17 @@ impl<'a> Body<'_, 'a> {
                     }
                     self.call_sym(sym, name, args, e.span, true)
                 }
-                _ => Err(Diag::new(name.span, format!("`{}` is not a function", name.text))),
+                _ if self.is_namespace(base, "abi") => self.abi_call(name, args, e.span),
+                Some(_) => Err(Diag::new(name.span, format!("`{}` is not a function", name.text))),
+                None => self.call_member(base, name, &[], args, e.span),
+            },
+            ast::ExprKind::New(name) => self.create(name, &[], args, e.span),
+            ast::ExprKind::Options(callee, options) => match &callee.kind {
+                ast::ExprKind::New(name) => self.create(name, options, args, e.span),
+                ast::ExprKind::Member(base, name) if self.calls_value(base)? => {
+                    self.call_member(base, name, options, args, e.span)
+                }
+                _ => Err(Diag::new(options[0].0.span, "only an external call or `new` takes options")),
             },
             _ => Err(Diag::new(callee.span, "this is not a function")),
         }
@@ -57,7 +70,7 @@ impl<'a> Body<'_, 'a> {
     /// Whether a call of `callee` is a conversion.
     pub fn is_conversion(&self, callee: &ast::Expr) -> Result<bool, Diag> {
         let is_type = matches!(callee.kind, ast::ExprKind::Type(_));
-        Ok(is_type || matches!(self.namespace(callee)?, Some(Sym::Enum(_))))
+        Ok(is_type || matches!(self.namespace(callee)?, Some(Sym::Enum(_) | Sym::Contract(_))))
     }
 
     /// `qualified` says that the call names the function's library or contract.
@@ -88,6 +101,9 @@ impl<'a> Body<'_, 'a> {
                 Ok(Expr { kind: ExprKind::Item { item, args }, ty: signature.result.clone(), span })
             }
             Sym::Enum(i) => self.convert_call(Ty::Enum(i), args, span),
+            Sym::Contract(i) => self.convert_call(Ty::Contract(i), args, span),
+            Sym::Error(_) => Err(Diag::new(name.span, format!("revert with an error with `revert {}(…)`", name.text))
+                .note(declared, "declared here")),
             Sym::Struct(_) => Err(Diag::new(name.span, format!("build a struct with `{} {{ … }}`", name.text))
                 .note(declared, "declared here")),
             Sym::Event(_) => Err(Diag::new(name.span, format!("log an event with `emit {}(…)`", name.text))
@@ -98,7 +114,7 @@ impl<'a> Body<'_, 'a> {
     }
 
     fn convert_call(&mut self, ty: Ty, args: &'a [ast::Expr], span: Span) -> Result<Expr, Diag> {
-        if !ty.is_word() {
+        if !ty.is_abi() {
             return Err(Diag::new(span, format!("nothing converts to `{}`", self.cx.show(&ty))));
         }
         let [arg] = args else {
@@ -155,10 +171,12 @@ impl<'a> Body<'_, 'a> {
             return Err(Diag::new(name.span, message).note(declared, "`public` would allow the call"));
         }
         let what = match ast.mutability {
-            Mutability::Nonpayable => format!("calls `{}`, which is neither `view` nor `pure`", name.text),
+            Mutability::Nonpayable | Mutability::Payable => {
+                format!("calls `{}`, which is neither `view` nor `pure`", name.text)
+            }
             m => format!("calls `{}`, which is `{}`", name.text, m.keyword()),
         };
-        self.effect(ast.mutability, name.span, &what, Some((declared, "declared here".to_owned())))?;
+        self.effect(ast.mutability.effects(), name.span, &what, Some((declared, "declared here".to_owned())))?;
         let signature = &self.cx.fns[function];
         let args = self.arguments(name, sym, args, &signature.params)?;
         let mut calls = self.cx.calls.borrow_mut();
@@ -169,12 +187,16 @@ impl<'a> Body<'_, 'a> {
     /// Checks the arguments given to `name`, which means `sym`, against the parameter types.
     pub fn arguments(&mut self, name: &Name, sym: Sym, args: &'a [ast::Expr], types: &[Ty]) -> Result<Vec<Expr>, Diag> {
         if args.len() != types.len() {
-            let plural = if types.len() == 1 { "" } else { "s" };
-            let message = format!("`{}` takes {} argument{plural}, not {}", name.text, types.len(), args.len());
-            return Err(Diag::new(name.span, message).note(self.cx.decls.name(sym).span, "declared here"));
+            return Err(wrong_count(name, types.len(), args.len()).note(self.cx.decls.name(sym).span, "declared here"));
         }
         args.iter().zip(types).map(|(arg, ty)| self.expect(arg, ty)).collect()
     }
+}
+
+/// Says that `name` takes `wanted` arguments.
+pub fn wrong_count(name: &Name, wanted: usize, given: usize) -> Diag {
+    let plural = if wanted == 1 { "" } else { "s" };
+    Diag::new(name.span, format!("`{}` takes {wanted} argument{plural}, not {given}", name.text))
 }
 
 fn no_body(name: &Name, declared: Span) -> Diag {

@@ -5,12 +5,16 @@
 
 #[path = "lang_check/cases.rs"]
 mod cases;
+#[path = "lang_check/evm.rs"]
+mod evm;
 #[path = "common/lang.rs"]
 mod lang_common;
 #[path = "lang_check/limits.rs"]
 mod limits;
 #[path = "lang_check/solc.rs"]
 mod solc;
+#[path = "lang_check/solc_evm.rs"]
+mod solc_evm;
 
 use num_bigint::BigUint;
 
@@ -215,10 +219,11 @@ fn a_diamond_runs_each_override_once() {
     assert_eq!(names, ["left", "name", "run", "who"]);
     assert_eq!(entry(&program, "name"), "Leaf.name");
     assert_eq!(entry(&program, "who"), "Root.who");
-    let slots: Vec<(&str, &str, u64)> =
-        program.storage.iter().map(|f| (f.contract.as_str(), f.name.as_str(), f.slot)).collect();
+    let slots: Vec<(&str, &str, String)> =
+        program.storage.iter().map(|f| (f.contract.as_str(), f.name.as_str(), f.slot.to_string())).collect();
     let expected =
-        [("Root", "root", 0), ("Root", "count", 1), ("Left", "left_", 2), ("Right", "right", 3), ("Leaf", "leaf", 4)];
+        [("Root", "root", 0), ("Root", "count", 1), ("Left", "left_", 2), ("Right", "right", 3), ("Leaf", "leaf", 4)]
+            .map(|(contract, name, slot)| (contract, name, slot.to_string()));
     assert_eq!(slots, expected);
     // Nothing calls `unused` or `never`.
     let mut functions: Vec<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
