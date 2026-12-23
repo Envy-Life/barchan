@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/rollback-caught-and-outer",
+  "title": "A caught failure undoes the callee, and an outer revert undoes both",
+  "capability": "contracts.control.reentrancy",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "Buyer holds 20 wei. The first purchase pays 3: Till keeps 2 and passes 1 to c, counts 3 and logs before Buyer does. The second fails in Till after the same transfer, write and log. All three are undone, while Buyer's own additions of 1 and 10 to tries stay: 11, then 22. Its log is keccak256 of the revert data of Full(3). undo lets Till succeed and then reverts with its own reason, so the nested transfers, writes and logs are gone too. The last purchase then continues from 3 to 6. c starts with 10^18 wei and sends nothing.",
+  "components": {
+    "Till": {"reference": {"source": "rollback.sol", "contract": "Till"}, "barchan": {"program": "rollback-till.barchan"}},
+    "Buyer": {"reference": {"source": "rollback.sol", "contract": "Buyer"}, "barchan": {"program": "rollback-buyer.barchan"}}
+  },
+  "steps": [
+    {"deploy": "Till", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Buyer", "from": "a", "value": "20", "expect": {"status": "success", "logs": [], "balances": {"Buyer": "20"}}},
+    {"call": "Buyer", "from": "a", "signature": "attempt(address,address,bool)", "args": ["@Till", "@c", false], "expect": {"status": "success", "logs": [{"emitter": "Till", "event": "Taken(address indexed,uint256)", "args": ["@Buyer", "3"]}, {"emitter": "Buyer", "event": "Bought(uint256)", "args": ["3"]}], "output": "0x", "storage": {"Buyer": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000b"}, "Till": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"}}, "balances": {"Buyer": "17", "Till": "2", "c": "1000000000000000001"}}},
+    {"call": "Buyer", "from": "a", "signature": "attempt(address,address,bool)", "args": ["@Till", "@c", true], "expect": {"status": "success", "logs": [{"emitter": "Buyer", "event": "Refused(bytes32)", "args": ["0x1e8451ee66f60eba4f01c6dde716c7cc39d97752ce4424edabea7cc1c2496883"]}], "output": "0x", "storage": {"Buyer": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000016"}, "Till": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"}}, "balances": {"Buyer": "17", "Till": "2", "c": "1000000000000000001"}}},
+    {"call": "Buyer", "from": "a", "signature": "undo(address,address)", "args": ["@Till", "@c"], "expect": {"status": "revert", "reason": "changed my mind", "storage": {"Buyer": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000016"}, "Till": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"}}, "balances": {"Buyer": "17", "Till": "2", "c": "1000000000000000001"}}},
+    {"call": "Buyer", "from": "a", "signature": "attempt(address,address,bool)", "args": ["@Till", "@c", false], "expect": {"status": "success", "logs": [{"emitter": "Till", "event": "Taken(address indexed,uint256)", "args": ["@Buyer", "3"]}, {"emitter": "Buyer", "event": "Bought(uint256)", "args": ["6"]}], "output": "0x", "storage": {"Buyer": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000021"}, "Till": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"}}, "balances": {"Buyer": "14", "Till": "4", "c": "1000000000000000002"}}}
+  ]
+}

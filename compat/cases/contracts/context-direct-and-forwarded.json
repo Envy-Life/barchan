@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/context-direct-and-forwarded",
+  "title": "A forwarded call has the forwarder as its sender and keeps the origin",
+  "capability": "types.globals.transaction-context",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "msg.sender is the account or contract that makes the call, and tx.origin the account that signed the transaction. So b calling directly is both. Through One the sender is One and the origin still b, and through Two only the sender changes. With c as the account only the origin changes. The relays keep one wei, so Seen gets 5, then 7, 7 and 0, and holds 5, 12, 19 and 19. msg.data is the calldata of the inner call, look(1), every time, and address(this) is Seen. look(0) fails, which undoes the whole forwarded call.",
+  "components": {
+    "Seen": {"reference": {"source": "context.sol", "contract": "Seen"}, "barchan": {"program": "context.barchan"}},
+    "One": {"reference": {"source": "context.sol", "contract": "Relay"}, "barchan": {"program": "context-relay.barchan"}},
+    "Two": {"reference": {"source": "context.sol", "contract": "Relay"}, "barchan": {"program": "context-relay.barchan"}}
+  },
+  "steps": [
+    {"deploy": "Seen", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "One", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Two", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Seen", "from": "b", "signature": "look(uint256)", "args": ["1"], "value": "5", "expect": {"status": "success", "logs": [{"emitter": "Seen", "event": "Context(address indexed,uint256,address,address,bytes32,uint256)", "args": ["@b", "5", "@Seen", "@b", "0x12a09874beb1097c9a1e34087ffb77f05d47dddd4416783d80957a4525168fc7", "5"]}], "balances": {"Seen": "5"}, "returns": {"types": "(address,uint256,address,address,uint256)", "values": ["@b", "5", "@Seen", "@b", "5"]}}},
+    {"call": "One", "from": "b", "signature": "pass(address,uint256)", "args": ["@Seen", "1"], "value": "8", "expect": {"status": "success", "logs": [{"emitter": "Seen", "event": "Context(address indexed,uint256,address,address,bytes32,uint256)", "args": ["@One", "7", "@Seen", "@b", "0x12a09874beb1097c9a1e34087ffb77f05d47dddd4416783d80957a4525168fc7", "12"]}], "balances": {"Seen": "12", "One": "1"}, "returns": {"types": "(address,uint256,address,address,uint256)", "values": ["@One", "7", "@Seen", "@b", "12"]}}},
+    {"call": "Two", "from": "b", "signature": "pass(address,uint256)", "args": ["@Seen", "1"], "value": "8", "expect": {"status": "success", "logs": [{"emitter": "Seen", "event": "Context(address indexed,uint256,address,address,bytes32,uint256)", "args": ["@Two", "7", "@Seen", "@b", "0x12a09874beb1097c9a1e34087ffb77f05d47dddd4416783d80957a4525168fc7", "19"]}], "balances": {"Seen": "19", "One": "1", "Two": "1"}, "returns": {"types": "(address,uint256,address,address,uint256)", "values": ["@Two", "7", "@Seen", "@b", "19"]}}},
+    {"call": "Two", "from": "c", "signature": "pass(address,uint256)", "args": ["@Seen", "1"], "value": "1", "expect": {"status": "success", "logs": [{"emitter": "Seen", "event": "Context(address indexed,uint256,address,address,bytes32,uint256)", "args": ["@Two", "0", "@Seen", "@c", "0x12a09874beb1097c9a1e34087ffb77f05d47dddd4416783d80957a4525168fc7", "19"]}], "balances": {"Seen": "19", "Two": "2"}, "returns": {"types": "(address,uint256,address,address,uint256)", "values": ["@Two", "0", "@Seen", "@c", "19"]}}},
+    {"call": "One", "from": "b", "signature": "pass(address,uint256)", "args": ["@Seen", "0"], "value": "8", "expect": {"status": "revert", "balances": {"Seen": "19", "One": "1"}}}
+  ]
+}

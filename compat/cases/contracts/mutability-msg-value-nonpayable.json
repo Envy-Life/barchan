@@ -12,13 +12,13 @@
         "source": "mutability-msg-value-nonpayable.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Neither a declaration nor a program can read the sent value, and neither has payable functions (EVM1)."
+      "barchan": {
+        "program": "mutability-msg-value-nonpayable.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "5887"
+    "reference": "5887",
+    "barchan": "`amount` is not `payable`, so `msg.value` is always 0 here"
   }
 }

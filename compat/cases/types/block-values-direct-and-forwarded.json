@@ -1,0 +1,29 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/block-values-direct-and-forwarded",
+  "title": "A direct and a forwarded call see the values of the same block",
+  "capability": "types.globals.block-context",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "A call inside a transaction runs in the block of that transaction, whoever makes it. Every transaction is a block of its own, one second after the one before, so the fifth runs in block 5 at 1735689605, and so on. `block` gives each block a base fee of 7 and another coinbase. A transaction pays the base fee and no more, so its gas price is 7 as well. An `eth_call` on block 9 names no price, so there the price is 0 and the base fee still 7. Witness reads every value again in the same transaction, also those that no case can state: block.prevrandao, the hashes of the last two blocks and the gas limit. It asks C itself and through One and Two. C must see Witness, One and Two as its caller and always the same origin, b and then c.",
+  "components": {
+    "C": {"reference": {"source": "block-values.sol", "contract": "C"}, "barchan": {"program": "block-values.barchan"}},
+    "One": {"reference": {"source": "block-values.sol", "contract": "Relay"}, "barchan": {"program": "block-values-relay.barchan"}},
+    "Two": {"reference": {"source": "block-values.sol", "contract": "Relay"}, "barchan": {"program": "block-values-relay.barchan"}},
+    "Witness": {"reference": {"source": "block-values.sol", "contract": "Witness"}, "barchan": {"reference": true}}
+  },
+  "block": {"base_fee": "7", "coinbase": "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"},
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "One", "from": "a", "types": "(address)", "args": ["@C"], "expect": {"status": "success", "logs": []}},
+    {"deploy": "Two", "from": "a", "types": "(address)", "args": ["@C"], "expect": {"status": "success", "logs": []}},
+    {"deploy": "Witness", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "b", "signature": "read()", "args": [], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256,uint256,uint256,uint256,uint256,address,uint256)", "values": ["5", "1735689605", "31337", "7", "7", "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0", "1"]}}},
+    {"call": "One", "from": "b", "signature": "read()", "args": [], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256,uint256,uint256,uint256,uint256,address,uint256)", "values": ["6", "1735689606", "31337", "7", "7", "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0", "1"]}}},
+    {"call": "Two", "from": "b", "signature": "read()", "args": [], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256,uint256,uint256,uint256,uint256,address,uint256)", "values": ["7", "1735689607", "31337", "7", "7", "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0", "1"]}}},
+    {"call": "Witness", "from": "b", "signature": "check(address,address,address)", "args": ["@C", "@One", "@Two"], "expect": {"status": "success", "logs": [{"emitter": "Witness", "event": "Agreed(address)", "args": ["@b"]}], "output": "0x"}},
+    {"call": "Witness", "from": "c", "signature": "check(address,address,address)", "args": ["@C", "@One", "@Two"], "expect": {"status": "success", "logs": [{"emitter": "Witness", "event": "Agreed(address)", "args": ["@c"]}], "output": "0x"}},
+    {"view": "C", "from": "b", "signature": "read()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256,uint256,uint256,uint256,uint256,address,uint256)", "values": ["9", "1735689609", "31337", "7", "0", "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0", "1"]}}},
+    {"view": "One", "from": "b", "signature": "read()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256,uint256,uint256,uint256,uint256,address,uint256)", "values": ["9", "1735689609", "31337", "7", "0", "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0", "1"]}}}
+  ]
+}

@@ -12,9 +12,8 @@
         "source": "control-self-external-call.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "In a program `this` is only an address and there are no external calls. In a CONTRACT an `extern` may not share the name of an endpoint, and a view endpoint may not call out (EVM2)."
+      "barchan": {
+        "program": "control-self-external-call.barchan"
       }
     }
   },

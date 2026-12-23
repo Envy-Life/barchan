@@ -20,7 +20,6 @@
       "barchan": {"program": "registry-v2.barchan"}
     }
   },
-  "differs": {"status": "partial", "reason": "A program has no custom errors, so RegistryV2 refuses the fee with empty data (DATA1).", "component": "V2", "at": [{"step": 4, "observable": "output", "observed": "0x"}]},
   "steps": [
     {"deploy": "V1", "from": "a", "expect": {"status": "success", "logs": []}},
     {"deploy": "V2", "from": "a", "expect": {"status": "success", "logs": []}},

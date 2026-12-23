@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::artifacts::pretty;
 use crate::compat::build::Builder;
-use crate::compat::case::{Barchan, Case, Component};
+use crate::compat::case::{Barchan, Case, Component, Observable};
 use crate::compat::exec::{Difference, shown};
 use crate::compat::judge::{Failure, Outcome, Verdict};
 use crate::compat::suite::{Loaded, Problem, Suite};
@@ -158,12 +158,11 @@ fn capabilities(suite: &Suite, results: &[(Slot, Outcome)]) -> Vec<Value> {
 
 /// How each example that a case names was built, by profile.
 fn examples(suite: &Suite, builder: &Builder) -> Value {
-    let example = |c: &Component| match &c.barchan {
-        Some(Barchan::Example(e)) => Some(e.example.clone()),
+    let example = |(_, c): (&str, Component)| match c.barchan {
+        Some(Barchan::Example(e)) => Some(e.example),
         _ => None,
     };
-    let names: BTreeSet<String> =
-        suite.cases.iter().flat_map(|l| l.case.components.values()).filter_map(example).collect();
+    let names: BTreeSet<String> = suite.cases.iter().flat_map(|l| l.case.builds()).filter_map(example).collect();
     let built = |p: Profile| names.iter().map(|e| (e.clone(), builder.example(p, e))).collect::<BTreeMap<_, _>>();
     json!(Profile::ALL.into_iter().map(|p| (p.name(), built(p))).collect::<BTreeMap<_, _>>())
 }
@@ -189,7 +188,7 @@ fn parity(suite: &Suite, results: &[(Slot, Outcome)]) -> Vec<String> {
         out.push("the suite has no mandatory case".to_owned());
     }
     for l in suite.cases.iter().filter(|l| l.case.mandatory) {
-        for (name, _) in l.case.components.iter().filter(|(_, c)| matches!(c.barchan, Some(Barchan::Stand(_)))) {
+        for (name, _) in l.case.builds().iter().filter(|(_, c)| matches!(c.barchan, Some(Barchan::Stand(_)))) {
             out.push(format!("mandatory {} has a Solidity stand-in for Barchan's `{name}`", l.case.id));
         }
     }
@@ -289,7 +288,7 @@ fn markdown(cfg: &Config, report: &Value, suite: &Suite, results: &[(Slot, Outco
         let Some(f) = &o.failure else { continue };
         line(format!("### {}\n\n`{}`: {}\n", at(suite, slot), serde_name(f), f.message.replace('\n', "\n\n")));
         if let Some(d) = &f.first {
-            let action = f.action.as_deref().unwrap_or("compiler output");
+            let action = action(f, d);
             line(format!("- First undeclared difference: step {} `{action}`, {} {}", d.step, observable(d), d.detail));
             line(format!("- Expected ({}): `{}`\n- Observed: `{}`", d.against, shown(&d.expected), shown(&d.observed)));
         }
@@ -328,6 +327,16 @@ fn serde_name(f: &Failure) -> String {
     json!(f.class).as_str().unwrap_or_default().to_owned()
 }
 
+/// What `f`, which `d` shows, happened in.
+fn action<'f>(f: &'f Failure, d: &Difference) -> &'f str {
+    let elsewhere = match d.observable {
+        Observable::Artifact | Observable::Compilation => "compiler output",
+        Observable::Creations => "after the last step",
+        _ => "not run",
+    };
+    f.action.as_deref().unwrap_or(elsewhere)
+}
+
 fn observable(d: &Difference) -> String {
     json!(d.observable).as_str().unwrap_or_default().to_owned()
 }
@@ -340,7 +349,7 @@ fn terminal(cfg: &Config, suite: &Suite, results: &[(Slot, Outcome)], report: &V
         let Some(f) = &o.failure else { continue };
         line(format!("FAIL {}: {}: {}", at(suite, slot), serde_name(f), f.message));
         if let Some(d) = &f.first {
-            let action = f.action.as_deref().unwrap_or("compiler output");
+            let action = action(f, d);
             line(format!("     step {} `{action}`: {} {}", d.step, observable(d), d.detail));
             line(format!("     expected ({}) {}\n     observed {}", d.against, shown(&d.expected), shown(&d.observed)));
         }

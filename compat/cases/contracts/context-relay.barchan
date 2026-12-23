@@ -1,0 +1,11 @@
+// The Relay of context.sol.
+
+interface ISeen {
+    fn look(tag: uint256) external payable -> (address, uint256, address, address, uint256);
+}
+
+contract Relay {
+    fn pass(to: ISeen, tag: uint256) external payable -> (address, uint256, address, address, uint256) {
+        return to.look{value: msg.value - 1}(tag);
+    }
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/writes-delayed-until-return",
+  "title": "A contract that stores nothing until its callee has returned",
+  "capability": "controls.storage",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The first transfer of contracts/callback-sees-updated-state. Both banks end with 70 and 30 and return and log the same themselves. The receiver reads the bank during the call and must see 70 and 30. The late bank still shows it 100 and 0: compiler-disagreement.",
+  "components": {
+    "Bank": {"reference": {"source": "../../../cases/contracts/callback.sol", "contract": "Bank"}, "barchan": {"stand_in": {"source": "LateBank.sol", "contract": "LateBank"}}},
+    "Accepts": {"reference": {"source": "../../../cases/contracts/callback.sol", "contract": "Receiver"}, "barchan": {"reference": true}}
+  },
+  "steps": [
+    {"deploy": "Bank", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Accepts", "from": "a", "types": "(uint256)", "args": ["0"], "expect": {"status": "success", "logs": []}},
+    {"call": "Bank", "from": "a", "signature": "send(address,uint256,bytes)", "args": ["@Accepts", "30", "0x"], "expect": {"status": "success", "logs": [{"emitter": "Bank", "event": "Sent(address indexed,address indexed,uint256)", "args": ["@a", "@Accepts", "30"]}, {"emitter": "Accepts", "event": "Seen(uint256,uint256,bytes32,uint256)", "args": ["70", "30", "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470", "30"]}], "output": "0x", "views": [{"of": "Bank", "signature": "creditOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["70"]}}, {"of": "Bank", "signature": "creditOf(address)", "args": ["@Accepts"], "returns": {"types": "(uint256)", "values": ["30"]}}]}}
+  ]
+}

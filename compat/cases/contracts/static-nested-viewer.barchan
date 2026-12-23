@@ -1,0 +1,14 @@
+// The Viewer of static-nested.sol.
+
+interface IViewed {
+    fn peek(store: address) external view -> uint256;
+    fn poke(store: address) external view -> (bool, bool);
+}
+
+contract Viewer {
+    fn look(middle: IViewed, store: address) external view -> (uint256, bool, bool) {
+        let value = middle.peek(store);
+        let (wrote, logged) = middle.poke(store);
+        return (value, wrote, logged);
+    }
+}

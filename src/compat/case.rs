@@ -65,6 +65,12 @@ pub struct Case {
     /// How the expectations were derived without running either side.
     pub derivation: String,
     pub components: BTreeMap<String, Component>,
+    /// The contracts that a component creates and that a step or an expectation names.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub created: BTreeMap<String, Child>,
+    /// The values of every block, if they are not the suite's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block: Option<Block>,
     /// Every declared difference of the Barchan side.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub differs: Option<Differs>,
@@ -82,6 +88,31 @@ pub struct Case {
     pub pins: Vec<Pin>,
 }
 
+/// What every block of a case has in place of zeros, so that a value which a contract reads can be told from others.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Block {
+    /// `block.basefee` in wei, as a decimal. Each transaction pays exactly this price. It is small enough that no block
+    /// changes it.
+    pub base_fee: String,
+    /// `block.coinbase`, which receives nothing: the base fee is burned and nobody pays more.
+    pub coinbase: String,
+}
+
+impl Block {
+    /// The largest base fee that a block without much gas leaves as it is: a fall by an eighth rounds to nothing.
+    const MAX_BASE_FEE: u64 = 7;
+
+    /// The base fee and the coinbase.
+    pub fn values(&self) -> Result<(u64, Address)> {
+        let fee = self.base_fee.parse().with_context(|| format!("`base_fee` is `{}`", self.base_fee))?;
+        ensure!((1..=Self::MAX_BASE_FEE).contains(&fee), "`base_fee` is {fee}, not 1 to {}", Self::MAX_BASE_FEE);
+        let coinbase = Address::parse(&self.coinbase.to_ascii_lowercase()).context("`coinbase`")?;
+        ensure!(accounts().iter().all(|(_, a)| *a != coinbase), "`coinbase` is an account of the case");
+        Ok((fee, coinbase))
+    }
+}
+
 /// One contract role of a case.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,6 +128,43 @@ pub struct Component {
     /// The slots in which the Barchan implementation stores its state, if they are not the reference's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<Layout>,
+}
+
+/// A contract that a component creates. The runner works out its address from its creator and either a nonce or a salt and
+/// the code that this side's own compiler gives the contract alone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Child {
+    /// The component that creates it.
+    pub by: String,
+    pub reference: Solidity,
+    /// What a Barchan implementation of `by` creates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub barchan: Option<Barchan>,
+    /// The creator's nonce for a `CREATE`. A contract starts with nonce 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<u64>,
+    /// The 32-byte salt of a `CREATE2`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub salt: Option<String>,
+    /// The constructor types and arguments that a salted address depends on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub types: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub args: Vec<Value>,
+}
+
+impl Child {
+    /// It as a component, which is how it is compiled.
+    pub fn component(&self) -> Component {
+        Component {
+            reference: self.reference.clone(),
+            barchan: self.barchan.clone(),
+            gap: None,
+            oracle: None,
+            layout: None,
+        }
+    }
 }
 
 /// A storage layout that differs from the reference's by design. Its words are compared with these pins instead of the
@@ -314,7 +382,9 @@ impl TryFrom<RawPlace> for Place {
             Observable::Views => serde_json::from_value(v).map(Observed::Views),
             Observable::Creations => serde_json::from_value(v).map(Observed::Creations),
             Observable::Artifact => Ok(Observed::Artifact(v)),
-            Observable::Writes | Observable::Compilation => bail!("`differs.at` cannot list {:?}", raw.observable),
+            Observable::Writes | Observable::Code | Observable::Compilation => {
+                bail!("`differs.at` cannot list {:?}", raw.observable)
+            }
         };
         let what = || format!("`differs.at` step {} {:?}: malformed `observed`", raw.step, raw.observable);
         Ok(Place { step: raw.step, observed: observed.with_context(what)? })
@@ -391,6 +461,8 @@ pub enum Observable {
     Balances,
     /// The contracts created inside the step.
     Creations,
+    /// Whether a contract of `created` has the code that its own build gives it.
+    Code,
     /// A tool-output check.
     Artifact,
     /// A compiler's acceptance or diagnostic.
@@ -529,6 +601,9 @@ pub struct Expect {
     pub storage: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub balances: BTreeMap<String, String>,
+    /// Whether each contract of `created` has exactly the code of its own build, or none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub code: BTreeMap<String, bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub views: Vec<ViewCheck>,
 }
@@ -613,6 +688,13 @@ impl Case {
         ensure!(self.schema == CASE_SCHEMA, "`schema` is `{}`, not `{CASE_SCHEMA}`", self.schema);
         ensure!(!self.derivation.trim().is_empty(), "`derivation` is empty");
         self.check_components()?;
+        for (name, c) in &self.created {
+            self.check_created(name, c).with_context(|| format!("created `{name}`"))?;
+        }
+        if let Some(block) = &self.block {
+            ensure!(!self.steps.is_empty(), "only a case with `steps` has a `block`");
+            block.values().context("`block`")?;
+        }
         if let Some(d) = &self.differs {
             self.check_differs(d)?;
         }
@@ -622,6 +704,7 @@ impl Case {
         }
         for p in &self.pins {
             p.expect.check().with_context(|| format!("pin `{}`", p.line))?;
+            ensure!(p.expect.code.is_empty(), "pin `{}`: a scenario has no `created`", p.line);
         }
         for (i, o) in self.outputs.iter().enumerate() {
             self.check_output(o).with_context(|| format!("output {i}"))?;
@@ -646,12 +729,7 @@ impl Case {
     fn check_components(&self) -> Result<()> {
         ensure!(!self.components.is_empty(), "`components` is empty");
         for (name, c) in &self.components {
-            let first = |ch: char| ch.is_ascii_alphabetic();
-            ensure!(
-                name.starts_with(first) && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_'),
-                "component `{name}` is not an identifier"
-            );
-            ensure!(!ACCOUNTS.iter().any(|(a, _)| a == name), "component `{name}` has the name of an account");
+            check_name(name).with_context(|| format!("component `{name}`"))?;
             ensure!(
                 c.barchan.is_some() != c.gap.is_some(),
                 "component `{name}` needs exactly one of `barchan` and `gap`"
@@ -677,6 +755,36 @@ impl Case {
         Ok(())
     }
 
+    fn check_created(&self, name: &str, c: &Child) -> Result<()> {
+        check_name(name)?;
+        ensure!(!self.components.contains_key(name), "has the name of a component");
+        ensure!(self.components.contains_key(&c.by), "no component `{}`", c.by);
+        ensure!(self.compares_steps(), "only a case with `steps` that run beside the reference creates contracts");
+        ensure!(
+            c.barchan.is_some() == self.replaceable().contains(&c.by.as_str()),
+            "`barchan` is given exactly if `{}` has a Barchan implementation",
+            c.by
+        );
+        ensure!(!matches!(c.barchan, Some(Barchan::Peer(_))), "`barchan` names what the implementation creates");
+        ensure!(c.nonce.is_some() != c.salt.is_some(), "exactly one of `nonce` and `salt` is needed");
+        ensure!(c.nonce != Some(0), "a contract creates its first contract with nonce 1");
+        ensure!(c.salt.is_some() || c.types.is_none(), "an address by `nonce` depends on no argument");
+        ensure!(c.types.is_some() || c.args.is_empty(), "`args` need `types`");
+        Ok(())
+    }
+
+    /// Everything that is compiled: the components, then the contracts that they create.
+    pub fn builds(&self) -> Vec<(&str, Component)> {
+        let components = self.components.iter().map(|(n, c)| (n.as_str(), c.clone()));
+        components.chain(self.created.iter().map(|(n, c)| (n.as_str(), c.component()))).collect()
+    }
+
+    /// Whether `name` comes from Barchan when the components in `replaced` do. A contract follows its creator.
+    pub fn takes_barchan(&self, name: &str, replaced: &[String]) -> bool {
+        let source = self.created.get(name).map_or(name, |c| &c.by);
+        replaced.iter().any(|r| r == source)
+    }
+
     /// Checks the `layout` of the component `name`.
     fn check_layout(&self, name: &str, layout: &Layout) -> Result<()> {
         ensure!(!layout.reason.trim().is_empty(), "`layout.reason` is empty");
@@ -693,7 +801,8 @@ impl Case {
             ensure!(seen.insert(p.step), "{} is listed twice", place());
             p.observed.check().with_context(place)?;
             // An earlier deployment of the component has only its address.
-            let own = |n: &String| n == name || n.starts_with("0x");
+            let creates = |n: &String| self.created.get(n).is_some_and(|c| c.by == name);
+            let own = |n: &String| n == name || creates(n) || n.starts_with("0x");
             ensure!(words.keys().all(own), "{} names another component", place());
         }
         Ok(())
@@ -815,7 +924,8 @@ impl Case {
 
     fn check_step(&self, s: &Step) -> Result<()> {
         let (kind, name) = s.target()?;
-        ensure!(self.components.contains_key(name), "no component `{name}`");
+        let created = kind != Kind::Deploy && self.created.contains_key(name);
+        ensure!(created || self.components.contains_key(name), "no component `{name}`");
         match kind {
             Kind::Deploy => {
                 ensure!(s.signature.is_none() && s.calldata.is_none(), "a deployment takes `types` and `args`");
@@ -830,6 +940,9 @@ impl Case {
         if let Some(e) = &s.expect {
             e.check()?;
             ensure!(kind != Kind::Deploy || !e.states_created_code(), "{CREATED_CODE}");
+            if let Some(name) = e.code.keys().find(|n| !self.created.contains_key(*n)) {
+                bail!("`code` is about `{name}`, which `created` does not name");
+            }
         }
         Ok(())
     }
@@ -874,6 +987,15 @@ impl Case {
         out.sort_by_key(Vec::len);
         out
     }
+}
+
+/// Checks the name of a component or of a contract that one creates.
+fn check_name(name: &str) -> Result<()> {
+    let identifier = name.starts_with(|ch: char| ch.is_ascii_alphabetic())
+        && name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
+    ensure!(identifier, "is not an identifier");
+    ensure!(!ACCOUNTS.iter().any(|(a, _)| *a == name), "has the name of an account");
+    Ok(())
 }
 
 /// Why a deployment cannot state its output.
@@ -1035,6 +1157,7 @@ mod tests {
         let word = json!({ "0x00": "0x01" });
         let layout = |reason: &str, at: Value| json!({ "reason": reason, "at": at });
         let stored = |step: usize| json!({ "step": step, "observable": "storage", "observed": { "C": word } });
+        let block = |fee: &str, coinbase: &str| json!({ "base_fee": fee, "coinbase": coinbase });
         let edits = [
             ("/schema", json!("x/1"), "schema"),
             ("/derivation", json!(" "), "derivation"),
@@ -1076,6 +1199,10 @@ mod tests {
                 "past the last one",
             ),
             ("/differs", differs(place("artifact", Value::Null)), "cannot occur"),
+            ("/block", block("0", "0xc0"), "`base_fee` is 0, not 1 to 7"),
+            ("/block", block("8", "0xc0"), "`base_fee` is 8, not 1 to 7"),
+            ("/block", block("7", "0xc0"), "`coinbase`"),
+            ("/block", block("7", ACCOUNTS[0].1), "an account of the case"),
         ];
         for (pointer, value, needle) in edits {
             let mut v = base();
@@ -1091,6 +1218,37 @@ mod tests {
         let mut v = base();
         v["surprise"] = json!(1);
         assert!(format!("{:#}", Case::parse(&v.to_string()).unwrap_err()).contains("surprise"));
+    }
+
+    #[test]
+    fn a_created_contract_follows_its_creator() {
+        let case = |edit: &dyn Fn(&mut Value)| {
+            let mut v = base();
+            v["created"] = json!({ "Kid": {
+                "by": "C", "nonce": 1,
+                "reference": { "source": "x.sol", "contract": "Kid" }, "barchan": { "program": "kid.barchan" } } });
+            v["steps"].as_array_mut().unwrap().push(json!({
+                "view": "Kid", "signature": "f()", "expect": { "code": { "Kid": true } } }));
+            edit(&mut v);
+            Case::parse(&v.to_string()).map_err(|e| format!("{e:#}"))
+        };
+        let c = case(&|_| {}).unwrap();
+        assert_eq!(c.builds().iter().map(|(n, _)| *n).collect::<Vec<_>>(), ["C", "Kid"]);
+        assert!(c.takes_barchan("Kid", &["C".to_owned()]) && !c.takes_barchan("Kid", &[]));
+        let kid =
+            |field: &'static str, value: Value| case(&move |v| v["created"]["Kid"][field] = value.clone()).unwrap_err();
+        assert!(kid("by", json!("D")).contains("no component `D`"));
+        assert!(kid("salt", json!("0x01")).contains("exactly one of `nonce` and `salt`"));
+        assert!(kid("nonce", json!(0)).contains("nonce 1"));
+        assert!(kid("types", json!("(uint256)")).contains("depends on no argument"));
+        assert!(kid("barchan", Value::Null).contains("`barchan` is given exactly if"));
+        assert!(kid("barchan", json!({ "reference": true })).contains("what the implementation creates"));
+        let deploys = case(&|v| v["steps"][0] = json!({ "deploy": "Kid" })).unwrap_err();
+        assert!(deploys.contains("no component `Kid`"));
+        let other = case(&|v| v["steps"][1]["expect"]["code"] = json!({ "C": true })).unwrap_err();
+        assert!(other.contains("which `created` does not name"));
+        let named = case(&|v| v["created"]["C"] = v["created"]["Kid"].clone()).unwrap_err();
+        assert!(named.contains("the name of a component"));
     }
 
     #[test]

@@ -4,7 +4,7 @@
   "title": "delegatecall runs foreign code on the caller's storage and sender",
   "capability": "contracts.control.delegatecall",
   "class": "runtime-failure",
-  "mandatory": false,
+  "mandatory": true,
   "derivation": "The logic writes slot 0 and slot 1 of the executing contract. Through delegatecall that is the proxy: slot 0 becomes 7 and slot 1 the external sender b, while the logic's own slots stay 0. For v = 0 the logic reverts after writing, delegatecall reports false, the proxy reverts with empty data and keeps 7.",
   "components": {
     "C": {
@@ -12,9 +12,8 @@
         "source": "delegatecall-context.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There is no delegatecall in a CONTRACT or a program; delegation and proxies are EVM3."
+      "barchan": {
+        "program": "delegatecall-context.barchan"
       }
     },
     "Logic": {

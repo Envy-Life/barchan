@@ -1,0 +1,27 @@
+// The Entry of dispatch.sol.
+
+contract Entry {
+    event Ran(entry: uint256 indexed, value: uint256, size: uint256);
+
+    constructor() payable {
+        emit Ran(1, msg.value, 0);
+    }
+
+    fn pay(x: uint256) external payable -> uint256 {
+        emit Ran(2, msg.value, msg.data.length);
+        return x;
+    }
+
+    fn plain(x: uint8) external -> uint8 {
+        emit Ran(3, 0, msg.data.length);
+        return x;
+    }
+
+    receive() external payable {
+        emit Ran(4, msg.value, 0);
+    }
+
+    fallback() external payable {
+        emit Ran(5, msg.value, msg.data.length);
+    }
+}

@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "Function, item and extern calls take their arguments by position; only the fields of a struct and of its literal are named (LANG2)."
+        "reason": "Calls take their arguments by position; only the fields of a struct and of its literal are named (LANG2)."
       }
     }
   },

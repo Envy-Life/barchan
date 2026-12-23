@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "There is no inline assembly in a CONTRACT or a program, and no direct opcode access; low-level operations are EVM2."
+        "reason": "A program has no inline assembly. Calls, code, balances and chosen storage slots have forms of their own; other opcodes have none (EVM2)."
       }
     }
   },

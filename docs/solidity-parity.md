@@ -44,7 +44,7 @@ The [current validator](../src/mir/validate.rs) admits distinct scalar and word 
 
 ### EVM · Execution and composability
 
-[RFC 0035](rfcs/0035-evm.md) extends typed token calls to programs that interact with independent peers. Start with the [escrow](../compat/cases/applications/escrow-release-and-refund.json) and the [proxy upgrade](../compat/cases/applications/proxy-upgrade-keeps-storage.json).
+[RFC 0035](rfcs/0035-evm.md) extends typed token calls to programs that interact with independent peers. Start with the [escrow](../compat/cases/applications/escrow-release-and-refund.json) and the [proxy upgrade](../compat/cases/applications/proxy-upgrade-keeps-storage.json). [Its findings](rfc-0035-findings.md) map each acceptance criterion to a case or control.
 
 - **EVM1 · Value and context.** Support payable entry points, receive and fallback dispatch, balances and transaction and block context. A local escrow accepts value, rejects invalid calls and refunds the correct account.
 - **EVM2 · Nested calls.** Cover static and low-level calls, callbacks, return data, error propagation and caught failures. Compare balances, storage and ordered logs after an inner revert and after an outer revert using the [Solidity call semantics](https://docs.soliditylang.org/en/v0.8.30/control-structures.html).

@@ -1,0 +1,13 @@
+contract C {
+    fn f() internal pure -> uint256 {
+        return 1;
+    }
+
+    fn g() external pure -> uint256 {
+        try f() -> (v) {
+            return v;
+        } catch {
+            return 0;
+        }
+    }
+}

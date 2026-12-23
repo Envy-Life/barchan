@@ -1,0 +1,17 @@
+interface IToken {
+    fn transfer(to: address, value: uint256) external -> bool;
+}
+
+contract C {
+    storage paid: uint256;
+
+    event Paid(value: uint256);
+
+    fn pay(token: address, to: address, value: uint256) external -> bool {
+        paid = value;
+        let ok = IToken(token).transfer(to, value);
+        require(ok);
+        emit Paid(value);
+        return ok;
+    }
+}

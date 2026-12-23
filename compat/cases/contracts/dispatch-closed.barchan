@@ -1,0 +1,7 @@
+// The Closed of dispatch.sol.
+
+contract Closed {
+    fn answer() external pure -> uint256 {
+        return 42;
+    }
+}

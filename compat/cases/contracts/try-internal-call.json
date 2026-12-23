@@ -12,13 +12,13 @@
         "source": "try-internal-call.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Barchan has no try statement: a failed external call always reverts the caller (EVM2)."
+      "barchan": {
+        "program": "try-internal-call.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "2536"
+    "reference": "2536",
+    "barchan": "`try` needs one external call or `new`"
   }
 }

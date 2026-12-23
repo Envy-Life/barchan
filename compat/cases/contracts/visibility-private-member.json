@@ -12,13 +12,13 @@
         "source": "visibility-private-member.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A program has visibility, but it cannot call another contract, so there is no instance to take a member from (EVM2). contracts/visibility-private-function covers a private function of a base."
+      "barchan": {
+        "program": "visibility-private-member.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "9582"
+    "reference": "9582",
+    "barchan": "`secret` is not `external` or `public`, so no other contract can call it"
   }
 }

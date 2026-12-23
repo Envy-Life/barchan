@@ -1,0 +1,20 @@
+interface IPeer {
+    fn act(mode: uint256) external -> uint256;
+}
+
+contract C {
+    storage runs: uint256;
+
+    fn run(peer: IPeer, mode: uint256) external -> (uint256, uint256) {
+        runs += 1;
+        try peer.act(mode) -> (v) {
+            return (0, v);
+        } catch Error(reason) {
+            return (1, bytes(reason).length);
+        } catch Panic(code) {
+            return (2, code);
+        } catch (data) {
+            return (3, data.length);
+        }
+    }
+}

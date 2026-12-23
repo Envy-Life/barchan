@@ -1,0 +1,8 @@
+contract C {
+    storage credit: address => uint256;
+
+    fn deposit() external payable -> uint256 {
+        credit[caller] += msg.value;
+        return address(this).balance;
+    }
+}

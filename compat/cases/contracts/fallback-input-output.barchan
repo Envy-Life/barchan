@@ -1,0 +1,9 @@
+contract C {
+    fn known() external pure -> uint256 {
+        return 1;
+    }
+
+    fallback(input: bytes) external -> bytes {
+        return input;
+    }
+}

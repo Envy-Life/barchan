@@ -56,11 +56,40 @@ contract EscrowParty {
         Escrow(escrow).fund{value: msg.value}();
     }
 
+    /// Asks for a payment on behalf of the account that calls this, which the escrow then sees only as the origin.
+    function askRefund(address escrow, address depositor) external {
+        Escrow(escrow).refund(depositor);
+    }
+
+    function askRelease(address escrow, address depositor) external {
+        Escrow(escrow).release(depositor);
+    }
+
     function setOpen(bool open_) external {
         open = open_;
     }
 
     receive() external payable {
         require(open);
+    }
+}
+
+/// A contract account that logs, whenever an escrow pays it, what the escrow still owes `depositor`.
+contract EscrowObserver {
+    event Owed(uint256 deposit);
+
+    address immutable depositor;
+
+    /// The zero address stands for this contract.
+    constructor(address depositor_) {
+        depositor = depositor_ == address(0) ? address(this) : depositor_;
+    }
+
+    function fund(address escrow) external payable {
+        Escrow(escrow).fund{value: msg.value}();
+    }
+
+    receive() external payable {
+        emit Owed(Escrow(msg.sender).deposits(depositor));
     }
 }

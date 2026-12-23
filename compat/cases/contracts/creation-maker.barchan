@@ -1,0 +1,27 @@
+// The Maker of creation.sol.
+import { Child } from "creation-child.barchan";
+
+contract Maker {
+    storage made: uint256;
+
+    fn create(number: uint256) external payable -> Child {
+        let child = new Child{value: msg.value}(number);
+        made += 1;
+        return child;
+    }
+
+    fn create2(salt: bytes32, number: uint256) external payable -> Child {
+        let child = new Child{salt: salt, value: msg.value}(number);
+        made += 1;
+        return child;
+    }
+
+    fn attempt(number: uint256) external payable -> bytes {
+        made += 100;
+        try new Child{value: msg.value}(number) -> (_) {
+            return "";
+        } catch (why) {
+            return why;
+        }
+    }
+}

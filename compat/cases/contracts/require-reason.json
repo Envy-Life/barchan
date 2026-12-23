@@ -8,22 +8,9 @@
   "derivation": "The message is encoded as a call to Error(string): selector 0x08c379a0, offset 32, length 7 and \"unlucky\" padded to 32 bytes. Slot 0 keeps 12.",
   "components": {
     "C": {
-      "reference": {
-        "source": "require-reason.sol",
-        "contract": "C"
-      },
-      "barchan": {
-        "contract": "require-reason.CONTRACT",
-        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
-      }
+      "reference": {"source": "require-reason.sol", "contract": "C"},
+      "barchan": {"program": "require-reason.barchan"}
     }
-  },
-  "differs": {
-    "status": "partial",
-    "reason": "A failed require reverts and undoes the write, but always with empty data (RFC 0001). Revert strings are DATA1.",
-    "at": [
-      { "step": 2, "observable": "output", "observed": "0x" }
-    ]
   },
   "steps": [
     {

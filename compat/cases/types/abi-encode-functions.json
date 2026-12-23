@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2), so encoded data cannot be formed."
+        "reason": "A program has every function of this case but `abi.encodeWithSignature`: a signature is written as a function of an interface, for `abi.encodeCall` (DATA2)."
       }
     }
   },

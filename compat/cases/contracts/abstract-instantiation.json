@@ -12,13 +12,13 @@
         "source": "abstract-instantiation.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A program has abstract contracts, but no contract can create another, so there is no `new` to refuse (EVM3)."
+      "barchan": {
+        "program": "abstract-instantiation.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "4614"
+    "reference": "4614",
+    "barchan": "`Feline` is abstract, so it has no creation code"
   }
 }

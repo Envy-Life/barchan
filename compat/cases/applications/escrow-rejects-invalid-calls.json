@@ -4,12 +4,13 @@
   "title": "An escrow rejects stray ether, wrong callers and a refund its recipient refuses",
   "capability": "applications.escrow",
   "class": "runtime-failure",
-  "mandatory": false,
+  "mandatory": true,
   "derivation": "Solidity contracts: ether with empty calldata reverts when there is no receive or payable fallback function, and a function that is not payable reverts on ether. Funding nothing, refunding as anyone but the arbiter a and refunding a closed Party all fail a require without a message. The last fails after the deposit was cleared, so the 7 wei debt must return. Once Party opens, the same refund pays 7, and a second finds no deposit.",
   "components": {
     "Escrow": {
       "reference": {"source": "escrow.sol", "contract": "Escrow"},
-      "gap": {"status": "missing", "reason": "A payable escrow is EVM1: Barchan has no payable entry points and cannot send ether."}
+      "barchan": {"program": "escrow.barchan"},
+      "layout": {"reason": "The arbiter and the payee are immutables in the reference and storage fields here, because Barchan has no immutables: they take slots 1 and 2, after the deposits. Slot 0 holds the deposits on both sides.", "at": [{"step": 2, "observable": "storage", "observed": {"Escrow": {"0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000001111111111111111111111111111111111111111", "0x0000000000000000000000000000000000000000000000000000000000000002": "@Payee"}}}, {"step": 5, "observable": "storage", "observed": {"Escrow": {"0xe86cb477d89999242c3d3f9b45c53a451a8cba9173ce4d0ceb9e7a9473ff0e88": "0x0000000000000000000000000000000000000000000000000000000000000007"}}}, {"step": 11, "observable": "storage", "observed": {"Escrow": {"0xe86cb477d89999242c3d3f9b45c53a451a8cba9173ce4d0ceb9e7a9473ff0e88": "0x0000000000000000000000000000000000000000000000000000000000000000"}}}]}
     },
     "Payee": {
       "reference": {"source": "escrow.sol", "contract": "EscrowParty"},

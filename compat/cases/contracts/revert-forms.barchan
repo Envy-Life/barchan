@@ -1,10 +1,10 @@
-// revert() is the only form, so the two forms with data lose it.
+error Denied(who: address);
 
 contract C {
     fn run(mode: uint256) external view -> uint256 {
         if mode == 0 { revert(); }
-        if mode == 1 { revert(); }
-        if mode == 2 { revert(); }
+        if mode == 1 { revert("text"); }
+        if mode == 2 { revert Denied(caller); }
         return mode;
     }
 }

@@ -1,4 +1,4 @@
-// RegistryV2 of upgradeable.sol, except that a fee above 10 reverts without the FeeTooHigh error's data.
+// RegistryV2 of upgradeable.sol: the fields of RegistryV1 in the same slots, then the fee at slot 2.
 
 contract RegistryV2 {
     storage private sum: uint256;
@@ -8,13 +8,15 @@ contract RegistryV2 {
     event Credited(account: address indexed, value: uint256);
     event Debited(account: address indexed, value: uint256);
 
+    error FeeTooHigh(fee: uint256, limit: uint256);
+
     fn total() external view -> uint256 { return sum; }
     fn credits(account: address) external view -> uint256 { return credited[account]; }
     fn fee() external view -> uint256 { return charge; }
 
     fn migrate(next: uint256) external {
         charge = next;
-        require(next <= 10);
+        if next > 10 { revert FeeTooHigh(next, 10); }
     }
 
     fn credit(value: uint256) external {

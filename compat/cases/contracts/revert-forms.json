@@ -17,14 +17,6 @@
       }
     }
   },
-  "differs": {
-    "status": "partial",
-    "reason": "revert() matches and every form reverts, but with empty data (RFC 0001). Revert strings and custom errors are DATA1.",
-    "at": [
-      { "step": 3, "observable": "output", "observed": "0x" },
-      { "step": 4, "observable": "output", "observed": "0x" }
-    ]
-  },
   "steps": [
     {
       "deploy": "C",

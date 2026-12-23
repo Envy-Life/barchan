@@ -17,6 +17,8 @@ target/debug/barchan compat --out "$(mktemp -d)" --gate declared   # passes: eve
 target/debug/barchan compat --out "$(mktemp -d)" --gate parity     # fails: mandatory cases are missing
 ```
 
+**Changed since this run.** [RFC 0035](rfc-0035-findings.md) added payable code, `receive` and `fallback`, external and low-level calls, `try`, creation, `DELEGATECALL`, chosen slots, `bytes` and `string` values and custom errors to programs. It replaced most EVM gaps with programs and added cases, some of them mandatory. The counts, tables and digest on this page describe the frozen run and not the suite of today.
+
 ## Totals
 
 The suite has 465 cases for 183 capabilities. 182 are valid programs, 154 expect a runtime failure, 89 expect a compiler to refuse the program, and 40 check tool outputs. A case runs under both solc profiles, once for each set of contracts that Barchan can replace. Each run has one outcome.
@@ -119,7 +121,7 @@ No milestone of the [roadmap](solidity-parity.md) names the features below. Thei
 
 28 cases differ by design. In 12 of them both sides run. In the other 16 only one of the compilers accepts the program:
 
-- **Empty revert data.** Arithmetic in a `CONTRACT` reverts with no data where Solidity returns a panic code ([RFC 0001](rfcs/0001-counter.md)). A `.barchan` program does return the panic code. Custom errors are not available in either, which is a gap and not a choice (`contracts/contract-overflow-empty-data`, `tooling/abi-error-encoding`).
+- **Empty revert data.** Arithmetic in a `CONTRACT` reverts with no data where Solidity returns a panic code ([RFC 0001](rfcs/0001-counter.md)). A `.barchan` program does return the panic code. In this run custom errors were available in neither, which was a gap and not a choice (`contracts/contract-overflow-empty-data`, `tooling/abi-error-encoding`). Programs have them since RFC 0035.
 - **Exact lengths.** A `CONTRACT` refuses trailing bytes in calldata and longer return data from a call (`types/calldata-trailing-bytes`, `exchange/token-trailing-calldata`, `contracts/control-call-long-return`).
 - **Values, not references.** Arrays and structs are copied, so there are no data locations (`types/array-assignment-copies`, `types/struct-assignment-copies`, `types/data-location-required`).
 - **Evaluation order.** Left to right is guaranteed (`types/operand-evaluation-order`).

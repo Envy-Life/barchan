@@ -6,7 +6,7 @@ contract C {
 
     function f() external returns (bool) {
         uint256 start = gasleft();
-        x = start;
+        x = 1;
         return start - gasleft() >= 100;
     }
 }

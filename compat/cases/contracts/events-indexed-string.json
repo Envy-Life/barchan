@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "Event fields are single words; strings and bytes are DATA2."
+        "reason": "Event fields are single words; strings and bytes in events are DATA2."
       }
     }
   },

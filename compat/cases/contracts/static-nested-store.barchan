@@ -1,0 +1,23 @@
+// The Store of static-nested.sol.
+
+contract Store {
+    storage value: uint256;
+
+    event Noted();
+
+    constructor() {
+        value = 5;
+    }
+
+    fn get() external view -> uint256 {
+        return value;
+    }
+
+    fn put(v: uint256) external {
+        value = v;
+    }
+
+    fn note() external {
+        emit Noted();
+    }
+}

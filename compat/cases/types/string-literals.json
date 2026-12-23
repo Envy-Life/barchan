@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) and no string literal."
+        "reason": "A string literal holds the characters between its quotes: it has no escapes, no adjacent parts and no conversion to bytes32 (DATA2)."
       }
     }
   },

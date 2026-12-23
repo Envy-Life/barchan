@@ -4,17 +4,19 @@
   "title": "A factory's first CREATE lands at the address of nonce 1",
   "capability": "applications.factory",
   "class": "valid",
-  "mandatory": false,
+  "mandatory": true,
   "derivation": "EIP-161: a new contract's nonce is 1. A CREATE address is the last 20 bytes of keccak256(rlp([creator, nonce])), and rlp of a 20-byte address and 1 is 0xd6 0x94 address 0x01. The first child lands there. The second uses nonce 2, so it does not.",
   "components": {
     "Factory": {
       "reference": {"source": "factory.sol", "contract": "Factory"},
-      "gap": {"status": "missing", "reason": "Contract creation is EVM3: Barchan has no CREATE or CREATE2."}
+      "barchan": {"program": "factory.barchan"},
+      "layout": {"reason": "The child's value and parent are immutables in the reference and storage fields here, because Barchan has no immutables: they take the child's slots 0 and 1.", "at": [{"step": 1, "observable": "storage", "observed": {"First": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005", "0x0000000000000000000000000000000000000000000000000000000000000001": "@Factory"}}}, {"step": 2, "observable": "storage", "observed": {"Second": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005", "0x0000000000000000000000000000000000000000000000000000000000000001": "@Factory"}}}]}
     }
   },
+  "created": {"First": {"by": "Factory", "reference": {"source": "factory.sol", "contract": "Child"}, "barchan": {"program": "factory-child.barchan"}, "nonce": 1}, "Second": {"by": "Factory", "reference": {"source": "factory.sol", "contract": "Child"}, "barchan": {"program": "factory-child.barchan"}, "nonce": 2}},
   "steps": [
-    {"deploy": "Factory", "from": "a", "expect": {"status": "success", "logs": []}},
-    {"call": "Factory", "from": "a", "signature": "createFirst(uint256)", "args": ["5"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": []}},
-    {"call": "Factory", "from": "a", "signature": "createFirst(uint256)", "args": ["5"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [false]}, "logs": []}}
+    {"deploy": "Factory", "from": "a", "expect": {"status": "success", "logs": [], "code": {"First": false, "Second": false}}},
+    {"call": "Factory", "from": "a", "signature": "createFirst(uint256)", "args": ["5"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [], "views": [{"of": "First", "signature": "value()", "args": [], "returns": {"types": "(uint256)", "values": ["5"]}}, {"of": "First", "signature": "parent()", "args": [], "returns": {"types": "(address)", "values": ["@Factory"]}}], "code": {"First": true, "Second": false}}},
+    {"call": "Factory", "from": "a", "signature": "createFirst(uint256)", "args": ["5"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [false]}, "logs": [], "views": [{"of": "Second", "signature": "value()", "args": [], "returns": {"types": "(uint256)", "values": ["5"]}}, {"of": "Second", "signature": "parent()", "args": [], "returns": {"types": "(address)", "values": ["@Factory"]}}], "code": {"First": true, "Second": true}}}
   ]
 }

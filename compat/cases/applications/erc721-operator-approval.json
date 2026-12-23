@@ -9,7 +9,7 @@
   "components": {
     "Token": {
       "reference": {"source": "collectible.sol", "contract": "Collectible"},
-      "gap": {"status": "missing", "reason": "ERC-721 is LIB2. Its safe transfers need dynamic bytes (DATA2) and a call to the recipient (EVM2), which programs lack. erc721-without-callbacks covers the rest."}
+      "gap": {"status": "missing", "reason": "ERC-721 is LIB2, and its safe transfers are not written yet. A program can now take their bytes and call the recipient. erc721-without-callbacks covers the rest."}
     }
   },
   "steps": [

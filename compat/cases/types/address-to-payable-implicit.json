@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "There is one address type and no payable distinction, because a program cannot send Ether (EVM1). So Barchan cannot make this check."
+        "reason": "There is one address type, and every address can be sent Ether by a call with a value (EVM1). So Barchan cannot make this check."
       }
     }
   },

@@ -1,0 +1,3 @@
+abstract contract Feline {
+    fn utterance() public virtual -> bytes32;
+}

@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A Barchan library is never deployed, so its functions have no selectors (EVM3), and no function has a `.selector` member (DATA1)."
+        "reason": "A Barchan library is never deployed, so its functions have no selectors (EVM3)."
       }
     }
   },

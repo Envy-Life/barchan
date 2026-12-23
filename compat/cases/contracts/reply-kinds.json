@@ -1,0 +1,43 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/reply-kinds",
+  "title": "No code, no data, malformed data and a revert are told apart",
+  "capability": "contracts.control.external-calls",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "The language reference: a typed call first checks that the target has code, and then decodes the reply, of which extra bytes are ignored. So a missing account, an empty reply where a word is due, 31 bytes, and 2 as a bool each revert the caller with empty data. try catches only a failure of the call itself, not these. A function without results accepts an empty reply and a longer one. A low-level call does none of this: an account without code and an empty reply are both a success with no data, and 31 bytes come back as they are. The bytes 0x010203 of a revert reach the caller of a typed call, catch and call unchanged. `asked` counts the calls of attempt, low and relay that did not revert.",
+  "components": {
+    "Peer": {"reference": {"source": "replies.sol", "contract": "Peer"}, "barchan": {"reference": true}},
+    "Asker": {"reference": {"source": "replies.sol", "contract": "Asker"}, "barchan": {"program": "replies.barchan"}}
+  },
+  "steps": [
+    {"deploy": "Peer", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Asker", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Asker", "from": "a", "signature": "number(address,uint256)", "args": ["@Peer", "0"], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256)", "values": ["7"]}}},
+    {"call": "Asker", "from": "a", "signature": "number(address,uint256)", "args": ["@Peer", "3"], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256)", "values": ["7"]}}, "note": "three words"},
+    {"call": "Asker", "from": "a", "signature": "number(address,uint256)", "args": ["@Peer", "1"], "expect": {"status": "revert"}},
+    {"call": "Asker", "from": "a", "signature": "number(address,uint256)", "args": ["@Peer", "2"], "expect": {"status": "revert"}},
+    {"call": "Asker", "from": "a", "signature": "number(address,uint256)", "args": ["@Peer", "5"], "expect": {"status": "revert", "output": "0x010203"}},
+    {"call": "Asker", "from": "a", "signature": "number(address,uint256)", "args": ["@Peer", "6"], "expect": {"status": "revert"}},
+    {"call": "Asker", "from": "a", "signature": "number(address,uint256)", "args": ["@c", "0"], "expect": {"status": "revert"}},
+    {"call": "Asker", "from": "a", "signature": "flag(address,uint256)", "args": ["@Peer", "4"], "expect": {"status": "revert"}},
+    {"call": "Asker", "from": "a", "signature": "nothing(address,uint256)", "args": ["@Peer", "1"], "expect": {"status": "success", "logs": [], "output": "0x"}},
+    {"call": "Asker", "from": "a", "signature": "nothing(address,uint256)", "args": ["@Peer", "0"], "expect": {"status": "success", "logs": [], "output": "0x"}},
+    {"call": "Asker", "from": "a", "signature": "nothing(address,uint256)", "args": ["@Peer", "5"], "expect": {"status": "revert", "output": "0x010203"}},
+    {"call": "Asker", "from": "a", "signature": "nothing(address,uint256)", "args": ["@c", "1"], "expect": {"status": "revert"}},
+    {"call": "Asker", "from": "a", "signature": "attempt(address,uint256)", "args": ["@Peer", "0"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool,uint256,bytes)", "values": [true, "7", "0x"]}, "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"}}}},
+    {"call": "Asker", "from": "a", "signature": "attempt(address,uint256)", "args": ["@Peer", "5"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool,uint256,bytes)", "values": [false, "0", "0x010203"]}, "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002"}}}},
+    {"call": "Asker", "from": "a", "signature": "attempt(address,uint256)", "args": ["@Peer", "6"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool,uint256,bytes)", "values": [false, "0", "0x"]}, "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"}}}},
+    {"call": "Asker", "from": "a", "signature": "attempt(address,uint256)", "args": ["@Peer", "1"], "expect": {"status": "revert", "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"}}}},
+    {"call": "Asker", "from": "a", "signature": "attempt(address,uint256)", "args": ["@Peer", "2"], "expect": {"status": "revert", "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"}}}},
+    {"call": "Asker", "from": "a", "signature": "attempt(address,uint256)", "args": ["@c", "0"], "expect": {"status": "revert", "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"}}}},
+    {"call": "Asker", "from": "a", "signature": "low(address,uint256)", "args": ["@Peer", "1"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool,bytes)", "values": [true, "0x"]}, "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000004"}}}},
+    {"call": "Asker", "from": "a", "signature": "low(address,uint256)", "args": ["@Peer", "2"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool,bytes)", "values": [true, "0x00000000000000000000000000000000000000000000000000000000000000"]}, "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"}}}},
+    {"call": "Asker", "from": "a", "signature": "low(address,uint256)", "args": ["@Peer", "5"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool,bytes)", "values": [false, "0x010203"]}, "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"}}}},
+    {"call": "Asker", "from": "a", "signature": "low(address,uint256)", "args": ["@Peer", "6"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool,bytes)", "values": [false, "0x"]}, "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007"}}}},
+    {"call": "Asker", "from": "a", "signature": "low(address,uint256)", "args": ["@c", "0"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool,bytes)", "values": [true, "0x"]}, "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000008"}}}},
+    {"call": "Asker", "from": "a", "signature": "relay(address,uint256)", "args": ["@Peer", "5"], "expect": {"status": "revert", "output": "0x010203", "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000008"}}}},
+    {"call": "Asker", "from": "a", "signature": "relay(address,uint256)", "args": ["@Peer", "6"], "expect": {"status": "revert", "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000008"}}}},
+    {"call": "Asker", "from": "a", "signature": "relay(address,uint256)", "args": ["@Peer", "0"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bytes)", "values": ["0x0000000000000000000000000000000000000000000000000000000000000007"]}, "storage": {"Asker": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"}}}}
+  ]
+}

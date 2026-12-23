@@ -1,0 +1,5 @@
+contract C {
+    fn amount() external -> uint256 {
+        return msg.value;
+    }
+}

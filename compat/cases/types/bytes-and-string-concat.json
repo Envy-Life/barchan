@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2), so there is nothing to concatenate."
+        "reason": "Programs have bytes and strings but no `concat` (DATA2). `abi.encodePacked` joins bytes."
       }
     }
   },

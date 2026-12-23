@@ -1,0 +1,3 @@
+contract PayableFunction {
+    fn pay() external payable {}
+}

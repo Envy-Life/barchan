@@ -4,28 +4,28 @@
   "title": "The JSON ABI describes payable, receive and fallback entry points",
   "capability": "tooling.abi-ether",
   "class": "tool-output",
-  "mandatory": false,
+  "mandatory": true,
   "derivation": "ABI specification, JSON: stateMutability is payable for a function or constructor that accepts ether. receive and fallback have no name, inputs or outputs, so type and stateMutability are their only fields, even for a fallback that takes and returns bytes. receive must be payable; fallback is nonpayable unless declared otherwise. Each contract has one entry.",
   "components": {
     "PayableFunction": {
       "reference": {"source": "abi-ether.sol", "contract": "PayableFunction"},
-      "gap": {"status": "missing", "reason": "Neither language has payable functions or constructors, or a receive or fallback function (EVM1)."}
+      "barchan": {"program": "abi-ether-function.barchan"}
     },
     "PayableConstructor": {
       "reference": {"source": "abi-ether.sol", "contract": "PayableConstructor"},
-      "gap": {"status": "missing", "reason": "Neither language has payable functions or constructors, or a receive or fallback function (EVM1)."}
+      "barchan": {"program": "abi-ether-constructor.barchan"}
     },
     "Receiver": {
       "reference": {"source": "abi-ether.sol", "contract": "Receiver"},
-      "gap": {"status": "missing", "reason": "Neither language has payable functions or constructors, or a receive or fallback function (EVM1)."}
+      "barchan": {"program": "abi-ether-receive.barchan"}
     },
     "Fallback": {
       "reference": {"source": "abi-ether.sol", "contract": "Fallback"},
-      "gap": {"status": "missing", "reason": "Neither language has payable functions or constructors, or a receive or fallback function (EVM1)."}
+      "barchan": {"program": "abi-ether-fallback.barchan"}
     },
     "PayableFallback": {
       "reference": {"source": "abi-ether.sol", "contract": "PayableFallback"},
-      "gap": {"status": "missing", "reason": "Neither language has payable functions or constructors, or a receive or fallback function (EVM1)."}
+      "barchan": {"program": "abi-ether-payable-fallback.barchan"}
     }
   },
   "outputs": [

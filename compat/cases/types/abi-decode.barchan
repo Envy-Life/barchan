@@ -1,0 +1,6 @@
+contract C {
+    fn decode(data: bytes) external pure -> (uint256, bool) {
+        let (x, y) = abi.decode(data, uint256, bool);
+        return (x, y);
+    }
+}

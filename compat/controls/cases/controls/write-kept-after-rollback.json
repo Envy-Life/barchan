@@ -1,0 +1,19 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/write-kept-after-rollback",
+  "title": "A caught failure whose write stays",
+  "capability": "controls.storage",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "put(13) stores 13 and then fails, so 13 must be gone and 5 back, while the caller's own count of 2 stays. The other caller returns the same false and counts the same, but leaves 13 behind: compiler-disagreement.",
+  "components": {
+    "Catcher": {"reference": {"source": "Rollback.sol", "contract": "Catcher"}, "barchan": {"stand_in": {"source": "Rollback.sol", "contract": "LeakyCatcher"}}},
+    "Shelf": {"reference": {"source": "Rollback.sol", "contract": "Shelf"}, "barchan": {"reference": true}}
+  },
+  "steps": [
+    {"deploy": "Catcher", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Shelf", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Catcher", "from": "a", "signature": "attempt(address,uint256)", "args": ["@Shelf", "5"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool)", "values": [true]}, "storage": {"Catcher": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"}, "Shelf": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"}}}},
+    {"call": "Catcher", "from": "a", "signature": "attempt(address,uint256)", "args": ["@Shelf", "13"], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool)", "values": [false]}, "storage": {"Catcher": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002"}, "Shelf": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"}}}}
+  ]
+}

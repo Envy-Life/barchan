@@ -1,0 +1,9 @@
+interface IPeer {
+    fn info() external payable -> uint256;
+}
+
+contract C {
+    fn feed(peer: IPeer) external payable -> uint256 {
+        return peer.info{value: 10, gas: 80000}();
+    }
+}

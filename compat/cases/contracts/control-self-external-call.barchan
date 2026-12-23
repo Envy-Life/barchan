@@ -1,0 +1,9 @@
+contract C {
+    fn who() public view -> address {
+        return caller;
+    }
+
+    fn both() external view -> (address, address) {
+        return (who(), this.who());
+    }
+}

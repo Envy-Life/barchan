@@ -1,0 +1,3 @@
+contract PayableConstructor {
+    constructor() payable {}
+}

@@ -1,0 +1,13 @@
+// The Implementation of proxy-context.sol.
+
+contract Implementation {
+    storage calls: uint256;
+
+    event Ran(self: address indexed, sender: address indexed, value: uint256, balance: uint256);
+
+    fn run() external payable -> (address, address, uint256) {
+        calls += 1;
+        emit Ran(address(this), caller, msg.value, address(this).balance);
+        return (address(this), caller, calls);
+    }
+}

@@ -1,0 +1,9 @@
+contract C {
+    storage private sent: uint256;
+
+    constructor() payable {
+        sent = msg.value;
+    }
+
+    fn received() external view -> uint256 { return sent; }
+}

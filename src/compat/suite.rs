@@ -224,8 +224,8 @@ fn digests(root: &Path, examples: &Path, cases: &[Loaded]) -> Result<BTreeMap<St
         let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
         out.insert(relative(root, &path), sha256_hex(&bytes));
     }
-    let sources =
-        cases.iter().flat_map(|l| l.case.components.values().flat_map(|c| build::sources(&l.dir, examples, c)));
+    let built = |l: &Loaded| l.case.builds().into_iter().map(|(_, c)| c).collect::<Vec<_>>();
+    let sources = cases.iter().flat_map(|l| built(l).into_iter().flat_map(|c| build::sources(&l.dir, examples, &c)));
     let scenarios = cases.iter().filter_map(|l| Some(build::normalize(&l.dir.join(l.case.scenario.as_ref()?))));
     for path in sources.chain(scenarios) {
         // A missing source is an error of its case's build, and leaves the freeze short of it.

@@ -12,9 +12,8 @@
         "source": "creation-payable-constructor.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Constructors reject value: neither a CONTRACT nor a program has a payable constructor or can read the value sent (EVM1)."
+      "barchan": {
+        "program": "creation-payable-constructor.barchan"
       }
     }
   },

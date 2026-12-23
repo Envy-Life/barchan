@@ -9,8 +9,8 @@
   "components": {
     "C": {
       "reference": {"source": "abi-packed-struct.sol", "contract": "Packer"},
-      "gap": {"status": "missing", "reason": "Programs have no byte strings, so they have no packed encoding (DATA2)."}
+      "barchan": {"program": "abi-packed-struct.barchan"}
     }
   },
-  "rejects": {"reference": "9578"}
+  "rejects": {"reference": "9578", "barchan": "a `Pair` cannot be encoded"}
 }

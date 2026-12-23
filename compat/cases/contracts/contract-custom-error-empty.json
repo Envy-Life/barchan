@@ -1,0 +1,98 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/contract-custom-error-empty",
+  "title": "A CONTRACT refuses a transfer without a custom error",
+  "capability": "contracts.custom-errors",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "a starts with 100 and sends 60, which leaves 40 and 60. A transfer of 41 then reverts with the selector of InsufficientBalance(uint256,uint256) followed by available 40 and required 41, and both balances stay. A transfer to oneself fails a require without a message, so its data is empty.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "errors-custom-transfer.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "errors-custom-transfer.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A CONTRACT reverts with empty data by design (RFC 0001) and declares no errors. A program does: contracts/errors-custom-transfer.",
+    "at": [
+      {
+        "step": 2,
+        "observable": "output",
+        "observed": "0x"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@b",
+        "60"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0xf043c50fe795c69f30b8ff78b84032dc53a9d87ca283ae10a1dacfbb648e83ef": "0x0000000000000000000000000000000000000000000000000000000000000028",
+            "0x5dc23d282f0aa922615cfb50d0e204dc9c050cee2b11e216fa5040efe2416e64": "0x000000000000000000000000000000000000000000000000000000000000003c"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@b",
+        "41"
+      ],
+      "expect": {
+        "status": "revert",
+        "error": {
+          "signature": "InsufficientBalance(uint256,uint256)",
+          "args": [
+            "40",
+            "41"
+          ]
+        },
+        "storage": {
+          "C": {
+            "0xf043c50fe795c69f30b8ff78b84032dc53a9d87ca283ae10a1dacfbb648e83ef": "0x0000000000000000000000000000000000000000000000000000000000000028",
+            "0x5dc23d282f0aa922615cfb50d0e204dc9c050cee2b11e216fa5040efe2416e64": "0x000000000000000000000000000000000000000000000000000000000000003c"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@a",
+        "1"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

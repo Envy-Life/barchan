@@ -1,0 +1,11 @@
+// The Echo of dispatch.sol.
+
+contract Echo {
+    fn twice(x: uint256) external pure -> uint256 {
+        return 2 * x;
+    }
+
+    fallback(input: bytes) external -> bytes {
+        return input;
+    }
+}

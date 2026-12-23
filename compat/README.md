@@ -152,6 +152,36 @@ A case with a gap runs only its reference. It counts as `missing`, never as a pa
 
 A case about behavior, such as a balance or a revert, is met by any Barchan source that behaves so. A case about a language feature, such as inheritance or a loop, is met only by Barchan's own form of that feature. If Barchan reaches the result only by writing the feature out by hand, the case is a gap; a second case with a behavioral title may record the result. When Barchan has only part of what a case asks for, keep the case as a gap and add a narrower one.
 
+### Created contracts
+
+A contract that a component creates has no deployment of its own. Name it in `created`, beside `components`:
+
+```json
+"created": {
+  "Kid": {
+    "by": "Factory",
+    "reference": { "source": "factory.sol", "contract": "Child" },
+    "barchan": { "program": "child.barchan" },
+    "salt": "0x0000000000000000000000000000000000000000000000000000000000000001",
+    "types": "(uint256)",
+    "args": ["5"]
+  }
+}
+```
+
+`by` is the component that creates it. Give `barchan` exactly if that component has a Barchan implementation: whichever language the creator is in, its child is in too. Then give one of:
+
+- `nonce`, for a `CREATE`: the creator's nonce at that moment. A contract starts at 1, and a creation whose constructor fails uses up its nonce if the creator goes on.
+- `salt`, for a `CREATE2`, with the `types` and `args` of the constructor if it has any.
+
+The runner works out the address itself, from the creator and the nonce ([EIP-161](https://eips.ethereum.org/EIPS/eip-161)) or from the salt and the creation code of this side's own build with its arguments ([EIP-1014](https://eips.ethereum.org/EIPS/eip-1014)). It asks neither the contract nor the node.
+
+Some step must then try to create a contract at exactly that address. Otherwise the name stands for an address where nothing was ever going to be, and `"code": { "Kid": false }` would hold for a mistaken argument as well. So the runner reads each attempt from the trace of the transaction, those that failed or were undone too. It works out the address of each from what the creator gave the EVM: its nonce, or the salt and the initialization code. A name without an attempt fails as a difference in `creations` after the last step, which `differs` cannot excuse. An attempt inside a view does not count.
+
+The name then works like that of a component in `"@Kid"`, `storage`, `balances`, `code`, `views`, the emitter of a log, and the target of a later `call` or `view`. The creator's `layout` pins the slots of its children too.
+
+A salted child has another address on each side if its code differs. The two sides therefore compare it by name wherever a log, an output or a stored word holds its address. An address that is hashed, as the key of a mapping is, cannot be found this way, so a case must not depend on one.
+
 ### Declared differences
 
 `differs` declares how Barchan departs from the reference. `status` is `partial` or `deliberately-different`, and `reason` must explain every place. When a case has several replaceable components, `component` names the one that differs, and only substitutions that replace it must differ. Exactly one of three fields says what the departure is.
@@ -170,6 +200,8 @@ A case about behavior, such as a balance or a revert, is met by any Barchan sour
 | `creations` | every contract created inside the step, in order: `[{ "by": "C" }]`, with `"empty": true` for one without code |
 | `artifact` | the value at the pointer, or null without one. `step` counts the checks of `outputs` |
 
+`code` is not in this table: a created contract without the code of its own build is always a failure.
+
 A run goes on after a difference, so list what follows from it too: a call that reverts by design also lacks its output, its logs and its writes.
 
 **`refuses`**: Barchan refuses by design what the reference compiles. It quotes the diagnostic, such as `"refuses": "\`f\` must return a value on every path"`. The reference still runs and must meet every step.
@@ -184,13 +216,13 @@ After every step the runner compares the two sides, even where `expect` is silen
 
 - **Storage.** The word in each slot that either side wrote in that step, by component and slot, or by address for a contract that no step deployed.
 - **Balances.** The wei of each account, each component and each other address that wrote storage, was created or was sent wei. Only the zero address is left out, because it collects the gas fees. What a sender paid for gas is added back.
-- **Creations.** The creator of each contract that was created inside the step, in order, and whether it has any code after the step: one whose constructor returned none, or that destroyed itself in the step, has not. A deployment by the step itself must have code on both sides or on neither. The code, and the address of a contract that nothing stores, logs, returns or pays, are not compared.
+- **Creations.** The creator of each contract that was created inside the step, in order, and whether it has any code after the step: one whose constructor returned none, or that destroyed itself in the step, has not. A deployment by the step itself must have code on both sides or on neither. The code, and the address of a contract that nothing stores, logs, returns or pays, are not compared. To check them, [name the contract](#created-contracts) and expect its `code`.
 
 A `view` step is an `eth_call`, so nothing that it does lasts. The runner reads from its trace what it would log, store, pay and create, and compares that in the same way: a view that writes beside one that does not is a difference, and two that write the same agree. As in a transaction, storing the word that a slot already holds changes nothing.
 
-Both sides send the same transactions from the same accounts, so components have the same addresses on both, and so do contracts that they create by nonce. A stored address compares as it is. A `CREATE2` child has another address if its code differs, which is a difference to declare.
+Both sides send the same transactions from the same accounts, so components have the same addresses on both, and so do contracts that they create by nonce. A stored address compares as it is. A `CREATE2` child has another address if its code differs, so [name it](#created-contracts) to compare it.
 
-Both sides see the same block numbers and times: `block.timestamp` is 1735689600 (2025-01-01) before the first step and one more in each block, so a transaction sees that plus the number of transactions so far, itself included. Gas is free, so `block.basefee` and `tx.gasprice` are 0. `block.prevrandao`, the hash of a block and `gasleft()` differ from run to run or between the sides, so no case may return, log or store them.
+Both sides see the same block numbers and times: `block.timestamp` is 1735689600 (2025-01-01) before the first step and one more in each block, so a transaction sees that plus the number of transactions so far, itself included. Gas is free, so `block.basefee` and `tx.gasprice` are 0, and so is `block.coinbase`. A case that must tell these values apart gives [`block`](#block-values). `block.prevrandao`, the hash of a block and `gasleft()` differ from run to run or between the sides, so no case may return, log or store them. A Solidity peer can read them again in the same transaction and compare, as in [`block-values-direct-and-forwarded`](cases/types/block-values-direct-and-forwarded.json).
 
 A Barchan implementation can meet a case with its state in other slots. A `.barchan` program, for example, gives each field a whole slot where Solidity packs small ones. Declare that on the component, with every slot that it writes in each step, views included, and the word that it leaves there, in the form of a `storage` place of `differs`:
 
@@ -204,6 +236,10 @@ A Barchan implementation can meet a case with its state in other slots. A `.barc
 While the component is replaced, its writes are compared with these pins instead of the reference's words. A written slot that is not pinned, a pinned slot that is not written and another word each fail, and `differs` cannot excuse them. List a slot even if the step stores the word that it already holds. Derive the pins from the storage rules in [`docs/language.md`](../docs/language.md), never from a run: `cast index uint256 5 1` gives the slot of key 5 in a mapping at slot 1. For an earlier deployment of the component, give its address in place of its name.
 
 A case with a `layout` also needs a view, which shows that both sides read the same values back from their own slots. `expect.storage` still holds and needs `differs` if it fails. The report lists every such component. A `layout` whose words are the reference's is a `stale-declaration`. An exchange scenario takes no `layout` and no `differs`, because its model predicts every step.
+
+### Block values
+
+`"block": { "base_fee": "7", "coinbase": "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0" }` beside `components` gives every block of the case these values in place of 0. Both fields are needed. The base fee is 1 to 7 wei: a larger one would fall from block to block. Every transaction pays exactly the base fee, so there `tx.gasprice` is the base fee too. In a `view` step it is 0, because an `eth_call` names no price. The coinbase is not one of the accounts and receives nothing. Each side runs on a node of its own, because no snapshot restores these values.
 
 ### Steps
 
@@ -227,8 +263,9 @@ An argument is a decimal string for an integer (`"-1"` for a signed one), `0x…
 | `output` | the exact return or revert data in hex |
 | `panic`, `reason`, `error` | the exact revert data: `Panic(uint256)` with this code, `Error(string)` with this text, or `{ "signature": "E(uint256)", "args": […] }` |
 | `logs` | every log in order, none if omitted: `{ "emitter": "C", "event": "Transfer(address indexed,address indexed,uint256)", "args": […] }`, or `{ "emitter": "C", "topics": […], "data": "0x…" }` |
-| `storage` | `{ "C": { "0x<32-byte slot>": "0x<32-byte word>" } }` after the step |
+| `storage` | `{ "C": { "0x<32-byte slot>": "0x<32-byte word>" } }` after the step. A word may be `"@Name"` for an address |
 | `balances` | `{ "C": "<wei>" }` after the step |
+| `code` | `{ "Kid": true }` if this [created contract](#created-contracts) has exactly the runtime code of its own build, whatever its immutables hold, or `false` if its address has no code |
 | `views` | `[ { "of": "C", "signature": "f(uint256)", "args": […], "returns": { "types": "(…)", "values": […] } } ]`, called after the step. None may [change the state](#gas) |
 
 A success that names no data field leaves its return data open, but both sides must still agree on it. A successful deployment cannot name one, because its output is its code. A revert that names no data field must return empty data. A reverted step must log nothing.

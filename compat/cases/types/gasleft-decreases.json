@@ -12,9 +12,8 @@
         "source": "gasleft-decreases.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Neither a program nor CONTRACT can read the remaining gas (EVM1)."
+      "barchan": {
+        "program": "gasleft-decreases.barchan"
       }
     }
   },

@@ -1,0 +1,5 @@
+contract C {
+    fn f() external pure -> string {
+        return "café";
+    }
+}

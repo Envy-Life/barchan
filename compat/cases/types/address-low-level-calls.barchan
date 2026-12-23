@@ -1,0 +1,36 @@
+interface ITarget {
+    fn set(v: uint256) external -> uint256;
+    fn fail() external pure;
+}
+
+contract C {
+    storage private held: uint256;
+
+    fn x() external view -> uint256 { return held; }
+
+    fn viaCall(t: address, v: uint256) external -> (bool, uint256) {
+        let (ok, data) = t.call(abi.encodeCall(ITarget.set, v));
+        return (ok, abi.decode(data, uint256));
+    }
+
+    fn viaDelegate(t: address, v: uint256) external -> bool {
+        let (ok, _) = t.delegatecall(abi.encodeCall(ITarget.set, v));
+        return ok;
+    }
+
+    fn viaStatic(t: address, v: uint256) external view -> (bool, uint256) {
+        let (ok, data) = t.staticcall{gas: 50000}(abi.encodeCall(ITarget.set, v));
+        return (ok, data.length);
+    }
+
+    fn failure(t: address) external -> (bool, bool) {
+        let (ok, data) = t.call(abi.encodeCall(ITarget.fail));
+        let selector = bytes4(keccak256("Error(string)"));
+        return (ok, keccak256(data) == keccak256(abi.encodeWithSelector(selector, "no")));
+    }
+
+    fn toNobody(t: address) external -> (bool, uint256) {
+        let (ok, data) = t.call("");
+        return (ok, data.length);
+    }
+}

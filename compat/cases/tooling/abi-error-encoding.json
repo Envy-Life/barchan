@@ -12,7 +12,6 @@
       "barchan": {"program": "abi-error-encoding.barchan"}
     }
   },
-  "differs": {"status": "partial", "reason": "A program has no custom errors yet (DATA1), so its refusal carries no data.", "at": [{"step": 2, "observable": "output", "observed": "0x"}]},
   "steps": [
     {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
     {"view": "Token", "from": "a", "signature": "transfer(address,uint256)", "args": ["@b", "0"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": []}},

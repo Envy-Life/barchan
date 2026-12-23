@@ -12,9 +12,8 @@
         "source": "ecrecover.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "No precompile is reachable from a program or from CONTRACT (EVM2)."
+      "barchan": {
+        "program": "ecrecover.barchan"
       }
     }
   },

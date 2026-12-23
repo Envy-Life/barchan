@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/wrong-refund-recipient",
+  "title": "A refund that reaches another account than the depositor",
+  "capability": "controls.storage",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The steps are those of applications/escrow-release-and-refund up to the refund. The other escrow clears the same debt, logs the same refund and also ends with 5 wei, but pays the 7 wei of Party to c, who only paid for the call. Only the balances of the recipients show it: compiler-disagreement.",
+  "components": {
+    "Escrow": {"reference": {"source": "../../../cases/applications/escrow.sol", "contract": "Escrow"}, "barchan": {"stand_in": {"source": "MisdirectedEscrow.sol", "contract": "MisdirectedEscrow"}}},
+    "Payee": {"reference": {"source": "../../../cases/applications/escrow.sol", "contract": "EscrowParty"}, "barchan": {"reference": true}},
+    "Party": {"reference": {"source": "../../../cases/applications/escrow.sol", "contract": "EscrowParty"}, "barchan": {"reference": true}}
+  },
+  "steps": [
+    {"deploy": "Payee", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Party", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Escrow", "from": "a", "types": "(address,address)", "args": ["@a", "@Payee"], "expect": {"status": "success", "logs": []}},
+    {"call": "Escrow", "from": "b", "signature": "fund()", "args": [], "value": "5", "expect": {"status": "success", "logs": [{"emitter": "Escrow", "event": "Funded(address indexed,uint256)", "args": ["@b", "5"]}], "output": "0x", "balances": {"Escrow": "5", "Party": "0", "Payee": "0"}}},
+    {"call": "Party", "from": "c", "signature": "fund(address)", "args": ["@Escrow"], "value": "7", "expect": {"status": "success", "logs": [{"emitter": "Escrow", "event": "Funded(address indexed,uint256)", "args": ["@Party", "7"]}], "output": "0x", "balances": {"Escrow": "12", "Party": "0", "Payee": "0"}, "views": [{"of": "Escrow", "signature": "deposits(address)", "args": ["@Party"], "returns": {"types": "(uint256)", "values": ["7"]}}, {"of": "Escrow", "signature": "deposits(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Escrow", "from": "a", "signature": "refund(address)", "args": ["@Party"], "expect": {"status": "success", "logs": [{"emitter": "Escrow", "event": "Refunded(address indexed,uint256)", "args": ["@Party", "7"]}], "output": "0x", "balances": {"Escrow": "5", "Party": "7", "Payee": "0"}}}
+  ]
+}

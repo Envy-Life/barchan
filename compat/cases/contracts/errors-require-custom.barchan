@@ -1,0 +1,8 @@
+error TooLow(value: uint256);
+
+contract C {
+    fn check(v: uint256) external pure -> uint256 {
+        require(v > 10, TooLow(v));
+        return v;
+    }
+}

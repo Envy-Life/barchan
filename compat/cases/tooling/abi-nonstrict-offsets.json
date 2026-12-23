@@ -9,7 +9,7 @@
   "components": {
     "C": {
       "reference": {"source": "abi-nonstrict.sol", "contract": "Decoder"},
-      "gap": {"status": "missing", "reason": "An entry point takes and returns words only: arrays, bytes and strings in the interface are DATA2."}
+      "barchan": {"program": "abi-nonstrict.barchan"}
     }
   },
   "steps": [

@@ -1,0 +1,7 @@
+contract C {
+    storage calls: uint256;
+
+    fallback() external {
+        calls += 1;
+    }
+}

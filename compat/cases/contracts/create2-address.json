@@ -4,7 +4,7 @@
   "title": "A salted creation has a predictable address and cannot repeat",
   "capability": "contracts.control.create2",
   "class": "runtime-failure",
-  "mandatory": false,
+  "mandatory": true,
   "derivation": "The address must be the low 20 bytes of keccak256(0xff . factory . salt . keccak256(creation code . arguments)), which the contract computes itself, so make returns true. A second creation with the same salt and arguments hits an occupied address, creation fails without data and new reverts empty. Another salt works.",
   "components": {
     "C": {
@@ -12,10 +12,41 @@
         "source": "create2-address.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A contract cannot create another; CREATE and CREATE2 are EVM3."
+      "barchan": {
+        "program": "create2-address.barchan"
       }
+    }
+  },
+  "created": {
+    "One": {
+      "by": "C",
+      "reference": {
+        "source": "create2-address.sol",
+        "contract": "Child"
+      },
+      "barchan": {
+        "program": "create2-address.child.barchan"
+      },
+      "salt": "0x0000000000000000000000000000000000000000000000000000000000000001",
+      "types": "(uint256)",
+      "args": [
+        "5"
+      ]
+    },
+    "Two": {
+      "by": "C",
+      "reference": {
+        "source": "create2-address.sol",
+        "contract": "Child"
+      },
+      "barchan": {
+        "program": "create2-address.child.barchan"
+      },
+      "salt": "0x0000000000000000000000000000000000000000000000000000000000000002",
+      "types": "(uint256)",
+      "args": [
+        "5"
+      ]
     }
   },
   "steps": [
@@ -39,7 +70,17 @@
             true
           ]
         },
-        "logs": []
+        "logs": [],
+        "storage": {
+          "One": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "@C"
+          }
+        },
+        "code": {
+          "One": true,
+          "Two": false
+        }
       }
     },
     {
@@ -51,7 +92,16 @@
         "0x0000000000000000000000000000000000000000000000000000000000000001"
       ],
       "expect": {
-        "status": "revert"
+        "status": "revert",
+        "storage": {
+          "One": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "@C"
+          }
+        },
+        "code": {
+          "One": true
+        }
       }
     },
     {
@@ -70,7 +120,16 @@
             true
           ]
         },
-        "logs": []
+        "logs": [],
+        "storage": {
+          "Two": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "@C"
+          }
+        },
+        "code": {
+          "Two": true
+        }
       }
     }
   ]

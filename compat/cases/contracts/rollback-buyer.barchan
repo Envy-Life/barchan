@@ -1,0 +1,30 @@
+// The Buyer of rollback.sol.
+
+interface ITill {
+    fn take(to: address, full: bool) external payable -> uint256;
+}
+
+contract Buyer {
+    storage tries: uint256;
+
+    event Bought(total: uint256);
+    event Refused(why: bytes32);
+
+    constructor() payable {}
+
+    fn attempt(till: ITill, to: address, full: bool) external {
+        tries += 1;
+        try till.take{value: 3}(to, full) -> (total) {
+            emit Bought(total);
+        } catch (why) {
+            emit Refused(keccak256(why));
+        }
+        tries += 10;
+    }
+
+    fn undo(till: ITill, to: address) external {
+        tries += 1;
+        emit Bought(till.take{value: 3}(to, false));
+        revert("changed my mind");
+    }
+}

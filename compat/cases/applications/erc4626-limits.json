@@ -13,7 +13,7 @@
     },
     "Vault": {
       "reference": {"source": "vault.sol", "contract": "Vault"},
-      "gap": {"status": "missing", "reason": "The ERC-4626 vault is LIB3. Its views call the asset: programs make no external calls (EVM2), and CONTRACT allows them only in nonpayable functions. A CONTRACT cannot declare `extern balanceOf` beside an endpoint of that name either, and the vault is a token that reads another. vault-rounding covers its arithmetic."}
+      "gap": {"status": "missing", "reason": "The ERC-4626 vault is LIB3 and is not written yet. A program can now call the asset from its views and its other functions. vault-rounding covers the vault's arithmetic."}
     }
   },
   "steps": [

@@ -1,0 +1,7 @@
+import { C } from "visibility-private-member.callee.barchan";
+
+contract D {
+    fn read(c: C) external pure -> uint256 {
+        return c.secret();
+    }
+}

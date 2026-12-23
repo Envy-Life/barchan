@@ -1,0 +1,32 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/dispatch-entry-points",
+  "title": "Value, calldata and selector choose the code that runs",
+  "capability": "contracts.fallback",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "The language reference: empty calldata runs receive, with or without value. Calldata that matches no selector, or is shorter than one, runs fallback. A function that is not payable refuses value, and arguments that do not decode revert inside the function that the selector names, so fallback never sees them. Entry logs which code ran, the value and the calldata length: 4 + 32 = 36 for a call with one word. Its balance adds up to 7 + 2 + 3 + 1 = 13. Closed has no payable constructor, receive or fallback, so it refuses all of that.",
+  "components": {
+    "Entry": {"reference": {"source": "dispatch.sol", "contract": "Entry"}, "barchan": {"program": "dispatch.barchan"}},
+    "Closed": {"reference": {"source": "dispatch.sol", "contract": "Closed"}, "barchan": {"program": "dispatch-closed.barchan"}}
+  },
+  "steps": [
+    {"deploy": "Entry", "from": "a", "value": "7", "expect": {"status": "success", "logs": [{"emitter": "Entry", "event": "Ran(uint256 indexed,uint256,uint256)", "args": ["1", "7", "0"]}], "balances": {"Entry": "7"}}},
+    {"deploy": "Closed", "from": "a", "value": "1", "expect": {"status": "revert"}},
+    {"deploy": "Closed", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Entry", "from": "a", "signature": "pay(uint256)", "args": ["5"], "value": "2", "expect": {"status": "success", "logs": [{"emitter": "Entry", "event": "Ran(uint256 indexed,uint256,uint256)", "args": ["2", "2", "36"]}], "returns": {"types": "(uint256)", "values": ["5"]}, "balances": {"Entry": "9"}}},
+    {"call": "Entry", "from": "a", "signature": "plain(uint8)", "args": ["5"], "expect": {"status": "success", "logs": [{"emitter": "Entry", "event": "Ran(uint256 indexed,uint256,uint256)", "args": ["3", "0", "36"]}], "returns": {"types": "(uint8)", "values": ["5"]}}},
+    {"call": "Entry", "from": "a", "signature": "plain(uint8)", "args": ["5"], "value": "1", "expect": {"status": "revert", "balances": {"Entry": "9"}}},
+    {"call": "Entry", "from": "b", "calldata": "0x", "value": "3", "expect": {"status": "success", "logs": [{"emitter": "Entry", "event": "Ran(uint256 indexed,uint256,uint256)", "args": ["4", "3", "0"]}], "output": "0x", "balances": {"Entry": "12"}}},
+    {"call": "Entry", "from": "a", "calldata": "0x", "expect": {"status": "success", "logs": [{"emitter": "Entry", "event": "Ran(uint256 indexed,uint256,uint256)", "args": ["4", "0", "0"]}], "output": "0x"}},
+    {"call": "Entry", "from": "a", "calldata": "0xdeadbeef", "value": "1", "expect": {"status": "success", "logs": [{"emitter": "Entry", "event": "Ran(uint256 indexed,uint256,uint256)", "args": ["5", "1", "4"]}], "output": "0x", "balances": {"Entry": "13"}}},
+    {"call": "Entry", "from": "a", "calldata": "0x01", "expect": {"status": "success", "logs": [{"emitter": "Entry", "event": "Ran(uint256 indexed,uint256,uint256)", "args": ["5", "0", "1"]}], "output": "0x"}},
+    {"call": "Entry", "from": "a", "calldata": "0xd34e01ec0000000000000000000000000000000000000000000000000000000000000100", "expect": {"status": "revert"}, "note": "256 is no uint8"},
+    {"call": "Entry", "from": "a", "calldata": "0xc290d69100000000000000000000000000000000000000000000000000000000000000", "value": "1", "expect": {"status": "revert", "balances": {"Entry": "13"}}, "note": "31 bytes of a word"},
+    {"call": "Closed", "from": "a", "signature": "answer()", "args": [], "value": "1", "expect": {"status": "revert"}},
+    {"call": "Closed", "from": "a", "calldata": "0x", "expect": {"status": "revert"}},
+    {"call": "Closed", "from": "a", "calldata": "0xdeadbeef", "expect": {"status": "revert"}},
+    {"call": "Closed", "from": "a", "calldata": "0x", "value": "1", "expect": {"status": "revert", "balances": {"Closed": "0"}}},
+    {"view": "Closed", "from": "a", "signature": "answer()", "args": [], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256)", "values": ["42"]}}}
+  ]
+}

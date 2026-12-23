@@ -12,9 +12,8 @@
         "source": "mutability-payable-value.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Every declared endpoint and program function rejects value; payable functions and msg.value are EVM1."
+      "barchan": {
+        "program": "mutability-payable-value.barchan"
       }
     }
   },

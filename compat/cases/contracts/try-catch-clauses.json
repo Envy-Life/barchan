@@ -4,7 +4,7 @@
   "title": "try/catch selects a clause by the kind of failure and undoes the inner call",
   "capability": "contracts.control.try-catch",
   "class": "runtime-failure",
-  "mandatory": false,
+  "mandatory": true,
   "derivation": "The peer writes slot 0 and then acts on the mode. Mode 0 returns 6 and the write stays. Mode 1 reverts with the 2-byte string \"no\" and reaches catch Error, tag 1. Mode 2 divides by zero and reaches catch Panic, tag 2, with code 0x12 = 18. Mode 3 uses a custom error, which only the bytes clause accepts, tag 3, with 4 bytes of data. Each failure undoes the peer's write while the caller's write survives. A target without code fails the check before the call, which try does not catch, so the caller reverts empty.",
   "components": {
     "C": {
@@ -12,9 +12,8 @@
         "source": "try-catch-clauses.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Barchan has no try statement: a failed external call always reverts the caller (EVM2)."
+      "barchan": {
+        "program": "try-catch-clauses.barchan"
       }
     },
     "Peer": {

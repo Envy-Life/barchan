@@ -1,0 +1,21 @@
+// The Child of creation.sol.
+
+contract Child {
+    storage number: uint256;
+    storage maker: address;
+
+    event Born(by: address indexed, number: uint256, value: uint256);
+
+    error Unlucky(number: uint256);
+
+    constructor(first: uint256) payable {
+        number = first;
+        maker = caller;
+        emit Born(caller, first, msg.value);
+        if first == 13 { revert Unlucky(first); }
+    }
+
+    fn about() external view -> (uint256, address, uint256) {
+        return (number, maker, address(this).balance);
+    }
+}

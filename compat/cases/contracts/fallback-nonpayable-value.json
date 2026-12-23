@@ -12,9 +12,8 @@
         "source": "fallback-nonpayable-value.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There is no fallback function in a CONTRACT or a program: calldata that selects no function always reverts (EVM1)."
+      "barchan": {
+        "program": "fallback-nonpayable-value.barchan"
       }
     }
   },

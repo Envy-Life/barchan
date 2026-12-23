@@ -1,0 +1,5 @@
+contract PayableFallback {
+    fallback(input: bytes) external payable -> bytes {
+        return input;
+    }
+}

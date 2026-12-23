@@ -4,7 +4,7 @@
   "title": "msg.data, msg.sig, msg.value, tx.origin and tx.gasprice",
   "capability": "types.globals.transaction-context",
   "class": "valid",
-  "mandatory": false,
+  "mandatory": true,
   "derivation": "inspect(uint256) has 4 + 32 = 36 bytes of calldata starting with its selector, and is sent 9 wei. For a direct call tx.origin is msg.sender. Through Outer, msg.sender is Outer but tx.origin is still the account. The gas price is at least the base fee.",
   "components": {
     "C": {
@@ -12,9 +12,8 @@
         "source": "msg-and-tx-properties.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A program and CONTRACT can read only the caller and this. Calldata, the selector, the value, the origin and the gas price are not readable, and every entry point rejects value (EVM1)."
+      "barchan": {
+        "program": "msg-and-tx-properties.barchan"
       }
     },
     "Outer": {

@@ -12,13 +12,13 @@
         "source": "receive-parameters.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Barchan has no receive function (EVM1)."
+      "barchan": {
+        "program": "receive-parameters.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "6857"
+    "reference": "6857",
+    "barchan": "it has no parameter and no result"
   }
 }

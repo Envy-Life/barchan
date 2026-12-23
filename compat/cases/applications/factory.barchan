@@ -1,0 +1,35 @@
+// The factory of factory.sol. It works out both kinds of address itself, from EIP-1014 and from its first nonce.
+import { Child } from "factory-child.barchan";
+
+contract Factory {
+    event Created(salt: bytes32 indexed, value: uint256);
+
+    /// keccak256(0xff ++ factory ++ salt ++ keccak256(init code)), the last 20 bytes.
+    fn predict(salt: bytes32, value: uint256) public view -> address {
+        let code = keccak256(abi.encodePacked(Child.creationCode, abi.encode(value)));
+        return address(uint160(uint256(keccak256(abi.encodePacked(bytes1(0xff), address(this), salt, code)))));
+    }
+
+    fn create2(salt: bytes32, value: uint256) external payable -> bool {
+        let expected = predict(salt, value);
+        require(expected.code.length == 0);
+        let child = new Child{salt: salt, value: msg.value}(value);
+        emit Created(salt, value);
+        return address(child) == expected;
+    }
+
+    /// The factory's first creation uses nonce 1: keccak256(rlp([factory, 1])), the last 20 bytes.
+    fn createFirst(value: uint256) external -> bool {
+        let list = abi.encodePacked(bytes2(0xd694), address(this), bytes1(0x01));
+        return address(new Child(value)) == address(uint160(uint256(keccak256(list))));
+    }
+
+    fn inspect(salt: bytes32, value: uint256) external view -> (uint256, address, uint256) {
+        let child = predict(salt, value);
+        return (Child(child).value(), Child(child).parent(), child.balance);
+    }
+
+    fn exists(salt: bytes32, value: uint256) external view -> bool {
+        return predict(salt, value).code.length != 0;
+    }
+}

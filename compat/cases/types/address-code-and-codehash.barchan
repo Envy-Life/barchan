@@ -1,0 +1,10 @@
+contract C {
+    fn self() external view -> (bool, bool) {
+        let code = address(this).code;
+        return (code.length > 0, keccak256(code) == address(this).codehash);
+    }
+
+    fn inspect(who: address) external view -> (uint256, bytes32) {
+        return (who.code.length, who.codehash);
+    }
+}
