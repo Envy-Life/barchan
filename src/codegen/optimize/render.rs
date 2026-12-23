@@ -110,7 +110,7 @@ impl Render<'_> {
 
     /// Adds the condition for `p ≥ 0`, or for `p = 0` if `equal`.
     fn failure(&self, facts: &mut Facts, p: &Poly, equal: bool, out: &mut Vec<String>) -> Option<()> {
-        if !self.atoms.spend() {
+        if !self.atoms.spend(p.len()) {
             return None;
         }
         facts.admit(self.atoms, p);
@@ -123,8 +123,14 @@ impl Render<'_> {
                 return None;
             }
             for term in negative {
+                let bound = p.sub(&term);
+                facts.admit(self.atoms, &bound);
+                // A bound that is known already adds nothing, and asking for it again would never end.
+                if facts.proves(self.atoms, &bound) {
+                    continue;
+                }
                 let (mut weaker, mut conditions) = (facts.clone(), vec![]);
-                let attempt = self.failure(&mut weaker, &p.sub(&term), false, &mut conditions);
+                let attempt = self.failure(&mut weaker, &bound, false, &mut conditions);
                 if attempt.is_some() && self.failure(&mut weaker, p, equal, &mut conditions).is_some() {
                     *facts = weaker;
                     out.extend(conditions);
@@ -174,4 +180,21 @@ impl Render<'_> {
 fn power_of_two(n: &BigInt) -> Option<u64> {
     let k = n.magnitude().bits().checked_sub(1)?;
     (n.sign() == Sign::Plus && *n == BigInt::from(1) << k).then_some(k)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `c ≥ a + 2b` cannot be written, since `2b` need not be a word. The bound `c ≥ a` can, but once it is known,
+    /// asking for it again would use up the stack.
+    #[test]
+    fn a_check_that_cannot_be_written_is_given_up_at_once() {
+        let (mut atoms, facts) = (Atoms::default(), Facts::default());
+        let mut word = |name: &str| Poly::atom(atoms.word(name, pow2(256) - 1));
+        let (a, b, c) = (word("a"), word("b"), word("c"));
+        let check = c.sub(&a).sub(&b.scale(&BigInt::from(2)));
+        assert_eq!(Render { atoms: &atoms, names: &[] }.failures(facts, &[check]), None);
+        assert!(atoms.spend(1), "the search used up its effort");
+    }
 }

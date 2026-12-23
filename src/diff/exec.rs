@@ -1979,13 +1979,18 @@ pub fn inject_yul_fault(yul: &str, fault: Fault) -> String {
             let mut dropped_guard = false;
             let mut out = String::with_capacity(yul.len() + 64);
             let mut lines = yul.lines().peekable();
+            let mut previous = "";
             while let Some(line) = lines.next() {
                 let trimmed = line.trim();
+                // The dispatcher's checks of the size of calldata and of the argument just read are not the item's.
+                let decoding = trimmed.contains("calldatasize()") || previous.starts_with("let a_");
+                previous = trimmed;
                 if trimmed.starts_with("function fn_") {
                     in_fn = true;
                 }
                 // The optimized profile writes an item's checks as one line before the result of its call.
-                let combined = trimmed.starts_with("if ")
+                let combined = !decoding
+                    && trimmed.starts_with("if ")
                     && trimmed.ends_with("{ revert(0, 0) }")
                     && lines.peek().is_some_and(|next| next.trim_start().starts_with("let s0_"));
                 if combined || in_fn && is_strict_op_guard(trimmed) {

@@ -18,9 +18,9 @@ const BUDGET: usize = 40;
 /// Rounds of deriving bounds from facts after each new one.
 const ROUNDS: usize = 3;
 
-/// How many steps of a proof may be tried for one call, so that no program can take the compiler long. The calls that
-/// become word arithmetic in the examples need up to 6346.
-const FUEL: usize = 20_000;
+/// How much effort the proofs for one call may take, so that no program can take the compiler long. A step costs the
+/// terms it looks at, once per fact. The calls that become word arithmetic in the examples need up to 1,937,791.
+const FUEL: usize = 4_000_000;
 
 /// How deep quotients may nest. A quotient by a limb of a remainder has depth 3.
 const MAX_NESTING: usize = 5;
@@ -41,7 +41,7 @@ pub enum Atom {
 #[derive(Debug)]
 pub struct Atoms {
     all: Vec<Atom>,
-    /// How many more steps of a proof may be tried for the current call. Once there are none, a claim is proved only
+    /// The effort left for the current call. Once there is none, a claim is proved only
     /// if its bounds show it.
     fuel: Cell<usize>,
 }
@@ -62,9 +62,9 @@ impl Atoms {
         self.fuel.set(FUEL);
     }
 
-    /// Uses up a unit of the effort. Returns whether there was one.
-    pub fn spend(&self) -> bool {
-        self.fuel.replace(self.fuel.get().saturating_sub(1)) > 0
+    /// Uses up `effort`. Returns whether any was left.
+    pub fn spend(&self, effort: usize) -> bool {
+        self.fuel.replace(self.fuel.get().saturating_sub(effort)) > 0
     }
 
     /// How deep quotients nest in `p`.
@@ -249,7 +249,7 @@ impl Facts {
         if self.range(p).0.sign() != Sign::Minus {
             return true;
         }
-        if depth == 0 || *budget == 0 || !atoms.spend() {
+        if depth == 0 || *budget == 0 || !atoms.spend(1 + p.len() * self.known.len()) {
             return false;
         }
         *budget -= 1;
@@ -311,7 +311,7 @@ impl Facts {
     /// `p` with each atom that has one possible value replaced by it, also inside quotients.
     pub fn simplify(&mut self, atoms: &mut Atoms, p: &Poly) -> Poly {
         self.admit(atoms, p);
-        if !atoms.spend() {
+        if !atoms.spend(p.len()) {
             return p.clone();
         }
         let mut values = BTreeMap::new();
@@ -360,7 +360,7 @@ mod tests {
         assert!(!facts.proves(&atoms, &w[0].sub(&w[2]).offset(-2)));
         assert!(!facts.proves(&atoms, &w[2].sub(&w[0])));
         // Without effort left, a claim that needs a search is not proved, and one that the bounds show still is.
-        while atoms.spend() {}
+        atoms.spend(FUEL);
         assert!(!facts.proves(&atoms, &w[0].sub(&w[2]).offset(-1)));
         assert!(facts.proves(&atoms, &w[0]));
     }
