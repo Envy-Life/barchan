@@ -8,13 +8,17 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
 use super::identities::{CanonicalIdentities, compute_identities_from_loaded};
-use super::{LoadedArtifactDir, ensure_outside_dir};
+use super::{LoadedArtifactDir, LoadedFile, ensure_outside_dir};
 use crate::artifacts::{self, PROVED};
-use crate::diagnostics::Stage;
-use crate::lang::publish;
+use crate::lang::publish::UNPROVED;
 use crate::project::{self, Freshness};
 use crate::tools::solc::Profile;
 use crate::wrapper;
+
+mod program;
+
+pub use program::{PROGRAM_EVIDENCE_SCHEMA, SPEC_FILE};
+pub(super) use program::{Packaged, read_spec};
 
 /// JSON schema identifier for portable evidence bundles produced by `barchan evidence`.
 pub const EVIDENCE_SCHEMA: &str = "barchan.portable-evidence/1";
@@ -31,6 +35,8 @@ pub struct EvidenceOptions<'a> {
     pub profile: Profile,
     /// Path to pinned `solc` for verifying bytecode reproduction before packaging.
     pub solc: &'a Path,
+    /// For a program, a proof of its specification saved by `verification/spec.sh --save`.
+    pub proof: Option<&'a Path>,
 }
 
 /// Output summary of a packaged portable evidence bundle.
@@ -40,10 +46,8 @@ pub struct EvidenceResult {
     pub bundle_dir: PathBuf,
     /// Path to `<bundle_dir>/evidence.json`.
     pub evidence_json_path: PathBuf,
-    /// Relative path to copied artifacts inside `bundle_dir` (`artifacts/<crate>`).
-    pub artifacts_rel: String,
-    /// Computed canonical identities stored in `evidence.json`.
-    pub identities: CanonicalIdentities,
+    /// Labels and values that describe the evidence to a person.
+    pub summary: Vec<(&'static str, String)>,
     /// Full JSON payload written to `evidence.json`.
     pub evidence_json: Value,
 }
@@ -51,12 +55,16 @@ pub struct EvidenceResult {
 /// Packages a current, proved build of `opts.project_dir` into a self-contained portable evidence bundle
 /// at `opts.bundle_dir` containing zero absolute paths.
 pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
-    publish::refuse_program(Stage::Evidence, "evidence", opts.project_dir)?;
+    let is_program = wrapper::is_program(opts.project_dir)?;
+    ensure!(
+        is_program || opts.proof.is_none(),
+        "--proof packages a proof of a program's {SPEC_FILE}, and {} is not a program",
+        opts.project_dir.display()
+    );
     let inspected = project::inspect_target(opts.project_dir, opts.build_out_root, Some(opts.profile), false)?;
     let crate_name = inspected.name;
     let artifact_dir = inspected.artifact_dir;
     let status = inspected.status;
-    publish::refuse_program(Stage::Evidence, "evidence", &artifact_dir)?;
 
     match status.status {
         Freshness::Absent => {
@@ -81,7 +89,9 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
         Freshness::Current => {}
     }
 
-    if status.proof_status.as_deref() != Some(PROVED) {
+    // A program without items is `unproved`: Rattle had nothing to prove.
+    let without_items = is_program && status.proof_status.as_deref() == Some(UNPROVED);
+    if status.proof_status.as_deref() != Some(PROVED) && !without_items {
         bail!(
             "artifacts at {} have proof.status `{}`; only `{PROVED}` builds can be packaged as evidence",
             artifact_dir.display(),
@@ -89,24 +99,22 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
         );
     }
 
-    let published = artifacts::published(&artifact_dir)?;
-    artifacts::require_profile(&artifact_dir, published.profile, opts.profile)?;
-    published.check_reproduced(&artifact_dir, opts.solc)?;
-
     ensure!(
         opts.bundle_dir.symlink_metadata().is_err(),
         "evidence bundle destination {} already exists; choose a fresh --out directory",
         opts.bundle_dir.display()
     );
     ensure_outside_dir(opts.bundle_dir, &artifact_dir, "artifact directory")?;
+    if is_program {
+        return program::package(opts, &crate_name, &artifact_dir);
+    }
+
+    let published = artifacts::published(&artifact_dir)?;
+    artifacts::require_profile(&artifact_dir, published.profile, opts.profile)?;
+    published.check_reproduced(&artifact_dir, opts.solc)?;
 
     let loaded = LoadedArtifactDir::load(&artifact_dir)?;
-    ensure!(
-        loaded.non_regular.is_empty(),
-        "refusing to package non-regular entries in {}: {}",
-        artifact_dir.display(),
-        loaded.non_regular.join(", ")
-    );
+    require_regular(&artifact_dir, &loaded.non_regular)?;
     let manifest = loaded
         .manifest()
         .with_context(|| loaded.manifest_err.clone().unwrap_or_else(|| "invalid build.json".to_owned()))?;
@@ -126,16 +134,7 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
     )?;
 
     let artifacts_rel = format!("artifacts/{crate_name}");
-    let dest_artifacts = opts.bundle_dir.join(&artifacts_rel);
-    fs::create_dir_all(&dest_artifacts).with_context(|| format!("could not create {}", dest_artifacts.display()))?;
-
-    let mut artifact_files = BTreeMap::new();
-    for (name, file) in &loaded.files {
-        let dest = dest_artifacts.join(name);
-        fs::write(&dest, &file.bytes).with_context(|| format!("could not write {}", dest.display()))?;
-        artifact_files.insert(format!("{artifacts_rel}/{name}"), file.sha256.clone());
-    }
-
+    let artifact_files = write_files(opts.bundle_dir, &artifacts_rel, &loaded.files)?;
     let guard_summary = manifest.get("/proof/guard").cloned().unwrap_or(Value::Null);
     let evidence_json = json!({
         "schema": EVIDENCE_SCHEMA,
@@ -149,17 +148,53 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
         },
     });
 
+    let CanonicalIdentities { program, profile, runtime, .. } = &identities;
+    let summary = vec![
+        ("program", format!("{} (mir sha256 {})", program.crate_name, program.mir_export_sha256)),
+        ("profile", profile.name.clone()),
+        ("runtime", format!("{} bytes (sha256 {})", runtime.runtime_len, runtime.runtime_bytes_sha256)),
+    ];
+    finish(opts, summary, evidence_json)
+}
+
+/// Writes `evidence.json`, the last file of a bundle.
+fn finish(
+    opts: &EvidenceOptions<'_>,
+    summary: Vec<(&'static str, String)>,
+    evidence_json: Value,
+) -> Result<EvidenceResult> {
     let evidence_json_path = opts.bundle_dir.join("evidence.json");
     fs::write(&evidence_json_path, artifacts::pretty(&evidence_json))
         .with_context(|| format!("could not write {}", evidence_json_path.display()))?;
 
-    Ok(EvidenceResult {
-        bundle_dir: opts.bundle_dir.to_path_buf(),
-        evidence_json_path,
-        artifacts_rel,
-        identities,
-        evidence_json,
-    })
+    Ok(EvidenceResult { bundle_dir: opts.bundle_dir.to_path_buf(), evidence_json_path, summary, evidence_json })
+}
+
+fn require_regular(dir: &Path, non_regular: &[String]) -> Result<()> {
+    ensure!(
+        non_regular.is_empty(),
+        "refusing to package non-regular entries in {}: {}",
+        dir.display(),
+        non_regular.join(", ")
+    );
+    Ok(())
+}
+
+/// Writes `files` to `<bundle_dir>/<rel>/` and returns their digests by path in the bundle.
+pub(super) fn write_files(
+    bundle_dir: &Path,
+    rel: &str,
+    files: &BTreeMap<String, LoadedFile>,
+) -> Result<BTreeMap<String, String>> {
+    let dir = bundle_dir.join(rel);
+    fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
+    let mut digests = BTreeMap::new();
+    for (name, file) in files {
+        let dest = dir.join(name);
+        fs::write(&dest, &file.bytes).with_context(|| format!("could not write {}", dest.display()))?;
+        digests.insert(format!("{rel}/{name}"), file.sha256.clone());
+    }
+    Ok(digests)
 }
 
 /// Resolves an evidence root directory as either a portable evidence bundle (containing `evidence.json`)
@@ -227,9 +262,19 @@ pub(crate) fn ensure_no_symlinks_under(root: &Path, rel: &str, field: &str) -> R
     Ok(())
 }
 
+/// A file or directory at a bundle's root besides `evidence.json` and the artifacts.
+pub(super) enum RootEntry {
+    File(&'static str),
+    Dir(&'static str),
+}
+
 /// Checks that a portable evidence bundle contains no stray files, symlinks, or subdirectories at the
-/// bundle root or in intermediate directories outside `evidence.json` and `rel_artifact_dir`.
-pub(crate) fn find_bundle_stray_entries(evidence_root: &Path, rel_artifact_dir: &str) -> Result<Vec<String>> {
+/// bundle root or in intermediate directories outside `evidence.json`, `root_extra` and `rel_artifact_dir`.
+pub(super) fn find_bundle_stray_entries(
+    evidence_root: &Path,
+    rel_artifact_dir: &str,
+    root_extra: &[RootEntry],
+) -> Result<Vec<String>> {
     ensure_safe_rel_path(rel_artifact_dir, "artifact_dir")?;
     let parts: Vec<String> = Path::new(rel_artifact_dir)
         .components()
@@ -254,7 +299,11 @@ pub(crate) fn find_bundle_stray_entries(evidence_root: &Path, rel_artifact_dir: 
             } else if name == *expected_dir {
                 ft.is_dir()
             } else {
-                false
+                depth == 0
+                    && root_extra.iter().any(|e| match e {
+                        RootEntry::File(f) => *f == name && ft.is_file(),
+                        RootEntry::Dir(d) => *d == name && ft.is_dir(),
+                    })
             };
             if !allowed {
                 let rel_entry = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };

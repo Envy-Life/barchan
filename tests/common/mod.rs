@@ -4,6 +4,8 @@
 //! Each test crate uses a different subset, so unused helpers are expected.
 #![allow(dead_code)]
 
+pub mod workspace;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -127,12 +129,20 @@ pub fn publish_with(out: &Path, solc: &Path, fixture: &str, config: Option<&str>
 
 /// The published `build.json` of `dir`.
 pub fn manifest(dir: &Path) -> Value {
-    serde_json::from_slice(&std::fs::read(dir.join("build.json")).unwrap()).unwrap()
+    read_json(&dir.join("build.json"))
 }
 
 /// Overwrites the published `build.json` of `dir`.
 pub fn write_manifest(dir: &Path, manifest: &Value) {
-    std::fs::write(dir.join("build.json"), serde_json::to_string_pretty(manifest).unwrap()).unwrap();
+    write_json(&dir.join("build.json"), manifest);
+}
+
+pub fn read_json(path: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+pub fn write_json(path: &Path, value: &Value) {
+    std::fs::write(path, serde_json::to_string_pretty(value).unwrap()).unwrap();
 }
 
 /// The pinned solc and Anvil from `BARCHAN_SOLC` and `BARCHAN_ANVIL`.

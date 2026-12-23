@@ -2,8 +2,8 @@
 //!
 //! The directory is flat: the Yul, ABI and bytecode, `sources.json` with every source file, and `mir.txt` when the
 //! program declares items. Everything but the bytecode is derived again from `sources.json` and `mir.txt` on reading.
-//! The items' proofs say nothing about the program's own functions, so a program is never a proved contract. Readers
-//! that need one refuse it with `refusal`.
+//! The items' proofs say nothing about the program's own functions, so a build never records a program as a proved
+//! contract. `verify` checks a program against its specification.
 
 mod describe;
 mod inputs;
@@ -22,12 +22,11 @@ use super::ir::{Item, Program, Ty};
 use super::source::{Diag, LangError, SourceFile, Sources};
 use super::{FILE, check, load, yul};
 use crate::artifacts::{self, Built, PROVED, Proved, SCHEMA_5, pretty, sha256_hex};
-use crate::diagnostics::{Category, Diagnostic, Stage};
 use crate::mir::export::{self, Export};
 use crate::mir::ir::{self as mir, IntTy};
 use crate::mir::validate::{is_word_profile, validate_export};
 use crate::tools::solc::{self, Profile};
-use crate::wrapper::{parse_strict_json, present_named};
+use crate::wrapper::parse_strict_json;
 
 pub use describe::{coverage, sections, selectors};
 pub use proof::{UNCHECKED, UNPROVED, no_items_proof, unchecked_proof};
@@ -225,6 +224,44 @@ fn hex_file(code: &[u8]) -> Vec<u8> {
     format!("0x{}\n", hex::encode(code)).into_bytes()
 }
 
+/// Everything a build publishes but `build.json`, and the manifest sections about it.
+pub struct Generated {
+    /// Each file's name and contents.
+    pub files: Vec<(String, Vec<u8>)>,
+    sections: Map<String, Value>,
+    pub creation: Vec<u8>,
+    pub runtime: Vec<u8>,
+}
+
+/// Generates and compiles `program`. `export` is the items' export and its exact text; it must be valid, and present
+/// exactly when the program declares items.
+pub fn generate(
+    program: &Program,
+    export: Option<(&Export, &[u8])>,
+    name: &str,
+    proof_status: &str,
+    solc: &Path,
+    profile: Profile,
+) -> Result<Generated> {
+    let derived = derive(program, export.map(|(e, _)| e), name, proof_status)?;
+    let compiled = solc::compile(solc, &format!("{name}.yul"), &derived.object, &derived.yul, profile)?;
+    let contents = [
+        derived.yul.into_bytes(),
+        derived.abi,
+        hex_file(&compiled.creation),
+        hex_file(&compiled.runtime),
+        sources_json(&program.sources),
+    ]
+    .into_iter()
+    .chain(export.map(|(_, bytes)| bytes.to_vec()));
+    Ok(Generated {
+        files: output_names(name, export.is_some()).into_iter().zip(contents).collect(),
+        sections: derived.sections,
+        creation: compiled.creation,
+        runtime: compiled.runtime,
+    })
+}
+
 /// Generates, compiles and atomically publishes the program.
 pub fn build(opts: &Options) -> Result<Built> {
     let program = opts.program;
@@ -239,21 +276,8 @@ pub fn build(opts: &Options) -> Result<Built> {
     if let Some(export) = export {
         validate_export(export)?;
     }
-    let derived = derive(program, export, opts.name, status)?;
-    let yul_name = format!("{}.yul", opts.name);
-    let compiled = solc::compile(opts.solc, &yul_name, &derived.object, &derived.yul, opts.profile)?;
-
-    let contents = [
-        derived.yul.into_bytes(),
-        derived.abi,
-        hex_file(&compiled.creation),
-        hex_file(&compiled.runtime),
-        sources_json(&program.sources),
-    ]
-    .into_iter()
-    .chain(opts.export.map(|(_, bytes)| bytes.to_vec()));
-    let mut files: Vec<(String, Vec<u8>)> =
-        output_names(opts.name, export.is_some()).into_iter().zip(contents).collect();
+    let Generated { mut files, sections, creation, runtime } =
+        generate(program, opts.export, opts.name, status, opts.solc, opts.profile)?;
 
     let mut inputs = Map::new();
     if let Some((_, bytes)) = opts.export {
@@ -263,7 +287,7 @@ pub fn build(opts: &Options) -> Result<Built> {
 
     let mut manifest = Map::new();
     manifest.insert("schema".into(), SCHEMA_5.into());
-    manifest.extend(derived.sections);
+    manifest.extend(sections);
     manifest.insert("proof".into(), opts.proof.clone());
     manifest.insert("inputs".into(), inputs.into());
     manifest.insert("tools".into(), tools(env!("CARGO_PKG_VERSION")));
@@ -279,8 +303,8 @@ pub fn build(opts: &Options) -> Result<Built> {
     Ok(Built {
         dir,
         functions: selectors(program),
-        creation_len: compiled.creation.len(),
-        runtime_len: compiled.runtime.len(),
+        creation_len: creation.len(),
+        runtime_len: runtime.len(),
         profile: opts.profile,
     })
 }
@@ -435,31 +459,4 @@ fn unproved(status: &str, items: usize, functions: usize) -> String {
         "no proof was checked".to_owned()
     };
     format!("{scope}; {functions} program function(s) are unproved")
-}
-
-/// Fails if `dir` holds a program's sources or build, which `command` can't take: it needs a fully proved contract.
-pub fn refuse_program(stage: Stage, command: &str, dir: &Path) -> Result<()> {
-    let build = fs::read(dir.join("build.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    if !present_named(dir, FILE)? && build.is_none_or(|m| m["schema"] != SCHEMA_5) {
-        return Ok(());
-    }
-    bail!(
-        Diagnostic::new(
-            Category::ProofFailure,
-            stage,
-            format!(
-                "{} is a program ({FILE}, {SCHEMA_5}), which `{command}` can't accept as a proved contract",
-                dir.display()
-            ),
-            "Read the program's coverage in build.json or `barchan check`. For a fully proved contract, declare a \
-             plan in CONTRACT.",
-        )
-        .with_cause(
-            "Rattle proves only the items a program declares. No Rattle proof or Lean runtime theorem covers its \
-             functions.",
-        )
-        .with_obligation(Some(
-            "a proof that the program's own functions, and the bytecode generated from them, are correct".to_owned()
-        ))
-    )
 }

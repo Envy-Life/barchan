@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -44,8 +45,27 @@ impl ScratchDir {
 
 impl Drop for ScratchDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        // Bazel leaves directories without the write bit, which nothing can be removed from.
+        let removed = fs::remove_dir_all(&self.0).or_else(|_| {
+            make_writable(&self.0)?;
+            fs::remove_dir_all(&self.0)
+        });
+        if let Err(e) = removed {
+            eprintln!("warning: could not remove {}: {e}", self.0.display());
+        }
     }
+}
+
+/// Gives the owner every permission on `dir` and the directories below it, without following links.
+fn make_writable(dir: &Path) -> std::io::Result<()> {
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            make_writable(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 type VersionKey = (PathBuf, Option<SystemTime>, u64);
@@ -157,6 +177,25 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn a_scratch_directory_goes_even_without_write_bits_and_leaves_links_alone() {
+        let outside = tempfile::tempdir().unwrap();
+        fs::write(outside.path().join("kept"), "").unwrap();
+        let scratch = ScratchDir::new("barchan-test-").unwrap();
+        let path = scratch.path().to_owned();
+        let sealed = path.join("a/b");
+        fs::create_dir_all(&sealed).unwrap();
+        fs::write(sealed.join("file"), "").unwrap();
+        std::os::unix::fs::symlink(outside.path(), sealed.join("link")).unwrap();
+        fs::set_permissions(outside.path(), fs::Permissions::from_mode(0o500)).unwrap();
+        fs::set_permissions(&sealed, fs::Permissions::from_mode(0o555)).unwrap();
+        drop(scratch);
+        assert!(!path.exists());
+        assert!(outside.path().join("kept").exists());
+        assert_eq!(fs::metadata(outside.path()).unwrap().permissions().mode() & 0o777, 0o500);
+        fs::set_permissions(outside.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
 
     #[test]
     fn resolve_tool_prefers_explicit_then_prefix_toolchain_then_fallback() {

@@ -323,6 +323,7 @@ fn strict_duplicate_key_json_and_bundle_root_stray_files_are_rejected() {
     // 2. Stray file in portable evidence bundle root fails Claim 1 with DIGEST_MISMATCH.
     let bundle_dir = tmp.path().join("bundle");
     verify::package_evidence(&verify::EvidenceOptions {
+        proof: None,
         project_dir: &proj,
         build_out_root: None,
         bundle_dir: &bundle_dir,
@@ -854,7 +855,7 @@ fn independent_verify_catches_all_five_substitutions_and_two_version_anvil_deplo
             ok_report.to_str().unwrap(),
         ],
     );
-    assert_eq!(base_out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&base_out.stderr));
+    assert_eq!(base_out.status.code(), Some(0), "{}", String::from_utf8_lossy(&base_out.stdout));
     let base_json: Value = serde_json::from_slice(&fs::read(&ok_report).unwrap()).unwrap();
     assert_eq!(base_json["schema"], VERIFICATION_SCHEMA);
     assert_eq!(base_json["verdict"], "pass");

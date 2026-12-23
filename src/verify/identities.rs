@@ -11,6 +11,7 @@ use super::{ClaimedManifest, LoadedArtifactDir};
 use crate::RATTLE_REVISION;
 use crate::artifacts::{self, sha256_hex};
 use crate::codegen::abi::Abi;
+use crate::lang::publish::{Published, SOURCES_FILE};
 use crate::mir::export::Export;
 use crate::mir::ir::{BinOp, IntTy, Loc, Mode, Op, Operand, Ty};
 use crate::tools::solc::{self, Profile};
@@ -478,6 +479,12 @@ pub(crate) fn compute_identities_from_loaded(
         compiler_source_hash: export.compiler.to_string(),
     };
 
+    let runtime = runtime_identity(loaded, &format!("{}.yul", export.crate_name))?;
+    Ok(CanonicalIdentities { program, abi: abi_id, configuration, profile: profile_id, runtime })
+}
+
+/// The identity of the published Yul `yul_name` and its bytecode.
+fn runtime_identity(loaded: &LoadedArtifactDir, yul_name: &str) -> Result<RuntimeIdentity> {
     let runtime_file_sha256 = loaded
         .file_sha256("runtime.hex")
         .with_context(|| format!("missing regular file {}", loaded.dir.join("runtime.hex").display()))?
@@ -496,13 +503,12 @@ pub(crate) fn compute_identities_from_loaded(
         .as_deref()
         .with_context(|| format!("{} is not valid hex", loaded.dir.join("creation.hex").display()))?;
     let creation_bytes_sha256 = loaded.creation_bytes_sha256.clone().expect("present with creation_bytes");
-    let yul_name = format!("{}.yul", export.crate_name);
     let yul_sha256 = loaded
-        .file_sha256(&yul_name)
-        .with_context(|| format!("missing regular file {}", loaded.dir.join(&yul_name).display()))?
+        .file_sha256(yul_name)
+        .with_context(|| format!("missing regular file {}", loaded.dir.join(yul_name).display()))?
         .to_owned();
 
-    let runtime = RuntimeIdentity {
+    Ok(RuntimeIdentity {
         runtime_file_sha256,
         runtime_bytes_sha256,
         runtime_len: runtime_bytes.len(),
@@ -510,9 +516,47 @@ pub(crate) fn compute_identities_from_loaded(
         creation_bytes_sha256,
         creation_len: creation_bytes.len(),
         yul_sha256,
-    };
+    })
+}
 
-    Ok(CanonicalIdentities { program, abi: abi_id, configuration, profile: profile_id, runtime })
+/// The identities of a program's build (RFC 0033). `published` is what `loaded` holds.
+pub(crate) fn program_identities(
+    loaded: &LoadedArtifactDir,
+    manifest: ClaimedManifest<'_>,
+    published: &Published,
+) -> Result<Value> {
+    let export = published.export.as_ref();
+    let items: Vec<Value> = export
+        .into_iter()
+        .flat_map(|e| &e.functions)
+        .map(|f| json!({ "item": f.qualified_name(), "item_id": f.item_id.to_string() }))
+        .collect();
+    let endpoints: Vec<Value> = manifest.value()["endpoints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| json!({ "name": e["name"], "signature": e["signature"], "selector": e["selector"], "mutability": e["mutability"] }))
+        .collect();
+    Ok(json!({
+        "program": {
+            "name": published.name,
+            "contract": published.program.name,
+            "items": items,
+            "sources_sha256": hash_source_inputs(&recorded_source_inputs(manifest)),
+            "sources_file_sha256": loaded.file_sha256(SOURCES_FILE),
+            "mir_export_sha256": published.mir_sha256,
+            "verified_mir_sha256": manifest.str("/proof/crate/verified_mir/sha256"),
+        },
+        "abi": { "abi_sha256": loaded.file_sha256("abi.json"), "endpoints": endpoints },
+        "profile": {
+            "name": published.profile.name(),
+            "evm": artifacts::evm(published.profile),
+            "solc_version": solc::VERSION,
+            "rattle_revision": manifest.str("/rattle/revision"),
+            "compiler_source_hash": export.map(|e| e.compiler.to_string()),
+        },
+        "runtime": runtime_identity(loaded, &format!("{}.yul", published.name))?.to_json(),
+    }))
 }
 
 #[cfg(test)]

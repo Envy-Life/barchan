@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use barchan::artifacts::sha256_hex;
 
-use super::{Workspace, claim, common, files, rehash};
+use super::{claim, common, files, rehash, vault_and_gate};
 
 const TOLLS: &str = "\
 const RATE: uint256 = 3;
@@ -38,7 +38,7 @@ contract Booth is Base {
 
 #[test]
 fn a_trace_reports_a_changed_meaning_behind_the_same_text() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let reset = || {
         ws.write("booth/tolls.barchan", TOLLS);
         ws.write("booth/contract.barchan", BOOTH);
@@ -97,7 +97,7 @@ fn a_trace_reports_a_changed_meaning_behind_the_same_text() {
 
 #[test]
 fn functions_with_one_name_are_told_apart_by_file() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let helper = |n: u8| {
         format!("fn helper() pure -> uint256 {{ return {n}; }}\nfn use{n}() pure -> uint256 {{ return helper(); }}\n")
     };
@@ -128,7 +128,7 @@ fn functions_with_one_name_are_told_apart_by_file() {
 
 #[test]
 fn a_trace_explains_a_name_or_directory_it_cannot_use() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     ws.edit(
         "shared/policy.barchan",
         "abstract contract",
@@ -159,7 +159,7 @@ fn a_trace_explains_a_name_or_directory_it_cannot_use() {
 
 #[test]
 fn a_trace_says_whether_it_reproduced_the_bytecode() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     ws.ok(&["build", "vault"]);
     let trace = ["trace", "out/vault", "add"];
     assert_eq!(ws.ok(&trace)["build"]["bytecode"]["status"], "reproduced");
@@ -177,7 +177,7 @@ fn a_trace_says_whether_it_reproduced_the_bytecode() {
 
 #[test]
 fn a_shared_policy_change_reaches_both_consumers_and_their_traces() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let consumers = [("vault", "add(uint256)"), ("gate", "set(bool)")];
     let mut old = vec![];
     for (name, entry) in consumers {
@@ -228,7 +228,7 @@ fn a_shared_policy_change_reaches_both_consumers_and_their_traces() {
 
 #[test]
 fn an_item_is_not_hidden_by_a_function_whose_last_part_is_its_name() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let library = "library Money {
     fn spend(a: uint256) pure -> uint256 { return a - 1; }
     fn save(a: uint256) pure -> uint256 { return a; }

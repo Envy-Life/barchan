@@ -148,13 +148,13 @@ struct VerifyArgs {
     /// Disable shared Bazel disk cache (`--disk_cache=`) for zero-shared-cache reproduction.
     #[arg(long, env = "BARCHAN_NO_CACHE")]
     no_cache: bool,
-    /// Skip `verification/check.sh` Lean runtime proof (reported as `unchecked`).
+    /// Skip the Lean runtime proof (reported as `unchecked`).
     #[arg(long)]
     skip_lean: bool,
-    /// Require `lean_runtime_proof` to pass (failing even for unsupported program families).
+    /// Require `lean_runtime_proof` to pass: an unsupported contract or a program without a `SPEC` also fails.
     #[arg(long)]
     require_lean_proof: bool,
-    /// Optional `verification/` directory holding `check.sh` (auto-discovered when omitted).
+    /// Optional `verification/` directory holding `check.sh` and `spec.sh` (auto-discovered when omitted).
     #[arg(long, env = "BARCHAN_VERIFICATION")]
     verification: Option<PathBuf>,
     /// Optional path to write the structured `barchan.verification/1` JSON report.
@@ -337,6 +337,9 @@ enum Cmd {
         build_out: Option<PathBuf>,
         #[command(flatten)]
         profile: ProfileArg,
+        /// For a program: a proof of its `SPEC`, saved by `verification/spec.sh --save`.
+        #[arg(long)]
+        proof: Option<PathBuf>,
         #[arg(long, env = "BARCHAN_SOLC")]
         solc: Option<PathBuf>,
     },
@@ -705,8 +708,16 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
         Cmd::Test { target, tools, clean, no_cache, record } => {
             run_test(&target, &tools, BuildOptions { clean, no_cache }, record, format)
         }
-        Cmd::Evidence { project, out, build_out, profile: ProfileArg { profile }, solc } => {
-            run_evidence(&project, &out, build_out.as_deref(), profile, &Tool::Solc.resolve(solc.as_deref()), format)
+        Cmd::Evidence { project, out, build_out, profile: ProfileArg { profile }, proof, solc } => {
+            let opts = EvidenceOptions {
+                project_dir: &project,
+                build_out_root: build_out.as_deref(),
+                bundle_dir: &out,
+                profile,
+                solc: &Tool::Solc.resolve(solc.as_deref()),
+                proof: proof.as_deref(),
+            };
+            run_evidence(&opts, format)
         }
         Cmd::Verify(args) => run_verify(&args, format),
         Cmd::Watch { .. } => unreachable!("watch is handled in main"),
@@ -886,36 +897,16 @@ fn best_effort_failure_artifacts(target: &Target) -> Option<ArtifactReport> {
     Some(artifact_report_from_status(&inspected.status))
 }
 
-fn run_evidence(
-    project_dir: &Path,
-    bundle_dir: &Path,
-    build_out_root: Option<&Path>,
-    profile: Profile,
-    solc_path: &Path,
-    format: OutputFormat,
-) -> CmdResult {
-    let res = verify::package_evidence(&EvidenceOptions {
-        project_dir,
-        build_out_root,
-        bundle_dir,
-        profile,
-        solc: solc_path,
-    })
-    .at_stage(Stage::Evidence)?;
+fn run_evidence(opts: &EvidenceOptions<'_>, format: OutputFormat) -> CmdResult {
+    let res = verify::package_evidence(opts).at_stage(Stage::Evidence)?;
 
     if format == OutputFormat::Human {
         println!("evidence:     {}", res.bundle_dir.display());
         println!("manifest:     {}", res.evidence_json_path.display());
-        println!("artifacts:    {}", res.artifacts_rel);
-        println!(
-            "program:      {} (mir sha256 {})",
-            res.identities.program.crate_name, res.identities.program.mir_export_sha256
-        );
-        println!("profile:      {}", res.identities.profile.name);
-        println!(
-            "runtime:      {} bytes (sha256 {})",
-            res.identities.runtime.runtime_len, res.identities.runtime.runtime_bytes_sha256
-        );
+        println!("artifacts:    {}", res.evidence_json["artifact_dir"].as_str().unwrap_or_default());
+        for (label, value) in &res.summary {
+            println!("{:<14}{value}", format!("{label}:"));
+        }
     }
 
     Ok(CommandSuccess {
@@ -924,13 +915,16 @@ fn run_evidence(
         result: json!({
             "bundle_dir": res.bundle_dir.display().to_string(),
             "evidence_json": res.evidence_json_path.display().to_string(),
-            "artifact_dir": res.artifacts_rel,
-            "identities": res.identities.to_json(),
+            "artifact_dir": res.evidence_json["artifact_dir"],
+            "identities": res.evidence_json["identities"],
         }),
     })
 }
 
 fn run_verify(args: &VerifyArgs, format: OutputFormat) -> CmdResult {
+    if let Some(out) = &args.out {
+        verify::remove_old_report(out, &args.evidence).at_stage(Stage::Verify)?;
+    }
     barchan::legacy::check_project_dir(&args.project_dir, project::MANIFEST_FILE).at_stage(Stage::Config)?;
     let solc_path = args.tools.solc_path();
     let bazel_path = args.tools.bazel_path();
@@ -1701,7 +1695,7 @@ struct BuildContext {
     snapshot: Vec<(String, String)>,
     wrapper: Option<WrapperFile>,
     /// The program whose items the crate exports (RFC 0030). It has no wrapper.
-    program: Option<program::Source>,
+    program: Option<lang::project::Source>,
     lock: File,
     temp_output_base: Option<TempOutputBase>,
 }
