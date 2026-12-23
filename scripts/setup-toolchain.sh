@@ -154,7 +154,8 @@ Prerequisites:
   Platform:       Linux x86_64 (required for local EVM runs, Lean proofs and Rattle)
   Rust:           >= 1.89 (rustup with x86_64-unknown-linux-musl target for --rattle)
   GNU coreutils:  >= 8.31 (for --rattle and Bazel actions)
-  Host tools:     curl, tar, sha256sum, git (zstd for --lean; python3 for repo checks)
+  Host tools:     curl, tar, sha256sum, git (zstd for --lean; python3, jq, xxd and shellcheck for repo
+                  checks; Node 22 or later with npm for the drop-in check)
 
 Pinned versions:
   solc:           $SOLC_VERSION (.toolchain/bin/solc-$SOLC_VERSION)

@@ -73,7 +73,8 @@ pub const HELPERS: [(&str, &str); 13] = [
     if gt(old, 31) {
         let kept := 0
         if gt(size, 31) { kept := shr(5, add(size, 31)) }
-        clear_slots(add(to, kept), add(to, shr(5, add(old, 31))))
+        let used := shr(5, add(old, 31))
+        if gt(used, kept) { clear_slots(add(to, kept), add(to, used)) }
     }
     if lt(size, 32) {
         sstore(slot, or(first_bytes(mload(from), size), shl(1, size)))
@@ -100,8 +101,10 @@ pub const HELPERS: [(&str, &str); 13] = [
 }",
     ),
     (
+        // `end` is 0 after the last slot of storage, so it is not always the greater one. The same holds for
+        // `clear_items`.
         "clear_slots",
-        "function clear_slots(slot, end) {\n    for { } lt(slot, end) { slot := add(slot, 1) } { sstore(slot, 0) }\n}",
+        "function clear_slots(slot, end) {\n    for { } xor(slot, end) { slot := add(slot, 1) } { sstore(slot, 0) }\n}",
     ),
     (
         // Adds an element to an array and returns its index.
@@ -701,7 +704,7 @@ fn clear_items(p: &Program, helpers: &mut Helpers, element: &Ty) -> Option<Strin
     if !helpers.has(&name) {
         let clear = clear_helper(p, helpers, element)?;
         let size = literal(&layout::slots(element, &p.structs));
-        let line = format!("for {{ }} lt(slot, end) {{ slot := add(slot, {size}) }} {{ {clear}(slot) }}");
+        let line = format!("for {{ }} xor(slot, end) {{ slot := add(slot, {size}) }} {{ {clear}(slot) }}");
         helpers.procedure(&name, "slot, end", &[line]);
     }
     Some(name)

@@ -440,6 +440,12 @@ contract my_Contract {
                 source: "contract Stored { storage x: uint256; constructor() { x = 1; } }".to_owned(),
                 cases: unknown(),
             },
+            // The object of the deployed code is called `Runtime` too.
+            Suite {
+                source: "contract Runtime { constructor() { } fn one() external pure -> uint256 { return 1; } }"
+                    .to_owned(),
+                cases: vec![case("one()", &[], numbers(&[1]))],
+            },
             Suite { source: clashing.to_owned(), cases: vec![case(&u("mload", 2), &[6, 2], numbers(&[4]))] },
         ],
         None,

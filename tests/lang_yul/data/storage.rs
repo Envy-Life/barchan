@@ -245,6 +245,43 @@ fn a_string_that_shrinks_leaves_no_data() {
     }
 }
 
+/// The slot after the last one is slot 0, so the end of each array here is less than its start. solc refuses a contract
+/// that reaches the last slot, so there is no twin.
+#[test]
+#[ignore = "needs the pinned solc and Anvil"]
+fn arrays_that_end_at_the_last_slot_are_cleared() {
+    let source = "struct P { a: uint256, small: [uint8; 33] }
+        contract Last layout packed at 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff3 {
+            storage x: uint256;
+            storage rows: [[P; 2]; 2];
+            fn fill(p: P) external { x = 1; rows = [[p, p], [p, p]]; }
+            fn wipe_row(i: uint256) external { delete rows[i]; }
+            fn wipe() external { delete rows; }
+        }";
+    let (object, yul) = yul_of(source);
+    let node = Node::start(&tools().1).unwrap();
+    for profile in Profile::ALL {
+        let code = solc::compile(&tools().0, "program.yul", &object, &yul, profile).unwrap();
+        let (at, _) = node.deploy(&code.creation).unwrap();
+        let send = |signature: &str, args: &[V]| {
+            assert!(node.transact(&at, &calldata(signature, args), 0).unwrap().success, "{profile}: {signature}");
+        };
+        // The slots that are not 0, counted back from the end of storage.
+        let left = || -> Vec<usize> {
+            let slot = |back: usize| to_word(&((BigUint::from(1u8) << 256u32) - back));
+            (1..=13).filter(|back| node.storage_word(&at, &slot(*back)).unwrap() != [0; 32]).collect()
+        };
+        let p = V::T(vec![n(2), V::T((1..34).map(n).collect())]);
+        send("fill((uint256,uint8[33]))", std::slice::from_ref(&p));
+        assert_eq!(left(), (1..=13).collect::<Vec<_>>(), "{profile}");
+        send("wipe_row(uint256)", &[n(1)]);
+        assert_eq!(left(), (7..=13).collect::<Vec<_>>(), "{profile}");
+        send("fill((uint256,uint8[33]))", &[p]);
+        send("wipe()", &[]);
+        assert_eq!(left(), [13], "{profile}");
+    }
+}
+
 #[test]
 #[ignore = "needs the pinned solc and Anvil"]
 fn wrong_indexes_and_stored_words_fail_as_solidity_does() {

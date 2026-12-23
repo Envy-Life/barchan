@@ -452,9 +452,20 @@ impl<'a> Cx<'a> {
         format!("{name}({})", types.join(","))
     }
 
-    /// The canonical signature of error `i`.
+    /// The canonical signature of error `i`. `errors` must be filled.
     pub fn error_signature(&self, i: usize) -> String {
         self.signature(&self.decls.errors[i].ast.name.text, &self.errors[i])
+    }
+
+    /// The canonical signature of an event or error at `home`. A constant may need it before `events` and `errors` are
+    /// filled.
+    pub fn declared_signature(
+        &self,
+        home: Home,
+        name: &Name,
+        types: impl IntoIterator<Item = &'a ast::Type>,
+    ) -> Result<String, Diag> {
+        Ok(self.signature(&name.text, &self.tys(home, types)?))
     }
 
     /// The ABI's spelling of a type that can cross a call.

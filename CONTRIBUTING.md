@@ -40,24 +40,24 @@ A PR that changes a shared compiler path (codegen, MIR reading, the plan, public
 
 ## Checks
 
-The rows whose CI column says **`ci.yml`** are the **fast checks** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). They need no toolchain beyond Rust (with the `rustfmt` and `clippy` components and a 1.89 toolchain), `python3`, `jq` and shellcheck, and run in under a minute. Run them before every PR.
+The rows whose CI column says **`ci.yml`** are the **fast checks** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)). They need no toolchain beyond Rust (with the `rustfmt` and `clippy` components and a 1.89 toolchain), `python3`, `jq`, `xxd` and shellcheck, and run in under a minute. Run them before every PR.
 
-Pull requests and pushes to `main` also run an independent **PR Anvil** workflow ([`.github/workflows/anvil.yml`](.github/workflows/anvil.yml)) that installs pinned `solc` 0.8.30 and Foundry 1.5.1 via `scripts/setup-toolchain.sh`, and Node 22, and runs the 178 `solc` + Anvil ignored tests, the RFC 0029 conformance suite among them (`cargo test --locked -- --ignored --skip full_toolchain::`, visibly filtering out the 4 tests that need Rattle or Lean, in the `full_toolchain` modules of `tests/independent_verification.rs` and `tests/program_verification.rs`, rather than silently passing them), then the [drop-in check](compat/DROPIN.md). **Scheduled full verification** ([`.github/workflows/full-verification.yml`](.github/workflows/full-verification.yml)) runs `scripts/evidence-report.sh` (including all 182 ignored tests with the full toolchain) on trusted `main` revisions (`schedule` and `workflow_dispatch`, never PRs) on a self-hosted runner (`>= 32 GiB` RAM, `>= 50 GiB` disk, `LEAN_NUM_THREADS=1`).
+Pull requests and pushes to `main` also run an independent **PR Anvil** workflow ([`.github/workflows/anvil.yml`](.github/workflows/anvil.yml)). It installs the pinned `solc` and Foundry with `scripts/setup-toolchain.sh`. One job runs the ignored tests that need only those, the RFC 0029 conformance suite among them, and leaves out the tests that need Rattle or Lean, which are in modules named `full_toolchain`. Another job runs the [drop-in check](compat/DROPIN.md) with Node 22. **Scheduled full verification** ([`.github/workflows/full-verification.yml`](.github/workflows/full-verification.yml)) runs `scripts/evidence-report.sh`, which includes every check below, on trusted `main` revisions (`schedule` and `workflow_dispatch`, never PRs) on a self-hosted runner (`>= 32 GiB` RAM, `>= 50 GiB` disk, `LEAN_NUM_THREADS=1`).
 
 | Check | Command | Needs | CI |
 | --- | --- | --- | --- |
 | Format | `cargo fmt --all -- --check` | no toolchain | `ci.yml` |
 | Lints | `cargo clippy --locked --all-targets -- -D warnings` | no toolchain | `ci.yml` |
-| Translator tests | `cargo test --locked` | no toolchain | `ci.yml` |
+| Translator tests | `cargo test --locked`; CI sets `CARGO_PROFILE_DEV_OPT_LEVEL=0`, which needs more stack | no toolchain | `ci.yml` |
 | Minimum Rust | `cargo +1.89 check --locked --all-targets` | no toolchain | `ci.yml` |
 | Rustdoc | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps` | no toolchain | `ci.yml` |
 | Shell | `shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh verification/evidence/rfc-0028/*.sh` | no toolchain | `ci.yml` |
 | Docs, schemas and agent entry points | `python3 -I scripts/check-docs.py` | no toolchain | `ci.yml` |
 | No former project name (RFC 0028) | `python3 -I scripts/check-names.py` | no toolchain | `ci.yml` |
-| Anvil integration suite (178 EVM-only tests; 182 with Rattle + Lean) | `cargo test --locked -- --ignored --skip full_toolchain::` (or without `--skip` when Rattle + Lean are installed), after `eval "$(scripts/setup-toolchain.sh --env)"` | pinned `solc` 0.8.30, Foundry 1.5.1 (plus Rattle, Bazel, Lean without `--skip`) | `anvil.yml` (PR, 178), `full-verification.yml` (182) |
+| Anvil integration suite | `scripts/ignored-tests.sh --skip full_toolchain::` (without `--skip` when Rattle and Lean are installed), after `eval "$(scripts/setup-toolchain.sh --env)"` | pinned `solc` 0.8.30, Foundry 1.5.1, `jq` (plus Rattle, Bazel, Lean without `--skip`) | `anvil.yml` (PR); `full-verification.yml` (without `--skip`) |
 | [Solidity conformance suite](compat/README.md) | `target/debug/barchan compat --out "$(mktemp -d)" --gate declared` | pinned `solc` 0.8.30, Anvil 1.5.1 | `anvil.yml` (PR), as an ignored test |
-| [Drop-in check](compat/DROPIN.md) | `python3 -I compat/run-dropin.py --out out/dropin` | pinned `solc` 0.8.30, Foundry 1.5.1, Node 22 and npm | `anvil.yml` (PR) |
-| Evidence report gating | `scripts/test-evidence-report.sh` | `jq`, `rustfmt` | `ci.yml` |
+| [Drop-in check](compat/DROPIN.md) | `python3 -I compat/run-dropin.py --out out/dropin` | pinned `solc` 0.8.30, Foundry 1.5.1, Node 22 or later and npm | `anvil.yml` (PR) |
+| Evidence report gating | `scripts/test-evidence-report.sh` | `jq`, `xxd`, `rustfmt` | `ci.yml` |
 | Runtime proofs on translated fixtures | [verification README](verification/README.md#commands) | solc, Lean, Anvil ([resources](verification/README.md#resources)) | no |
 | Checked builds, benchmarks, failure cases, all Lean bindings | `scripts/evidence-report.sh "$(mktemp -d)/report"` | everything, including Rattle | `full-verification.yml` (scheduled on `main`) |
 

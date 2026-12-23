@@ -22,20 +22,16 @@ mod place;
 mod types;
 
 use std::collections::HashMap;
-use std::thread;
 
 use super::ast;
 use super::ir::{Method, Program, Ty};
 use super::load::Loaded;
+use super::on_deep_stack;
 use super::source::{Diag, LangError, Span};
 use body::Body;
 use decls::{At, Decls, Home, Owner};
 use link::Checked;
 use types::{Cx, FieldTypes, Signature, require_key, unique};
-
-/// The checker recurses over expressions, blocks, types and chains of constants. The parser and `types` limit how
-/// deep each goes, and this much stack holds the deepest of them. The system commits only the pages that are used.
-const STACK: usize = 256 << 20;
 
 /// The most indexed fields of an event. The EVM's largest log has four topics, and the signature takes one.
 const MAX_INDEXED: usize = 3;
@@ -47,13 +43,7 @@ const MAX_ITEM_PARAMS: usize = 8;
 /// Checks a whole program and resolves it. If the system cannot start the checker's thread, the error is at the start
 /// of the root file.
 pub fn check(loaded: &Loaded) -> Result<Program, LangError> {
-    let result = thread::scope(|scope| {
-        let checker = thread::Builder::new().name("check".to_owned()).stack_size(STACK);
-        match checker.spawn_scoped(scope, || program(loaded)) {
-            Ok(checker) => checker.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            Err(e) => Err(Diag::new(Span::default(), format!("cannot start a thread to check the program: {e}"))),
-        }
-    });
+    let result = on_deep_stack(|| program(loaded)).unwrap_or_else(|reason| Err(Diag::new(Span::default(), reason)));
     result.map_err(|diag| loaded.sources.error(diag))
 }
 

@@ -7,20 +7,17 @@
 # see verification/README.md#resources and scripts/setup-toolchain.sh):
 # - Rattle compiler bootstrap (`scripts/setup-toolchain.sh --rattle`): still needs ~32 GiB RAM; 84 min on 28
 #   cores (4 to 6 hours on 12 cores), cached per revision under `~/.cache/barchan/`.
-# - Clean Lean proof build (`verification/check.sh --clean`) and `leanchecker BarchanVerify`: after RFC 0021's
-#   `DecodeTree` + `HStep` optimizations, clean `lake build` peaks around ~2.4 GiB (~72 s on 28 cores) and
-#   `leanchecker BarchanVerify` with `LEAN_NUM_THREADS=1` peaks around ~2.2 GiB (~29 s, down from ~15 GiB;
-#   unbounded threads peak at ~29.4 GiB). Full mutant suites still benefit from generous RAM alongside the
-#   Rattle bootstrap.
-# - Disk: Lean release (~3 GiB) and `.lake/build/lib` (~108 MiB), Bazel/Rattle caches and build outputs, plus
+# - Lean: with four threads, a clean proof build and the kernel replay (`verification/check.sh --clean`) take about 3
+#   to 5 minutes and 11 GiB. `LEAN_NUM_THREADS=1`, set below, needs less memory and more time.
+# - Disk: the Lean release (~3 GiB) and `.lake/build/lib` (~412 MiB), Bazel/Rattle caches and build outputs, plus
 #   evidence report artifacts require at least 50 GiB free disk.
 #
 # Required runner capacity for the `[self-hosted, linux, x64, rattle-full]` pool:
 # - Architecture/OS: x86-64 Linux
 # - Memory: >= 32 GiB RAM (with `LEAN_NUM_THREADS=1` set below)
 # - Disk: >= 50 GiB free space
-# - Host tools: rustup, curl, tar, zstd, sha256sum, jq, xxd, git, shellcheck, python3, GNU coreutils/findutils,
-#   GNU time (/usr/bin/time)
+# - Host tools: rustup, curl, tar, zstd, sha256sum, jq, xxd, git, shellcheck, python3, Node 22 or later with npm,
+#   GNU coreutils/findutils, GNU time (/usr/bin/time)
 #
 # Any failed or skipped required check causes `scripts/evidence-report.sh` to exit nonzero and fail this job.
 # The report directory is written under `$RUNNER_TEMP` and its `summary.tsv`, `timings.tsv`,
@@ -54,9 +51,14 @@ jobs:
           persist-credentials: false
           submodules: recursive
       - name: Check host prerequisites
-        run: '[ -x /usr/bin/time ] || { echo "missing GNU /usr/bin/time"; exit 1; }'
-      - name: Install Rust stable
-        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+        run: |
+          [ -x /usr/bin/time ] || { echo "missing GNU /usr/bin/time"; exit 1; }
+          command -v npm > /dev/null || { echo "missing npm"; exit 1; }
+          node -e 'process.exit(parseInt(process.versions.node) >= 22 ? 0 : 1)' || { echo "Node 22 or later is needed"; exit 1; }
+      - name: Install Rust stable and the minimum version
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup toolchain install "$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" --profile minimal
       - name: Install and verify pinned toolchain (Rattle and Lean)
         run: scripts/setup-toolchain.sh --rattle --lean
       - name: Run full evidence report

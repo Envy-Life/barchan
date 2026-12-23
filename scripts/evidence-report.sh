@@ -159,11 +159,14 @@ known_checks+=(
   cargo-fmt
   cargo-clippy
   cargo-test
+  cargo-test-unoptimized
   cargo-test-ignored
+  cargo-msrv
   shellcheck
   rustdoc
   check-docs
   check-names
+  dropin
   translate-counter
   translate-add_two
   lean-translated-counter
@@ -268,7 +271,7 @@ category_of() {
   case $1 in
     test-* | build-* | failure-cases | first-contract | installed-prefix) echo compiler ;;
     lean-* | *-mutants | replay-* | spec-replay | opcodes | anvil-* | compare-evidence) echo proof ;;
-    deployments-* | benchmark-* | cargo-test-ignored) echo evm ;;
+    deployments-* | benchmark-* | cargo-test-ignored | dropin) echo evm ;;
     doctor | cargo-* | shellcheck | rustdoc | check-docs | check-names | translate-*) echo translator ;;
     *) die "no category defined for check $1" ;;
   esac
@@ -416,7 +419,7 @@ last_line() {
 # detail NAME LOG: what summary.tsv records of a check's log. The counts the evidence README cites come from here.
 detail() {
   case $1 in
-    cargo-test | cargo-test-ignored) cargo_totals "$2" ;;
+    cargo-test | cargo-test-unoptimized | cargo-test-ignored) cargo_totals "$2" ;;
     failure-cases | first-contract | installed-prefix) echo "$(grep -c '^PASS' "$2") PASS, $(grep -c '^FAIL' "$2") FAIL" ;;
     lean-translated-* | lean-proved-*) last_line '^proved:' "$2" ;;
     opcodes) last_line '^agree:' "$2" ;;
@@ -688,12 +691,18 @@ check benchmark-optimized-reproducibility benchmark_reproducibility optimized- o
 check cargo-fmt cargo fmt --all -- --check
 check cargo-clippy cargo clippy --locked --all-targets -- -D warnings
 check cargo-test cargo test --locked
-check cargo-test-ignored cargo test --locked -- --ignored
+# As ci.yml runs them: an unoptimized build needs the most stack.
+check cargo-test-unoptimized env CARGO_PROFILE_DEV_OPT_LEVEL=0 CARGO_TARGET_DIR=target/unoptimized cargo test --locked --no-fail-fast
+check cargo-test-ignored scripts/ignored-tests.sh
+msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
+check cargo-msrv env CARGO_TARGET_DIR=target/msrv cargo "+$msrv" check --locked --all-targets
 check shellcheck shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh \
   verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh verification/evidence/rfc-0028/*.sh
 check rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 check check-docs python3 -I scripts/check-docs.py
 check check-names python3 -I scripts/check-names.py
+# RFC 0029: the drop-in check, which anvil.yml runs too. It needs Node 22 or later and npm.
+check dropin python3 -I compat/run-dropin.py --out "$out/dropin"
 
 # 3. Lean: the RFC 0005 theorems on translated and on proved runtimes.
 translated=$out/translated

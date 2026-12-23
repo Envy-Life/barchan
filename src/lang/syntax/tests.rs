@@ -1,5 +1,6 @@
 use super::*;
 use crate::lang::ast::*;
+use crate::lang::on_deep_stack;
 use crate::lang::source::{SourceFile, Sources};
 
 const LANGUAGE: &str = include_str!("../../../docs/language.md");
@@ -460,6 +461,11 @@ fn contextual_words_are_names() {
 
 #[test]
 fn nesting_is_limited() {
+    // As `load` does.
+    on_deep_stack(check_nesting).unwrap();
+}
+
+fn check_nesting() {
     type Shape = fn(usize) -> String;
     // The options and the call are a level each, and so is the member in a chain.
     let shapes: [(&str, Shape); 17] = [

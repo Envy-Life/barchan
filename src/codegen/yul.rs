@@ -244,12 +244,28 @@ pub fn function_name(f: &Function) -> String {
     format!("fn_{}", f.name())
 }
 
-/// The Yul object name for a crate: `counter` becomes `Counter`, `add_two` becomes `AddTwo`.
+/// The Yul object name for a crate: `counter` becomes `Counter`, `add_two` becomes `AddTwo`. The object inside it has
+/// the name `Runtime`, which solc then allows no other, so `runtime` becomes `CRuntime`.
 pub fn object_name(crate_name: &str) -> String {
     let name: String = crate_name
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|s| !s.is_empty())
         .map(|s| s[..1].to_ascii_uppercase() + &s[1..])
         .collect();
-    if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) { format!("C{name}") } else { name }
+    let taken = name.is_empty() || name == "Runtime" || name.starts_with(|c: char| c.is_ascii_digit());
+    if taken { format!("C{name}") } else { name }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::object_name;
+
+    #[test]
+    fn an_object_name_is_an_identifier_that_solc_allows() {
+        for (name, object) in
+            [("counter", "Counter"), ("add_two", "AddTwo"), ("7up", "C7up"), ("", "C"), ("runtime", "CRuntime")]
+        {
+            assert_eq!(object_name(name), object);
+        }
+    }
 }

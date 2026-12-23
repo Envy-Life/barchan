@@ -7,11 +7,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::{fs, io, str};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Error, Result, bail, ensure};
 
 use super::ast::File;
 use super::source::{Diag, SourceFile, Sources, Span};
-use super::syntax;
+use super::{on_deep_stack, syntax};
 
 pub(crate) const EXTENSION: &str = ".barchan";
 
@@ -81,7 +81,7 @@ fn check_saved_path(path: &str) -> Result<()> {
 }
 
 /// Where a program's files are.
-trait Store {
+trait Store: Send {
     /// The one path that identifies the file at `path`. Both are relative to the root directory. They differ only
     /// when `path` leaves that directory and enters it again by name.
     fn find(&self, path: &str) -> io::Result<String>;
@@ -155,7 +155,7 @@ impl<S: Store> Loader<S> {
 
     /// Loads the root file and, depth first, everything it reaches.
     fn run(mut self, path: String, bytes: Vec<u8>) -> Result<Loaded> {
-        let result = self.add(path, bytes).and_then(|()| self.follow());
+        let result = on_deep_stack(|| self.add(path, bytes).and_then(|()| self.follow())).map_err(Error::msg)?;
         match result {
             Ok(()) => Ok(self.loaded),
             Err(diag) => Err(self.loaded.sources.error(diag).into()),
@@ -511,5 +511,23 @@ mod tests {
         files.push((format!("{last}.barchan"), String::new()));
         let files = files.into_iter().map(|(path, text)| SourceFile { path, text }).collect();
         assert_eq!(from_sources(Sources { files, aliases: vec![] }).unwrap().files.len(), last + 2);
+    }
+
+    /// The parser and the checker must not rely on their caller's stack: a test's thread has 2 MiB, and an unoptimized
+    /// parser needs more for a program at the limit.
+    #[test]
+    fn the_deepest_program_needs_no_stack_of_its_caller() {
+        let deep = |open: &str, close: &str| {
+            let value = format!("{}a{}", open.repeat(120), close.repeat(120));
+            let text = format!("contract C {{ fn f(a: bool) external pure -> bool {{ return {value}; }} }}");
+            Sources { files: vec![SourceFile { path: "contract.barchan".to_owned(), text }], aliases: vec![] }
+        };
+        let read = move || {
+            for (open, close) in [("(", ")"), ("!", ""), ("a ? a : ", "")] {
+                let loaded = from_sources(deep(open, close)).unwrap();
+                crate::lang::check::check(&loaded).unwrap();
+            }
+        };
+        std::thread::Builder::new().stack_size(512 << 10).spawn(read).unwrap().join().unwrap();
     }
 }
