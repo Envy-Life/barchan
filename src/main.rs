@@ -19,7 +19,7 @@ use barchan::diagnostics::{
     VerificationLayer,
 };
 use barchan::diff;
-use barchan::diff::exec::Fault;
+use barchan::diff::exec::{Compiler, Fault};
 use barchan::diff::r#gen::InputMode;
 use barchan::diff::repro::Reproducer;
 use barchan::evmtest::ArtifactSet;
@@ -264,6 +264,9 @@ struct DiffArgs {
     /// Maximum number of representative provable programs run through real Rattle proof and host execution.
     #[arg(long, default_value_t = 0)]
     rattle_limit: usize,
+    /// The profile that lowers and compiles every program run on Anvil.
+    #[arg(long = "profile", value_parser = profile_parser(), default_value = Profile::Default.name())]
+    profile: Profile,
     /// Controlled opt-in fault injection for disposable self-checks.
     #[arg(long, value_enum, default_value_t = FaultArg::None)]
     fault: FaultArg,
@@ -1709,6 +1712,7 @@ fn run_diff(args: &DiffArgs, format: OutputFormat) -> CmdResult {
         fault,
         out_dir: args.out.clone(),
         solc: Some(solc_path.clone()),
+        profile: args.profile,
         anvil: Some(anvil_path.clone()),
         bazel: Some(bazel_path.clone()),
         bazel_output_base: args.tools.bazel_output_base.clone(),
@@ -1722,7 +1726,7 @@ fn run_diff(args: &DiffArgs, format: OutputFormat) -> CmdResult {
             module,
             &bazel_path,
             args.tools.bazel_output_base.as_deref(),
-            &solc_path,
+            Compiler { solc: &solc_path, profile: args.profile },
             &anvil_path,
         )
         .map_err(|e| CommandFailure::new(Stage::EvmTest, e, None))?;

@@ -308,10 +308,19 @@ pub struct RattleCheckResult {
     pub disagreement: Option<Disagreement>,
 }
 
-/// Context for running the optional Anvil execution layer on a shared disposable node.
-pub struct AnvilContext<'a> {
+/// The pinned `solc` and the profile that lowers and compiles a program's contract.
+#[derive(Clone, Copy)]
+pub struct Compiler<'a> {
     /// Path to pinned `solc`.
     pub solc: &'a Path,
+    /// The profile, which selects both Barchan's lowering and solc's settings.
+    pub profile: solc::Profile,
+}
+
+/// Context for running the optional Anvil execution layer on a shared disposable node.
+pub struct AnvilContext<'a> {
+    /// The compiler of the deployed contracts.
+    pub compiler: Compiler<'a>,
     /// Running disposable Anvil node.
     pub node: &'a Node,
 }
@@ -322,12 +331,12 @@ fn compile_yul_target(
     abi: Abi,
     yul: &str,
     fault: Fault,
-    solc_path: &Path,
+    compiler: Compiler<'_>,
 ) -> Result<CompiledAnvilTarget> {
     let mutated_yul = inject_yul_fault(yul, fault);
     let obj = object_name(export_crate_name);
     let file_name = format!("{export_crate_name}.yul");
-    let compiled = solc::compile(solc_path, &file_name, &obj, &mutated_yul, solc::Profile::Default)?;
+    let compiled = solc::compile(compiler.solc, &file_name, &obj, &mutated_yul, compiler.profile)?;
     let entry = abi
         .functions
         .into_iter()
@@ -359,13 +368,13 @@ fn deploy_validated_anvil(
 }
 
 /// Thread-safe CPU phase of program verification: emit, parse, validate, analysis, interpreter,
-/// Yul lowering, and optional `solc` compilation.
+/// Yul lowering, and optional `solc` compilation. Without a compiler the lowering is the default profile's.
 pub fn check_and_compile_cpu(
     prog: &SpecProgram,
     crate_name: &str,
     inputs: &[SpecInput],
     fault: Fault,
-    solc_path: Option<&Path>,
+    compiler: Option<Compiler<'_>>,
 ) -> Result<CpuCompiledOutcome> {
     let mut outcome = ExecOutcome {
         emitted: None,
@@ -439,7 +448,7 @@ pub fn check_and_compile_cpu(
     // 3. MIR interpreter check (`Layer::Interpreter`).
     // When Anvil is disabled, inject opt-in faults at the interpreter layer so fast tests exercise
     // detection, shrinking and replay without needing external binaries.
-    let interp_fault = if solc_path.is_none() { fault } else { Fault::None };
+    let interp_fault = if compiler.is_none() { fault } else { Fault::None };
     outcome.reached_interp = true;
     if let Some(d) = check_interpreter_layer(prog, &export, inputs, &expected, &word_limbs, interp_fault) {
         outcome.emitted = Some(emitted);
@@ -448,13 +457,14 @@ pub fn check_and_compile_cpu(
     }
 
     // 4. Lower to ABI + Yul (always checked even when Anvil is skipped!).
-    let (abi, yul) = codegen::contract(&export, wrapper.as_ref(), crate::tools::solc::Profile::Default)
+    let profile = compiler.map_or(solc::Profile::Default, |c| c.profile);
+    let (abi, yul) = codegen::contract(&export, wrapper.as_ref(), profile)
         .with_context(|| format!("codegen::contract failed for `{crate_name}`"))?;
     outcome.reached_yul = true;
 
     // 5. Optional solc compilation + parallel calldata & malformed-probe pre-encoding.
-    let compiled = if let Some(solc_bin) = solc_path {
-        let mut target = compile_yul_target(&export.crate_name, crate_name, abi, &yul, fault, solc_bin)?;
+    let compiled = if let Some(compiler) = compiler {
+        let mut target = compile_yul_target(&export.crate_name, crate_name, abi, &yul, fault, compiler)?;
         outcome.reached_solc = true;
         let selector = target.entry.selector();
         target.calldatas = encode_anvil_calldatas(selector, prog, inputs, &word_limbs)?;
@@ -481,7 +491,7 @@ pub fn check_program(
     fault: Fault,
     anvil: Option<&AnvilContext<'_>>,
 ) -> Result<ExecOutcome> {
-    let mut cpu = check_and_compile_cpu(prog, crate_name, inputs, fault, anvil.map(|a| a.solc))?;
+    let mut cpu = check_and_compile_cpu(prog, crate_name, inputs, fault, anvil.map(|a| a.compiler))?;
     if let Some(anvil_ctx) = anvil
         && let Some(target) = &cpu.compiled
     {
@@ -678,8 +688,8 @@ pub fn check_single_layer_with_probe(
         Layer::Interpreter => Ok(check_interpreter_layer(prog, &export, &inputs, &expected, &word_limbs, fault)),
         Layer::Anvil => {
             let anvil_ctx = anvil.ok_or_else(|| anyhow!("Anvil context is required to execute Layer::Anvil"))?;
-            let (abi, yul) = codegen::contract(&export, wrapper.as_ref(), crate::tools::solc::Profile::Default)?;
-            let target = compile_yul_target(&export.crate_name, crate_name, abi, &yul, fault, anvil_ctx.solc)?;
+            let (abi, yul) = codegen::contract(&export, wrapper.as_ref(), anvil_ctx.compiler.profile)?;
+            let target = compile_yul_target(&export.crate_name, crate_name, abi, &yul, fault, anvil_ctx.compiler)?;
             let (address, entry) = deploy_validated_anvil(anvil_ctx.node, crate_name, &target)?;
             check_deployed_anvil_input(anvil_ctx.node, &address, &entry, prog, input, malformed_probe)
         }
@@ -703,8 +713,8 @@ pub(crate) fn compile_and_deploy_anvil(
     let export = export::parse(&emitted.mir_text)?;
     validate_export(&export)?;
     let wrapper = emitted.plan_json.as_deref().map(|s| Wrapper::parse(s.as_bytes())).transpose()?;
-    let (abi, yul) = codegen::contract(&export, wrapper.as_ref(), crate::tools::solc::Profile::Default)?;
-    let target = compile_yul_target(&export.crate_name, crate_name, abi, &yul, fault, anvil_ctx.solc)?;
+    let (abi, yul) = codegen::contract(&export, wrapper.as_ref(), anvil_ctx.compiler.profile)?;
+    let target = compile_yul_target(&export.crate_name, crate_name, abi, &yul, fault, anvil_ctx.compiler)?;
     deploy_validated_anvil(anvil_ctx.node, crate_name, &target)
 }
 
@@ -786,7 +796,7 @@ pub(crate) fn prepare_rattle_checked_batch(
     rattle_module: &Path,
     bazel_program: &Path,
     bazel_output_base: Option<&Path>,
-    solc_path: &Path,
+    compiler: Compiler<'_>,
 ) -> Result<PreparedRattleBatch> {
     if items.is_empty() {
         return Ok(PreparedRattleBatch {
@@ -1008,11 +1018,8 @@ pub(crate) fn prepare_rattle_checked_batch(
         }
 
         if item.result.disagreement.is_none() {
-            let (abi, yul) = codegen::contract(
-                &item.export,
-                item.wrapper.as_ref().map(|w| &w.wrapper),
-                crate::tools::solc::Profile::Default,
-            )?;
+            let (abi, yul) =
+                codegen::contract(&item.export, item.wrapper.as_ref().map(|w| &w.wrapper), compiler.profile)?;
             let entry = abi
                 .functions
                 .into_iter()
@@ -1041,9 +1048,9 @@ pub(crate) fn prepare_rattle_checked_batch(
 
     // 6. Parallel `solc` compilation + calldata pre-encoding across all surviving Rattle jobs.
     if !compile_jobs.is_empty() {
-        solc::check_version(solc_path)?;
+        solc::check_version(compiler.solc)?;
         let compiled_targets = run_parallel_ordered(&compile_jobs, |job| {
-            let c = solc::compile(solc_path, &job.file_name, &job.obj_name, &job.yul, solc::Profile::Default)?;
+            let c = solc::compile(compiler.solc, &job.file_name, &job.obj_name, &job.yul, compiler.profile)?;
             let selector = job.entry.selector();
             let calldatas = encode_anvil_calldatas(selector, job.prog, job.inputs, &job.word_limbs)?;
             let malformed = calldatas.first().map(|first| build_malformed_probes(selector, first));
@@ -1125,8 +1132,13 @@ pub fn run_rattle_checked_batch(
         .iter()
         .map(|(prog, name, inputs)| RattleBatchInput { prog, crate_name: name.as_str(), inputs, emitted: None })
         .collect();
-    let prepared =
-        prepare_rattle_checked_batch(&batch_inputs, rattle_module, bazel_program, bazel_output_base, anvil_ctx.solc)?;
+    let prepared = prepare_rattle_checked_batch(
+        &batch_inputs,
+        rattle_module,
+        bazel_program,
+        bazel_output_base,
+        anvil_ctx.compiler,
+    )?;
     let finish_items: Vec<(&SpecProgram, &[SpecInput])> =
         items.iter().map(|(prog, _, inputs)| (*prog, *inputs)).collect();
     finish_rattle_checked_batch(prepared, &finish_items, anvil_ctx.node)
@@ -1966,12 +1978,17 @@ pub fn inject_yul_fault(yul: &str, fault: Fault) -> String {
             let mut in_fn = false;
             let mut dropped_guard = false;
             let mut out = String::with_capacity(yul.len() + 64);
-            for line in yul.lines() {
+            let mut lines = yul.lines().peekable();
+            while let Some(line) = lines.next() {
                 let trimmed = line.trim();
                 if trimmed.starts_with("function fn_") {
                     in_fn = true;
                 }
-                if in_fn && is_strict_op_guard(trimmed) {
+                // The optimized profile writes an item's checks as one line before the result of its call.
+                let combined = trimmed.starts_with("if ")
+                    && trimmed.ends_with("{ revert(0, 0) }")
+                    && lines.peek().is_some_and(|next| next.trim_start().starts_with("let s0_"));
+                if combined || in_fn && is_strict_op_guard(trimmed) {
                     out.push_str("                // fault-injected: dropped strict guard\n");
                     dropped_guard = true;
                     continue;

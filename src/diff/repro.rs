@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 use crate::RATTLE_REVISION;
 use crate::diff::emit::emit_mir;
 use crate::diff::exec::{
-    AnvilContext, Disagreement, DisagreementKind, Fault, Layer, SYNTHETIC_COMPILER_HASH, check_single_layer_with_probe,
+    AnvilContext, Compiler, Disagreement, DisagreementKind, Fault, Layer, SYNTHETIC_COMPILER_HASH,
+    check_single_layer_with_probe,
 };
 use crate::diff::shrink::ShrinkResult;
 use crate::diff::spec::{SpecInput, SpecOutcome, SpecProgram};
@@ -110,6 +111,8 @@ pub struct Reproducer {
     pub program_index: usize,
     /// Pinned toolchain versions active when the reproducer was captured.
     pub tool_versions: ToolVersions,
+    /// The profile that lowered and compiled the program.
+    pub profile: solc::Profile,
     /// Controlled fault mode active during capture (`none` for genuine bugs).
     pub fault: Fault,
     /// Layer at which the disagreement occurred.
@@ -137,10 +140,12 @@ pub struct Reproducer {
 impl Reproducer {
     /// Builds a self-contained [`Reproducer`] directly from a [`Disagreement`] and optional
     /// [`ShrinkResult`], lowering `spec` to exact MIR and plan text.
+    #[allow(clippy::too_many_arguments)]
     pub fn from_disagreement(
         seed: u64,
         program_index: usize,
         crate_name: &str,
+        profile: solc::Profile,
         fault: Fault,
         spec: SpecProgram,
         disagreement: &Disagreement,
@@ -152,6 +157,7 @@ impl Reproducer {
             seed,
             program_index,
             tool_versions: ToolVersions::current(),
+            profile,
             fault,
             failing_layer: disagreement.layer,
             disagreement_kind: disagreement.kind,
@@ -171,6 +177,7 @@ impl Reproducer {
         seed: u64,
         program_index: usize,
         crate_name: &str,
+        profile: solc::Profile,
         fault: Fault,
         shrunk: &ShrinkResult,
     ) -> Result<Self> {
@@ -183,6 +190,7 @@ impl Reproducer {
             seed,
             program_index,
             crate_name,
+            profile,
             fault,
             shrunk.program.clone(),
             &shrunk.disagreement,
@@ -197,6 +205,7 @@ impl Reproducer {
             "seed": self.seed,
             "program_index": self.program_index,
             "tool_versions": self.tool_versions.to_json(),
+            "profile": self.profile.name(),
             "fault": self.fault.as_str(),
             "failing_layer": self.failing_layer.as_str(),
             "disagreement_kind": self.disagreement_kind.as_str(),
@@ -239,11 +248,20 @@ impl Reproducer {
                 Some(s.as_str().ok_or_else(|| anyhow!("field `malformed_probe`: expected string or null"))?.to_owned())
             }
         };
+        // A bundle from before the campaign took a profile ran the default one.
+        let profile = match v.get("profile") {
+            None => solc::Profile::Default,
+            Some(_) => {
+                let name = req_str(v, "profile")?;
+                solc::Profile::parse(name).ok_or_else(|| anyhow!("field `profile`: unknown profile `{name}`"))?
+            }
+        };
         Ok(Self {
             schema,
             seed: req_u64(v, "seed")?,
             program_index: req_usize(v, "program_index")?,
             tool_versions: ToolVersions::from_json(req_field(v, "tool_versions")?)?,
+            profile,
             fault: Fault::from_json(req_field(v, "fault")?)?,
             failing_layer: Layer::from_json(req_field(v, "failing_layer")?)?,
             disagreement_kind: DisagreementKind::from_json(req_field(v, "disagreement_kind")?)?,
@@ -354,8 +372,10 @@ pub fn replay(repro: &Reproducer, solc: Option<&Path>, anvil: Option<&Path>) -> 
     } else {
         None
     };
-    let anvil_ctx =
-        maybe_node.as_ref().map(|node| AnvilContext { solc: solc.unwrap_or_else(|| Path::new("solc")), node });
+    let anvil_ctx = maybe_node.as_ref().map(|node| AnvilContext {
+        compiler: Compiler { solc: solc.unwrap_or_else(|| Path::new("solc")), profile: repro.profile },
+        node,
+    });
 
     let disagreement = check_single_layer_with_probe(
         &repro.spec,
@@ -450,7 +470,8 @@ mod tests {
                 .flatten()
         });
 
-        let repro = Reproducer::from_shrink(123, 4, "repro_test", Fault::WrongResult, &shrunk).expect("build repro");
+        let repro = Reproducer::from_shrink(123, 4, "repro_test", solc::Profile::Default, Fault::WrongResult, &shrunk)
+            .expect("build repro");
         assert!(repro.to_json().get("malformed_probe").is_none());
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("repro.json");
@@ -479,8 +500,17 @@ mod tests {
             malformed_probe: Some("non-zero callvalue (1 wei)".to_owned()),
         };
 
-        let repro = Reproducer::from_disagreement(7, 0, "malformed_rt", Fault::None, prog.clone(), &disagreement, None)
-            .expect("build malformed repro");
+        let repro = Reproducer::from_disagreement(
+            7,
+            0,
+            "malformed_rt",
+            solc::Profile::Default,
+            Fault::None,
+            prog.clone(),
+            &disagreement,
+            None,
+        )
+        .expect("build malformed repro");
         let json_val = repro.to_json();
         assert_eq!(json_val["malformed_probe"], json!("non-zero callvalue (1 wei)"));
         let parsed = Reproducer::from_json(&json_val).expect("parse malformed repro");
