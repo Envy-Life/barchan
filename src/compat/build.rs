@@ -59,8 +59,14 @@ pub struct Unit {
 /// Where a unit came from, and so where `outputs` reads its compiler output.
 #[derive(Debug, Clone)]
 enum Origin {
-    /// solc's output for the contract.
-    Solidity(Value),
+    /// A contract of a Solidity file. `outputs` compiles the file again, for more than code.
+    Solidity {
+        path: PathBuf,
+        name: String,
+        profile: Profile,
+        /// solc's `immutableReferences`: where the runtime code holds each immutable.
+        immutables: Value,
+    },
     /// A published directory and the declarations it was built from.
     Declared(PathBuf, String),
     /// A program's published directory.
@@ -93,7 +99,7 @@ pub struct Builder {
     /// Proved artifact roots by profile, which replace the unchecked build of each `example`.
     proved: BTreeMap<Profile, PathBuf>,
     cache: Mutex<HashMap<String, Slot>>,
-    /// Each Solidity file's whole output, or why solc failed on it.
+    /// Each Solidity file's code, or why solc failed on it.
     files: Mutex<BTreeMap<(PathBuf, Profile), FileSlot>>,
     /// How each example that a case built turned out.
     built: Mutex<BTreeMap<(Profile, String), Value>>,
@@ -112,9 +118,10 @@ impl Unit {
     /// Whether `code` is what this unit's creation code installs. Its immutables hold whatever its constructor stored.
     pub fn installs(&self, code: &[u8]) -> bool {
         let mut code = code.to_vec();
-        if let Origin::Solidity(output) = &self.origin {
-            let places = output["evm"]["deployedBytecode"]["immutableReferences"].as_object();
-            for place in places.into_iter().flatten().flat_map(|(_, p)| p.as_array().into_iter().flatten()) {
+        if let Origin::Solidity { immutables, .. } = &self.origin {
+            for place in
+                immutables.as_object().into_iter().flatten().flat_map(|(_, p)| p.as_array().into_iter().flatten())
+            {
                 let at = |k: &str| place[k].as_u64().and_then(|n| usize::try_from(n).ok());
                 let range = at("start").zip(at("length")).and_then(|(start, len)| code.get_mut(start..start + len));
                 range.into_iter().for_each(|r| r.fill(0));
@@ -127,7 +134,18 @@ impl Unit {
     /// `errors`, or the Foundry artifact of a Barchan unit with solc's names for its code.
     pub fn outputs(&self, solc: &Path) -> Result<Value> {
         let mut v = match &self.origin {
-            Origin::Solidity(output) => return Ok(output.clone()),
+            Origin::Solidity { path, name, profile, .. } => {
+                let mut output = compile(solc, path, *profile, &everything())?;
+                // It asks for more than the build did, so solc may refuse now what it compiled then.
+                if let Some(e) = solc::errors(&output).next() {
+                    bail!("solc has no whole output for {}: {}", path.display(), e["formattedMessage"]);
+                }
+                let file = file_name(path);
+                let mut contract = output["contracts"][&file][name].take();
+                contract["ast"] = output["sources"][&file]["ast"].take();
+                contract["errors"] = output["errors"].take();
+                return Ok(contract);
+            }
             Origin::Declared(dir, text) => {
                 foundry::artifact(&artifacts::published(dir)?, Some((CONTRACT, text)), solc)?
             }
@@ -169,9 +187,12 @@ impl Builder {
         self.cached(format!("sol {} {} {profile}", path.display(), s.contract), || {
             let slot =
                 self.files.lock().expect("no panic holds it").entry((path.clone(), profile)).or_default().clone();
-            let output = slot.get_or_init(|| self.compile(&path, profile).map_err(|e| format!("{e:#}")));
+            let output =
+                slot.get_or_init(|| compile(&self.solc, &path, profile, &code()).map_err(|e| format!("{e:#}")));
             match output {
-                Ok(output) => contract(output, &path, &s.contract).unwrap_or_else(|e| Built::Tool(format!("{e:#}"))),
+                Ok(output) => {
+                    contract(output, &path, &s.contract, profile).unwrap_or_else(|e| Built::Tool(format!("{e:#}")))
+                }
                 Err(e) => Built::Tool(e.clone()),
             }
         })
@@ -272,25 +293,6 @@ impl Builder {
         slot.get_or_init(|| Arc::new(build())).clone()
     }
 
-    /// The whole standard-JSON output of one Solidity file.
-    fn compile(&self, path: &Path, profile: Profile) -> Result<Value> {
-        let source = std::fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
-        let name = file_name(path);
-        let input = json!({
-            "language": "Solidity",
-            "sources": { &name: { "content": source } },
-            "settings": {
-                "evmVersion": solc::EVM_VERSION,
-                "optimizer": profile.optimizer(),
-                "outputSelection": { "*": {
-                    "*": ["*", "storageLayout", "transientStorageLayout", "ir", "irOptimized"],
-                    "": ["ast"],
-                } },
-            },
-        });
-        solc::raw_standard_json(&self.solc, &input)
-    }
-
     /// An unchecked build of declarations over a MIR export.
     fn declared(&self, declarations: &Path, mir: &Path, profile: Profile) -> Result<Built> {
         let (source, bytes) = (read(declarations)?, read(mir)?);
@@ -364,8 +366,37 @@ fn published(dir: PathBuf, declarations: String, proof: Proof) -> Result<Built> 
     }))
 }
 
-/// `name`'s part of a file's standard-JSON output.
-fn contract(output: &Value, path: &Path, name: &str) -> Result<Built> {
+/// What running a contract needs of solc. The whole output of a suite's files takes gigabytes.
+fn code() -> Value {
+    json!({ "*": { "*": [
+        "evm.bytecode.object", "evm.bytecode.linkReferences",
+        "evm.deployedBytecode.object", "evm.deployedBytecode.linkReferences",
+        "evm.deployedBytecode.immutableReferences",
+    ] } })
+}
+
+/// Every output that solc has, for the checks of `outputs`.
+fn everything() -> Value {
+    json!({ "*": { "*": ["*", "storageLayout", "transientStorageLayout", "ir", "irOptimized"], "": ["ast"] } })
+}
+
+/// The standard-JSON output of one Solidity file for an `outputSelection`.
+fn compile(solc: &Path, path: &Path, profile: Profile, selection: &Value) -> Result<Value> {
+    let source = std::fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))?;
+    let input = json!({
+        "language": "Solidity",
+        "sources": { file_name(path): { "content": source } },
+        "settings": {
+            "evmVersion": solc::EVM_VERSION,
+            "optimizer": profile.optimizer(),
+            "outputSelection": selection,
+        },
+    });
+    solc::raw_standard_json(solc, &input)
+}
+
+/// The contract `name` of a file's standard-JSON output.
+fn contract(output: &Value, path: &Path, name: &str, profile: Profile) -> Result<Built> {
     let errors: Vec<&Value> = solc::errors(output).collect();
     if !errors.is_empty() {
         let field = |e: &Value, k: &str| e[k].as_str().unwrap_or_default().trim().to_owned();
@@ -375,15 +406,15 @@ fn contract(output: &Value, path: &Path, name: &str) -> Result<Built> {
         });
     }
     let file = file_name(path);
-    let mut contract = output["contracts"][&file].get(name).cloned().with_context(|| {
+    let contract = output["contracts"][&file].get(name).with_context(|| {
         let names = output["contracts"][&file].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>());
         format!("{} has no contract `{name}`; it defines {}", path.display(), names.unwrap_or_default().join(", "))
     })?;
-    contract["ast"] = output["sources"][&file]["ast"].clone();
-    contract["errors"] = output["errors"].clone();
     let (creation, links) = linkable(&contract["evm"]["bytecode"])?;
     let (runtime, _) = linkable(&contract["evm"]["deployedBytecode"])?;
-    Ok(Built::Unit(Unit { creation, runtime, links, proof: Proof::Reference, origin: Origin::Solidity(contract) }))
+    let immutables = contract["evm"]["deployedBytecode"]["immutableReferences"].clone();
+    let origin = Origin::Solidity { path: path.to_owned(), name: name.to_owned(), profile, immutables };
+    Ok(Built::Unit(Unit { creation, runtime, links, proof: Proof::Reference, origin }))
 }
 
 /// Each library that a creation code calls, with the byte offset of one of its placeholders.
@@ -511,9 +542,12 @@ mod tests {
             runtime: vec![1, 0, 0, 4],
             links: vec![],
             proof: Proof::Reference,
-            origin: Origin::Solidity(json!({ "evm": { "deployedBytecode": {
-                "immutableReferences": { "7": [{ "start": 1, "length": 2 }] },
-            } } })),
+            origin: Origin::Solidity {
+                path: PathBuf::new(),
+                name: String::new(),
+                profile: Profile::Default,
+                immutables: json!({ "7": [{ "start": 1, "length": 2 }] }),
+            },
         };
         assert!(unit.installs(&[1, 8, 9, 4]));
         assert!(!unit.installs(&[1, 8, 9, 5]) && !unit.installs(&[1]) && !unit.installs(&[]));
@@ -531,7 +565,8 @@ mod tests {
             { "severity": "warning", "errorCode": "1" },
             { "severity": "error", "errorCode": "9574", "formattedMessage": "TypeError" },
         ] });
-        let Built::Rejected { codes, .. } = contract(&output, Path::new("x.sol"), "X").unwrap() else { panic!() };
+        let built = contract(&output, Path::new("x.sol"), "X", Profile::Default).unwrap();
+        let Built::Rejected { codes, .. } = built else { panic!() };
         assert_eq!(codes, ["9574"]);
         assert_eq!(normalize(Path::new("a/b/../../../c/./d")), Path::new("../c/d"));
     }

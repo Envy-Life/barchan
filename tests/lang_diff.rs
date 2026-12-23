@@ -4,8 +4,8 @@
 //! on the boundary values of 14 integer types. The other generates programs, which call themselves, create a child and
 //! call a peer that solc compiles from Solidity. It compiles each program under both solc profiles, creates it on a node
 //! of its own and sends every call as a transaction. Return or revert bytes, logs, new addresses, balances and the slots
-//! written in any account must equal the interpreter's. A third does the same with
-//! random nested types. `LANG_DIFF_SEED` and `LANG_DIFF_COUNT` choose the programs.
+//! written in any account must equal the interpreter's. A third does the same with random nested types, and a fourth
+//! with random operations on stored values. `LANG_DIFF_SEED` and `LANG_DIFF_COUNT` choose the programs.
 
 mod common;
 #[path = "lang_diff/generate.rs"]
@@ -18,6 +18,8 @@ mod peer;
 mod precompiles;
 #[path = "lang_diff/shapes.rs"]
 mod shapes;
+#[path = "lang_diff/state.rs"]
+mod state;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -36,7 +38,7 @@ use barchan::word::to_word;
 
 use generate::{Generated, SHAPES, argument, program, spell};
 use lang_common::{Rng, checked, compile_solidity, install, parallel};
-use shapes::Shapes;
+use shapes::{Shape, Shapes};
 
 const ENTRIES: usize = 8;
 const CALLS: usize = 6;
@@ -435,12 +437,33 @@ fn random_programs_check() {
     assert!(rare.is_empty(), "200 programs hold too few of these: {rare:?}");
 }
 
+/// The programs of random state operations check, and hold each operation often.
+#[test]
+fn random_state_programs_check() {
+    let sources = parallel(100, |i| {
+        let source = state::program(&mut rng_of(35, i)).source;
+        if let Err(e) = checked(&source) {
+            panic!("program {i}: {e}\n{source}");
+        }
+        source
+    });
+    let operations =
+        [".push(p", ".push();", ".pop();", "delete ", ") = (", " = old;", "%= ", "transient ", "uint256 => "];
+    for operation in operations {
+        let times: usize = sources.iter().map(|s| s.matches(operation).count()).sum();
+        assert!(times >= 100, "100 programs hold `{operation}` {times} times");
+    }
+}
+
 /// One seed gives one program, and another gives another.
 #[test]
 fn a_seed_fixes_its_program() {
     let source = |seed, i| program(&mut rng_of(seed, i), ENTRIES).source;
-    assert_eq!(source(7, 3), source(7, 3));
-    assert_ne!(source(7, 3), source(7, 4));
+    let state = |seed, i| state::program(&mut rng_of(seed, i)).source;
+    for source in [&source as &dyn Fn(u64, usize) -> String, &state] {
+        assert_eq!(source(7, 3), source(7, 3));
+        assert_ne!(source(7, 3), source(7, 4));
+    }
 }
 
 /// The interpreter finishes every program, without a node: none reaches a limit or a question that it can't answer.
@@ -632,17 +655,15 @@ fn compare_shapes(solc: &Path, anvil: &Path, peer: &Compiled, made: &Shapes, rng
     Ok(tally)
 }
 
-/// RFC 0034: every kind of value, in every place that takes one.
-#[test]
-#[ignore = "needs the pinned solc and Anvil"]
-fn random_types_agree_with_the_bytecode() {
+/// Runs programs that `make` gives both ways, by default `count` from `seed`.
+fn compare_many(seed: u64, count: u64, make: fn(&mut Rng) -> Shapes) {
     let (solc, anvil) = common::tools();
-    let (seed, count) = (setting("LANG_DIFF_SEED", 34), setting("LANG_DIFF_COUNT", 48));
+    let (seed, count) = (setting("LANG_DIFF_SEED", seed), setting("LANG_DIFF_COUNT", count));
     println!("LANG_DIFF_SEED={seed} LANG_DIFF_COUNT={count}");
     let peer = compile_peer(&solc);
     let results = parallel(usize::try_from(count).unwrap(), |i| {
         let mut rng = rng_of(seed, i);
-        let made = Shapes::random(&mut rng);
+        let made = make(&mut rng);
         compare_shapes(&solc, &anvil, &peer, &made, &mut rng).map_err(|e| (e, made.source))
     });
     let mut total = Tally::default();
@@ -663,4 +684,49 @@ fn random_types_agree_with_the_bytecode() {
         failures[0]
     );
     assert!(total.returned > total.rejected, "most calls must reach their end: {total:?}");
+}
+
+/// RFC 0034: every kind of value, in every place that takes one.
+#[test]
+#[ignore = "needs the pinned solc and Anvil"]
+fn random_types_agree_with_the_bytecode() {
+    compare_many(34, 48, Shapes::random);
+}
+
+/// What a contract keeps between calls: packed, transient and inherited fields that grow, shrink and are cleared.
+#[test]
+#[ignore = "needs the pinned solc and Anvil"]
+fn random_state_agrees_with_the_bytecode() {
+    compare_many(35, 24, state::program);
+}
+
+/// The slot after the last one is slot 0, so each of these arrays ends at a lower slot than it starts at.
+#[test]
+#[ignore = "needs the pinned solc and Anvil"]
+fn arrays_that_end_at_the_last_slot_agree_with_the_bytecode() {
+    let (solc, anvil) = common::tools();
+    let source = "struct P { a: uint256, small: [uint8; 33] }
+        contract Fuzz layout packed at 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff3 {
+            storage x: uint256;
+            storage rows: [[P; 2]; 2];
+            fn fill(i: uint256) external {
+                x = i;
+                for r in 0..2 { for c in 0..2 { rows[r][c].a = i | 1; rows[r][c].small[32] = 7; } }
+            }
+            fn wipe_row(i: uint256) external { delete rows[i % 2]; }
+            fn read() external view -> [[P; 2]; 2] { return rows; }
+            fn wipe() external { delete rows; }
+        }";
+    let word = || vec![Shape::Word("uint256".to_owned(), 256)];
+    let calls = [
+        ("fill", word()),
+        ("wipe_row", word()),
+        ("read", vec![]),
+        ("fill", word()),
+        ("wipe", vec![]),
+        ("read", vec![]),
+    ];
+    let made = Shapes::new(source.to_owned(), calls.map(|(name, shapes)| (name.to_owned(), shapes)).into());
+    let tally = compare_shapes(&solc, &anvil, &compile_peer(&solc), &made, &mut rng_of(36, 0)).unwrap();
+    assert_eq!((tally.returned, tally.rejected), (24, 0), "{tally:?}");
 }

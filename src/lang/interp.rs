@@ -168,8 +168,7 @@ pub struct Machine<'p> {
     world: World<'p>,
     /// The contract's own address, which `this` reads.
     address: Address,
-    /// The most steps one call may take. Each statement that starts is a step, and so is each loop iteration whose
-    /// body starts.
+    /// The most steps one call may take, as `World::fuel` counts them.
     pub fuel: u64,
     /// The most calls that may be active at once, the entry point included.
     pub call_depth: usize,

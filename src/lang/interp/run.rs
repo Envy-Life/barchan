@@ -128,7 +128,18 @@ impl<'w, 'p> Run<'w, 'p> {
 
     /// Counts one step of the transaction's `fuel`.
     pub fn step(&mut self) -> Result<(), Stop> {
-        self.steps_left = self.steps_left.checked_sub(1).ok_or(RunError::OutOfSteps { limit: self.world.fuel })?;
+        self.steps(1)
+    }
+
+    /// Counts the words of a value that something made, copied or read, but for the first: work on one word is part of
+    /// the statement's own step.
+    pub fn charge(&mut self, value: &Value) -> Result<(), Stop> {
+        self.steps(value.size() / 32 - 1)
+    }
+
+    fn steps(&mut self, count: usize) -> Result<(), Stop> {
+        let count = u64::try_from(count).expect("a value has fewer than 2^64 words");
+        self.steps_left = self.steps_left.checked_sub(count).ok_or(RunError::OutOfSteps { limit: self.world.fuel })?;
         Ok(())
     }
 
@@ -259,6 +270,7 @@ impl<'w, 'p> Run<'w, 'p> {
                     At::Stored(spot) => self.clear(frame, target.ty, spot)?,
                     At::Local { .. } => {
                         let value = initial(frame.contract.program, target.ty);
+                        self.charge(&value)?;
                         self.assign(target, value, frame)?;
                     }
                 }
@@ -308,6 +320,7 @@ impl<'w, 'p> Run<'w, 'p> {
     fn attempt(&mut self, attempt: &'p Try, frame: &mut Frame<'_, 'p>) -> Result<Flow, Stop> {
         let data = match self.outward(&attempt.call, frame)? {
             Ok(value) => {
+                self.charge(&value)?;
                 bind_all(&attempt.results, value.components(&attempt.call.ty), frame);
                 return self.block(&attempt.body, frame);
             }
@@ -335,8 +348,12 @@ impl<'w, 'p> Run<'w, 'p> {
         exprs.iter().map(|e| self.eval(e, frame)).collect()
     }
 
+    /// Evaluates `e` and counts the size of its value. What takes the value then does work in proportion, such as
+    /// storing or encoding it, so nothing else needs to count that.
     pub fn eval(&mut self, e: &'p Expr, frame: &mut Frame<'_, 'p>) -> Result<Value, Stop> {
-        self.nested(|run| run.eval_kind(e, frame))
+        let value = self.nested(|run| run.eval_kind(e, frame))?;
+        self.charge(&value)?;
+        Ok(value)
     }
 
     fn eval_kind(&mut self, e: &'p Expr, frame: &mut Frame<'_, 'p>) -> Result<Value, Stop> {

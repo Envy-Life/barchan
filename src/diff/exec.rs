@@ -731,30 +731,6 @@ pub(crate) fn check_deployed_anvil_input(
 // Real Rattle Pipeline Verification (Batched Bazel + Parallel solc + Batched Anvil)
 // ---------------------------------------------------------------------------
 
-/// Runs a single representative provable [`SpecProgram`] through the real Rattle source -> proof ->
-/// verified MIR export -> guard proof -> host interpreter -> `solc` -> Anvil pipeline.
-///
-/// Returns `Ok(None)` if `prog` is outside the automatic-proof classes supported by
-/// [`emit::emit_rattle_crate`]. Temporary Bazel packages under `<rattle_module>/gen/` are always
-/// cleaned up on exit.
-pub fn run_rattle_checked(
-    prog: &SpecProgram,
-    crate_name: &str,
-    inputs: &[SpecInput],
-    rattle_module: &Path,
-    bazel_program: &Path,
-    anvil_ctx: &AnvilContext<'_>,
-) -> Result<Option<RattleCheckResult>> {
-    let mut results = run_rattle_checked_batch(
-        &[(prog, crate_name.to_owned(), inputs)],
-        rattle_module,
-        bazel_program,
-        None,
-        anvil_ctx,
-    )?;
-    Ok(results.pop().flatten())
-}
-
 enum RattleTablePlan {
     None,
     ExhaustivePure {

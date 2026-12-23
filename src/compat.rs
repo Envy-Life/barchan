@@ -251,7 +251,8 @@ fn record(cfg: &Config, runner: &mut Runner, l: &Loaded, slot: &Slot, mut outcom
     }
 }
 
-/// Writes the raw observations of one outcome and, for a failure, a reduced replay.
+/// Writes the raw observations of one outcome and, for a failure, a reduced replay. The file is then the only copy of
+/// the observations: those of a whole suite take hundreds of megabytes, and the report only names the files.
 fn write_evidence(cfg: &Config, runner: &mut Runner, l: &Loaded, slot: &Slot, outcome: &mut Outcome) -> Result<()> {
     let name = slot_name(l, slot.profile, &slot.substitution);
     let Outcome { observations, failure, files, .. } = outcome;
@@ -263,7 +264,7 @@ fn write_evidence(cfg: &Config, runner: &mut Runner, l: &Loaded, slot: &Slot, ou
         Ok(())
     };
     if !observations.is_null() {
-        write("observations", observations)?;
+        write("observations", &observations.take())?;
     }
     if let Some(failure) = failure {
         write("replays", &replay::bundle(runner, l, slot.profile, &slot.substitution, failure)?)?;

@@ -4,14 +4,14 @@ use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::io::ErrorKind;
 use std::io::Read as _;
-use std::marker::PhantomData;
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
-use serde::de::{self, Deserialize, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::Deserialize;
+use serde::de::{self, Deserializer};
 use serde_json::{Value, json};
 
 use super::VersionCache;
@@ -762,321 +762,64 @@ enum Owner {
     Created,
 }
 
+/// One answer of a JSON-RPC batch.
+#[derive(Deserialize)]
 struct BatchItem<T> {
     id: usize,
     result: Option<T>,
     error: Option<Value>,
 }
 
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for BatchItem<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        enum Field {
-            Id,
-            Result,
-            Error,
-            Ignore,
-        }
-        impl<'de> Deserialize<'de> for Field {
-            fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-                struct FV;
-                impl Visitor<'_> for FV {
-                    type Value = Field;
-                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                        f.write_str("a field name")
-                    }
-                    fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
-                        Ok(match v {
-                            "id" => Field::Id,
-                            "result" => Field::Result,
-                            "error" => Field::Error,
-                            _ => Field::Ignore,
-                        })
-                    }
-                }
-                d.deserialize_identifier(FV)
-            }
-        }
-        struct V<T>(PhantomData<T>);
-        impl<'de, T: Deserialize<'de>> Visitor<'de> for V<T> {
-            type Value = BatchItem<T>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a JSON-RPC batch response object")
-            }
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<BatchItem<T>, M::Error> {
-                let (mut id, mut result, mut error) = (None, None, None);
-                while let Some(key) = map.next_key::<Field>()? {
-                    match key {
-                        Field::Id => id = Some(map.next_value()?),
-                        Field::Result => result = map.next_value()?,
-                        Field::Error => error = map.next_value()?,
-                        Field::Ignore => {
-                            let _: IgnoredAny = map.next_value()?;
-                        }
-                    }
-                }
-                Ok(BatchItem { id: id.ok_or_else(|| de::Error::missing_field("id"))?, result, error })
-            }
-        }
-        deserializer.deserialize_map(V(PhantomData))
-    }
-}
-
+/// The answer to `debug_traceTransaction`.
+#[derive(Deserialize)]
 struct TraceEnvelope {
     result: Option<RawTrace>,
     error: Option<Value>,
 }
 
-impl<'de> Deserialize<'de> for TraceEnvelope {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        enum Field {
-            Result,
-            Error,
-            Ignore,
-        }
-        impl<'de> Deserialize<'de> for Field {
-            fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-                struct FV;
-                impl Visitor<'_> for FV {
-                    type Value = Field;
-                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                        f.write_str("a field name")
-                    }
-                    fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
-                        Ok(match v {
-                            "result" => Field::Result,
-                            "error" => Field::Error,
-                            _ => Field::Ignore,
-                        })
-                    }
-                }
-                d.deserialize_identifier(FV)
-            }
-        }
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = TraceEnvelope;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a JSON-RPC trace response")
-            }
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<TraceEnvelope, M::Error> {
-                let (mut result, mut error) = (None, None);
-                while let Some(key) = map.next_key::<Field>()? {
-                    match key {
-                        Field::Result => result = map.next_value()?,
-                        Field::Error => error = map.next_value()?,
-                        Field::Ignore => {
-                            let _: IgnoredAny = map.next_value()?;
-                        }
-                    }
-                }
-                Ok(TraceEnvelope { result, error })
-            }
-        }
-        deserializer.deserialize_map(V)
-    }
-}
-
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawTrace {
     failed: bool,
     return_value: String,
     struct_logs: Vec<RawStep>,
 }
 
-impl<'de> Deserialize<'de> for RawTrace {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        enum Field {
-            Failed,
-            ReturnValue,
-            StructLogs,
-            Ignore,
-        }
-        impl<'de> Deserialize<'de> for Field {
-            fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-                struct FV;
-                impl Visitor<'_> for FV {
-                    type Value = Field;
-                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                        f.write_str("a field name")
-                    }
-                    fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
-                        Ok(match v {
-                            "failed" => Field::Failed,
-                            "returnValue" => Field::ReturnValue,
-                            "structLogs" => Field::StructLogs,
-                            _ => Field::Ignore,
-                        })
-                    }
-                }
-                d.deserialize_identifier(FV)
-            }
-        }
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = RawTrace;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a debug_traceTransaction result")
-            }
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<RawTrace, M::Error> {
-                let (mut failed, mut return_value, mut struct_logs) = (None, None, None);
-                while let Some(key) = map.next_key::<Field>()? {
-                    match key {
-                        Field::Failed => failed = Some(map.next_value()?),
-                        Field::ReturnValue => return_value = Some(map.next_value()?),
-                        Field::StructLogs => struct_logs = Some(map.next_value()?),
-                        Field::Ignore => {
-                            let _: IgnoredAny = map.next_value()?;
-                        }
-                    }
-                }
-                Ok(RawTrace {
-                    failed: failed.ok_or_else(|| de::Error::missing_field("failed"))?,
-                    return_value: return_value.ok_or_else(|| de::Error::missing_field("returnValue"))?,
-                    struct_logs: struct_logs.ok_or_else(|| de::Error::missing_field("structLogs"))?,
-                })
-            }
-        }
-        deserializer.deserialize_map(V)
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TraceOp {
-    Sstore,
-    Call,
-    KeepFrame,
-    Create,
-    SelfDestruct,
-    Other,
-}
-
-impl TraceOp {
-    fn parse(s: &str) -> Self {
-        match s {
-            "SSTORE" => Self::Sstore,
-            "CALL" => Self::Call,
-            "CALLCODE" | "DELEGATECALL" | "STATICCALL" => Self::KeepFrame,
-            "CREATE" | "CREATE2" => Self::Create,
-            "SELFDESTRUCT" => Self::SelfDestruct,
-            _ => Self::Other,
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for TraceOp {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        struct V;
-        impl Visitor<'_> for V {
-            type Value = TraceOp;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an opcode string")
-            }
-            fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<TraceOp, E> {
-                Ok(TraceOp::parse(v))
-            }
-        }
-        deserializer.deserialize_str(V)
-    }
-}
-
-struct StackWord([u8; 32]);
-
-impl<'de> Deserialize<'de> for StackWord {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        struct V;
-        impl Visitor<'_> for V {
-            type Value = StackWord;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a hex EVM stack word")
-            }
-            fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<StackWord, E> {
-                parse_word_str(v).map(StackWord).map_err(de::Error::custom)
-            }
-        }
-        deserializer.deserialize_str(V)
-    }
-}
-
+#[derive(Deserialize)]
 struct RawStep {
     op: TraceOp,
     depth: u64,
+    /// The top `STACK_READ` words, or all if there are fewer, with the top last.
+    #[serde(deserialize_with = "top_words")]
     stack: Vec<[u8; 32]>,
 }
 
-impl<'de> Deserialize<'de> for RawStep {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        struct StackVec(Vec<[u8; 32]>);
-        impl<'de> Deserialize<'de> for StackVec {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-                struct V;
-                impl<'de> Visitor<'de> for V {
-                    type Value = StackVec;
-                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                        f.write_str("an EVM stack array")
-                    }
-                    fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> std::result::Result<StackVec, S::Error> {
-                        let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
-                        while let Some(StackWord(w)) = seq.next_element()? {
-                            out.push(w);
-                        }
-                        Ok(StackVec(out))
-                    }
-                }
-                deserializer.deserialize_seq(V)
-            }
-        }
-        enum Field {
-            Op,
-            Depth,
-            Stack,
-            Ignore,
-        }
-        impl<'de> Deserialize<'de> for Field {
-            fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-                struct FV;
-                impl Visitor<'_> for FV {
-                    type Value = Field;
-                    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                        f.write_str("a field name")
-                    }
-                    fn visit_str<E: de::Error>(self, v: &str) -> std::result::Result<Field, E> {
-                        Ok(match v {
-                            "op" => Field::Op,
-                            "depth" => Field::Depth,
-                            "stack" => Field::Stack,
-                            _ => Field::Ignore,
-                        })
-                    }
-                }
-                d.deserialize_identifier(FV)
-            }
-        }
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = RawStep;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a structLog step")
-            }
-            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<RawStep, M::Error> {
-                let (mut op, mut depth, mut stack) = (None, None, None);
-                while let Some(key) = map.next_key::<Field>()? {
-                    match key {
-                        Field::Op => op = Some(map.next_value()?),
-                        Field::Depth => depth = Some(map.next_value()?),
-                        Field::Stack => stack = Some(map.next_value::<StackVec>()?.0),
-                        Field::Ignore => {
-                            let _: IgnoredAny = map.next_value()?;
-                        }
-                    }
-                }
-                Ok(RawStep {
-                    op: op.unwrap_or(TraceOp::Other),
-                    depth: depth.ok_or_else(|| de::Error::missing_field("depth"))?,
-                    stack: stack.ok_or_else(|| de::Error::missing_field("stack"))?,
-                })
-            }
-        }
-        deserializer.deserialize_map(V)
-    }
+/// The opcodes that decide who stored and who was paid.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+enum TraceOp {
+    #[serde(rename = "SSTORE")]
+    Sstore,
+    #[serde(rename = "CALL")]
+    Call,
+    /// A call that does not enter another account's storage.
+    #[serde(rename = "CALLCODE", alias = "DELEGATECALL", alias = "STATICCALL")]
+    KeepFrame,
+    #[serde(rename = "CREATE", alias = "CREATE2")]
+    Create,
+    #[serde(rename = "SELFDESTRUCT")]
+    SelfDestruct,
+    #[serde(other)]
+    Other,
+}
+
+/// How many words from the top of the stack `RawStep` keeps: a `CALL` is read down to its value.
+const STACK_READ: usize = 3;
+
+/// Decodes the words of a stack that something reads. A trace may hold millions of steps with deep stacks.
+fn top_words<'de, D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Vec<[u8; 32]>, D::Error> {
+    let words = Vec::<&str>::deserialize(deserializer)?;
+    let top = &words[words.len().saturating_sub(STACK_READ)..];
+    top.iter().map(|word| parse_word_str(word).map_err(de::Error::custom)).collect()
 }
 
 /// The SSTOREs of a successful transaction's opcode trace that no revert undid, each with the account whose
@@ -1271,7 +1014,7 @@ mod tests {
 
     /// One opcode step at `depth` with `stack`, top last.
     fn step(depth: u64, op: &str, stack: &[&str]) -> RawStep {
-        RawStep { depth, op: TraceOp::parse(op), stack: stack.iter().map(|s| parse_word_str(s).unwrap()).collect() }
+        serde_json::from_str(&json!({ "depth": depth, "op": op, "stack": stack }).to_string()).unwrap()
     }
 
     /// A store in a reverted child is dropped, a DELEGATECALL writes its caller's storage, a call to an account
@@ -1372,6 +1115,37 @@ mod tests {
         assert_eq!(stores.len(), 1);
         assert_eq!(stores[0].store.slot[31], 0x5);
         assert_eq!(stores[0].store.value[31], 0x2a);
+    }
+
+    /// Only the words that something reads are decoded, and a step with any part of it missing or malformed is an error.
+    #[test]
+    fn a_step_keeps_the_top_of_its_stack_and_refuses_what_it_cannot_read() {
+        let parse = |json: &str| serde_json::from_str::<RawStep>(json);
+        let read = |json: &str| parse(json).unwrap().stack.iter().map(|w| w[31]).collect::<Vec<u8>>();
+        assert_eq!(read(r#"{"op":"ADD","depth":1,"stack":["0x1","0x2","0x3","0x4","0x5"]}"#), [3, 4, 5]);
+        assert_eq!(read(r#"{"op":"ADD","depth":1,"stack":["0x1","0x2"]}"#), [1, 2]);
+        for bad in [
+            r#"{"depth":1,"stack":[]}"#,
+            r#"{"op":null,"depth":1,"stack":[]}"#,
+            r#"{"op":"SSTORE","stack":["0x1","0x2"]}"#,
+            r#"{"op":"SSTORE","depth":1}"#,
+            r#"{"op":"SSTORE","depth":1,"stack":null}"#,
+            r#"{"op":"SSTORE","depth":1,"stack":["0x1","2"]}"#,
+            r#"{"op":"SSTORE","depth":1,"stack":["0x1","0xzz"]}"#,
+            r#"{"op":"SSTORE","depth":1,"stack":["0x1",null]}"#,
+            r#"{"op":"SSTORE","depth":1,"stack":[1,"0x1","0x2","0x3"]}"#,
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        for bad in [
+            r#"{"result":{"returnValue":"","structLogs":[]}}"#,
+            r#"{"result":{"failed":false,"structLogs":[]}}"#,
+            r#"{"result":{"failed":false,"returnValue":""}}"#,
+            r#"{"result":{"failed":false,"returnValue":"","structLogs":null}}"#,
+        ] {
+            assert!(serde_json::from_str::<TraceEnvelope>(bad).is_err(), "{bad}");
+        }
+        assert!(serde_json::from_str::<BatchItem<String>>(r#"{"result":"0x"}"#).is_err(), "an answer without an id");
     }
 
     #[test]

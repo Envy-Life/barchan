@@ -22,7 +22,7 @@ use num_bigint::BigUint;
 
 use barchan::address::Address;
 use barchan::codegen::abi::keccak256;
-use barchan::lang::interp::{Machine, Outcome, RunError};
+use barchan::lang::interp::{FUEL, Machine, Outcome, RunError};
 use barchan::lang::ir::{BinOp, Expr, ExprKind, Function, Local, Place, Program, Stmt, StmtKind, Ty, UnOp};
 use barchan::lang::source::{Sources, Span};
 
@@ -608,6 +608,45 @@ fn the_step_limit_is_an_error_at_its_exact_boundary() {
     assert!(matches!(spin(&mut m, 11), Ok(Outcome::Returned { .. })));
     m.fuel = 1000;
     assert_eq!(m.call_function(ALICE, "T.forever", &[]), Err(RunError::OutOfSteps { limit: 1000 }));
+}
+
+/// Work on a long value counts by its words, or a few statements could take minutes. A generated program that copied a
+/// growing list of lists once ran for more than eight.
+#[test]
+fn a_step_covers_one_word_of_a_value() {
+    let p = contract(
+        "storage rows: [[uint256]];
+         storage text: bytes;
+         fn grow(k: uint256) external { for i in 0..k { rows.push([i]); let copy = rows; } }
+         fn note(k: uint256) external { text = abi.encode([k; 10]); }
+         fn drop() external { delete rows; }
+         fn hush() external { delete text; }
+         fn local(k: uint256) external pure { let mut a = [k; 100]; delete a; }",
+    );
+    let mut m = machine(&p);
+    // A list or array counts for one word more than its elements, and each value's first word is free.
+    let cases: [(&str, &[u64], u64); 5] = [
+        // The loop; ten iterations of two statements that push a list of one; and 1 to 10 such lists copied.
+        ("T.grow", &[10], 1 + 10 * (1 + 2 + 1) + 2 * (1..=10).sum::<u64>()),
+        // The statement, the array, its encoding and the ten slots.
+        ("T.note", &[7], 1 + 10 + 10 + 10),
+        // The statement, the ten rows and the element of each.
+        ("T.drop", &[], 1 + 10 + 10),
+        ("T.hush", &[], 1 + 10),
+        // Two statements that each make the array.
+        ("T.local", &[7], 2 + 100 + 100),
+    ];
+    for (name, args, steps) in cases {
+        let args: Vec<BigUint> = args.iter().map(|k| BigUint::from(*k)).collect();
+        m.fuel = steps - 1;
+        assert_eq!(m.call_function(ALICE, name, &args), Err(RunError::OutOfSteps { limit: steps - 1 }), "{name}");
+        m.fuel = steps;
+        assert!(matches!(m.call_function(ALICE, name, &args), Ok(Outcome::Returned { .. })), "{name}");
+    }
+    assert!(m.storage().is_empty());
+    // About 40,000 statements, which would copy 50 million lists.
+    m.fuel = FUEL;
+    assert_eq!(m.call_function(ALICE, "T.grow", &[n(10_000)]), Err(RunError::OutOfSteps { limit: FUEL }));
 }
 
 #[test]
