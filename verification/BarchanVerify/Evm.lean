@@ -6,8 +6,10 @@ RFC 0001 addition runtimes (RFC 0005) and the Wave 1 storage and caller contract
 stage 3 adds the instructions that contract plans (RFC 0010) and mappings and events (RFC 0006) emit:
 `LT`, `ISZERO`, `AND`, `OR`, `SHL`, `KECCAK256`, `CODESIZE`, `POP`, `MLOAD`, every `PUSHn`, `DUPn` and
 `SWAPn`, and `LOG0` to `LOG4`. RFC 0018 adds `MUL`, `DIV`, `MOD` and `ADDRESS` here, and the
-external-call instructions in `BarchanVerify/Calls.lean`. `verification/opcodes.sh` compares each with
-Anvil. Any other opcode,
+external-call instructions in `BarchanVerify/Calls.lean`. RFC 0026 adds `ADDMOD` and `NOT`. RFC 0033
+adds the rest of what solc 0.8.30 may emit for `.barchan` programs that make no external call: `SDIV`,
+`SMOD`, `MULMOD`, `EXP`, `SIGNEXTEND`, `SLT`, `SGT`, `XOR`, `BYTE`, `SAR`, `CALLDATACOPY`, `MSTORE8` and
+`MCOPY`. `verification/opcodes.sh` compares each with Anvil. Any other opcode,
 including the designated `INVALID`, halts with `Halt.unsupported`, which is distinct from a revert. There
 is no gas model: the theorems assume enough gas, and `run` takes proof fuel instead, whose
 exhaustion is its own outcome.
@@ -19,7 +21,7 @@ supplies `Keccak.keccak256`. `runTx` commits storage and logs only when the
 frame returns; a revert or any failure leaves the storage it started from.
 
 References: https://ethereum.org/en/developers/docs/evm/opcodes/, EIP-140 for `REVERT` and
-EIP-3855 for `PUSH0`.
+EIP-3855 for `PUSH0`, EIP-145 for `SHL`, `SHR` and `SAR`, and EIP-5656 for `MCOPY`.
 -/
 
 namespace BarchanVerify.Evm
@@ -144,10 +146,11 @@ def immediate (code : List UInt8) (pc n : Nat) : Word :=
 
 /-- A decoded instruction. Push data is resolved at decode time. -/
 inductive Instr where
-  | stop | add | mul | sub | div | mod | addmod | lt | gt | eq | iszero | and | or | not_ | shl | shr | keccak256
-  | address | callvalue | calldataload | calldatasize
+  | stop | add | mul | sub | div | sdiv | mod | smod | addmod | mulmod | exp | signextend
+  | lt | gt | slt | sgt | eq | iszero | and | or | xor | not_ | byte | shl | shr | sar | keccak256
+  | address | callvalue | calldataload | calldatasize | calldatacopy
   | caller | origin | codesize | codecopy | pop | mload | sload | sstore
-  | mstore | jump | jumpi | jumpdest
+  | mstore | mstore8 | mcopy | jump | jumpi | jumpdest
   | push (width : Nat) (value : Word)
   /-- `DUPn` for `1 ≤ n ≤ 16`: copy the `n`-th item to the top. -/
   | dup (n : Nat)
@@ -170,22 +173,33 @@ def decode (code : List UInt8) (pc : Nat) : Instr :=
     | 0x02 => .mul
     | 0x03 => .sub
     | 0x04 => .div
+    | 0x05 => .sdiv
     | 0x06 => .mod
+    | 0x07 => .smod
     | 0x08 => .addmod
+    | 0x09 => .mulmod
+    | 0x0a => .exp
+    | 0x0b => .signextend
     | 0x10 => .lt
     | 0x11 => .gt
+    | 0x12 => .slt
+    | 0x13 => .sgt
     | 0x14 => .eq
     | 0x15 => .iszero
     | 0x16 => .and
     | 0x17 => .or
+    | 0x18 => .xor
     | 0x19 => .not_
+    | 0x1a => .byte
     | 0x1b => .shl
     | 0x1c => .shr
+    | 0x1d => .sar
     | 0x20 => .keccak256
     | 0x30 => .address
     | 0x34 => .callvalue
     | 0x35 => .calldataload
     | 0x36 => .calldatasize
+    | 0x37 => .calldatacopy
     | 0x32 => .origin
     | 0x33 => .caller
     | 0x38 => .codesize
@@ -195,9 +209,11 @@ def decode (code : List UInt8) (pc : Nat) : Instr :=
     | 0x54 => .sload
     | 0x55 => .sstore
     | 0x52 => .mstore
+    | 0x53 => .mstore8
     | 0x56 => .jump
     | 0x57 => .jumpi
     | 0x5b => .jumpdest
+    | 0x5e => .mcopy
     | 0x5f => .push 0 0
     | 0xf3 => .return_
     | 0xfd => .revert
@@ -217,6 +233,52 @@ def wmod (a b : Word) : Word := if b = 0 then 0 else BitVec.ofNat 256 (a.toNat %
 /-- `ADDMOD`: `(a + b) mod n` without 256-bit wrapping, and zero for a zero modulus. -/
 def waddmod (a b n : Word) : Word := if n = 0 then 0 else BitVec.ofNat 256 ((a.toNat + b.toNat) % n.toNat)
 
+/-- `SDIV`: the quotient of the two's complement values rounded toward zero, and zero for a zero divisor.
+`-2²⁵⁵ / -1` wraps to `-2²⁵⁵`. -/
+def wsdiv (a b : Word) : Word := if b = 0 then 0 else a.sdiv b
+
+/-- `SMOD`: the remainder of `wsdiv`, with the sign of `a`, and zero for a zero divisor (`BitVec.srem` would
+return `a`). -/
+def wsmod (a b : Word) : Word := if b = 0 then 0 else a.srem b
+
+/-- `MULMOD`: `(a * b) mod n` without 256-bit wrapping, and zero for a zero modulus. -/
+def wmulmod (a b n : Word) : Word := if n = 0 then 0 else BitVec.ofNat 256 (a.toNat * b.toNat % n.toNat)
+
+/-- `acc * b ^ e mod 2²⁵⁶` for `e < 2 ^ fuel`, by squaring: every intermediate value stays under 512 bits. -/
+def powMod : (fuel b e acc : Nat) → Nat
+  | 0, _, _, acc => acc
+  | fuel + 1, b, e, acc =>
+    if e = 0 then acc
+    else powMod fuel (b * b % 2 ^ 256) (e / 2) (if e % 2 = 1 then acc * b % 2 ^ 256 else acc)
+
+/-- `EXP`: `a ^ e` modulo 2²⁵⁶, so `0 ^ 0 = 1`. `Proof.Word.wexp_eq`
+ties it to `a ^ e`. -/
+def wexp (a e : Word) : Word := BitVec.ofNat 256 (powMod 256 a.toNat e.toNat 1)
+
+/-- `SIGNEXTEND`: the low `k + 1` bytes of `v` as a two's complement value; `v` itself for `k ≥ 31`. -/
+def wsignextend (k v : Word) : Word :=
+  if k.toNat < 31 then (v.setWidth (8 * (k.toNat + 1))).signExtend 256 else v
+
+/-- `BYTE`: the `i`-th byte of `v` from the most significant, and zero for `i ≥ 32`. -/
+def wbyte (i v : Word) : Word := if i.toNat < 32 then BitVec.ofNat 256 (byteOf v i.toNat).toNat else 0
+
+/-- `SAR`: `v` shifted right with copies of its sign bit. A shift of 255 already leaves only sign bits; the
+bound keeps the executable model from building a huge shift. `Proof.Word.wsar_eq` ties it to the whole shift. -/
+def wsar (sh v : Word) : Word := v.sshiftRight (min sh.toNat 255)
+
+/-- `MSTORE8`: the low byte of `w` at `off`. -/
+def mstore8 (m : Memory) (off : Nat) (w : Word) : Memory :=
+  fun a => if a = off then UInt8.ofNat (w.toNat % 256) else m a
+
+/-- `MCOPY`: `len` bytes from `src` to `dst`. Every byte is read from the memory before the copy, so
+overlapping ranges behave as in `memmove`. -/
+def mcopy (m : Memory) (dst src len : Nat) : Memory :=
+  fun a => if dst ≤ a ∧ a < dst + len then m (src + (a - dst)) else m a
+
+/-- `CALLDATACOPY`: `len` bytes of calldata from `off` into memory at `dst`, zero past the end of calldata. -/
+def calldatacopy (m : Memory) (cd : List UInt8) (dst off len : Nat) : Memory :=
+  fun a => if dst ≤ a ∧ a < dst + len then byteAt cd (off + (a - dst)) else m a
+
 /-- `CODECOPY`: `len` bytes of code from `off` into memory at `dst`, zero past the end of code. -/
 def codecopy (m : Memory) (code : List UInt8) (dst off len : Nat) : Memory :=
   fun a => if dst ≤ a ∧ a < dst + len then byteAt code (off + (a - dst)) else m a
@@ -228,13 +290,23 @@ def exec (code : List UInt8) (dests : List Nat) (call : Call) (s : State) : Inst
   | .mul => binary fun a b => a * b
   | .sub => binary fun a b => a - b
   | .div => binary wdiv
+  | .sdiv => binary wsdiv
   | .mod => binary wmod
+  | .smod => binary wsmod
   | .addmod =>
     match s.stack with
     | a :: b :: n :: r => .inl { s with pc := s.pc + 1, stack := waddmod a b n :: r }
     | _ => underflow
+  | .mulmod =>
+    match s.stack with
+    | a :: b :: n :: r => .inl { s with pc := s.pc + 1, stack := wmulmod a b n :: r }
+    | _ => underflow
+  | .exp => binary wexp
+  | .signextend => binary wsignextend
   | .lt => binary fun a b => if a < b then 1 else 0
   | .gt => binary fun a b => if b < a then 1 else 0
+  | .slt => binary fun a b => if a.slt b then 1 else 0
+  | .sgt => binary fun a b => if b.slt a then 1 else 0
   | .eq => binary fun a b => if a = b then 1 else 0
   | .iszero =>
     match s.stack with
@@ -242,13 +314,16 @@ def exec (code : List UInt8) (dests : List Nat) (call : Call) (s : State) : Inst
     | [] => underflow
   | .and => binary fun a b => a &&& b
   | .or => binary fun a b => a ||| b
+  | .xor => binary fun a b => a ^^^ b
   | .not_ =>
     match s.stack with
     | a :: r => .inl { s with pc := s.pc + 1, stack := ~~~a :: r }
     | [] => underflow
+  | .byte => binary wbyte
   -- The same word as `v <<< sh.toNat`; the bound keeps the executable model from building a huge shift.
   | .shl => binary fun sh v => if sh.toNat < 256 then v <<< sh.toNat else 0
   | .shr => binary fun sh v => v >>> sh.toNat
+  | .sar => binary wsar
   | .keccak256 =>
     match s.stack with
     | off :: len :: r =>
@@ -261,6 +336,12 @@ def exec (code : List UInt8) (dests : List Nat) (call : Call) (s : State) : Inst
     | i :: r => .inl { s with pc := s.pc + 1, stack := calldataload call.calldata i.toNat :: r }
     | [] => underflow
   | .calldatasize => pushed (BitVec.ofNat 256 call.calldata.length)
+  | .calldatacopy =>
+    match s.stack with
+    | d :: o :: n :: r =>
+      .inl { s with
+        pc := s.pc + 1, stack := r, memory := calldatacopy s.memory call.calldata d.toNat o.toNat n.toNat }
+    | _ => underflow
   | .caller => pushed (call.caller.setWidth 256)
   | .origin => pushed (call.origin.setWidth 256)
   | .codesize => pushed (BitVec.ofNat 256 code.length)
@@ -288,6 +369,15 @@ def exec (code : List UInt8) (dests : List Nat) (call : Call) (s : State) : Inst
   | .mstore =>
     match s.stack with
     | off :: v :: r => .inl { s with pc := s.pc + 1, stack := r, memory := mstore s.memory off.toNat v }
+    | _ => underflow
+  | .mstore8 =>
+    match s.stack with
+    | off :: v :: r => .inl { s with pc := s.pc + 1, stack := r, memory := mstore8 s.memory off.toNat v }
+    | _ => underflow
+  | .mcopy =>
+    match s.stack with
+    | d :: o :: n :: r =>
+      .inl { s with pc := s.pc + 1, stack := r, memory := mcopy s.memory d.toNat o.toNat n.toNat }
     | _ => underflow
   | .jump =>
     match s.stack with

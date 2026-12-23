@@ -130,4 +130,52 @@ theorem W_or_limbs' {lo hi : Nat} (hlo : lo < 2 ^ 128) (h : hi * 2 ^ 128 < 2 ^ 2
       BitVec.ofNat 256 (lo + hi * 2 ^ 128) := by
   rw [BitVec.or_comm]; exact W_or_limbs hlo h
 
+/-! ## The opcodes RFC 0033 adds, against their definitions -/
+
+private theorem powMod_eq : ∀ (fuel b e acc : Nat), e < 2 ^ fuel → acc < 2 ^ 256 →
+    powMod fuel b e acc = acc * b ^ e % 2 ^ 256
+  | 0, b, e, acc, he, ha => by
+    have : e = 0 := by omega
+    subst this
+    simp [powMod, Nat.mod_eq_of_lt ha]
+  | fuel + 1, b, e, acc, he, ha => by
+    unfold powMod
+    split
+    · next h => subst h; simp [Nat.mod_eq_of_lt ha]
+    · have hacc : (if e % 2 = 1 then acc * b % 2 ^ 256 else acc) < 2 ^ 256 := by
+        split
+        · exact Nat.mod_lt _ (by decide)
+        · exact ha
+      rw [powMod_eq fuel _ _ _ (by omega) hacc]
+      have hsq : (b * b % 2 ^ 256) ^ (e / 2) % 2 ^ 256 = (b ^ 2) ^ (e / 2) % 2 ^ 256 := by
+        rw [← Nat.pow_mod, Nat.pow_two]
+      rw [Nat.mul_mod, hsq, ← Nat.mul_mod, ← Nat.pow_mul]
+      split
+      · next h =>
+        rw [Nat.mod_mul_mod, Nat.mul_assoc, ← Nat.pow_succ', show (2 * (e / 2)).succ = e by omega]
+      · next h => rw [show 2 * (e / 2) = e by omega]
+
+/-- `EXP` is the power modulo `2²⁵⁶`. -/
+theorem wexp_eq (a e : Word) : wexp a e = BitVec.ofNat 256 (a.toNat ^ e.toNat) := by
+  apply BitVec.eq_of_toNat_eq
+  rw [wexp, powMod_eq 256 _ _ _ e.isLt (by decide)]
+  simp
+
+/-- `SAR` is the arithmetic shift by the whole shift word. -/
+theorem wsar_eq (sh v : Word) : wsar sh v = v.sshiftRight sh.toNat := by
+  unfold wsar
+  by_cases h : sh.toNat ≤ 255
+  · rw [Nat.min_eq_left h]
+  · rw [Nat.min_eq_right (by omega)]
+    apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    simp only [BitVec.getLsbD_sshiftRight]
+    by_cases h0 : i = 0
+    · subst h0
+      have h2 : ¬ sh.toNat < 256 := by omega
+      simp [h2, BitVec.msb_eq_getLsbD_last]
+    · have h1 : ¬ 255 + i < 256 := by omega
+      have h2 : ¬ sh.toNat + i < 256 := by omega
+      simp [h1, h2]
+
 end BarchanVerify.Proof.Word

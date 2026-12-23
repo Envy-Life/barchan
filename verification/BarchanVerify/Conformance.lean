@@ -11,11 +11,13 @@ in memory and returns them, or emits logs and stops, so the comparison observes 
 effect on the stack, memory and logs. The underflow programs check where each family stops.
 
 RFC 0018 adds `MUL`, `DIV`, `MOD`, `ADDRESS` and the external-call instructions of
-`BarchanVerify/Calls.lean`. Every program runs in the frame of that file (`Evm.runXTx`) under
-`env`, the environment of this conformance node: three accounts besides the program, installed
+`BarchanVerify/Calls.lean`. RFC 0033 adds signed arithmetic, `MULMOD`, `EXP`, `SIGNEXTEND`, `XOR`, `BYTE`,
+`SAR`, `CALLDATACOPY`, `MSTORE8` and `MCOPY`. Every program runs in the frame of that file (`Evm.runXTx`) under
+`env`, the environment of this conformance node: four accounts besides the program, installed
 on Anvil by `opcodes.sh` at the same addresses. `callee` logs, then echoes its first calldata word
 and its calldata size, or reverts with that word when its first byte is `0xff`; `invalidCallee`
-executes `INVALID`; `emptyAccount` has no code. `env` answers a call by running the callee's code in
+executes `INVALID`; `copier` runs `CALLDATACOPY` with the arguments its calldata gives, because the
+programs themselves are called with empty calldata; `emptyAccount` has no code. `env` answers a call by running the callee's code in
 the base model, and fails any call with a nonzero value, because the program holds no ether.
 
 These programs test the step rules; they prove nothing. No theorem imports this file.
@@ -32,6 +34,7 @@ def address : Addr := 0x00000000000000000000000000000000c0ffee00#160
 def callee : Addr := 0x00000000000000000000000000000000c0ffee01#160
 def invalidCallee : Addr := 0x00000000000000000000000000000000c0ffee02#160
 def emptyAccount : Addr := 0x00000000000000000000000000000000c0ffee03#160
+def copier : Addr := 0x00000000000000000000000000000000c0ffee04#160
 
 /-- `PUSH0 CALLDATALOAD DUP1 PUSH0 MSTORE CALLER PUSH1 32 PUSH0 LOG1`, then revert with the word if
 its first byte is `0xff`, else store `CALLDATASIZE` at 32 and return 64 bytes. -/
@@ -39,8 +42,14 @@ def calleeCode : List UInt8 :=
   [0x5f, 0x35, 0x80, 0x5f, 0x52, 0x33, 0x60, 0x20, 0x5f, 0xa1, 0x60, 0xf8, 0x1c, 0x60, 0xff, 0x14,
    0x60, 0x1b, 0x57, 0x36, 0x60, 0x20, 0x52, 0x60, 0x40, 0x5f, 0xf3, 0x5b, 0x60, 0x20, 0x5f, 0xfd]
 
+/-- Fill memory words 0 to 2 with ones, `CALLDATACOPY(cd[0], cd[32], cd[64])`, and return those 96 bytes. -/
+def copierCode : List UInt8 :=
+  [0x5f, 0x19, 0x80, 0x5f, 0x52, 0x80, 0x60, 0x20, 0x52, 0x60, 0x40, 0x52,
+   0x60, 0x40, 0x35, 0x60, 0x20, 0x35, 0x5f, 0x35, 0x37, 0x60, 0x60, 0x5f, 0xf3]
+
 /-- The accounts `opcodes.sh` installs before running the programs. -/
-def accounts : List (Addr × List UInt8) := [(callee, calleeCode), (invalidCallee, [0xfe])]
+def accounts : List (Addr × List UInt8) :=
+  [(callee, calleeCode), (invalidCallee, [0xfe]), (copier, copierCode)]
 
 /-- The code at an address while `program` runs at `address`. -/
 def codeAt (program : List UInt8) (a : Addr) : List UInt8 :=
@@ -115,6 +124,21 @@ def codecopyPastEnd (back len : Nat) : List UInt8 :=
   let off := total - back
   filled ++ push2 len ++ push2 off ++ push2 0 ++ tail
 
+/-- `filled`, then `MCOPY(dst, src, len)`, then return all 224 bytes of `filled`. -/
+def mcopyIntoFilled (dst src len : Nat) : List UInt8 :=
+  filled ++ push32 len ++ push32 src ++ push32 dst ++ [0x5e] ++ push2 224 ++ push2 0 ++ [0xf3]
+
+/-- `filled`, then `MSTORE8(off, w)`, then return 96 bytes. -/
+def mstore8IntoFilled (off w : Nat) : List UInt8 :=
+  filled ++ push32 w ++ push2 off ++ [0x53] ++ push2 96 ++ push2 0 ++ [0xf3]
+
+/-- Call `copier` with the words `dst`, `off`, `len` and `pattern 3` (128 bytes of calldata), and return the
+success flag and the 96 bytes it returned. -/
+def calldatacopyVia (dst off len : Nat) : List UInt8 :=
+  store 0x200 dst ++ store 0x220 off ++ store 0x240 len ++ store 0x260 (pattern 3) ++
+  push2 96 ++ push2 32 ++ push2 128 ++ push2 0x200 ++ push2 0 ++ push32 copier.toNat ++ [0x5a, 0xf1] ++
+  push2 0 ++ [0x52] ++ push2 128 ++ push2 0 ++ [0xf3]
+
 /-- Hash `bs` with `KECCAK256` and return the word. Stores `bs` word by word, zero-padded. -/
 def hashOf (bs : List UInt8) : List UInt8 :=
   let padded := bs ++ List.replicate 31 0
@@ -169,6 +193,70 @@ def calls : List (String × List UInt8) :=
       push32 emptyAccount.toNat ++ [0x3b] ++ [0x30, 0x3b] ++ push32 (2 ^ 200 + callee.toNat) ++ [0x3b] ++
       returnWords 5),
    ("gas", [0x5a, 0x15] ++ returnWords 1)]
+
+/-- `-n` as a 256-bit two's complement word, for `0 < n ≤ 2 ^ 255`. -/
+def neg (n : Nat) : Nat := 2 ^ 256 - n
+
+/-- The least signed word, `-2²⁵⁵`. -/
+def least : Nat := 2 ^ 255
+
+/-- Dividends and divisors for `SDIV` and `SMOD`: every sign combination, the overflowing `least / -1`, zero
+divisors and the extremes. -/
+def signedDivisions : List (Nat × Nat) :=
+  [(7, 2), (neg 7, 2), (7, neg 2), (neg 7, neg 2), (least, neg 1), (least, 1), (least, 0), (neg 7, 0), (0, neg 5),
+   (least, least), (least, least - 1), (least - 1, least), (1, least), (neg 1, 2), (pattern 6, pattern 1),
+   (pattern 1, pattern 6)]
+
+/-- Operands for `SLT` and `SGT` around zero, equality and the signed extremes. -/
+def signedPairs : List (Nat × Nat) :=
+  [(1, 2), (2, 1), (2, 2), (neg 1, 0), (0, neg 1), (neg 1, neg 2), (neg 2, neg 1), (least, least - 1),
+   (least - 1, least), (least, least), (least, neg 1)]
+
+/-- The programs RFC 0033 adds. -/
+def signedAndCopies : List (String × List UInt8) :=
+  binary "sdiv" 0x05 signedDivisions ++
+  binary "smod" 0x07 signedDivisions ++
+  ternary "mulmod" 0x09 [(3, 5, 7), (max, max, 12), (max, max, max), (max, max, max - 1), (2 ^ 128, 2 ^ 128, 2 ^ 255 + 1),
+    (max, 2, 3), (pattern 1, pattern 2, pattern 3), (max, 5, 0), (0, 0, 0), (max, max, 1), (0, max, 7)] ++
+  binary "exp" 0x0a [(2, 10), (0, 0), (0, 1), (5, 0), (max, 0), (1, max), (2, 255), (2, 256), (2, max), (max, max),
+    (max, 2), (3, max), (3, 2 ^ 255), (256, 31), (256, 32), (10, 77), (10, 78), (pattern 1, pattern 2)] ++
+  binary "signextend" 0x0b [(0, 0x7f), (0, 0x80), (0, 0x1ff), (0, max - 0xff), (1, 0x7fff), (1, 0x8000), (15, 2 ^ 127),
+    (15, 2 ^ 127 - 1), (15, pattern 6), (30, 2 ^ 247), (30, 2 ^ 247 - 1), (30, max - 2 ^ 247), (31, least), (31, pattern 6),
+    (32, 0x80), (256, 0x80), (2 ^ 64, 0x80), (2 ^ 255, 0x80), (max, 0x80)] ++
+  binary "slt" 0x12 signedPairs ++
+  binary "sgt" 0x13 signedPairs ++
+  binary "xor" 0x18 [(pattern 1, pattern 2), (max, pattern 3), (pattern 4, pattern 4), (0, max), (0, 0)] ++
+  binary "byte" 0x1a [(0, pattern 1), (1, pattern 1), (15, pattern 1), (30, pattern 1), (31, pattern 1), (32, max),
+    (33, max), (256, max), (2 ^ 64, max), (max, max)] ++
+  binary "sar" 0x1d [(0, pattern 6), (1, least), (1, least - 1), (4, neg 1), (8, pattern 6), (8, pattern 1), (254, least),
+    (255, least), (255, least - 1), (256, least), (256, least - 1), (257, neg 1), (2 ^ 64, least), (max, least),
+    (max, least - 1), (1, neg 1), (1, neg 3)] ++
+  ([(0, pattern 7), (5, 0x1234), (31, 0xff), (32, 0x100), (95, max)].zipIdx.map fun ((off, w), i) =>
+    (s!"mstore8-{i}", mstore8IntoFilled off w)) ++
+  [("mstore8-fresh-word", push32 0xab ++ push2 63 ++ [0x53] ++ push2 32 ++ [0x51] ++ returnWords 1)] ++
+  -- Disjoint, forward and backward overlaps by one byte and by more than a word, equal ranges, a zero
+  -- length (also at offsets no memory could reach), and a source past the memory written so far.
+  ([("disjoint", 128, 0, 64), ("up-1", 1, 0, 100), ("down-1", 0, 1, 100), ("up-40", 45, 5, 97), ("down-40", 5, 45, 97),
+    ("same", 32, 32, 64), ("one-byte", 7, 200, 1), ("zero-len", 0, 32, 0), ("zero-len-far", max, max, 0),
+    ("past-end", 0, 208, 64)].map fun (name, d, s, n) => (s!"mcopy-{name}", mcopyIntoFilled d s n)) ++
+  -- Calldata is 128 bytes: inside it, unaligned, across its end, wholly past it, and empty copies.
+  ([("args", 0, 0, 96), ("unaligned", 5, 99, 17), ("across-end", 3, 120, 40), ("past-end", 32, 128, 32),
+    ("far-offset", 0, 2 ^ 255, 40), ("max-offset", 1, max, 40), ("zero-len", 0, 0, 0), ("zero-len-far", max, max, 0)].map
+    fun (name, d, o, n) => (s!"calldatacopy-{name}", calldatacopyVia d o n)) ++
+  [("calldatacopy-empty", filled ++ push2 40 ++ push2 0 ++ push2 5 ++ [0x37] ++ push2 64 ++ push2 0 ++ [0xf3]),
+   ("sdiv-underflow", push32 3 ++ [0x05] ++ returnWords 1),
+   ("smod-underflow", push32 3 ++ [0x07] ++ returnWords 1),
+   ("mulmod-underflow", push32 5 ++ push32 3 ++ [0x09] ++ returnWords 1),
+   ("exp-underflow", push32 3 ++ [0x0a] ++ returnWords 1),
+   ("signextend-underflow", push32 3 ++ [0x0b] ++ returnWords 1),
+   ("slt-underflow", push32 3 ++ [0x12] ++ returnWords 1),
+   ("sgt-underflow", push32 3 ++ [0x13] ++ returnWords 1),
+   ("xor-underflow", push32 3 ++ [0x18] ++ returnWords 1),
+   ("byte-underflow", push32 3 ++ [0x1a] ++ returnWords 1),
+   ("sar-underflow", push32 3 ++ [0x1d] ++ returnWords 1),
+   ("calldatacopy-underflow", push2 32 ++ push2 0 ++ [0x37] ++ returnWords 0),
+   ("mstore8-underflow", push2 0 ++ [0x53] ++ returnWords 0),
+   ("mcopy-underflow", push2 32 ++ push2 0 ++ [0x5e] ++ returnWords 0)]
 
 /-- Each program, by name. Every family's boundary is included: `PUSH1` to `PUSH32`, `DUP1` to
 `DUP16`, `SWAP1` to `SWAP16`, `LOG0` to `LOG4`, and an underflow for each of the last three. -/
@@ -225,6 +313,7 @@ def cases : List (String × List UInt8) :=
    ("dup16-underflow", ((List.range 15).flatMap fun j => [0x60, UInt8.ofNat (j + 1)]) ++ [0x8f] ++ returnWords 1),
    ("swap16-underflow", ((List.range 16).flatMap fun j => [0x60, UInt8.ofNat (j + 1)]) ++ [0x9f] ++ returnWords 1),
    ("log4-underflow", push32 1 ++ push32 2 ++ push32 3 ++ push2 0 ++ push2 0 ++ [0xa4, 0x00])] ++
-  topics.map fun (name, sig, _) => (s!"topic-{name}", hashOf sig.toUTF8.toList)
+  (topics.map fun (name, sig, _) => (s!"topic-{name}", hashOf sig.toUTF8.toList)) ++
+  signedAndCopies
 
 end BarchanVerify.Conformance

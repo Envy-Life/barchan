@@ -240,7 +240,9 @@ open Lean Elab Command in
             ``BarchanVerify.Proof.AutoVerify.verifyStored_get_readonly,
             ``BarchanVerify.Proof.AutoVerify.verifyStored_invalid_slot,
             ``BarchanVerify.Proof.AutoVerify.verifyStored_rollback,
-            ``BarchanVerify.Proof.AutoVerify.verifyCreate_sound] do
+            ``BarchanVerify.Proof.AutoVerify.verifyCreate_sound,
+            -- RFC 0033: the executable `EXP` and `SAR` rules against their definitions.
+            ``BarchanVerify.Proof.Word.wexp_eq, ``BarchanVerify.Proof.Word.wsar_eq] do
     let axs ← liftCoreM (collectAxioms n)
     IO.println s!"AXIOMS {n} {axs.toList}"
     for a in axs do

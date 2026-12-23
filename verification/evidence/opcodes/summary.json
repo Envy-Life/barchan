@@ -1,13 +1,13 @@
 {
   "schema": "barchan.opcodes/2",
   "result": "agree",
-  "cases": 187,
+  "cases": 359,
   "anvil": "anvil Version: 1.5.1-v1.5.1",
   "hardfork": "cancun",
   "method": "anvil_setCode of the called accounts and of each program at fixed addresses, then eth_call and a mined transaction on loopback",
   "columns": "name, code, model (BarchanVerify.Evm.runXTx with Keccak.keccak256 and Conformance.env), anvil (eth_call outcome and receipt logs)",
   "provenance": {
-    "revision": "5c8dcf9675ca6c8470b54e3358135778601b5a4b",
+    "revision": "cd595b2b1c769862ac1983c8b25d43c66500c4b1",
     "verification_clean": true,
     "invocation": "verification/opcodes.sh --out <new-dir>"
   }
