@@ -78,6 +78,8 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
             bail!(KnownFailure::conflict(format!("no published artifacts at {}", artifact_dir.display()), build));
         }
         Freshness::Stale => {
+            // It fails with what is wrong, if this version can't read the build at all.
+            artifacts::read_digests(&artifact_dir)?;
             if status.changed_inputs.as_slice() == ["profile"]
                 && let Ok(manifest) = project::load_build_json(&artifact_dir)
                 && let Ok(built_profile) = artifacts::profile_of(&manifest)
@@ -96,8 +98,6 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
                     ),
                 ));
             }
-            // It fails with what is wrong, if this version can't read the build at all.
-            artifacts::read_digests(&artifact_dir)?;
             let changed = if status.changed_inputs.is_empty() {
                 "build.json".to_owned()
             } else {

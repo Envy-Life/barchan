@@ -749,7 +749,8 @@ fn an_unproved_build_never_replaces_a_proved_one() {
             let before = files(&dir);
             let (v, code) = ws.report(args);
             let d = &v["diagnostic"];
-            assert_eq!((&d["category"], code), (&json!("artifact_conflict"), Some(10)), "{d:#}");
+            let expected = (&json!("artifact_conflict"), &json!("publication"), Some(10));
+            assert_eq!((&d["category"], &d["stage"], code), expected, "{d:#}");
             let message = d["message"].as_str().unwrap();
             assert!(message.contains("Delete it, or choose another --out"), "{message}");
             assert_eq!(files(&dir), before);
@@ -772,7 +773,8 @@ fn a_program_never_replaces_a_proved_contract() {
     // The command refuses before it needs Bazel.
     let (v, code) = ws.report(&["build", "rattle/examples/batch"]);
     let d = &v["diagnostic"];
-    assert_eq!((&d["category"], code), (&json!("artifact_conflict"), Some(10)), "{d:#}");
+    let expected = (&json!("artifact_conflict"), &json!("publication"), Some(10));
+    assert_eq!((&d["category"], &d["stage"], code), expected, "{d:#}");
     assert!(d["message"].as_str().unwrap().contains("Delete it, or choose another --out"), "{d:#}");
     assert_eq!(files(&dir), before);
     common::write_manifest(&dir, &json!({ "schema": "barchan.build/4", "proof": { "status": "unchecked" } }));

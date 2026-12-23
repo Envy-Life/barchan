@@ -114,14 +114,15 @@ pub struct Summary {
 /// Runs the suite and writes `report.json`, `report.md`, `observations/` and `replays/` into `out`, which must be
 /// absent or empty. A failed gate is a result, not an error.
 pub fn run(cfg: &Config) -> Result<Summary> {
-    solc::check_version(&cfg.solc)?;
-    anvil::check_version(&cfg.anvil)?;
+    // First, because a wrong selection is a mistake on every machine, with or without the tools.
     let mut suite = selection(cfg).with_context(|| {
         KnownFailure::config(
             "the suite cannot run as asked",
             "Pass --suite, --case, --area and --artifacts values that exist; compat/README.md describes them.",
         )
     })?;
+    solc::check_version(&cfg.solc)?;
+    anvil::check_version(&cfg.anvil)?;
     if cfg.freeze {
         suite.write_freeze()?;
     }

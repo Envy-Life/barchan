@@ -358,25 +358,37 @@ impl fmt::Display for Diagnostic {
 
 impl std::error::Error for Diagnostic {}
 
-/// A failure whose origin knows its category, whatever command meets it. [`classify_error`] adds that command's stage.
+/// A failure whose origin knows its category, whatever command meets it. [`classify_error`] adds that command's stage,
+/// unless the origin knows that too.
 ///
 /// As the context of another error, it decides the category in place of that error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownFailure {
     category: Category,
+    stage: Option<Stage>,
     message: String,
     next_action: String,
 }
 
 impl KnownFailure {
+    fn new(category: Category, message: impl Into<String>, next_action: impl Into<String>) -> Self {
+        Self { category, stage: None, message: message.into(), next_action: next_action.into() }
+    }
+
     /// The caller named something that is missing or that this command can't read.
     pub fn config(message: impl Into<String>, next_action: impl Into<String>) -> Self {
-        Self { category: Category::ConfigError, message: message.into(), next_action: next_action.into() }
+        Self::new(Category::ConfigError, message, next_action)
     }
 
     /// Files on disk are not what a build left, or must not be replaced.
     pub fn conflict(message: impl Into<String>, next_action: impl Into<String>) -> Self {
-        Self { category: Category::ArtifactConflict, message: message.into(), next_action: next_action.into() }
+        Self::new(Category::ArtifactConflict, message, next_action)
+    }
+
+    /// Names the stage that failed, for a step that a command runs as part of another stage.
+    pub fn at(mut self, stage: Stage) -> Self {
+        self.stage = Some(stage);
+        self
     }
 
     /// The message and what to do about it, for a report that is not a failure.
@@ -867,6 +879,7 @@ pub fn classify_error(stage: Stage, err: &anyhow::Error) -> Diagnostic {
         return diag.clone();
     }
     if let Some(known) = err.downcast_ref::<KnownFailure>() {
+        let stage = known.stage.unwrap_or(stage);
         return Diagnostic::new(known.category, stage, format!("{err:#}"), known.next_action.clone());
     }
     if let Some(e) = err.downcast_ref::<LangError>() {
@@ -1703,6 +1716,8 @@ mod tests {
             assert_eq!((d.category, d.stage), (Category::ArtifactConflict, stage));
             assert_eq!(d.message, "in out: out/a changed: could not run solc: failed to prove `x`");
             assert_eq!(d.next_action, "Build again.");
+            let e = anyhow!(KnownFailure::conflict("out/a exists", "Delete it.").at(Stage::Publication));
+            assert_eq!(classify_error(stage, &e).stage, Stage::Publication);
         }
     }
 

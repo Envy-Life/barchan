@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::codegen::abi::{Abi, AbiType};
 use crate::codegen::{self, yul};
 use crate::declare;
-use crate::diagnostics::KnownFailure;
+use crate::diagnostics::{KnownFailure, Stage};
 use crate::mir::export::{self, Export};
 use crate::mir::ir::Function;
 use crate::mir::validate::validate_export;
@@ -413,10 +413,13 @@ pub fn require_replaceable(dir: &Path, proved: Proved) -> Result<()> {
     }
     let manifest = dir.join("build.json");
     if !manifest.is_file() {
-        bail!(KnownFailure::conflict(
-            format!("{} exists and is not a barchan artifact directory; refusing to replace it", dir.display()),
-            OTHER_OUT,
-        ));
+        bail!(
+            KnownFailure::conflict(
+                format!("{} exists and is not a barchan artifact directory; refusing to replace it", dir.display()),
+                OTHER_OUT,
+            )
+            .at(Stage::Publication)
+        );
     }
     let previous: Value = serde_json::from_slice(&fs::read(&manifest)?).unwrap_or(Value::Null);
     if Proved::of(&previous) <= proved {
@@ -426,13 +429,16 @@ pub fn require_replaceable(dir: &Path, proved: Proved) -> Result<()> {
         Proved::Items => ("contract", "a program, of which only the items are proved"),
         _ => ("build", "unchecked output"),
     };
-    bail!(KnownFailure::conflict(
-        format!(
-            "{} holds a proved {held}; refusing to replace it with {new}. Delete it, or choose another --out",
-            dir.display()
-        ),
-        OTHER_OUT,
-    ))
+    bail!(
+        KnownFailure::conflict(
+            format!(
+                "{} holds a proved {held}; refusing to replace it with {new}. Delete it, or choose another --out",
+                dir.display()
+            ),
+            OTHER_OUT,
+        )
+        .at(Stage::Publication)
+    )
 }
 
 fn swap(dir: &Path, staging: &Path, old: &Path, files: &[(String, Vec<u8>)], proved: Proved) -> Result<()> {
