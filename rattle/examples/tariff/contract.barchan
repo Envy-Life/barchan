@@ -1,0 +1,53 @@
+// A carrier's price list. It keeps no state: each entry point computes a price or refuses the request.
+
+const BASE: uint256 = 250;
+const BULK: uint64 = 1_000;
+const LIMIT: uint64 = 50_000;
+
+enum Speed { Slow, Normal, Fast }
+
+contract Tariff {
+    /// The price of a unit: bulk orders pay less, fast ones twice.
+    fn rate(units: uint64, speed: Speed) private pure -> uint256 {
+        let mut price = BASE;
+        if units >= BULK {
+            price -= 50;
+        }
+        if speed == Speed.Fast {
+            price *= 2;
+        } else if speed == Speed.Slow {
+            price -= price / 10;
+        }
+        return price;
+    }
+
+    fn quote(units: uint64, speed: Speed) external pure -> (uint256, uint256) {
+        require(units != 0 && units <= LIMIT);
+        let each = rate(units, speed);
+        return (each * units, each);
+    }
+
+    /// Adds a surcharge in hundredths to a price, rounded up. Panics if the result does not fit.
+    fn surcharge(price: uint256, hundredths: uint16) external pure -> uint256 {
+        require(hundredths <= 10_000);
+        return price + (price / 100 * hundredths) + (price % 100 * hundredths + 99) / 100;
+    }
+
+    /// How many units a budget buys at the normal speed.
+    fn affordable(budget: uint256) external pure -> uint64 {
+        let few = budget / rate(1, Speed.Normal);
+        if few < BULK {
+            return uint64(few);
+        }
+        let many = budget / rate(BULK, Speed.Normal);
+        return many > LIMIT ? LIMIT : uint64(many);
+    }
+
+    /// A temperature correction: below zero costs 3 per degree, above 30 costs 1.
+    fn correction(degrees: int16) external pure -> int32 {
+        if degrees < 0 {
+            return int32(degrees) * -3;
+        }
+        return degrees > 30 ? int32(degrees) - 30 : 0;
+    }
+}

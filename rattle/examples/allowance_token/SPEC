@@ -1,0 +1,64 @@
+# What the token must do, for every call and every history.
+specification AllowanceToken
+
+field minted: uint256
+field balances: address => uint256
+field allowances: address => address => uint256
+
+event Transfer(address indexed, address indexed, uint256)
+event Approval(address indexed, address indexed, uint256)
+
+const MAX = 2 ** 256 - 1
+
+# The balances of all 2^160 accounts add up to the supply.
+invariant supply: minted = sum balances
+
+create(first: address, amount: uint256, second: address, rest: uint256) {
+  require first != 0
+  minted := amount
+  balances[first] := amount
+  emit Transfer(0, first, amount)
+  require second != 0
+  panic 0x11 unless amount + rest <= MAX
+  minted := amount + rest
+  balances[second] := balances[second] + rest
+  emit Transfer(0, second, rest)
+}
+
+call totalSupply() -> (uint256) { return minted }
+call balanceOf(who: address) -> (uint256) { return balances[who] }
+call allowance(owner: address, spender: address) -> (uint256) { return allowances[owner][spender] }
+
+call approve(spender: address, amount: uint256) -> (bool) {
+  require caller != 0
+  require spender != 0
+  allowances[caller][spender] := amount
+  emit Approval(caller, spender, amount)
+  return true
+}
+
+call transfer(to: address, amount: uint256) -> (bool) {
+  require caller != 0
+  require to != 0
+  require balances[caller] >= amount
+  balances[caller] := balances[caller] - amount
+  # The supply bounds every balance, so this cannot happen. The code checks it, so the specification says so.
+  panic 0x11 unless balances[to] + amount <= MAX
+  balances[to] := balances[to] + amount
+  emit Transfer(caller, to, amount)
+  return true
+}
+
+# The caller spends what the holder `from` approved for the caller.
+call transferFrom(from: address, to: address, amount: uint256) -> (bool) {
+  require allowances[from][caller] >= amount
+  allowances[from][caller] := allowances[from][caller] - amount
+  require from != 0
+  require to != 0
+  require balances[from] >= amount
+  balances[from] := balances[from] - amount
+  panic 0x11 unless balances[to] + amount <= MAX
+  balances[to] := balances[to] + amount
+  emit Transfer(from, to, amount)
+  return true
+}
