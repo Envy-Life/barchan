@@ -145,10 +145,11 @@ inductive Found where
   | difference (what : String)
   | nothing (tried : Nat)
 
-/-- Tries transactions on the path `Γ`. `creation` is the code of a creation. -/
-def search (m : Model) (runtime : List UInt8) (creation : Option (List UInt8)) (Γ : Ctx) : Found := Id.run do
+/-- Tries transactions on the path `Γ`. `missing` is the equality of two values at its ends that could not be shown: a word
+that only they read, such as an argument that is stored, needs a value too. `creation` is the code of a creation. -/
+def search (m : Model) (runtime : List UInt8) (creation : Option (List UInt8)) (Γ : Ctx) (missing : Option Lit) : Found := Id.run do
   let create := creation.isSome
-  let reads := Γ.reverse.foldl (fun s l => inputs (term l) s) []
+  let reads := (Γ.reverse ++ missing.toList).foldl (fun s l => inputs (term l) s) []
   let size := if create then T.argsize else T.cdsize
   let words := if create then m.init.params.length else m.width
   let fuel := 20000

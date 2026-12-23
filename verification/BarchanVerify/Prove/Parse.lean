@@ -174,6 +174,11 @@ def abiName : Ty → String
   | .bytes n => s!"bytes{n}"
   | .enum _ => "uint8"
 
+/-- The type of a field or key. The ABI does not say how many variants an enum has, so this does. -/
+def fieldType : Ty → String
+  | .enum n => s!"enum {n}"
+  | t => abiName t
+
 def keccakNat (s : String) : Nat := (Keccak.keccak256 s.toUTF8.toList).foldl (fun n b => 256 * n + b.toNat) 0
 
 def reserved : List String := ["specification", "field", "event", "const", "invariant", "create", "call", "require",
@@ -522,11 +527,11 @@ partial def file : PM Result := do
       let n ← ident
       fresh n
       expect ":"
-      let mut ts := #[abiName (← type)]
-      while ← eat (.sym "=>") do ts := ts.push (abiName (← type))
+      let mut ts := #[fieldType (← type)]
+      while ← eat (.sym "=>") do ts := ts.push (fieldType (← type))
       let keys := ts.pop.toList
       let some f := (← get).layout.find? (·.name == n) | bail s!"the contract has no storage field `{n}`"
-      if f.keys != keys || f.type != ts.back! then bail s!"field `{n}` has another type in the contract"
+      if f.keys != keys || f.type != ts.back! then bail s!"field `{n}` is `{" => ".intercalate (f.keys ++ [f.type])}` in the contract"
       modify fun s => { s with fields := s.fields ++ [f] }
     | "event" => do
       let n ← ident

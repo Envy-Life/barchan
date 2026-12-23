@@ -128,7 +128,11 @@ def load (spec dir : FilePath) : M Job := do
   let j ← orRefuse "BUILD_INVALID" (Json.parse (← readText "BUILD_INVALID" (dir / "build.json")))
   let reasons := unsupported j
   unless reasons.isEmpty do refuse "PROOF_UNSUPPORTED" ("; ".intercalate reasons)
-  let r ← orRefuse "SPEC_INVALID" (Parse.read text (← orRefuse "BUILD_INVALID" (Build.layout j)))
+  let fields ← orRefuse "BUILD_INVALID" (Build.layout j)
+  -- `Parse` finds a field by its name alone, and unlike the reasons above, what it finds decides what is proved.
+  if let some f := fields.find? fun f => (fields.filter (·.name == f.name)).length != 1 then
+    refuse "PROOF_UNSUPPORTED" s!"two contracts of the program have a field `{f.name}`, and a specification names a field without its contract"
+  let r ← orRefuse "SPEC_INVALID" (Parse.read text fields)
   checkAbi r j
   let rt ← readHex (dir / "runtime.hex")
   let ct ← readHex (dir / "creation.hex")
@@ -284,7 +288,7 @@ def solve (j : Job) (c : Case) : EIO (String × String × Ctx) (Split × List Cu
   | .error e =>
     let (code, detail) := whyCode (if c.create then j.creation else j.runtime) e.why
     let detail := if e.why matches .differs _ then
-      match Witness.search m j.runtime.bytes (if c.create then some j.creation.bytes else none) e.ctx with
+      match Witness.search m j.runtime.bytes (if c.create then some j.creation.bytes else none) e.ctx e.missing with
       | .difference d => s!"{detail}. The two ends differ: {d}"
       | .nothing n => s!"{detail}. They could not be shown equal, and {n} trial transactions found no difference"
       else detail

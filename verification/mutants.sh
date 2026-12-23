@@ -115,10 +115,12 @@ expect proved-without-digests SOURCE_STATUS "$d"
 
 # A report path that reaches the artifact directory through a symlink must be refused.
 d=$(fresh link "$counter"); ln -s "$d" "$work/link"
-if "$here/check.sh" "${check_env_args[@]}" "$d" --out "$work/link/report" >/dev/null 2>&1 || [[ -e $d/report ]]; then
-  queue_line 1 "FAIL report-through-symlink: check.sh wrote inside the artifact directory"
-else
+status=0
+err=$("$here/check.sh" "${check_env_args[@]}" "$d" --out "$work/link/report" 2>&1 >/dev/null) || status=$?
+if [[ $status == 1 && $err == *"must not be written inside "* && ! -e $d/report ]]; then
   queue_line 0 "ok   report-through-symlink: refused, nothing written"
+else
+  queue_line 1 "FAIL report-through-symlink: check.sh exit $status: $err"
 fi
 
 # --- RFC 0008: storage, caller and creation (offsets from Proof/StatefulLayout.lean). ------------

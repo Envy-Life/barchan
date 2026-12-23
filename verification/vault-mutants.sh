@@ -177,8 +177,8 @@ reseal "$d"
 status=0
 err=$("$here/check.sh" --vault "$d" "$token" --vault-addr "$addr_v" --token-addr "$addr_t" \
   --out "$work/bad-report" 2>&1 >/dev/null) || status=$?
-report "$([[ $status == 2 && ! -e $work/bad-report ]] && echo 1 || echo 0)" \
-  "wrong constructor: check.sh --vault exit $status and no report (expected exit 2)"
+report "$([[ $status == 2 && $(mismatch_code "$err") == CREATION_MISMATCH && ! -e $work/bad-report ]] && echo 1 || echo 0)" \
+  "wrong constructor: check.sh --vault exit $status, $(mismatch_code "$err") and no report (expected exit 2, CREATION_MISMATCH)"
 patch_bytes "$src/VaultCreateBytes.lean" 0x25 14 10
 grep -q '(.node 0x0025 (.eq) ' "$src/Proof/VaultCreate.lean" || die "no EQ at 0x25 in VaultCreate.lean"
 sed -i 's/(\.node 0x0025 (\.eq) /(.node 0x0025 (.lt) /' "$src/Proof/VaultCreate.lean"
@@ -283,10 +283,10 @@ expect_bind "changed ABI" ABI_MISMATCH "$d" "$token"
 
 d=$(copy "$vault" for-out)
 status=0
-"$here/check.sh" --vault "$d" "$token" --vault-addr "$addr_v" --token-addr "$addr_t" \
-  --out "$d/nested-report" >/dev/null 2>&1 || status=$?
-report "$([[ $status == 1 && ! -e $d/nested-report ]] && echo 1 || echo 0)" \
-  "output inside an artifact directory: exit $status (expected exit 1, nothing written)"
+err=$("$here/check.sh" --vault "$d" "$token" --vault-addr "$addr_v" --token-addr "$addr_t" \
+  --out "$d/nested-report" 2>&1 >/dev/null) || status=$?
+report "$([[ $status == 1 && $err == *"must not be written inside "* && ! -e $d/nested-report ]] && echo 1 || echo 0)" \
+  "output inside an artifact directory: exit $status (expected exit 1 for that reason, nothing written)"
 
 if ((failures)); then echo "$failures vault control(s) misbehaved" >&2; exit 1; fi
 echo "all vault controls behave as expected"

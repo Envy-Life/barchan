@@ -29,13 +29,19 @@ layout_module() {
   esac
 }
 
-# The runtime with this mutation must not satisfy `<layout> mutant <param>`.
-kernel_rejects() {
-  local d=$1 layout=$2 param=$3 bytes mod
+# What the kernel says of `<layout> mutant <param>` for this runtime: `accepts`, `rejects`, or why Lean gave no answer.
+kernel_verdict() {
+  local d=$1 layout=$2 param=$3 bytes mod log
   bytes=$(sed 's/^0x//' "$d/runtime.hex" | tr -d '\n' | sed -E 's/(..)/0x\1, /g; s/, $//')
   mod=$(layout_module "$layout")
-  ! (printf 'import %s\nopen BarchanVerify Proof\nset_option maxRecDepth 100000\ndef mutant : List UInt8 := [%s]\ntheorem t : %s mutant %s := by constructor <;> decide\n' \
-    "$mod" "$bytes" "$layout" "$param" | (cd "$here" && LEAN_PATH="$lean_path" lean --stdin >/dev/null 2>&1))
+  if log=$(printf 'import %s\nopen BarchanVerify Proof\nset_option maxRecDepth 100000\ndef mutant : List UInt8 := [%s]\ntheorem t : %s mutant %s := by constructor <;> decide\n' \
+    "$mod" "$bytes" "$layout" "$param" | (cd "$here" && LEAN_PATH="$lean_path" lean --stdin 2>&1)); then
+    echo accepts
+  elif grep -q 'Tactic .decide. proved that the proposition' <<<"$log"; then
+    echo rejects
+  else
+    echo "gives no answer: $(head -c 300 <<<"$log" | tr '\n' ' ')"
+  fi
 }
 
 # The first case where the model disagrees with the reference: the input fields, then model and
@@ -67,18 +73,20 @@ queue_line() {
   printf '%s\n' "$fail" >"$work/job-$id.fail"
 }
 
-# Queue an asynchronous kernel_rejects check with its own pass/fail line (used by expect_kernel).
+# Queue an asynchronous kernel_verdict check, which must be `rejects`, with its own pass/fail line (used by expect_kernel).
 queue_kernel_rejects() {
   local name=$1 d=$2 layout=$3 param=$4
   throttle_controls
   local id=$((++control_seq))
   (
     set -euo pipefail
-    if kernel_rejects "$d" "$layout" "$param"; then
+    local verdict
+    verdict=$(kernel_verdict "$d" "$layout" "$param")
+    if [[ $verdict == rejects ]]; then
       printf 'ok   %s: kernel rejects %s %s\n' "$name" "$layout" "$param" >"$work/job-$id.out"
       printf '0\n' >"$work/job-$id.fail"
     else
-      printf 'FAIL %s: KERNEL ACCEPTS %s %s\n' "$name" "$layout" "$param" >"$work/job-$id.out"
+      printf 'FAIL %s: kernel %s (%s %s)\n' "$name" "$verdict" "$layout" "$param" >"$work/job-$id.out"
       printf '1\n' >"$work/job-$id.fail"
     fi
   ) &
@@ -103,8 +111,10 @@ expect() {
     local ok=1
     [[ $status -eq 2 && $got == "$code" && ! -e $work/report-$name ]] || ok=0
     if [[ -n $layout ]]; then
-      if kernel_rejects "$d" "$layout" "$param"; then line+="; kernel rejects $layout"; else line+="; KERNEL ACCEPTS"; ok=0; fi
-      local cx
+      local verdict cx
+      verdict=$(kernel_verdict "$d" "$layout" "$param")
+      line+="; kernel $verdict $layout"
+      [[ $verdict == rejects ]] || ok=0
       cx=$(counterexample "$d" "$tcmd" "$tparam")
       if [[ -n $cx ]]; then
         local -a f
@@ -162,18 +172,11 @@ queue_template() {
   local id=$((++tmpl_seq))
   local res=$work/tmpl-$id
   (
-    if [[ $kind == accept ]]; then
-      if kernel_rejects "$d" "$layout" "$param"; then
-        echo "FAIL kernel template rejects the unmodified $layout $param runtime" >"$res"
-      else
-        : >"$res"
-      fi
+    verdict=$(kernel_verdict "$d" "$layout" "$param")
+    if [[ $verdict == "${kind}s" ]]; then
+      : >"$res"
     else
-      if kernel_rejects "$d" "$layout" "$param"; then
-        : >"$res"
-      else
-        echo "error: a layout template accepts the other profile's runtime" >"$res"
-      fi
+      echo "error: the kernel $verdict for $layout $param and $d, expected ${kind}s" >"$res"
     fi
   ) &
   tmpl_pids+=($!)

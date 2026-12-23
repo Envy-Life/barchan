@@ -63,10 +63,17 @@ def side (bytes : List UInt8) (creation : Bool) (stop : Nat) : Side := Id.run do
       if let some bl := blockAt i pc then out := out.push (pc, bl)
   return ⟨bytes, ⟨treeOf out, d, bytes.length, creation, dataWords bytes (i.toList.map (·.2)) stop⟩, i, out.foldl (fun n b => max n b.2.size) 1⟩
 
+/-- A stored type as a specification spells it. The build names an enum, and lists its variants beside the field. -/
+def storedType (enums : Json) (name : String) : Except String String :=
+  match enums.getObjVal? name with
+  | .ok e => return Parse.fieldType (.enum (← e.getObjValAs? Nat "variants"))
+  | .error _ => return name
+
 def layout (j : Json) : Except String (List Parse.Field) := do
   let fields : List Parse.Field ← (← (← j.getObjVal? "storage").getArr?).toList.mapM fun f => do
+    let stored := storedType (f.getObjValD "enums")
     return { name := ← f.getObjValAs? String "name", slot := ← f.getObjValAs? Nat "slot",
-             keys := (← f.getObjValAs? (List String) "keys"), type := ← f.getObjValAs? String "type" }
+             keys := ← (← f.getObjValAs? (List String) "keys").mapM stored, type := ← stored (← f.getObjValAs? String "type") }
   -- A slot this small cannot be chosen to equal a mapping entry's.
   for f in fields do
     if 2 ^ 32 ≤ f.slot then throw s!"field `{f.name}` has slot {f.slot}"

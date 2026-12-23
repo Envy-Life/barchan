@@ -51,7 +51,7 @@ report() {
 }
 
 # swap_check_code <pool> <x> <y> <p_addr> <x_addr> <y_addr> [out-dir]:
-# runs check.sh --swap and prints `exit 0`, the MISMATCH code (on exit 2), or `exit N`.
+# runs check.sh --swap and prints `exit 0`, the MISMATCH code (on exit 2), or `exit N: <last line of stderr>`.
 swap_check_code() {
   local p=$1 x=$2 y=$3 pa=$4 xa=$5 ya=$6
   local out_dir=${7:-"$work/report-$RANDOM-$RANDOM"}
@@ -61,8 +61,10 @@ swap_check_code() {
     --out "$out_dir" 2>&1 >/dev/null) || status=$?
   if ((status == 2)); then
     grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2
+  elif ((status == 0)); then
+    echo "exit 0"
   else
-    echo "exit $status"
+    echo "exit $status: $(tail -n 1 <<<"$err")"
   fi
 }
 
@@ -217,8 +219,11 @@ literal_token_alt "$kernel/BarchanVerify/TokenAltBytes.lean" "$d_alt_mut/runtime
 if (cd "$kernel" && lake build BarchanVerify.Proof.TokenAltCorrect >"$work/kernel-mut.log" 2>&1); then
   report 0 "kernel-token_alt-mutated: KERNEL ACCEPTS (expected failure)"
 else
+  # A build that dies for another reason logs no error in a proof about these bytes.
   at=$(grep -oE 'error: BarchanVerify/[A-Za-z/]+\.lean:[0-9]+' "$work/kernel-mut.log" | head -1 | sed 's/^error: //' || true)
-  report 1 "kernel-token_alt-mutated: kernel rejects (${at:-error logged})"
+  [[ $at == BarchanVerify/Proof/TokenAlt* ]] || cat "$work/kernel-mut.log" >&2
+  report "$([[ $at == BarchanVerify/Proof/TokenAlt* ]] && echo 1 || echo 0)" \
+    "kernel-token_alt-mutated: kernel rejects at ${at:-nowhere} (expected BarchanVerify/Proof/TokenAlt*)"
 fi
 
 # Restore unmodified files in the isolated copy and verify TokenAltCorrect builds cleanly again.
@@ -312,7 +317,7 @@ before_count=$(find "$d" -mindepth 1 | wc -l)
 got=$(swap_check_code "$pool" "$token" "$d" "$addr_p" "$addr_x" "$addr_y" "$work/alt-link/injected-report")
 after_count=$(find "$d" -mindepth 1 | wc -l)
 ok=0
-if [[ $got == "exit 1" && $before_count == "$after_count" && ! -e "$d/injected-report" ]]; then
+if [[ $got == "exit 1: error: the results must not be written inside "* && $before_count == "$after_count" && ! -e "$d/injected-report" ]]; then
   ok=1
 fi
 report $ok "out-inside-token_alt-symlink: $got, files $before_count->$after_count (expected exit 1, nothing written)"

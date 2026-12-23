@@ -134,14 +134,15 @@ bind_code() {
   esac
 }
 
-# check_code <dir> [check.sh args…]: the MISMATCH code check.sh exits 2 with, or `exit N`.
+# check_code <dir> [check.sh args…]: the MISMATCH code check.sh exits 2 with, `exit 0`, or `exit N: <last line of stderr>`.
 check_code() {
   local d=$1 status=0 err out
   shift
   out=$(mktemp -u "$work/report-XXXXXX")
   err=$("$here/check.sh" --prepared-env "$prepared_env" "$d" "$@" --out "$out" 2>&1 >/dev/null) || status=$?
   if ((status == 2)); then grep -oE '^MISMATCH [A-Z_]+' <<<"$err" | head -1 | cut -d' ' -f2
-  else echo "exit $status"; fi
+  elif ((status == 0)); then echo "exit 0"
+  else echo "exit $status: $(tail -n 1 <<<"$err")"; fi
 }
 
 report() {
@@ -209,7 +210,8 @@ reseal "$d"
 got=$(bind_code "$d")
 report "$([[ $got == CREATION_MISMATCH ]] && echo 1 || echo 0)" "token_alt-wrong-creation: bind $got (expected CREATION_MISMATCH)"
 got=$(check_code "$token")
-report "$([[ $got == "exit 1" ]] && echo 1 || echo 0)" "no-record: check.sh $got (expected exit 1)"
+report "$([[ $got == "exit 1: error: a token build needs --deployment "* ]] && echo 1 || echo 0)" \
+  "no-record: check.sh $got (expected exit 1, which asks for --deployment)"
 
 # binding_control <name> <expected code> <python3 edit of the copy's directory>: the binder rejects a
 # resealed copy of the token with one change.

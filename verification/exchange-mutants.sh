@@ -529,11 +529,11 @@ report "$([[ $status == 2 && $err == *REPORT_EXISTS* ]] && echo 1 || echo 0)" \
 d=$work/pool-for-out
 cp -r "$pool" "$d"
 status=0
-"$here/check.sh" --prepared-env "$prepared_env" --exchange "$d" "$token" "$token_alt" \
+err=$("$here/check.sh" --prepared-env "$prepared_env" --exchange "$d" "$token" "$token_alt" \
   --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y" \
-  --out "$d/nested-report" >/dev/null 2>&1 || status=$?
-report "$([[ $status == 1 && ! -e $d/nested-report ]] && echo 1 || echo 0)" \
-  "out-inside-artifact: exit $status (expected exit 1, nothing written)"
+  --out "$d/nested-report" 2>&1 >/dev/null) || status=$?
+report "$([[ $status == 1 && $err == *"must not be written inside "* && ! -e $d/nested-report ]] && echo 1 || echo 0)" \
+  "out-inside-artifact: exit $status (expected exit 1 for that reason, nothing written)"
 
 # --- 5. RFC 0033: the same lifecycle for optimized builds ----------------------------------------
 if ((optimized)); then

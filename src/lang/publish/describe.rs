@@ -416,6 +416,19 @@ fn storage(program: &Program) -> Value {
                 "keys": f.keys.iter().map(|k| spelled(program, k)).collect::<Vec<_>>(),
                 "type": spelled(program, &f.ty),
             });
+            // `spelled` names an enum, which says neither its word nor which of the word's values are variants.
+            let enums: Map<String, Value> = (f.keys.iter().chain([&f.ty]))
+                .filter_map(|ty| match ty {
+                    Ty::Enum(i) => {
+                        let variants = program.enums[*i].variants.len();
+                        Some((spelled(program, ty), json!({ "type": program.abi_name(ty), "variants": variants })))
+                    }
+                    _ => None,
+                })
+                .collect();
+            if !enums.is_empty() {
+                row["enums"] = enums.into();
+            }
             // Without an offset, a word is the value of its whole slot.
             if is_partial(f) {
                 row["offset"] = f.offset.into();
