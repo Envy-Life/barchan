@@ -1,7 +1,10 @@
 //! Runs that nest too deeply for the caller's stack. The number of threads and the refused one need private access;
 //! `tests/lang_interp.rs` covers the language.
 
+use super::world::put as store;
 use super::*;
+use crate::codegen::abi::keccak256;
+use crate::lang::ir::panic;
 use crate::lang::source::{SourceFile, Sources};
 use crate::lang::{check, load};
 
@@ -74,7 +77,7 @@ fn a_deep_run_does_what_a_shallow_one_does() {
         let mut storage = Storage::from([(word(0), word(k + 1))]);
         store(&mut storage, word(1), word(k));
         assert_eq!(*m.storage(), storage, "depth {k}");
-        switched.push(m.threads);
+        switched.push(m.world.threads);
     }
     assert_eq!((switched[0], switched[40]), (0, 1), "the depths lie on both sides of the switch");
     assert!(switched.is_sorted() && switched.iter().all(|n| *n <= 1), "{switched:?}");
@@ -85,10 +88,10 @@ fn repeated_deep_calls_share_one_thread() {
     let p = program();
     let mut m = machine(&p);
     assert_eq!(call(&mut m, "T.many", &[200, 50]), Ok(expected(200, 50)));
-    assert_eq!(m.threads, 1);
+    assert_eq!(m.world.threads, 1);
     assert_eq!(*m.storage(), Storage::from([(word(0), word(200 * 51)), (word(1), word(50))]));
     call(&mut m, "T.many", &[200, 1]).unwrap();
-    assert_eq!(m.threads, 1, "a shallow run needs no thread");
+    assert_eq!(m.world.threads, 1, "a shallow run needs no thread");
 }
 
 #[test]
@@ -99,11 +102,11 @@ fn a_failure_after_the_switch_changes_nothing() {
     let before = m.storage().clone();
     let Outcome::Reverted { data } = call(&mut m, "T.fail", &[100]).unwrap() else { panic!("the call reverts") };
     assert_eq!((data.len(), data[35]), (36, panic::ASSERT));
-    assert_eq!((m.storage(), m.threads), (&before, 1));
+    assert_eq!((m.storage(), m.world.threads), (&before, 1));
 
     m.call_depth = 50;
     assert_eq!(call(&mut m, "T.once", &[100]), Err(RunError::CallDepth { limit: 50 }));
-    assert_eq!((m.storage(), m.threads), (&before, 2));
+    assert_eq!((m.storage(), m.world.threads), (&before, 2));
 }
 
 /// The dropped attempt's steps don't count: the limit is the same as for a run that never switches.
@@ -124,14 +127,14 @@ fn the_step_limit_ignores_the_dropped_attempt() {
 fn a_refused_thread_is_an_error() {
     let p = program();
     let mut m = machine(&p);
-    let stack = m.deep_stack;
+    let stack = m.world.deep_stack;
     // More than any address space holds.
-    m.deep_stack = 1 << 60;
+    m.world.deep_stack = 1 << 60;
     assert!(matches!(call(&mut m, "T.once", &[100]), Err(RunError::NoThread { .. })));
     assert!(m.storage().is_empty());
     assert_eq!(call(&mut m, "T.once", &[1]), Ok(expected(1, 1)), "a shallow run needs no thread");
     m.set_storage(word(0), word(0));
     m.set_storage(word(1), word(0));
-    m.deep_stack = stack;
+    m.world.deep_stack = stack;
     assert_eq!(call(&mut m, "T.once", &[100]), Ok(expected(1, 100)));
 }

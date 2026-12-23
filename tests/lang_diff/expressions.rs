@@ -15,6 +15,10 @@ impl Gen<'_> {
 
     /// A place of type `ty`: a variable or a part of one, or a storage field.
     pub(super) fn place(&mut self, ty: &Ty, assign: bool) -> Option<String> {
+        // Bytes that a loop changes could double each time.
+        if assign && ty.is_dynamic() && self.loops > 0 {
+            return None;
+        }
         let mut found: Vec<(String, Ty)> = vec![];
         for var in &self.scope {
             if var.mutable || !assign {
@@ -153,6 +157,12 @@ impl Gen<'_> {
         if depth == 0 {
             return self.leaf(ty);
         }
+        if ty.is_word()
+            && self.chance(20)
+            && let Some(word) = self.outside_word(ty, depth - 1)
+        {
+            return word;
+        }
         match self.rng.below(14) {
             0 => {
                 let c = self.expr(&Ty::Bool, depth - 1);
@@ -177,6 +187,7 @@ impl Gen<'_> {
             Ty::Uint(_) | Ty::Int(_) => self.integer_expr(ty, depth - 1),
             Ty::Bool => self.bool_expr(depth - 1),
             Ty::Bytes(n) => self.bytes_expr(*n, depth - 1),
+            Ty::DynBytes | Ty::String => self.dynamic_expr(ty, depth - 1),
             Ty::Address if self.chance(40) => format!("address({})", self.expr(&Ty::Uint(160), depth - 1)),
             Ty::Address if self.chance(40) => format!("address({})", self.expr(&Ty::Bytes(20), depth - 1)),
             Ty::Enum(_) if self.chance(50) => format!("Mode({} % 3)", self.expr(&Ty::Uint(256), depth - 1)),
@@ -318,7 +329,8 @@ impl Gen<'_> {
                 let elements: Vec<String> = (0..*n).map(|_| self.expr(element, depth)).collect();
                 format!("[{}]", elements.join(", "))
             }
-            Ty::Contract(_) | Ty::DynBytes | Ty::String => unreachable!("not generated"),
+            Ty::DynBytes | Ty::String => self.dynamic_leaf(ty),
+            Ty::Contract(_) => unreachable!("not generated"),
             Ty::Unit | Ty::Tuple(_) => unreachable!("not a value type"),
         }
     }

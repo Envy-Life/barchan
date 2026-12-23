@@ -4,6 +4,7 @@
 //! entry points. Loops run at most five times and nest twice, and recursion goes at most three calls deep, so every
 //! call ends well within its gas.
 
+mod calls;
 mod expressions;
 
 use std::collections::BTreeMap;
@@ -11,9 +12,12 @@ use std::ops::RangeInclusive;
 
 use num_bigint::{BigInt, BigUint, Sign};
 
-use barchan::lang::ir::Ty;
+use barchan::lang::ir::{Program, Ty};
 
-use crate::lang_common::Rng;
+use crate::lang_common::{Rng, check_files, checked};
+use crate::peer;
+
+pub use calls::CHILD;
 
 /// The types that every program shares. `S` is `Ty::Struct(0)`, `Q` is `Ty::Struct(1)` and `Mode` is `Ty::Enum(0)`.
 const PRELUDE: &str = "enum Mode { Off, On, Auto }
@@ -89,7 +93,9 @@ pub fn spell(ty: &Ty) -> String {
         Ty::Enum(_) => "Mode".to_owned(),
         Ty::Struct(i) => ["S", "Q"][*i].to_owned(),
         Ty::Array(ty, n) => format!("[{}; {n}]", spell(ty)),
-        Ty::Contract(_) | Ty::DynBytes | Ty::String => unreachable!("not generated"),
+        Ty::DynBytes => "bytes".to_owned(),
+        Ty::String => "string".to_owned(),
+        Ty::Contract(_) => unreachable!("not generated"),
         Ty::Unit | Ty::Tuple(_) => unreachable!("not a value type"),
     }
 }
@@ -105,9 +111,16 @@ fn word_type(rng: &mut Rng) -> Ty {
     }
 }
 
+/// A type that can cross a call.
+fn entry_type(rng: &mut Rng) -> Ty {
+    if rng.below(5) == 0 { rng.pick(&[Ty::DynBytes, Ty::String]).clone() } else { word_type(rng) }
+}
+
 fn any_type(rng: &mut Rng) -> Ty {
     let array = |ty: Ty, n| Ty::Array(Box::new(ty), n);
-    match rng.below(16) {
+    match rng.below(19) {
+        16 | 17 => Ty::DynBytes,
+        18 => Ty::String,
         14 => array(Ty::Struct(1), 1 + rng.below(2)),
         15 => array(array(Ty::Struct(0), 2), 2),
         0 | 7 => Ty::Struct(0),
@@ -157,23 +170,38 @@ pub fn argument(rng: &mut Rng, ty: &Ty) -> BigUint {
 /// The fewest locals of a wide function. The EVM reaches 16 words.
 const WIDE: usize = 17;
 
-/// An entry point and its parameter types.
+/// An entry point.
+#[derive(Clone)]
 pub struct Entry {
     pub name: String,
     pub params: Vec<Ty>,
+    results: Vec<Ty>,
+    pub payable: bool,
 }
 
 pub struct Generated {
     pub source: String,
     /// The constructor's parameter types.
     pub constructor: Vec<Ty>,
+    pub payable_constructor: bool,
     pub entries: Vec<Entry>,
     /// How often each shape in `SHAPES` occurs.
     pub shapes: BTreeMap<&'static str, usize>,
 }
 
+impl Generated {
+    pub fn check(&self) -> Result<Program, String> {
+        check_files(&[("contract.barchan", &self.source), ("child.barchan", CHILD)])
+    }
+
+    /// The child as a program of its own.
+    pub fn child(&self) -> Result<Program, String> {
+        checked(CHILD)
+    }
+}
+
 /// Shapes that lowering treats specially, or that once went wrong. The test checks that all of them occur.
-pub const SHAPES: [&str; 14] = [
+pub const SHAPES: [&str; 36] = [
     // Once ran both arms of an `if`.
     "a wide function changes a condition that it tests",
     "a function calls itself",
@@ -189,6 +217,28 @@ pub const SHAPES: [&str; 14] = [
     "an entry whose key changes",
     "a copy whose source changes",
     "an argument that its function changes",
+    "an encoding",
+    "a packed encoding",
+    "a decoding",
+    "a hash",
+    "a recovered signer",
+    "a read of the sent value",
+    "a read of the block",
+    "a revert with data",
+    "a condition whose failure has data",
+    "a payable entry point",
+    "a receive function",
+    "a fallback function",
+    "a call of the contract itself",
+    "a call of the peer",
+    "a call of an address without code",
+    "a callback through the peer",
+    "a try statement",
+    "a low-level call",
+    "a delegated call",
+    "a static call that may write",
+    "a creation",
+    "a creation with a salt",
 ];
 
 struct Callable {
@@ -211,9 +261,20 @@ struct Gen<'r> {
     callables: Vec<Callable>,
     scope: Vec<Var>,
     /// The function being generated may touch no state.
+    /// Inside `receive`, which has no `msg.data`.
+    in_receive: bool,
     pure_fn: bool,
     /// The function may read `this`. The constructor may not: a failed creation has no address to compare with.
     reads_this: bool,
+    /// The function may read `msg.value`: a payable entry point, or an internal function.
+    reads_value: bool,
+    /// The function may name the contract's own errors.
+    in_contract: bool,
+    /// The function may call other contracts, and entry points of this one.
+    calls_out: bool,
+    calls_this: bool,
+    /// The entry points so far.
+    entries: Vec<Entry>,
     results: Vec<Ty>,
     /// The function starts with `WIDE` locals or more, so its words live in memory.
     wide: bool,
@@ -231,13 +292,54 @@ struct Gen<'r> {
     indent: usize,
 }
 
+/// Whether a line of a body assigns to storage. Locals are named `v0`, `v1` and so on.
+fn writes_storage(line: &str) -> bool {
+    let line = line.trim_start();
+    let first = line.split(|c: char| !c.is_alphanumeric()).find(|word| !word.is_empty()).unwrap_or("");
+    let assigned = line.split("= ").next().unwrap_or("");
+    !["let", "if", "while", "for", "return", "require", "assert", "emit", "try", "else"].contains(&first)
+        && line.contains("= ")
+        && fields().iter().any(|(name, ..)| assigned.split(|c: char| !c.is_alphanumeric()).any(|word| word == *name))
+}
+
+/// Makes each function that assigns to storage log first. A write fails in a static call, but solc's optimizer drops one
+/// that stores the value already there, and the failure with it. It keeps every log. Solidity code behaves alike.
+fn log_before_writes(source: &str) -> String {
+    let mut out = String::new();
+    // The header of the function being read, and its body so far.
+    let mut open: Option<(&str, String)> = None;
+    for line in source.split_inclusive('\n') {
+        let starts = ["    fn ", "    receive(", "    fallback("].iter().any(|start| line.starts_with(start));
+        match &mut open {
+            None if starts && line.ends_with("{\n") => open = Some((line, String::new())),
+            None => out.push_str(line),
+            Some((header, body)) => {
+                body.push_str(line);
+                if line == "    }\n" {
+                    let log = if body.lines().any(writes_storage) { "        emit Nothing();\n" } else { "" };
+                    out.extend([*header, log, body]);
+                    open = None;
+                }
+            }
+        }
+    }
+    assert!(open.is_none(), "a function does not end");
+    out
+}
+
 pub fn program(rng: &mut Rng, entries: usize) -> Generated {
     let mut g = Gen {
         rng,
         callables: vec![],
         scope: vec![],
         pure_fn: true,
+        in_receive: false,
         reads_this: true,
+        reads_value: false,
+        in_contract: false,
+        calls_out: false,
+        calls_this: false,
+        entries: vec![],
         results: vec![],
         wide: false,
         loops: 0,
@@ -247,7 +349,7 @@ pub fn program(rng: &mut Rng, entries: usize) -> Generated {
         nesting: 0,
         shapes: BTreeMap::new(),
         names: 0,
-        out: PRELUDE.to_owned(),
+        out: calls::prelude() + PRELUDE,
         indent: 0,
     };
     // Known from the start, since the two of a pair may call each other.
@@ -265,24 +367,45 @@ pub fn program(rng: &mut Rng, entries: usize) -> Generated {
     }
     g.out.push_str("contract Fuzz {\n");
     g.out.push_str(STATE);
+    g.out.push_str(calls::ERRORS);
     g.indent = 1;
+    g.in_contract = true;
     // Before the internal functions, which may read `this`.
     (g.current, g.cycle) = (4, vec![]);
-    let constructor = g.constructor();
+    let (constructor, payable_constructor) = g.constructor();
+    g.special_functions();
+    (g.calls_out, g.reads_value) = (true, true);
     for i in 4..6 {
         g.function(i, "internal");
     }
-    let mut made = vec![];
+    g.calls_this = true;
     for i in 0..entries {
         let name = format!("f{i}");
-        let (params, results) = (g.types(word_type, 0..=3, 4..=10), g.results(word_type));
-        g.callables.push(Callable { name: name.clone(), params, results, pure_fn: false, guarded: false });
-        g.function(6, "external");
+        let (params, results) = (g.types(entry_type, 0..=3, 4..=10), g.results(entry_type));
+        let pure_fn = g.chance(10);
+        let payable = !pure_fn && g.chance(35);
+        let mutability = match (pure_fn, payable) {
+            (true, _) => "external pure",
+            (_, true) => {
+                g.count("a payable entry point");
+                "external payable"
+            }
+            _ => "external",
+        };
+        g.reads_value = payable;
+        g.callables.push(Callable { name: name.clone(), params, results, pure_fn, guarded: false });
+        g.function(6, mutability);
         let f = g.callables.pop().expect("just pushed");
-        made.push(Entry { name, params: f.params });
+        g.entries.push(Entry { name, params: f.params, results: f.results, payable });
     }
     g.out.push_str("}\n");
-    Generated { source: g.out, constructor, entries: made, shapes: g.shapes }
+    Generated {
+        source: log_before_writes(&g.out),
+        constructor,
+        payable_constructor,
+        entries: g.entries,
+        shapes: g.shapes,
+    }
 }
 
 impl Gen<'_> {
@@ -315,9 +438,9 @@ impl Gen<'_> {
 
     /// A new function's results. Some are those of another function, so that it can return a call of that one.
     fn results(&mut self, one: fn(&mut Rng) -> Ty) -> Vec<Ty> {
-        // An entry point's results are all words. Those of an internal function may be.
-        let words = one(self.rng).is_word();
-        let several = |f: &&Callable| f.results.len() > 1 && (!words || f.results.iter().all(Ty::is_word));
+        // An entry point's results all cross a call. Those of an internal function may.
+        let cross = one(self.rng).is_abi();
+        let several = |f: &&Callable| f.results.len() > 1 && (!cross || f.results.iter().all(Ty::is_abi));
         let others: Vec<Vec<Ty>> = self.callables.iter().filter(several).map(|f| f.results.clone()).collect();
         if !others.is_empty() && self.chance(40) {
             self.rng.pick(&others).clone()
@@ -401,18 +524,20 @@ impl Gen<'_> {
         spelled.join(", ")
     }
 
-    fn constructor(&mut self) -> Vec<Ty> {
-        let params = vec![word_type(self.rng), word_type(self.rng)];
+    fn constructor(&mut self) -> (Vec<Ty>, bool) {
+        let params = vec![word_type(self.rng), entry_type(self.rng)];
+        let payable = self.chance(50);
+        self.reads_value = payable;
         self.results.clear();
         self.pure_fn = false;
         self.reads_this = false;
         self.wide = false;
         let spelled = self.bind_params(&params);
-        self.line(&format!("constructor({spelled}) {{"));
+        self.line(&format!("constructor({spelled}){} {{", if payable { " payable" } else { "" }));
         self.statements(2);
         self.line("}");
         self.reads_this = true;
-        params
+        (params, payable)
     }
 
     /// Generates statements one level deeper. The caller drops the names they bind with `scoped`.
@@ -453,6 +578,7 @@ impl Gen<'_> {
         match self.rng.below(100) {
             0..4 => return self.flip(),
             4..10 => return self.change_copied(),
+            10..25 => return self.external(),
             _ => {}
         }
         match self.rng.below(20) {
@@ -493,7 +619,12 @@ impl Gen<'_> {
                 let cond = self.expr(&Ty::Bool, 1);
                 let check = *self.rng.pick(&["require", "assert"]);
                 let key = self.expr(&Ty::Uint(8), 1);
-                self.line(&format!("{check}({cond} || ({key} != 7));"));
+                let cond = format!("{cond} || ({key} != 7)");
+                if self.chance(40) {
+                    self.require_with_data(&cond);
+                } else {
+                    self.line(&format!("{check}({cond});"));
+                }
             }
             _ if !self.pure_fn => self.effect(),
             _ => {}
@@ -581,7 +712,8 @@ impl Gen<'_> {
         self.indent += 1;
         match self.rng.below(12) {
             0 => self.return_values(),
-            1 => self.line("revert();"),
+            1 if self.chance(50) => self.line("revert();"),
+            1 => self.fail(),
             2..4 if self.loops > 0 => self.line("break;"),
             4..6 if self.loops > 0 => self.line("continue;"),
             _ => {}
@@ -650,7 +782,7 @@ impl Gen<'_> {
         let name = self.fresh();
         match self.rng.below(4) {
             0 => {
-                let ty = Ty::Array(Box::new(any_type(self.rng)), 1 + self.rng.below(3));
+                let ty = Ty::Array(Box::new(self.element_type()), 1 + self.rng.below(3));
                 let array = self.expr(&ty, 2);
                 self.line(&format!("for {name} in {array} {{"));
                 let Ty::Array(element, _) = ty else { unreachable!() };

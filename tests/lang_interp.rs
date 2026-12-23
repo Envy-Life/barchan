@@ -1,11 +1,16 @@
 //! RFC 0030: the host interpreter of Barchan programs.
 //!
 //! Every expected value comes from `docs/language.md` and a hand calculation. The exhaustive 8-bit check compares
-//! each operator with plain `i32` arithmetic. The last tests run declared items on the real `word_math` export.
+//! each operator with plain `i32` arithmetic. The last tests here run declared items on the real `word_math` export.
+//! `lang_interp/world.rs` holds the tests with several accounts.
 
 mod common;
 #[path = "common/lang.rs"]
 mod lang_common;
+#[path = "lang_interp/precompiles.rs"]
+mod precompiles;
+#[path = "lang_interp/world.rs"]
+mod world;
 
 use num_bigint::BigUint;
 
