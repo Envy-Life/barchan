@@ -174,7 +174,7 @@ theorem addCalldata_arg2 {s maxX maxY : Nat} (hmy : maxY < 2 ^ 256) :
 
 /-! ## Every path of `addLiquidity` -/
 
-private theorem shareSlot_eq (call : Call) (mem : Memory) :
+theorem shareSlot_eq (call : Call) (mem : Memory) :
     call.keccak (readMemory (mstore (mstore mem 0 (W call.caller.toNat)) 32 (W 5)) 0 64) =
       shareSlot call.keccak call.caller.toNat := by
   rw [PoolMem.read_words2]; rfl
@@ -373,9 +373,26 @@ theorem add_run_phases (call : Call) (env : Env) (σ : Storage) (p : XFrame → 
   rw [List.append_assoc] at key
   exact key
 
+/-! ## Consequences of `AddPhases`, for any runtime -/
+
+/-- Every path of `addLiquidity` in `code`, within 5000 instructions: the run reverts in one of the
+three phases of `AddRevertPhase`, or succeeds in `addFrame`. This is the only fact about `addLiquidity` that
+depends on the bytes of a runtime. The theorems below derive the rest from it. -/
+def AddPhases (code : List UInt8) : Prop :=
+  ∀ (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop) (tx ty rx ry total owned : Nat),
+    SEL = 0x422f1043 → LEN = 100 → EnvWF env → σ (W 0) = W tx → σ (W 1) = W ty → σ (W 2) = W rx →
+    σ (W 3) = W ry → σ (W 4) = W total → σ (shareSlot call.keccak call.caller.toNat) = W owned →
+    tx < 2 ^ 160 → ty < 2 ^ 160 → rx ≤ CAP → ry ≤ CAP → total ≤ CAP → owned ≤ total →
+    shareSlot call.keccak call.caller.toNat ≠ W 0 → shareSlot call.keccak call.caller.toNat ≠ W 1 →
+    (∀ st l c, AddRevertPhase call env tx ty rx ry total A0 A1 A2 c → p ⟨.revert [], st, l, c⟩) →
+    (AddOk call env tx ty rx ry total A0 A1 A2 →
+      p (addFrame call env σ tx ty rx ry total owned A0)) →
+    XP code (jumpdests code) call env 5000 (XState.init σ) p
+
 /-- Every path of `addLiquidity`, tracking the exact prefix of external calls issued along revert
 paths. -/
-theorem add_run_calls (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
+theorem AddPhases.run_calls {code : List UInt8} (hcodeRuns : AddPhases code)
+    (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (tx ty rx ry total owned : Nat)
     (hsel : SEL = 0x422f1043) (hlen : LEN = 100) (hwf : EnvWF env)
     (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
@@ -388,13 +405,14 @@ theorem add_run_calls (call : Call) (env : Env) (σ : Storage) (p : XFrame → P
       AddCalls call tx ty rx ry total A0 c → p ⟨.revert [], st, l, c⟩)
     (hok : AddOk call env tx ty rx ry total A0 A1 A2 →
       p (addFrame call env σ tx ty rx ry total owned A0)) :
-    XP P PD call env 5000 (XState.init σ) p :=
-  add_run_phases call env σ p tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5
+    XP code (jumpdests code) call env 5000 (XState.init σ) p :=
+  hcodeRuns call env σ p tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5
     htx hty hrx hry htot hown hslot0 hslot1
     (fun st l c hp => hrev st l c hp.not_ok hp.calls) hok
 
 /-- Every path of `addLiquidity`. -/
-theorem add_run (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
+theorem AddPhases.run {code : List UInt8} (hcodeRuns : AddPhases code)
+    (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (tx ty rx ry total owned : Nat)
     (hsel : SEL = 0x422f1043) (hlen : LEN = 100) (hwf : EnvWF env)
     (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
@@ -406,10 +424,99 @@ theorem add_run (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (hrev : ∀ st l c, ¬ AddOk call env tx ty rx ry total A0 A1 A2 → p ⟨.revert [], st, l, c⟩)
     (hok : AddOk call env tx ty rx ry total A0 A1 A2 →
       p (addFrame call env σ tx ty rx ry total owned A0)) :
-    XP P PD call env 5000 (XState.init σ) p :=
-  add_run_calls call env σ p tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5
+    XP code (jumpdests code) call env 5000 (XState.init σ) p :=
+  hcodeRuns.run_calls call env σ p tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5
     htx hty hrx hry htot hown hslot0 hslot1
     (fun st l c hna _ => hrev st l c hna) hok
+
+/-- Exact transaction result of `addLiquidity` on `code`. -/
+theorem AddPhases.correct {code : List UInt8} (hcodeRuns : AddPhases code)
+    (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
+    (σ : Storage) (tx ty rx ry total owned : Nat)
+    (hsel : SEL = 0x422f1043) (hlen : LEN = 100) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
+    (hs4 : σ (W 4) = W total) (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160) (hrx : rx ≤ CAP) (hry : ry ≤ CAP)
+    (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
+    runXTx fuel code call env σ =
+      if AddOk call env tx ty rx ry total A0 A1 A2
+      then frameTx (addFrame call env σ tx ty rx ry total owned A0)
+      else .revert [] :=
+  hcodeRuns.run call env σ (fun f => frameTx f = _) tx ty rx ry total owned hsel hlen hwf
+    hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1
+    (fun _ _ _ hn => by simp [frameTx, if_neg hn])
+    (fun h => by simp [if_pos h]) fuel hfuel
+
+/-- Every `addLiquidity` run issues only a prefix of `[pullX, pullY]`. -/
+theorem AddPhases.calls {code : List UInt8} (hcodeRuns : AddPhases code)
+    (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
+    (σ : Storage) (tx ty rx ry total owned : Nat)
+    (hsel : SEL = 0x422f1043) (hlen : LEN = 100) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
+    (hs4 : σ (W 4) = W total) (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160) (hrx : rx ≤ CAP) (hry : ry ≤ CAP)
+    (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
+    AddCalls call tx ty rx ry total A0 (xrun fuel code call env σ).calls :=
+  hcodeRuns.run_calls call env σ (fun f => AddCalls call tx ty rx ry total A0 f.calls)
+    tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown
+    hslot0 hslot1 (fun _ _ _ _ hc => hc) (fun _ => Or.inr (Or.inr rfl)) fuel hfuel
+
+/-- Every call issued during `addLiquidity` targets either token X (`addr tx`) or token Y
+(`addr ty`). -/
+theorem AddPhases.callees {code : List UInt8} (hcodeRuns : AddPhases code)
+    (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
+    (σ : Storage) (tx ty rx ry total owned : Nat)
+    (hsel : SEL = 0x422f1043) (hlen : LEN = 100) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
+    (hs4 : σ (W 4) = W total) (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160) (hrx : rx ≤ CAP) (hry : ry ≤ CAP)
+    (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
+    ∀ r ∈ (xrun fuel code call env σ).calls, r.callee = addr tx ∨ r.callee = addr ty :=
+  (hcodeRuns.calls fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf
+    hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1).callees
+
+/-- When `addLiquidity` has zero value, admitted amounts, a succeeding X pull, and code at token Y,
+the outer frame issues both `pullCall` calls regardless of whether the Y pull succeeds or reverts. -/
+theorem AddPhases.calls_both {code : List UInt8} (hcodeRuns : AddPhases code)
+    (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
+    (σ : Storage) (tx ty rx ry total owned : Nat)
+    (hsel : SEL = 0x422f1043) (hlen : LEN = 100) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
+    (hs4 : σ (W 4) = W total) (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160) (hrx : rx ≤ CAP) (hry : ry ≤ CAP)
+    (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1)
+    (hval : call.value = 0) (hadm : AddAdmits rx ry total A0 A1 A2)
+    (hpull : Answers env [] tx (pullCall tx call.caller call.address (Spec.Pool.ceilDiv (A0 * rx) total)))
+    (hcode : env.codeSize [pullCall tx call.caller call.address (Spec.Pool.ceilDiv (A0 * rx) total)]
+      (addr ty) ≠ 0) :
+    (xrun fuel code call env σ).calls =
+      [pullCall tx call.caller call.address (Spec.Pool.ceilDiv (A0 * rx) total),
+       pullCall ty call.caller call.address (Spec.Pool.ceilDiv (A0 * ry) total)] := by
+  refine hcodeRuns call env σ
+    (fun f => f.calls =
+      [pullCall tx call.caller call.address (Spec.Pool.ceilDiv (A0 * rx) total),
+       pullCall ty call.caller call.address (Spec.Pool.ceilDiv (A0 * ry) total)])
+    tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown
+    hslot0 hslot1 ?_ (fun _ => rfl) fuel hfuel
+  intro _ _ c hp
+  rcases hp with ⟨-, h⟩ | ⟨-, h⟩ | ⟨hc, -⟩
+  · exact absurd ⟨hval, hadm, hpull.1⟩ h
+  · exact absurd ⟨hpull, hcode⟩ h
+  · exact hc
+
+/-! ## The default runtime -/
+
+/-- `Runtimes.pool` runs every path of `addLiquidity`. -/
+theorem add_phases : AddPhases Runtimes.pool :=
+  add_run_phases
 
 /-- Exact transaction result of `addLiquidity` on `Runtimes.pool`. -/
 theorem addLiquidity_correct (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
@@ -425,10 +532,8 @@ theorem addLiquidity_correct (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) 
       if AddOk call env tx ty rx ry total A0 A1 A2
       then frameTx (addFrame call env σ tx ty rx ry total owned A0)
       else .revert [] :=
-  add_run call env σ (fun f => frameTx f = _) tx ty rx ry total owned hsel hlen hwf
-    hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1
-    (fun _ _ _ hn => by simp [frameTx, if_neg hn])
-    (fun h => by simp [if_pos h]) fuel hfuel
+  add_phases.correct fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4
+    hs5 htx hty hrx hry htot hown hslot0 hslot1
 
 /-- Every `addLiquidity` run issues only a prefix of `[pullX, pullY]`. -/
 theorem addLiquidity_calls (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
@@ -441,9 +546,8 @@ theorem addLiquidity_calls (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (e
     (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
     (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
     AddCalls call tx ty rx ry total A0 (xrun fuel Runtimes.pool call env σ).calls :=
-  add_run_calls call env σ (fun f => AddCalls call tx ty rx ry total A0 f.calls)
-    tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown
-    hslot0 hslot1 (fun _ _ _ _ hc => hc) (fun _ => Or.inr (Or.inr rfl)) fuel hfuel
+  add_phases.calls fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4
+    hs5 htx hty hrx hry htot hown hslot0 hslot1
 
 /-- Every call issued during `addLiquidity` targets either token X (`addr tx`) or token Y
 (`addr ty`). -/
@@ -457,8 +561,8 @@ theorem addLiquidity_callees (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) 
     (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
     (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
     ∀ r ∈ (xrun fuel Runtimes.pool call env σ).calls, r.callee = addr tx ∨ r.callee = addr ty :=
-  (addLiquidity_calls fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf
-    hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1).callees
+  add_phases.callees fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4
+    hs5 htx hty hrx hry htot hown hslot0 hslot1
 
 /-- When `addLiquidity` has zero value, admitted amounts, a succeeding X pull, and code at token Y,
 the outer frame issues both `pullCall` calls regardless of whether the Y pull succeeds or reverts. -/
@@ -477,18 +581,9 @@ theorem addLiquidity_calls_both (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Cal
       (addr ty) ≠ 0) :
     (xrun fuel Runtimes.pool call env σ).calls =
       [pullCall tx call.caller call.address (Spec.Pool.ceilDiv (A0 * rx) total),
-       pullCall ty call.caller call.address (Spec.Pool.ceilDiv (A0 * ry) total)] := by
-  refine add_run_phases call env σ
-    (fun f => f.calls =
-      [pullCall tx call.caller call.address (Spec.Pool.ceilDiv (A0 * rx) total),
-       pullCall ty call.caller call.address (Spec.Pool.ceilDiv (A0 * ry) total)])
-    tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown
-    hslot0 hslot1 ?_ (fun _ => rfl) fuel hfuel
-  intro _ _ c hp
-  rcases hp with ⟨-, h⟩ | ⟨-, h⟩ | ⟨hc, -⟩
-  · exact absurd ⟨hval, hadm, hpull.1⟩ h
-  · exact absurd ⟨hpull, hcode⟩ h
-  · exact hc
+       pullCall ty call.caller call.address (Spec.Pool.ceilDiv (A0 * ry) total)] :=
+  add_phases.calls_both fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3
+    hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1 hval hadm hpull hcode
 
 /-! ## The specification -/
 

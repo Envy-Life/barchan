@@ -6,12 +6,11 @@
 #
 # The first two directories are `--profile optimized` builds, the next two default builds of the
 # same crates. The optional three (args 5-7) are default schema 4 builds used to check that
-# unproved optimized targets (single-contract pool/token/token_alt and --exchange) fail with
-# PROFILE_NOT_PROVED, relabelled default bytes in --swap fail with PROFILE_RUNTIME_MISMATCH, and
-# mixed profiles in --swap fail with PROFILE_MISMATCH. The optional final three (args 8-10) are
+# unproved optimized targets (single-contract pool/token/token_alt) fail with PROFILE_NOT_PROVED,
+# relabelled default bytes in --swap and --exchange fail with PROFILE_RUNTIME_MISMATCH, and mixed
+# profiles in --swap fail with PROFILE_MISMATCH. The optional final three (args 8-10) are
 # real `--profile optimized` schema 4 builds used to verify positive `--swap` binding in both token
-# orders, `--exchange` and single-contract refusal (PROFILE_NOT_PROVED), cross-profile and mixed
-# profile rejection, and 1-byte mutations in poolOpt/tokenOpt/tokenAltOpt (RUNTIME_NOT_PROVED).
+# orders, single-contract refusal (PROFILE_NOT_PROVED), cross-profile and mixed profile rejection, and 1-byte mutations in poolOpt/tokenOpt/tokenAltOpt (RUNTIME_NOT_PROVED).
 #
 # Every mutant is a copy with one change and, unless the mutant is about stale digests, every
 # manifest digest recomputed. Each must fail check.sh with the expected named mismatch. Constant
@@ -205,7 +204,7 @@ if ((schema4)); then
   expect_check opt-token_alt PROFILE_NOT_PROVED "$d" --deployment "$work/record.json"
   sp=$(fresh s-pool "$pool"); st=$(fresh s-token "$token"); sa=$(fresh s-token_alt "$token_alt")
   for d in "$sp" "$st" "$sa"; do set_evm "$d" "$optimized_evm"; done
-  expect_check opt-exchange-relabelled PROFILE_NOT_PROVED --exchange "$sp" "$st" "$sa" \
+  expect_check opt-exchange-relabelled PROFILE_RUNTIME_MISMATCH --exchange "$sp" "$st" "$sa" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
   expect_check opt-swap-relabelled-default PROFILE_RUNTIME_MISMATCH --swap "$sp" "$st" "$sa" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
@@ -339,11 +338,11 @@ EOF
   ) &
   control_pids+=($!)
 
-  # Real optimized artifacts still refuse single-contract and --exchange (creation/liquidity out of scope).
+  # Real optimized artifacts still refuse single-contract checks. exchange-mutants.sh covers --exchange.
   expect_check real-opt-pool-single PROFILE_NOT_PROVED "$opt_pool"
   expect_check real-opt-token-single PROFILE_NOT_PROVED "$opt_token" --deployment "$work/record.json"
   expect_check real-opt-token_alt-single PROFILE_NOT_PROVED "$opt_token_alt" --deployment "$work/record.json"
-  expect_check real-opt-exchange PROFILE_NOT_PROVED --exchange "$opt_pool" "$opt_token" "$opt_token_alt" \
+  expect_check real-mixed-exchange PROFILE_MISMATCH --exchange "$opt_pool" "$token" "$opt_token_alt" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
 
   # Mixed real default + real optimized profiles in --swap -> PROFILE_MISMATCH.

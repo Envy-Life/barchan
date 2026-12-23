@@ -11,6 +11,9 @@ import BarchanVerify.TokenAltOptBytes
 import BarchanVerify.PoolBytes
 import BarchanVerify.PoolCreateBytes
 import BarchanVerify.PoolOptBytes
+import BarchanVerify.PoolOptCreateBytes
+import BarchanVerify.TokenOptCreateBytes
+import BarchanVerify.TokenAltOptCreateBytes
 import BarchanVerify.TokenManifest
 import BarchanVerify.Proof.Create
 import BarchanVerify.Proof.AutoVerify
@@ -1102,10 +1105,10 @@ private def checkTokenContract (i : Inputs) (build wrapper : Json) (eps : List J
         "BarchanVerify.Proof.TokenCreate.token_create")
     | "token", .optimized =>
       pure (Runtimes.tokenOpt, Runtimes.token, Runtimes.tokenAltOpt, Runtimes.tokenAlt,
-        Runtimes.tokenCreation, tokenStateOf 0 1 2, manifestJson TokenManifest.plan,
+        Runtimes.tokenOptCreation, tokenStateOf 0 1 2, manifestJson TokenManifest.plan,
         Json.mkObj [("supply", 0), ("balances", 1), ("allowances", 2)],
         "BarchanVerify.Proof.TokenOptCorrect.tokenOpt_step",
-        "")
+        "BarchanVerify.Proof.TokenOptCreate.tokenOpt_create")
     | "token_alt", .default =>
       pure (Runtimes.tokenAlt, Runtimes.tokenAltOpt, Runtimes.token, Runtimes.tokenOpt,
         Runtimes.tokenAltCreation, tokenStateOf 7 3 5, manifestJson TokenManifest.planAlt,
@@ -1114,10 +1117,10 @@ private def checkTokenContract (i : Inputs) (build wrapper : Json) (eps : List J
         "BarchanVerify.Proof.TokenAltCreate.tokenAlt_create")
     | "token_alt", .optimized =>
       pure (Runtimes.tokenAltOpt, Runtimes.tokenAlt, Runtimes.tokenOpt, Runtimes.token,
-        Runtimes.tokenAltCreation, tokenStateOf 7 3 5, manifestJson TokenManifest.planAlt,
+        Runtimes.tokenAltOptCreation, tokenStateOf 7 3 5, manifestJson TokenManifest.planAlt,
         Json.mkObj [("supply", 7), ("balances", 3), ("allowances", 5)],
         "BarchanVerify.Proof.TokenAltOptCorrect.tokenAltOpt_step",
-        "")
+        "BarchanVerify.Proof.TokenAltOptCreate.tokenAltOpt_create")
     | other, _ =>
       fail "MANIFEST_FIELD" s!"contract.crate `{other}` is neither token nor token_alt"
   let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
@@ -1133,7 +1136,7 @@ private def checkTokenContract (i : Inputs) (build wrapper : Json) (eps : List J
   let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
   if checkCreation then
     need (creation == expectedCreation) "CREATION_MISMATCH"
-      s!"creation.hex ({creation.length} bytes) is not the proved {crate} creation code"
+      s!"creation.hex ({creation.length} bytes) is not the proved {profile.name} {crate} creation code"
   need ((← field build ["wrapper", "state"]) == expectedState) "PLAN_MISMATCH"
     s!"the storage plan does not match the proved {crate} storage roots"
   need (wrapper == expectedPlan) "PLAN_MISMATCH"
@@ -1157,9 +1160,13 @@ private def checkPoolContract (i : Inputs) (build wrapper : Json) (eps : List Js
   | .error e => fail "ABI_MISMATCH" s!"abi.json: {e}"
   let crate ← str build ["contract", "crate"]
   need (crate == "pool") "MANIFEST_FIELD" s!"contract.crate `{crate}` is not pool"
-  let (expectedRuntime, otherProfileRuntime, thm) := match profile with
-    | .default => (Runtimes.pool, Runtimes.poolOpt, "BarchanVerify.Proof.PoolCorrect.swapXForY_correct")
-    | .optimized => (Runtimes.poolOpt, Runtimes.pool, "BarchanVerify.Proof.PoolOptCorrect.swapXForY_opt_correct")
+  let (expectedRuntime, otherProfileRuntime, expectedCreation, thm, createThm) := match profile with
+    | .default => (Runtimes.pool, Runtimes.poolOpt, Runtimes.poolCreation,
+        "BarchanVerify.Proof.PoolCorrect.swapXForY_correct",
+        "BarchanVerify.Proof.PoolCreate.pool_create")
+    | .optimized => (Runtimes.poolOpt, Runtimes.pool, Runtimes.poolOptCreation,
+        "BarchanVerify.Proof.PoolOptCorrect.swapXForY_opt_correct",
+        "BarchanVerify.Proof.PoolOptCreate.poolOpt_create")
   let runtime ← hexFile i.runtimeHex "RUNTIME_FORMAT" "runtime.hex"
   if runtime != expectedRuntime then
     if runtime == otherProfileRuntime then
@@ -1173,8 +1180,8 @@ private def checkPoolContract (i : Inputs) (build wrapper : Json) (eps : List Js
   let some creationText := i.creationHex | fail "DIGEST_MISMATCH" "creation.hex is missing"
   let creation ← hexFile creationText "CREATION_MISMATCH" "creation.hex"
   if checkCreation then
-    need (creation == Runtimes.poolCreation) "CREATION_MISMATCH"
-      s!"creation.hex ({creation.length} bytes) is not the proved pool creation code"
+    need (creation == expectedCreation) "CREATION_MISMATCH"
+      s!"creation.hex ({creation.length} bytes) is not the proved {profile.name} pool creation code"
   need ((← field build ["wrapper", "state"]) == poolState) "PLAN_MISMATCH"
     "the storage plan is not tokenX, tokenY, reserveX, reserveY, totalShares and sharesOf at roots 0 to 5"
   need (wrapper == manifestJson TokenManifest.poolPlan) "PLAN_MISMATCH"
@@ -1186,7 +1193,7 @@ private def checkPoolContract (i : Inputs) (build wrapper : Json) (eps : List Js
          compiler := ← str build ["rattle", "compiler_source_hash"],
          roots, runtimeBytes := runtime, creationBytes := creation,
          theorem_ := thm,
-         creationTheorem := "BarchanVerify.Proof.PoolCreate.pool_create" }
+         creationTheorem := createThm }
 
 /-- Binds a schema 4 set to the token theorems (`token` or `token_alt`): the interface and the
 configuration are the proved token's, and the runtime and creation code equal the proved literals
@@ -1506,80 +1513,84 @@ def bindSwap (pool tokenX tokenY : Inputs) (poolAddr tokenXAddr tokenYAddr : Str
          profile := prof.name, evm := prof.evm,
          pool := poolB, tokenX := xB, tokenY := yB }
 
-/-! ## Three-contract exchange lifecycle binding (RFC 0024) -/
+/-! ## Three-contract exchange lifecycle binding (RFC 0024, and RFC 0033 for optimized builds) -/
 
-private def exchangeHypotheses (poolAddr tokenXAddr tokenYAddr crateX crateY : String) : List String :=
+private def exchangeHypotheses (profile : Profile)
+    (poolAddr tokenXAddr tokenYAddr crateX crateY : String) : List String :=
+  let poolSizes := match profile with
+    | .default => "5212B/5101B"
+    | .optimized => "4122B/4040B"
   let rootsDesc (c : String) : String :=
     if c == "token" then "(supply=0, balances=1, allowances=2)" else "(supply=7, balances=3, allowances=5)"
   [
+    s!"profile: all three contracts built under solc profile `{profile.name}`",
     s!"addresses: pool={poolAddr}, token_x={tokenXAddr}, token_y={tokenYAddr} are nonzero, below 2^160, and pairwise distinct",
-    s!"creation & runtime code: exact creation and installed runtime bytes for pool (5212B/5101B), token_x ({crateX}) and token_y ({crateY}); other accounts start empty with code length < 2^256",
+    s!"creation & runtime code: exact creation and installed runtime bytes for pool ({poolSizes}), token_x ({crateX}) and token_y ({crateY}); other accounts start empty with code length < 2^256",
     s!"deployment & initial funding: zero-value deployment from fresh storage with holderX, holderY nonzero and distinct from pool, supplyX, supplyY < 2^256, and holderX, holderY, pool ∈ K (K.Nodup); pool constructor reverts on zero or duplicate token addresses",
     s!"storage separation: Distinct H rX K at {rootsDesc crateX}, Distinct H rY K at {rootsDesc crateY}, and PoolDistinct H K (sharesOf slots at root 5 disjoint from pool scalar slots 0–4 and pairwise distinct on K)",
     "admitted ABI calls (AdmittedCall): same hash H, calldata.length < 2^256; pool mutators (swapXForY, swapYForX, seed, addLiquidity, removeLiquidity) from callers in K \\ {pool}; pool views (tokenX, tokenY, reserves, totalShares, sharesOf) and reverting/malformed pool calls from any caller; direct token X/Y calls covered by K whose decoded method does not move pool funds (pool ∉ moves caller m — admits approve(pool, v), user transfers, queries and reverts; excludes unsolicited transfers affecting pool balances)",
     "execution bounds: multi-frame depth = d + 1 ≥ 1, creation fuel ≥ 200, pool frame fuel ≥ 5000, token callee fuel ≥ 2000 (tokenFuel ≤ poolFuel, tokenFuel ≤ calleeFuel), arbitrary gas forwarding oracle gas : List CallRecord → Nat → Word"
   ]
 
-private def exchangeScope : String :=
-  "These exact three creation and runtime byte strings (pool, token_x, token_y) deployed from fresh empty accounts via mcreate and executing any finite sequence of admitted ABI transactions (runMTxs) in BarchanVerify.Evm and BarchanVerify.Multi. Proves deployment establishes installed runtimes, initial storage, token issuance logs, and ExchangeState (and reverts pool creation on zero or duplicate token addresses); proves all ten pool endpoints (swapXForY, swapYForX, seed, addLiquidity, removeLiquidity, tokenX, tokenY, reserves, totalShares, sharesOf) and dispatch reverts against the actual bound token runtimes; proves step-by-step agreement on return/revert data, ordered logs, balances, allowances, shares, reserves, and untouched storage (with zero writes/logs on views and nondecreasing reserve product on successful swaps); derives rollback after a successful first pull in addLiquidity/seed/swap directly from multi-contract execution; and proves token supply conservation, reserve equality with pool balances, totalShares equal to sum of provider shares, CAP bounds (2^112 - 1), and final withdrawal to zero allowing re-seeding. Excludes unsolicited token transfers affecting pool balances, callbacks/reentrancy, arbitrary unproved token code, formal gas accounting and out-of-gas behavior, Keccak collision resistance (assumed only via Distinct/PoolDistinct), compiler-wide correctness, and MIR-to-runtime correspondence."
+private def exchangeScope (profile : Profile) : String :=
+  let profNote := match profile with
+    | .default => "default profile"
+    | .optimized => "optimized profile (`solc --optimize --optimize-runs 200`)"
+  s!"These exact three creation and runtime byte strings (pool, token_x, token_y) of the {profNote} deployed from fresh empty accounts via mcreate and executing any finite sequence of admitted ABI transactions (runMTxs) in BarchanVerify.Evm and BarchanVerify.Multi. Proves deployment establishes installed runtimes, initial storage, token issuance logs, and ExchangeState (and reverts pool creation on zero or duplicate token addresses); proves all ten pool endpoints (swapXForY, swapYForX, seed, addLiquidity, removeLiquidity, tokenX, tokenY, reserves, totalShares, sharesOf) and dispatch reverts against the actual bound token runtimes; proves step-by-step agreement on return/revert data, ordered logs, balances, allowances, shares, reserves, and untouched storage (with zero writes/logs on views and nondecreasing reserve product on successful swaps); derives rollback after a successful first pull in addLiquidity/seed/swap directly from multi-contract execution; and proves token supply conservation, reserve equality with pool balances, totalShares equal to sum of provider shares, CAP bounds (2^112 - 1), and final withdrawal to zero allowing re-seeding. Excludes unsolicited token transfers affecting pool balances, callbacks/reentrancy, arbitrary unproved token code, formal gas accounting and out-of-gas behavior, Keccak collision resistance (assumed only via Distinct/PoolDistinct), compiler-wide correctness, and MIR-to-runtime correspondence."
+
+/-- The theorems an exchange binding reports for `profile` and the two token crates: the primary
+lifecycle theorem first. Each optimized theorem has the statement of the default theorem in the same
+position, about the optimized bytes. -/
+private def exchangeTheorems (profile : Profile) (crateX crateY : String) : String × List String :=
+  let (life, pool, tokenC, tokenAltC, settle, views, suffix, viewSuffix) := match profile with
+    | .default =>
+      ("BarchanVerify.Proof.ExchangeLifecycle.", "BarchanVerify.Proof.PoolCreate.pool_create",
+       "BarchanVerify.Proof.TokenCreate.token_create", "BarchanVerify.Proof.TokenAltCreate.tokenAlt_create",
+       "BarchanVerify.Proof.LiquiditySettlement.", "BarchanVerify.Proof.PoolViews.", "", "_mtx")
+    | .optimized =>
+      ("BarchanVerify.Proof.ExchangeLifecycleOpt.", "BarchanVerify.Proof.PoolOptCreate.poolOpt_create",
+       "BarchanVerify.Proof.TokenOptCreate.tokenOpt_create",
+       "BarchanVerify.Proof.TokenAltOptCreate.tokenAltOpt_create",
+       "BarchanVerify.Proof.ExchangeLifecycleOpt.", "BarchanVerify.Proof.PoolOptViews.", "_opt", "_opt_mtx")
+  let (primary, deploy) := match crateX, crateY with
+    | "token", "token_alt" => ("exchange_lifecycle_token_tokenAlt", "deployExchange_token_tokenAlt")
+    | "token_alt", "token" => ("exchange_lifecycle_tokenAlt_token", "deployExchange_tokenAlt_token")
+    | _, _ => ("exchange_lifecycle", "deployExchange_establishes")
+  let tokenCreate := match crateX, crateY with
+    | "token", "token_alt" | "token_alt", "token" => [tokenC, tokenAltC]
+    | "token", "token" => [tokenC]
+    | _, _ => [tokenAltC]
+  let primary := life ++ primary ++ suffix
+  (primary,
+   [primary] ++ [deploy, "exchange_step", "exchange_history"].map (life ++ · ++ suffix) ++
+   ["", "_zero_x_reverts", "_zero_y_reverts", "_dup_reverts"].map (pool ++ ·) ++ tokenCreate ++
+   ["seed_settlement", "addLiquidity_settlement", "removeLiquidity_settlement", "swapXForY_exchange",
+    "swapYForX_exchange", "addLiquidity_rollback_after_pull", "seed_rollback_after_pull",
+    "final_withdrawal"].map (settle ++ · ++ suffix) ++
+   ["tokenX", "tokenY", "reserves", "totalShares", "sharesOf"].map (views ++ · ++ viewSuffix))
 
 /-- Binds a three-contract exchange deployment `(pool, token_x, token_y)` — checking exact creation
-AND runtime bytes, addresses, ABI, and storage plans — to RFC 0024's full lifecycle theorems. -/
+AND runtime bytes, addresses, ABI, and storage plans — to the full lifecycle theorems: RFC 0024's for
+default builds, RFC 0033's for optimized ones. All three builds must share one profile. -/
 def bindExchange (pool tokenX tokenY : Inputs) (poolAddr tokenXAddr tokenYAddr : String) : B SwapBinding := do
   checkSwapAddresses poolAddr tokenXAddr tokenYAddr
   let pP ← checkSwapSchema4 "pool" pool
   let pX ← checkSwapSchema4 "token_x" tokenX
   let pY ← checkSwapSchema4 "token_y" tokenY
-  withRole "pool" (needDefaultProfile pP.profile "the exchange lifecycle (optimized creation and lifecycle proofs are outside scope)")
-  withRole "token_x" (needDefaultProfile pX.profile "the exchange lifecycle (optimized creation and lifecycle proofs are outside scope)")
-  withRole "token_y" (needDefaultProfile pY.profile "the exchange lifecycle (optimized creation and lifecycle proofs are outside scope)")
+  need (pP.profile == pX.profile && pP.profile == pY.profile) "PROFILE_MISMATCH"
+    s!"all three exchange contracts must use the same profile (got pool={pP.profile.name}, token_x={pX.profile.name}, token_y={pY.profile.name})"
+  let prof := pP.profile
   let poolB ← finishSwapContract "pool" pP pool poolAddr
-    (fun i b w e => checkPoolContract i b w e (checkCreation := true) (profile := .default))
+    (fun i b w e => checkPoolContract i b w e (checkCreation := true) (profile := prof))
   let xB ← finishSwapContract "token_x" pX tokenX tokenXAddr
-    (fun i b w e => checkTokenContract i b w e (checkCreation := true) (profile := .default))
+    (fun i b w e => checkTokenContract i b w e (checkCreation := true) (profile := prof))
   let yB ← finishSwapContract "token_y" pY tokenY tokenYAddr
-    (fun i b w e => checkTokenContract i b w e (checkCreation := true) (profile := .default))
-  let tokenCreateTheorems := match xB.crate, yB.crate with
-    | "token", "token_alt" | "token_alt", "token" =>
-      ["BarchanVerify.Proof.TokenCreate.token_create", "BarchanVerify.Proof.TokenAltCreate.tokenAlt_create"]
-    | "token", "token" => ["BarchanVerify.Proof.TokenCreate.token_create"]
-    | _, _ => ["BarchanVerify.Proof.TokenAltCreate.tokenAlt_create"]
-  let (primary, deployThm) := match xB.crate, yB.crate with
-    | "token", "token_alt" =>
-      ("BarchanVerify.Proof.ExchangeLifecycle.exchange_lifecycle_token_tokenAlt",
-       "BarchanVerify.Proof.ExchangeLifecycle.deployExchange_token_tokenAlt")
-    | "token_alt", "token" =>
-      ("BarchanVerify.Proof.ExchangeLifecycle.exchange_lifecycle_tokenAlt_token",
-       "BarchanVerify.Proof.ExchangeLifecycle.deployExchange_tokenAlt_token")
-    | _, _ =>
-      ("BarchanVerify.Proof.ExchangeLifecycle.exchange_lifecycle",
-       "BarchanVerify.Proof.ExchangeLifecycle.deployExchange_establishes")
-  let theorems :=
-    [primary, deployThm,
-     "BarchanVerify.Proof.ExchangeLifecycle.exchange_step",
-     "BarchanVerify.Proof.ExchangeLifecycle.exchange_history",
-     "BarchanVerify.Proof.PoolCreate.pool_create",
-     "BarchanVerify.Proof.PoolCreate.pool_create_zero_x_reverts",
-     "BarchanVerify.Proof.PoolCreate.pool_create_zero_y_reverts",
-     "BarchanVerify.Proof.PoolCreate.pool_create_dup_reverts"] ++
-    tokenCreateTheorems ++
-    ["BarchanVerify.Proof.LiquiditySettlement.seed_settlement",
-     "BarchanVerify.Proof.LiquiditySettlement.addLiquidity_settlement",
-     "BarchanVerify.Proof.LiquiditySettlement.removeLiquidity_settlement",
-     "BarchanVerify.Proof.LiquiditySettlement.swapXForY_exchange",
-     "BarchanVerify.Proof.LiquiditySettlement.swapYForX_exchange",
-     "BarchanVerify.Proof.LiquiditySettlement.addLiquidity_rollback_after_pull",
-     "BarchanVerify.Proof.LiquiditySettlement.seed_rollback_after_pull",
-     "BarchanVerify.Proof.LiquiditySettlement.final_withdrawal",
-     "BarchanVerify.Proof.PoolViews.tokenX_mtx",
-     "BarchanVerify.Proof.PoolViews.tokenY_mtx",
-     "BarchanVerify.Proof.PoolViews.reserves_mtx",
-     "BarchanVerify.Proof.PoolViews.totalShares_mtx",
-     "BarchanVerify.Proof.PoolViews.sharesOf_mtx"]
+    (fun i b w e => checkTokenContract i b w e (checkCreation := true) (profile := prof))
+  let (primary, theorems) := exchangeTheorems prof xB.crate yB.crate
   pure { theorem_ := primary, theorems,
-         hypotheses := exchangeHypotheses poolAddr tokenXAddr tokenYAddr xB.crate yB.crate,
-         scope := exchangeScope,
-         profile := Profile.default.name, evm := Profile.default.evm,
+         hypotheses := exchangeHypotheses prof poolAddr tokenXAddr tokenYAddr xB.crate yB.crate,
+         scope := exchangeScope prof,
+         profile := prof.name, evm := prof.evm,
          pool := poolB, tokenX := xB, tokenY := yB }
 
 end BarchanVerify.Binder

@@ -145,12 +145,12 @@ theorem seedCalldata_arg1 {ax ay : Nat} (hay : ay < 2 ^ 256) :
 
 /-! ## Every path of `seed` -/
 
-private theorem keccak_shareSlot (call : Call) (m : Memory) :
+theorem keccak_shareSlot (call : Call) (m : Memory) :
     call.keccak (readMemory (mstore (mstore m 0 (W call.caller.toNat)) 32 5#256) 0 64) =
       shareSlot call.keccak call.caller.toNat := by
   rw [PoolMem.read_words2]; rfl
 
-private theorem admits_seedPre {total ax ay : Nat} (h : SeedAdmits total ax ay) :
+theorem admits_seedPre {total ax ay : Nat} (h : SeedAdmits total ax ay) :
     SeedPre (ax % 2 ^ 128) (ax / 2 ^ 128) (ay % 2 ^ 128) (ay / 2 ^ 128) := by
   unfold SeedAdmits CAP at h; unfold SeedPre CAP; omega
 
@@ -239,8 +239,24 @@ theorem seed_run_phases (call : Call) (env : Env) (σ : Storage) (p : XFrame →
   rw [List.append_assoc] at key
   exact key
 
+/-! ## Consequences of `SeedPhases`, for any runtime -/
+
+/-- Every path of `seed` in `code`, within 2000 instructions: the run reverts in one of the
+three phases of `SeedRevertPhase`, or succeeds in `seedFrame`. This is the only fact about `seed` that
+depends on the bytes of a runtime. The theorems below derive the rest from it. -/
+def SeedPhases (code : List UInt8) : Prop :=
+  ∀ (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop) (tx ty total owned : Nat),
+    SEL = 0x166a00e4 → LEN = 68 → EnvWF env → σ (W 0) = W tx → σ (W 1) = W ty → σ (W 4) = W total →
+    σ (shareSlot call.keccak call.caller.toNat) = W owned → tx < 2 ^ 160 → ty < 2 ^ 160 → total ≤ CAP →
+    owned ≤ total → shareSlot call.keccak call.caller.toNat ≠ W 0 →
+    shareSlot call.keccak call.caller.toNat ≠ W 1 →
+    (∀ st l c, SeedRevertPhase call env tx ty total A0 A1 c → p ⟨.revert [], st, l, c⟩) →
+    (SeedOk call env tx ty total A0 A1 → p (seedFrame call env σ tx ty A0 A1)) →
+    XP code (jumpdests code) call env 2000 (XState.init σ) p
+
 /-- Every path of `seed`, tracking the exact prefix of external calls issued along revert paths. -/
-theorem seed_run_calls (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
+theorem SeedPhases.run_calls {code : List UInt8} (hcodeRuns : SeedPhases code)
+    (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (tx ty total owned : Nat)
     (hsel : SEL = 0x166a00e4) (hlen : LEN = 68) (hwf : EnvWF env)
     (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs4 : σ (W 4) = W total)
@@ -251,12 +267,13 @@ theorem seed_run_calls (call : Call) (env : Env) (σ : Storage) (p : XFrame → 
     (hrev : ∀ st l c, ¬ SeedOk call env tx ty total A0 A1 → SeedCalls call tx ty A0 A1 c →
       p ⟨.revert [], st, l, c⟩)
     (hok : SeedOk call env tx ty total A0 A1 → p (seedFrame call env σ tx ty A0 A1)) :
-    XP P PD call env 2000 (XState.init σ) p :=
-  seed_run_phases call env σ p tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5 htx hty htot hown
+    XP code (jumpdests code) call env 2000 (XState.init σ) p :=
+  hcodeRuns call env σ p tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5 htx hty htot hown
     hslot0 hslot1 (fun st l c hp => hrev st l c hp.not_ok hp.calls) hok
 
 /-- Every path of `seed`. -/
-theorem seed_run (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
+theorem SeedPhases.run {code : List UInt8} (hcodeRuns : SeedPhases code)
+    (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (tx ty total owned : Nat)
     (hsel : SEL = 0x166a00e4) (hlen : LEN = 68) (hwf : EnvWF env)
     (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs4 : σ (W 4) = W total)
@@ -266,9 +283,86 @@ theorem seed_run (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1)
     (hrev : ∀ st l c, ¬ SeedOk call env tx ty total A0 A1 → p ⟨.revert [], st, l, c⟩)
     (hok : SeedOk call env tx ty total A0 A1 → p (seedFrame call env σ tx ty A0 A1)) :
-    XP P PD call env 2000 (XState.init σ) p :=
-  seed_run_calls call env σ p tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5 htx hty htot hown
+    XP code (jumpdests code) call env 2000 (XState.init σ) p :=
+  hcodeRuns.run_calls call env σ p tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5 htx hty htot hown
     hslot0 hslot1 (fun st l c hns _ => hrev st l c hns) hok
+
+/-- Exact `runXTx` characterization of `seed(amountX, amountY)`. -/
+theorem SeedPhases.correct {code : List UInt8} (hcodeRuns : SeedPhases code)
+    (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env : Env) (σ : Storage)
+    (tx ty total owned : Nat)
+    (hsel : SEL = 0x166a00e4) (hlen : LEN = 68) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs4 : σ (W 4) = W total)
+    (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160) (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
+    runXTx fuel code call env σ =
+      if SeedOk call env tx ty total A0 A1 then frameTx (seedFrame call env σ tx ty A0 A1) else .revert [] :=
+  hcodeRuns.run call env σ (fun f => frameTx f = _) tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5
+    htx hty htot hown hslot0 hslot1
+    (fun _ _ _ hn => by simp [frameTx, if_neg hn]) (fun h => by simp [if_pos h]) fuel hfuel
+
+/-- Every `seed` run issues only a prefix of `[pullX, pullY]`. -/
+theorem SeedPhases.calls {code : List UInt8} (hcodeRuns : SeedPhases code)
+    (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env : Env) (σ : Storage)
+    (tx ty total owned : Nat)
+    (hsel : SEL = 0x166a00e4) (hlen : LEN = 68) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs4 : σ (W 4) = W total)
+    (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160) (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
+    SeedCalls call tx ty A0 A1 (xrun fuel code call env σ).calls :=
+  hcodeRuns.run_calls call env σ (fun f => SeedCalls call tx ty A0 A1 f.calls) tx ty total owned
+    hsel hlen hwf hs0 hs1 hs4 hs5 htx hty htot hown hslot0 hslot1
+    (fun _ _ _ _ hc => hc) (fun _ => Or.inr (Or.inr rfl)) fuel hfuel
+
+/-- Every call issued during `seed` targets either token X (`addr tx`) or token Y (`addr ty`). -/
+theorem SeedPhases.callees {code : List UInt8} (hcodeRuns : SeedPhases code)
+    (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env : Env) (σ : Storage)
+    (tx ty total owned : Nat)
+    (hsel : SEL = 0x166a00e4) (hlen : LEN = 68) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs4 : σ (W 4) = W total)
+    (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160) (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
+    ∀ r ∈ (xrun fuel code call env σ).calls, r.callee = addr tx ∨ r.callee = addr ty :=
+  (hcodeRuns.calls fuel hfuel call env σ tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5
+    htx hty htot hown hslot0 hslot1).callees
+
+/-- When `seed` has zero value, admitted amounts, a succeeding X pull, and code at token Y, the
+outer frame issues both `pullCall`s regardless of whether the Y pull succeeds or reverts. -/
+theorem SeedPhases.calls_both {code : List UInt8} (hcodeRuns : SeedPhases code)
+    (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env : Env) (σ : Storage)
+    (tx ty total owned : Nat)
+    (hsel : SEL = 0x166a00e4) (hlen : LEN = 68) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs4 : σ (W 4) = W total)
+    (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160) (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1)
+    (hval : call.value = 0) (hadm : SeedAdmits total A0 A1)
+    (hpull : Answers env [] tx (pullCall tx call.caller call.address A0))
+    (hcode : env.codeSize [pullCall tx call.caller call.address A0] (addr ty) ≠ 0) :
+    (xrun fuel code call env σ).calls =
+      [pullCall tx call.caller call.address A0, pullCall ty call.caller call.address A1] := by
+  refine hcodeRuns call env σ
+    (fun f => f.calls = [pullCall tx call.caller call.address A0, pullCall ty call.caller call.address A1])
+    tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5 htx hty htot hown hslot0 hslot1 ?_ (fun _ => rfl)
+    fuel hfuel
+  intro _ _ c hp
+  rcases hp with ⟨-, h⟩ | ⟨-, h⟩ | ⟨hc, -⟩
+  · exact absurd ⟨hval, hadm, hpull.1⟩ h
+  · exact absurd ⟨hpull, hcode⟩ h
+  · exact hc
+
+/-! ## The default runtime -/
+
+/-- `Runtimes.pool` runs every path of `seed`. -/
+theorem seed_phases : SeedPhases Runtimes.pool :=
+  seed_run_phases
 
 /-- Exact `runXTx` characterization of `seed(amountX, amountY)`. -/
 theorem seed_correct (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env : Env) (σ : Storage)
@@ -281,9 +375,8 @@ theorem seed_correct (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env : E
     (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
     runXTx fuel Runtimes.pool call env σ =
       if SeedOk call env tx ty total A0 A1 then frameTx (seedFrame call env σ tx ty A0 A1) else .revert [] :=
-  seed_run call env σ (fun f => frameTx f = _) tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5
-    htx hty htot hown hslot0 hslot1
-    (fun _ _ _ hn => by simp [frameTx, if_neg hn]) (fun h => by simp [if_pos h]) fuel hfuel
+  seed_phases.correct fuel hfuel call env σ tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5 htx hty
+    htot hown hslot0 hslot1
 
 /-- Every `seed` run issues only a prefix of `[pullX, pullY]`. -/
 theorem seed_calls (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env : Env) (σ : Storage)
@@ -295,9 +388,8 @@ theorem seed_calls (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env : Env
     (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
     (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
     SeedCalls call tx ty A0 A1 (xrun fuel Runtimes.pool call env σ).calls :=
-  seed_run_calls call env σ (fun f => SeedCalls call tx ty A0 A1 f.calls) tx ty total owned
-    hsel hlen hwf hs0 hs1 hs4 hs5 htx hty htot hown hslot0 hslot1
-    (fun _ _ _ _ hc => hc) (fun _ => Or.inr (Or.inr rfl)) fuel hfuel
+  seed_phases.calls fuel hfuel call env σ tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5 htx hty
+    htot hown hslot0 hslot1
 
 /-- Every call issued during `seed` targets either token X (`addr tx`) or token Y (`addr ty`). -/
 theorem seed_callees (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env : Env) (σ : Storage)
@@ -309,8 +401,8 @@ theorem seed_callees (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env : E
     (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
     (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
     ∀ r ∈ (xrun fuel Runtimes.pool call env σ).calls, r.callee = addr tx ∨ r.callee = addr ty :=
-  (seed_calls fuel hfuel call env σ tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5
-    htx hty htot hown hslot0 hslot1).callees
+  seed_phases.callees fuel hfuel call env σ tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5 htx hty
+    htot hown hslot0 hslot1
 
 /-- When `seed` has zero value, admitted amounts, a succeeding X pull, and code at token Y, the
 outer frame issues both `pullCall`s regardless of whether the Y pull succeeds or reverts. -/
@@ -326,16 +418,9 @@ theorem seed_calls_both (fuel : Nat) (hfuel : 2000 ≤ fuel) (call : Call) (env 
     (hpull : Answers env [] tx (pullCall tx call.caller call.address A0))
     (hcode : env.codeSize [pullCall tx call.caller call.address A0] (addr ty) ≠ 0) :
     (xrun fuel Runtimes.pool call env σ).calls =
-      [pullCall tx call.caller call.address A0, pullCall ty call.caller call.address A1] := by
-  refine seed_run_phases call env σ
-    (fun f => f.calls = [pullCall tx call.caller call.address A0, pullCall ty call.caller call.address A1])
-    tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5 htx hty htot hown hslot0 hslot1 ?_ (fun _ => rfl)
-    fuel hfuel
-  intro _ _ c hp
-  rcases hp with ⟨-, h⟩ | ⟨-, h⟩ | ⟨hc, -⟩
-  · exact absurd ⟨hval, hadm, hpull.1⟩ h
-  · exact absurd ⟨hpull, hcode⟩ h
-  · exact hc
+      [pullCall tx call.caller call.address A0, pullCall ty call.caller call.address A1] :=
+  seed_phases.calls_both fuel hfuel call env σ tx ty total owned hsel hlen hwf hs0 hs1 hs4 hs5 htx
+    hty htot hown hslot0 hslot1 hval hadm hpull hcode
 
 /-! ## The specification -/
 

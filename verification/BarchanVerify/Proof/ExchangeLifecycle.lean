@@ -24,6 +24,11 @@ specifically for `(Runtimes.token, Runtimes.tokenAlt)` in both orders.
 * Section 4 (`example_rfc0024_halfway_deposit_rollback`, `example_rfc0024_full_lifecycle`,
   `example_rfc0024_seed_cap_boundary`): concrete end-to-end showcase corollaries executed directly
   in `deployExchange` + `runMTx`.
+
+The proofs do not mention any bytes (RFC 0033). A theorem named `_of_pool` holds for every pool that
+satisfies `ImplementsPool` and `ImplementsPoolCreate`, and one named `_of_build` for every
+`ExchangeBuild` whose six byte strings satisfy `ExchangeBuild.Implements`. The theorems listed above
+are their instances at the default-profile bytes; `ExchangeLifecycleOpt` has the optimized ones.
 -/
 
 namespace BarchanVerify.Proof.ExchangeLifecycle
@@ -31,6 +36,7 @@ namespace BarchanVerify.Proof.ExchangeLifecycle
 open Evm Spec Spec.Ledger Spec.TokenStorage Spec.Pool Proof.TokenStorage Proof.TokenStep
 open Proof.Word Proof.PoolSwap Proof.PoolCorrect Proof.PoolViews Proof.PoolSeed Proof.PoolAdd
 open Proof.PoolRemove Proof.SwapSettlement Proof.LiquiditySettlement Proof.PoolCreate Proof.Ledger
+open Proof.PoolInterface
 open Classical
 
 /-! ## ABI calldata encoders for liquidity and token operations -/
@@ -111,6 +117,39 @@ theorem tokenAlt_implements_create :
     ImplementsTokenCreate Runtimes.tokenAltCreation Runtimes.tokenAlt TokenAltCorrect.rootsAlt 200 2000 :=
   ⟨tokenAlt_implements, fun call σ args F hF ha => TokenAltCreate.tokenAlt_create call σ args F hF ha⟩
 
+/-- The creation and runtime bytes of one profile's builds of `pool`, `token` and `token_alt`. -/
+structure ExchangeBuild where
+  poolCreation : List UInt8
+  pool : List UInt8
+  tokenCreation : List UInt8
+  token : List UInt8
+  tokenAltCreation : List UInt8
+  tokenAlt : List UInt8
+
+/-- Every fact about a build's bytes that the lifecycle uses. Each theorem named `_of_build` below
+holds for any build with these four proofs. -/
+structure ExchangeBuild.Implements (B : ExchangeBuild) : Prop where
+  pool : ImplementsPool B.pool
+  poolCreate : ImplementsPoolCreate B.poolCreation B.pool
+  token : ImplementsTokenCreate B.tokenCreation B.token TokenCorrect.roots 200 2000
+  tokenAlt : ImplementsTokenCreate B.tokenAltCreation B.tokenAlt TokenAltCorrect.rootsAlt 200 2000
+
+/-- The default-profile builds. -/
+abbrev defaultBuild : ExchangeBuild where
+  poolCreation := Runtimes.poolCreation
+  pool := Runtimes.pool
+  tokenCreation := Runtimes.tokenCreation
+  token := Runtimes.token
+  tokenAltCreation := Runtimes.tokenAltCreation
+  tokenAlt := Runtimes.tokenAlt
+
+/-- The default-profile bytes implement both tokens and the pool. -/
+theorem defaultBuild_implements : defaultBuild.Implements where
+  pool := pool_implements
+  poolCreate := pool_implements_create
+  token := token_implements_create
+  tokenAlt := tokenAlt_implements_create
+
 /-- ABI-encoded constructor arguments `(holder, supply)` for token creation. -/
 def tokenCreateArgs (holder : Addr) (supply : Nat) : List UInt8 :=
   toBytes (W holder.toNat) ++ toBytes (W supply)
@@ -151,10 +190,10 @@ structure DeployResult where
   code : Addr → List UInt8
   world : Addr → Storage
 
-/-- Deploy `tokenX` at `callX.address`, `tokenY` at `callY.address`, and `Runtimes.pool` at
+/-- Deploy `tokenX` at `callX.address`, `tokenY` at `callY.address`, and the pool at
 `callP.address` from fresh empty accounts `(freshCode, freshWorld)` via `mcreate`, in order X, Y,
 pool. -/
-def deployExchange (createFuel : Nat) (creationX creationY : List UInt8)
+def deployExchangeOf (poolCreation : List UInt8) (createFuel : Nat) (creationX creationY : List UInt8)
     (callX callY callP : Call) (holderX holderY : Addr) (supplyX supplyY : Nat)
     (xAddr yAddr : Addr) : DeployResult :=
   let txX := mcreate createFuel (creationX ++ tokenCreateArgs holderX supplyX) callX freshCode freshWorld
@@ -163,8 +202,11 @@ def deployExchange (createFuel : Nat) (creationX creationY : List UInt8)
   let txY := mcreate createFuel (creationY ++ tokenCreateArgs holderY supplyY) callY code1 world1
   let code2 := txY.postCode code1
   let world2 := txY.postWorld world1
-  let txPool := mcreate createFuel (Runtimes.poolCreation ++ poolCreateArgs xAddr yAddr) callP code2 world2
+  let txPool := mcreate createFuel (poolCreation ++ poolCreateArgs xAddr yAddr) callP code2 world2
   ⟨txX, txY, txPool, txPool.postCode code2, txPool.postWorld world2⟩
+
+/-- `deployExchangeOf` with the default-profile pool. -/
+abbrev deployExchange := @deployExchangeOf Runtimes.poolCreation
 
 private theorem create_R_roots {H : List UInt8 → Word} {r : Roots} {K : List Nat}
     (hD : Distinct H r K) {holder supply : Nat} {L : Ledger} {evs : List Spec.Ledger.Event}
@@ -191,11 +233,12 @@ private theorem addr_toNat_ne_zero {a : Addr} (h : a ≠ 0) : a.toNat ≠ 0 :=
 private theorem addr_toNat_ne {a b : Addr} (h : a ≠ b) : a.toNat ≠ b.toNat :=
   fun heq => h (BitVec.eq_of_toNat_eq heq)
 
-/-- **Deployment establishes `ExchangeState`.** Deploying `tokenX`, `tokenY`, and `Runtimes.pool`
+/-- **Deployment establishes `ExchangeStateOf`.** Deploying `tokenX`, `tokenY`, and the pool
 from fresh empty accounts via `deployExchange` succeeds on all three `mcreate` transactions with
 the exact runtimes and deployment logs, installs the three runtimes and leaves all other accounts
-empty, and establishes `ExchangeState` for the fresh pool and initial token ledgers. -/
-theorem deployExchange_establishes
+empty, and establishes `ExchangeStateOf` for the fresh pool and initial token ledgers. -/
+theorem deployExchange_establishes_of_pool {poolCreation poolCode : List UInt8}
+    (hP : ImplementsPool poolCode) (hPc : ImplementsPoolCreate poolCreation poolCode)
     (createFuel createFuelX createFuelY tokenFuel : Nat)
     (creationX runtimeX creationY runtimeY : List UInt8)
     (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
@@ -214,7 +257,7 @@ theorem deployExchange_establishes
     (hvX : callX.value = 0) (hvY : callY.value = 0) (hvP : callP.value = 0)
     (hkX : callX.keccak = H) (hkY : callY.keccak = H) (_hkP : callP.keccak = H)
     (haX : callX.address = xAddr) (haY : callY.address = yAddr) (haP : callP.address = pAddr) :
-    let res := deployExchange createFuel creationX creationY callX callY callP
+    let res := deployExchangeOf poolCreation createFuel creationX creationY callX callY callP
       holderX holderY supplyX supplyY xAddr yAddr
     let lx₀ : Ledger := ⟨supplyX, Spec.Ledger.upd (fun _ => 0) holderX.toNat supplyX, fun _ _ => 0⟩
     let ly₀ : Ledger := ⟨supplyY, Spec.Ledger.upd (fun _ => 0) holderY.toNat supplyY, fun _ _ => 0⟩
@@ -223,12 +266,12 @@ theorem deployExchange_establishes
       [Spec.TokenStorage.Event.toLog xAddr (.transfer 0 holderX.toNat supplyX)]) ∧
     (∃ c2 w2, res.txY = .ok runtimeY c2 w2
       [Spec.TokenStorage.Event.toLog yAddr (.transfer 0 holderY.toNat supplyY)]) ∧
-    res.txPool = .ok Runtimes.pool res.code res.world [] ∧
+    res.txPool = .ok poolCode res.code res.world [] ∧
     res.code xAddr = runtimeX ∧
     res.code yAddr = runtimeY ∧
-    res.code pAddr = Runtimes.pool ∧
+    res.code pAddr = poolCode ∧
     (∀ a, a ≠ xAddr → a ≠ yAddr → a ≠ pAddr → res.code a = []) ∧
-    ExchangeState pAddr xAddr yAddr rX rY K H res.code res.world w₀ tokenFuel := by
+    ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H res.code res.world w₀ tokenFuel := by
   intro res lx₀ ly₀ w₀
   have hargsX_lt : (tokenCreateArgs holderX supplyX).length < 2 ^ 255 := by
     rw [tokenCreateArgs_length]; decide
@@ -256,7 +299,7 @@ theorem deployExchange_establishes
   let w1 := updWorld freshWorld xAddr σX
   have htxX : res.txX = .ok runtimeX c1 w1
       [Spec.TokenStorage.Event.toLog xAddr (.transfer 0 holderX.toNat supplyX)] := by
-    simp only [res, deployExchange, mcreate, haX]
+    simp only [res, deployExchangeOf, mcreate, haX]
     rw [hcrX]
   -- Step 2: deploy token Y
   let σY : Storage := (TokenCreate.fresh.set rY.supply (word supplyY)).set
@@ -288,18 +331,18 @@ theorem deployExchange_establishes
     dsimp only [w2, w1]
     rw [updWorld_ne _ σY hpy, updWorld_ne freshWorld σX hpx]
     rfl
-  have hcrP : create createFuel (Runtimes.poolCreation ++ poolCreateArgs xAddr yAddr) callP (w2 pAddr) =
-      .ok Runtimes.pool σP [] := by
+  have hcrP : create createFuel (poolCreation ++ poolCreateArgs xAddr yAddr) callP (w2 pAddr) =
+      .ok poolCode σP [] := by
     rw [hw2P]
-    exact pool_create_ok callP (fun _ => 0) xAddr yAddr createFuel hcfP hvP hx0 hy0 hxy
-  let c3 := updCode c2 pAddr Runtimes.pool
+    exact hPc.ok callP (fun _ => 0) xAddr yAddr createFuel hcfP hvP hx0 hy0 hxy
+  let c3 := updCode c2 pAddr poolCode
   let w3 := updWorld w2 pAddr σP
-  have htxP : res.txPool = .ok Runtimes.pool c3 w3 [] := by
+  have htxP : res.txPool = .ok poolCode c3 w3 [] := by
     have h1 : res.txX.postCode freshCode = c1 := by rw [htxX]; rfl
     have h2 : res.txX.postWorld freshWorld = w1 := by rw [htxX]; rfl
     have h3 : res.txY.postCode c1 = c2 := by rw [htxY]; rfl
     have h4 : res.txY.postWorld w1 = w2 := by rw [htxY]; rfl
-    change mcreate createFuel (Runtimes.poolCreation ++ poolCreateArgs xAddr yAddr) callP
+    change mcreate createFuel (poolCreation ++ poolCreateArgs xAddr yAddr) callP
       (res.txY.postCode (res.txX.postCode freshCode))
       (res.txY.postWorld (res.txX.postWorld freshWorld)) = _
     rw [h1, h2, h3, h4]
@@ -318,7 +361,7 @@ theorem deployExchange_establishes
   have hcodeY : res.code yAddr = runtimeY := by
     rw [hcodeEq]
     simp only [c3, c2, updCode_ne _ _ (Ne.symm hpy), updCode_eq]
-  have hcodeP : res.code pAddr = Runtimes.pool := by
+  have hcodeP : res.code pAddr = poolCode := by
     rw [hcodeEq]; simp only [c3, updCode_eq]
   have hcodeOther : ∀ a, a ≠ xAddr → a ≠ yAddr → a ≠ pAddr → res.code a = [] := by
     intro a hax hay hap
@@ -327,7 +370,7 @@ theorem deployExchange_establishes
   have hcodeBound : ∀ a, (res.code a).length < 2 ^ 256 := by
     intro a
     by_cases hap : a = pAddr
-    · subst hap; rw [hcodeP, pool_runtime_length]; decide
+    · subst hap; rw [hcodeP]; exact hP.lengthBound
     · by_cases hay : a = yAddr
       · subst hay; rw [hcodeY]; exact himplY.1.2.1
       · by_cases hax : a = xAddr
@@ -363,13 +406,95 @@ theorem deployExchange_establishes
     Proof.Pool.fresh_inv hK
       (by simp [lx₀, Spec.Ledger.upd, Ne.symm (addr_toNat_ne hhxp)])
       (by simp [ly₀, Spec.Ledger.upd, Ne.symm (addr_toNat_ne hhyp)])
-  have hE : ExchangeState pAddr xAddr yAddr rX rY K H res.code res.world w₀ tokenFuel :=
+  have hE : ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H res.code res.world w₀ tokenFuel :=
     ⟨hpx, hpy, hxy, hcodeP, hcodeX ▸ himplX.1, hcodeY ▸ himplY.1, hcodeBound,
      hPoolR, hPD, hRX, hRY, hDX, hDY, hpK, hPoolInv, hInvX, hInvY⟩
   exact ⟨⟨c1, w1, htxX⟩, ⟨c2, w2, htxY⟩, hcodeEq ▸ hworldEq ▸ htxP,
     hcodeX, hcodeY, hcodeP, hcodeOther, hE⟩
 
+/-- `deployExchange_establishes_of_pool` for the default-profile pool. -/
+theorem deployExchange_establishes
+    (createFuel createFuelX createFuelY tokenFuel : Nat)
+    (creationX runtimeX creationY runtimeY : List UInt8)
+    (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
+    (pAddr xAddr yAddr holderX holderY : Addr) (supplyX supplyY : Nat)
+    (callX callY callP : Call)
+    (hpx : pAddr ≠ xAddr) (hpy : pAddr ≠ yAddr) (hxy : xAddr ≠ yAddr)
+    (hx0 : xAddr ≠ 0) (hy0 : yAddr ≠ 0)
+    (hhx0 : holderX ≠ 0) (hhy0 : holderY ≠ 0)
+    (hhxp : holderX ≠ pAddr) (hhyp : holderY ≠ pAddr)
+    (hsx : supplyX < 2 ^ 256) (hsy : supplyY < 2 ^ 256)
+    (hK : K.Nodup) (hpK : pAddr.toNat ∈ K) (hhxK : holderX.toNat ∈ K) (hhyK : holderY.toNat ∈ K)
+    (hPD : PoolDistinct H K) (hDX : Distinct H rX K) (hDY : Distinct H rY K)
+    (hcfP : 200 ≤ createFuel) (hcfX : createFuelX ≤ createFuel) (hcfY : createFuelY ≤ createFuel)
+    (himplX : ImplementsTokenCreate creationX runtimeX rX createFuelX tokenFuel)
+    (himplY : ImplementsTokenCreate creationY runtimeY rY createFuelY tokenFuel)
+    (hvX : callX.value = 0) (hvY : callY.value = 0) (hvP : callP.value = 0)
+    (hkX : callX.keccak = H) (hkY : callY.keccak = H) (_hkP : callP.keccak = H)
+    (haX : callX.address = xAddr) (haY : callY.address = yAddr) (haP : callP.address = pAddr) :
+    let res := deployExchange createFuel creationX creationY callX callY callP
+      holderX holderY supplyX supplyY xAddr yAddr
+    let lx₀ : Ledger := ⟨supplyX, Spec.Ledger.upd (fun _ => 0) holderX.toNat supplyX, fun _ _ => 0⟩
+    let ly₀ : Ledger := ⟨supplyY, Spec.Ledger.upd (fun _ => 0) holderY.toNat supplyY, fun _ _ => 0⟩
+    let w₀ : Spec.Pool.World := ⟨Spec.Pool.fresh, lx₀, ly₀⟩
+    (∃ c1 w1, res.txX = .ok runtimeX c1 w1
+      [Spec.TokenStorage.Event.toLog xAddr (.transfer 0 holderX.toNat supplyX)]) ∧
+    (∃ c2 w2, res.txY = .ok runtimeY c2 w2
+      [Spec.TokenStorage.Event.toLog yAddr (.transfer 0 holderY.toNat supplyY)]) ∧
+    res.txPool = .ok Runtimes.pool res.code res.world [] ∧
+    res.code xAddr = runtimeX ∧
+    res.code yAddr = runtimeY ∧
+    res.code pAddr = Runtimes.pool ∧
+    (∀ a, a ≠ xAddr → a ≠ yAddr → a ≠ pAddr → res.code a = []) ∧
+    ExchangeState pAddr xAddr yAddr rX rY K H res.code res.world w₀ tokenFuel :=
+  deployExchange_establishes_of_pool pool_implements pool_implements_create createFuel createFuelX
+    createFuelY tokenFuel creationX runtimeX creationY runtimeY rX rY K H pAddr xAddr yAddr holderX
+    holderY supplyX supplyY callX callY callP hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK
+    hhxK hhyK hPD hDX hDY hcfP hcfX hcfY himplX himplY hvX hvY hvP hkX hkY _hkP haX haY haP
+
 /-- Concrete deployment establishing `ExchangeState` for `(Runtimes.token, Runtimes.tokenAlt, Runtimes.pool)`. -/
+theorem deployExchange_token_tokenAlt_of_build {B : ExchangeBuild} (hB : B.Implements)
+    (createFuel : Nat) (K : List Nat) (H : List UInt8 → Word)
+    (pAddr xAddr yAddr holderX holderY : Addr) (supplyX supplyY : Nat)
+    (callX callY callP : Call)
+    (hpx : pAddr ≠ xAddr) (hpy : pAddr ≠ yAddr) (hxy : xAddr ≠ yAddr)
+    (hx0 : xAddr ≠ 0) (hy0 : yAddr ≠ 0)
+    (hhx0 : holderX ≠ 0) (hhy0 : holderY ≠ 0)
+    (hhxp : holderX ≠ pAddr) (hhyp : holderY ≠ pAddr)
+    (hsx : supplyX < 2 ^ 256) (hsy : supplyY < 2 ^ 256)
+    (hK : K.Nodup) (hpK : pAddr.toNat ∈ K) (hhxK : holderX.toNat ∈ K) (hhyK : holderY.toNat ∈ K)
+    (hPD : PoolDistinct H K)
+    (hDX : Distinct H TokenCorrect.roots K)
+    (hDY : Distinct H TokenAltCorrect.rootsAlt K)
+    (hcf : 200 ≤ createFuel)
+    (hvX : callX.value = 0) (hvY : callY.value = 0) (hvP : callP.value = 0)
+    (hkX : callX.keccak = H) (hkY : callY.keccak = H) (hkP : callP.keccak = H)
+    (haX : callX.address = xAddr) (haY : callY.address = yAddr) (haP : callP.address = pAddr) :
+    let res := deployExchangeOf B.poolCreation createFuel B.tokenCreation B.tokenAltCreation
+      callX callY callP holderX holderY supplyX supplyY xAddr yAddr
+    let lx₀ : Ledger := ⟨supplyX, Spec.Ledger.upd (fun _ => 0) holderX.toNat supplyX, fun _ _ => 0⟩
+    let ly₀ : Ledger := ⟨supplyY, Spec.Ledger.upd (fun _ => 0) holderY.toNat supplyY, fun _ _ => 0⟩
+    let w₀ : Spec.Pool.World := ⟨Spec.Pool.fresh, lx₀, ly₀⟩
+    (∃ c1 w1, res.txX = .ok B.token c1 w1
+      [Spec.TokenStorage.Event.toLog xAddr (.transfer 0 holderX.toNat supplyX)]) ∧
+    (∃ c2 w2, res.txY = .ok B.tokenAlt c2 w2
+      [Spec.TokenStorage.Event.toLog yAddr (.transfer 0 holderY.toNat supplyY)]) ∧
+    res.txPool = .ok B.pool res.code res.world [] ∧
+    res.code xAddr = B.token ∧
+    res.code yAddr = B.tokenAlt ∧
+    res.code pAddr = B.pool ∧
+    (∀ a, a ≠ xAddr → a ≠ yAddr → a ≠ pAddr → res.code a = []) ∧
+    ExchangeStateOf B.pool pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+      K H res.code res.world w₀ 2000 :=
+  deployExchange_establishes_of_pool hB.pool hB.poolCreate createFuel 200 200 2000
+    B.tokenCreation B.token B.tokenAltCreation B.tokenAlt
+    TokenCorrect.roots TokenAltCorrect.rootsAlt K H pAddr xAddr yAddr holderX holderY
+    supplyX supplyY callX callY callP
+    hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY
+    hcf hcf hcf hB.token hB.tokenAlt
+    hvX hvY hvP hkX hkY hkP haX haY haP
+
+/-- `deployExchange_token_tokenAlt_of_build` for the default-profile builds. -/
 theorem deployExchange_token_tokenAlt
     (createFuel : Nat) (K : List Nat) (H : List UInt8 → Word)
     (pAddr xAddr yAddr holderX holderY : Addr) (supplyX supplyY : Nat)
@@ -403,16 +528,54 @@ theorem deployExchange_token_tokenAlt
     (∀ a, a ≠ xAddr → a ≠ yAddr → a ≠ pAddr → res.code a = []) ∧
     ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
       K H res.code res.world w₀ 2000 :=
-  deployExchange_establishes createFuel 200 200 2000
-    Runtimes.tokenCreation Runtimes.token Runtimes.tokenAltCreation Runtimes.tokenAlt
-    TokenCorrect.roots TokenAltCorrect.rootsAlt K H pAddr xAddr yAddr holderX holderY
-    supplyX supplyY callX callY callP
-    hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY
-    hcf hcf hcf token_implements_create tokenAlt_implements_create
-    hvX hvY hvP hkX hkY hkP haX haY haP
+  deployExchange_token_tokenAlt_of_build defaultBuild_implements createFuel K H pAddr xAddr yAddr
+    holderX holderY supplyX supplyY callX callY callP hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx
+    hsy hK hpK hhxK hhyK hPD hDX hDY hcf hvX hvY hvP hkX hkY hkP haX haY haP
 
 /-- Concrete deployment establishing `ExchangeState` for the swapped order
 `(Runtimes.tokenAlt, Runtimes.token, Runtimes.pool)`. -/
+theorem deployExchange_tokenAlt_token_of_build {B : ExchangeBuild} (hB : B.Implements)
+    (createFuel : Nat) (K : List Nat) (H : List UInt8 → Word)
+    (pAddr xAddr yAddr holderX holderY : Addr) (supplyX supplyY : Nat)
+    (callX callY callP : Call)
+    (hpx : pAddr ≠ xAddr) (hpy : pAddr ≠ yAddr) (hxy : xAddr ≠ yAddr)
+    (hx0 : xAddr ≠ 0) (hy0 : yAddr ≠ 0)
+    (hhx0 : holderX ≠ 0) (hhy0 : holderY ≠ 0)
+    (hhxp : holderX ≠ pAddr) (hhyp : holderY ≠ pAddr)
+    (hsx : supplyX < 2 ^ 256) (hsy : supplyY < 2 ^ 256)
+    (hK : K.Nodup) (hpK : pAddr.toNat ∈ K) (hhxK : holderX.toNat ∈ K) (hhyK : holderY.toNat ∈ K)
+    (hPD : PoolDistinct H K)
+    (hDX : Distinct H TokenAltCorrect.rootsAlt K)
+    (hDY : Distinct H TokenCorrect.roots K)
+    (hcf : 200 ≤ createFuel)
+    (hvX : callX.value = 0) (hvY : callY.value = 0) (hvP : callP.value = 0)
+    (hkX : callX.keccak = H) (hkY : callY.keccak = H) (hkP : callP.keccak = H)
+    (haX : callX.address = xAddr) (haY : callY.address = yAddr) (haP : callP.address = pAddr) :
+    let res := deployExchangeOf B.poolCreation createFuel B.tokenAltCreation B.tokenCreation
+      callX callY callP holderX holderY supplyX supplyY xAddr yAddr
+    let lx₀ : Ledger := ⟨supplyX, Spec.Ledger.upd (fun _ => 0) holderX.toNat supplyX, fun _ _ => 0⟩
+    let ly₀ : Ledger := ⟨supplyY, Spec.Ledger.upd (fun _ => 0) holderY.toNat supplyY, fun _ _ => 0⟩
+    let w₀ : Spec.Pool.World := ⟨Spec.Pool.fresh, lx₀, ly₀⟩
+    (∃ c1 w1, res.txX = .ok B.tokenAlt c1 w1
+      [Spec.TokenStorage.Event.toLog xAddr (.transfer 0 holderX.toNat supplyX)]) ∧
+    (∃ c2 w2, res.txY = .ok B.token c2 w2
+      [Spec.TokenStorage.Event.toLog yAddr (.transfer 0 holderY.toNat supplyY)]) ∧
+    res.txPool = .ok B.pool res.code res.world [] ∧
+    res.code xAddr = B.tokenAlt ∧
+    res.code yAddr = B.token ∧
+    res.code pAddr = B.pool ∧
+    (∀ a, a ≠ xAddr → a ≠ yAddr → a ≠ pAddr → res.code a = []) ∧
+    ExchangeStateOf B.pool pAddr xAddr yAddr TokenAltCorrect.rootsAlt TokenCorrect.roots
+      K H res.code res.world w₀ 2000 :=
+  deployExchange_establishes_of_pool hB.pool hB.poolCreate createFuel 200 200 2000
+    B.tokenAltCreation B.tokenAlt B.tokenCreation B.token
+    TokenAltCorrect.rootsAlt TokenCorrect.roots K H pAddr xAddr yAddr holderX holderY
+    supplyX supplyY callX callY callP
+    hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY
+    hcf hcf hcf hB.tokenAlt hB.token
+    hvX hvY hvP hkX hkY hkP haX haY haP
+
+/-- `deployExchange_tokenAlt_token_of_build` for the default-profile builds. -/
 theorem deployExchange_tokenAlt_token
     (createFuel : Nat) (K : List Nat) (H : List UInt8 → Word)
     (pAddr xAddr yAddr holderX holderY : Addr) (supplyX supplyY : Nat)
@@ -446,13 +609,9 @@ theorem deployExchange_tokenAlt_token
     (∀ a, a ≠ xAddr → a ≠ yAddr → a ≠ pAddr → res.code a = []) ∧
     ExchangeState pAddr xAddr yAddr TokenAltCorrect.rootsAlt TokenCorrect.roots
       K H res.code res.world w₀ 2000 :=
-  deployExchange_establishes createFuel 200 200 2000
-    Runtimes.tokenAltCreation Runtimes.tokenAlt Runtimes.tokenCreation Runtimes.token
-    TokenAltCorrect.rootsAlt TokenCorrect.roots K H pAddr xAddr yAddr holderX holderY
-    supplyX supplyY callX callY callP
-    hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY
-    hcf hcf hcf tokenAlt_implements_create token_implements_create
-    hvX hvY hvP hkX hkY hkP haX haY haP
+  deployExchange_tokenAlt_token_of_build defaultBuild_implements createFuel K H pAddr xAddr yAddr
+    holderX holderY supplyX supplyY callX callY callP hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx
+    hsy hK hpK hhxK hhyK hPD hDX hDY hcf hvX hvY hvP hkX hkY hkP haX haY haP
 
 /-! ## Section 2: Admitted Transactions & Single-Step Agreement -/
 
@@ -625,12 +784,12 @@ theorem runExchangeSpec_append (pAddr xAddr yAddr : Addr) (w : Spec.Pool.World)
   | cons c cs₁ ih => exact ih _
 
 /-- Exact agreement for a direct call to one of the two tokens (`xAddr` or `yAddr`). -/
-def TokenStepAgrees (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
+def TokenStepAgreesOf (poolCode : List UInt8) (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
     (code : Addr → List UInt8) (c : Call) (world₀ : Addr → Storage) (w : Spec.Pool.World)
     (tokenFuel : Nat) (tAddr : Addr) (rT : Roots) (L : Ledger) (t : MTx) : Prop :=
   t = (Spec.Token.tx c.keccak rT tAddr L c.caller.toNat c.value.toNat c.calldata (world₀ tAddr)).toMTx
         world₀ tAddr ∧
-  ExchangeState pAddr xAddr yAddr rX rY K c.keccak code (t.post world₀)
+  ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K c.keccak code (t.post world₀)
     (exchangeNext pAddr xAddr yAddr w c) tokenFuel ∧
   (∀ s, s ∉ writes c.keccak rT c.caller.toNat c.calldata →
     (t.post world₀) tAddr s = world₀ tAddr s) ∧
@@ -639,7 +798,7 @@ def TokenStepAgrees (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
 
 /-- Exact agreement for a pool view or dispatch-revert call: exact return/revert bytes, zero logs,
 zero storage writes, and unchanged `ExchangeState`. -/
-def PoolViewOrRevertAgrees (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
+def PoolViewOrRevertAgreesOf (poolCode : List UInt8) (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
     (code : Addr → List UInt8) (c : Call) (world₀ : Addr → Storage) (w : Spec.Pool.World)
     (tokenFuel : Nat) (t : MTx) : Prop :=
   let sel := beNat (window c.calldata 0) / 2 ^ 224
@@ -661,39 +820,42 @@ def PoolViewOrRevertAgrees (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List 
   else
     t = .revert []) ∧
   t.post world₀ = world₀ ∧
-  ExchangeState pAddr xAddr yAddr rX rY K c.keccak code (t.post world₀)
+  ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K c.keccak code (t.post world₀)
     (exchangeNext pAddr xAddr yAddr w c) tokenFuel
 
 /-- Complete single-step agreement between `runMTx (d + 1)` and the exchange specification for any
 admitted call `c`. -/
-def ExchangeStepAgrees (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
+def ExchangeStepAgreesOf (poolCode : List UInt8) (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat)
     (code : Addr → List UInt8) (c : Call) (world₀ : Addr → Storage) (w : Spec.Pool.World)
     (tokenFuel : Nat) (t : MTx) : Prop :=
-  ExchangeState pAddr xAddr yAddr rX rY K c.keccak code (t.post world₀)
+  ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K c.keccak code (t.post world₀)
     (exchangeNext pAddr xAddr yAddr w c) tokenFuel ∧
   if c.address = pAddr then
     if c.value ≠ 0 then
-      PoolViewOrRevertAgrees pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel t
+      PoolViewOrRevertAgreesOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel t
     else
       let sel := beNat (window c.calldata 0) / 2 ^ 224
       let len := c.calldata.length
       if sel = 0xc7f8a78d ∧ len = 68 then
-        SwapExchangeSettled pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel true t
+        SwapExchangeSettledOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel true t
       else if sel = 0x31018339 ∧ len = 68 then
-        SwapExchangeSettled pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel false t
+        SwapExchangeSettledOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel false t
       else if sel = 0x166a00e4 ∧ len = 68 then
-        SeedSettled pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel t
+        SeedSettledOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel t
       else if sel = 0x422f1043 ∧ len = 100 then
-        AddSettled pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel t
+        AddSettledOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel t
       else if sel = 0x857620e1 ∧ len = 100 then
-        RemoveSettled pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel t
+        RemoveSettledOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel t
       else
-        PoolViewOrRevertAgrees pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel t
+        PoolViewOrRevertAgreesOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel t
   else if c.address = xAddr then
-    TokenStepAgrees pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel xAddr rX w.lx t
+    TokenStepAgreesOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel xAddr rX w.lx t
   else if c.address = yAddr then
-    TokenStepAgrees pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel yAddr rY w.ly t
+    TokenStepAgreesOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel yAddr rY w.ly t
   else False
+
+/-- `ExchangeStepAgreesOf` for the default-profile pool. -/
+abbrev ExchangeStepAgrees := @ExchangeStepAgreesOf Runtimes.pool
 
 private theorem toMTx_post (tx : Tx) (world : Addr → Storage) (a : Addr) :
     (tx.toMTx world a).post world = updWorld world a (tx.post (world a)) := by
@@ -794,25 +956,26 @@ private theorem direct_token_eval {d poolFuel calleeFuel tokenFuel : Nat}
 `ExchangeState` satisfies `ExchangeStepAgrees`, including exact return/revert data, ordered logs,
 storage frame preservation, reserve-product monotonicity on swaps, zero writes & zero logs on views,
 and `ExchangeState` preservation for `exchangeNext`. -/
-theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
+theorem exchange_step_of_pool {poolCode : List UInt8}
+    (hP : ImplementsPool poolCode) (d poolFuel calleeFuel tokenFuel : Nat)
     (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
     (code : Addr → List UInt8) (c : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage) (w : Spec.Pool.World)
-    (hE : ExchangeState pAddr xAddr yAddr rX rY K H code world₀ w tokenFuel)
+    (hE : ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H code world₀ w tokenFuel)
     (hA : AdmittedCall pAddr xAddr yAddr K H c)
     (hpool : 5000 ≤ poolFuel) (htokPool : tokenFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
-    ExchangeStepAgrees pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel
+    ExchangeStepAgreesOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel
       (runMTx (d + 1) code c gas poolFuel calleeFuel world₀) := by
   obtain ⟨hk, hcd, hcases⟩ := hA
-  have hE' : ExchangeState pAddr xAddr yAddr rX rY K c.keccak code world₀ w tokenFuel := hk ▸ hE
+  have hE' : ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K c.keccak code world₀ w tokenFuel := hk ▸ hE
   rcases hcases with ⟨haddr, hpoolCase⟩ | ⟨haddr, hcov, hmoves⟩ | ⟨haddr, hcov, hmoves⟩
   · -- Case 1: Pool call (`c.address = pAddr`)
-    have hcodeP : code c.address = Runtimes.pool := by rw [haddr, hE.codePool]
-    unfold ExchangeStepAgrees
+    have hcodeP : code c.address = poolCode := by rw [haddr, hE.codePool]
+    unfold ExchangeStepAgreesOf
     by_cases hval : c.value ≠ 0
     · -- Nonzero ETH value reverts immediately
       have ht : runMTx (d + 1) code c gas poolFuel calleeFuel world₀ = .revert [] :=
-        pool_value_revert_mtx d poolFuel calleeFuel (by omega) code c gas world₀ hcodeP hval
+        lift_xp_revert_mtx (by omega) hcodeP (hP.views.value_revert c _ _ hval)
       have hnext : exchangeNext pAddr xAddr yAddr w c = w := by
         unfold exchangeNext
         rw [if_pos haddr, if_pos hval]
@@ -820,7 +983,7 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
         rw [ht]; rfl
       refine ⟨by rw [hpost, hnext]; exact hE', ?_⟩
       rw [if_pos haddr, if_pos hval]
-      unfold PoolViewOrRevertAgrees
+      unfold PoolViewOrRevertAgreesOf
       dsimp only
       rw [if_pos hval]
       exact ⟨ht, hpost, by rw [hpost, hnext]; exact hE'⟩
@@ -839,7 +1002,7 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
           rw [h1.1, h1.2, hval]
           decide
         obtain ⟨hne, hcaller⟩ := getCaller hnot
-        have hS := swapXForY_exchange d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+        have hS := swapXForY_exchange_of_pool hP d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
           code c gas world₀ w hE' haddr hcaller hne h1.1 h1.2 (by omega) htok
         have hnext : exchangeNext pAddr xAddr yAddr w c =
             (Spec.Pool.Action.pool c.caller.toNat
@@ -863,7 +1026,7 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
             rw [h2.1, h2.2, hval]
             decide
           obtain ⟨hne, hcaller⟩ := getCaller hnot
-          have hS := swapYForX_exchange d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+          have hS := swapYForX_exchange_of_pool hP d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
             code c gas world₀ w hE' haddr hcaller hne h2.1 h2.2 (by omega) htok
           have hnext : exchangeNext pAddr xAddr yAddr w c =
               (Spec.Pool.Action.pool c.caller.toNat
@@ -887,7 +1050,7 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
               rw [h3.1, h3.2, hval]
               decide
             obtain ⟨hne, hcaller⟩ := getCaller hnot
-            have hS := seed_settlement d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+            have hS := seed_settlement_of_pool hP d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
               code c gas world₀ w hE' haddr hcaller hne h3.1 h3.2 (by omega) htok
             have hnext : exchangeNext pAddr xAddr yAddr w c =
                 (Spec.Pool.Action.pool c.caller.toNat
@@ -911,7 +1074,7 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
                 rw [h4.1, h4.2, hval]
                 decide
               obtain ⟨hne, hcaller⟩ := getCaller hnot
-              have hS := addLiquidity_settlement d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+              have hS := addLiquidity_settlement_of_pool hP d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
                 code c gas world₀ w hE' haddr hcaller hne h4.1 h4.2 hpool htok
               have hnext : exchangeNext pAddr xAddr yAddr w c =
                   (Spec.Pool.Action.pool c.caller.toNat
@@ -936,7 +1099,7 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
                   rw [h5.1, h5.2, hval]
                   decide
                 obtain ⟨hne, hcaller⟩ := getCaller hnot
-                have hS := removeLiquidity_settlement d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
+                have hS := removeLiquidity_settlement_of_pool hP d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K
                   code c gas world₀ w hE' haddr hcaller hne h5.1 h5.2 hpool htok
                 have hnext : exchangeNext pAddr xAddr yAddr w c =
                     (Spec.Pool.Action.pool c.caller.toNat
@@ -961,13 +1124,14 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
                   rw [if_pos haddr, if_neg hnotval]
                   dsimp only
                   rw [if_neg h1, if_neg h2, if_neg h3, if_neg h4, if_neg h5]
-                have hV : PoolViewOrRevertAgrees pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel
+                have hV : PoolViewOrRevertAgreesOf poolCode pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel
                     (runMTx (d + 1) code c gas poolFuel calleeFuel world₀) := by
-                  unfold PoolViewOrRevertAgrees
+                  unfold PoolViewOrRevertAgreesOf
                   dsimp only
                   rw [if_neg hnotval, hnext]
                   by_cases hv1 : beNat (window c.calldata 0) / 2 ^ 224 = 0x16dc165b
-                  · have ht := tokenX_mtx d poolFuel calleeFuel (by omega) code c gas world₀ hcodeP hv1 hcd
+                  · have ht := lift_xp_view_mtx (d := d) (fuel := poolFuel) (calleeFuel := calleeFuel)
+                      (gas := gas) (world₀ := world₀) (by omega) hcodeP (hP.views.tokenX c _ _ hv1 hcd)
                     rw [haddr, hE.poolRel.slot0, Word.toNat_W (Nat.lt_trans xAddr.isLt (by decide))] at ht
                     simp only [hval, xAddr.isLt, true_and, and_true] at ht
                     have hpost : (runMTx (d + 1) code c gas poolFuel calleeFuel world₀).post world₀ = world₀ := by
@@ -976,7 +1140,8 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
                     rw [if_pos hv1]
                     exact ht
                   · by_cases hv2 : beNat (window c.calldata 0) / 2 ^ 224 = 0xb7d19fc4
-                    · have ht := tokenY_mtx d poolFuel calleeFuel (by omega) code c gas world₀ hcodeP hv2 hcd
+                    · have ht := lift_xp_view_mtx (d := d) (fuel := poolFuel) (calleeFuel := calleeFuel)
+                        (gas := gas) (world₀ := world₀) (by omega) hcodeP (hP.views.tokenY c _ _ hv2 hcd)
                       rw [haddr, hE.poolRel.slot1, Word.toNat_W (Nat.lt_trans yAddr.isLt (by decide))] at ht
                       simp only [hval, yAddr.isLt, true_and, and_true] at ht
                       have hpost : (runMTx (d + 1) code c gas poolFuel calleeFuel world₀).post world₀ = world₀ := by
@@ -985,7 +1150,8 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
                       rw [if_neg hv1, if_pos hv2]
                       exact ht
                     · by_cases hv3 : beNat (window c.calldata 0) / 2 ^ 224 = 0x75172a8b
-                      · have ht := reserves_mtx d poolFuel calleeFuel (by omega) code c gas world₀ hcodeP hv3 hcd
+                      · have ht := lift_xp_view_mtx (d := d) (fuel := poolFuel) (calleeFuel := calleeFuel)
+                          (gas := gas) (world₀ := world₀) (by omega) hcodeP (hP.views.reserves c _ _ hv3 hcd)
                         rw [haddr, hE.poolRel.slot2, hE.poolRel.slot3] at ht
                         simp only [hval, true_and] at ht
                         have hpost : (runMTx (d + 1) code c gas poolFuel calleeFuel world₀).post world₀ = world₀ := by
@@ -994,7 +1160,8 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
                         rw [if_neg hv1, if_neg hv2, if_pos hv3]
                         exact ht
                       · by_cases hv4 : beNat (window c.calldata 0) / 2 ^ 224 = 0x3a98ef39
-                        · have ht := totalShares_mtx d poolFuel calleeFuel (by omega) code c gas world₀ hcodeP hv4 hcd
+                        · have ht := lift_xp_view_mtx (d := d) (fuel := poolFuel) (calleeFuel := calleeFuel)
+                            (gas := gas) (world₀ := world₀) (by omega) hcodeP (hP.views.totalShares c _ _ hv4 hcd)
                           rw [haddr, hE.poolRel.slot4] at ht
                           simp only [hval, true_and] at ht
                           have hpost : (runMTx (d + 1) code c gas poolFuel calleeFuel world₀).post world₀ = world₀ := by
@@ -1003,7 +1170,8 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
                           rw [if_neg hv1, if_neg hv2, if_neg hv3, if_pos hv4]
                           exact ht
                         · by_cases hv5 : beNat (window c.calldata 0) / 2 ^ 224 = 0xf5eb42dc
-                          · have ht := sharesOf_mtx d poolFuel calleeFuel (by omega) code c gas world₀ hcodeP hv5 hcd
+                          · have ht := lift_xp_view_mtx (d := d) (fuel := poolFuel) (calleeFuel := calleeFuel)
+                              (gas := gas) (world₀ := world₀) (by omega) hcodeP (hP.views.sharesOf c _ _ hv5 hcd)
                             rw [haddr] at ht
                             simp only [hval, true_and] at ht
                             have hpost : (runMTx (d + 1) code c gas poolFuel calleeFuel world₀).post world₀ = world₀ := by
@@ -1016,23 +1184,23 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
                               by_cases hkSel : knownSelector (beNat (window c.calldata 0) / 2 ^ 224)
                               · unfold knownSelector at hkSel
                                 rcases hkSel with hs | hs | hs | hs | hs | hs | hs | hs | hs | hs
-                                · exact swapXForY_bad_len_revert_mtx d poolFuel calleeFuel (by omega)
-                                    code c gas world₀ hcodeP hs hcd (fun hl => h1 ⟨hs, hl⟩)
-                                · exact swapYForX_bad_len_revert_mtx d poolFuel calleeFuel (by omega)
-                                    code c gas world₀ hcodeP hs hcd (fun hl => h2 ⟨hs, hl⟩)
-                                · exact seed_bad_len_revert_mtx d poolFuel calleeFuel (by omega)
-                                    code c gas world₀ hcodeP hs hcd (fun hl => h3 ⟨hs, hl⟩)
-                                · exact addLiquidity_bad_len_revert_mtx d poolFuel calleeFuel (by omega)
-                                    code c gas world₀ hcodeP hs hcd (fun hl => h4 ⟨hs, hl⟩)
-                                · exact removeLiquidity_bad_len_revert_mtx d poolFuel calleeFuel (by omega)
-                                    code c gas world₀ hcodeP hs hcd (fun hl => h5 ⟨hs, hl⟩)
+                                · exact lift_xp_revert_mtx (by omega) hcodeP
+                                    (hP.views.swapXForY_bad_len c _ _ hs hcd (fun hl => h1 ⟨hs, hl⟩))
+                                · exact lift_xp_revert_mtx (by omega) hcodeP
+                                    (hP.views.swapYForX_bad_len c _ _ hs hcd (fun hl => h2 ⟨hs, hl⟩))
+                                · exact lift_xp_revert_mtx (by omega) hcodeP
+                                    (hP.views.seed_bad_len c _ _ hs hcd (fun hl => h3 ⟨hs, hl⟩))
+                                · exact lift_xp_revert_mtx (by omega) hcodeP
+                                    (hP.views.addLiquidity_bad_len c _ _ hs hcd (fun hl => h4 ⟨hs, hl⟩))
+                                · exact lift_xp_revert_mtx (by omega) hcodeP
+                                    (hP.views.removeLiquidity_bad_len c _ _ hs hcd (fun hl => h5 ⟨hs, hl⟩))
                                 · exact absurd hs hv1
                                 · exact absurd hs hv2
                                 · exact absurd hs hv3
                                 · exact absurd hs hv4
                                 · exact absurd hs hv5
-                              · exact pool_unknown_selector_revert_mtx d poolFuel calleeFuel (by omega)
-                                  code c gas world₀ hcodeP hkSel
+                              · exact lift_xp_revert_mtx (by omega) hcodeP
+                                  (hP.views.unknown_selector c _ _ hkSel)
                             have hpost : (runMTx (d + 1) code c gas poolFuel calleeFuel world₀).post world₀ = world₀ := by
                               rw [ht]; rfl
                             refine ⟨?_, hpost, by rw [hpost]; exact hE'⟩
@@ -1049,7 +1217,7 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
     have hnext : exchangeNext pAddr xAddr yAddr w c =
         { w with lx := nextLedger w.lx c.caller.toNat c.value.toNat c.calldata } := by
       unfold exchangeNext; simp only [haddr, Ne.symm hE.distinctPX, if_false, if_true]
-    have hEpost : ExchangeState pAddr xAddr yAddr rX rY K c.keccak code
+    have hEpost : ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K c.keccak code
         ((runMTx (d + 1) code c gas poolFuel calleeFuel world₀).post world₀)
         (exchangeNext pAddr xAddr yAddr w c) tokenFuel := by
       rw [hnext]
@@ -1064,7 +1232,7 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
           poolInK := hE.poolInK
           poolInv := nextLedger_pool_inv true hE.poolInv hmoves
           invX := nextLedger_inv hE.invX c hcov, invY := hE.invY }
-    unfold ExchangeStepAgrees
+    unfold ExchangeStepAgreesOf
     refine ⟨hEpost, ?_⟩
     simp only [haddr, Ne.symm hE.distinctPX, if_false, if_true]
     exact ⟨htxEq, hEpost, hframe, hsup, hother⟩
@@ -1075,7 +1243,7 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
         { w with ly := nextLedger w.ly c.caller.toNat c.value.toNat c.calldata } := by
       unfold exchangeNext
       simp only [haddr, Ne.symm hE.distinctPY, Ne.symm hE.distinctXY, if_false, if_true]
-    have hEpost : ExchangeState pAddr xAddr yAddr rX rY K c.keccak code
+    have hEpost : ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K c.keccak code
         ((runMTx (d + 1) code c gas poolFuel calleeFuel world₀).post world₀)
         (exchangeNext pAddr xAddr yAddr w c) tokenFuel := by
       rw [hnext]
@@ -1090,12 +1258,40 @@ theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
           poolInK := hE.poolInK
           poolInv := nextLedger_pool_inv false hE.poolInv hmoves
           invX := hE.invX, invY := nextLedger_inv hE.invY c hcov }
-    unfold ExchangeStepAgrees
+    unfold ExchangeStepAgreesOf
     refine ⟨hEpost, ?_⟩
     simp only [haddr, Ne.symm hE.distinctPY, Ne.symm hE.distinctXY, if_false, if_true]
     exact ⟨htxEq, hEpost, hframe, hsup, hother⟩
 
+/-- `exchange_step_of_pool` for the default-profile pool. -/
+theorem exchange_step (d poolFuel calleeFuel tokenFuel : Nat)
+    (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
+    (code : Addr → List UInt8) (c : Call) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage) (w : Spec.Pool.World)
+    (hE : ExchangeState pAddr xAddr yAddr rX rY K H code world₀ w tokenFuel)
+    (hA : AdmittedCall pAddr xAddr yAddr K H c)
+    (hpool : 5000 ≤ poolFuel) (htokPool : tokenFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
+    ExchangeStepAgrees pAddr xAddr yAddr rX rY K code c world₀ w tokenFuel
+      (runMTx (d + 1) code c gas poolFuel calleeFuel world₀) :=
+  exchange_step_of_pool pool_implements d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K H
+    code c gas world₀ w hE hA hpool htokPool htok
+
 /-- `ExchangeState` preservation across any admitted single call in `runMTx (d + 1)`. -/
+theorem exchange_step_preserves_of_pool {poolCode : List UInt8}
+    (hP : ImplementsPool poolCode) (d poolFuel calleeFuel tokenFuel : Nat)
+    (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
+    (code : Addr → List UInt8) (c : Call) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage) (w : Spec.Pool.World)
+    (hE : ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H code world₀ w tokenFuel)
+    (hA : AdmittedCall pAddr xAddr yAddr K H c)
+    (hpool : 5000 ≤ poolFuel) (htokPool : tokenFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
+    ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H code
+      ((runMTx (d + 1) code c gas poolFuel calleeFuel world₀).post world₀)
+      (exchangeNext pAddr xAddr yAddr w c) tokenFuel :=
+  hA.1 ▸ (exchange_step_of_pool hP d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K H
+    code c gas world₀ w hE hA hpool htokPool htok).1
+
+/-- `exchange_step_preserves_of_pool` for the default-profile pool. -/
 theorem exchange_step_preserves (d poolFuel calleeFuel tokenFuel : Nat)
     (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
     (code : Addr → List UInt8) (c : Call) (gas : List CallRecord → Nat → Word)
@@ -1106,8 +1302,8 @@ theorem exchange_step_preserves (d poolFuel calleeFuel tokenFuel : Nat)
     ExchangeState pAddr xAddr yAddr rX rY K H code
       ((runMTx (d + 1) code c gas poolFuel calleeFuel world₀).post world₀)
       (exchangeNext pAddr xAddr yAddr w c) tokenFuel :=
-  hA.1 ▸ (exchange_step d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K H
-    code c gas world₀ w hE hA hpool htokPool htok).1
+  exchange_step_preserves_of_pool pool_implements d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX
+    rY K H code c gas world₀ w hE hA hpool htokPool htok
 
 /-! ## Section 3: Finite-History Composition & Full Exchange Lifecycle -/
 
@@ -1207,6 +1403,26 @@ theorem runExchangeSpec_supply (pAddr xAddr yAddr : Addr) (w : Spec.Pool.World) 
 /-- **Finite-history composition.** Running any finite list of admitted calls `cs` in
 `runMTxs (d + 1)` from any valid `ExchangeState` preserves `ExchangeState` against
 `runExchangeSpec`. -/
+theorem exchange_history_of_pool {poolCode : List UInt8}
+    (hP : ImplementsPool poolCode) (d poolFuel calleeFuel tokenFuel : Nat)
+    (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
+    (code : Addr → List UInt8) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage) (w : Spec.Pool.World) (cs : List Call)
+    (hE : ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H code world₀ w tokenFuel)
+    (hcs : ∀ c ∈ cs, AdmittedCall pAddr xAddr yAddr K H c)
+    (hpool : 5000 ≤ poolFuel) (htokPool : tokenFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
+    ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H code
+      (runMTxs (d + 1) code gas poolFuel calleeFuel world₀ cs)
+      (runExchangeSpec pAddr xAddr yAddr w cs) tokenFuel := by
+  induction cs generalizing world₀ w with
+  | nil => exact hE
+  | cons c rest ih =>
+    have hE1 := exchange_step_preserves_of_pool hP d poolFuel calleeFuel tokenFuel
+      pAddr xAddr yAddr rX rY K H code c gas world₀ w hE
+      (hcs c List.mem_cons_self) hpool htokPool htok
+    exact ih _ _ hE1 (fun c' hc' => hcs c' (List.mem_cons_of_mem _ hc'))
+
+/-- `exchange_history_of_pool` for the default-profile pool. -/
 theorem exchange_history (d poolFuel calleeFuel tokenFuel : Nat)
     (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
     (code : Addr → List UInt8) (gas : List CallRecord → Nat → Word)
@@ -1216,18 +1432,33 @@ theorem exchange_history (d poolFuel calleeFuel tokenFuel : Nat)
     (hpool : 5000 ≤ poolFuel) (htokPool : tokenFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
     ExchangeState pAddr xAddr yAddr rX rY K H code
       (runMTxs (d + 1) code gas poolFuel calleeFuel world₀ cs)
-      (runExchangeSpec pAddr xAddr yAddr w cs) tokenFuel := by
-  induction cs generalizing world₀ w with
-  | nil => exact hE
-  | cons c rest ih =>
-    have hE1 := exchange_step_preserves d poolFuel calleeFuel tokenFuel
-      pAddr xAddr yAddr rX rY K H code c gas world₀ w hE
-      (hcs c List.mem_cons_self) hpool htokPool htok
-    exact ih _ _ hE1 (fun c' hc' => hcs c' (List.mem_cons_of_mem _ hc'))
+      (runExchangeSpec pAddr xAddr yAddr w cs) tokenFuel :=
+  exchange_history_of_pool pool_implements d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K H
+    code gas world₀ w cs hE hcs hpool htokPool htok
 
 /-- **Per-step agreement along a finite history.** For any finite list `cs` of admitted calls and
 any index `k < cs.length`, executing `cs[k]` from the concrete world and abstract state reached
 after the prefix `cs.take k` satisfies `ExchangeStepAgrees`. -/
+theorem exchange_history_step_of_pool {poolCode : List UInt8}
+    (hP : ImplementsPool poolCode) (d poolFuel calleeFuel tokenFuel : Nat)
+    (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
+    (code : Addr → List UInt8) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage) (w : Spec.Pool.World) (cs : List Call)
+    (k : Nat) (hk : k < cs.length)
+    (hE : ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H code world₀ w tokenFuel)
+    (hcs : ∀ c ∈ cs, AdmittedCall pAddr xAddr yAddr K H c)
+    (hpool : 5000 ≤ poolFuel) (htokPool : tokenFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel) :
+    let worldK := runMTxs (d + 1) code gas poolFuel calleeFuel world₀ (cs.take k)
+    let wK := runExchangeSpec pAddr xAddr yAddr w (cs.take k)
+    ExchangeStepAgreesOf poolCode pAddr xAddr yAddr rX rY K code cs[k] worldK wK tokenFuel
+      (runMTx (d + 1) code cs[k] gas poolFuel calleeFuel worldK) := by
+  have hEk := exchange_history_of_pool hP d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K H
+    code gas world₀ w (cs.take k) hE
+    (fun c hc => hcs c (List.mem_of_mem_take hc)) hpool htokPool htok
+  exact exchange_step_of_pool hP d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K H
+    code cs[k] gas _ _ hEk (hcs cs[k] (List.getElem_mem hk)) hpool htokPool htok
+
+/-- `exchange_history_step_of_pool` for the default-profile pool. -/
 theorem exchange_history_step (d poolFuel calleeFuel tokenFuel : Nat)
     (pAddr xAddr yAddr : Addr) (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
     (code : Addr → List UInt8) (gas : List CallRecord → Nat → Word)
@@ -1239,21 +1470,92 @@ theorem exchange_history_step (d poolFuel calleeFuel tokenFuel : Nat)
     let worldK := runMTxs (d + 1) code gas poolFuel calleeFuel world₀ (cs.take k)
     let wK := runExchangeSpec pAddr xAddr yAddr w (cs.take k)
     ExchangeStepAgrees pAddr xAddr yAddr rX rY K code cs[k] worldK wK tokenFuel
-      (runMTx (d + 1) code cs[k] gas poolFuel calleeFuel worldK) := by
-  have hEk := exchange_history d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K H
-    code gas world₀ w (cs.take k) hE
-    (fun c hc => hcs c (List.mem_of_mem_take hc)) hpool htokPool htok
-  exact exchange_step d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K H
-    code cs[k] gas _ _ hEk (hcs cs[k] (List.getElem_mem hk)) hpool htokPool htok
+      (runMTx (d + 1) code cs[k] gas poolFuel calleeFuel worldK) :=
+  exchange_history_step_of_pool pool_implements d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX
+    rY K H code gas world₀ w cs k hk hE hcs hpool htokPool htok
 
 /-- **Full exchange lifecycle.** Deploy `(tokenX, tokenY, pool)` from fresh empty accounts via
 `deployExchange`, then run any finite sequence `cs` of admitted calls via `runMTxs (d + 1)`.
 The resulting concrete multi-contract world satisfies:
-1. Full `ExchangeState` against `runExchangeSpec`;
+1. Full `ExchangeStateOf` against `runExchangeSpec`;
 2. Concrete supply conservation on both token contracts;
 3. Concrete pool reserves (slots 2 and 3) equal concrete pool token balances in both tokens;
 4. Concrete `totalShares` (slot 4) equals the sum of concrete `sharesOf` slots over `K`;
 5. Concrete reserves and `totalShares` stay within `Spec.Pool.CAP`. -/
+theorem exchange_lifecycle_of_pool {poolCreation poolCode : List UInt8}
+    (hP : ImplementsPool poolCode) (hPc : ImplementsPoolCreate poolCreation poolCode)
+    (d createFuel createFuelX createFuelY poolFuel calleeFuel tokenFuel : Nat)
+    (creationX runtimeX creationY runtimeY : List UInt8)
+    (rX rY : Roots) (K : List Nat) (H : List UInt8 → Word)
+    (pAddr xAddr yAddr holderX holderY : Addr) (supplyX supplyY : Nat)
+    (callX callY callP : Call) (gas : List CallRecord → Nat → Word) (cs : List Call)
+    (hpx : pAddr ≠ xAddr) (hpy : pAddr ≠ yAddr) (hxy : xAddr ≠ yAddr)
+    (hx0 : xAddr ≠ 0) (hy0 : yAddr ≠ 0)
+    (hhx0 : holderX ≠ 0) (hhy0 : holderY ≠ 0)
+    (hhxp : holderX ≠ pAddr) (hhyp : holderY ≠ pAddr)
+    (hsx : supplyX < 2 ^ 256) (hsy : supplyY < 2 ^ 256)
+    (hK : K.Nodup) (hpK : pAddr.toNat ∈ K) (hhxK : holderX.toNat ∈ K) (hhyK : holderY.toNat ∈ K)
+    (hPD : PoolDistinct H K) (hDX : Distinct H rX K) (hDY : Distinct H rY K)
+    (hcfP : 200 ≤ createFuel) (hcfX : createFuelX ≤ createFuel) (hcfY : createFuelY ≤ createFuel)
+    (hpool : 5000 ≤ poolFuel) (htokPool : tokenFuel ≤ poolFuel) (htok : tokenFuel ≤ calleeFuel)
+    (himplX : ImplementsTokenCreate creationX runtimeX rX createFuelX tokenFuel)
+    (himplY : ImplementsTokenCreate creationY runtimeY rY createFuelY tokenFuel)
+    (hvX : callX.value = 0) (hvY : callY.value = 0) (hvP : callP.value = 0)
+    (hkX : callX.keccak = H) (hkY : callY.keccak = H) (hkP : callP.keccak = H)
+    (haX : callX.address = xAddr) (haY : callY.address = yAddr) (haP : callP.address = pAddr)
+    (hcs : ∀ c ∈ cs, AdmittedCall pAddr xAddr yAddr K H c) :
+    let dep := deployExchangeOf poolCreation createFuel creationX creationY callX callY callP
+      holderX holderY supplyX supplyY xAddr yAddr
+    let lx₀ : Ledger := ⟨supplyX, Spec.Ledger.upd (fun _ => 0) holderX.toNat supplyX, fun _ _ => 0⟩
+    let ly₀ : Ledger := ⟨supplyY, Spec.Ledger.upd (fun _ => 0) holderY.toNat supplyY, fun _ _ => 0⟩
+    let w₀ : Spec.Pool.World := ⟨Spec.Pool.fresh, lx₀, ly₀⟩
+    let worldFinal := runMTxs (d + 1) dep.code gas poolFuel calleeFuel dep.world cs
+    let wFinal := runExchangeSpec pAddr xAddr yAddr w₀ cs
+    ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H dep.code worldFinal wFinal tokenFuel ∧
+    sumK K (fun a => (worldFinal xAddr (balSlot H rX a)).toNat) = supplyX ∧
+    sumK K (fun a => (worldFinal yAddr (balSlot H rY a)).toNat) = supplyY ∧
+    (worldFinal pAddr (W 2)).toNat = (worldFinal xAddr (balSlot H rX pAddr.toNat)).toNat ∧
+    (worldFinal pAddr (W 3)).toNat = (worldFinal yAddr (balSlot H rY pAddr.toNat)).toNat ∧
+    (worldFinal pAddr (W 4)).toNat = sumK K (fun a => (worldFinal pAddr (shareSlot H a)).toNat) ∧
+    (worldFinal pAddr (W 2)).toNat ≤ Spec.Pool.CAP ∧
+    (worldFinal pAddr (W 3)).toNat ≤ Spec.Pool.CAP ∧
+    (worldFinal pAddr (W 4)).toNat ≤ Spec.Pool.CAP := by
+  intro dep lx₀ ly₀ w₀ worldFinal wFinal
+  have hdep := deployExchange_establishes_of_pool hP hPc createFuel createFuelX createFuelY tokenFuel
+    creationX runtimeX creationY runtimeY rX rY K H pAddr xAddr yAddr holderX holderY
+    supplyX supplyY callX callY callP
+    hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY
+    hcfP hcfX hcfY himplX himplY hvX hvY hvP hkX hkY hkP haX haY haP
+  have hE₀ : ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H dep.code dep.world w₀ tokenFuel :=
+    hdep.2.2.2.2.2.2.2
+  have hEf : ExchangeStateOf poolCode pAddr xAddr yAddr rX rY K H dep.code worldFinal wFinal tokenFuel :=
+    exchange_history_of_pool hP d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K H
+      dep.code gas dep.world w₀ cs hE₀ hcs hpool htokPool htok
+  have ⟨hsupX, hsupY⟩ : wFinal.lx.supply = supplyX ∧ wFinal.ly.supply = supplyY :=
+    runExchangeSpec_supply pAddr xAddr yAddr w₀ cs
+  have hrxLt : wFinal.pool.rx < 2 ^ 256 := Nat.lt_of_le_of_lt hEf.poolInv.caps.1 cap_lt_wordLimit
+  have hryLt : wFinal.pool.ry < 2 ^ 256 := Nat.lt_of_le_of_lt hEf.poolInv.caps.2.1 cap_lt_wordLimit
+  have htotLt : wFinal.pool.total < 2 ^ 256 := Nat.lt_of_le_of_lt hEf.poolInv.caps.2.2 cap_lt_wordLimit
+  have hw2 : (worldFinal pAddr (W 2)).toNat = wFinal.pool.rx := by
+    rw [hEf.poolRel.slot2, Word.toNat_W hrxLt]
+  have hw3 : (worldFinal pAddr (W 3)).toNat = wFinal.pool.ry := by
+    rw [hEf.poolRel.slot3, Word.toNat_W hryLt]
+  have hw4 : (worldFinal pAddr (W 4)).toNat = wFinal.pool.total := by
+    rw [hEf.poolRel.slot4, Word.toNat_W htotLt]
+  refine ⟨hEf, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [sumK_congr (fun a ha => hEf.relX.bal a ha), hEf.invX.sum, hsupX]
+  · rw [sumK_congr (fun a ha => hEf.relY.bal a ha), hEf.invY.sum, hsupY]
+  · rw [hw2, hEf.relX.bal pAddr.toNat hpK, hEf.poolInv.rx]
+  · rw [hw3, hEf.relY.bal pAddr.toNat hpK, hEf.poolInv.ry]
+  · rw [hw4, hEf.poolInv.sum]
+    apply sumK_congr
+    intro a ha
+    rw [hEf.poolRel.shares a ha, Word.toNat_W (Nat.lt_of_le_of_lt (hEf.owned_le_total ha) htotLt)]
+  · rw [hw2]; exact hEf.poolInv.caps.1
+  · rw [hw3]; exact hEf.poolInv.caps.2.1
+  · rw [hw4]; exact hEf.poolInv.caps.2.2
+
+/-- `exchange_lifecycle_of_pool` for the default-profile pool. -/
 theorem exchange_lifecycle
     (d createFuel createFuelX createFuelY poolFuel calleeFuel tokenFuel : Nat)
     (creationX runtimeX creationY runtimeY : List UInt8)
@@ -1290,43 +1592,59 @@ theorem exchange_lifecycle
     (worldFinal pAddr (W 4)).toNat = sumK K (fun a => (worldFinal pAddr (shareSlot H a)).toNat) ∧
     (worldFinal pAddr (W 2)).toNat ≤ Spec.Pool.CAP ∧
     (worldFinal pAddr (W 3)).toNat ≤ Spec.Pool.CAP ∧
-    (worldFinal pAddr (W 4)).toNat ≤ Spec.Pool.CAP := by
-  intro dep lx₀ ly₀ w₀ worldFinal wFinal
-  have hdep := deployExchange_establishes createFuel createFuelX createFuelY tokenFuel
-    creationX runtimeX creationY runtimeY rX rY K H pAddr xAddr yAddr holderX holderY
-    supplyX supplyY callX callY callP
-    hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY
-    hcfP hcfX hcfY himplX himplY hvX hvY hvP hkX hkY hkP haX haY haP
-  have hE₀ : ExchangeState pAddr xAddr yAddr rX rY K H dep.code dep.world w₀ tokenFuel :=
-    hdep.2.2.2.2.2.2.2
-  have hEf : ExchangeState pAddr xAddr yAddr rX rY K H dep.code worldFinal wFinal tokenFuel :=
-    exchange_history d poolFuel calleeFuel tokenFuel pAddr xAddr yAddr rX rY K H
-      dep.code gas dep.world w₀ cs hE₀ hcs hpool htokPool htok
-  have ⟨hsupX, hsupY⟩ : wFinal.lx.supply = supplyX ∧ wFinal.ly.supply = supplyY :=
-    runExchangeSpec_supply pAddr xAddr yAddr w₀ cs
-  have hrxLt : wFinal.pool.rx < 2 ^ 256 := Nat.lt_of_le_of_lt hEf.poolInv.caps.1 cap_lt_wordLimit
-  have hryLt : wFinal.pool.ry < 2 ^ 256 := Nat.lt_of_le_of_lt hEf.poolInv.caps.2.1 cap_lt_wordLimit
-  have htotLt : wFinal.pool.total < 2 ^ 256 := Nat.lt_of_le_of_lt hEf.poolInv.caps.2.2 cap_lt_wordLimit
-  have hw2 : (worldFinal pAddr (W 2)).toNat = wFinal.pool.rx := by
-    rw [hEf.poolRel.slot2, Word.toNat_W hrxLt]
-  have hw3 : (worldFinal pAddr (W 3)).toNat = wFinal.pool.ry := by
-    rw [hEf.poolRel.slot3, Word.toNat_W hryLt]
-  have hw4 : (worldFinal pAddr (W 4)).toNat = wFinal.pool.total := by
-    rw [hEf.poolRel.slot4, Word.toNat_W htotLt]
-  refine ⟨hEf, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [sumK_congr (fun a ha => hEf.relX.bal a ha), hEf.invX.sum, hsupX]
-  · rw [sumK_congr (fun a ha => hEf.relY.bal a ha), hEf.invY.sum, hsupY]
-  · rw [hw2, hEf.relX.bal pAddr.toNat hpK, hEf.poolInv.rx]
-  · rw [hw3, hEf.relY.bal pAddr.toNat hpK, hEf.poolInv.ry]
-  · rw [hw4, hEf.poolInv.sum]
-    apply sumK_congr
-    intro a ha
-    rw [hEf.poolRel.shares a ha, Word.toNat_W (Nat.lt_of_le_of_lt (hEf.owned_le_total ha) htotLt)]
-  · rw [hw2]; exact hEf.poolInv.caps.1
-  · rw [hw3]; exact hEf.poolInv.caps.2.1
-  · rw [hw4]; exact hEf.poolInv.caps.2.2
+    (worldFinal pAddr (W 4)).toNat ≤ Spec.Pool.CAP :=
+  exchange_lifecycle_of_pool pool_implements pool_implements_create d createFuel createFuelX
+    createFuelY poolFuel calleeFuel tokenFuel creationX runtimeX creationY runtimeY rX rY K H pAddr
+    xAddr yAddr holderX holderY supplyX supplyY callX callY callP gas cs hpx hpy hxy hx0 hy0 hhx0
+    hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY hcfP hcfX hcfY hpool htokPool htok himplX
+    himplY hvX hvY hvP hkX hkY hkP haX haY haP hcs
 
 /-- **Concrete full exchange lifecycle** for `(Runtimes.token, Runtimes.tokenAlt, Runtimes.pool)`. -/
+theorem exchange_lifecycle_token_tokenAlt_of_build {B : ExchangeBuild} (hB : B.Implements)
+    (d createFuel poolFuel calleeFuel : Nat)
+    (K : List Nat) (H : List UInt8 → Word)
+    (pAddr xAddr yAddr holderX holderY : Addr) (supplyX supplyY : Nat)
+    (callX callY callP : Call) (gas : List CallRecord → Nat → Word) (cs : List Call)
+    (hpx : pAddr ≠ xAddr) (hpy : pAddr ≠ yAddr) (hxy : xAddr ≠ yAddr)
+    (hx0 : xAddr ≠ 0) (hy0 : yAddr ≠ 0)
+    (hhx0 : holderX ≠ 0) (hhy0 : holderY ≠ 0)
+    (hhxp : holderX ≠ pAddr) (hhyp : holderY ≠ pAddr)
+    (hsx : supplyX < 2 ^ 256) (hsy : supplyY < 2 ^ 256)
+    (hK : K.Nodup) (hpK : pAddr.toNat ∈ K) (hhxK : holderX.toNat ∈ K) (hhyK : holderY.toNat ∈ K)
+    (hPD : PoolDistinct H K)
+    (hDX : Distinct H TokenCorrect.roots K)
+    (hDY : Distinct H TokenAltCorrect.rootsAlt K)
+    (hcf : 200 ≤ createFuel) (hpool : 5000 ≤ poolFuel) (htok : 2000 ≤ calleeFuel)
+    (hvX : callX.value = 0) (hvY : callY.value = 0) (hvP : callP.value = 0)
+    (hkX : callX.keccak = H) (hkY : callY.keccak = H) (hkP : callP.keccak = H)
+    (haX : callX.address = xAddr) (haY : callY.address = yAddr) (haP : callP.address = pAddr)
+    (hcs : ∀ c ∈ cs, AdmittedCall pAddr xAddr yAddr K H c) :
+    let dep := deployExchangeOf B.poolCreation createFuel B.tokenCreation B.tokenAltCreation
+      callX callY callP holderX holderY supplyX supplyY xAddr yAddr
+    let lx₀ : Ledger := ⟨supplyX, Spec.Ledger.upd (fun _ => 0) holderX.toNat supplyX, fun _ _ => 0⟩
+    let ly₀ : Ledger := ⟨supplyY, Spec.Ledger.upd (fun _ => 0) holderY.toNat supplyY, fun _ _ => 0⟩
+    let w₀ : Spec.Pool.World := ⟨Spec.Pool.fresh, lx₀, ly₀⟩
+    let worldFinal := runMTxs (d + 1) dep.code gas poolFuel calleeFuel dep.world cs
+    let wFinal := runExchangeSpec pAddr xAddr yAddr w₀ cs
+    ExchangeStateOf B.pool pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+      K H dep.code worldFinal wFinal 2000 ∧
+    sumK K (fun a => (worldFinal xAddr (balSlot H TokenCorrect.roots a)).toNat) = supplyX ∧
+    sumK K (fun a => (worldFinal yAddr (balSlot H TokenAltCorrect.rootsAlt a)).toNat) = supplyY ∧
+    (worldFinal pAddr (W 2)).toNat = (worldFinal xAddr (balSlot H TokenCorrect.roots pAddr.toNat)).toNat ∧
+    (worldFinal pAddr (W 3)).toNat = (worldFinal yAddr (balSlot H TokenAltCorrect.rootsAlt pAddr.toNat)).toNat ∧
+    (worldFinal pAddr (W 4)).toNat = sumK K (fun a => (worldFinal pAddr (shareSlot H a)).toNat) ∧
+    (worldFinal pAddr (W 2)).toNat ≤ Spec.Pool.CAP ∧
+    (worldFinal pAddr (W 3)).toNat ≤ Spec.Pool.CAP ∧
+    (worldFinal pAddr (W 4)).toNat ≤ Spec.Pool.CAP :=
+  exchange_lifecycle_of_pool hB.pool hB.poolCreate d createFuel 200 200 poolFuel calleeFuel 2000
+    B.tokenCreation B.token B.tokenAltCreation B.tokenAlt
+    TokenCorrect.roots TokenAltCorrect.rootsAlt K H pAddr xAddr yAddr holderX holderY
+    supplyX supplyY callX callY callP gas cs
+    hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY
+    hcf hcf hcf hpool (by omega) htok hB.token hB.tokenAlt
+    hvX hvY hvP hkX hkY hkP haX haY haP hcs
+
+/-- `exchange_lifecycle_token_tokenAlt_of_build` for the default-profile builds. -/
 theorem exchange_lifecycle_token_tokenAlt
     (d createFuel poolFuel calleeFuel : Nat)
     (K : List Nat) (H : List UInt8 → Word)
@@ -1363,16 +1681,58 @@ theorem exchange_lifecycle_token_tokenAlt
     (worldFinal pAddr (W 2)).toNat ≤ Spec.Pool.CAP ∧
     (worldFinal pAddr (W 3)).toNat ≤ Spec.Pool.CAP ∧
     (worldFinal pAddr (W 4)).toNat ≤ Spec.Pool.CAP :=
-  exchange_lifecycle d createFuel 200 200 poolFuel calleeFuel 2000
-    Runtimes.tokenCreation Runtimes.token Runtimes.tokenAltCreation Runtimes.tokenAlt
-    TokenCorrect.roots TokenAltCorrect.rootsAlt K H pAddr xAddr yAddr holderX holderY
-    supplyX supplyY callX callY callP gas cs
-    hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY
-    hcf hcf hcf hpool (by omega) htok token_implements_create tokenAlt_implements_create
-    hvX hvY hvP hkX hkY hkP haX haY haP hcs
+  exchange_lifecycle_token_tokenAlt_of_build defaultBuild_implements d createFuel poolFuel calleeFuel
+    K H pAddr xAddr yAddr holderX holderY supplyX supplyY callX callY callP gas cs hpx hpy hxy hx0
+    hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY hcf hpool htok hvX hvY hvP hkX hkY
+    hkP haX haY haP hcs
 
 /-- **Concrete full exchange lifecycle** for the swapped token order
 `(Runtimes.tokenAlt, Runtimes.token, Runtimes.pool)`. -/
+theorem exchange_lifecycle_tokenAlt_token_of_build {B : ExchangeBuild} (hB : B.Implements)
+    (d createFuel poolFuel calleeFuel : Nat)
+    (K : List Nat) (H : List UInt8 → Word)
+    (pAddr xAddr yAddr holderX holderY : Addr) (supplyX supplyY : Nat)
+    (callX callY callP : Call) (gas : List CallRecord → Nat → Word) (cs : List Call)
+    (hpx : pAddr ≠ xAddr) (hpy : pAddr ≠ yAddr) (hxy : xAddr ≠ yAddr)
+    (hx0 : xAddr ≠ 0) (hy0 : yAddr ≠ 0)
+    (hhx0 : holderX ≠ 0) (hhy0 : holderY ≠ 0)
+    (hhxp : holderX ≠ pAddr) (hhyp : holderY ≠ pAddr)
+    (hsx : supplyX < 2 ^ 256) (hsy : supplyY < 2 ^ 256)
+    (hK : K.Nodup) (hpK : pAddr.toNat ∈ K) (hhxK : holderX.toNat ∈ K) (hhyK : holderY.toNat ∈ K)
+    (hPD : PoolDistinct H K)
+    (hDX : Distinct H TokenAltCorrect.rootsAlt K)
+    (hDY : Distinct H TokenCorrect.roots K)
+    (hcf : 200 ≤ createFuel) (hpool : 5000 ≤ poolFuel) (htok : 2000 ≤ calleeFuel)
+    (hvX : callX.value = 0) (hvY : callY.value = 0) (hvP : callP.value = 0)
+    (hkX : callX.keccak = H) (hkY : callY.keccak = H) (hkP : callP.keccak = H)
+    (haX : callX.address = xAddr) (haY : callY.address = yAddr) (haP : callP.address = pAddr)
+    (hcs : ∀ c ∈ cs, AdmittedCall pAddr xAddr yAddr K H c) :
+    let dep := deployExchangeOf B.poolCreation createFuel B.tokenAltCreation B.tokenCreation
+      callX callY callP holderX holderY supplyX supplyY xAddr yAddr
+    let lx₀ : Ledger := ⟨supplyX, Spec.Ledger.upd (fun _ => 0) holderX.toNat supplyX, fun _ _ => 0⟩
+    let ly₀ : Ledger := ⟨supplyY, Spec.Ledger.upd (fun _ => 0) holderY.toNat supplyY, fun _ _ => 0⟩
+    let w₀ : Spec.Pool.World := ⟨Spec.Pool.fresh, lx₀, ly₀⟩
+    let worldFinal := runMTxs (d + 1) dep.code gas poolFuel calleeFuel dep.world cs
+    let wFinal := runExchangeSpec pAddr xAddr yAddr w₀ cs
+    ExchangeStateOf B.pool pAddr xAddr yAddr TokenAltCorrect.rootsAlt TokenCorrect.roots
+      K H dep.code worldFinal wFinal 2000 ∧
+    sumK K (fun a => (worldFinal xAddr (balSlot H TokenAltCorrect.rootsAlt a)).toNat) = supplyX ∧
+    sumK K (fun a => (worldFinal yAddr (balSlot H TokenCorrect.roots a)).toNat) = supplyY ∧
+    (worldFinal pAddr (W 2)).toNat = (worldFinal xAddr (balSlot H TokenAltCorrect.rootsAlt pAddr.toNat)).toNat ∧
+    (worldFinal pAddr (W 3)).toNat = (worldFinal yAddr (balSlot H TokenCorrect.roots pAddr.toNat)).toNat ∧
+    (worldFinal pAddr (W 4)).toNat = sumK K (fun a => (worldFinal pAddr (shareSlot H a)).toNat) ∧
+    (worldFinal pAddr (W 2)).toNat ≤ Spec.Pool.CAP ∧
+    (worldFinal pAddr (W 3)).toNat ≤ Spec.Pool.CAP ∧
+    (worldFinal pAddr (W 4)).toNat ≤ Spec.Pool.CAP :=
+  exchange_lifecycle_of_pool hB.pool hB.poolCreate d createFuel 200 200 poolFuel calleeFuel 2000
+    B.tokenAltCreation B.tokenAlt B.tokenCreation B.token
+    TokenAltCorrect.rootsAlt TokenCorrect.roots K H pAddr xAddr yAddr holderX holderY
+    supplyX supplyY callX callY callP gas cs
+    hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY
+    hcf hcf hcf hpool (by omega) htok hB.tokenAlt hB.token
+    hvX hvY hvP hkX hkY hkP haX haY haP hcs
+
+/-- `exchange_lifecycle_tokenAlt_token_of_build` for the default-profile builds. -/
 theorem exchange_lifecycle_tokenAlt_token
     (d createFuel poolFuel calleeFuel : Nat)
     (K : List Nat) (H : List UInt8 → Word)
@@ -1409,13 +1769,10 @@ theorem exchange_lifecycle_tokenAlt_token
     (worldFinal pAddr (W 2)).toNat ≤ Spec.Pool.CAP ∧
     (worldFinal pAddr (W 3)).toNat ≤ Spec.Pool.CAP ∧
     (worldFinal pAddr (W 4)).toNat ≤ Spec.Pool.CAP :=
-  exchange_lifecycle d createFuel 200 200 poolFuel calleeFuel 2000
-    Runtimes.tokenAltCreation Runtimes.tokenAlt Runtimes.tokenCreation Runtimes.token
-    TokenAltCorrect.rootsAlt TokenCorrect.roots K H pAddr xAddr yAddr holderX holderY
-    supplyX supplyY callX callY callP gas cs
-    hpx hpy hxy hx0 hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY
-    hcf hcf hcf hpool (by omega) htok tokenAlt_implements_create token_implements_create
-    hvX hvY hvP hkX hkY hkP haX haY haP hcs
+  exchange_lifecycle_tokenAlt_token_of_build defaultBuild_implements d createFuel poolFuel calleeFuel
+    K H pAddr xAddr yAddr holderX holderY supplyX supplyY callX callY callP gas cs hpx hpy hxy hx0
+    hy0 hhx0 hhy0 hhxp hhyp hsx hsy hK hpK hhxK hhyK hPD hDX hDY hcf hpool htok hvX hvY hvP hkX hkY
+    hkP haX haY haP hcs
 
 /-! ## Section 4: RFC 0024 Concrete Showcase Corollaries -/
 
@@ -1798,7 +2155,7 @@ private theorem rfc0024_setup_spec
     by rw [hw11]; exact h10_bxB, by rw [hw11]; exact h10_byB,
     by rw [hw11]; exact h10_axB, by rw [hw11]; simp [Spec.Ledger.upd]⟩
 
-private theorem rfc0024_setup_state
+private theorem rfc0024_setup_state {B : ExchangeBuild} (hB : B.Implements)
     (d createFuel poolFuel calleeFuel : Nat)
     (pAddr xAddr yAddr deployer alice bob origin : Addr) (H : List UInt8 → Word)
     (gas : List CallRecord → Nat → Word)
@@ -1812,7 +2169,7 @@ private theorem rfc0024_setup_state
     (hDY : Distinct H TokenAltCorrect.rootsAlt [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat])
     (hcf : 200 ≤ createFuel) (hpool : 5000 ≤ poolFuel) (htok : 2000 ≤ calleeFuel) :
     let K := [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat]
-    let dep := deployExchange createFuel Runtimes.tokenCreation Runtimes.tokenAltCreation
+    let dep := deployExchangeOf B.poolCreation createFuel B.tokenCreation B.tokenAltCreation
       ⟨0#256, [], deployer, origin, xAddr, H⟩
       ⟨0#256, [], deployer, origin, yAddr, H⟩
       ⟨0#256, [], deployer, origin, pAddr, H⟩
@@ -1820,7 +2177,7 @@ private theorem rfc0024_setup_state
     let worldMid := runMTxs (d + 1) dep.code gas poolFuel calleeFuel dep.world
       (rfc0024SetupCalls pAddr xAddr yAddr deployer alice bob origin H)
     ∃ wMid : Spec.Pool.World,
-      ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+      ExchangeStateOf B.pool pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
         K H dep.code worldMid wMid 2000 ∧
       SetupMidPost pAddr alice bob wMid := by
   intro K dep worldMid
@@ -1849,7 +2206,7 @@ private theorem rfc0024_setup_state
     · exact pool_mutator_admitted rfl (by rw [swapXCalldata_length]; decide) rfl hap haK
     · exact approve_x_admitted rfl rfl rfl (by decide) hbK hpK
     · exact approve_y_admitted rfl rfl rfl (by decide) hbK hpK
-  have hlife := exchange_lifecycle_token_tokenAlt d createFuel poolFuel calleeFuel K H
+  have hlife := exchange_lifecycle_token_tokenAlt_of_build hB d createFuel poolFuel calleeFuel K H
     pAddr xAddr yAddr deployer deployer 10000 20000
     ⟨0#256, [], deployer, origin, xAddr, H⟩
     ⟨0#256, [], deployer, origin, yAddr, H⟩
@@ -1868,6 +2225,96 @@ approving `11 X` and `90 Y`, Bob's `addLiquidity(10, 11, 91)` in `runMTx (d + 1)
 * reverts the outer transaction with empty data and zero logs, leaving `post = worldMid` completely
   unchanged (Bob's X allowance stays `11`, Y allowance stays `90`, balances, reserves `(1100, 9094)`,
   `totalShares = 1000`, Alice shares `1000`, and Bob shares `0` are all untouched). -/
+theorem example_rfc0024_halfway_deposit_rollback_of_build {B : ExchangeBuild} (hB : B.Implements)
+    (d createFuel poolFuel calleeFuel : Nat)
+    (pAddr xAddr yAddr deployer alice bob origin : Addr) (H : List UInt8 → Word)
+    (gas : List CallRecord → Nat → Word)
+    (hpx : pAddr ≠ xAddr) (hpy : pAddr ≠ yAddr) (hxy : xAddr ≠ yAddr)
+    (hp0 : pAddr ≠ 0) (hx0 : xAddr ≠ 0) (hy0 : yAddr ≠ 0)
+    (hd0 : deployer ≠ 0) (ha0 : alice ≠ 0) (hb0 : bob ≠ 0)
+    (hdp : deployer ≠ pAddr) (hap : alice ≠ pAddr) (hbp : bob ≠ pAddr)
+    (hda : deployer ≠ alice) (hdb : deployer ≠ bob) (hab : alice ≠ bob)
+    (hPD : PoolDistinct H [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat])
+    (hDX : Distinct H TokenCorrect.roots [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat])
+    (hDY : Distinct H TokenAltCorrect.rootsAlt [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat])
+    (hcf : 200 ≤ createFuel) (hpool : 5000 ≤ poolFuel) (htok : 2000 ≤ calleeFuel) :
+    let dep := deployExchangeOf B.poolCreation createFuel B.tokenCreation B.tokenAltCreation
+      ⟨0#256, [], deployer, origin, xAddr, H⟩
+      ⟨0#256, [], deployer, origin, yAddr, H⟩
+      ⟨0#256, [], deployer, origin, pAddr, H⟩
+      deployer deployer 10000 20000 xAddr yAddr
+    let worldMid := runMTxs (d + 1) dep.code gas poolFuel calleeFuel dep.world
+      (rfc0024SetupCalls pAddr xAddr yAddr deployer alice bob origin H)
+    let call : Call := ⟨0#256, addLiquidityCalldata 10 11 91, bob, origin, pAddr, H⟩
+    let pullX := pullCall xAddr.toNat bob pAddr 11
+    let pullY := pullCall yAddr.toNat bob pAddr 91
+    let env := worldEnv d dep.code call gas calleeFuel worldMid
+    let t := runMTx (d + 1) dep.code call gas poolFuel calleeFuel worldMid
+    (xrun poolFuel B.pool call env (worldMid pAddr)).calls = [pullX, pullY] ∧
+    (∃ w1 logs1,
+      runMTx d dep.code (mkSubCall call pullX) gas calleeFuel calleeFuel worldMid = .ok (pad 1) w1 logs1 ∧
+      runMTx d dep.code (mkSubCall call pullY) gas calleeFuel calleeFuel w1 = .revert []) ∧
+    t = .revert [] ∧
+    t.post worldMid = worldMid ∧
+    (t.post worldMid xAddr (allowSlot H TokenCorrect.roots bob.toNat pAddr.toNat)).toNat = 11 ∧
+    (t.post worldMid yAddr (allowSlot H TokenAltCorrect.rootsAlt bob.toNat pAddr.toNat)).toNat = 90 ∧
+    (t.post worldMid xAddr (balSlot H TokenCorrect.roots bob.toNat)).toNat = 100 ∧
+    (t.post worldMid yAddr (balSlot H TokenAltCorrect.rootsAlt bob.toNat)).toNat = 200 ∧
+    t.post worldMid pAddr (W 2) = W 1100 ∧
+    t.post worldMid pAddr (W 3) = W 9094 ∧
+    t.post worldMid pAddr (W 4) = W 1000 ∧
+    t.post worldMid pAddr (shareSlot H alice.toNat) = W 1000 ∧
+    t.post worldMid pAddr (shareSlot H bob.toNat) = W 0 := by
+  intro dep worldMid call pullX pullY env t
+  obtain ⟨wMid, hE₀, hrx, hry, htot, hshA, hshB, hbxP, hbyP, -, -, hbxB, hbyB, halX, halY⟩ :=
+    rfc0024_setup_state hB d createFuel poolFuel calleeFuel pAddr xAddr yAddr deployer alice bob origin H gas
+      hpx hpy hxy hp0 hx0 hy0 hd0 ha0 hb0 hdp hap hbp hda hdb hab hPD hDX hDY hcf hpool htok
+  have hE : ExchangeStateOf B.pool pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+      [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat] H dep.code worldMid wMid 2000 := hE₀
+  have ha0' : beNat (window call.calldata 4) = 10 := addCalldata_arg0 (by decide)
+  have ha1' : beNat (window call.calldata 36) = 11 := addCalldata_arg1 (by decide)
+  have ha2' : beNat (window call.calldata 68) = 91 := addCalldata_arg2 (by decide)
+  have hcx : Spec.Pool.ceilDiv (10 * 1100) 1000 = 11 := by decide
+  have hcy : Spec.Pool.ceilDiv (10 * 9094) 1000 = 91 := by decide
+  have hadm : AddAdmits wMid.pool.rx wMid.pool.ry wMid.pool.total
+      (beNat (window call.calldata 4)) (beNat (window call.calldata 36)) (beNat (window call.calldata 68)) := by
+    rw [hrx, hry, htot, ha0', ha1', ha2']
+    unfold AddAdmits PoolArith.CAP
+    rw [hcx, hcy]
+    decide
+  have hpullX : Spec.Ledger.step wMid.lx pAddr.toNat 0
+      (.transferFrom bob.toNat pAddr.toNat
+        (Spec.Pool.ceilDiv (beNat (window call.calldata 4) * wMid.pool.rx) wMid.pool.total)) ≠ .revert := by
+    rw [ha0', hrx, htot, hcx]
+    rw [ledger_transferFrom_ok (addr_toNat_ne_zero hb0) (addr_toNat_ne_zero hp0) (addr_toNat_ne hbp)
+      (by omega) (by omega) (by rw [hbxP]; unfold wordLimit; omega)]
+    intro h; cases h
+  have hpullY : Spec.Ledger.step wMid.ly pAddr.toNat 0
+      (.transferFrom bob.toNat pAddr.toNat
+        (Spec.Pool.ceilDiv (beNat (window call.calldata 4) * wMid.pool.ry) wMid.pool.total)) = .revert := by
+    rw [ha0', hry, htot, hcy]
+    unfold Spec.Ledger.step
+    simp [halY]
+  have hrb := addLiquidity_rollback_after_pull_of_pool hB.pool d poolFuel calleeFuel 2000
+    pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+    [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat]
+    dep.code call gas worldMid wMid hE rfl (by simp [call]) hbp rfl
+    (addCalldata_sel 10 11 91) (addCalldata_length 10 11 91)
+    hpool htok hadm hpullX hpullY
+  simp only [ha0', hrx, hry, htot, hcx, hcy] at hrb
+  obtain ⟨hcalls, hnested, htRev, hpost⟩ := hrb
+  refine ⟨hcalls, hnested, htRev, hpost, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rw [hpost, hE.relX.allow bob.toNat (by simp) pAddr.toNat (by simp), halX]
+  · rw [hpost, hE.relY.allow bob.toNat (by simp) pAddr.toNat (by simp), halY]
+  · rw [hpost, hE.relX.bal bob.toNat (by simp), hbxB]
+  · rw [hpost, hE.relY.bal bob.toNat (by simp), hbyB]
+  · rw [hpost, hE.poolRel.slot2, hrx]
+  · rw [hpost, hE.poolRel.slot3, hry]
+  · rw [hpost, hE.poolRel.slot4, htot]
+  · rw [hpost, hE.poolRel.shares alice.toNat (by simp), hshA]
+  · rw [hpost, hE.poolRel.shares bob.toNat (by simp), hshB]
+
+/-- `example_rfc0024_halfway_deposit_rollback_of_build` for the default-profile builds. -/
 theorem example_rfc0024_halfway_deposit_rollback
     (d createFuel poolFuel calleeFuel : Nat)
     (pAddr xAddr yAddr deployer alice bob origin : Addr) (H : List UInt8 → Word)
@@ -1907,83 +2354,40 @@ theorem example_rfc0024_halfway_deposit_rollback
     t.post worldMid pAddr (W 3) = W 9094 ∧
     t.post worldMid pAddr (W 4) = W 1000 ∧
     t.post worldMid pAddr (shareSlot H alice.toNat) = W 1000 ∧
-    t.post worldMid pAddr (shareSlot H bob.toNat) = W 0 := by
-  intro dep worldMid call pullX pullY env t
-  obtain ⟨wMid, hE₀, hrx, hry, htot, hshA, hshB, hbxP, hbyP, -, -, hbxB, hbyB, halX, halY⟩ :=
-    rfc0024_setup_state d createFuel poolFuel calleeFuel pAddr xAddr yAddr deployer alice bob origin H gas
-      hpx hpy hxy hp0 hx0 hy0 hd0 ha0 hb0 hdp hap hbp hda hdb hab hPD hDX hDY hcf hpool htok
-  have hE : ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
-      [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat] H dep.code worldMid wMid 2000 := hE₀
-  have ha0' : beNat (window call.calldata 4) = 10 := addCalldata_arg0 (by decide)
-  have ha1' : beNat (window call.calldata 36) = 11 := addCalldata_arg1 (by decide)
-  have ha2' : beNat (window call.calldata 68) = 91 := addCalldata_arg2 (by decide)
-  have hcx : Spec.Pool.ceilDiv (10 * 1100) 1000 = 11 := by decide
-  have hcy : Spec.Pool.ceilDiv (10 * 9094) 1000 = 91 := by decide
-  have hadm : AddAdmits wMid.pool.rx wMid.pool.ry wMid.pool.total
-      (beNat (window call.calldata 4)) (beNat (window call.calldata 36)) (beNat (window call.calldata 68)) := by
-    rw [hrx, hry, htot, ha0', ha1', ha2']
-    unfold AddAdmits PoolArith.CAP
-    rw [hcx, hcy]
-    decide
-  have hpullX : Spec.Ledger.step wMid.lx pAddr.toNat 0
-      (.transferFrom bob.toNat pAddr.toNat
-        (Spec.Pool.ceilDiv (beNat (window call.calldata 4) * wMid.pool.rx) wMid.pool.total)) ≠ .revert := by
-    rw [ha0', hrx, htot, hcx]
-    rw [ledger_transferFrom_ok (addr_toNat_ne_zero hb0) (addr_toNat_ne_zero hp0) (addr_toNat_ne hbp)
-      (by omega) (by omega) (by rw [hbxP]; unfold wordLimit; omega)]
-    intro h; cases h
-  have hpullY : Spec.Ledger.step wMid.ly pAddr.toNat 0
-      (.transferFrom bob.toNat pAddr.toNat
-        (Spec.Pool.ceilDiv (beNat (window call.calldata 4) * wMid.pool.ry) wMid.pool.total)) = .revert := by
-    rw [ha0', hry, htot, hcy]
-    unfold Spec.Ledger.step
-    simp [halY]
-  have hrb := addLiquidity_rollback_after_pull d poolFuel calleeFuel 2000
-    pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
-    [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat]
-    dep.code call gas worldMid wMid hE rfl (by simp [call]) hbp rfl
-    (addCalldata_sel 10 11 91) (addCalldata_length 10 11 91)
-    hpool htok hadm hpullX hpullY
-  simp only [ha0', hrx, hry, htot, hcx, hcy] at hrb
-  obtain ⟨hcalls, hnested, htRev, hpost⟩ := hrb
-  refine ⟨hcalls, hnested, htRev, hpost, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [hpost, hE.relX.allow bob.toNat (by simp) pAddr.toNat (by simp), halX]
-  · rw [hpost, hE.relY.allow bob.toNat (by simp) pAddr.toNat (by simp), halY]
-  · rw [hpost, hE.relX.bal bob.toNat (by simp), hbxB]
-  · rw [hpost, hE.relY.bal bob.toNat (by simp), hbyB]
-  · rw [hpost, hE.poolRel.slot2, hrx]
-  · rw [hpost, hE.poolRel.slot3, hry]
-  · rw [hpost, hE.poolRel.slot4, htot]
-  · rw [hpost, hE.poolRel.shares alice.toNat (by simp), hshA]
-  · rw [hpost, hE.poolRel.shares bob.toNat (by simp), hshB]
+    t.post worldMid pAddr (shareSlot H bob.toNat) = W 0 :=
+  example_rfc0024_halfway_deposit_rollback_of_build defaultBuild_implements d createFuel poolFuel
+    calleeFuel pAddr xAddr yAddr deployer alice bob origin H gas hpx hpy hxy hp0 hx0 hy0 hd0 ha0 hb0
+    hdp hap hbp hda hdb hab hPD hDX hDY hcf hpool htok
 
-private theorem apply_seed {d poolFuel calleeFuel : Nat}
+private theorem apply_seed {poolCode : List UInt8}
+    (hP : ImplementsPool poolCode) {d poolFuel calleeFuel : Nat}
     {pAddr xAddr yAddr : Addr} {K : List Nat} {H : List UInt8 → Word}
     {code : Addr → List UInt8} {call : Call} {gas : List CallRecord → Nat → Word}
     {world₀ : Addr → Storage} {w : Spec.Pool.World} {ax ay : Nat}
-    (hE : ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K H code world₀ w 2000)
+    (hE : ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K H code world₀ w 2000)
     (hk : call.keccak = H) (haddr : call.address = pAddr)
     (hcaller : call.caller.toNat ∈ K) (hne : call.caller ≠ pAddr)
     (hcd : call.calldata = seedCalldata ax ay) (hax : ax < 2 ^ 256) (hay : ay < 2 ^ 256)
     (hpool : 2000 ≤ poolFuel) (htok : 2000 ≤ calleeFuel) :
-    PoolOpSettled pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K code call world₀ w 2000
+    PoolOpSettledOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K code call world₀ w 2000
       (.seed ax ay) [ax] (toBytes (W ax))
       (.transferFrom call.caller.toNat pAddr.toNat ax)
       (.transferFrom call.caller.toNat pAddr.toNat ay)
       (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) := by
-  have h := seed_settlement d poolFuel calleeFuel 2000 pAddr xAddr yAddr
+  have h := seed_settlement_of_pool hP d poolFuel calleeFuel 2000 pAddr xAddr yAddr
     TokenCorrect.roots TokenAltCorrect.rootsAlt K code call gas world₀ w (hk ▸ hE)
     haddr hcaller hne (by rw [hcd]; exact seedCalldata_sel ax ay)
     (by rw [hcd]; exact seedCalldata_length ax ay) hpool htok
-  unfold SeedSettled at h
+  unfold SeedSettledOf at h
   rw [hcd, seedCalldata_arg0 hax, seedCalldata_arg1 hay] at h
   exact h
 
-private theorem apply_add {d poolFuel calleeFuel : Nat}
+private theorem apply_add {poolCode : List UInt8}
+    (hP : ImplementsPool poolCode) {d poolFuel calleeFuel : Nat}
     {pAddr xAddr yAddr : Addr} {K : List Nat} {H : List UInt8 → Word}
     {code : Addr → List UInt8} {call : Call} {gas : List CallRecord → Nat → Word}
     {world₀ : Addr → Storage} {w : Spec.Pool.World} {s maxX maxY : Nat}
-    (hE : ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K H code world₀ w 2000)
+    (hE : ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K H code world₀ w 2000)
     (hk : call.keccak = H) (haddr : call.address = pAddr)
     (hcaller : call.caller.toNat ∈ K) (hne : call.caller ≠ pAddr)
     (hcd : call.calldata = addLiquidityCalldata s maxX maxY)
@@ -1991,24 +2395,25 @@ private theorem apply_add {d poolFuel calleeFuel : Nat}
     (hpool : 5000 ≤ poolFuel) (htok : 2000 ≤ calleeFuel) :
     let cx := Spec.Pool.ceilDiv (s * w.pool.rx) w.pool.total
     let cy := Spec.Pool.ceilDiv (s * w.pool.ry) w.pool.total
-    PoolOpSettled pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K code call world₀ w 2000
+    PoolOpSettledOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K code call world₀ w 2000
       (.add s maxX maxY) [cx, cy] (toBytes (W cx) ++ toBytes (W cy))
       (.transferFrom call.caller.toNat pAddr.toNat cx)
       (.transferFrom call.caller.toNat pAddr.toNat cy)
       (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) := by
-  have h := addLiquidity_settlement d poolFuel calleeFuel 2000 pAddr xAddr yAddr
+  have h := addLiquidity_settlement_of_pool hP d poolFuel calleeFuel 2000 pAddr xAddr yAddr
     TokenCorrect.roots TokenAltCorrect.rootsAlt K code call gas world₀ w (hk ▸ hE)
     haddr hcaller hne (by rw [hcd]; exact addCalldata_sel s maxX maxY)
     (by rw [hcd]; exact addCalldata_length s maxX maxY) hpool htok
-  unfold AddSettled at h
+  unfold AddSettledOf at h
   rw [hcd, addCalldata_arg0 hs, addCalldata_arg1 hmx, addCalldata_arg2 hmy] at h
   exact h
 
-private theorem apply_remove {d poolFuel calleeFuel : Nat}
+private theorem apply_remove {poolCode : List UInt8}
+    (hP : ImplementsPool poolCode) {d poolFuel calleeFuel : Nat}
     {pAddr xAddr yAddr : Addr} {K : List Nat} {H : List UInt8 → Word}
     {code : Addr → List UInt8} {call : Call} {gas : List CallRecord → Nat → Word}
     {world₀ : Addr → Storage} {w : Spec.Pool.World} {s minX minY : Nat}
-    (hE : ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K H code world₀ w 2000)
+    (hE : ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K H code world₀ w 2000)
     (hk : call.keccak = H) (haddr : call.address = pAddr)
     (hcaller : call.caller.toNat ∈ K) (hne : call.caller ≠ pAddr)
     (hcd : call.calldata = removeLiquidityCalldata s minX minY)
@@ -2016,16 +2421,16 @@ private theorem apply_remove {d poolFuel calleeFuel : Nat}
     (hpool : 5000 ≤ poolFuel) (htok : 2000 ≤ calleeFuel) :
     let px := s * w.pool.rx / w.pool.total
     let py := s * w.pool.ry / w.pool.total
-    PoolOpSettled pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K code call world₀ w 2000
+    PoolOpSettledOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K code call world₀ w 2000
       (.remove s minX minY) [px, py] (toBytes (W px) ++ toBytes (W py))
       (.transfer call.caller.toNat px)
       (.transfer call.caller.toNat py)
       (runMTx (d + 1) code call gas poolFuel calleeFuel world₀) := by
-  have h := removeLiquidity_settlement d poolFuel calleeFuel 2000 pAddr xAddr yAddr
+  have h := removeLiquidity_settlement_of_pool hP d poolFuel calleeFuel 2000 pAddr xAddr yAddr
     TokenCorrect.roots TokenAltCorrect.rootsAlt K code call gas world₀ w (hk ▸ hE)
     haddr hcaller hne (by rw [hcd]; exact removeCalldata_sel s minX minY)
     (by rw [hcd]; exact removeCalldata_length s minX minY) hpool htok
-  unfold RemoveSettled at h
+  unfold RemoveSettledOf at h
   rw [hcd, removeCalldata_arg0 hs, removeCalldata_arg1 hmx, removeCalldata_arg2 hmy] at h
   exact h
 
@@ -2071,7 +2476,8 @@ abbrev FullLifecyclePost (d poolFuel calleeFuel : Nat)
   world7 pAddr (W 2) = W 1 ∧ world7 pAddr (W 3) = W 1 ∧
   world7 pAddr (shareSlot H bob.toNat) = W 1
 
-private theorem rfc0024_full_lifecycle_from_mid
+private theorem rfc0024_full_lifecycle_from_mid {poolCode : List UInt8}
+    (hP : ImplementsPool poolCode)
     (d poolFuel calleeFuel : Nat)
     (pAddr xAddr yAddr deployer alice bob origin : Addr) (H : List UInt8 → Word)
     (code : Addr → List UInt8) (gas : List CallRecord → Nat → Word)
@@ -2079,7 +2485,7 @@ private theorem rfc0024_full_lifecycle_from_mid
     (hpx : pAddr ≠ xAddr) (hpy : pAddr ≠ yAddr) (hxy : xAddr ≠ yAddr)
     (hp0 : pAddr ≠ 0) (ha0 : alice ≠ 0) (hb0 : bob ≠ 0)
     (hap : alice ≠ pAddr) (hbp : bob ≠ pAddr) (hab : alice ≠ bob)
-    (hE0 : ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+    (hE0 : ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
       [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat] H code world0 w0 2000)
     (hrx0 : w0.pool.rx = 1100) (hry0 : w0.pool.ry = 9094) (htot0 : w0.pool.total = 1000)
     (hshA0 : w0.pool.shares alice.toNat = 1000) (hshB0 : w0.pool.shares bob.toNat = 0)
@@ -2099,10 +2505,10 @@ private theorem rfc0024_full_lifecycle_from_mid
   have haK : alice.toNat ∈ K := by simp [K]
   have hbK : bob.toNat ∈ K := by simp [K]
   -- Stage 1a: Bob approves 91 Y
-  have hE1 : ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+  have hE1 : ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
       K H code world1
       (exchangeNext pAddr xAddr yAddr w0 ⟨0#256, approveCalldata pAddr 91, bob, origin, yAddr, H⟩) 2000 :=
-    exchange_step_preserves d poolFuel calleeFuel 2000 pAddr xAddr yAddr
+    exchange_step_preserves_of_pool hP d poolFuel calleeFuel 2000 pAddr xAddr yAddr
       TokenCorrect.roots TokenAltCorrect.rootsAlt K H code _ gas world0 w0 hE0
       (approve_y_admitted rfl rfl rfl (by decide) hbK hpK) hpool (by omega) htok
   have hw1Eq := exchangeNext_approveY (pAddr := pAddr) (xAddr := xAddr) (yAddr := yAddr)
@@ -2112,7 +2518,7 @@ private theorem rfc0024_full_lifecycle_from_mid
   let w1 : Spec.Pool.World := { w0 with ly := { w0.ly with
     allow := fun o => if o = bob.toNat then Spec.Ledger.upd (w0.ly.allow o) pAddr.toNat 91 else w0.ly.allow o } }
   -- Stage 1b: Bob calls addLiquidity(10, 11, 91)
-  have haddSet := apply_add (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
+  have haddSet := apply_add hP (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
     (call := ⟨0#256, addLiquidityCalldata 10 11 91, bob, origin, pAddr, H⟩) (gas := gas)
     (s := 10) (maxX := 11) (maxY := 91) hE1 rfl rfl hbK hbp rfl
     (by decide) (by decide) (by decide) hpool htok
@@ -2146,7 +2552,7 @@ private theorem rfc0024_full_lifecycle_from_mid
     · simp [Spec.Ledger.upd, hap', hab', hbxA0]
     · simp [Spec.Ledger.upd, hap', hab', hbyA0]
   obtain ⟨o2, ho2, hrx2, hry2, htot2, hshA2, hshB2, hbxP2, hbyP2, hbxB2, hbyB2, hbxA2, hbyA2⟩ := haddStep
-  unfold PoolOpSettled at haddSet
+  unfold PoolOpSettledOf at haddSet
   dsimp only at haddSet
   rw [ho2] at haddSet
   dsimp only at haddSet
@@ -2157,7 +2563,7 @@ private theorem rfc0024_full_lifecycle_from_mid
   have hw2Eq : world2 = world2' := by simp only [world2, txAdd]; rw [htxAddEq]; rfl
   rw [← hw2Eq] at htxAddEq hE2
   -- Stage 2: Bob calls removeLiquidity(10, 11, 91) → reverts
-  have hremRevSet := apply_remove (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
+  have hremRevSet := apply_remove hP (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
     (call := ⟨0#256, removeLiquidityCalldata 10 11 91, bob, origin, pAddr, H⟩) (gas := gas)
     (s := 10) (minX := 11) (minY := 91) hE2 rfl rfl hbK hbp rfl
     (by decide) (by decide) (by decide) hpool htok
@@ -2166,18 +2572,18 @@ private theorem rfc0024_full_lifecycle_from_mid
     dsimp only
     simp only [hrx2, hry2, htot2, hshB2, Spec.Pool.CAP]
     rw [if_neg (by decide), if_neg (by decide), if_pos (by decide)]
-  unfold PoolOpSettled at hremRevSet
+  unfold PoolOpSettledOf at hremRevSet
   dsimp only at hremRevSet
   rw [hremNone] at hremRevSet
   obtain ⟨htxRemRev, hw3Eq⟩ := hremRevSet
   -- Stage 3: Bob calls removeLiquidity(10, 11, 90) → succeeds
-  have hE3 : ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+  have hE3 : ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
       K H code world3 o2.world 2000 := by
-    change ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+    change ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
       K H code (MTx.post world2 _) o2.world 2000
     rw [hw3Eq]
     exact hE2
-  have hremOkSet := apply_remove (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
+  have hremOkSet := apply_remove hP (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
     (call := ⟨0#256, removeLiquidityCalldata 10 11 90, bob, origin, pAddr, H⟩) (gas := gas)
     (s := 10) (minX := 11) (minY := 90) hE3 rfl rfl hbK hbp rfl
     (by decide) (by decide) (by decide) hpool htok
@@ -2210,7 +2616,7 @@ private theorem rfc0024_full_lifecycle_from_mid
     · simp [Spec.Ledger.upd, hap', hab', hbxA2]
     · simp [Spec.Ledger.upd, hap', hab', hbyA2]
   obtain ⟨o4, ho4, hrx4, hry4, htot4, hshA4, hshB4, hbxP4, hbyP4, hbxB4, hbyB4, hbxA4, hbyA4⟩ := hremStep
-  unfold PoolOpSettled at hremOkSet
+  unfold PoolOpSettledOf at hremOkSet
   dsimp only at hremOkSet
   rw [ho4] at hremOkSet
   dsimp only at hremOkSet
@@ -2249,11 +2655,11 @@ private theorem rfc0024_full_lifecycle_from_mid
         (∀ a ∈ K, world5' pAddr (shareSlot H a) = W 0) ∧
         world5' xAddr (balSlot H TokenCorrect.roots pAddr.toNat) = W 0 ∧
         world5' yAddr (balSlot H TokenAltCorrect.rootsAlt pAddr.toNat) = W 0 ∧
-        ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K H code world5' o5.world 2000 ∧
+        ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt K H code world5' o5.world 2000 ∧
         o5.world.pool.rx = 0 ∧ o5.world.pool.ry = 0 ∧ o5.world.pool.total = 0 ∧
         (∀ a, o5.world.pool.shares a = 0) := by
     intro cFin hkF haF hcF hvF hcdF
-    have hfin := final_withdrawal d poolFuel calleeFuel 2000 pAddr xAddr yAddr
+    have hfin := final_withdrawal_of_pool hP d poolFuel calleeFuel 2000 pAddr xAddr yAddr
       TokenCorrect.roots TokenAltCorrect.rootsAlt K code cFin gas world4 o4.world o5
       (hkF ▸ hE4) haF (hcF ▸ haK) (hcF ▸ hap) hvF
       (by rw [hcdF]; exact removeCalldata_sel 1000 1100 9095)
@@ -2272,7 +2678,7 @@ private theorem rfc0024_full_lifecycle_from_mid
   have hw5Eq : world5 = world5' := by simp only [world5, txFinal]; rw [htxFinalEq]; rfl
   rw [← hw5Eq] at htxFinalEq hw5_2 hw5_3 hw5_4 hw5_sh hw5_bxP hw5_byP hE5
   -- Stage 5a: Bob approves (1, 1)
-  have hE6 := exchange_history d poolFuel calleeFuel 2000 pAddr xAddr yAddr
+  have hE6 := exchange_history_of_pool hP d poolFuel calleeFuel 2000 pAddr xAddr yAddr
     TokenCorrect.roots TokenAltCorrect.rootsAlt K H code gas world5 o5.world
     [ ⟨0#256, approveCalldata pAddr 1, bob, origin, xAddr, H⟩,
       ⟨0#256, approveCalldata pAddr 1, bob, origin, yAddr, H⟩ ]
@@ -2303,7 +2709,7 @@ private theorem rfc0024_full_lifecycle_from_mid
     simp only [w6, runExchangeSpec_cons, runExchangeSpec_nil]
     rw [hw6b, hw6a]
   -- Stage 5b: Bob re-seeds (1, 1)
-  have hreseedSet := apply_seed (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
+  have hreseedSet := apply_seed hP (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
     (call := ⟨0#256, seedCalldata 1 1, bob, origin, pAddr, H⟩) (gas := gas)
     (ax := 1) (ay := 1) hE6 rfl rfl hbK hbp rfl (by decide) (by decide) (by omega) htok
   have hbxP5 : o5.world.lx.bal pAddr.toNat = 0 := hE5.poolInv.rx.symm.trans hrx5
@@ -2326,7 +2732,7 @@ private theorem rfc0024_full_lifecycle_from_mid
     refine ⟨_, rfl, rfl, rfl, ?_⟩
     simp [Spec.Pool.credit, Spec.Ledger.upd, hsh5]
   obtain ⟨o7, ho7, hrx7, hry7, hshB7⟩ := hreseedStep
-  unfold PoolOpSettled at hreseedSet
+  unfold PoolOpSettledOf at hreseedSet
   dsimp only at hreseedSet
   rw [ho7] at hreseedSet
   dsimp only at hreseedSet
@@ -2359,6 +2765,36 @@ private theorem rfc0024_full_lifecycle_from_mid
    pool balances, reserves, `totalShares`, and every `sharesOf` slot reach `0`;
 5. Bob approves `(1, 1)` and re-seeds via `seed(1, 1)` → returns `1`, reserves `(1, 1)`, Bob holds
    `1` share. -/
+theorem example_rfc0024_full_lifecycle_of_build {B : ExchangeBuild} (hB : B.Implements)
+    (d createFuel poolFuel calleeFuel : Nat)
+    (pAddr xAddr yAddr deployer alice bob origin : Addr) (H : List UInt8 → Word)
+    (gas : List CallRecord → Nat → Word)
+    (hpx : pAddr ≠ xAddr) (hpy : pAddr ≠ yAddr) (hxy : xAddr ≠ yAddr)
+    (hp0 : pAddr ≠ 0) (hx0 : xAddr ≠ 0) (hy0 : yAddr ≠ 0)
+    (hd0 : deployer ≠ 0) (ha0 : alice ≠ 0) (hb0 : bob ≠ 0)
+    (hdp : deployer ≠ pAddr) (hap : alice ≠ pAddr) (hbp : bob ≠ pAddr)
+    (hda : deployer ≠ alice) (hdb : deployer ≠ bob) (hab : alice ≠ bob)
+    (hPD : PoolDistinct H [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat])
+    (hDX : Distinct H TokenCorrect.roots [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat])
+    (hDY : Distinct H TokenAltCorrect.rootsAlt [pAddr.toNat, deployer.toNat, alice.toNat, bob.toNat])
+    (hcf : 200 ≤ createFuel) (hpool : 5000 ≤ poolFuel) (htok : 2000 ≤ calleeFuel) :
+    let dep := deployExchangeOf B.poolCreation createFuel B.tokenCreation B.tokenAltCreation
+      ⟨0#256, [], deployer, origin, xAddr, H⟩
+      ⟨0#256, [], deployer, origin, yAddr, H⟩
+      ⟨0#256, [], deployer, origin, pAddr, H⟩
+      deployer deployer 10000 20000 xAddr yAddr
+    let world0 := runMTxs (d + 1) dep.code gas poolFuel calleeFuel dep.world
+      (rfc0024SetupCalls pAddr xAddr yAddr deployer alice bob origin H)
+    FullLifecyclePost d poolFuel calleeFuel pAddr xAddr yAddr deployer alice bob origin H
+      dep.code gas world0 := by
+  obtain ⟨w0, hE0, hrx0, hry0, htot0, hshA0, hshB0, hbxP0, hbyP0, hbxA0, hbyA0, hbxB0, hbyB0, halX0, -⟩ :=
+    rfc0024_setup_state hB d createFuel poolFuel calleeFuel pAddr xAddr yAddr deployer alice bob origin H gas
+      hpx hpy hxy hp0 hx0 hy0 hd0 ha0 hb0 hdp hap hbp hda hdb hab hPD hDX hDY hcf hpool htok
+  exact rfc0024_full_lifecycle_from_mid hB.pool d poolFuel calleeFuel pAddr xAddr yAddr deployer alice bob origin H
+    _ gas _ w0 hpx hpy hxy hp0 ha0 hb0 hap hbp hab hE0
+    hrx0 hry0 htot0 hshA0 hshB0 hbxP0 hbyP0 hbxA0 hbyA0 hbxB0 hbyB0 halX0 hpool htok
+
+/-- `example_rfc0024_full_lifecycle_of_build` for the default-profile builds. -/
 theorem example_rfc0024_full_lifecycle
     (d createFuel poolFuel calleeFuel : Nat)
     (pAddr xAddr yAddr deployer alice bob origin : Addr) (H : List UInt8 → Word)
@@ -2380,13 +2816,10 @@ theorem example_rfc0024_full_lifecycle
     let world0 := runMTxs (d + 1) dep.code gas poolFuel calleeFuel dep.world
       (rfc0024SetupCalls pAddr xAddr yAddr deployer alice bob origin H)
     FullLifecyclePost d poolFuel calleeFuel pAddr xAddr yAddr deployer alice bob origin H
-      dep.code gas world0 := by
-  obtain ⟨w0, hE0, hrx0, hry0, htot0, hshA0, hshB0, hbxP0, hbyP0, hbxA0, hbyA0, hbxB0, hbyB0, halX0, -⟩ :=
-    rfc0024_setup_state d createFuel poolFuel calleeFuel pAddr xAddr yAddr deployer alice bob origin H gas
-      hpx hpy hxy hp0 hx0 hy0 hd0 ha0 hb0 hdp hap hbp hda hdb hab hPD hDX hDY hcf hpool htok
-  exact rfc0024_full_lifecycle_from_mid d poolFuel calleeFuel pAddr xAddr yAddr deployer alice bob origin H
-    _ gas _ w0 hpx hpy hxy hp0 ha0 hb0 hap hbp hab hE0
-    hrx0 hry0 htot0 hshA0 hshB0 hbxP0 hbyP0 hbxA0 hbyA0 hbxB0 hbyB0 halX0 hpool htok
+      dep.code gas world0 :=
+  example_rfc0024_full_lifecycle_of_build defaultBuild_implements d createFuel poolFuel calleeFuel
+    pAddr xAddr yAddr deployer alice bob origin H gas hpx hpy hxy hp0 hx0 hy0 hd0 ha0 hb0 hdp hap
+    hbp hda hdb hab hPD hDX hDY hcf hpool htok
 
 /-- Shared postcondition for `example_rfc0024_seed_cap_boundary` starting from the approved world. -/
 abbrev SeedCapPost (d poolFuel calleeFuel : Nat)
@@ -2410,13 +2843,14 @@ abbrev SeedCapPost (d poolFuel calleeFuel : Nat)
   (world2 xAddr (balSlot H TokenCorrect.roots pAddr.toNat)).toNat = Spec.Pool.CAP ∧
   (world2 yAddr (balSlot H TokenAltCorrect.rootsAlt pAddr.toNat)).toNat = 1
 
-private theorem rfc0024_seed_cap_from_approved
+private theorem rfc0024_seed_cap_from_approved {poolCode : List UInt8}
+    (hP : ImplementsPool poolCode)
     (d poolFuel calleeFuel : Nat)
     (pAddr xAddr yAddr alice origin : Addr) (H : List UInt8 → Word)
     (code : Addr → List UInt8) (gas : List CallRecord → Nat → Word)
     (world1 : Addr → Storage) (w1 : Spec.Pool.World)
     (hp0 : pAddr ≠ 0) (ha0 : alice ≠ 0) (hap : alice ≠ pAddr)
-    (hE1 : ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+    (hE1 : ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
       [pAddr.toNat, alice.toNat] H code world1 w1 2000)
     (htot1 : w1.pool.total = 0)
     (hshA1 : w1.pool.shares alice.toNat = 0)
@@ -2433,7 +2867,7 @@ private theorem rfc0024_seed_cap_from_approved
   have hpK : pAddr.toNat ∈ K := by simp [K]
   have haK : alice.toNat ∈ K := by simp [K]
   -- Step 1: `seed(CAP + 1, 1)` reverts
-  have hoverSet := apply_seed (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
+  have hoverSet := apply_seed hP (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
     (call := ⟨0#256, seedCalldata (Spec.Pool.CAP + 1) 1, alice, origin, pAddr, H⟩) (gas := gas)
     (ax := Spec.Pool.CAP + 1) (ay := 1) hE1 rfl rfl haK hap rfl
     (by decide) (by decide) (by omega) htok
@@ -2442,18 +2876,18 @@ private theorem rfc0024_seed_cap_from_approved
     unfold Spec.Pool.step
     dsimp only
     rw [if_pos (Or.inl (by decide))]
-  unfold PoolOpSettled at hoverSet
+  unfold PoolOpSettledOf at hoverSet
   dsimp only at hoverSet
   rw [hoverNone] at hoverSet
   obtain ⟨htxOver, hpostOver⟩ := hoverSet
   -- Step 2: `seed(CAP, 1)` succeeds
-  have hE1' : ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+  have hE1' : ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
       K H code (txOver.post world1) w1 2000 := by
-    change ExchangeState pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
+    change ExchangeStateOf poolCode pAddr xAddr yAddr TokenCorrect.roots TokenAltCorrect.rootsAlt
       K H code (MTx.post world1 _) w1 2000
     rw [hpostOver]
     exact hE1
-  have hcapSet := apply_seed (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
+  have hcapSet := apply_seed hP (d := d) (poolFuel := poolFuel) (calleeFuel := calleeFuel)
     (call := ⟨0#256, seedCalldata Spec.Pool.CAP 1, alice, origin, pAddr, H⟩) (gas := gas)
     (ax := Spec.Pool.CAP) (ay := 1) hE1' rfl rfl haK hap rfl
     cap_lt_wordLimit (by decide) (by omega) htok
@@ -2477,7 +2911,7 @@ private theorem rfc0024_seed_cap_from_approved
     · simp [Spec.Ledger.upd, hbxP1]
     · simp [Spec.Ledger.upd, hbyP1]
   obtain ⟨o2, ho2, hrx2, hry2, htot2, hshA2, hbxP2, hbyP2⟩ := hcapStep
-  unfold PoolOpSettled at hcapSet
+  unfold PoolOpSettledOf at hcapSet
   dsimp only at hcapSet
   rw [ho2] at hcapSet
   dsimp only at hcapSet
@@ -2500,7 +2934,7 @@ on both tokens:
 * `seed(CAP + 1, 1)` returns `.revert []` with unchanged multi-contract storage;
 * `seed(CAP, 1)` returns `toBytes (W CAP)` with reserves `(CAP, 1)`, `totalShares = CAP`,
   `sharesOf(alice) = CAP`, pool X balance `CAP`, and pool Y balance `1`. -/
-theorem example_rfc0024_seed_cap_boundary
+theorem example_rfc0024_seed_cap_boundary_of_build {B : ExchangeBuild} (hB : B.Implements)
     (d createFuel poolFuel calleeFuel : Nat)
     (pAddr xAddr yAddr alice origin : Addr) (H : List UInt8 → Word)
     (gas : List CallRecord → Nat → Word)
@@ -2511,7 +2945,7 @@ theorem example_rfc0024_seed_cap_boundary
     (hDX : Distinct H TokenCorrect.roots [pAddr.toNat, alice.toNat])
     (hDY : Distinct H TokenAltCorrect.rootsAlt [pAddr.toNat, alice.toNat])
     (hcf : 200 ≤ createFuel) (hpool : 5000 ≤ poolFuel) (htok : 2000 ≤ calleeFuel) :
-    let dep := deployExchange createFuel Runtimes.tokenCreation Runtimes.tokenAltCreation
+    let dep := deployExchangeOf B.poolCreation createFuel B.tokenCreation B.tokenAltCreation
       ⟨0#256, [], alice, origin, xAddr, H⟩
       ⟨0#256, [], alice, origin, yAddr, H⟩
       ⟨0#256, [], alice, origin, pAddr, H⟩
@@ -2528,7 +2962,7 @@ theorem example_rfc0024_seed_cap_boundary
     exact Ne.symm hap'
   have hpK : pAddr.toNat ∈ K := by simp [K]
   have haK : alice.toNat ∈ K := by simp [K]
-  have hlife := exchange_lifecycle_token_tokenAlt d createFuel poolFuel calleeFuel K H
+  have hlife := exchange_lifecycle_token_tokenAlt_of_build hB d createFuel poolFuel calleeFuel K H
     pAddr xAddr yAddr alice alice (2 ^ 113) (2 ^ 113)
     ⟨0#256, [], alice, origin, xAddr, H⟩
     ⟨0#256, [], alice, origin, yAddr, H⟩
@@ -2562,7 +2996,7 @@ theorem example_rfc0024_seed_cap_boundary
       { ly₀ with allow := fun o => if o = alice.toNat then Spec.Ledger.upd (ly₀.allow o) pAddr.toNat (2 ^ 113) else ly₀.allow o }⟩ := by
     simp only [w1, runExchangeSpec_cons, runExchangeSpec_nil]
     rw [hw1b, hw1a]
-  exact rfc0024_seed_cap_from_approved d poolFuel calleeFuel pAddr xAddr yAddr alice origin H
+  exact rfc0024_seed_cap_from_approved hB.pool d poolFuel calleeFuel pAddr xAddr yAddr alice origin H
     _ gas _ w1 hp0 ha0 hap hlife.1
     (by rw [hw1Eq]; rfl) (by rw [hw1Eq]; rfl)
     (by rw [hw1Eq]; simp [lx₀, Spec.Ledger.upd, Ne.symm hap'])
@@ -2572,5 +3006,29 @@ theorem example_rfc0024_seed_cap_boundary
     (by rw [hw1Eq]; simp [Spec.Ledger.upd])
     (by rw [hw1Eq]; simp [Spec.Ledger.upd])
     hpool htok
+
+/-- `example_rfc0024_seed_cap_boundary_of_build` for the default-profile builds. -/
+theorem example_rfc0024_seed_cap_boundary
+    (d createFuel poolFuel calleeFuel : Nat)
+    (pAddr xAddr yAddr alice origin : Addr) (H : List UInt8 → Word)
+    (gas : List CallRecord → Nat → Word)
+    (hpx : pAddr ≠ xAddr) (hpy : pAddr ≠ yAddr) (hxy : xAddr ≠ yAddr)
+    (hp0 : pAddr ≠ 0) (hx0 : xAddr ≠ 0) (hy0 : yAddr ≠ 0)
+    (ha0 : alice ≠ 0) (hap : alice ≠ pAddr)
+    (hPD : PoolDistinct H [pAddr.toNat, alice.toNat])
+    (hDX : Distinct H TokenCorrect.roots [pAddr.toNat, alice.toNat])
+    (hDY : Distinct H TokenAltCorrect.rootsAlt [pAddr.toNat, alice.toNat])
+    (hcf : 200 ≤ createFuel) (hpool : 5000 ≤ poolFuel) (htok : 2000 ≤ calleeFuel) :
+    let dep := deployExchange createFuel Runtimes.tokenCreation Runtimes.tokenAltCreation
+      ⟨0#256, [], alice, origin, xAddr, H⟩
+      ⟨0#256, [], alice, origin, yAddr, H⟩
+      ⟨0#256, [], alice, origin, pAddr, H⟩
+      alice alice (2 ^ 113) (2 ^ 113) xAddr yAddr
+    let world1 := runMTxs (d + 1) dep.code gas poolFuel calleeFuel dep.world
+      [ ⟨0#256, approveCalldata pAddr (2 ^ 113), alice, origin, xAddr, H⟩,
+        ⟨0#256, approveCalldata pAddr (2 ^ 113), alice, origin, yAddr, H⟩ ]
+    SeedCapPost d poolFuel calleeFuel pAddr xAddr yAddr alice origin H dep.code gas world1 :=
+  example_rfc0024_seed_cap_boundary_of_build defaultBuild_implements d createFuel poolFuel calleeFuel
+    pAddr xAddr yAddr alice origin H gas hpx hpy hxy hp0 hx0 hy0 ha0 hap hPD hDX hDY hcf hpool htok
 
 end BarchanVerify.Proof.ExchangeLifecycle
