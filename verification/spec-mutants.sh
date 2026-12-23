@@ -802,6 +802,8 @@ if [[ kernel-skipped =~ $only ]]; then
     die "Lean refuses a module that skips its kernel, so the control proves nothing: $(<"$work/skipped/lean.log")"
   if LEAN_PATH=$work/skipped leanchecker Skipped >"$work/skipped/replay.log" 2>&1; then
     echo "FAIL kernel-skipped: leanchecker accepts a proof of False" >"$work/kernel-skipped.out"
+  elif ! grep -q "while replaying declaration 'impossible" "$work/skipped/replay.log"; then
+    echo "FAIL kernel-skipped: leanchecker fails for another reason: $(<"$work/skipped/replay.log")" >"$work/kernel-skipped.out"
   else
     echo "ok   kernel-skipped: leanchecker refuses a proof of False that Lean accepts without axioms" >"$work/kernel-skipped.out"
   fi

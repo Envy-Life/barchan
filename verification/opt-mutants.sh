@@ -273,8 +273,12 @@ EOF
     if (cd "$kernel" && LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-2}" lake build BarchanVerify.Proof.TokenOptCorrect >"$work/kernel-mut.log" 2>&1); then
       echo "FAIL kernel-tokenOpt-mutated: KERNEL ACCEPTED mutated NOT at 0x3bd" >>"$work/kernel-check.out"
       kfail=$((kfail + 1))
+    elif at=$(grep -oE 'error: BarchanVerify/Proof/TokenOpt[A-Za-z]*\.lean:[0-9]+' "$work/kernel-mut.log"); then
+      echo "ok   kernel-tokenOpt-mutated: kernel rejects mutated NOT at 0x3bd (${at%%$'\n'*})" >>"$work/kernel-check.out"
     else
-      echo "ok   kernel-tokenOpt-mutated: kernel rejects mutated NOT at 0x3bd" >>"$work/kernel-check.out"
+      echo "FAIL kernel-tokenOpt-mutated: the build failed without an error in a proof about these bytes" >>"$work/kernel-check.out"
+      cat "$work/kernel-mut.log" >&2
+      kfail=$((kfail + 1))
     fi
     cp "$work/TokenOptBytes.orig" "$kernel/BarchanVerify/TokenOptBytes.lean"
     cp "$work/TokenOptDecode.orig" "$kernel/BarchanVerify/Proof/TokenOptDecode.lean"
