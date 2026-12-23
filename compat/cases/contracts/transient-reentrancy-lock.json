@@ -1,0 +1,120 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/transient-reentrancy-lock",
+  "title": "A transient lock stops reentry and frees itself",
+  "capability": "contracts.transient-storage",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "enter sets the lock, then calls the peer. The attacking peer reenters, the inner require fails with Error(\"Reentrancy attempt\"), and the revert data bubbles through both frames, so slot 0 stays 0. The other peer returns, the lock is cleared and slot 0 becomes 1 and then 2 in the next transaction.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "transient-reentrancy-lock.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan state is persistent only; it has no transient storage (DATA3)."
+      }
+    },
+    "Bad": {
+      "reference": {
+        "source": "transient-reentrancy-lock.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "Good": {
+      "reference": {
+        "source": "transient-reentrancy-lock.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Bad",
+      "from": "a",
+      "args": [
+        true
+      ],
+      "types": "(bool)"
+    },
+    {
+      "deploy": "Good",
+      "from": "a",
+      "args": [
+        false
+      ],
+      "types": "(bool)"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "enter(address)",
+      "args": [
+        "@Bad"
+      ],
+      "expect": {
+        "status": "revert",
+        "reason": "Reentrancy attempt",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "enter(address)",
+      "args": [
+        "@Good"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "enter(address)",
+      "args": [
+        "@Good"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002"
+          }
+        }
+      }
+    }
+  ]
+}

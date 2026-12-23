@@ -1,0 +1,108 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/immutables-owner",
+  "title": "An immutable is set in the constructor and read from code, not storage",
+  "capability": "contracts.immutables",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The immutable owner is written into the runtime code when creation ends, so the getter returns a while slot 0 belongs to count, the only state variable. counted() is 0 after creation. set then makes slot 0 equal 1, which counted() returns.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "immutables-owner.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "immutables-owner.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "differs": {
+    "status": "partial",
+    "reason": "There are no immutables: the interface matches, but the owner occupies slot 0 instead of the runtime code (LANG3).",
+    "at": [
+      {"step": 0, "observable": "storage", "observed": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111"}}},
+      {"step": 3, "observable": "storage", "observed": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111", "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000001"}}},
+      {"step": 4, "observable": "storage", "observed": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111"}}}
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "b",
+      "signature": "owner()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@a"
+          ]
+        },
+        "logs": []
+      },
+      "note": "A sender other than a, so that returning the sender fails."
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "counted()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "b",
+      "signature": "set()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "counted()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    }
+  ]
+}

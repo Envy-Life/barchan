@@ -1,0 +1,867 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/liquidity-reversed",
+  "title": "Seeding, adding and removing liquidity round in the pool's favor with the tokens in the other order",
+  "capability": "exchange.liquidity",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "The seed mints 1000 shares. After the 906 swap (1100, 9094), 10 shares cost ceil(10 * 1100 / 1000) = 11 of the first token and ceil(10 * 9094 / 1000) = 91 of the second, so a maximum of 10 of the first token or of 90 of the second refuses the join, and so does either maximum at 2^112, above the largest amount. It gives 1111, 9185 and 1010 shares. 505 shares pay floor(505 * 1111 / 1010) = 555 of the first token and floor(505 * 9185 / 1010) = 4592 of the second, so a minimum of 556 of the first token or 4593 of the second refuses the burn, alone or beside the other's exact one. That leaves 556, 4593 and 505 shares. b then adds 10 shares twice, on top of its 10: ceil(5560 / 505) = 12 of the first token and ceil(45930 / 505) = 91 of the second, then ceil(5680 / 515) = 12 of the first token and ceil(46840 / 515) = 91 of the second, for 30 of 525 shares. Burning 20 pays floor(11600 / 525) = 22 of the first token and floor(95500 / 525) = 181 of the second. Burning b's last 10 of 505 pays floor(5580 / 505) = 11 of the first token and floor(45940 / 505) = 90 of the second. a's 495 are then all shares and pay all of 547 and 4504. b seeds 7 and 5 again, and 7 more shares cost exactly 7 and 5, with nothing to round up. An empty pool, new or drained, takes only a seed, of two positive amounts, and a pool with shares takes none. Nobody adds or burns 0 shares, or burns more than its own. A pool needs two different tokens, neither at the zero address.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "Y": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../tests/fixtures/pool/real-pool.txt"
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "liquidity-reversed.SCENARIO",
+  "pins": [
+    {
+      "line": "deploy P a X X",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "deploy P a zero Y",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "deploy P a X zero",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "add-liquidity P a 10 100 100",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "0",
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "remove-liquidity P a 1 0 0",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "swap-x-for-y P a 100 0",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "swap-y-for-x P a 100 0",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "seed P a 0 10000",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "seed P a 1000 0",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "0",
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "seed P a 1000 10000",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1000"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "swap-x-for-y P a 100 906",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "906"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1100",
+                "9094"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "seed P b 1 1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "add-liquidity P b 0 1000 1000",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "add-liquidity P b 10 11 90",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1100",
+                "9094"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "add-liquidity P b 10 10 91",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1100",
+                "9094"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "add-liquidity P b 10 5192296858534827628530496329220096 91",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1100",
+                "9094"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "add-liquidity P b 10 11 5192296858534827628530496329220096",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1100",
+                "9094"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "add-liquidity P b 10 11 91",
+      "expect": {
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "11",
+            "91"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1111",
+                "9185"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1010"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "10"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "remove-liquidity P b 11 0 0",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "remove-liquidity P b 0 0 0",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "remove-liquidity P c 1 0 0",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "remove-liquidity P a 505 556 0",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "remove-liquidity P a 505 0 4593",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "remove-liquidity P a 505 556 4592",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "remove-liquidity P a 505 555 4593",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1111",
+                "9185"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1010"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "remove-liquidity P a 505 555 4592",
+      "expect": {
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "555",
+            "4592"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "556",
+                "4593"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "505"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "495"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "add-liquidity P b 10 1000 1000",
+      "occurrence": 0,
+      "expect": {
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "12",
+            "91"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "568",
+                "4684"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "515"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "20"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "add-liquidity P b 10 1000 1000",
+      "occurrence": 1,
+      "expect": {
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "12",
+            "91"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "580",
+                "4775"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "525"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "30"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "remove-liquidity P b 20 0 0",
+      "expect": {
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "22",
+            "181"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "558",
+                "4594"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "505"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "10"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "remove-liquidity P b 10 11 90",
+      "expect": {
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "11",
+            "90"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "547",
+                "4504"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "495"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "remove-liquidity P a 495 547 4504",
+      "expect": {
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "547",
+            "4504"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "0",
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "add-liquidity P b 1 1000 1000",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "seed P b 7 5",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "7",
+                "5"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "7"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "7"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "add-liquidity P b 7 7 5",
+      "expect": {
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "7",
+            "5"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "14",
+                "10"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "14"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "14"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

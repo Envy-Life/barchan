@@ -1,0 +1,30 @@
+// The vault: five bases from two files, with each override and super call of the Solidity original.
+
+import { Guarded, Owned } from "multi-file-inheritance.policy.barchan";
+import { Ledger, Loyalty, Taxed } from "multi-file-inheritance.ledger.barchan";
+
+contract Vault is Guarded, Taxed, Loyalty {
+    constructor(first: address, guard: address, supply: uint256, bps: uint256)
+        Taxed(bps) Ledger(first, supply) Guarded(guard) Owned(first)
+    {
+        require(bps <= 10000);
+    }
+
+    fn allowed(who: address) internal view override(Guarded, Owned) -> bool {
+        return super.allowed(who);
+    }
+
+    fn beforeMove(to: address) internal view override {
+        super.beforeMove(to);
+        require(paused() == 0);
+    }
+
+    fn fee(from: address, amount: uint256) internal view override(Taxed, Loyalty) -> uint256 {
+        return from == owner() ? 0 : super.fee(from, amount);
+    }
+
+    fn transferOwnership(next: address) public override {
+        super.transferOwnership(next);
+        appoint(address(0));
+    }
+}

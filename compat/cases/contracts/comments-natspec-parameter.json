@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/comments-natspec-parameter",
+  "title": "A NatSpec comment must name existing parameters",
+  "capability": "contracts.source.comments",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Ordinary comments are ignored, but NatSpec comments are checked: @param y documents a parameter that does not exist, DocstringParsingError 3881.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "comments-natspec-parameter.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Comments are plain text: `///` has no tags, so a @param that names nothing is accepted (DX2)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "3881"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/generated-sources",
+  "title": "The compiler reports the utility source it generated",
+  "capability": "tooling.debug-data",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Using the compiler, output description: generatedSources holds one Yul file named #utility.yul. Its id shares the numbering of the input files, so after input 0 it is 1. Decoding an array argument needs its abi_decode functions.",
+  "components": {
+    "C": {
+      "reference": {"source": "generated-sources.sol", "contract": "Decoder"},
+      "gap": {"status": "missing", "reason": "The Foundry artifact maps shared code to the whole CONTRACT file instead of reporting a generated source, and a program's artifact maps everything to the published Yul, which it lists as an ordinary source (DX2)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/evm/deployedBytecode/generatedSources/0/language", "equals": "Yul"},
+    {"of": "C", "pointer": "/evm/deployedBytecode/generatedSources/0/name", "equals": "#utility.yul"},
+    {"of": "C", "pointer": "/evm/deployedBytecode/generatedSources/0/id", "equals": 1},
+    {"of": "C", "pointer": "/evm/deployedBytecode/generatedSources/0/contents", "contains": "abi_decode"}
+  ]
+}

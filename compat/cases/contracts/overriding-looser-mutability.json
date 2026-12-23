@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-looser-mutability",
+  "title": "An override cannot loosen state mutability",
+  "capability": "contracts.inheritance.overriding",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "view may be overridden by view or pure only. Overriding it with a nonpayable function is TypeError 6959.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overriding-looser-mutability.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "overriding-looser-mutability.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "6959",
+    "barchan": "`f` overrides a function that is `view`"
+  }
+}

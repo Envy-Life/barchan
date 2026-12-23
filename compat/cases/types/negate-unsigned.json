@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/negate-unsigned",
+  "title": "Unary minus does not apply to an unsigned integer",
+  "capability": "types.integers.add-sub-mul",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Since 0.8.0 unary negation exists only for signed integers. TypeChecker.cpp reports a unary operator that does not apply as 4907.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "negate-unsigned.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "negate-unsigned.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "4907",
+    "barchan": "`-` does not apply to `uint8`"
+  }
+}

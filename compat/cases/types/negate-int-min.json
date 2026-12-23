@@ -1,0 +1,161 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/negate-int-min",
+  "title": "Unary minus on the smallest int256",
+  "capability": "types.integers.add-sub-mul",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "-x is 0 - x. -(-5) = 5. type(int256).min = -2^255 and 2^255 does not fit, so checked mode panics with 0x11, while unchecked { -x == x } holds. -(-2^64) = 2^64 and -(2^128) = -2^128 carry across the 64-bit and 128-bit halves.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "negate-int-min.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "negate-int-min.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "negate(int256)",
+      "args": [
+        "-5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "negate(int256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819967"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "negate(int256)",
+      "args": [
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "negateUnchecked(int256)",
+      "args": [
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "negate(int256)",
+      "args": [
+        "-18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "18446744073709551616"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "negate(int256)",
+      "args": [
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-340282366920938463463374607431768211456"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "negateUnchecked(int256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-5"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "negateUnchecked(int256)",
+      "args": [
+        "-340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "340282366920938463463374607431768211456"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

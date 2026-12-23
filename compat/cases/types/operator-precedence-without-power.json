@@ -1,0 +1,220 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/operator-precedence-without-power",
+  "title": "Operators bind in the documented order",
+  "capability": "types.operators.precedence",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "With a = 2, b = 3, c = 4: a + b * c = 14. 1 << a + 1 = 8 because + binds tighter than <<. c | a ^ 6 & b: 6 & 3 = 2, 2 ^ 2 = 0, 4 | 0 = 4. With 5, 3, 12 they are 5 + 36 = 41, 1 << 6 = 64 and 12 | (5 ^ 2) = 12 | 7 = 15. Equal precedence groups to the left: with 10, 3, 2, a - b - c = 5, a / b * c = 6, a % b * c = 2 and a << b >> c = 80 >> 2 = 20. Unary minus comes first: -3 - -2 = -1 and -3 * 2 = -6. true || false && false = true because && binds tighter than ||. !true == false is true because ! comes first. a + 1 > b compares after the sum and before ==: with a = 3, b = 3 it is true, and == t gives true. a & b == c is (a & b) == c: 3 & 3 = 3 is not 1, so false. With a = 2, b = 3, c = 2: 3 > 3 is false, and 2 & 3 = 2 == 2 is true. a < b ? b : a + 10 adds only in the last arm.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "operator-precedence-without-power.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "operator-precedence-without-power.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "values(uint256,uint256,uint256)",
+      "args": [
+        "2",
+        "3",
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256)",
+          "values": [
+            "14",
+            "8",
+            "4"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "values(uint256,uint256,uint256)",
+      "args": [
+        "5",
+        "3",
+        "12"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256)",
+          "values": [
+            "41",
+            "64",
+            "15"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "left(uint256,uint256,uint256)",
+      "args": [
+        "10",
+        "3",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "5",
+            "6",
+            "2",
+            "20"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "minus(int256,int256)",
+      "args": [
+        "3",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256,int256)",
+          "values": [
+            "-1",
+            "-6"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "logic(bool,bool,uint256,uint256,uint256)",
+      "args": [
+        true,
+        false,
+        "3",
+        "3",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool)",
+          "values": [
+            true,
+            true,
+            true,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "logic(bool,bool,uint256,uint256,uint256)",
+      "args": [
+        true,
+        false,
+        "2",
+        "3",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool)",
+          "values": [
+            true,
+            true,
+            false,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "choose(uint256,uint256)",
+      "args": [
+        "1",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "choose(uint256,uint256)",
+      "args": [
+        "5",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "15"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "choose(uint256,uint256)",
+      "args": [
+        "2",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "12"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+import { ConfiguredToken } from "configured-token.barchan";
+
+/// Moves whole tokens only.
+contract EighteenToken is ConfiguredToken {
+    constructor(holder: address, whole: uint256) ConfiguredToken(18, 1e18, holder, whole) {}
+
+    fn before_move(to: address, value: uint256) internal view override {
+        super.before_move(to, value);
+        require(value % 1e18 == 0);
+    }
+}

@@ -1,0 +1,94 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-string",
+  "title": "A string is inline up to 31 bytes and hashed beyond",
+  "capability": "contracts.storage-layout.bytes-and-string",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "\"abc\" is left-aligned in slot 0 with 2 * 3 = 6 in the lowest byte. A 34-byte string puts 2 * 34 + 1 = 69 in slot 0 and its bytes from keccak256(0), the last two left-aligned in the second data slot. Going back to the short string clears both data slots.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-string.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A state field is one word or a mapping to one word, in declarations and in programs; strings in storage are DATA3."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(string)",
+      "args": [
+        "abc"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x6162630000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(string)",
+      "args": [
+        "0123456789abcdef0123456789abcdefXY"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000045",
+            "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563": "0x3031323334353637383961626364656630313233343536373839616263646566",
+            "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e564": "0x5859000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(string)",
+      "args": [
+        "abc"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x6162630000000000000000000000000000000000000000000000000000000006",
+            "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e564": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    }
+  ]
+}

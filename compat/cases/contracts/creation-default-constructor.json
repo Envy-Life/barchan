@@ -1,0 +1,89 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/creation-default-constructor",
+  "title": "A contract without a constructor starts with zero storage",
+  "capability": "contracts.inheritance.constructors",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Without a constructor the contract assumes the default one, constructor() {}. Every state variable has its zero initial value until set writes 5 to slot 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "creation-default-constructor.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "creation-default-constructor.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

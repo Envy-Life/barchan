@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overloading-external-clash",
+  "title": "Overloads must differ in their external types",
+  "capability": "contracts.overloading",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "B value and address value both encode as address in the ABI, so the two overloads have one external signature. ContractLevelChecker.cpp reports TypeError 9914.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overloading-external-clash.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Two functions of a Barchan contract cannot share a name, in a declaration or in a program (DATA1)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9914"
+  }
+}

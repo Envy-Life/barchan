@@ -1,0 +1,14 @@
+// A setter whose limit a derived contract may change.
+
+abstract contract Base {
+    storage current: uint256;
+
+    fn limit() internal view virtual -> uint256 { return 10; }
+
+    fn set(v: uint256) external {
+        require(v < limit());
+        current = v;
+    }
+
+    fn value() external view -> uint256 { return current; }
+}

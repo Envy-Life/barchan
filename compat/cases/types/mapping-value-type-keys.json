@@ -1,0 +1,158 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/mapping-value-type-keys",
+  "title": "Integer, bool, bytesN, enum and nested mapping keys",
+  "capability": "types.mappings.keys",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "KeyType can be any built-in value type or an enum. A value lies at keccak256(key . slot) with the key padded to a word: an integer with its sign, bytes4 with zeros on the right. The positions come from cast index. Each write is read back under its own key only.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mapping-value-type-keys.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "mapping-value-type-keys.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "store()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0xf23d4b714875675258ebbef46fa1aad863948bdc43105ca29e9b04c50cb960e1": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x14eba0ec85384043a69b67f2ec1616440420c7e3cf88e2e534c1920e4485a67b": "0x0000000000000000000000000000000000000000000000000000000000000002",
+            "0xe90b7bceb6e7df5418fb78d8ee546e97c83a08bbccc01a0644d599ccd2a7c2e0": "0x0000000000000000000000000000000000000000000000000000000000000003",
+            "0xd0c16b22edb3dbdacec85c050bd064631f9695216527da0e71532ddec7a644a6": "0x0000000000000000000000000000000000000000000000000000000000000004",
+            "0xabd6e7cb50984ff9c2f3e18a2660c3353dadf4e3291deeb275dae2cd1e44fe05": "0x0000000000000000000000000000000000000000000000000000000000000005",
+            "0x6713696b89a802bea3765e2746e2eaee262cb654f350a8a82f64a10f5ef7e5a4": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get(uint256,int64,bool,bytes4,uint8,uint8)",
+      "args": [
+        "1606938044258990275541962092341162602522202993782792835301376",
+        "-3",
+        true,
+        "0x12345678",
+        "1",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256,uint256,uint256)",
+          "values": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get(uint256,int64,bool,bytes4,uint8,uint8)",
+      "args": [
+        "0",
+        "3",
+        false,
+        "0x00345678",
+        "0",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256,uint256,uint256)",
+          "values": [
+            "0",
+            "0",
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get(uint256,int64,bool,bytes4,uint8,uint8)",
+      "args": [
+        "1606938044258990275542302374708083540985666368390224603512832",
+        "-4",
+        true,
+        "0x12340000",
+        "1",
+        "8"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256,uint256,uint256)",
+          "values": [
+            "0",
+            "0",
+            "3",
+            "0",
+            "5",
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "b",
+      "signature": "get(uint256,int64,bool,bytes4,uint8,uint8)",
+      "args": [
+        "1606938044258990275541962092341162602522202993782792835301376",
+        "-3",
+        true,
+        "0x12345678",
+        "1",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256,uint256,uint256)",
+          "values": [
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

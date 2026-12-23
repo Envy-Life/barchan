@@ -1,0 +1,85 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/receive-absent",
+  "title": "A contract without receive or fallback rejects plain transfers",
+  "capability": "contracts.receive",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "With neither receive nor a payable fallback the contract cannot receive Ether through a regular call, so a transfer of 1 wei reverts with empty data and the balance stays 0. Empty calldata without value reverts too, since nothing matches it. The contract itself works: set(5) stores 5, and a transfer after it changes nothing.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "receive-absent.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "receive-absent.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x",
+      "value": "1",
+      "expect": {
+        "status": "revert",
+        "balances": {
+          "C": "0"
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x",
+      "value": "1",
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        },
+        "balances": {
+          "C": "0"
+        }
+      }
+    }
+  ]
+}

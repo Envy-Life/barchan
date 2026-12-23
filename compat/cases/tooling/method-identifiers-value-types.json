@@ -1,0 +1,20 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/method-identifiers-value-types",
+  "title": "The selector of a function over value types uses their canonical names",
+  "capability": "tooling.method-identifiers",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification, Function Selector: the first four bytes of the Keccak-256 hash of describe(uint8,int16,bytes4,address,uint8), from `cast sig`. The enum counts as uint8 and the results do not count. A deployable contract has both codes.",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-interface.sol", "contract": "Described"},
+      "barchan": {"program": "abi-interface.barchan"}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/evm/methodIdentifiers", "equals": {"describe(uint8,int16,bytes4,address,uint8)": "f60af532"}},
+    {"of": "C", "pointer": "/evm/bytecode/object", "present": true},
+    {"of": "C", "pointer": "/evm/deployedBytecode/object", "present": true}
+  ]
+}

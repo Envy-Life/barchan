@@ -1,0 +1,6 @@
+contract C {
+    fn f() external pure -> uint8 {
+        let x: uint8 = 255 + 1;
+        return x;
+    }
+}

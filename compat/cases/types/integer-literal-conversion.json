@@ -1,0 +1,46 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/integer-literal-conversion",
+  "title": "Literals convert to any type that holds them",
+  "capability": "types.conversions.integer-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "uint8 a = 12 and uint32 b = 1234 are fine. 255 fits uint8 and -128 fits int8. The largest uint256 is written as 2**256 - 1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "integer-literal-conversion.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no **, so 2 ** 256 - 1 must be written out or as uint256.max. types/integer-literal-types covers the other literals."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8,uint32,uint8,int8,uint256)",
+          "values": [
+            "12",
+            "1234",
+            "255",
+            "-128",
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          ]
+        }
+      }
+    }
+  ]
+}

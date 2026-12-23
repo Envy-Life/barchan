@@ -1,0 +1,6 @@
+contract C {
+    fn fib(n: uint256) public pure -> uint256 {
+        if n < 2 { return n; }
+        return fib(n - 1) + fib(n - 2);
+    }
+}

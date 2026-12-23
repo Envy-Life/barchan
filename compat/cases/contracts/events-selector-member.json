@@ -1,0 +1,43 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/events-selector-member",
+  "title": "event.selector is the default topic",
+  "capability": "contracts.event-members",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "E.selector is keccak256(\"E(address,uint256)\"), computed with cast, the same value the log carries as topic 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "events-selector-member.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program can return bytes32, but an event can only be emitted: it is no value and has no members (DATA1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "topic()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes32)",
+          "values": [
+            "0xbdd4be579984a3856cd1022b131de0a9912cd0f746e727f0d0a56ef44cab8cc2"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

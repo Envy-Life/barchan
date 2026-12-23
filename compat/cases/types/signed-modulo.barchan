@@ -1,0 +1,5 @@
+contract C {
+    fn mod(a: int256, b: int256) external pure -> int256 {
+        return a % b;
+    }
+}

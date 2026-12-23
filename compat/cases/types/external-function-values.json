@@ -1,0 +1,69 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/external-function-values",
+  "title": "External function values, .address and .selector",
+  "capability": "types.function-types.external",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "An external function value is a contract address and a selector, encoded together as bytes24. ten() has selector 0x643ceff9 (first four bytes of keccak256(\"ten()\"), from cast sig). The value survives storage in a state variable and still calls ten.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "external-function-values.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no function value and no function ABI type (EVM2)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "parts()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bytes4,bool)",
+          "values": [
+            "true",
+            "0x643ceff9",
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "save()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "run()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "10"
+          ]
+        }
+      }
+    }
+  ]
+}

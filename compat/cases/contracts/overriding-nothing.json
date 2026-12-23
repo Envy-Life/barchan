@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-nothing",
+  "title": "override needs a base function to override",
+  "capability": "contracts.inheritance.overriding",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "C has no base with a function f. OverrideChecker.cpp reports TypeError 7792.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overriding-nothing.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "overriding-nothing.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7792",
+    "barchan": "`f` overrides nothing"
+  }
+}

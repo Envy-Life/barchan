@@ -1,0 +1,32 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/escrow-release-and-refund",
+  "title": "An escrow pays one deposit to the payee and refunds another to its depositor",
+  "capability": "applications.escrow",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "b sends 5 wei and the contract account Party sends 7, so the escrow holds 12. The depositor is msg.sender, so a refund of Party returns its 7 to Party, not to c, who paid for the call. Releasing b's deposit gives the payee 5. The escrow ends empty and owes nothing.",
+  "components": {
+    "Escrow": {
+      "reference": {"source": "escrow.sol", "contract": "Escrow"},
+      "gap": {"status": "missing", "reason": "A payable escrow is EVM1: Barchan has no payable entry points and cannot send ether."}
+    },
+    "Payee": {
+      "reference": {"source": "escrow.sol", "contract": "EscrowParty"},
+      "barchan": {"reference": true}
+    },
+    "Party": {
+      "reference": {"source": "escrow.sol", "contract": "EscrowParty"},
+      "barchan": {"reference": true}
+    }
+  },
+  "steps": [
+    {"deploy": "Payee", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Party", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Escrow", "from": "a", "types": "(address,address)", "args": ["@a", "@Payee"], "expect": {"status": "success", "logs": []}},
+    {"call": "Escrow", "from": "b", "signature": "fund()", "args": [], "value": "5", "expect": {"status": "success", "logs": [{"emitter": "Escrow", "event": "Funded(address indexed,uint256)", "args": ["@b", "5"]}], "output": "0x", "balances": {"Escrow": "5", "Party": "0", "Payee": "0"}}},
+    {"call": "Party", "from": "c", "signature": "fund(address)", "args": ["@Escrow"], "value": "7", "expect": {"status": "success", "logs": [{"emitter": "Escrow", "event": "Funded(address indexed,uint256)", "args": ["@Party", "7"]}], "output": "0x", "balances": {"Escrow": "12", "Party": "0", "Payee": "0"}, "views": [{"of": "Escrow", "signature": "deposits(address)", "args": ["@Party"], "returns": {"types": "(uint256)", "values": ["7"]}}, {"of": "Escrow", "signature": "deposits(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Escrow", "from": "a", "signature": "refund(address)", "args": ["@Party"], "expect": {"status": "success", "logs": [{"emitter": "Escrow", "event": "Refunded(address indexed,uint256)", "args": ["@Party", "7"]}], "output": "0x", "balances": {"Escrow": "5", "Party": "7", "Payee": "0"}}},
+    {"call": "Escrow", "from": "a", "signature": "release(address)", "args": ["@b"], "expect": {"status": "success", "logs": [{"emitter": "Escrow", "event": "Released(address indexed,address indexed,uint256)", "args": ["@b", "@Payee", "5"]}], "output": "0x", "balances": {"Escrow": "0", "Party": "7", "Payee": "5"}, "views": [{"of": "Escrow", "signature": "deposits(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Escrow", "signature": "deposits(address)", "args": ["@Party"], "returns": {"types": "(uint256)", "values": ["0"]}}]}}
+  ]
+}

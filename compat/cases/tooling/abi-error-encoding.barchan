@@ -1,0 +1,8 @@
+// A refusal carries no data in Barchan, so this only refuses where TestToken reverts with InsufficientBalance.
+
+contract TestToken {
+    fn transfer(to: address, amount: uint256) external pure -> bool {
+        require(amount == 0);
+        return true;
+    }
+}

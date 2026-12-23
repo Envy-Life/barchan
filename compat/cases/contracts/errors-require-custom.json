@@ -1,0 +1,62 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/errors-require-custom",
+  "title": "require accepts a custom error as its second argument",
+  "capability": "contracts.custom-errors",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "require(condition, TooLow(...)) reverts with the encoded error when the condition is false: the selector of TooLow(uint256) and the word 3. When it is true the call returns.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "errors-require-custom.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There are no custom errors, and require takes only a condition (DATA1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "check(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "revert",
+        "error": {
+          "signature": "TooLow(uint256)",
+          "args": [
+            "3"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "check(uint256)",
+      "args": [
+        "11"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "11"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

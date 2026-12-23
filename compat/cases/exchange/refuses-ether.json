@@ -1,0 +1,274 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/refuses-ether",
+  "title": "No function or constructor of the exchange takes ether",
+  "capability": "exchange.swap",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "None is payable, so each call reverts with one wei and succeeds without it. The swaps pay 906 and floor(99700 * 1100 / (9094000 + 99700)) = 11, leaving 1089 and 9194. 10 of 1000 shares cost ceil(10890 / 1000) = 11 and ceil(91940 / 1000) = 92, leaving 1100, 9286 and 1010 shares, and 10 of those pay floor(11000 / 1010) = 10 and floor(92860 / 1010) = 91.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "Y": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../tests/fixtures/pool/real-pool.txt"
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "refuses-ether.SCENARIO",
+  "pins": [
+    {
+      "line": "deploy X a a 1000000 value 1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "deploy Y a a 1000000 value 1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "deploy P a X Y value 1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "approve X a P 1000000 value 1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "approve Y a P 1000000 value 1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "transfer X a b 5 value 1",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer-from X a b a 5 value 1",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "5"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "seed P a 1000 10000 value 1",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "0",
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "swap-x-for-y P a 100 906 value 1",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "swap-y-for-x P a 100 10 value 1",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1100",
+                "9094"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "add-liquidity P a 10 11 92 value 1",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1089",
+                "9194"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "remove-liquidity P a 10 10 91 value 1",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1100",
+                "9286"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1010"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

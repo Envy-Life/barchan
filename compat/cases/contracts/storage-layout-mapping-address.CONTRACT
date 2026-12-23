@@ -1,0 +1,7 @@
+storage one: address => uint256 @ 0
+storage two: address => address => uint256 @ 1
+
+nonpayable fill(other: address) {
+    one[caller] = 5
+    two[caller][other] = 6
+}

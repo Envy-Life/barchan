@@ -1,0 +1,206 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/signed-modulo",
+  "title": "The remainder takes the sign of its left operand",
+  "capability": "types.integers.modulo",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The four examples of the reference: 5 % 2 = 1, 5 % -2 = 1, -5 % 2 = -1, -5 % -2 = -1. a % b = a - (a / b) * b: -2^255 % -1 = 0 without a panic, -2^255 % (2^255 - 1) = -1, (-2^128 - 1) % 2^64 = -1, (2^128 + 3) % -2^64 = 3 and (-2^64 - 7) % 2^128 is the left operand. Modulo by zero is Panic(0x12).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "signed-modulo.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "signed-modulo.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(int256,int256)",
+      "args": [
+        "5",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(int256,int256)",
+      "args": [
+        "5",
+        "-2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(int256,int256)",
+      "args": [
+        "-5",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(int256,int256)",
+      "args": [
+        "-5",
+        "-2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(int256,int256)",
+      "args": [
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "-1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(int256,int256)",
+      "args": [
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(int256,int256)",
+      "args": [
+        "-340282366920938463463374607431768211457",
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(int256,int256)",
+      "args": [
+        "340282366920938463463374607431768211459",
+        "-18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(int256,int256)",
+      "args": [
+        "-18446744073709551623",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-18446744073709551623"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(int256,int256)",
+      "args": [
+        "5",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    }
+  ]
+}

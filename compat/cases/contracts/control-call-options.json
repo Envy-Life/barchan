@@ -1,0 +1,63 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-call-options",
+  "title": "Call options send value and set gas",
+  "capability": "contracts.control.external-calls",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "feed forwards 10 of the 15 wei it receives and names a gas limit. The peer returns msg.value = 10 and keeps 10 wei, and the caller keeps 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-call-options.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "An `extern` call in a CONTRACT carries no value and no gas option, a program has no external calls, and neither has payable functions (EVM1)."
+      }
+    },
+    "Peer": {
+      "reference": {
+        "source": "control-call-options.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Peer",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "feed(address)",
+      "args": [
+        "@Peer"
+      ],
+      "value": "15",
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "10"
+          ]
+        },
+        "logs": [],
+        "balances": {
+          "C": "5",
+          "Peer": "10"
+        }
+      }
+    }
+  ]
+}

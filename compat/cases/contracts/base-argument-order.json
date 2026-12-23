@@ -1,0 +1,77 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/base-argument-order",
+  "title": "Base constructor arguments are evaluated in an order of the compiler's choice",
+  "capability": "contracts.inheritance.base-arguments",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The order in which the arguments of several bases are evaluated is not specified. 0.8.30 compiles them from the last base to the first, so it logs 2 and then 1. Barchan evaluates them in the order in which the constructor lists the bases: 1, 2. Both pass 10 to A in slot 0 and 20 to B in slot 1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "base-argument-order.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "base-argument-order.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A constructor evaluates its bases' arguments in the order it lists the bases (docs/language.md, Differences from Solidity), so it logs 1 before 2.",
+    "at": [
+      {
+        "step": 0,
+        "observable": "logs",
+        "observed": [
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "1"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "2"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "expect": {
+        "status": "success",
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "2"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "1"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000a",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000014"
+          }
+        }
+      }
+    }
+  ]
+}

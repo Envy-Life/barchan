@@ -1,0 +1,7 @@
+contract C {
+    storage final: uint256;
+
+    fn set(value: uint256) external { final = value; }
+
+    fn get() external view -> uint256 { return final; }
+}

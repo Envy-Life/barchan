@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/scoping-loop-variable",
+  "title": "A loop variable is not visible after its loop",
+  "capability": "contracts.control.scoping",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A variable declared in the head of a for loop is scoped to the loop, so its use after it is DeclarationError 7576.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "scoping-loop-variable.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "scoping-loop-variable.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7576",
+    "barchan": "unknown name `i`"
+  }
+}

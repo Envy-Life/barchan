@@ -1,0 +1,8 @@
+enum Choice { Left, Right, Straight, Still }
+
+contract C {
+    fn f() external pure -> Choice {
+        let c: Choice = 1;
+        return c;
+    }
+}

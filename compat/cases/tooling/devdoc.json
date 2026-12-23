@@ -1,0 +1,26 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/devdoc",
+  "title": "Developer documentation carries the title, author, details, parameters and results",
+  "capability": "tooling.natspec",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "NatSpec format, documentation output: version is 1 and kind is dev. @dev becomes details, @custom:audit keeps its name, methods are keyed by canonical signature and @param by parameter name. A named result is keyed by its name, which the tag repeats before its text. An undocumented tag is left out, so take(), whose comment is a notice, has no developer entry of its own. The state variable's @dev is under stateVariables.",
+  "components": {
+    "C": {
+      "reference": {"source": "natspec.sol", "contract": "Till"},
+      "gap": {"status": "missing", "reason": "Both languages have comments but no documentation tags, and no build output carries documentation (DX2)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/devdoc/version", "equals": 1},
+    {"of": "C", "pointer": "/devdoc/kind", "equals": "dev"},
+    {"of": "C", "pointer": "/devdoc/title", "equals": "A till"},
+    {"of": "C", "pointer": "/devdoc/author", "equals": "The conformance suite"},
+    {"of": "C", "pointer": "/devdoc/details", "equals": "Holds no ether"},
+    {"of": "C", "pointer": "/devdoc/custom:audit", "equals": "none"},
+    {"of": "C", "pointer": "/devdoc/methods/add(uint256)", "equals": {"details": "Reverts on overflow", "params": {"amount": "coins to add"}, "returns": {"total": "coins afterwards"}}},
+    {"of": "C", "pointer": "/devdoc/events/Added(uint256)", "equals": {"details": "Emitted once per call", "params": {"amount": "how many"}}},
+    {"of": "C", "pointer": "/devdoc/stateVariables/coins/details", "equals": "Starts at zero"}
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/modifiers-shared-guard",
+  "title": "A modifier with parameters guards two functions",
+  "capability": "contracts.modifiers",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "below(v, limit) runs before the body. small admits values under 10 and large under 100, so small(9) stores 9, small(10) reverts with empty data and leaves 9, large(10) stores 10 and large(100) reverts.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "modifiers-shared-guard.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has no modifiers; a function calls an internal guard function instead (LANG3). contracts/modifiers-only-owner covers the behavior of a guard."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "small(uint256)",
+      "args": [
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "small(uint256)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "large(uint256)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000a"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "large(uint256)",
+      "args": [
+        "100"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000a"
+          }
+        }
+      }
+    }
+  ]
+}

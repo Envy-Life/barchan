@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/custom-layout-out-of-range",
+  "title": "A base slot past the range of uint256 is refused",
+  "capability": "contracts.custom-layout",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The base slot must be in the range of uint256, and 2**256 is one past its maximum: TypeError 6753.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "custom-layout-out-of-range.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A storage root has 64 bits, so Barchan refuses 2**256 together with every slot from 2**64 up, which Solidity accepts. That shows nothing about the range of uint256 (DATA3)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "6753"
+  }
+}

@@ -1,0 +1,168 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-mapping",
+  "title": "address-keyed and nested mappings",
+  "capability": "types.mappings",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Every key maps to zero until written. Writes under one key or caller leave the others unchanged. The nested value for (a, b) differs from (b, a).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-mapping.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "address-mapping.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "balanceOf(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "update(uint256)",
+      "args": [
+        "100"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "b",
+      "signature": "update(uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "approve(address,uint256)",
+      "args": [
+        "@b",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "balanceOf(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "100"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "balanceOf(address)",
+      "args": [
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "balanceOf(address)",
+      "args": [
+        "@c"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "allowance(address,address)",
+      "args": [
+        "@a",
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "allowance(address,address)",
+      "args": [
+        "@b",
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    }
+  ]
+}

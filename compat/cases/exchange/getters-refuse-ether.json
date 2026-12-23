@@ -1,0 +1,197 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/getters-refuse-ether",
+  "title": "No getter of the exchange takes ether",
+  "capability": "exchange.swap",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "A getter is not payable, so a call that carries 1 wei reverts with no data. Without ether the supply is the 100 of the constructor and the pool names its two tokens.",
+  "components": {
+    "T": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    },
+    "P": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../tests/fixtures/pool/real-pool.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "T",
+      "from": "a",
+      "types": "(address,uint256)",
+      "args": [
+        "@a",
+        "100"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": [
+          {
+            "emitter": "T",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "0x0000000000000000000000000000000000000000",
+              "@a",
+              "100"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "deploy": "P",
+      "from": "a",
+      "types": "(address,address)",
+      "args": [
+        "@T",
+        "@b"
+      ]
+    },
+    {
+      "view": "T",
+      "from": "a",
+      "signature": "totalSupply()",
+      "args": [],
+      "value": "1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "T",
+      "from": "a",
+      "signature": "balanceOf(address)",
+      "args": [
+        "@a"
+      ],
+      "value": "1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "T",
+      "from": "a",
+      "signature": "allowance(address,address)",
+      "args": [
+        "@a",
+        "@b"
+      ],
+      "value": "1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "P",
+      "from": "a",
+      "signature": "tokenX()",
+      "args": [],
+      "value": "1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "P",
+      "from": "a",
+      "signature": "tokenY()",
+      "args": [],
+      "value": "1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "P",
+      "from": "a",
+      "signature": "reserves()",
+      "args": [],
+      "value": "1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "P",
+      "from": "a",
+      "signature": "totalShares()",
+      "args": [],
+      "value": "1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "P",
+      "from": "a",
+      "signature": "sharesOf(address)",
+      "args": [
+        "@a"
+      ],
+      "value": "1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "T",
+      "from": "a",
+      "signature": "totalSupply()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "100"
+          ]
+        }
+      }
+    },
+    {
+      "view": "P",
+      "from": "a",
+      "signature": "tokenX()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@T"
+          ]
+        }
+      }
+    },
+    {
+      "view": "P",
+      "from": "a",
+      "signature": "tokenY()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@b"
+          ]
+        }
+      }
+    }
+  ]
+}

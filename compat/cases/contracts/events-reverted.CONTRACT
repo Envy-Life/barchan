@@ -1,0 +1,8 @@
+storage value: uint256 @ 0
+event Set(v: uint256)
+
+nonpayable set(v: uint256) {
+    value = v
+    emit Set(v)
+    require v != 0
+}

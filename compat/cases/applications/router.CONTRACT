@@ -1,0 +1,26 @@
+# The Router of router.sol. The pool's quote and the vault's shares are the calls' results, so it needs no item.
+extern tokenX() -> (address)
+extern tokenY() -> (address)
+extern swapXForY(amountIn: uint256, minOut: uint256) -> (uint256)
+extern approve(spender: address, value: uint256) -> (bool)
+extern transferFrom(from: address, to: address, value: uint256) -> (bool)
+extern deposit(assets: uint256, receiver: address) -> (uint256)
+
+event Routed(by: address indexed, receiver: address indexed, paid: uint256, bought: uint256, shares: uint256)
+
+nonpayable swapAndDeposit(pool: address, vault: address, amountIn: uint256, minOut: uint256, receiver: address)
+    -> (uint256)
+{
+    let input = pool.tokenX()
+    let output = pool.tokenY()
+    let pulled = input.transferFrom(caller, this, amountIn)
+    require pulled == true
+    let allowed = input.approve(pool, amountIn)
+    require allowed == true
+    let bought = pool.swapXForY(amountIn, minOut)
+    let granted = output.approve(vault, bought)
+    require granted == true
+    let shares = vault.deposit(bought, receiver)
+    emit Routed(caller, receiver, amountIn, bought, shares)
+    return shares
+}

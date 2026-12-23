@@ -1,0 +1,6 @@
+item div_words(uint256, uint64) -> (uint256)
+
+pure div(a: uint256, d: uint64) -> (uint256) {
+    let q = div_words(a, d)
+    return q
+}

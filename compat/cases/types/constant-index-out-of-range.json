@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/constant-index-out-of-range",
+  "title": "A constant index beyond a fixed array",
+  "capability": "types.arrays",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Index 3 is outside 0 to 2 and known at compile time. TypeChecker.cpp reports it as 3383.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "constant-index-out-of-range.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "constant-index-out-of-range.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "3383",
+    "barchan": "index 3 is out of range for an array of length 3"
+  }
+}

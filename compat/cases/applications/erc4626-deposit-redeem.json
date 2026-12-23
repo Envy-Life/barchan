@@ -1,0 +1,28 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc4626-deposit-redeem",
+  "title": "ERC-4626 deposit and redeem at one asset per share",
+  "capability": "applications.erc4626",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "EIP-4626 with an empty vault: 100 assets buy 100 shares. Redeeming 40 of 100 shares over 100 assets pays 40, sent to b, and leaves 60 and 60. b holds no share allowance from a, so its redemption must revert. Withdrawing the last 60 assets burns the last 60 shares. The vault emits the share Transfer, the asset emits its own, then the vault emits Deposit(sender, owner, assets, shares) or Withdraw(sender, receiver, owner, assets, shares).",
+  "components": {
+    "Asset": {
+      "reference": {"source": "../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"},
+      "barchan": {"example": "token", "mir": "../../../tests/fixtures/token/real-token.txt"}
+    },
+    "Vault": {
+      "reference": {"source": "vault.sol", "contract": "Vault"},
+      "gap": {"status": "missing", "reason": "The ERC-4626 vault is LIB3. Its views call the asset: programs make no external calls (EVM2), and CONTRACT allows them only in nonpayable functions. A CONTRACT cannot declare `extern balanceOf` beside an endpoint of that name either, and the vault is a token that reads another. vault-rounding covers its arithmetic."}
+    }
+  },
+  "steps": [
+    {"deploy": "Asset", "from": "a", "types": "(address,uint256)", "args": ["@a", "1000"], "expect": {"status": "success", "logs": [{"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "1000"]}]}},
+    {"deploy": "Vault", "from": "a", "types": "(address,uint256)", "args": ["@Asset", "1000000"], "expect": {"status": "success", "logs": []}},
+    {"call": "Asset", "from": "a", "signature": "approve(address,uint256)", "args": ["@Vault", "100"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Asset", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Vault", "100"]}]}},
+    {"call": "Vault", "from": "a", "signature": "deposit(uint256,address)", "args": ["100", "@a"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["100"]}, "logs": [{"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Vault", "100"]}, {"emitter": "Vault", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "100"]}, {"emitter": "Vault", "event": "Deposit(address indexed,address indexed,uint256,uint256)", "args": ["@a", "@a", "100", "100"]}], "views": [{"of": "Vault", "signature": "totalAssets()", "args": [], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "Vault", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "Vault", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "Asset", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["900"]}}]}},
+    {"call": "Vault", "from": "a", "signature": "redeem(uint256,address,address)", "args": ["40", "@b", "@a"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["40"]}, "logs": [{"emitter": "Vault", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "40"]}, {"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@Vault", "@b", "40"]}, {"emitter": "Vault", "event": "Withdraw(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "@b", "@a", "40", "40"]}], "views": [{"of": "Vault", "signature": "totalAssets()", "args": [], "returns": {"types": "(uint256)", "values": ["60"]}}, {"of": "Vault", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["60"]}}, {"of": "Vault", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["60"]}}, {"of": "Asset", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["40"]}}]}},
+    {"call": "Vault", "from": "b", "signature": "redeem(uint256,address,address)", "args": ["1", "@b", "@a"], "expect": {"status": "revert", "views": [{"of": "Vault", "signature": "totalAssets()", "args": [], "returns": {"types": "(uint256)", "values": ["60"]}}, {"of": "Vault", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["60"]}}]}},
+    {"call": "Vault", "from": "a", "signature": "withdraw(uint256,address,address)", "args": ["60", "@a", "@a"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["60"]}, "logs": [{"emitter": "Vault", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "60"]}, {"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@Vault", "@a", "60"]}, {"emitter": "Vault", "event": "Withdraw(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "@a", "@a", "60", "60"]}], "views": [{"of": "Vault", "signature": "totalAssets()", "args": [], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Vault", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Asset", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["960"]}}]}}
+  ]
+}

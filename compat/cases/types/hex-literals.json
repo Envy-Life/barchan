@@ -1,0 +1,57 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/hex-literals",
+  "title": "hex\"...\" is the bytes of its digits",
+  "capability": "types.hex-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "hex\"0011_22_FF\" is four bytes 00 11 22 ff, and hex\"00112233\" hex\"44556677\" concatenates to 0x0011223344556677, as the reference states.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "hex-literals.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) and no hexadecimal string literal."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "single()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes)",
+          "values": [
+            "0x001122ff"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "joined()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes8)",
+          "values": [
+            "0x0011223344556677"
+          ]
+        }
+      }
+    }
+  ]
+}

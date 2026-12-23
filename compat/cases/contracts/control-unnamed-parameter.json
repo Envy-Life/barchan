@@ -1,0 +1,46 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-unnamed-parameter",
+  "title": "A parameter may be declared without a name",
+  "capability": "contracts.control.omitted-names",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The second parameter of func has a type but no name, which the language allows for an unused one. It keeps its place in the signature, so func(8, 9) returns the first argument, 8.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-omitted-names.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Every parameter needs a name, and `_` is refused as one; an unused named parameter is accepted (LANG2)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "func(uint256,uint256)",
+      "args": [
+        "8",
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "8"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

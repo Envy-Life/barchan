@@ -1,0 +1,52 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-inherited-json",
+  "title": "storageLayout lists inherited variables first",
+  "capability": "contracts.storage-layout.json",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Variables are listed in layout order with the base first, so supply of Base is at slot 0 and balances of C at slot 1. The mapping has the encoding \"mapping\".",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-inherited-json.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "storage-layout-inherited-json.barchan"
+      }
+    }
+  },
+  "outputs": [
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/0/label",
+      "equals": "supply"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/0/slot",
+      "equals": "0"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/1/label",
+      "equals": "balances"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/1/slot",
+      "equals": "1"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/2",
+      "present": false
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/types/t_mapping(t_address,t_uint256)/encoding",
+      "equals": "mapping"
+    }
+  ]
+}

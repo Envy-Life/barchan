@@ -1,0 +1,9 @@
+storage value: uint256 @ 0
+
+nonpayable f(mode: uint256) -> (uint256) {
+    if mode == 1 {
+        let inner = value
+        value = mode
+    }
+    return inner
+}

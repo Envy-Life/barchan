@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-to-payable-implicit",
+  "title": "address does not convert implicitly to address payable",
+  "capability": "types.address",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The conversion must be explicit via payable(...). TypeChecker.cpp reports an initializer whose type does not convert as 9574.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-to-payable-implicit.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is one address type and no payable distinction, because a program cannot send Ether (EVM1). So Barchan cannot make this check."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9574"
+  }
+}

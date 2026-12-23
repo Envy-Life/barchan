@@ -1,0 +1,5 @@
+contract Astray {
+    fn run() external {
+        continue;
+    }
+}

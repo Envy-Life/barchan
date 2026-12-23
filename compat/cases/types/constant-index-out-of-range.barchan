@@ -1,0 +1,6 @@
+contract C {
+    fn f() external pure -> uint256 {
+        let x: [uint256; 3] = [10, 20, 30];
+        return x[3];
+    }
+}

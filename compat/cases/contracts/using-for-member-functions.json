@@ -1,0 +1,45 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/using-for-member-functions",
+  "title": "using for attaches library and free functions as members",
+  "capability": "contracts.using-for",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "x.square() passes x as the first argument, and plus(3) passes the result before 3. For x = 5 this is 25 + 3 = 28.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "using-for-member-functions.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has libraries and free functions but calls them as Math.square(x) and plus(x, 3); LANG3 built no attached functions."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "28"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

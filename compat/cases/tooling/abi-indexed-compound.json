@@ -1,0 +1,19 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-indexed-compound",
+  "title": "An indexed array, struct or bytes is a hash of its contents",
+  "capability": "tooling.abi-event-encoding",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "ABI specification, Encoding of Indexed Event Parameters: an array is the concatenation of its padded elements without a length, a struct that of its members, each padded to 32 bytes, even a string, and bytes are taken as they are. For [1, 2], (-2, \"hi\") and 0x6869 the topics are the hashes of 1 and 2 as words, of 0xff…fe and \"hi\" padded on the right, and of the two bytes alone, each from `cast keccak`. The same text therefore hashes differently inside a struct and outside.",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-indexed-compound.sol", "contract": "Compounds"},
+      "gap": {"status": "missing", "reason": "An event field is a word: arrays, structs and bytes in events are DATA2."}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "fire(uint256[],(int16,string),bytes)", "args": [["1", "2"], ["-2", "hi"], "0x6869"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "C", "topics": ["0xe74f2aac7d79215909c1247258dbef45c0d7bf7d5f76449492c2e4dd6c0d6191", "0xe90b7bceb6e7df5418fb78d8ee546e97c83a08bbccc01a0644d599ccd2a7c2e0", "0xd654f4d04248ad15eec0e4d88e01881d80096edcac37d2c84e86304c647af09b", "0x7624778dedc75f8b322b9fa1632a610d40b85e106c7d9bf0e743a9ce291b9c6f"], "data": "0x"}]}}
+  ]
+}

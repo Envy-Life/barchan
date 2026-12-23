@@ -1,0 +1,218 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/ternary-lazy",
+  "title": "?: evaluates only the chosen arm and groups to the right",
+  "capability": "types.operators.ternary",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Only the chosen arm runs: choosing a over 1 / 0 does not panic, and choosing 1 / 0 is Panic(0x12). sign(x) is x > 0 ? 1 : (x < 0 ? -1 : 0). With a uint8 literal type, 255 + 1 is Panic(0x11).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "ternary-lazy.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "ternary-lazy.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "choose(bool,uint256,uint256)",
+      "args": [
+        true,
+        "4",
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "4"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "choose(bool,uint256,uint256)",
+      "args": [
+        false,
+        "4",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "choose(bool,uint256,uint256)",
+      "args": [
+        false,
+        "4",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sign(int256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sign(int256)",
+      "args": [
+        "-1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sign(int256)",
+      "args": [
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sign(int256)",
+      "args": [
+        "-340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sign(int256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sign(int256)",
+      "args": [
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "small(bool)",
+      "args": [
+        false
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "255"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "small(bool)",
+      "args": [
+        true
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    }
+  ]
+}

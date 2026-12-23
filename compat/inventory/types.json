@@ -1,0 +1,773 @@
+{
+  "schema": "barchan.compat-inventory/1",
+  "area": "types",
+  "sections": [
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#types",
+      "capabilities": [],
+      "note": "Introduces static typing; the behavior is in the sections below. Default values are covered by the cases that read unset state."
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#value-types",
+      "capabilities": [
+        "types.value-types"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#booleans",
+      "capabilities": [
+        "types.booleans"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#integers",
+      "capabilities": [
+        "types.integers"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#comparisons",
+      "capabilities": [
+        "types.integers.comparisons"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#bit-operations",
+      "capabilities": [
+        "types.integers.bit-operations"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#shifts",
+      "capabilities": [
+        "types.integers.shifts"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#addition-subtraction-and-multiplication",
+      "capabilities": [
+        "types.integers.add-sub-mul"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#division",
+      "capabilities": [
+        "types.integers.division"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#modulo",
+      "capabilities": [
+        "types.integers.modulo"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#exponentiation",
+      "capabilities": [
+        "types.integers.exponentiation"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#fixed-point-numbers",
+      "capabilities": [
+        "types.fixed-point"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#address",
+      "capabilities": [
+        "types.address"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#members-of-addresses",
+      "capabilities": [
+        "types.address.ether",
+        "types.address.low-level-calls",
+        "types.address.code"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#contract-types",
+      "capabilities": [
+        "types.contract-types"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#fixed-size-byte-arrays",
+      "capabilities": [
+        "types.fixed-bytes"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#address-literals",
+      "capabilities": [
+        "types.address-literals"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#rational-and-integer-literals",
+      "capabilities": [
+        "types.number-literals"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#string-literals-and-types",
+      "capabilities": [
+        "types.string-literals"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#unicode-literals",
+      "capabilities": [
+        "types.unicode-literals"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#hexadecimal-literals",
+      "capabilities": [
+        "types.hex-literals"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#enums",
+      "capabilities": [
+        "types.enums"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#user-defined-value-types",
+      "capabilities": [
+        "types.user-defined-value-types"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#function-types",
+      "capabilities": [
+        "types.function-types.internal",
+        "types.function-types.external"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#declaration-syntax",
+      "capabilities": [
+        "types.function-types.internal",
+        "types.function-types.external"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#conversions",
+      "capabilities": [
+        "types.function-types.conversions"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#members",
+      "capabilities": [
+        "types.function-types.external"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#value-stability-across-contract-updates",
+      "capabilities": [
+        "types.function-types.stability",
+        "types.function-types.external"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#examples",
+      "capabilities": [
+        "types.function-types.internal",
+        "types.function-types.external"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#reference-types",
+      "capabilities": [],
+      "note": "Introduces reference types; the behavior is in the data location, array, struct and mapping sections."
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#data-location",
+      "capabilities": [
+        "types.data-location"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#data-location-and-assignment-behavior",
+      "capabilities": [
+        "types.data-location.assignment"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#arrays",
+      "capabilities": [
+        "types.arrays"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#bytes-and-string-as-arrays",
+      "capabilities": [
+        "types.bytes-and-string"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#the-functions-bytes-concat-and-string-concat",
+      "capabilities": [
+        "types.concat"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#allocating-memory-arrays",
+      "capabilities": [
+        "types.memory-arrays"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#array-literals",
+      "capabilities": [
+        "types.array-literals"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#array-members",
+      "capabilities": [
+        "types.array-members"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#dangling-references-to-storage-array-elements",
+      "capabilities": [
+        "types.dangling-references"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#array-slices",
+      "capabilities": [
+        "types.array-slices"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#structs",
+      "capabilities": [
+        "types.structs"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#mapping-types",
+      "capabilities": [
+        "types.mappings",
+        "types.mappings.keys"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#iterable-mappings",
+      "capabilities": [
+        "types.iterable-mappings"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#operators",
+      "capabilities": [
+        "types.operators"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#ternary-operator",
+      "capabilities": [
+        "types.operators.ternary"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#compound-and-increment-decrement-operators",
+      "capabilities": [
+        "types.operators.compound"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#delete",
+      "capabilities": [
+        "types.operators.delete"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#order-of-precedence-of-operators",
+      "capabilities": [
+        "types.operators.precedence"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#conversions-between-elementary-types",
+      "capabilities": [],
+      "note": "Heading only; the rules are in the implicit and explicit conversion sections."
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#implicit-conversions",
+      "capabilities": [
+        "types.conversions.implicit"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#explicit-conversions",
+      "capabilities": [
+        "types.conversions.explicit"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#conversions-between-literals-and-elementary-types",
+      "capabilities": [],
+      "note": "Heading only; the rules are in the three sections below."
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#integer-types",
+      "capabilities": [
+        "types.conversions.integer-literals"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#index-34",
+      "capabilities": [
+        "types.conversions.fixed-bytes-literals"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/types.html#addresses",
+      "capabilities": [
+        "types.conversions.addresses"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#units-and-globally-available-variables",
+      "capabilities": [],
+      "note": "Page title; the behavior is in the sections below."
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#ether-units",
+      "capabilities": [
+        "types.globals.ether-units"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#time-units",
+      "capabilities": [
+        "types.globals.time-units"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#special-variables-and-functions",
+      "capabilities": [],
+      "note": "Introduces the global names; the behavior is in the sections below."
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#block-and-transaction-properties",
+      "capabilities": [
+        "types.globals.msg-sender",
+        "types.globals.transaction-context",
+        "types.globals.block-context",
+        "types.globals.gas"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#abi-encoding-and-decoding-functions",
+      "capabilities": [
+        "types.globals.abi-encode",
+        "types.globals.abi-decode"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#members-of-bytes",
+      "capabilities": [
+        "types.concat"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#members-of-string",
+      "capabilities": [
+        "types.concat"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#error-handling",
+      "capabilities": [
+        "types.globals.error-handling"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#mathematical-and-cryptographic-functions",
+      "capabilities": [
+        "types.globals.modular-arithmetic",
+        "types.globals.cryptography"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#members-of-address-types",
+      "capabilities": [
+        "types.address.ether",
+        "types.address.low-level-calls",
+        "types.address.code"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#contract-related",
+      "capabilities": [
+        "types.globals.this",
+        "types.globals.selfdestruct",
+        "types.contract-types"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#type-information",
+      "capabilities": [
+        "types.globals.type-information-integers",
+        "types.globals.type-information-contracts"
+      ]
+    },
+    {
+      "docs": "https://docs.soliditylang.org/en/v0.8.30/units-and-global-variables.html#reserved-keywords",
+      "capabilities": [
+        "types.globals.reserved-keywords"
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "types.value-types",
+      "title": "Value types are copied",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.booleans",
+      "title": "bool and its operators",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.integers",
+      "title": "Integer widths and their ABI ranges",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.integers.comparisons",
+      "title": "Integer comparisons",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.integers.bit-operations",
+      "title": "Bitwise operators on integers",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.integers.shifts",
+      "title": "Integer shifts",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.integers.add-sub-mul",
+      "title": "Checked and unchecked addition, subtraction and multiplication",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.integers.division",
+      "title": "Integer division",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.integers.modulo",
+      "title": "Integer remainder",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.integers.exponentiation",
+      "title": "Integer exponentiation",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.fixed-point",
+      "title": "Fixed point declarations",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.address",
+      "title": "address, address payable and their conversions",
+      "owner": "EVM1"
+    },
+    {
+      "id": "types.address.ether",
+      "title": "balance, transfer and send",
+      "owner": "EVM1"
+    },
+    {
+      "id": "types.address.low-level-calls",
+      "title": "call, delegatecall and staticcall",
+      "owner": "EVM2"
+    },
+    {
+      "id": "types.address.code",
+      "title": "code and codehash",
+      "owner": "EVM1"
+    },
+    {
+      "id": "types.contract-types",
+      "title": "Contract-typed values",
+      "owner": "LANG3"
+    },
+    {
+      "id": "types.fixed-bytes",
+      "title": "bytes1 to bytes32",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.address-literals",
+      "title": "Checksummed address literals",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.number-literals",
+      "title": "Rational and integer literals",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.string-literals",
+      "title": "String literals and escapes",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.unicode-literals",
+      "title": "Unicode literals",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.hex-literals",
+      "title": "Hexadecimal string literals",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.enums",
+      "title": "Enums",
+      "owner": "LANG2"
+    },
+    {
+      "id": "types.user-defined-value-types",
+      "title": "User-defined value types",
+      "owner": "LANG2"
+    },
+    {
+      "id": "types.function-types.internal",
+      "title": "Internal function values",
+      "owner": "LANG2"
+    },
+    {
+      "id": "types.function-types.external",
+      "title": "External function values and their members",
+      "owner": "EVM2"
+    },
+    {
+      "id": "types.function-types.conversions",
+      "title": "Function type conversions",
+      "owner": "LANG2"
+    },
+    {
+      "id": "types.function-types.stability",
+      "title": "Internal function values stay out of the ABI",
+      "owner": "LANG2"
+    },
+    {
+      "id": "types.data-location",
+      "title": "Explicit data locations",
+      "owner": "LANG2"
+    },
+    {
+      "id": "types.data-location.assignment",
+      "title": "Copy and reference assignment",
+      "owner": "DATA3"
+    },
+    {
+      "id": "types.arrays",
+      "title": "Fixed-size, dynamic and nested arrays",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.bytes-and-string",
+      "title": "bytes and string as arrays",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.concat",
+      "title": "bytes.concat and string.concat",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.memory-arrays",
+      "title": "Memory array allocation",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.array-literals",
+      "title": "Array literals",
+      "owner": "DATA1"
+    },
+    {
+      "id": "types.array-members",
+      "title": "length, push and pop",
+      "owner": "DATA3"
+    },
+    {
+      "id": "types.dangling-references",
+      "title": "Dangling storage references",
+      "owner": "DATA3"
+    },
+    {
+      "id": "types.array-slices",
+      "title": "Calldata slices",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.structs",
+      "title": "Structs",
+      "owner": "DATA3"
+    },
+    {
+      "id": "types.mappings",
+      "title": "Address-keyed and nested mappings",
+      "owner": "DATA3"
+    },
+    {
+      "id": "types.mappings.keys",
+      "title": "Mapping key types and getters",
+      "owner": "DATA3"
+    },
+    {
+      "id": "types.iterable-mappings",
+      "title": "Iteration over a mapping",
+      "owner": "DATA3"
+    },
+    {
+      "id": "types.operators",
+      "title": "The common type of two operands",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.operators.ternary",
+      "title": "The ternary operator",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.operators.compound",
+      "title": "Compound assignment, increment and decrement",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.operators.delete",
+      "title": "delete",
+      "owner": "DATA3"
+    },
+    {
+      "id": "types.operators.precedence",
+      "title": "Operator precedence",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.conversions.implicit",
+      "title": "Implicit conversions",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.conversions.explicit",
+      "title": "Explicit conversions",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.conversions.integer-literals",
+      "title": "Number literals as integers",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.conversions.fixed-bytes-literals",
+      "title": "Literals as bytesN",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.conversions.addresses",
+      "title": "Conversions to address",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.globals.ether-units",
+      "title": "Ether units",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.globals.time-units",
+      "title": "Time units",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.globals.msg-sender",
+      "title": "msg.sender",
+      "owner": "EVM1"
+    },
+    {
+      "id": "types.globals.transaction-context",
+      "title": "The rest of msg and tx",
+      "owner": "EVM1"
+    },
+    {
+      "id": "types.globals.block-context",
+      "title": "Block properties, blockhash and blobhash",
+      "owner": "EVM1"
+    },
+    {
+      "id": "types.globals.gas",
+      "title": "gasleft",
+      "owner": "EVM1"
+    },
+    {
+      "id": "types.globals.abi-encode",
+      "title": "ABI encoding functions",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.globals.abi-decode",
+      "title": "ABI decoding and its strictness",
+      "owner": "DATA2"
+    },
+    {
+      "id": "types.globals.error-handling",
+      "title": "assert, require and revert",
+      "owner": "DATA1"
+    },
+    {
+      "id": "types.globals.modular-arithmetic",
+      "title": "addmod and mulmod",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.globals.cryptography",
+      "title": "Hash functions and ecrecover",
+      "owner": "EVM2"
+    },
+    {
+      "id": "types.globals.this",
+      "title": "this",
+      "owner": "EVM1"
+    },
+    {
+      "id": "types.globals.selfdestruct",
+      "title": "selfdestruct",
+      "owner": "EVM1"
+    },
+    {
+      "id": "types.globals.type-information-integers",
+      "title": "type(T).min and max",
+      "owner": "LANG1"
+    },
+    {
+      "id": "types.globals.type-information-contracts",
+      "title": "type(C) and type(I) members",
+      "owner": "LANG3"
+    },
+    {
+      "id": "types.globals.reserved-keywords",
+      "title": "Reserved keywords",
+      "owner": "LANG1"
+    }
+  ]
+}

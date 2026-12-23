@@ -1,0 +1,17 @@
+// RegistryV1 of upgradeable.sol: total at slot 0, credits at slot 1.
+
+contract RegistryV1 {
+    storage private sum: uint256;
+    storage private credited: address => uint256;
+
+    event Credited(account: address indexed, value: uint256);
+
+    fn total() external view -> uint256 { return sum; }
+    fn credits(account: address) external view -> uint256 { return credited[account]; }
+
+    fn credit(value: uint256) external {
+        credited[caller] += value;
+        sum += value;
+        emit Credited(caller, value);
+    }
+}

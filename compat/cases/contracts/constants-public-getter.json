@@ -1,0 +1,43 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/constants-public-getter",
+  "title": "A public constant gets a getter",
+  "capability": "contracts.constants",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "public generates a function for a constant as for any state variable. FEE() takes no argument and returns 997.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "constants-take-no-slot.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A `const` is never part of the interface; an author writes a function that returns it (LANG3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "FEE()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "997"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+// C lists A before X, but A already comes after X.
+
+abstract contract X { }
+abstract contract A is X { }
+contract C is A, X { }

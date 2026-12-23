@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/linearization-impossible",
+  "title": "Bases must be listed from most base-like to most derived",
+  "capability": "contracts.inheritance.linearization",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "C asks for X to override A by listing A, X, but A is X asks for the opposite. This is the reference manual's example, TypeError 5005.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "linearization-impossible.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "linearization-impossible.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "5005",
+    "barchan": "these bases have no linear order"
+  }
+}

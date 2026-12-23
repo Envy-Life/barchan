@@ -1,0 +1,76 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/abi-encode-functions",
+  "title": "abi.encode, encodePacked, encodeWith* and encodeCall",
+  "capability": "types.globals.abi-encode",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "abi.encode(1, \"ab\") is the word 1, the offset 0x40, the length 2 and \"ab\" padded to a word. Packed, uint8 1, uint16 2 and \"ab\" are 01 0002 6162. transfer(address,uint256) has selector 0xa9059cbb; the three call encoders agree and give the selector and two words.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "abi-encode-functions.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2), so encoded data cannot be formed."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "standard()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes)",
+          "values": [
+            "0x0000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000026162000000000000000000000000000000000000000000000000000000000000"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "packed()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes)",
+          "values": [
+            "0x0100026162"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "calls(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes,bool,bool)",
+          "values": [
+            "0xa9059cbb00000000000000000000000011111111111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000005",
+            "true",
+            "true"
+          ]
+        }
+      }
+    }
+  ]
+}

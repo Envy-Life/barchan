@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/method-identifiers-overloads",
+  "title": "Overloads and compound types have distinct method identifiers",
+  "capability": "tooling.method-identifiers",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification: the signature uses canonical types, so a contract and address payable become address, an enum becomes uint8 and a struct becomes a parenthesized list. Three functions named set differ by their parameters. The selectors come from `cast sig`.",
+  "components": {
+    "C": {
+      "reference": {"source": "method-identifiers.sol", "contract": "Overloads"},
+      "gap": {"status": "missing", "reason": "Neither language has overloads, and no entry point takes a struct, an array or bytes (DATA1, DATA2). method-identifiers-value-types covers enums and narrow types."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/evm/methodIdentifiers/set(uint256)", "equals": "60fe47b1"},
+    {"of": "C", "pointer": "/evm/methodIdentifiers/set(address)", "equals": "2801617e"},
+    {"of": "C", "pointer": "/evm/methodIdentifiers/set(uint256,address)", "equals": "2f30c6f6"},
+    {"of": "C", "pointer": "/evm/methodIdentifiers/store((uint256,address)[],bytes,uint8[2])", "equals": "72e825f6"},
+    {"of": "C", "pointer": "/evm/methodIdentifiers/use(address,uint8,address)", "equals": "80d999f6"}
+  ]
+}

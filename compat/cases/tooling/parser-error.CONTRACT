@@ -1,0 +1,7 @@
+# The field's type is missing, as the `;` is in parser-error.sol.
+storage value @ 0
+
+view get() -> (uint256) {
+    let v = value
+    return v
+}

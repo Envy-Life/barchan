@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/visibility-private-from-derived",
+  "title": "A derived contract cannot name a private state variable",
+  "capability": "contracts.visibility",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Private state variables are not visible in derived contracts, so the name does not resolve: DeclarationError 7576, undeclared identifier.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "visibility-private-from-derived.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "visibility-private-from-derived.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7576",
+    "barchan": "`hidden` is private to"
+  }
+}

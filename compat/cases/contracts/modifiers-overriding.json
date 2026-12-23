@@ -1,0 +1,70 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/modifiers-overriding",
+  "title": "A derived contract overrides a virtual modifier",
+  "capability": "contracts.inheritance.modifier-overriding",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "f is defined in Base with the virtual modifier limit, and Derived overrides limit without redefining f. Derived.f uses the override: Base admits only x < 10, and Derived admits x < 100. f(50) reverts with empty data in Base and returns 50 in Derived.",
+  "components": {
+    "Base": {
+      "reference": {
+        "source": "modifiers-overriding.sol",
+        "contract": "Base"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has inheritance but no modifiers, so there is none to override (LANG3). contracts/overriding-inherited-guard gets the same behavior from a virtual function."
+      }
+    },
+    "Derived": {
+      "reference": {
+        "source": "modifiers-overriding.sol",
+        "contract": "Derived"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has inheritance but no modifiers, so there is none to override (LANG3). contracts/overriding-inherited-guard gets the same behavior from a virtual function."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "Base",
+      "from": "a"
+    },
+    {
+      "deploy": "Derived",
+      "from": "a"
+    },
+    {
+      "view": "Base",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "50"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "Derived",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "50"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "50"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

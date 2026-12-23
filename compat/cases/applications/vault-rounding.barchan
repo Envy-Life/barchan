@@ -1,0 +1,24 @@
+// The share arithmetic of an ERC-4626 vault. It makes no external call: the caller gives the totals.
+
+library Round {
+    fn down(a: uint256, b: uint256) pure -> uint256 { return a / b; }
+    fn up(a: uint256, b: uint256) pure -> uint256 { return a == 0 ? 0 : (a - 1) / b + 1; }
+}
+
+contract VaultRounding {
+    fn toShares(assets: uint256, supply: uint256, total: uint256) external pure -> uint256 {
+        return supply == 0 ? assets : Round.down(assets * supply, total);
+    }
+
+    fn toAssets(shares: uint256, supply: uint256, total: uint256) external pure -> uint256 {
+        return supply == 0 ? shares : Round.down(shares * total, supply);
+    }
+
+    fn costOfShares(shares: uint256, supply: uint256, total: uint256) external pure -> uint256 {
+        return supply == 0 ? shares : Round.up(shares * total, supply);
+    }
+
+    fn sharesForAssets(assets: uint256, supply: uint256, total: uint256) external pure -> uint256 {
+        return supply == 0 ? assets : Round.up(assets * supply, total);
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-do-while",
+  "title": "do-while runs its body before the test",
+  "capability": "contracts.control.structures",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "atLeastOnce(0) is 1 because do runs its body before the test, and atLeastOnce(3) is 3.",
+  "components": {
+    "C": {
+      "reference": {"source": "control-do-while.sol", "contract": "C"},
+      "gap": {"status": "missing", "reason": "There is no `do … while` (LANG2). `while true` with a `break` after the body does the same. contracts/control-loops covers the loops that a program has."}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a"},
+    {"view": "C", "from": "a", "signature": "atLeastOnce(uint256)", "args": ["0"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["1"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "atLeastOnce(uint256)", "args": ["3"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["3"]}, "logs": []}}
+  ]
+}

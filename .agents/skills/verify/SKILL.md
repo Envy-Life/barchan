@@ -29,7 +29,7 @@ target/debug/barchan test-artifacts "$scratch/counter" --oracle rattle/examples/
 cargo test --locked -- --ignored --skip full_toolchain::
 ```
 
-(Pass `--skip full_toolchain::` when Rattle and Lean are not installed so Cargo reports `4 filtered out` explicitly; omit `--skip` with the full toolchain to run all 118 ignored tests.)
+(Pass `--skip full_toolchain::` when Rattle and Lean are not installed so Cargo reports `4 filtered out` explicitly; omit `--skip` with the full toolchain to run all 120 ignored tests.)
 
 **Checked build.** Use the affected [example](../../../rattle/examples/) and its alternate when available. A fresh root prevents replay output from masking a build failure.
 

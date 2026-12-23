@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/internal-function-type-in-abi",
+  "title": "An internal function type cannot appear in the ABI",
+  "capability": "types.function-types.stability",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Internal values are tied to one bytecode, so \"internal function types cannot be used as parameters of external functions\". FunctionType::interfaceType fails and TypeChecker.cpp reports 4103.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "internal-function-type-in-abi.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no function type to expose."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "4103"
+  }
+}

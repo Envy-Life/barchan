@@ -1,0 +1,5 @@
+contract C {
+    fn f(a: uint8) external pure -> int16 {
+        return int16(a);
+    }
+}

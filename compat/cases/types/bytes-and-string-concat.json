@@ -1,0 +1,79 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/bytes-and-string-concat",
+  "title": "bytes.concat and string.concat",
+  "capability": "types.concat",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The result holds the arguments without padding: 0x0102 then bytes2 0xaabb then 0xff is 0x0102aabbff. \"foo\" + \"\" + \"bar\" is \"foobar\". Without arguments the result is empty.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "bytes-and-string-concat.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2), so there is nothing to concatenate."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "joinBytes(bytes,bytes2)",
+      "args": [
+        "0x0102",
+        "0xaabb"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes)",
+          "values": [
+            "0x0102aabbff"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "joinString(string,string)",
+      "args": [
+        "foo",
+        "bar"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(string)",
+          "values": [
+            "foobar"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "empty()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "0",
+            "0"
+          ]
+        }
+      }
+    }
+  ]
+}

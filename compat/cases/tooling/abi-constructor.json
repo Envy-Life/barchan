@@ -1,0 +1,35 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-constructor",
+  "title": "The JSON ABI describes the constructor's parameters first",
+  "capability": "tooling.abi-constructor",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification, JSON: a constructor has type, inputs and stateMutability, and neither name nor outputs. The specification fixes no order. metadata.rst says solc keeps a certain order since 0.5.12, which sorts by kind, so \"constructor\" comes before \"function\".",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-constructor.sol", "contract": "Founded"},
+      "barchan": {"contract": "abi-constructor.CONTRACT", "mir": "../../../tests/fixtures/word_math/real-word_math.txt"}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/abi/0/type", "equals": "constructor"},
+    {"of": "C", "pointer": "/abi/0/stateMutability", "equals": "nonpayable"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/name", "equals": "by"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/type", "equals": "address"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/name", "equals": "amount"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/type", "equals": "uint256"}
+  ],
+  "differs": {
+    "status": "partial",
+    "reason": "Barchan lists the constructor after the functions, so the first entry is the view function `value`, which has no inputs. The ABI specification fixes no order.",
+    "at": [
+      {"step": 0, "observable": "artifact", "observed": "function"},
+      {"step": 1, "observable": "artifact", "observed": "view"},
+      {"step": 2, "observable": "artifact", "observed": null},
+      {"step": 3, "observable": "artifact", "observed": null},
+      {"step": 4, "observable": "artifact", "observed": null},
+      {"step": 5, "observable": "artifact", "observed": null}
+    ]
+  }
+}

@@ -1,0 +1,10 @@
+struct Point { x: uint256, y: uint256 }
+
+contract C {
+    fn f(x: uint256) external pure -> (uint256, uint256) {
+        let p = Point { x: x, y: 2 };
+        let mut q = p;
+        q.x += 5;
+        return (p.x, q.x);
+    }
+}

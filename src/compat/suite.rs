@@ -343,6 +343,7 @@ fn directories(dir: &Path) -> Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compat::case::{Barchan, Component};
 
     #[test]
     fn paths_outside_the_suite_are_relative_to_it() {
@@ -425,8 +426,27 @@ mod tests {
 
     #[test]
     fn the_committed_suites_reconcile_with_their_inventories() {
-        let suite = Suite::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("compat/controls")).unwrap();
-        assert_eq!(suite.problems, []);
-        assert!(!suite.cases.is_empty());
+        for dir in ["compat", "compat/controls"] {
+            let suite = Suite::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir)).unwrap();
+            assert_eq!(suite.problems, [], "{dir}");
+            assert!(!suite.cases.is_empty(), "{dir}");
+        }
+    }
+
+    /// A match by a Solidity contract in the Barchan role would show nothing about Barchan.
+    #[test]
+    fn only_a_control_has_a_stand_in() {
+        let suite = Suite::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("compat")).unwrap();
+        for l in &suite.cases {
+            let stands = |c: &Component| matches!(c.barchan, Some(Barchan::Stand(_)));
+            assert!(!l.case.components.values().any(stands), "{}", l.case.id);
+        }
+    }
+
+    /// If a case was meant to change, `barchan compat --freeze` records it.
+    #[test]
+    fn the_committed_suite_equals_its_freeze() {
+        let suite = Suite::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("compat")).unwrap();
+        assert_eq!(suite.freeze.changes, [] as [&str; 0]);
     }
 }

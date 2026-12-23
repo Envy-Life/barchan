@@ -1,0 +1,38 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/escrow-rejects-invalid-calls",
+  "title": "An escrow rejects stray ether, wrong callers and a refund its recipient refuses",
+  "capability": "applications.escrow",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Solidity contracts: ether with empty calldata reverts when there is no receive or payable fallback function, and a function that is not payable reverts on ether. Funding nothing, refunding as anyone but the arbiter a and refunding a closed Party all fail a require without a message. The last fails after the deposit was cleared, so the 7 wei debt must return. Once Party opens, the same refund pays 7, and a second finds no deposit.",
+  "components": {
+    "Escrow": {
+      "reference": {"source": "escrow.sol", "contract": "Escrow"},
+      "gap": {"status": "missing", "reason": "A payable escrow is EVM1: Barchan has no payable entry points and cannot send ether."}
+    },
+    "Payee": {
+      "reference": {"source": "escrow.sol", "contract": "EscrowParty"},
+      "barchan": {"reference": true}
+    },
+    "Party": {
+      "reference": {"source": "escrow.sol", "contract": "EscrowParty"},
+      "barchan": {"reference": true}
+    }
+  },
+  "steps": [
+    {"deploy": "Payee", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Party", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Escrow", "from": "a", "types": "(address,address)", "args": ["@a", "@Payee"], "expect": {"status": "success", "logs": []}},
+    {"call": "Escrow", "from": "b", "calldata": "0x", "value": "1", "expect": {"status": "revert", "balances": {"Escrow": "0", "Party": "0", "Payee": "0"}}},
+    {"call": "Escrow", "from": "b", "signature": "fund()", "args": [], "expect": {"status": "revert"}},
+    {"call": "Party", "from": "c", "signature": "fund(address)", "args": ["@Escrow"], "value": "7", "expect": {"status": "success", "logs": [{"emitter": "Escrow", "event": "Funded(address indexed,uint256)", "args": ["@Party", "7"]}], "output": "0x", "balances": {"Escrow": "7", "Party": "0", "Payee": "0"}, "views": [{"of": "Escrow", "signature": "deposits(address)", "args": ["@Party"], "returns": {"types": "(uint256)", "values": ["7"]}}]}},
+    {"call": "Escrow", "from": "a", "signature": "release(address)", "args": ["@Party"], "value": "1", "expect": {"status": "revert", "balances": {"Escrow": "7", "Party": "0", "Payee": "0"}, "views": [{"of": "Escrow", "signature": "deposits(address)", "args": ["@Party"], "returns": {"types": "(uint256)", "values": ["7"]}}]}},
+    {"call": "Escrow", "from": "b", "signature": "refund(address)", "args": ["@Party"], "expect": {"status": "revert", "balances": {"Escrow": "7", "Party": "0", "Payee": "0"}, "views": [{"of": "Escrow", "signature": "deposits(address)", "args": ["@Party"], "returns": {"types": "(uint256)", "values": ["7"]}}]}},
+    {"call": "Party", "from": "a", "signature": "setOpen(bool)", "args": [false], "expect": {"status": "success", "logs": [], "output": "0x"}},
+    {"call": "Escrow", "from": "a", "signature": "refund(address)", "args": ["@Party"], "expect": {"status": "revert", "balances": {"Escrow": "7", "Party": "0", "Payee": "0"}, "views": [{"of": "Escrow", "signature": "deposits(address)", "args": ["@Party"], "returns": {"types": "(uint256)", "values": ["7"]}}]}},
+    {"call": "Party", "from": "a", "signature": "setOpen(bool)", "args": [true], "expect": {"status": "success", "logs": [], "output": "0x"}},
+    {"call": "Escrow", "from": "a", "signature": "refund(address)", "args": ["@Party"], "expect": {"status": "success", "logs": [{"emitter": "Escrow", "event": "Refunded(address indexed,uint256)", "args": ["@Party", "7"]}], "output": "0x", "balances": {"Escrow": "0", "Party": "7", "Payee": "0"}, "views": [{"of": "Escrow", "signature": "deposits(address)", "args": ["@Party"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Escrow", "from": "a", "signature": "refund(address)", "args": ["@Party"], "expect": {"status": "revert", "balances": {"Escrow": "0", "Party": "7", "Payee": "0"}}}
+  ]
+}

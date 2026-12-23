@@ -1,0 +1,16 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/import-error",
+  "title": "A missing import is an error",
+  "capability": "tooling.diagnostics",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Using the compiler, error types: an import that cannot be resolved stops compilation. The code is the one that solc 0.8.30's own syntax test imports/multiple_non_existent_file_names.sol gives, 6275, as a ParserError. Barchan must name the file it cannot read, at the path in the import.",
+  "components": {
+    "C": {
+      "reference": {"source": "import-error.sol", "contract": "Importer"},
+      "barchan": {"program": "import-error.barchan"}
+    }
+  },
+  "rejects": {"reference": "6275", "barchan": "import-error.barchan:1:25: cannot read `no-such-file.barchan`"}
+}

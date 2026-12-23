@@ -1,0 +1,104 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/compound-assignments",
+  "title": "The ten compound assignment operators",
+  "capability": "types.operators.compound",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "From 10: += 5 is 15, -= 3 is 12, *= 4 is 48, /= 5 is 9, %= 5 is 4. From 4: |= 3 is 7, &= 6 is 6, ^= 5 is 3, <<= 4 is 48, >>= 2 is 12. Compound arithmetic is checked: from 2^256 - 5 the addition gives 2^256 and is Panic(0x11). From 2^256 - 1, |= 3 changes nothing, &= 6 is 6 and the rest is as before.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "compound-assignments.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "compound-assignments.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "arithmetic(uint256)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256,uint256)",
+          "values": [
+            "15",
+            "12",
+            "48",
+            "9",
+            "4"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "arithmetic(uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639931"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "bits(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256,uint256)",
+          "values": [
+            "7",
+            "6",
+            "3",
+            "48",
+            "12"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "bits(uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256,uint256)",
+          "values": [
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+            "6",
+            "3",
+            "48",
+            "12"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

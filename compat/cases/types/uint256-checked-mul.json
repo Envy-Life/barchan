@@ -1,0 +1,106 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/uint256-checked-mul",
+  "title": "Checked uint256 multiplication",
+  "capability": "types.integers.add-sub-mul",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "6 * 7 = 42. (2^128 - 1)(2^128 + 1) = 2^256 - 1, the largest word. 2^255 * 2 = 2^256 and 2^128 * 2^128 = 2^256 leave the range, which is Panic(0x11).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "uint256-checked-mul.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "uint256-checked-mul.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "6",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "42"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211455",
+        "340282366920938463463374607431768211457"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "2"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    }
+  ]
+}

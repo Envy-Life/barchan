@@ -1,0 +1,13 @@
+abstract contract Base {
+    fn unit() public pure virtual -> uint256;
+
+    fn twice() external pure -> uint256 {
+        return 2 * unit();
+    }
+}
+
+contract C is Base {
+    fn unit() public pure override -> uint256 {
+        return 21;
+    }
+}

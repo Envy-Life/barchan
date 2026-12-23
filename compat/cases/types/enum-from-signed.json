@@ -1,0 +1,73 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/enum-from-signed",
+  "title": "A signed integer converts to an enum",
+  "capability": "types.enums",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Enums convert explicitly from all integer types. 3 is Still. -1 and 4 are no members: Panic(0x21).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "enum-from-signed.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "enum-from-signed.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A signed integer does not convert to an enum (docs/language.md, Differences from Solidity). It must go through uint256.",
+    "refuses": "`int256` does not convert to `Choice`"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(int256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(int256)",
+      "args": [
+        "-1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(int256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    }
+  ]
+}

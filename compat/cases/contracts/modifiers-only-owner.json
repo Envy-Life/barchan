@@ -1,0 +1,75 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/modifiers-only-owner",
+  "title": "A function that only the owner may call",
+  "capability": "contracts.control.assert-require",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The reference checks msg.sender in a modifier, and any source with the same behavior meets this case. Account b is not the owner, so its call reverts with empty data and slot 1 stays 0. The owner a then sets it to 9.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "modifiers-only-owner.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "modifiers-only-owner.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "b",
+      "signature": "set(uint256)",
+      "args": [
+        "9"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000009"
+          }
+        }
+      }
+    }
+  ]
+}

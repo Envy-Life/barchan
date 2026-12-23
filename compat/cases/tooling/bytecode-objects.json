@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/bytecode-objects",
+  "title": "A deployable contract has creation and runtime code without link or immutable references",
+  "capability": "tooling.bytecode",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Using the compiler, output description: object holds the bytecode in hex. linkReferences maps libraries to offsets and immutableReferences maps immutables to offsets. ReferenceToken uses neither, so all are empty objects.",
+  "components": {
+    "Token": {
+      "reference": {"source": "../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"},
+      "barchan": {"example": "token", "mir": "../../../tests/fixtures/token/real-token.txt"}
+    }
+  },
+  "outputs": [
+    {"of": "Token", "pointer": "/evm/bytecode/object", "present": true},
+    {"of": "Token", "pointer": "/evm/deployedBytecode/object", "present": true},
+    {"of": "Token", "pointer": "/evm/bytecode/linkReferences", "equals": {}},
+    {"of": "Token", "pointer": "/evm/deployedBytecode/linkReferences", "equals": {}},
+    {"of": "Token", "pointer": "/evm/deployedBytecode/immutableReferences", "equals": {}}
+  ]
+}

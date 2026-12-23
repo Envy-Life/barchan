@@ -1,0 +1,38 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-functions",
+  "title": "The JSON ABI describes each function's name, parameters, results and mutability",
+  "capability": "tooling.abi-functions",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification, JSON: a function has type, name, inputs, outputs and stateMutability, and an unnamed result has an empty name. set returns nothing, so its outputs are an empty array. metadata.rst fixes no order for the array; both sides list these three functions alphabetically.",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-functions.sol", "contract": "Register"},
+      "barchan": {"contract": "abi-functions.CONTRACT", "mir": "../../../tests/fixtures/word_math/real-word_math.txt"}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/abi/0/type", "equals": "function"},
+    {"of": "C", "pointer": "/abi/0/name", "equals": "mul"},
+    {"of": "C", "pointer": "/abi/0/stateMutability", "equals": "pure"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/name", "equals": "a"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/type", "equals": "uint256"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/name", "equals": "b"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/type", "equals": "uint256"},
+    {"of": "C", "pointer": "/abi/0/outputs/0/name", "equals": ""},
+    {"of": "C", "pointer": "/abi/0/outputs/0/type", "equals": "uint256"},
+    {"of": "C", "pointer": "/abi/1/type", "equals": "function"},
+    {"of": "C", "pointer": "/abi/1/name", "equals": "set"},
+    {"of": "C", "pointer": "/abi/1/stateMutability", "equals": "nonpayable"},
+    {"of": "C", "pointer": "/abi/1/inputs/0/name", "equals": "amount"},
+    {"of": "C", "pointer": "/abi/1/inputs/0/type", "equals": "uint256"},
+    {"of": "C", "pointer": "/abi/1/outputs", "equals": []},
+    {"of": "C", "pointer": "/abi/2/type", "equals": "function"},
+    {"of": "C", "pointer": "/abi/2/name", "equals": "value"},
+    {"of": "C", "pointer": "/abi/2/stateMutability", "equals": "view"},
+    {"of": "C", "pointer": "/abi/2/inputs", "equals": []},
+    {"of": "C", "pointer": "/abi/2/outputs/0/name", "equals": ""},
+    {"of": "C", "pointer": "/abi/2/outputs/0/type", "equals": "uint256"}
+  ]
+}

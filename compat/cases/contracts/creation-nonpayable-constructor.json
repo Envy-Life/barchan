@@ -1,0 +1,80 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/creation-nonpayable-constructor",
+  "title": "A constructor without payable rejects value",
+  "capability": "contracts.creation",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "A constructor that is not marked payable must not accept Ether, so creation with 1 wei reverts with empty data before the body runs. Without value it succeeds. The contract that results answers current() with a. Its body still runs: it refuses the zero address.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "creation-nonpayable-constructor.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "creation-nonpayable-constructor.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "args": [
+        "@a"
+      ],
+      "types": "(address)",
+      "value": "1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "deploy": "C",
+      "from": "a",
+      "args": [
+        "0x0000000000000000000000000000000000000000"
+      ],
+      "types": "(address)",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "deploy": "C",
+      "from": "a",
+      "args": [
+        "@a"
+      ],
+      "types": "(address)",
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "b",
+      "signature": "current()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@a"
+          ]
+        },
+        "logs": []
+      },
+      "note": "A sender other than a, so that returning the sender fails."
+    }
+  ]
+}

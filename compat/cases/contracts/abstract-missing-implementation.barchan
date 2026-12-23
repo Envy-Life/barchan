@@ -1,0 +1,5 @@
+abstract contract Base {
+    fn f() public virtual -> uint256;
+}
+
+contract C is Base {}

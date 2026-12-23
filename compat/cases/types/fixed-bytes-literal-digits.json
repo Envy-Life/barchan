@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/fixed-bytes-literal-digits",
+  "title": "A hexadecimal literal must have exactly the digits of bytesN",
+  "capability": "types.conversions.fixed-bytes-literals",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The reference marks bytes2 b = 0x12 as not allowed: two digits do not fit four. The initializer reports 9574.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fixed-bytes-literal-digits.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "fixed-bytes-literal-digits.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9574",
+    "barchan": "`bytes2` takes a hex literal of exactly 4 digits"
+  }
+}

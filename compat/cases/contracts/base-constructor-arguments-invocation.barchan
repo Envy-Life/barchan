@@ -1,0 +1,15 @@
+abstract contract Base {
+    storage value: uint256;
+
+    constructor(first: uint256) {
+        value = first;
+    }
+
+    fn x() external view -> uint256 {
+        return value;
+    }
+}
+
+contract Squared is Base {
+    constructor(y: uint256) Base(y * y) {}
+}

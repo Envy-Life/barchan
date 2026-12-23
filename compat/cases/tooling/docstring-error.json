@@ -1,0 +1,16 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/docstring-error",
+  "title": "A documentation tag for a parameter that does not exist is an error",
+  "capability": "tooling.diagnostics",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Using the compiler, error types: DocstringParsingError. NatSpec format: @param must be followed by a parameter's name. DocStringTagParser.cpp of solc 0.8.30 gives a tag for an unknown parameter code 3881.",
+  "components": {
+    "C": {
+      "reference": {"source": "docstring-error.sol", "contract": "Misdocumented"},
+      "gap": {"status": "missing", "reason": "Both languages have comments but no documentation tags, so there is no tag to check (DX2)."}
+    }
+  },
+  "rejects": {"reference": "3881"}
+}

@@ -1,0 +1,143 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/swap-907-rolls-back-reversed",
+  "title": "A minimum of 907 rejects the swap and changes nothing, with token Y first",
+  "capability": "exchange.swap",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "The swap would pay 906 (see swap-906), which is below 907. A revert leaves the reserves at 1000 and 10000, moves no token and spends no allowance: 10^24 - 1000.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "Y": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../tests/fixtures/pool/real-pool.txt"
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "swap-907-rolls-back-reversed.SCENARIO",
+  "pins": [
+    {
+      "line": "swap-x-for-y P a 100 907",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "Y",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "Y",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "999999999999999999999000"
+              ]
+            }
+          },
+          {
+            "of": "Y",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "999999999999999999999000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "swap-x-for-y P a 100 906",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "906"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1100",
+                "9094"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

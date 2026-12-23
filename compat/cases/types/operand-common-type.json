@@ -1,0 +1,120 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/operand-common-type",
+  "title": "The operation runs in the operands' common type",
+  "capability": "types.operators",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "uint8 converts to uint32, so 255 + 1 is computed in uint32 and gives 256. Two uint8 operands compute in uint8 even when the result is assigned to uint16, so 200 + 100 = 300 overflows: Panic(0x11). In uint32, 255 + (2^32 - 256) = 2^32 - 1 fits and one more does not. 200 + 56 = 256 is the first uint8 sum that overflows.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "operand-common-type.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "operand-common-type.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mixed(uint8,uint32)",
+      "args": [
+        "255",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint32)",
+          "values": [
+            "256"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "narrow(uint8,uint8)",
+      "args": [
+        "200",
+        "55"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint16)",
+          "values": [
+            "255"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "narrow(uint8,uint8)",
+      "args": [
+        "200",
+        "100"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mixed(uint8,uint32)",
+      "args": [
+        "255",
+        "4294967040"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint32)",
+          "values": [
+            "4294967295"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mixed(uint8,uint32)",
+      "args": [
+        "255",
+        "4294967041"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "narrow(uint8,uint8)",
+      "args": [
+        "200",
+        "56"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/calldata-trailing-bytes",
+  "title": "A CONTRACT refuses extra calldata after its arguments",
+  "capability": "types.globals.abi-decode",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The ABI decoder \"currently does not enforce strict mode\", so bytes after the arguments are ignored and 7 is returned. Calldata one byte short is malformed and reverts without data.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "calldata-trailing-bytes.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "calldata-trailing-bytes.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A `CONTRACT` endpoint requires calldata of exactly the declared length and reverts on trailing bytes (RFC 0001, \"Rejecting trailing bytes is a deliberate choice\"). A program ignores them: types/calldata-trailing-bytes-ignored.",
+    "at": [
+      { "step": 3, "observable": "status", "observed": "revert" },
+      { "step": 3, "observable": "output", "observed": "0x" }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "same(uint256)",
+      "args": [
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x8f5383a400000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x8f5383a40000000000000000000000000000000000000000000000000000000000000007ff",
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        }
+      }
+    }
+  ]
+}

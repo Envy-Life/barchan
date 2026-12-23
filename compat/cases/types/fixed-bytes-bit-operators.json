@@ -1,0 +1,413 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/fixed-bytes-bit-operators",
+  "title": "bytesN comparison, bit and shift operators",
+  "capability": "types.fixed-bytes",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "For x = 0x12345678, x << 8 drops the first byte: 0x34567800, x >> 8 = 0x00123456 and ~x = 0xedcba987. A shift by 32 or more gives zero. 0x12345678 & 0x0ff00ff0 = 0x02300670, | gives 0x1ff45ff8 and ^ gives 0x1dc45988. Comparisons order the bytes from the first, as unsigned numbers of equal width: 0x1234 < 0x1235, and 2^255 is greater than 2^255 - 1. bytes2 widens to bytes4 with zeros on the right.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fixed-bytes-bit-operators.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "fixed-bytes-bit-operators.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "shift(bytes4,uint256)",
+      "args": [
+        "0x12345678",
+        "8"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4,bytes4)",
+          "values": [
+            "0x34567800",
+            "0x00123456"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "shift(bytes4,uint256)",
+      "args": [
+        "0x12345678",
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4,bytes4)",
+          "values": [
+            "0x23456780",
+            "0x01234567"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "shift(bytes4,uint256)",
+      "args": [
+        "0x12345678",
+        "31"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4,bytes4)",
+          "values": [
+            "0x00000000",
+            "0x00000000"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "shift(bytes4,uint256)",
+      "args": [
+        "0xffffffff",
+        "32"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4,bytes4)",
+          "values": [
+            "0x00000000",
+            "0x00000000"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "shift(bytes4,uint256)",
+      "args": [
+        "0xffffffff",
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4,bytes4)",
+          "values": [
+            "0x00000000",
+            "0x00000000"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "shiftWord(bytes32,uint256)",
+      "args": [
+        "0x8000000000000000000000000000000100000000000000010000000000000001",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes32,bytes32)",
+          "values": [
+            "0x0000000000000000000000000000000200000000000000020000000000000002",
+            "0x4000000000000000000000000000000080000000000000008000000000000000"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "shiftWord(bytes32,uint256)",
+      "args": [
+        "0x8000000000000000000000000000000100000000000000010000000000000001",
+        "64"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes32,bytes32)",
+          "values": [
+            "0x0000000000000001000000000000000100000000000000010000000000000000",
+            "0x0000000000000000800000000000000000000000000000010000000000000001"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "shiftWord(bytes32,uint256)",
+      "args": [
+        "0x8000000000000000000000000000000100000000000000010000000000000001",
+        "128"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes32,bytes32)",
+          "values": [
+            "0x0000000000000001000000000000000100000000000000000000000000000000",
+            "0x0000000000000000000000000000000080000000000000000000000000000001"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "shiftWord(bytes32,uint256)",
+      "args": [
+        "0x8000000000000000000000000000000100000000000000010000000000000001",
+        "255"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes32,bytes32)",
+          "values": [
+            "0x8000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000001"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "logic(bytes4,bytes4)",
+      "args": [
+        "0x12345678",
+        "0x0ff00ff0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4,bytes4,bytes4,bytes4)",
+          "values": [
+            "0x02300670",
+            "0x1ff45ff8",
+            "0x1dc45988",
+            "0xedcba987"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(bytes2,bytes2)",
+      "args": [
+        "0x1234",
+        "0x1235"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(bytes2,bytes2)",
+      "args": [
+        "0x1235",
+        "0x1234"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(bytes2,bytes2)",
+      "args": [
+        "0x1234",
+        "0x1234"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(bytes32,bytes32)",
+      "args": [
+        "0x8000000000000000000000000000000000000000000000000000000000000000",
+        "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool)",
+          "values": [
+            false,
+            false,
+            false,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(bytes32,bytes32)",
+      "args": [
+        "0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "0x8000000000000000000000000000000000000000000000000000000000000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool)",
+          "values": [
+            true,
+            true,
+            false,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(bytes32,bytes32)",
+      "args": [
+        "0x0000000000000000000000000000000000000000000000010000000000000000",
+        "0x000000000000000000000000000000000000000000000000ffffffffffffffff"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool)",
+          "values": [
+            false,
+            false,
+            false,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(bytes32,bytes32)",
+      "args": [
+        "0x00000000000000000000000000000000ffffffffffffffffffffffffffffffff",
+        "0x0000000000000000000000000000000100000000000000000000000000000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool)",
+          "values": [
+            true,
+            true,
+            false,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(bytes32,bytes32)",
+      "args": [
+        "0x0000000000000000000000000000000100000000000000000000000000000000",
+        "0x0000000000000000000000000000000100000000000000000000000000000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool)",
+          "values": [
+            false,
+            true,
+            true,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "widen(bytes2)",
+      "args": [
+        "0x1234"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4)",
+          "values": [
+            "0x12340000"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

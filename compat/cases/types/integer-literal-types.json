@@ -1,0 +1,48 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/integer-literal-types",
+  "title": "Literals convert to any type that holds them",
+  "capability": "types.conversions.integer-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "uint8 a = 12 and uint32 b = 1234 are fine. 0xff = 255 fits uint8 and -128 fits int8. The largest uint256 is 2^256 - 1, written in decimal or as 64 hexadecimal f digits, and the least int256 is -2^255.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "integer-literal-types.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "integer-literal-types.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8,uint32,uint8,int8,uint256,uint256,int256)",
+          "values": [
+            "12",
+            "1234",
+            "255",
+            "-128",
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

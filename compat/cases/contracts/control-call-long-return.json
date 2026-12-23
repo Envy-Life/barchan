@@ -1,0 +1,137 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-call-long-return",
+  "title": "Extra return data is ignored",
+  "capability": "contracts.control.external-calls",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A peer that answers the single word true takes a payment of 5. The decoder reads the words it needs and ignores the rest, so a peer that answers true followed by a second word still satisfies a bool result.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-call-long-return.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "control-call-long-return.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Long": {
+      "reference": {
+        "source": "control-call-long-return.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "Good": {
+      "reference": {
+        "source": "control-call-long-return.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "An `extern` call of a `CONTRACT` requires exactly the declared result words and rejects longer return data (RFC 0018). So the payment reverts with empty data, which undoes its log and leaves the 5 of the payment before it.",
+    "at": [
+      { "step": 4, "observable": "status", "observed": "revert" },
+      { "step": 4, "observable": "output", "observed": "0x" },
+      { "step": 4, "observable": "logs", "observed": [] },
+      {"step": 4, "observable": "storage", "observed": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"}}}
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Long",
+      "from": "a",
+      "args": [
+        "0x00000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000009"
+      ],
+      "types": "(bytes)"
+    },
+    {
+      "deploy": "Good",
+      "from": "a",
+      "args": [
+        "0x0000000000000000000000000000000000000000000000000000000000000001"
+      ],
+      "types": "(bytes)"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Good",
+        "@b",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Paid(uint256)",
+            "args": [
+              "5"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Long",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Paid(uint256)",
+            "args": [
+              "6"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    }
+  ]
+}

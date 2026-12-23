@@ -1,0 +1,25 @@
+# Barchan generates no getters; each one is written as a view endpoint with the getter's signature.
+storage total: uint256 @ 0
+storage last: address => uint256 @ 1
+storage allowed: address => address => uint256 @ 2
+
+nonpayable grant(to: address, amount: uint256) {
+    total = amount
+    last[caller] = amount
+    allowed[caller][to] = amount
+}
+
+view total() -> (uint256) {
+    let t = total
+    return t
+}
+
+view last(account: address) -> (uint256) {
+    let amount = last[account]
+    return amount
+}
+
+view allowed(from: address, to: address) -> (uint256) {
+    let amount = allowed[from][to]
+    return amount
+}

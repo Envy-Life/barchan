@@ -1,0 +1,16 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-packed-struct",
+  "title": "Packed encoding refuses a struct",
+  "capability": "tooling.abi-packed-encoding",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "ABI specification, Non-standard Packed Mode: structs and nested arrays are not supported. TypeChecker.cpp of solc 0.8.30 gives code 9578, \"Type not supported in packed mode.\"",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-packed-struct.sol", "contract": "Packer"},
+      "gap": {"status": "missing", "reason": "Programs have no byte strings, so they have no packed encoding (DATA2)."}
+    }
+  },
+  "rejects": {"reference": "9578"}
+}

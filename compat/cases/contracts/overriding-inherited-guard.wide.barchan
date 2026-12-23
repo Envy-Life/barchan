@@ -1,0 +1,5 @@
+import { Base } from "overriding-inherited-guard.base.barchan";
+
+contract Wide is Base {
+    fn limit() internal view override -> uint256 { return super.limit() * 10; }
+}

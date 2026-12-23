@@ -1,0 +1,64 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/require-bare",
+  "title": "require without a message reverts with empty data",
+  "capability": "contracts.control.assert-require",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "require(cond) without a second argument creates a revert without data. The write of 13 before it is undone, so slot 0 keeps 12.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "require-bare.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "require-bare.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "12"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000c"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "13"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000c"
+          }
+        }
+      }
+    }
+  ]
+}

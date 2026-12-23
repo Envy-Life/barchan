@@ -1,0 +1,75 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/compound-operators",
+  "title": "Every compound operator, and ++ and -- as values",
+  "capability": "types.operators.compound",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "From 10: += 5 is 15, -= 3 is 12, *= 4 is 48, /= 5 is 9, %= 5 is 4, |= 3 is 7, &= 6 is 6, ^= 5 is 3, <<= 4 is 48, >>= 2 is 12. a++ yields the old value and ++a the new: from 5 the four expressions a++, ++a, a--, --a give 5, 7, 7, 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "compound-operators.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no ++ or --, and an assignment is a statement without a value. types/compound-assignments covers the ten compound operators."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "all(uint256)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256[10])",
+          "values": [
+            [
+              "15",
+              "12",
+              "48",
+              "9",
+              "4",
+              "7",
+              "6",
+              "3",
+              "48",
+              "12"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "steps(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "5",
+            "7",
+            "7",
+            "5"
+          ]
+        }
+      }
+    }
+  ]
+}

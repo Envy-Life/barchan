@@ -1,0 +1,18 @@
+extern ping()
+storage value: uint256 @ 0
+
+constructor() {
+    value = 1
+}
+
+nonpayable poke(v: uint256) {
+    value = v
+}
+
+nonpayable set(peer: address, v: uint256) -> (uint256, uint256) {
+    let before = value
+    peer.ping()
+    let afterwards = value
+    value = v
+    return before, afterwards
+}

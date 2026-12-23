@@ -1,0 +1,18 @@
+# One token of supply 100.
+account a 0x1111111111111111111111111111111111111111
+account b 0x2222222211111111111111111111111111111111
+account c 0x3333333333333333333333333333333333333333
+account zero 0x0000000000000000000000000000000000000000
+contract T T
+
+deploy T a zero 10
+deploy T c a 7
+deploy T a a 100
+transfer T zero b 0
+transfer T a b 25
+transfer T a a 75
+transfer T a a 76
+transfer T a b 76
+transfer T a zero 1
+transfer T a b 0
+transfer T a b 75

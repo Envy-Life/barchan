@@ -1,0 +1,9 @@
+# The Announcer of abi-events.sol. `Opened` is declared first here, which makes it the second entry of both ABIs:
+# solc sorts entries by kind and name, and Barchan lists the functions, then the events as declared.
+event Opened(by: address indexed, amount: uint256, first: bool)
+event Closed(by: address indexed)
+
+nonpayable run(amount: uint256) {
+    emit Opened(caller, amount, true)
+    emit Closed(caller)
+}

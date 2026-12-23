@@ -1,0 +1,10 @@
+contract C {
+    fn add(y: uint8, z: uint16) external pure -> uint32 {
+        let x: uint32 = y + z;
+        return x;
+    }
+
+    fn widen(y: int128) external pure -> int256 {
+        return y;
+    }
+}

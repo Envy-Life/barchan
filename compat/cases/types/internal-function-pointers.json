@@ -1,0 +1,83 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/internal-function-pointers",
+  "title": "Internal function values and uninitialised calls",
+  "capability": "types.function-types.internal",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "pick(false) points at double and pick(true) at square: 5 gives 10 and 25. Both are pure and convert to the nonpayable type. Calling a variable that was never set, or was deleted, is Panic(0x51).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "internal-function-pointers.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A call names its function: there is no function value."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pick(bool,uint256)",
+      "args": [
+        "false",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "10"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pick(bool,uint256)",
+      "args": [
+        "true",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "25"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "callUnset()",
+      "args": [],
+      "expect": {
+        "status": "revert",
+        "panic": "0x51"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "callDeleted()",
+      "args": [],
+      "expect": {
+        "status": "revert",
+        "panic": "0x51"
+      }
+    }
+  ]
+}

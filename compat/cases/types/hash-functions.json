@@ -1,0 +1,46 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/hash-functions",
+  "title": "keccak256, sha256 and ripemd160",
+  "capability": "types.globals.cryptography",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Published test vectors for the message \"abc\": SHA-256 from FIPS 180, RIPEMD-160 from its specification, and Keccak-256 as computed by cast keccak. The first two were also computed with sha256sum and OpenSSL.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "hash-functions.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no hash function and no bytes value to hash; keccak256 is used only internally for mapping slots (EVM2)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "hashes(bytes)",
+      "args": [
+        "0x616263"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes32,bytes32,bytes20)",
+          "values": [
+            "0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45",
+            "0xba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            "0x8eb208f7e05d987a9b044a8e98c6b087f15a0bfc"
+          ]
+        }
+      }
+    }
+  ]
+}

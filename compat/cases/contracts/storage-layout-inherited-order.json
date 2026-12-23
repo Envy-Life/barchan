@@ -1,0 +1,50 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-inherited-order",
+  "title": "Inherited fields come first, in linearized order",
+  "capability": "contracts.storage-layout.packing",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The order is from the most base-like contract: Root, Left, Right, C. Every variable fills a slot, so r is in 0, l0 in 1, the mapping l1 in 2, r0 in 3 and own in 4. l1[a] is at keccak256(a . 2), and slot 2 stays empty.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-inherited-order.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "storage-layout-inherited-order.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000002",
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000003": "0x0000000000000000000000000000000000000000000000000000000000000004",
+            "0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000000000000000000000000000000000000000000005",
+            "0x06bb1b9bc4293ba066a12274418b7ea4df183c2e4e6b39591987369520ca3956": "0x0000000000000000000000000000000000000000000000000000000000000003"
+          }
+        }
+      }
+    }
+  ]
+}

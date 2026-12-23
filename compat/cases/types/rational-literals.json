@@ -1,0 +1,47 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/rational-literals",
+  "title": "Literal arithmetic is exact",
+  "capability": "types.number-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "(2**800 + 1) - 2**800 = 1 and .5 * 8 = 4 without intermediate rounding, as the reference states. 5 / 2 * 2 = 5 because 5 / 2 is 2.5. 2.5e1 = 25, 123_000 = 123000 and 0x2eff_abde = 0x2effabde = 788507614.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "rational-literals.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There are no fractional literals and no **, and a literal division must be exact, so .5 * 8, 2.5e1 and 5 / 2 * 2 are refused. types/exact-literal-arithmetic covers exact integers, exponents, underscores and hexadecimal."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "values()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256,uint256,uint256)",
+          "values": [
+            "1",
+            "4",
+            "5",
+            "25",
+            "123000",
+            "788507614"
+          ]
+        }
+      }
+    }
+  ]
+}

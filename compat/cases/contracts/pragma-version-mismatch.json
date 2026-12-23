@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/pragma-version-mismatch",
+  "title": "A version pragma rejects another compiler",
+  "capability": "contracts.source.version-pragma",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The pragma admits only 0.7 releases, and the pinned compiler is 0.8.30. Parser.cpp reports ParserError 5333.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "pragma-version-mismatch.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has imports but no version pragma, so a source cannot refuse a compiler. LANG3 left it out."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "5333"
+  }
+}

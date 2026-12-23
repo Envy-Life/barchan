@@ -1,0 +1,7 @@
+abstract contract Base {
+    enum Side { Buy, Sell }
+}
+
+contract Traded is Base {
+    event Trade(side: Side indexed, kind: Side, raw: uint8);
+}

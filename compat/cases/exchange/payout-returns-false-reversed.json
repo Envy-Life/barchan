@@ -1,0 +1,35 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/payout-returns-false-reversed",
+  "title": "A token that returns false undoes the whole call, as the first token of the pool",
+  "capability": "exchange.rollback",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "As exchange/payout-returns-false with D as token X. The seed meets false first from one D and succeeds with the other, whose second counted call then always answers false: the pull of X in a swap for Y and in a deposit, the payout of X in a swap for X after Y was pulled, and the payout of X in a burn, before Y is paid. Each leaves reserves of 1000 D and 10000 X and 1000 shares.",
+  "components": {
+    "X": {
+      "reference": {"source": "../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"},
+      "barchan": {"example": "token", "mir": "../../../tests/fixtures/token/real-token.txt"},
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {"source": "../../../tests/fixtures/pool/ReferencePool.sol", "contract": "ReferencePool"},
+      "barchan": {"example": "pool", "mir": "../../../tests/fixtures/pool/real-pool.txt"},
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    },
+    "D": {
+      "reference": {"source": "../../../tests/fixtures/pool/TokenDouble.sol", "contract": "TokenDouble"},
+      "barchan": {"reference": true},
+      "oracle": "double supply 0 balances 1 allowances 2 mode 3 nth 4 calls 5"
+    }
+  },
+  "scenario": "payout-returns-false-reversed.SCENARIO",
+  "pins": [
+    {"line": "seed P a 1000 10000", "occurrence": 0, "expect": {"status": "revert", "views": [{"of": "P", "signature": "reserves()", "args": [], "returns": {"types": "(uint256,uint256)", "values": ["0", "0"]}}, {"of": "P", "signature": "totalShares()", "args": [], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@P"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"line": "seed P a 1000 10000", "occurrence": 1, "expect": {"returns": {"types": "(uint256)", "values": ["1000"]}}},
+    {"line": "swap-x-for-y P a 100 0", "expect": {"status": "revert", "views": [{"of": "P", "signature": "reserves()", "args": [], "returns": {"types": "(uint256,uint256)", "values": ["1000", "10000"]}}, {"of": "P", "signature": "totalShares()", "args": [], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@P"], "returns": {"types": "(uint256)", "values": ["10000"]}}, {"of": "D", "signature": "balanceOf(address)", "args": ["@P"], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "D", "signature": "calls()", "args": [], "returns": {"types": "(uint256)", "values": ["1"]}}]}},
+    {"line": "swap-y-for-x P a 100 0", "expect": {"status": "revert", "views": [{"of": "P", "signature": "reserves()", "args": [], "returns": {"types": "(uint256,uint256)", "values": ["1000", "10000"]}}, {"of": "P", "signature": "totalShares()", "args": [], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@P"], "returns": {"types": "(uint256)", "values": ["10000"]}}, {"of": "D", "signature": "balanceOf(address)", "args": ["@P"], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "D", "signature": "calls()", "args": [], "returns": {"types": "(uint256)", "values": ["1"]}}]}},
+    {"line": "add-liquidity P a 10 100 1000", "expect": {"status": "revert", "views": [{"of": "P", "signature": "reserves()", "args": [], "returns": {"types": "(uint256,uint256)", "values": ["1000", "10000"]}}, {"of": "P", "signature": "totalShares()", "args": [], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@P"], "returns": {"types": "(uint256)", "values": ["10000"]}}, {"of": "D", "signature": "balanceOf(address)", "args": ["@P"], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "D", "signature": "calls()", "args": [], "returns": {"types": "(uint256)", "values": ["1"]}}]}},
+    {"line": "remove-liquidity P a 500 0 0", "expect": {"status": "revert", "views": [{"of": "P", "signature": "reserves()", "args": [], "returns": {"types": "(uint256,uint256)", "values": ["1000", "10000"]}}, {"of": "P", "signature": "totalShares()", "args": [], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@P"], "returns": {"types": "(uint256)", "values": ["10000"]}}, {"of": "D", "signature": "balanceOf(address)", "args": ["@P"], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "D", "signature": "calls()", "args": [], "returns": {"types": "(uint256)", "values": ["1"]}}]}}
+  ]
+}

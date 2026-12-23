@@ -1,0 +1,33 @@
+struct Point { x: uint256, y: uint256 }
+struct Line { from: Point, to: Point, tag: uint8 }
+
+contract C {
+    fn flip(p: Point) internal pure -> Point {
+        return Point { y: p.x, x: p.y };
+    }
+
+    fn swapped(x: uint256, y: uint256) external pure -> (uint256, uint256) {
+        let p = flip(Point { x: x, y: y });
+        return (p.x, p.y);
+    }
+
+    fn nested(a: uint256, b: uint256, c: uint256) external pure -> (uint256, uint256, uint256, uint256) {
+        let mut line = Line { from: Point { x: a, y: b }, to: Point { x: c, y: a }, tag: 0 };
+        line.to.y += line.from.x;
+        return (line.from.x, line.from.y, line.to.x, line.to.y);
+    }
+
+    fn total(a: uint256, b: uint256, c: uint256) external pure -> uint256 {
+        let mut sum: uint256 = 0;
+        for p in [Point { x: a, y: 2 }, Point { x: b, y: 3 }, Point { x: c, y: 4 }] {
+            sum += p.x * p.y;
+        }
+        return sum;
+    }
+
+    fn tag(start: uint8, more: uint8) external pure -> (uint256, uint256, uint256, uint256, uint256) {
+        let mut line = Line { from: Point { x: 1, y: 2 }, to: Point { x: 3, y: 4 }, tag: start };
+        line.tag += more;
+        return (line.from.x, line.from.y, line.to.x, line.to.y, line.tag);
+    }
+}

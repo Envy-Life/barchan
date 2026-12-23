@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/modifiers-override-nonvirtual",
+  "title": "A modifier must be virtual to be overridden",
+  "capability": "contracts.inheritance.modifier-overriding",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The overridden modifier must be marked virtual. OverrideChecker.cpp reports TypeError 4334 for a non-virtual base function or modifier.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "modifiers-override-nonvirtual.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has inheritance but no modifiers, so there is none to override (LANG3). contracts/overriding-nonvirtual covers functions."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "4334"
+  }
+}

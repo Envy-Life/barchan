@@ -1,0 +1,7 @@
+// An array is a value of fixed length, so nothing can grow it.
+contract C {
+    fn f() external pure {
+        let mut x: [uint256; 1] = [0];
+        x.push(2);
+    }
+}

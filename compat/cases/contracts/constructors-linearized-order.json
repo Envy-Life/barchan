@@ -1,0 +1,52 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/constructors-linearized-order",
+  "title": "Base constructors run in linearized order",
+  "capability": "contracts.inheritance.constructors",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Base constructors run from the most base-like to the most derived in the order of the is list, whatever order the constructor names them in. For contract C is Base1, Base2 the log is 1, 2, 3 although the constructor names Base2 first.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "constructors-linearized-order.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "constructors-linearized-order.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "expect": {
+        "status": "success",
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Built(uint256)",
+            "args": [
+              "1"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "Built(uint256)",
+            "args": [
+              "2"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "Built(uint256)",
+            "args": [
+              "3"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

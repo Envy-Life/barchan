@@ -1,0 +1,100 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/revert-bare",
+  "title": "revert() ends the call with empty data and undoes its writes",
+  "capability": "contracts.control.revert",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "set(20) passes the test and stores 20 + 1 = 21. set(21) writes 21, then revert() discards the write and returns no data, so slot 0 keeps 21. set(30) shows it again with a value that differs from the stored one. set(4) then stores 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "revert-bare.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "revert-bare.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "20"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000015"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "21"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000015"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "30"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000015"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    }
+  ]
+}

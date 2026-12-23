@@ -1,0 +1,112 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/visibility-inherited-functions",
+  "title": "A base offers internal and public functions to a derived contract, and public and external ones to callers",
+  "capability": "contracts.visibility",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "thrice runs the internal twice and the public once of its base, so the count goes 1, 2, 3 and it returns 3. once() is also in the interface and gives 4, and so is the external peek(). bump is private and twice internal, so neither selector exists and both calls revert with empty data, leaving slot 0 at 4.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "visibility-inherited-functions.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "visibility-inherited-functions.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "thrice()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "once()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "4"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000004"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "twice()",
+      "args": [],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000004"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "bump()",
+      "args": [],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000004"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "peek()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "4"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/fallback-input-output",
+  "title": "fallback receives msg.data and returns raw bytes",
+  "capability": "contracts.fallback",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "With the signature fallback(bytes calldata) returns (bytes memory), the input is the whole msg.data and the output is returned without ABI encoding. An echo therefore returns exactly the calldata 0xdeadbeef01. A known selector still reaches its function.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fallback-input-output.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no fallback function in a CONTRACT or a program: calldata that selects no function always reverts (EVM1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0xdeadbeef01",
+      "expect": {
+        "status": "success",
+        "output": "0xdeadbeef01",
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "known()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

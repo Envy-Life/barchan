@@ -1,0 +1,21 @@
+contract C {
+    fn values(a: uint256, b: uint256, c: uint256) external pure -> (uint256, uint256, uint256) {
+        return (a + b * c, 1 << a + 1, c | a ^ 6 & b);
+    }
+
+    fn left(a: uint256, b: uint256, c: uint256) external pure -> (uint256, uint256, uint256, uint256) {
+        return (a - b - c, a / b * c, a % b * c, a << b >> c);
+    }
+
+    fn minus(a: int256, b: int256) external pure -> (int256, int256) {
+        return (-a - -b, -a * b);
+    }
+
+    fn logic(t: bool, f: bool, a: uint256, b: uint256, c: uint256) external pure -> (bool, bool, bool, bool) {
+        return (t || f && f, !t == f, a + 1 > b == t, a & b == c);
+    }
+
+    fn choose(a: uint256, b: uint256) external pure -> uint256 {
+        return a < b ? b : a + 10;
+    }
+}

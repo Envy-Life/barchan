@@ -1,0 +1,4 @@
+contract C {
+    fn f() external pure -> uint256 { return 1; }
+    fn g() external pure -> uint256 { return f(); }
+}

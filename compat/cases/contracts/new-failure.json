@@ -1,0 +1,75 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/new-failure",
+  "title": "A failed constructor reverts new, unless it is caught",
+  "capability": "contracts.control.new",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The child constructor rejects 0 with Error(\"zero\"). new rethrows it, so make(0) reverts with the same data. attempt(0) catches the same failure in try new and returns the reason text.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "new-failure.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan contracts cannot create contracts; CREATE and CREATE2 are EVM3."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "make(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "reason": "zero"
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "attempt(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(string)",
+          "values": [
+            "zero"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "attempt(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(string)",
+          "values": [
+            "created"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

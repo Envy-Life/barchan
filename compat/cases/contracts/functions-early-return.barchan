@@ -1,0 +1,9 @@
+contract C {
+    storage calls: uint256;
+
+    fn f(early: bool) external -> (uint256, bool) {
+        if early { return (7, true); }
+        calls += 1;
+        return (3, false);
+    }
+}

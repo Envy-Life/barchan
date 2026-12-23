@@ -1,0 +1,72 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/selfdestruct-cancun",
+  "title": "selfdestruct after Cancun only sends the balance",
+  "capability": "types.globals.selfdestruct",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "From Cancun on, selfdestruct outside the creating transaction sends all Ether and keeps the contract. The recipient has no receive function, which selfdestruct does not run. C goes from 5 to 0 wei, the recipient gets 5, execution ends before marker = 2, and C still answers with marker 1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "selfdestruct-cancun.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no selfdestruct, and a contract cannot be deployed with a value (EVM1)."
+      }
+    },
+    "Closed": {
+      "reference": {
+        "source": "selfdestruct-cancun.sol",
+        "contract": "Closed"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "Closed",
+      "from": "a"
+    },
+    {
+      "deploy": "C",
+      "from": "a",
+      "value": "5"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "end(address)",
+      "args": [
+        "@Closed"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "balances": {
+          "C": "0",
+          "Closed": "5"
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "marker()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,132 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/iterable-mapping",
+  "title": "A library that iterates over a mapping",
+  "capability": "types.iterable-mappings",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A mapping has no key list, so the library keeps one. Inserting keys 1 and 5 gives sizes 1 and 2; inserting key 1 again replaces its value and keeps size 2. The sum is 7 + 20 = 27. After removing key 5 the sum is 7.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "iterable-mapping.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "The library works on a storage struct with a mapping and an array, and is attached with using for. A program has none of these, and its libraries cannot reach storage (DATA3). types/iterable-mapping-behavior keeps the same data in plain mappings."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "insert(uint256,uint256)",
+      "args": [
+        "1",
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "insert(uint256,uint256)",
+      "args": [
+        "5",
+        "20"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "insert(uint256,uint256)",
+      "args": [
+        "1",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sum()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "27"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "remove(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sum()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        }
+      }
+    }
+  ]
+}

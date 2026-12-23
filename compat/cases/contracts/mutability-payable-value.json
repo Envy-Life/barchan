@@ -1,0 +1,71 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/mutability-payable-value",
+  "title": "A payable function receives value and reads msg.value",
+  "capability": "contracts.mutability.payable",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "b sends 25 wei, so msg.value is 25, the credit of b at keccak256(h(b) . 0) is 25 and the contract holds 25 wei. A call without value adds 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mutability-payable-value.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Every declared endpoint and program function rejects value; payable functions and msg.value are EVM1."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "b",
+      "signature": "deposit()",
+      "args": [],
+      "value": "25",
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "25"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x5dc23d282f0aa922615cfb50d0e204dc9c050cee2b11e216fa5040efe2416e64": "0x0000000000000000000000000000000000000000000000000000000000000019"
+          }
+        },
+        "balances": {
+          "C": "25"
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "deposit()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "25"
+          ]
+        },
+        "logs": [],
+        "balances": {
+          "C": "25"
+        }
+      }
+    }
+  ]
+}

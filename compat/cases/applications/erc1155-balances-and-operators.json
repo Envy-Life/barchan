@@ -1,0 +1,33 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc1155-balances-and-operators",
+  "title": "ERC-1155 balances per asset, operators and interface detection",
+  "capability": "applications.erc1155",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "EIP-1155 without transfers. Only the issuer a mints, and never to the zero address. Asset 1 of b gets 10 + 5 = 15; asset 2 of b, and asset 1 of a, stay apart. A mint that would pass 2^256 - 1 panics with 0x11 and changes nothing. setApprovalForAll sets one direction for one operator. EIP-165: true for 0x01ffc9a7 and 0xd9b67a26, false for ERC-721 and 0xffffffff.",
+  "components": {
+    "Assets": {
+      "reference": {"source": "multi-asset.sol", "contract": "MultiAsset"},
+      "barchan": {"program": "multi-asset.barchan"}
+    }
+  },
+  "differs": {"status": "partial", "reason": "There are no immutables, so the issuer takes the slot after the mappings instead of a place in the code (LANG3). Every other slot matches.", "at": [
+      {"step": 0, "observable": "storage", "observed": {"Assets": {"0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000001111111111111111111111111111111111111111"}}}
+    ]},
+  "steps": [
+    {"deploy": "Assets", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@b", "1", "10"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@b", "1", "10"]}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@b", "2", "7"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@b", "2", "7"]}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@b", "1", "5"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@b", "1", "5"]}], "views": [{"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@b", "1"], "returns": {"types": "(uint256)", "values": ["15"]}}, {"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@b", "2"], "returns": {"types": "(uint256)", "values": ["7"]}}, {"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@a", "1"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@b", "3"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@b", "1", "115792089237316195423570985008687907853269984665640564039457584007913129639921"], "expect": {"status": "revert", "panic": "0x11", "views": [{"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@b", "1"], "returns": {"types": "(uint256)", "values": ["15"]}}]}},
+    {"call": "Assets", "from": "b", "signature": "mint(address,uint256,uint256)", "args": ["@b", "1", "1"], "expect": {"status": "revert", "views": [{"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@b", "1"], "returns": {"types": "(uint256)", "values": ["15"]}}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["0x0000000000000000000000000000000000000000", "1", "1"], "expect": {"status": "revert", "views": [{"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["0x0000000000000000000000000000000000000000", "1"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Assets", "from": "b", "signature": "setApprovalForAll(address,bool)", "args": ["@c", true], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Assets", "event": "ApprovalForAll(address indexed,address indexed,bool)", "args": ["@b", "@c", true]}], "views": [{"of": "Assets", "signature": "isApprovedForAll(address,address)", "args": ["@b", "@c"], "returns": {"types": "(bool)", "values": [true]}}, {"of": "Assets", "signature": "isApprovedForAll(address,address)", "args": ["@c", "@b"], "returns": {"types": "(bool)", "values": [false]}}, {"of": "Assets", "signature": "isApprovedForAll(address,address)", "args": ["@b", "@a"], "returns": {"types": "(bool)", "values": [false]}}]}},
+    {"call": "Assets", "from": "b", "signature": "setApprovalForAll(address,bool)", "args": ["@c", false], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Assets", "event": "ApprovalForAll(address indexed,address indexed,bool)", "args": ["@b", "@c", false]}], "views": [{"of": "Assets", "signature": "isApprovedForAll(address,address)", "args": ["@b", "@c"], "returns": {"types": "(bool)", "values": [false]}}]}},
+    {"view": "Assets", "from": "a", "signature": "supportsInterface(bytes4)", "args": ["0x01ffc9a7"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": []}},
+    {"view": "Assets", "from": "a", "signature": "supportsInterface(bytes4)", "args": ["0xd9b67a26"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": []}},
+    {"view": "Assets", "from": "a", "signature": "supportsInterface(bytes4)", "args": ["0x80ac58cd"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [false]}, "logs": []}},
+    {"view": "Assets", "from": "a", "signature": "supportsInterface(bytes4)", "args": ["0xffffffff"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [false]}, "logs": []}}
+  ]
+}

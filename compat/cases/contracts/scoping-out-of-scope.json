@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/scoping-out-of-scope",
+  "title": "A name declared in a branch is not visible after it",
+  "capability": "contracts.control.scoping",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The scope of a variable ends with the block that declares it, so its use after the if is DeclarationError 7576.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "scoping-out-of-scope.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "scoping-out-of-scope.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7576",
+    "barchan": "unknown name `inner`"
+  }
+}

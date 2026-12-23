@@ -1,0 +1,160 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-conversions-by-cast",
+  "title": "Explicit address conversions through uint160 and bytes20, and ordering",
+  "capability": "types.address",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The reference gives both truncations of 0x111122223333444455556666777788889999AAAABBBBCCCCDDDDEEEEFFFFCCCC: through bytes20 keeps the first 20 bytes, through uint160 the last 20. Addresses order as unsigned uint160 values, so 0x7fff… < 0x8000…, and an address is not less than itself. address(0) is the zero address, and uint160 and bytes20 of an address keep its bytes.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-conversions-by-cast.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "address-conversions-by-cast.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "truncate(bytes32)",
+      "args": [
+        "0x111122223333444455556666777788889999aaaabbbbccccddddeeeeffffcccc"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address,address)",
+          "values": [
+            "0x111122223333444455556666777788889999aaaa",
+            "0x777788889999aaaabbbbccccddddeeeeffffcccc"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(address,address)",
+      "args": [
+        "@a",
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(address,address)",
+      "args": [
+        "@b",
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(address,address)",
+      "args": [
+        "0x7fffffffffffffffffffffffffffffffffffffff",
+        "0x8000000000000000000000000000000000000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(address,address)",
+      "args": [
+        "0x8000000000000000000000000000000000000000",
+        "0x7fffffffffffffffffffffffffffffffffffffff"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(address,address)",
+      "args": [
+        "0x8000000000000000000000000000000000000000",
+        "0x8000000000000000000000000000000000000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "parts(address)",
+      "args": [
+        "0x8000000000000000000000000000000000000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint160,bytes20,address)",
+          "values": [
+            "730750818665451459101842416358141509827966271488",
+            "0x8000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

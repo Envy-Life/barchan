@@ -1,0 +1,23 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/variable-cleanup",
+  "title": "Bits above a narrow type never reach a comparison, a key, a topic or data",
+  "capability": "tooling.variable-cleanup",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Cleaning up variables: the bits above a type are cleared, or sign-extended, before an operation that they would affect. 255 + 1 wraps to 0 in uint8 and 127 + 1 to -128 in int8, so the first equals 0 and the second is negative. Writing under the key 255 + 1 must be found under key 0, and the log must carry the word 0. 4 + 1 stays 5 and -2 + 1 is -1.",
+  "components": {
+    "C": {
+      "reference": {"source": "variable-cleanup.sol", "contract": "Cleaner"},
+      "barchan": {"program": "variable-cleanup.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "C", "from": "a", "signature": "next(uint8,int8)", "args": ["255", "127"], "expect": {"status": "success", "returns": {"types": "(bool,uint8,bool,int8)", "values": [true, "0", true, "-128"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "next(uint8,int8)", "args": ["4", "-2"], "expect": {"status": "success", "returns": {"types": "(bool,uint8,bool,int8)", "values": [false, "5", true, "-1"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "next(uint8,int8)", "args": ["0", "-1"], "expect": {"status": "success", "returns": {"types": "(bool,uint8,bool,int8)", "values": [false, "1", false, "0"]}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "mark(uint8,uint256)", "args": ["255", "9"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "C", "event": "Seen(uint8)", "args": ["0"]}], "views": [{"of": "C", "signature": "marks(uint8)", "args": ["0"], "returns": {"types": "(uint256)", "values": ["9"]}}, {"of": "C", "signature": "marks(uint8)", "args": ["255"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "C", "from": "a", "signature": "mark(uint8,uint256)", "args": ["4", "6"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "C", "event": "Seen(uint8)", "args": ["5"]}], "views": [{"of": "C", "signature": "marks(uint8)", "args": ["5"], "returns": {"types": "(uint256)", "values": ["6"]}}, {"of": "C", "signature": "marks(uint8)", "args": ["0"], "returns": {"types": "(uint256)", "values": ["9"]}}]}}
+  ]
+}

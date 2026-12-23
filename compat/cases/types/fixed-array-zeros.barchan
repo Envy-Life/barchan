@@ -1,0 +1,9 @@
+contract C {
+    fn put(i: uint256, v: uint256) external pure -> (uint256, uint256, uint256, uint256) {
+        let mut a: [uint256; 7] = [0; 7];
+        a[i] = v;
+        let mut sum: uint256 = 0;
+        for x in a { sum += x; }
+        return (a.length, sum, a[0], a[6]);
+    }
+}

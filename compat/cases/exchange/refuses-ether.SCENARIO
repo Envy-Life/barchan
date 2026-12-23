@@ -1,0 +1,34 @@
+# Every function and constructor refuses one wei on a call that otherwise succeeds.
+account a 0x1111111111111111111111111111111111111111
+account b 0x2222222211111111111111111111111111111111
+account c 0x3333333333333333333333333333333333333333
+account zero 0x0000000000000000000000000000000000000000
+contract X X
+contract Y Y
+contract P P
+
+deploy X a a 1000000 value 1
+deploy X a a 1000000
+deploy Y a a 1000000 value 1
+deploy Y a a 1000000
+deploy P a X Y value 1
+deploy P a X Y
+approve X a P 1000000 value 1
+approve X a P 1000000
+approve Y a P 1000000 value 1
+approve Y a P 1000000
+transfer X a b 5 value 1
+transfer X a b 5
+approve X b a 5
+transfer-from X a b a 5 value 1
+transfer-from X a b a 5
+seed P a 1000 10000 value 1
+seed P a 1000 10000
+swap-x-for-y P a 100 906 value 1
+swap-x-for-y P a 100 906
+swap-y-for-x P a 100 10 value 1
+swap-y-for-x P a 100 10
+add-liquidity P a 10 11 92 value 1
+add-liquidity P a 10 11 92
+remove-liquidity P a 10 10 91 value 1
+remove-liquidity P a 10 10 91

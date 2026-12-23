@@ -1,0 +1,5 @@
+contract C {
+    fn f(x: uint256) external pure -> address {
+        return address(x);
+    }
+}

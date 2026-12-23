@@ -1,0 +1,75 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/array-literals",
+  "title": "An array literal is a fixed-size memory array",
+  "capability": "types.array-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The reference's uint24[2][4] example compiles with a cast in each inner array, and returns its rows (1,1), (0xffffff,2), (0xff,3), (0xffff,4). [uint256(1), 2, 3] has length 3 and sum 6.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "array-literals.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "An entry point returns only word types, so the uint24[2][4] result has no ABI (DATA1). types/array-literal-elements reads the same literals one element at a time."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pairs()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint24[2][4])",
+          "values": [
+            [
+              [
+                "1",
+                "1"
+              ],
+              [
+                "16777215",
+                "2"
+              ],
+              [
+                "255",
+                "3"
+              ],
+              [
+                "65535",
+                "4"
+              ]
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sum()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "3",
+            "6"
+          ]
+        }
+      }
+    }
+  ]
+}

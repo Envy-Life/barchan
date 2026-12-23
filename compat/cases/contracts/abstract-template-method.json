@@ -1,0 +1,58 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/abstract-template-method",
+  "title": "An abstract base calls a function that the derived contract implements",
+  "capability": "contracts.abstract",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "twice in the base calls the unimplemented unit, which C implements as 21, so twice() is 42. unit() itself is 21.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "abstract-template-method.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "abstract-template-method.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "twice()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "42"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "unit()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "21"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

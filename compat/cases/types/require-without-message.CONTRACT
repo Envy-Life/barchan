@@ -1,0 +1,6 @@
+storage last: uint256 @ 0
+
+nonpayable set(x: uint256) {
+    last = x
+    require x != 0
+}

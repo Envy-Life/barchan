@@ -1,0 +1,20 @@
+abstract contract Viewer {
+    fn f() public view virtual -> uint256 { return 100; }
+}
+
+abstract contract Writer {
+    storage n: uint256;
+
+    fn f() public virtual -> uint256 {
+        n += 1;
+        return n;
+    }
+}
+
+abstract contract Left is Viewer {
+    fn f() public view virtual override -> uint256 { return super.f(); }
+}
+
+contract C is Viewer, Writer, Left {
+    fn f() public view override(Viewer, Writer, Left) -> uint256 { return super.f(); }
+}

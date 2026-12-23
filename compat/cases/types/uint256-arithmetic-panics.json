@@ -1,0 +1,492 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/uint256-arithmetic-panics",
+  "title": "Checked uint256 arithmetic and its panic codes",
+  "capability": "types.integers.add-sub-mul",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "A result outside 0 to 2^256 - 1 is Panic(0x11), and division or modulo by zero is Panic(0x12). 2^64 - 1 + 1 and 2^128 - 1 + 1 carry into the next limb and 2^128 - 1 borrows from it. 2^128 * (2^128 - 1) = 2^256 - 2^128 fits, while 2^128 * 2^128 and 2^64 * 2^192 are 2^256. (2^256 - 1) / 2^64 = 2^192 - 1 with remainder 2^64 - 1. contracts/contract-overflow-empty-data shows CONTRACT, which reverts with empty data.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "uint256-arithmetic-panics.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "uint256-arithmetic-panics.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "18446744073709551615",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "18446744073709551616"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211455",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "340282366920938463463374607431768211456"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "340282366920938463463374607431768211455"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub(uint256,uint256)",
+      "args": [
+        "18446744073709551616",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "18446744073709551615"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub(uint256,uint256)",
+      "args": [
+        "5",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub(uint256,uint256)",
+      "args": [
+        "0",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub(uint256,uint256)",
+      "args": [
+        "18446744073709551616",
+        "18446744073709551617"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211455",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "340282366920938463463374607431768211455"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "115792089237316195423570985008687907852929702298719625575994209400481361428480"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "0",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "18446744073709551616",
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "340282366920938463463374607431768211456"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "18446744073709551616",
+        "6277101735386680763835789423207666416102355444464034512896"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "2"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "6277101735386680763835789423207666416102355444464034512895"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "340282366920938463463374607431768211455"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(uint256,uint256)",
+      "args": [
+        "7",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211455",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(uint256,uint256)",
+      "args": [
+        "1",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "18446744073709551615"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "340282366920938463463374607431768211457"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(uint256,uint256)",
+      "args": [
+        "7",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mod(uint256,uint256)",
+      "args": [
+        "1",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    }
+  ]
+}

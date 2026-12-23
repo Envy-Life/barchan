@@ -1,0 +1,109 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/library-internal-set",
+  "title": "Internal library functions work on a storage reference",
+  "capability": "contracts.libraries",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "This is the reference manual's Set. The library receives a storage reference, so insert(5) returns true and marks flags[5] in the calling contract at keccak256(5 . 0). A repeated insert returns false, and remove returns true and clears the word.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "library-internal-set.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has libraries, but no storage reference to pass to one and no struct that holds a mapping (DATA3). contracts/library-internal-functions covers libraries that work on values."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "add(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x2b232c97452f0950c94e2539fdc7e69d21166113cf7a9bcb99b220a3fe5d720a": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "add(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "drop(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x2b232c97452f0950c94e2539fdc7e69d21166113cf7a9bcb99b220a3fe5d720a": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "drop(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            false
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

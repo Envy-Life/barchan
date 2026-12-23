@@ -1,0 +1,5 @@
+contract C {
+    fn bounds() external pure -> (int8, int8, int256, int256, uint64, uint256) {
+        return (int8.min, int8.max, int256.min, int256.max, uint64.max, uint256.max);
+    }
+}

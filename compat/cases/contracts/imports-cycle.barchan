@@ -1,0 +1,5 @@
+import { is_even } from "imports-cycle.even.barchan";
+
+contract C {
+    fn f(n: uint256) external pure -> bool { return is_even(n); }
+}

@@ -1,0 +1,86 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/operator-precedence",
+  "title": "Operators bind in the documented order",
+  "capability": "types.operators.precedence",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "With a = 2, b = 3, c = 4: a + b * c ** a = 2 + 3 * 16 = 50. -b ** a is (-3)**2 = 9 because unary minus binds tighter than **. 1 << a + 1 = 8 because + binds tighter than <<. c | a ^ 6 & b: 6 & 3 = 2, 2 ^ 2 = 0, 4 | 0 = 4. true || false && false = true because && binds tighter than ||. 1 + 1 == a compares last: true.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "operator-precedence.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no **. types/operator-precedence-without-power covers the other operators."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "values(uint256,uint256,uint256)",
+      "args": [
+        "2",
+        "3",
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256)",
+          "values": [
+            "50",
+            "8",
+            "4"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "minus(int256,uint256)",
+      "args": [
+        "3",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "9"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "logic(bool,bool,uint256)",
+      "args": [
+        "true",
+        "false",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool)",
+          "values": [
+            "true",
+            "true"
+          ]
+        }
+      }
+    }
+  ]
+}

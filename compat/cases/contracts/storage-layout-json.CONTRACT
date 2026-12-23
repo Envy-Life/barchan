@@ -1,0 +1,8 @@
+storage supply: uint256 @ 0
+storage balances: address => uint256 @ 1
+
+view get(who: address) -> (uint256, uint256) {
+    let total = supply
+    let own = balances[who]
+    return total, own
+}

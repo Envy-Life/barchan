@@ -1,0 +1,67 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/assembly-sum-array",
+  "title": "Inline assembly loops over a memory array",
+  "capability": "contracts.assembly",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The array 3, 4, 5 has its length at the pointer and its elements from the next word. The Yul loop adds them: 12. The empty array gives 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "assembly-sum-array.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no inline assembly in a CONTRACT or a program, and no direct opcode access; low-level operations are EVM2."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sum(uint256[])",
+      "args": [
+        [
+          "3",
+          "4",
+          "5"
+        ]
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "12"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sum(uint256[])",
+      "args": [
+        []
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

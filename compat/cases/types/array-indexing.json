@@ -1,0 +1,103 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/array-indexing",
+  "title": "Fixed and nested arrays, and out-of-bounds access",
+  "capability": "types.arrays",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Indices are zero-based and uint256[][5] is five dynamic arrays, so x[2][6] is the seventh element of the third. fixedAt picks from [10, 20, 30]. Index 3 of 3 elements is Panic(0x32), as is index 6 of an array of length 6.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "array-indexing.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Arrays have a fixed length known at compile time: uint256[][5] and new uint256[](n) cannot be written (DATA2). types/fixed-array-indexing covers fixed and nested arrays and Panic(0x32)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "10"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "30"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "nested(uint256)",
+      "args": [
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "42",
+            "5"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "nested(uint256)",
+      "args": [
+        "6"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    }
+  ]
+}

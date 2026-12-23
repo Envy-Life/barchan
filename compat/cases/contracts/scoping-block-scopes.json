@@ -1,0 +1,75 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/scoping-block-scopes",
+  "title": "Variables live in their block and start at the default value",
+  "capability": "contracts.control.scoping",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Two disjoint blocks may each declare same, 1 and 2, whose sum is 3. In shadow the assignment x = 2 inside the block precedes the inner declaration and therefore targets the outer x, so the result is 2. An uninitialized local is 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "scoping-block-scopes.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has no bare blocks and no uninitialized locals, and it refuses a local that shadows another (LANG2). contracts/scoping-branch-scopes covers the scopes it has."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "disjoint()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "shadow()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "initial()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

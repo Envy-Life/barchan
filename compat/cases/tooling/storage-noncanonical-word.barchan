@@ -1,0 +1,5 @@
+contract C {
+    storage small: uint8;
+
+    fn read() external view -> uint8 { return small; }
+}

@@ -1,0 +1,9 @@
+contract C {
+    storage value: uint256;
+
+    fn set(v: uint256) external {
+        value = v;
+        if v > 20 { revert(); }
+        value += 1;
+    }
+}

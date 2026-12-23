@@ -1,0 +1,149 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/linearization-named-base",
+  "title": "A virtual call, super and a named base choose different functions",
+  "capability": "contracts.inheritance.linearization",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "C is Left, Right linearizes to C, Right, Left, Root. A plain call runs the most derived run, which logs 3 and stops. super.run() in C starts at Right: 2, then its super is Left: 1, then Root: 0. Left.run() names Left: 1, then Root: 0. Right.run() gives 2, 1, 0 again, because super in Right still follows the order of C.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "linearization-named-base.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "linearization-named-base.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "virtualCall()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "3"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "superCall()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "2"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "1"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "0"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "leftCall()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "1"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "0"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "rightCall()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "2"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "1"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "At(uint256)",
+            "args": [
+              "0"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

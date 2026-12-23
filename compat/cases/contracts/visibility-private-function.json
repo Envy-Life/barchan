@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/visibility-private-function",
+  "title": "A derived contract cannot call a private function of its base",
+  "capability": "contracts.visibility",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Private functions are not visible in derived contracts, so the name does not resolve: DeclarationError 7576, undeclared identifier.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "visibility-private-function.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "visibility-private-function.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7576",
+    "barchan": "`hidden` is private to"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/type-information-integers",
+  "title": "type(T).min and type(T).max",
+  "capability": "types.globals.type-information-integers",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "int8 runs from -128 to 127, int256 from -2^255 to 2^255 - 1, uint64 to 2^64 - 1 and uint256 to 2^256 - 1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "type-information-integers.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "type-information-integers.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "bounds()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int8,int8,int256,int256,uint64,uint256)",
+          "values": [
+            "-128",
+            "127",
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+            "57896044618658097711785492504343953926634992332820282019728792003956564819967",
+            "18446744073709551615",
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          ]
+        }
+      }
+    }
+  ]
+}

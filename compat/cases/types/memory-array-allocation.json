@@ -1,0 +1,75 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/memory-array-allocation",
+  "title": "new allocates zeroed memory of the given length",
+  "capability": "types.memory-arrays",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Elements start at the default value, so the sum over a fresh array is 0 and the length is as asked. An array of 2^256 - 1 words is too large to allocate: Panic(0x41).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "memory-array-allocation.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no allocation of a length known only at run time (DATA2). types/fixed-array-zeros covers a zeroed array of fixed length."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "allocate(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "0",
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "allocate(uint256)",
+      "args": [
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "7",
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "allocate(uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x41"
+      }
+    }
+  ]
+}

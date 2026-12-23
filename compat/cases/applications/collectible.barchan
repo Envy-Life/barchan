@@ -1,0 +1,71 @@
+// The part of ERC-721 that needs neither dynamic bytes nor a call to the recipient: everything in collectible.sol
+// except the two `safeTransferFrom` functions.
+
+contract Collectible {
+    storage private owners: uint256 => address;
+    storage private counts: address => uint256;
+    storage private approvals: uint256 => address;
+    storage private operators: address => address => bool;
+    storage private issuer: address;
+
+    event Transfer(from: address indexed, to: address indexed, tokenId: uint256 indexed);
+    event Approval(owner: address indexed, approved: address indexed, tokenId: uint256 indexed);
+    event ApprovalForAll(owner: address indexed, operator: address indexed, approved: bool);
+
+    constructor() {
+        issuer = caller;
+    }
+
+    fn supportsInterface(id: bytes4) external pure -> bool {
+        return id == 0x01ffc9a7 || id == 0x80ac58cd;
+    }
+
+    fn balanceOf(owner: address) external view -> uint256 {
+        require(owner != address(0));
+        return counts[owner];
+    }
+
+    fn ownerOf(id: uint256) public view -> address {
+        let owner = owners[id];
+        require(owner != address(0));
+        return owner;
+    }
+
+    fn getApproved(id: uint256) external view -> address {
+        ownerOf(id);
+        return approvals[id];
+    }
+
+    fn isApprovedForAll(owner: address, operator: address) external view -> bool {
+        return operators[owner][operator];
+    }
+
+    fn mint(to: address, id: uint256) external {
+        require(caller == issuer && to != address(0) && owners[id] == address(0));
+        owners[id] = to;
+        counts[to] += 1;
+        emit Transfer(address(0), to, id);
+    }
+
+    fn approve(to: address, id: uint256) external {
+        let owner = ownerOf(id);
+        require(caller == owner || operators[owner][caller]);
+        approvals[id] = to;
+        emit Approval(owner, to, id);
+    }
+
+    fn setApprovalForAll(operator: address, approved: bool) external {
+        operators[caller][operator] = approved;
+        emit ApprovalForAll(caller, operator, approved);
+    }
+
+    fn transferFrom(from: address, to: address, id: uint256) external {
+        require(ownerOf(id) == from && to != address(0));
+        require(caller == from || caller == approvals[id] || operators[from][caller]);
+        approvals[id] = address(0);
+        owners[id] = to;
+        counts[from] -= 1;
+        counts[to] += 1;
+        emit Transfer(from, to, id);
+    }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/router-solidity-vault-refuses",
+  "title": "A Solidity vault that refuses the final deposit undoes the swap before it",
+  "capability": "applications.router",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The vault is a Solidity peer on every side, so this shows nothing about a Barchan vault. The swap succeeds and pays 906 Y as in router-over-solidity-vault, but the vault caps its shares at 905, so the final deposit reverts with empty data and the router's high-level call passes that on. Every balance, allowance, reserve and log since the start must be undone across the router, both tokens, the pool and the vault. Asking for at least 907 Y fails earlier, in the pool, with the same surviving state.",
+  "components": {
+    "X": {
+      "reference": {"source": "../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"},
+      "barchan": {"example": "token", "mir": "../../../tests/fixtures/token/real-token.txt"}
+    },
+    "Y": {
+      "reference": {"source": "../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"},
+      "barchan": {"example": "token", "mir": "../../../tests/fixtures/token/real-token.txt"}
+    },
+    "Pool": {
+      "reference": {"source": "../../../tests/fixtures/pool/ReferencePool.sol", "contract": "ReferencePool"},
+      "barchan": {"example": "pool", "mir": "../../../tests/fixtures/pool/real-pool.txt"}
+    },
+    "Vault": {
+      "reference": {"source": "vault.sol", "contract": "Vault"},
+      "barchan": {"reference": true}
+    },
+    "Router": {
+      "reference": {"source": "router.sol", "contract": "Router"},
+      "barchan": {"contract": "router.CONTRACT", "mir": "../../../tests/fixtures/word_math/real-word_math.txt"}
+    }
+  },
+  "steps": [
+    {"deploy": "X", "from": "a", "types": "(address,uint256)", "args": ["@a", "1100"], "expect": {"status": "success", "logs": [{"emitter": "X", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "1100"]}]}},
+    {"deploy": "Y", "from": "a", "types": "(address,uint256)", "args": ["@a", "10000"], "expect": {"status": "success", "logs": [{"emitter": "Y", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "10000"]}]}},
+    {"deploy": "Pool", "from": "a", "types": "(address,address)", "args": ["@X", "@Y"], "expect": {"status": "success", "logs": []}},
+    {"deploy": "Vault", "from": "a", "types": "(address,uint256)", "args": ["@Y", "905"], "expect": {"status": "success", "logs": []}},
+    {"deploy": "Router", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "X", "from": "a", "signature": "approve(address,uint256)", "args": ["@Pool", "1000"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "X", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "1000"]}]}},
+    {"call": "Y", "from": "a", "signature": "approve(address,uint256)", "args": ["@Pool", "10000"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Y", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "10000"]}]}},
+    {"call": "Pool", "from": "a", "signature": "seed(uint256,uint256)", "args": ["1000", "10000"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["1000"]}, "logs": [{"emitter": "X", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "1000"]}, {"emitter": "Y", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "10000"]}, {"emitter": "Pool", "event": "Deposit(address indexed,uint256,uint256,uint256)", "args": ["@a", "1000", "1000", "10000"]}]}},
+    {"call": "X", "from": "a", "signature": "approve(address,uint256)", "args": ["@Router", "100"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "X", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Router", "100"]}]}},
+    {"call": "Router", "from": "a", "signature": "swapAndDeposit(address,address,uint256,uint256,address)", "args": ["@Pool", "@Vault", "100", "906", "@b"], "expect": {"status": "revert", "views": [{"of": "Pool", "signature": "reserves()", "args": [], "returns": {"types": "(uint256,uint256)", "values": ["1000", "10000"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "Y", "signature": "balanceOf(address)", "args": ["@Pool"], "returns": {"types": "(uint256)", "values": ["10000"]}}, {"of": "Y", "signature": "balanceOf(address)", "args": ["@Vault"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Vault", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "X", "signature": "allowance(address,address)", "args": ["@a", "@Router"], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "X", "signature": "allowance(address,address)", "args": ["@Router", "@Pool"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Y", "signature": "allowance(address,address)", "args": ["@Router", "@Vault"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@Router"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Y", "signature": "balanceOf(address)", "args": ["@Router"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Router", "from": "a", "signature": "swapAndDeposit(address,address,uint256,uint256,address)", "args": ["@Pool", "@Vault", "100", "907", "@b"], "expect": {"status": "revert", "views": [{"of": "Pool", "signature": "reserves()", "args": [], "returns": {"types": "(uint256,uint256)", "values": ["1000", "10000"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "Y", "signature": "balanceOf(address)", "args": ["@Pool"], "returns": {"types": "(uint256)", "values": ["10000"]}}, {"of": "Y", "signature": "balanceOf(address)", "args": ["@Vault"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Vault", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "X", "signature": "allowance(address,address)", "args": ["@a", "@Router"], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "X", "signature": "allowance(address,address)", "args": ["@Router", "@Pool"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Y", "signature": "allowance(address,address)", "args": ["@Router", "@Vault"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@Router"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Y", "signature": "balanceOf(address)", "args": ["@Router"], "returns": {"types": "(uint256)", "values": ["0"]}}]}}
+  ]
+}

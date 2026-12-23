@@ -1,0 +1,218 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/uint256-comparisons",
+  "title": "Every comparison of uint256 values",
+  "capability": "types.integers.comparisons",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Unsigned values compare by size over the whole word: 2^255 > 2^255 - 1, which a signed comparison would reverse, and 2^64 > 2^64 - 1 and 2^128 > 2^128 - 1, which the low half alone would reverse. 2^128 + 1 and 1 are different. Results in order: <, <=, ==, !=, >=, >.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "uint256-comparisons.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "uint256-comparisons.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(uint256,uint256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            false,
+            false,
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(uint256,uint256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            true,
+            true,
+            false,
+            true,
+            false,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(uint256,uint256)",
+      "args": [
+        "18446744073709551616",
+        "18446744073709551615"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            false,
+            false,
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "340282366920938463463374607431768211455"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            false,
+            false,
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211457",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            false,
+            false,
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            false,
+            false,
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            false,
+            true,
+            true,
+            false,
+            true,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(uint256,uint256)",
+      "args": [
+        "0",
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            false,
+            true,
+            true,
+            false,
+            true,
+            false
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+const FEE: uint256 = 997;
+
+contract C {
+    fn set() external {
+        FEE = 1;
+    }
+}

@@ -1,0 +1,79 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/compound-assignment-state",
+  "title": "total += v on a state variable",
+  "capability": "types.operators.compound",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "a += e is a = a + e, checked. 0 + 5 + 7 = 12. Adding 2^256 - 12 to 12 gives 2^256: Panic(0x11), and the slot keeps 12.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "compound-assignment-state.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "compound-assignment-state.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "add(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "add(uint256)",
+      "args": [
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "12"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "add(uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639924"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000c"
+          }
+        }
+      }
+    }
+  ]
+}

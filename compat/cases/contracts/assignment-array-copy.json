@@ -1,0 +1,63 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/assignment-array-copy",
+  "title": "Assigning storage to memory copies, a storage parameter aliases",
+  "capability": "contracts.control.reference-assignment",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "f is the reference manual's example. g receives a memory copy, so its write to index 2 is lost. h receives a storage reference, so its write to index 3 lands in slot 3. Two memory variables alias one array, so aliased returns 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "assignment-array-copy.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has fixed-size arrays in memory, but none in storage and no storage references (DATA3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000003": "0x0000000000000000000000000000000000000000000000000000000000000004"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "aliased()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

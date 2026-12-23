@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-error-encoding",
+  "title": "A custom error is encoded like a call",
+  "capability": "tooling.abi-error-encoding",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "ABI specification, Errors: the page's TestToken reverts with 0xcf479181, 0 and the amount. Here the amount is 5. An amount of 0 returns true, so the function is not a constant refusal.",
+  "components": {
+    "Token": {
+      "reference": {"source": "abi-examples.sol", "contract": "TestToken"},
+      "barchan": {"program": "abi-error-encoding.barchan"}
+    }
+  },
+  "differs": {"status": "partial", "reason": "A program has no custom errors yet (DATA1), so its refusal carries no data.", "at": [{"step": 2, "observable": "output", "observed": "0x"}]},
+  "steps": [
+    {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "Token", "from": "a", "signature": "transfer(address,uint256)", "args": ["@b", "0"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": []}},
+    {"view": "Token", "from": "a", "signature": "transfer(address,uint256)", "args": ["@b", "5"], "expect": {"status": "revert", "output": "0xcf47918100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005"}}
+  ]
+}

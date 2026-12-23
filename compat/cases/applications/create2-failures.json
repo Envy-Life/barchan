@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/create2-failures",
+  "title": "A reused CREATE2 address or a failing child constructor reverts the factory",
+  "capability": "applications.factory",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "EIP-1014 gives the same address for the same factory, salt and init code, and EIP-684 forbids creating over existing code. The factory checks for code first and fails with empty data. A child constructor that rejects 0 reverts with empty data, which `new` passes on, leaving no code there and returning the 4 wei to the caller. The failed creations do not block another salt.",
+  "components": {
+    "Factory": {
+      "reference": {"source": "factory.sol", "contract": "Factory"},
+      "gap": {"status": "missing", "reason": "Contract creation is EVM3: Barchan has no CREATE or CREATE2."}
+    }
+  },
+  "steps": [
+    {"deploy": "Factory", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Factory", "from": "a", "signature": "create2(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "9"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Factory", "event": "Created(bytes32 indexed,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "9"]}]}},
+    {"call": "Factory", "from": "a", "signature": "create2(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "9"], "expect": {"status": "revert", "views": [{"of": "Factory", "signature": "inspect(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "9"], "returns": {"types": "(uint256,address,uint256)", "values": ["9", "@Factory", "0"]}}]}},
+    {"call": "Factory", "from": "a", "signature": "create2(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "0"], "value": "4", "expect": {"status": "revert", "views": [{"of": "Factory", "signature": "exists(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "0"], "returns": {"types": "(bool)", "values": [false]}}], "balances": {"Factory": "0"}}},
+    {"call": "Factory", "from": "a", "signature": "create2(bytes32,uint256)", "args": ["0x2222222222222222222222222222222222222222222222222222222222222222", "9"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Factory", "event": "Created(bytes32 indexed,uint256)", "args": ["0x2222222222222222222222222222222222222222222222222222222222222222", "9"]}]}}
+  ]
+}

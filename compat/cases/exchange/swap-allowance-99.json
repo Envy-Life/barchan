@@ -1,0 +1,133 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/swap-allowance-99",
+  "title": "An allowance of 99 rejects a swap of 100",
+  "capability": "exchange.swap",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "transferFrom of 100 needs an allowance of 100. 99 reverts the token call and with it the whole swap; 100 is enough, and the swap then uses all of it. floor(997 * 100 * 10000 / (1000 * 1000 + 997 * 100)) = floor(997000000 / 1099700) = 906, so the reserves become 1000 + 100 = 1100 and 10000 - 906 = 9094.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "Y": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../tests/fixtures/pool/real-pool.txt"
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "swap-allowance-99.SCENARIO",
+  "pins": [
+    {
+      "line": "swap-x-for-y P a 100 906",
+      "occurrence": 0,
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "99"
+              ]
+            }
+          },
+          {
+            "of": "Y",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "10000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "swap-x-for-y P a 100 906",
+      "occurrence": 1,
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "906"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1100",
+                "9094"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+event Moved(from: address indexed, to: address indexed, id: uint256 indexed, amount: uint256, done: bool)
+
+nonpayable move(to: address, id: uint256, amount: uint256) {
+    emit Moved(caller, to, id, amount, true)
+}

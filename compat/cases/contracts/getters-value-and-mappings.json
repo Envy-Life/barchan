@@ -1,0 +1,141 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/getters-value-and-mappings",
+  "title": "A value and mappings are readable with one argument per key",
+  "capability": "contracts.getters",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The reader of a value takes no argument, that of a mapping takes its key, and that of a nested mapping takes both keys in order. After grant(b, 40) by a, allowed(a, b) is 40 and allowed(b, a) is 0. The nested slot is keccak256(h(b) . keccak256(h(a) . 2)).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "getters-value-and-mappings.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "getters-value-and-mappings.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "grant(address,uint256)",
+      "args": [
+        "@b",
+        "40"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000028",
+            "0x8eec1c9afb183a84aac7003cf8e730bfb6385f6e43761d6425fba4265de3a9eb": "0x0000000000000000000000000000000000000000000000000000000000000028",
+            "0x3949dc2ec4107f95b797a032540508e519a5d6137a4a0d3baf4925daea1fd6a5": "0x0000000000000000000000000000000000000000000000000000000000000028"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "total()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "40"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "last(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "40"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "last(address)",
+      "args": [
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "allowed(address,address)",
+      "args": [
+        "@a",
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "40"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "allowed(address,address)",
+      "args": [
+        "@b",
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

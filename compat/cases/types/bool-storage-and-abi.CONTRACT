@@ -1,0 +1,10 @@
+storage flags: address => bool @ 0
+
+nonpayable set(value: bool) {
+    flags[caller] = value
+}
+
+view get(who: address) -> (bool) {
+    let value = flags[who]
+    return value
+}

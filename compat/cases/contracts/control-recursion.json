@@ -1,0 +1,80 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-recursion",
+  "title": "An internal function may call itself",
+  "capability": "contracts.control.internal-calls",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "fib(10) with fib(0) = 0 and fib(1) = 1 is 55: 0, 1, 1, 2, 3, 5, 8, 13, 21, 34, 55.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-recursion.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "control-recursion.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fib(uint256)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "55"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fib(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fib(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

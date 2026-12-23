@@ -1,0 +1,73 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-json",
+  "title": "storageLayout reports each variable's label, slot and type",
+  "capability": "contracts.storage-layout.json",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "The manual defines one entry per state variable in layout order, with slot as a decimal string and offset in bytes. The two full-width variables are at slots 0 and 1 with offset 0, the mapping's encoding is \"mapping\", and uint256 has 32 bytes.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-json.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "storage-layout-json.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "outputs": [
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/0/label",
+      "equals": "supply"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/0/slot",
+      "equals": "0"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/0/offset",
+      "equals": 0
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/0/type",
+      "equals": "t_uint256"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/1/label",
+      "equals": "balances"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/1/slot",
+      "equals": "1"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/1/offset",
+      "equals": 0
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/1/type",
+      "equals": "t_mapping(t_address,t_uint256)"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/types/t_mapping(t_address,t_uint256)/encoding",
+      "equals": "mapping"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/types/t_uint256/numberOfBytes",
+      "equals": "32"
+    }
+  ]
+}

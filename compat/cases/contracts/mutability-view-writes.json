@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/mutability-view-writes",
+  "title": "A view function cannot write state",
+  "capability": "contracts.mutability.view",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Writing a state variable modifies the state, which a view function promises not to do. ViewPureChecker.cpp reports TypeError 8961.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mutability-view-writes.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "mutability-view-writes.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "8961",
+    "barchan": "`set` is view but writes state or emits"
+  }
+}

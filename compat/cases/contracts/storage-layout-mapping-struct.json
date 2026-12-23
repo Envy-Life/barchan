@@ -1,0 +1,50 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-mapping-struct",
+  "title": "A struct value starts at the hashed slot",
+  "capability": "contracts.storage-layout.mappings",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "This is the reference manual's example. data[4][9] starts at keccak256(9 . keccak256(4 . 1)). a and b share that slot, and c is one slot later. A string key is hashed unpadded, so named[\"key\"] is at keccak256(\"key\" . 2).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-mapping-struct.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A mapping value is one word, and a key cannot be a string (DATA3). contracts/storage-layout-word-keys covers nested mappings with other keys."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x27a93c3e7d03e75f149a36691115f591e714097122c43aa51fa243e8f7faf082": "0x0000000000000000000000000000000000000000000000000000000000020001",
+            "0x27a93c3e7d03e75f149a36691115f591e714097122c43aa51fa243e8f7faf083": "0x0000000000000000000000000000000000000000000000000000000000000003",
+            "0x9a05c6d944560b6931c6afc955e8232e0ef63e721813f6b22f7b69c1219a1f7f": "0x0000000000000000000000000000000000000000000000000000000000000004"
+          }
+        }
+      }
+    }
+  ]
+}

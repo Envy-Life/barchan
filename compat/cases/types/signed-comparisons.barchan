@@ -1,0 +1,5 @@
+contract C {
+    fn compare(a: int256, b: int256) external pure -> (bool, bool, bool, bool, bool, bool) {
+        return (a < b, a <= b, a == b, a != b, a >= b, a > b);
+    }
+}

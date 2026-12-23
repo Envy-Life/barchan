@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/integer-literal-too-large",
+  "title": "2^64 does not fit in uint64",
+  "capability": "types.conversions.integer-literals",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A literal converts only to a type \"large enough to represent it without truncation\". uint64 ends at 2^64 - 1, so 18446744073709551616 = 2^64 is rejected, like the reference's uint16 example. The initializer reports 9574.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "integer-literal-too-large.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "integer-literal-too-large.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9574",
+    "barchan": "does not fit in uint64"
+  }
+}

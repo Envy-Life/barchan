@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/interface-state-variable",
+  "title": "An interface cannot declare state variables",
+  "capability": "contracts.interfaces",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Interfaces cannot declare state variables. PostTypeChecker.cpp reports TypeError 8274.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "interface-state-variable.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "interface-state-variable.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "8274",
+    "barchan": "an interface has no storage"
+  }
+}

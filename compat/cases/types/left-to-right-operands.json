@@ -1,0 +1,58 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/left-to-right-operands",
+  "title": "Operands evaluated from left to right",
+  "capability": "types.operators",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Solidity leaves the order open, so the reference fixes it with one statement for each operand. next() gives 1, 2, 3: 1 * 100 + 2 * 10 + 3 = 123. A later call continues with 4 and 5, whose difference is -1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "left-to-right-operands.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "left-to-right-operands.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "digits()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "123"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "difference()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-1"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

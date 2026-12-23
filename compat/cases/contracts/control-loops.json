@@ -1,0 +1,76 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-loops",
+  "title": "for and while with break and continue",
+  "capability": "contracts.control.structures",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "pick sums 1 to 10 but skips 3 and stops at 7: 1 + 2 + 4 + 5 + 6 = 18. fact(5) is 120 and fact(0) is 1 because while may run zero times.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-loops.sol",
+        "contract": "C"
+      },
+      "barchan": { "program": "control-loops.barchan" }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pick()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "18"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fact(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "120"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fact(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

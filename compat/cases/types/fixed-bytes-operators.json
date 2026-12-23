@@ -1,0 +1,96 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/fixed-bytes-operators",
+  "title": "bytesN comparison, bit, shift, index and length",
+  "capability": "types.fixed-bytes",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "For x = 0x12345678 the byte at index 1 is 0x34, x << 8 drops the first byte: 0x34567800, x >> 8 = 0x00123456, ~x = 0xedcba987, length is 4. Index 4 is outside 0 <= k < 4: Panic(0x32). 0x1234 < 0x1235 compares bytes in order.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fixed-bytes-operators.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A bytesN value has no index and no length. types/fixed-bytes-bit-operators covers its bit operators, shifts and comparisons."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "parts(bytes4)",
+      "args": [
+        "0x12345678"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4,bytes4,bytes4,uint256)",
+          "values": [
+            "0x34567800",
+            "0x00123456",
+            "0xedcba987",
+            "4"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(bytes4,uint256)",
+      "args": [
+        "0x12345678",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes1)",
+          "values": [
+            "0x34"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(bytes4,uint256)",
+      "args": [
+        "0x12345678",
+        "4"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(bytes2,bytes2)",
+      "args": [
+        "0x1234",
+        "0x1235"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "true"
+          ]
+        }
+      }
+    }
+  ]
+}

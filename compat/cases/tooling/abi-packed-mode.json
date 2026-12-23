@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-packed-mode",
+  "title": "Packed encoding drops padding, lengths and offsets",
+  "capability": "tooling.abi-packed-encoding",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "ABI specification, Non-standard Packed Mode: int16(-1), bytes1(0x42), uint16(0x03) and \"Hello, world!\" give the page's 0xffff42000348656c6c6f2c20776f726c6421. The elements of an array are padded to 32 bytes, without a length, so [1, 2] and uint8(3) take 65 bytes. \"a\", \"bc\" and \"ab\", \"c\" both give \"abc\": the encoding is ambiguous.",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-packed.sol", "contract": "Packer"},
+      "gap": {"status": "missing", "reason": "Programs have no byte strings, so they have no packed encoding (DATA2)."}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "C", "from": "a", "signature": "example()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes)", "values": ["0xffff42000348656c6c6f2c20776f726c6421"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "array(uint8,uint8)", "args": ["1", "2"], "expect": {"status": "success", "returns": {"types": "(bytes)", "values": ["0x0000000000000000000000000000000000000000000000000000000000000001000000000000000000000000000000000000000000000000000000000000000203"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "pair(string,string)", "args": ["a", "bc"], "expect": {"status": "success", "returns": {"types": "(bytes)", "values": ["0x616263"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "pair(string,string)", "args": ["ab", "c"], "expect": {"status": "success", "returns": {"types": "(bytes)", "values": ["0x616263"]}, "logs": []}}
+  ]
+}

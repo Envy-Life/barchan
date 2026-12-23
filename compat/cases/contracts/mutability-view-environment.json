@@ -1,0 +1,59 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/mutability-view-environment",
+  "title": "View functions may read state, the sender and the own address",
+  "capability": "contracts.mutability.view",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Reading msg.sender and address(this) is allowed in a view function. Called by b, who() is b, and self() is the address of the deployed contract.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mutability-view-environment.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "mutability-view-environment.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "self()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@C"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "b",
+      "signature": "who()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@b"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

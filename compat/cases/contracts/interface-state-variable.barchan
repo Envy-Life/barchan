@@ -1,0 +1,5 @@
+interface I {
+    storage x: uint256;
+}
+
+contract C is I {}

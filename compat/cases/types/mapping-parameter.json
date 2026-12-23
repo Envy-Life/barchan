@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/mapping-parameter",
+  "title": "A mapping cannot be a public parameter",
+  "capability": "types.mappings",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Mappings \"cannot be used as parameters or return parameters of contract functions that are publicly visible\". A mapping lives only in storage, while a public function's reference parameters may only be memory or calldata, and DeclarationTypeChecker.cpp checks locations before TypeChecker.cpp looks at the ABI type (4103), so the error is 6651.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mapping-parameter.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A mapping is a storage field and not a type, so a mapping parameter is refused as a syntax error, without a diagnostic for this mistake (DATA3)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "6651"
+  }
+}

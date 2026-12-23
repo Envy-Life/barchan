@@ -1,0 +1,119 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/array-literal-elements",
+  "title": "The elements and length of an array literal",
+  "capability": "types.array-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The reference's uint24[2][4] example holds the rows (1, 1), (0xffffff, 2), (0xff, 3) and (0xffff, 4). [1, 2, 3] has length 3 and sum 6.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "array-literal-elements.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "array-literal-elements.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pair(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint24,uint24)",
+          "values": [
+            "1",
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pair(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint24,uint24)",
+          "values": [
+            "16777215",
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pair(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint24,uint24)",
+          "values": [
+            "255",
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pair(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint24,uint24)",
+          "values": [
+            "65535",
+            "4"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sum()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "3",
+            "6"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

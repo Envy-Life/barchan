@@ -1,0 +1,59 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/fallback-nonpayable-value",
+  "title": "A nonpayable fallback runs without value and rejects value",
+  "capability": "contracts.fallback",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Empty calldata without value reaches fallback when there is no receive, so slot 0 becomes 1. A fallback that is not payable cannot receive Ether, so the same call with 1 wei reverts with empty data and slot 0 stays 1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fallback-nonpayable-value.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no fallback function in a CONTRACT or a program: calldata that selects no function always reverts (EVM1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x",
+      "expect": {
+        "status": "success",
+        "output": "0x",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x",
+      "value": "1",
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        },
+        "balances": {
+          "C": "0"
+        }
+      }
+    }
+  ]
+}

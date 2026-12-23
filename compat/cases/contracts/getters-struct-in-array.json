@@ -1,0 +1,55 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/getters-struct-in-array",
+  "title": "A struct getter takes indices and omits mapping and array members",
+  "capability": "contracts.getters",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The language reference gives this example: the getter of mapping(uint => mapping(bool => Data[])) takes (uint256, bool, uint256) and returns the members except the mapping and the arrays, but keeps bytes. The values stored are 11, 0x010203 and 0xbeef.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "getters-struct-in-array.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A stored value is one word, in a field or a mapping; structs, arrays and bytes in storage are DATA3, and no getters are generated."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill()",
+      "args": []
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "data(uint256,bool,uint256)",
+      "args": [
+        "4",
+        true,
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bytes3,bytes)",
+          "values": [
+            "11",
+            "0x010203",
+            "0xbeef"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/batch-transfer-empty",
+  "title": "An empty batch transfers nothing and succeeds",
+  "capability": "applications.batch-transfer",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A loop over no items runs no iteration: 0 transfers, no logs and the sender keeps 100.",
+  "components": {
+    "Ledger": {
+      "reference": {"source": "batch-transfer.sol", "contract": "BatchLedger"},
+      "gap": {"status": "missing", "reason": "Programs have loops and arrays, but an entry point cannot take an array: dynamic calldata is DATA2. The payroll cases pay a batch of up to four from separate words."}
+    }
+  },
+  "steps": [
+    {"deploy": "Ledger", "from": "a", "types": "(uint256)", "args": ["100"], "expect": {"status": "success", "logs": [{"emitter": "Ledger", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "100"]}]}},
+    {"call": "Ledger", "from": "a", "signature": "batchTransfer(address[],uint256[])", "args": [[], []], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["0"]}, "logs": [], "views": [{"of": "Ledger", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}}
+  ]
+}

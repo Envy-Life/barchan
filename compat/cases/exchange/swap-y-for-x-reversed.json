@@ -1,0 +1,164 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/swap-y-for-x-reversed",
+  "title": "Swaps of Y round down, and one that would pay nothing fails with the tokens in the other order",
+  "capability": "exchange.swap",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "The input is the second token. 1 pays floor(997 * 1000 / (10000000 + 997)) = 0, which is refused. 100 pay floor(99700 * 1000 / (10000000 + 99700)) = floor(99700000 / 10099700) = 9 of the first, so a minimum of 10 refuses it. The reserves become 1000 - 9 = 991 and 10100.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "Y": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../tests/fixtures/pool/real-pool.txt"
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "swap-y-for-x-reversed.SCENARIO",
+  "pins": [
+    {
+      "line": "swap-y-for-x P a 1 0",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "swap-y-for-x P a 100 10",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "swap-y-for-x P a 100 9",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "9"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "991",
+                "10100"
+              ]
+            }
+          },
+          {
+            "of": "Y",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "991"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "10100"
+              ]
+            }
+          },
+          {
+            "of": "Y",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "999999999999999999999009"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "999999999999999999989900"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

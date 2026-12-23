@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/mutability-pure-reads",
+  "title": "A pure function cannot read state",
+  "capability": "contracts.mutability.pure",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Reading a state variable is not allowed in a pure function. ViewPureChecker.cpp reports TypeError 2527.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mutability-pure-reads.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "mutability-pure-reads.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2527",
+    "barchan": "`get` is pure but reads or changes state or the caller"
+  }
+}

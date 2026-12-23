@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/explicit-conversion-size-mismatch",
+  "title": "uint16 does not convert to bytes4",
+  "capability": "types.conversions.explicit",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Conversions between integers and bytesN are only allowed if both have the same size. TypeChecker.cpp reports a disallowed explicit conversion as 9640.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "explicit-conversion-size-mismatch.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "explicit-conversion-size-mismatch.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9640",
+    "barchan": "`uint16` does not convert to `bytes4`"
+  }
+}

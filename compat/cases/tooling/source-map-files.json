@@ -1,0 +1,19 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/source-map-files",
+  "title": "Both source maps have an element for input file 0",
+  "capability": "tooling.source-maps",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Source mappings: an element is s:l:f:j:m, where f indexes the source file and -1 means none. There is one source, so its index is 0. An instruction of ordinary code outside any modifier and any call ends in :0:-:0, and each code has some. This does not show that a range is the right one: source-map-encoding checks ranges on the reference, and Barchan's are checked by tests/foundry_artifact.rs.",
+  "components": {
+    "Token": {
+      "reference": {"source": "../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"},
+      "barchan": {"example": "token", "mir": "../../../tests/fixtures/token/real-token.txt"}
+    }
+  },
+  "outputs": [
+    {"of": "Token", "pointer": "/evm/bytecode/sourceMap", "contains": ":0:-:0"},
+    {"of": "Token", "pointer": "/evm/deployedBytecode/sourceMap", "contains": ":0:-:0"}
+  ]
+}

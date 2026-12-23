@@ -1,0 +1,182 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-call-malformed-return",
+  "title": "Short or noncanonical return data reverts the caller",
+  "capability": "contracts.control.external-calls",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "A bool needs a full word that is 0 or 1. The peers answer with no data, with 31 bytes and with the word 2. The ABI decoder rejects each with an empty revert, and the caller's write is undone. A peer that answers the word 1, which is true, then takes the same payment of 6, which is stored and logged.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-call-malformed-return.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "control-call-malformed-return.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Empty": {
+      "reference": {
+        "source": "control-call-malformed-return.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "Short": {
+      "reference": {
+        "source": "control-call-malformed-return.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "Dirty": {
+      "reference": {
+        "source": "control-call-malformed-return.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "Good": {
+      "reference": {
+        "source": "control-call-malformed-return.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Empty",
+      "from": "a",
+      "args": [
+        "0x"
+      ],
+      "types": "(bytes)"
+    },
+    {
+      "deploy": "Short",
+      "from": "a",
+      "args": [
+        "0x00000000000000000000000000000000000000000000000000000000000001"
+      ],
+      "types": "(bytes)"
+    },
+    {
+      "deploy": "Dirty",
+      "from": "a",
+      "args": [
+        "0x0000000000000000000000000000000000000000000000000000000000000002"
+      ],
+      "types": "(bytes)"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Empty",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Short",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Dirty",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "deploy": "Good",
+      "from": "a",
+      "args": [
+        "0x0000000000000000000000000000000000000000000000000000000000000001"
+      ],
+      "types": "(bytes)"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Good",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Paid(uint256)",
+            "args": [
+              "6"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    }
+  ]
+}

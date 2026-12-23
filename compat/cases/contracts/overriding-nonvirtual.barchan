@@ -1,0 +1,7 @@
+abstract contract Base {
+    fn f() public pure -> uint256 { return 1; }
+}
+
+contract C is Base {
+    fn f() public pure override -> uint256 { return 2; }
+}

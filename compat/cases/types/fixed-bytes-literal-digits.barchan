@@ -1,0 +1,6 @@
+contract C {
+    fn f() external pure -> bytes2 {
+        let b: bytes2 = 0x12;
+        return b;
+    }
+}

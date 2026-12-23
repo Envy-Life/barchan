@@ -1,0 +1,28 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc1155-batch-receiver-rejection",
+  "title": "An ERC-1155 receiver that answers with the wrong value undoes the batch",
+  "capability": "applications.erc1155",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "EIP-1155: the transfer must revert if onERC1155BatchReceived returns anything but 0xbc197c81. The refuser returns 0xf23a6e61, which accepts only single transfers. The callback comes after all balances have moved, so every one must be restored. The reference checks the answer with a require that carries no data. An ordinary account receives no callback.",
+  "components": {
+    "Assets": {
+      "reference": {"source": "multi-asset.sol", "contract": "MultiAsset"},
+      "gap": {"status": "missing", "reason": "ERC-1155 is LIB2. Its batches take dynamic arrays and bytes (DATA2) and call a contract recipient (EVM2), which programs lack. erc1155-balances-and-operators covers the rest."}
+    },
+    "Refuser": {
+      "reference": {"source": "multi-asset.sol", "contract": "BatchRefuser"},
+      "barchan": {"reference": true}
+    }
+  },
+  "steps": [
+    {"deploy": "Assets", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Refuser", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "1", "10"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "1", "10"]}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "2", "20"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "2", "20"]}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "3", "30"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "3", "30"]}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@Refuser", ["1", "2", "3"], ["1", "2", "3"], "0x"], "expect": {"status": "revert", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@a", "@Refuser", "@Refuser", "@Refuser"], ["1", "2", "3", "1", "2", "3"]], "returns": {"types": "(uint256[])", "values": [["10", "20", "30", "0", "0", "0"]]}}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@b", ["1", "2", "3"], ["1", "2", "3"], "0x"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferBatch(address indexed,address indexed,address indexed,uint256[],uint256[])", "args": ["@a", "@a", "@b", ["1", "2", "3"], ["1", "2", "3"]]}], "output": "0x", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@a", "@b", "@b", "@b"], ["1", "2", "3", "1", "2", "3"]], "returns": {"types": "(uint256[])", "values": [["9", "18", "27", "1", "2", "3"]]}}]}}
+  ]
+}

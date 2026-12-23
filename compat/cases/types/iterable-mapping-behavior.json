@@ -1,0 +1,376 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/iterable-mapping-behavior",
+  "title": "Sizes and sums over the live keys of an iterable mapping",
+  "capability": "types.iterable-mappings",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A mapping has no key list, so the library keeps one. Inserting keys 1 and 5 gives sizes 1 and 2; inserting key 1 again replaces its value and keeps size 2. The sum is 7 + 20 = 27. After removing key 5 the sum is 7. Removing a key that is absent changes nothing. Key 5 can come back with a new value: 7 + 3 = 10. Inserting 9 with 4 gives size 3, and removing 1 size 2 and the sum 3 + 4 = 7. Four keys were listed in all: 1 (removed, its value 0), 5 (its first entry stays removed), 5 again and 9.",
+  "components": {
+    "C": {
+      "layout": {"reason": "The program keeps its keys in mappings with a counter, because it has no storage array (DATA3), so its slots differ. data, indexOf, keyAt, deleted, used and size take slots 0 to 5 in this order, and the entry of key k in slot s is at keccak256(k ++ s).", "at": [
+        {"step": 1, "observable": "storage", "observed": {"C": {
+          "0xada5013122d395ba3c54772283fb069b10426056ef8ca54750cb9bb552a59e7d": "0x000000000000000000000000000000000000000000000000000000000000000a",
+          "0xac33ff75c19e70fe83507db0d683fd3465c996598dc972688b7ace676c89077b": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "0xcc69885fda6bcc1a4ace058b4a62bf5e179ea78fd58a1ccd71c22cc9b688792f": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "0x0000000000000000000000000000000000000000000000000000000000000005": "0x0000000000000000000000000000000000000000000000000000000000000001"
+        }}},
+        {"step": 2, "observable": "storage", "observed": {"C": {
+          "0x2b232c97452f0950c94e2539fdc7e69d21166113cf7a9bcb99b220a3fe5d720a": "0x0000000000000000000000000000000000000000000000000000000000000014",
+          "0xe90b7bceb6e7df5418fb78d8ee546e97c83a08bbccc01a0644d599ccd2a7c2e0": "0x0000000000000000000000000000000000000000000000000000000000000005",
+          "0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "0xe2689cd4a84e23ad2f564004f1c9013e9589d260bde6380aba3ca7e09e4df40c": "0x0000000000000000000000000000000000000000000000000000000000000002",
+          "0x0000000000000000000000000000000000000000000000000000000000000005": "0x0000000000000000000000000000000000000000000000000000000000000002"
+        }}},
+        {"step": 3, "observable": "storage", "observed": {"C": {
+          "0xada5013122d395ba3c54772283fb069b10426056ef8ca54750cb9bb552a59e7d": "0x0000000000000000000000000000000000000000000000000000000000000007"
+        }}},
+        {"step": 5, "observable": "storage", "observed": {"C": {
+          "0xe2689cd4a84e23ad2f564004f1c9013e9589d260bde6380aba3ca7e09e4df40c": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x2b232c97452f0950c94e2539fdc7e69d21166113cf7a9bcb99b220a3fe5d720a": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0xa15bc60c955c405d20d9149c709e2460f1c2d9a497496a7f46004d1772c3054c": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "0x0000000000000000000000000000000000000000000000000000000000000005": "0x0000000000000000000000000000000000000000000000000000000000000001"
+        }}},
+        {"step": 8, "observable": "storage", "observed": {"C": {
+          "0x2b232c97452f0950c94e2539fdc7e69d21166113cf7a9bcb99b220a3fe5d720a": "0x0000000000000000000000000000000000000000000000000000000000000003",
+          "0x679795a0195a1b76cdebb7c51d74e058aee92919b8c3389af86ef24535e8a28c": "0x0000000000000000000000000000000000000000000000000000000000000005",
+          "0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000000000000000000000000000000000000000000003",
+          "0xe2689cd4a84e23ad2f564004f1c9013e9589d260bde6380aba3ca7e09e4df40c": "0x0000000000000000000000000000000000000000000000000000000000000003",
+          "0x0000000000000000000000000000000000000000000000000000000000000005": "0x0000000000000000000000000000000000000000000000000000000000000002"
+        }}},
+        {"step": 10, "observable": "storage", "observed": {"C": {
+          "0x324fdf7bfe7bd2828491073f0b7868a9a19ee3eff384c2805040be3e426447f5": "0x0000000000000000000000000000000000000000000000000000000000000004",
+          "0x88601476d11616a71c5be67555bd1dff4b1cbf21533d2669b768b61518cfe1c3": "0x0000000000000000000000000000000000000000000000000000000000000009",
+          "0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000000000000000000000000000000000000000000004",
+          "0x74a5fbcb419ab7dbacbb2c92a4e163730f0da5c72b911deecf4f05a6b327d0a4": "0x0000000000000000000000000000000000000000000000000000000000000004",
+          "0x0000000000000000000000000000000000000000000000000000000000000005": "0x0000000000000000000000000000000000000000000000000000000000000003"
+        }}},
+        {"step": 11, "observable": "storage", "observed": {"C": {
+          "0xcc69885fda6bcc1a4ace058b4a62bf5e179ea78fd58a1ccd71c22cc9b688792f": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0xada5013122d395ba3c54772283fb069b10426056ef8ca54750cb9bb552a59e7d": "0x0000000000000000000000000000000000000000000000000000000000000000",
+          "0x3617319a054d772f909f7c479a2cebe5066e836a939412e32403c99029b92eff": "0x0000000000000000000000000000000000000000000000000000000000000001",
+          "0x0000000000000000000000000000000000000000000000000000000000000005": "0x0000000000000000000000000000000000000000000000000000000000000002"
+        }}}
+      ]},
+      "reference": {
+        "source": "iterable-mapping-behavior.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "iterable-mapping-behavior.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "insert(uint256,uint256)",
+      "args": [
+        "1",
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "insert(uint256,uint256)",
+      "args": [
+        "5",
+        "20"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "insert(uint256,uint256)",
+      "args": [
+        "1",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sum()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "27"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "remove(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sum()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "remove(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "insert(uint256,uint256)",
+      "args": [
+        "5",
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sum()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "10"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "insert(uint256,uint256)",
+      "args": [
+        "9",
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "remove(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": [],
+        "views": [
+          {
+            "of": "C",
+            "signature": "sum()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "7"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sizes()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "4",
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "entry(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool,uint256)",
+          "values": [
+            "1",
+            true,
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "entry(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool,uint256)",
+          "values": [
+            "5",
+            true,
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "entry(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool,uint256)",
+          "values": [
+            "5",
+            false,
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "entry(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool,uint256)",
+          "values": [
+            "9",
+            false,
+            "4"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

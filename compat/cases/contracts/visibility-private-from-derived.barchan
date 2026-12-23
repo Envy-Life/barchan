@@ -1,0 +1,7 @@
+abstract contract Base {
+    storage private hidden: uint256;
+}
+
+contract C is Base {
+    fn read() external view -> uint256 { return hidden; }
+}

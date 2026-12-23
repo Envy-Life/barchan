@@ -1,0 +1,9 @@
+contract C {
+    fn negate(x: int256) external pure -> int256 {
+        return -x;
+    }
+
+    fn negateUnchecked(x: int256) external pure -> int256 {
+        return -%x;
+    }
+}

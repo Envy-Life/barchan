@@ -1,0 +1,44 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-self-external-call",
+  "title": "this.f() is a message call that changes msg.sender",
+  "capability": "contracts.control.external-calls",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "who() returns msg.sender. Called internally it is the external account a; through this it is the contract itself, because this.who() is a real message call.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-self-external-call.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "In a program `this` is only an address and there are no external calls. In a CONTRACT an `extern` may not share the name of an endpoint, and a view endpoint may not call out (EVM2)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "both()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address,address)",
+          "values": [
+            "@a",
+            "@C"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

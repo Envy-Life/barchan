@@ -1,0 +1,8 @@
+# The read is copied into `old` before the write, as in Solidity.
+storage stored: uint256 @ 0
+
+nonpayable swap(next: uint256) -> (uint256) {
+    let old = stored
+    stored = next
+    return old
+}

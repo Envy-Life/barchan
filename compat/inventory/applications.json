@@ -1,0 +1,31 @@
+{
+  "schema": "barchan.compat-inventory/1",
+  "area": "applications",
+  "sections": [
+    {"docs": "https://eips.ethereum.org/EIPS/eip-20", "capabilities": ["applications.managed-token", "applications.erc20-library"]},
+    {"docs": "https://eips.ethereum.org/EIPS/eip-721", "capabilities": ["applications.erc721"]},
+    {"docs": "https://eips.ethereum.org/EIPS/eip-1155", "capabilities": ["applications.erc1155"]},
+    {"docs": "https://eips.ethereum.org/EIPS/eip-4626", "capabilities": ["applications.erc4626"]},
+    {"docs": "https://eips.ethereum.org/EIPS/eip-1967", "capabilities": ["applications.proxy"]},
+    {"docs": "https://eips.ethereum.org/EIPS/eip-1014", "capabilities": ["applications.factory"]},
+    {"docs": "docs/solidity-parity.md#lang--language-and-contract-authoring", "capabilities": ["applications.batch-transfer", "applications.batch-projects"]},
+    {"docs": "docs/solidity-parity.md#data--abi-and-storage", "capabilities": ["applications.proxy"]},
+    {"docs": "docs/solidity-parity.md#evm--execution-and-composability", "capabilities": ["applications.escrow", "applications.factory", "applications.proxy"]},
+    {"docs": "docs/solidity-parity.md#lib--reusable-libraries-and-applications", "capabilities": ["applications.managed-token", "applications.erc20-library", "applications.erc721", "applications.erc1155", "applications.erc4626", "applications.router"]},
+    {"docs": "docs/rfcs/0030-lang.md#close-lang", "capabilities": ["applications.batch-projects"]},
+    {"docs": "docs/solidity-parity.md#finish-on-one-revision", "capabilities": ["applications.managed-token", "applications.erc20-library", "applications.erc721", "applications.erc1155", "applications.erc4626", "applications.router", "applications.proxy"], "note": "Lists the mandatory set: token, collectibles, vault, exchange, router and proxy. The mandatory cases are exactly the exercises of those six, with the plain token and the exchange in the exchange area. The batch-transfer, factory and escrow cases are not on the list, so they are optional. So are the narrower cases, which show a part of an exercise or replace a component with a Solidity peer: they cannot stand in for it."}
+  ],
+  "capabilities": [
+    {"id": "applications.managed-token", "title": "ERC-20 with an owner, minters, minting and burning", "owner": "LIB1"},
+    {"id": "applications.erc20-library", "title": "Reusable ERC-20 with metadata, configured per token", "owner": "LIB1"},
+    {"id": "applications.erc721", "title": "ERC-721 with receiver callbacks and rejection", "owner": "LIB2"},
+    {"id": "applications.erc1155", "title": "ERC-1155 with atomic batches", "owner": "LIB2"},
+    {"id": "applications.erc4626", "title": "ERC-4626 vault with rounding and rollback", "owner": "LIB3"},
+    {"id": "applications.router", "title": "Router that swaps in the exchange and deposits in the vault", "owner": "LIB3"},
+    {"id": "applications.proxy", "title": "Upgradeable proxy over populated storage", "owner": "EVM3"},
+    {"id": "applications.escrow", "title": "Escrow that accepts, releases and refunds ether", "owner": "EVM1"},
+    {"id": "applications.batch-transfer", "title": "Batch transfer with an empty batch, an early exit and a failure midway", "owner": "LANG2"},
+    {"id": "applications.factory", "title": "Factory that creates children with CREATE and CREATE2", "owner": "EVM3"},
+    {"id": "applications.batch-projects", "title": "Two projects that share one ledger and policy, over fixed batches", "owner": "LANG3"}
+  ]
+}

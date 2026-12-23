@@ -1,0 +1,53 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/functions-internal-array-parameter",
+  "title": "An array parameter of an internal function needs a data location",
+  "capability": "contracts.functions.parameters",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Every reference type in a parameter must name its data location. Without one, DeclarationTypeChecker.cpp reports TypeError 6651. A Barchan array is a value, so weigh gets a copy of [4, 7] and f(4, 7) is 4 * 10 + 7 = 47.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "functions-internal-array-parameter.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "functions-internal-array-parameter.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Arrays and structs are values that a call copies, so there is no data location to state (docs/language.md, Differences from Solidity).",
+    "accepts": true
+  },
+  "rejects": {
+    "reference": "6651"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256,uint256)",
+      "args": [
+        "4",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "47"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

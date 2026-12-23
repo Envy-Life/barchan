@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/using-for-operator-not-global",
+  "title": "An operator definition must be global",
+  "capability": "contracts.using-for",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Operators can only be defined by a file-level using directive with global. TypeError 3320 otherwise.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "using-for-operator-not-global.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has no user-defined value types and no user-defined operators; LANG3 built neither."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "3320"
+  }
+}

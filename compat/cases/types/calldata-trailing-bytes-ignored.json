@@ -1,0 +1,108 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/calldata-trailing-bytes-ignored",
+  "title": "Extra calldata is ignored and missing calldata is refused",
+  "capability": "types.globals.abi-decode",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The ABI decoder does not enforce strict mode, so one byte or one word after the arguments is ignored and 5 + 7 = 12. Calldata that is one byte or one word short, or a uint8 word of 261, is malformed and reverts without data. 5 + 2^256 - 5 is a well-formed call that overflows: Panic(0x11). types/calldata-trailing-bytes shows CONTRACT, which refuses extra bytes.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "calldata-trailing-bytes-ignored.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "calldata-trailing-bytes-ignored.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x5b022c2600000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000000000000000000000000007",
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "12"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x5b022c2600000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000000000000000000000000007ff",
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "12"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x5b022c26000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "12"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x5b022c26000000000000000000000000000000000000000000000000000000000000000500000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x5b022c260000000000000000000000000000000000000000000000000000000000000005",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x5b022c2600000000000000000000000000000000000000000000000000000000000001050000000000000000000000000000000000000000000000000000000000000007",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "small(uint8,uint256)",
+      "args": [
+        "5",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639931"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    }
+  ]
+}

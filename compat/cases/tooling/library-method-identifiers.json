@@ -1,0 +1,20 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/library-method-identifiers",
+  "title": "A library's selectors use Solidity's internal type names",
+  "capability": "tooling.library-selectors",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Libraries, function signatures and selectors: a storage mapping is written mapping(<key> => <value>) storage, another storage pointer appends \" storage\" and a memory struct uses its qualified name. The selector is still the first four bytes of the Keccak-256 hash, computed here with `cast keccak`.",
+  "components": {
+    "C": {
+      "reference": {"source": "library-selectors.sol", "contract": "Lists"},
+      "gap": {"status": "missing", "reason": "A program's library functions are internal, so they have no selectors (EVM3)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/evm/methodIdentifiers/get(mapping(uint256 => uint256) storage,uint256)", "equals": "9a0ea422"},
+    {"of": "C", "pointer": "/evm/methodIdentifiers/last(uint256[] storage)", "equals": "2fbe42d4"},
+    {"of": "C", "pointer": "/evm/methodIdentifiers/key(Lists.Entry)", "equals": "7bdd5d20"}
+  ]
+}

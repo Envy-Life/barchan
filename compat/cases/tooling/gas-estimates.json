@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/gas-estimates",
+  "title": "Gas estimates cover creation and each external function",
+  "capability": "tooling.gas-estimates",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Using the compiler, output description: creation has codeDepositCost, executionCost and totalCost, and external is keyed by signature. The estimate is a bound, so it is infinite for clear, whose loop over a stored array has no static bound, and finite for one, which only returns a constant. The bound of one is not predicted, since it depends on the generated code.",
+  "components": {
+    "C": {
+      "reference": {"source": "gas-estimates.sol", "contract": "Estimated"},
+      "gap": {"status": "missing", "reason": "Neither kind of build gives static gas estimates; GAS1 measures executions instead."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/evm/gasEstimates/external/clear()", "equals": "infinite"},
+    {"of": "C", "pointer": "/evm/gasEstimates/external/one()", "present": true},
+    {"of": "C", "pointer": "/evm/gasEstimates/creation/codeDepositCost", "present": true},
+    {"of": "C", "pointer": "/evm/gasEstimates/creation/executionCost", "present": true},
+    {"of": "C", "pointer": "/evm/gasEstimates/creation/totalCost", "present": true}
+  ]
+}

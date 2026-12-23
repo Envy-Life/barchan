@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/user-defined-value-type-equality",
+  "title": "A user-defined value type has no operators",
+  "capability": "types.user-defined-value-types",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "\"Even the operator == is not defined\". TypeChecker.cpp reports the built-in operator as inapplicable: 2271.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "user-defined-value-type-equality.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program cannot declare a value type. A struct with one field has no == either, but it has no ABI type."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2271"
+  }
+}

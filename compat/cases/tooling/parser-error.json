@@ -1,0 +1,16 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/parser-error",
+  "title": "A missing token is a syntax error",
+  "capability": "tooling.diagnostics",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Using the compiler, error types: ParserError means that the source does not follow the grammar. `uint256 value` has no semicolon. The code is the one that solc 0.8.30's own syntax tests give for a missing token, 2314 (parsing/modifier_without_semicolon.sol). The Barchan field has no `: type`, so its parser must say that it expected one.",
+  "components": {
+    "C": {
+      "reference": {"source": "parser-error.sol", "contract": "Broken"},
+      "barchan": {"contract": "parser-error.CONTRACT", "mir": "../../../tests/fixtures/word_math/real-word_math.txt"}
+    }
+  },
+  "rejects": {"reference": "2314", "barchan": "expected `:`"}
+}

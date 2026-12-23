@@ -1,0 +1,8 @@
+# The Based of layout-base-slot.sol: CONTRACT gives each field its slot, and 0xabc is 2748.
+storage first: uint256 @ 2748
+storage second: address => uint256 @ 2749
+
+nonpayable set(v: uint256) {
+    first = v
+    second[caller] = v
+}

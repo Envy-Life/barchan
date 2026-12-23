@@ -1,0 +1,20 @@
+storage balances: address => uint256 @ 0
+storage allowances: address => address => uint256 @ 1
+
+nonpayable update(value: uint256) {
+    balances[caller] = value
+}
+
+nonpayable approve(spender: address, value: uint256) {
+    allowances[caller][spender] = value
+}
+
+view balanceOf(who: address) -> (uint256) {
+    let value = balances[who]
+    return value
+}
+
+view allowance(owner: address, spender: address) -> (uint256) {
+    let value = allowances[owner][spender]
+    return value
+}

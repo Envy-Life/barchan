@@ -1,0 +1,22 @@
+contract C {
+    storage counter: uint256;
+    storage values: uint256 => uint256;
+
+    fn next() internal -> uint256 {
+        counter += 1;
+        return counter;
+    }
+
+    fn bump() external -> uint256 {
+        values[next()] += 5;
+        return counter;
+    }
+
+    fn seed(key: uint256, value: uint256) external {
+        values[key] = value;
+    }
+
+    fn at(key: uint256) external view -> uint256 {
+        return values[key];
+    }
+}

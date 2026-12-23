@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/userdoc",
+  "title": "User documentation carries the notices",
+  "capability": "tooling.natspec",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "NatSpec format, documentation output: version is 1 and kind is user. A comment without a tag counts as @notice. metadata.rst shows that a user-facing error holds a list of notices, since errors may share a signature.",
+  "components": {
+    "C": {
+      "reference": {"source": "natspec.sol", "contract": "Till"},
+      "gap": {"status": "missing", "reason": "Both languages have comments but no documentation tags, and no build output carries documentation (DX2)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/userdoc/version", "equals": 1},
+    {"of": "C", "pointer": "/userdoc/kind", "equals": "user"},
+    {"of": "C", "pointer": "/userdoc/notice", "equals": "Counts coins"},
+    {"of": "C", "pointer": "/userdoc/methods/add(uint256)/notice", "equals": "Adds `amount` coins"},
+    {"of": "C", "pointer": "/userdoc/methods/take()/notice", "equals": "Removes one coin"},
+    {"of": "C", "pointer": "/userdoc/events/Added(uint256)/notice", "equals": "Some coins arrived"},
+    {"of": "C", "pointer": "/userdoc/errors/Short(uint256)/0/notice", "equals": "There are too few coins"}
+  ]
+}

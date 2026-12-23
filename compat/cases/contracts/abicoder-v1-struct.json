@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/abicoder-v1-struct",
+  "title": "ABI coder v1 cannot encode structs",
+  "capability": "contracts.source.abi-coder",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "ABI coder v1 does not support structs or nested dynamic arrays in external functions. TypeChecker.cpp reports TypeError 4957.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "abicoder-v1-struct.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is one ABI coder and no way to choose another. It takes no struct in an entry point either; tuples are DATA1."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "4957"
+  }
+}

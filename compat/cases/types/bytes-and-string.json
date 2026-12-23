@@ -1,0 +1,111 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/bytes-and-string",
+  "title": "bytes indexing and string comparison by hash",
+  "capability": "types.bytes-and-string",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "bytes(s).length counts UTF-8 bytes: \"hé\" is 68 c3 a9, three bytes. bytes(s)[0] = 'x' replaces one byte. Strings compare by keccak256. Index 3 of a three-byte string is Panic(0x32).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "bytes-and-string.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "size(string)",
+      "args": [
+        "hé"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "patch(string,uint256)",
+      "args": [
+        "abc",
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(string)",
+          "values": [
+            "xbc"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "patch(string,uint256)",
+      "args": [
+        "abc",
+        "3"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "same(string,string)",
+      "args": [
+        "abc",
+        "abc"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "same(string,string)",
+      "args": [
+        "abc",
+        "abd"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "false"
+          ]
+        }
+      }
+    }
+  ]
+}

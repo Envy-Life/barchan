@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc1155-batch-middle-item-fails",
+  "title": "An ERC-1155 batch whose middle item is short changes nothing",
+  "capability": "applications.erc1155",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "EIP-1155: a batch must revert if any balance is lower than the value sent, so transfers are atomic. The first item could move, but asset 2 holds 20 and 21 is asked, so the reference reverts with InsufficientBalance(2, 20, 21) before the third. The first item's writes are undone. Naming asset 1 twice for 6 leaves 4 for the second item: InsufficientBalance(1, 4, 6). Arrays of different lengths and an operator without approval must also revert; those checks carry no data.",
+  "components": {
+    "Assets": {
+      "reference": {"source": "multi-asset.sol", "contract": "MultiAsset"},
+      "gap": {"status": "missing", "reason": "ERC-1155 is LIB2. Its batches take dynamic arrays and bytes (DATA2) and call a contract recipient (EVM2), which programs lack. erc1155-balances-and-operators covers the rest."}
+    }
+  },
+  "steps": [
+    {"deploy": "Assets", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "1", "10"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "1", "10"]}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "2", "20"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "2", "20"]}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "3", "30"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "3", "30"]}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@b", ["1", "2", "3"], ["4", "21", "5"], "0x"], "expect": {"status": "revert", "error": {"signature": "InsufficientBalance(uint256,uint256,uint256)", "args": ["2", "20", "21"]}, "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@a", "@b", "@b", "@b"], ["1", "2", "3", "1", "2", "3"]], "returns": {"types": "(uint256[])", "values": [["10", "20", "30", "0", "0", "0"]]}}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@b", ["1", "1"], ["6", "6"], "0x"], "expect": {"status": "revert", "error": {"signature": "InsufficientBalance(uint256,uint256,uint256)", "args": ["1", "4", "6"]}, "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@a", "@b", "@b", "@b"], ["1", "2", "3", "1", "2", "3"]], "returns": {"types": "(uint256[])", "values": [["10", "20", "30", "0", "0", "0"]]}}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@b", ["1", "2"], ["1"], "0x"], "expect": {"status": "revert", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@a", "@b", "@b", "@b"], ["1", "2", "3", "1", "2", "3"]], "returns": {"types": "(uint256[])", "values": [["10", "20", "30", "0", "0", "0"]]}}]}},
+    {"call": "Assets", "from": "b", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@b", ["1"], ["1"], "0x"], "expect": {"status": "revert", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@a", "@b", "@b", "@b"], ["1", "2", "3", "1", "2", "3"]], "returns": {"types": "(uint256[])", "values": [["10", "20", "30", "0", "0", "0"]]}}]}}
+  ]
+}

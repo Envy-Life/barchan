@@ -1,0 +1,69 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/functions-multiple-returns",
+  "title": "A function returns two values in declaration order",
+  "capability": "contracts.functions.multiple-returns",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "move(10, 1, 4) takes 4 from the first balance and adds it to the second: (10 - 4, 1 + 4) = (6, 5). move(4, 0, 4) is (0, 4). The return data is the two words in order.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "functions-multiple-returns.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "functions-multiple-returns.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "move(uint256,uint256,uint256)",
+      "args": [
+        "10",
+        "1",
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "6",
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "move(uint256,uint256,uint256)",
+      "args": [
+        "4",
+        "0",
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "0",
+            "4"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

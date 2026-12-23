@@ -1,0 +1,142 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/implicit-conversions",
+  "title": "Widening is implicit and happens after the operation",
+  "capability": "types.conversions.implicit",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "In uint32 x = y + z with uint8 y and uint16 z the addition runs in uint16: 200 + 60000 = 60200 fits, 1 + 65535 = 65536 does not and is Panic(0x11). int128 converts to int256 with its value: -5. 255 + 65280 = 65535 is the last sum that fits. Both ends of int128, -2^127 and 2^127 - 1, keep their value.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "implicit-conversions.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "implicit-conversions.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint8,uint16)",
+      "args": [
+        "200",
+        "60000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint32)",
+          "values": [
+            "60200"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint8,uint16)",
+      "args": [
+        "1",
+        "65535"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "widen(int128)",
+      "args": [
+        "-5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-5"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint8,uint16)",
+      "args": [
+        "255",
+        "65280"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint32)",
+          "values": [
+            "65535"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint8,uint16)",
+      "args": [
+        "255",
+        "65281"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "widen(int128)",
+      "args": [
+        "-170141183460469231731687303715884105728"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-170141183460469231731687303715884105728"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "widen(int128)",
+      "args": [
+        "170141183460469231731687303715884105727"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "170141183460469231731687303715884105727"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

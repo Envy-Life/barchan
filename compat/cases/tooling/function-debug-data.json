@@ -1,0 +1,20 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/function-debug-data",
+  "title": "Function debug data gives each function's AST node and stack slots",
+  "capability": "tooling.debug-data",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Using the compiler, output description: the internal name of a function is @ its name _ its AST identifier, with id, parameterSlots and returnSlots. total takes two words and returns one. Identifiers number nodes from 1 as the parser completes them: the pragma 1, a 2-3, b 4-5, the parameters 6, c 7-8, the results 9, then c, a, b, a + b, the assignment, its statement and the block 10-16, and total 17.",
+  "components": {
+    "C": {
+      "reference": {"source": "debug-data.sol", "contract": "Debugged"},
+      "gap": {"status": "missing", "reason": "The Foundry artifact of a CONTRACT or a program has no function-level debug data (DX2)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/evm/deployedBytecode/functionDebugData/@total_17/id", "equals": 17},
+    {"of": "C", "pointer": "/evm/deployedBytecode/functionDebugData/@total_17/parameterSlots", "equals": 2},
+    {"of": "C", "pointer": "/evm/deployedBytecode/functionDebugData/@total_17/returnSlots", "equals": 1}
+  ]
+}

@@ -1,0 +1,8 @@
+contract C {
+    fn f() external pure -> (bytes2, bytes2, bytes4, bytes32) {
+        let d: bytes2 = 0x1234;
+        let e: bytes2 = 0x0012;
+        let g: bytes32 = 0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20;
+        return (d, e, bytes4(0), g);
+    }
+}

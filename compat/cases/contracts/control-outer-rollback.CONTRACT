@@ -1,0 +1,8 @@
+extern note(v: uint256) -> (uint256)
+storage last: uint256 @ 0
+
+nonpayable run(peer: address, v: uint256, want: uint256) {
+    last = v
+    let count = peer.note(v)
+    require count == want
+}

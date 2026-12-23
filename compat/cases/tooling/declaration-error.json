@@ -1,0 +1,16 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/declaration-error",
+  "title": "An unknown name is an error",
+  "capability": "tooling.diagnostics",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Using the compiler, error types: DeclarationError covers an identifier that is not found. The code is the one that solc 0.8.30's own syntax test nameAndTypeResolution/002_undeclared_name.sol gives, 7576. Barchan must name the unknown value.",
+  "components": {
+    "C": {
+      "reference": {"source": "declaration-error.sol", "contract": "Unknown"},
+      "barchan": {"contract": "declaration-error.CONTRACT", "mir": "../../../tests/fixtures/word_math/real-word_math.txt"}
+    }
+  },
+  "rejects": {"reference": "7576", "barchan": "unknown name `missing`"}
+}

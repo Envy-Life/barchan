@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/constants-assignment",
+  "title": "A constant cannot be assigned",
+  "capability": "contracts.constants",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A constant is fixed at compile time. TypeChecker.cpp rejects an assignment to it with TypeError 6520.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "constants-assignment.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "constants-assignment.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "6520",
+    "barchan": "only a local, a storage field or a part of a local can be assigned"
+  }
+}

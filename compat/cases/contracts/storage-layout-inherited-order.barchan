@@ -1,0 +1,24 @@
+abstract contract Root {
+    storage r: uint256;
+}
+
+abstract contract Left is Root {
+    storage l0: uint256;
+    storage l1: address => uint256;
+}
+
+abstract contract Right is Root {
+    storage r0: uint256;
+}
+
+contract C is Left, Right {
+    storage own: uint256;
+
+    fn fill() external {
+        own = 5;
+        r0 = 4;
+        l1[caller] = 3;
+        l0 = 2;
+        r = 1;
+    }
+}

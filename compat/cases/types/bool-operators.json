@@ -1,0 +1,283 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/bool-operators",
+  "title": "!, &&, || with short-circuit evaluation",
+  "capability": "types.booleans",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "If f(x) is true then g(y) in f(x) || g(y) is not evaluated, and dually for &&. touch() counts its evaluations and returns its argument: or(true) and and(false) leave the count at 0, or(false) and and(true) evaluate it once. xor by != : true != false is true; !true is false. Sent as transactions, two evaluations leave the count at 2, and a skipped one keeps it. The other rows of the truth tables of !, == and != follow the same way.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "bool-operators.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "bool-operators.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "or(bool,bool)",
+      "args": [
+        "true",
+        "false"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            "true",
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "or(bool,bool)",
+      "args": [
+        "false",
+        "true"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            "true",
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "or(bool,bool)",
+      "args": [
+        "false",
+        "false"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            "false",
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "and(bool,bool)",
+      "args": [
+        "false",
+        "true"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            "false",
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "and(bool,bool)",
+      "args": [
+        "true",
+        "false"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            "false",
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "and(bool,bool)",
+      "args": [
+        "true",
+        "true"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            "true",
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "notAndEquality(bool,bool)",
+      "args": [
+        "true",
+        "false"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool)",
+          "values": [
+            "false",
+            "false",
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "notAndEquality(bool,bool)",
+      "args": [
+        false,
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool)",
+          "values": [
+            true,
+            false,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "notAndEquality(bool,bool)",
+      "args": [
+        true,
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool)",
+          "values": [
+            false,
+            true,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "notAndEquality(bool,bool)",
+      "args": [
+        false,
+        false
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool)",
+          "values": [
+            true,
+            true,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "or(bool,bool)",
+      "args": [
+        false,
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            true,
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "and(bool,bool)",
+      "args": [
+        true,
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            true,
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "or(bool,bool)",
+      "args": [
+        true,
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            true,
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+contract C {
+    fn wrap(a: uint256, b: uint256) external pure -> (uint256, uint256, uint256) {
+        return (a +% b, a -% b, a *% b);
+    }
+}

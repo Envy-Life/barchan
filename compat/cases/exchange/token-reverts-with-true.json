@@ -1,0 +1,859 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/token-reverts-with-true",
+  "title": "A token call that reverts has failed whatever data it leaves",
+  "capability": "exchange.rollback",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "R reverts its first call, or its second, with the word 1, which is what a success returns. A pool that read the data and not the status would go on. The pool reverts with empty data instead, as for any failed token call. The first call is the pull of the seed, so no reserve or share is stored. The second is any call after an honest seed: a swap in each direction, a deposit and a burn, over (X, R) and over (R, X). Each leaves 1000 and 10000 with 1000 shares and the seed's X in the pool, because the revert also undoes R's count.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    },
+    "R": {
+      "reference": {
+        "source": "peers.sol",
+        "contract": "TrueReverter"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "P": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../tests/fixtures/pool/real-pool.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "X",
+      "from": "a",
+      "types": "(address,uint256)",
+      "args": [
+        "@a",
+        "1000000"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": [
+          {
+            "emitter": "X",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "0x0000000000000000000000000000000000000000",
+              "@a",
+              "1000000"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "deploy": "R",
+      "from": "a",
+      "types": "(uint256)",
+      "args": [
+        "1"
+      ]
+    },
+    {
+      "deploy": "P",
+      "from": "a",
+      "types": "(address,address)",
+      "args": [
+        "@X",
+        "@R"
+      ]
+    },
+    {
+      "call": "X",
+      "from": "a",
+      "signature": "approve(address,uint256)",
+      "args": [
+        "@P",
+        "1000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "X",
+            "event": "Approval(address indexed,address indexed,uint256)",
+            "args": [
+              "@a",
+              "@P",
+              "1000000"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "seed(uint256,uint256)",
+      "args": [
+        "1000",
+        "10000"
+      ],
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "0",
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "deploy": "R",
+      "from": "a",
+      "types": "(uint256)",
+      "args": [
+        "2"
+      ]
+    },
+    {
+      "deploy": "P",
+      "from": "a",
+      "types": "(address,address)",
+      "args": [
+        "@X",
+        "@R"
+      ]
+    },
+    {
+      "call": "X",
+      "from": "a",
+      "signature": "approve(address,uint256)",
+      "args": [
+        "@P",
+        "1000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "X",
+            "event": "Approval(address indexed,address indexed,uint256)",
+            "args": [
+              "@a",
+              "@P",
+              "1000000"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "seed(uint256,uint256)",
+      "args": [
+        "1000",
+        "10000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1000"
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "X",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@a",
+              "@P",
+              "1000"
+            ]
+          },
+          {
+            "emitter": "P",
+            "event": "Deposit(address indexed,uint256,uint256,uint256)",
+            "args": [
+              "@a",
+              "1000",
+              "1000",
+              "10000"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "swapXForY(uint256,uint256)",
+      "args": [
+        "100",
+        "906"
+      ],
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "swapYForX(uint256,uint256)",
+      "args": [
+        "100",
+        "9"
+      ],
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "addLiquidity(uint256,uint256,uint256)",
+      "args": [
+        "10",
+        "10",
+        "100"
+      ],
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "removeLiquidity(uint256,uint256,uint256)",
+      "args": [
+        "500",
+        "0",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "deploy": "R",
+      "from": "a",
+      "types": "(uint256)",
+      "args": [
+        "1"
+      ]
+    },
+    {
+      "deploy": "P",
+      "from": "a",
+      "types": "(address,address)",
+      "args": [
+        "@R",
+        "@X"
+      ]
+    },
+    {
+      "call": "X",
+      "from": "a",
+      "signature": "approve(address,uint256)",
+      "args": [
+        "@P",
+        "1000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "X",
+            "event": "Approval(address indexed,address indexed,uint256)",
+            "args": [
+              "@a",
+              "@P",
+              "1000000"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "seed(uint256,uint256)",
+      "args": [
+        "1000",
+        "10000"
+      ],
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "0",
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "deploy": "R",
+      "from": "a",
+      "types": "(uint256)",
+      "args": [
+        "2"
+      ]
+    },
+    {
+      "deploy": "P",
+      "from": "a",
+      "types": "(address,address)",
+      "args": [
+        "@R",
+        "@X"
+      ]
+    },
+    {
+      "call": "X",
+      "from": "a",
+      "signature": "approve(address,uint256)",
+      "args": [
+        "@P",
+        "1000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "X",
+            "event": "Approval(address indexed,address indexed,uint256)",
+            "args": [
+              "@a",
+              "@P",
+              "1000000"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "seed(uint256,uint256)",
+      "args": [
+        "1000",
+        "10000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1000"
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "X",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@a",
+              "@P",
+              "10000"
+            ]
+          },
+          {
+            "emitter": "P",
+            "event": "Deposit(address indexed,uint256,uint256,uint256)",
+            "args": [
+              "@a",
+              "1000",
+              "1000",
+              "10000"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "swapXForY(uint256,uint256)",
+      "args": [
+        "100",
+        "906"
+      ],
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "10000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "swapYForX(uint256,uint256)",
+      "args": [
+        "100",
+        "9"
+      ],
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "10000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "addLiquidity(uint256,uint256,uint256)",
+      "args": [
+        "10",
+        "10",
+        "100"
+      ],
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "10000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "call": "P",
+      "from": "a",
+      "signature": "removeLiquidity(uint256,uint256,uint256)",
+      "args": [
+        "500",
+        "0",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "10000"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

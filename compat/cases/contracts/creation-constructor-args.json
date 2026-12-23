@@ -1,0 +1,103 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/creation-constructor-args",
+  "title": "A constructor with arguments initializes storage and logs once",
+  "capability": "contracts.creation",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The constructor receives (holder, amount) = (b, 1000) and runs once at creation, so slot 0 holds 1000, the mapping at slot 1 holds 1000 at keccak256(h(b) . 1), and the single event is logged by the new address. The getters then return those values and 0 for an account never written.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "creation-constructor-args.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "creation-constructor-args.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "args": [
+        "@b",
+        "1000"
+      ],
+      "types": "(address,uint256)",
+      "expect": {
+        "status": "success",
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Created(address indexed,uint256)",
+            "args": [
+              "@b",
+              "1000"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000000000000000000000000000003e8",
+            "0x92de3e755af43b1d1a489beca0beeb2a6191bca906aef9604abef13e1e64d678": "0x00000000000000000000000000000000000000000000000000000000000003e8"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "totalSupply()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1000"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "balanceOf(address)",
+      "args": [
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1000"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "balanceOf(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

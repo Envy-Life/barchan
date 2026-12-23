@@ -1,0 +1,79 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/base-constructor-arguments-invocation",
+  "title": "A constructor computes the arguments of its base",
+  "capability": "contracts.inheritance.base-arguments",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Squared passes y * y to its base, so the base stores 9 for y = 3 and 16 for y = 4.",
+  "components": {
+    "Squared": {
+      "reference": {
+        "source": "base-constructor-arguments-invocation.sol",
+        "contract": "Squared"
+      },
+      "barchan": {
+        "program": "base-constructor-arguments-invocation.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "Squared",
+      "from": "a",
+      "args": [
+        "3"
+      ],
+      "types": "(uint256)",
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "Squared": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"
+          }
+        }
+      }
+    },
+    {
+      "view": "Squared",
+      "from": "a",
+      "signature": "x()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "9"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "deploy": "Squared",
+      "from": "a",
+      "args": [
+        "4"
+      ],
+      "types": "(uint256)"
+    },
+    {
+      "view": "Squared",
+      "from": "a",
+      "signature": "x()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "16"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

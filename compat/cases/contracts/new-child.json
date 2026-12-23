@@ -1,0 +1,51 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/new-child",
+  "title": "new creates a contract, runs its constructor and forwards value",
+  "capability": "contracts.control.new",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "make(5) with 3 wei creates a Child whose constructor sees the creating contract as msg.sender. The factory reads back x = 5, maker = the factory, and a child balance of 3.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "new-child.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan contracts cannot create contracts; CREATE and CREATE2 are EVM3."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "make(uint256)",
+      "args": [
+        "5"
+      ],
+      "value": "3",
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,address,uint256)",
+          "values": [
+            "5",
+            "@C",
+            "3"
+          ]
+        },
+        "logs": [],
+        "balances": {
+          "C": "0"
+        }
+      }
+    }
+  ]
+}

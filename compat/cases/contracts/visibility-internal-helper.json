@@ -1,0 +1,77 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/visibility-internal-helper",
+  "title": "An internal function is callable inside and absent from the interface",
+  "capability": "contracts.visibility",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "check(x, a) forwards to the internal function covers, which returns a <= x: (5, 5) is true and (5, 6) is false. Internal functions are not part of the ABI, so the selector of covers(uint256,uint256) matches nothing, and with no fallback the call reverts with empty data.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "visibility-internal-helper.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "visibility-internal-helper.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "check(uint256,uint256)",
+      "args": [
+        "5",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "check(uint256,uint256)",
+      "args": [
+        "5",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "covers(uint256,uint256)",
+      "args": [
+        "5",
+        "5"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/reentrancy-stale-read",
+  "title": "A callback changes state that the caller has already read",
+  "capability": "contracts.control.reentrancy",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "set(peer, 5) reads 1, then calls the peer, which calls poke(9) on the caller. The value read before the call is still 1, the one read after it is 9, and the final write leaves 5. A compiler that cached storage across the call would return (1, 1).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "reentrancy-stale-read.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "reentrancy-stale-read.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Peer": {
+      "reference": {
+        "source": "reentrancy-stale-read.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Peer",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(address,uint256)",
+      "args": [
+        "@Peer",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "1",
+            "9"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    }
+  ]
+}

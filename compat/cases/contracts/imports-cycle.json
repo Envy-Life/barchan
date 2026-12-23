@@ -1,0 +1,67 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/imports-cycle",
+  "title": "Two units import each other",
+  "capability": "contracts.source.imports",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A case file cannot import another file, so this one imports itself, the shortest cycle, which the language allows. Each function calls the other one through that import until n is 0, so 4 is even and 7 is not.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "imports-cycle.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "imports-cycle.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "An import cycle is an error (docs/language.md, Differences from Solidity).",
+    "refuses": "import cycle: `imports-cycle.even.barchan` -> `imports-cycle.odd.barchan` -> `imports-cycle.even.barchan`"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            false
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

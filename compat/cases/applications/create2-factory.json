@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/create2-factory",
+  "title": "A factory deploys children at the CREATE2 addresses it predicts",
+  "capability": "applications.factory",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "EIP-1014: the address is the last 20 bytes of keccak256(0xff ++ factory ++ salt ++ keccak256(init code)), where the init code is the creation code followed by the encoded constructor argument. The factory works this out from its own child's code, so the check holds for any compiler, and returns whether the child landed there. The child at that address reports the constructor argument 9, the factory as its parent and the 3 wei it was created with. Another salt, or another argument with the same salt, gives another address.",
+  "components": {
+    "Factory": {
+      "reference": {"source": "factory.sol", "contract": "Factory"},
+      "gap": {"status": "missing", "reason": "Contract creation is EVM3: Barchan has no CREATE or CREATE2."}
+    }
+  },
+  "steps": [
+    {"deploy": "Factory", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Factory", "from": "a", "signature": "create2(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "9"], "value": "3", "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Factory", "event": "Created(bytes32 indexed,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "9"]}], "balances": {"Factory": "0"}, "views": [{"of": "Factory", "signature": "inspect(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "9"], "returns": {"types": "(uint256,address,uint256)", "values": ["9", "@Factory", "3"]}}, {"of": "Factory", "signature": "exists(bytes32,uint256)", "args": ["0x2222222222222222222222222222222222222222222222222222222222222222", "9"], "returns": {"types": "(bool)", "values": [false]}}, {"of": "Factory", "signature": "exists(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "10"], "returns": {"types": "(bool)", "values": [false]}}]}},
+    {"call": "Factory", "from": "b", "signature": "create2(bytes32,uint256)", "args": ["0x2222222222222222222222222222222222222222222222222222222222222222", "9"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Factory", "event": "Created(bytes32 indexed,uint256)", "args": ["0x2222222222222222222222222222222222222222222222222222222222222222", "9"]}], "views": [{"of": "Factory", "signature": "inspect(bytes32,uint256)", "args": ["0x2222222222222222222222222222222222222222222222222222222222222222", "9"], "returns": {"types": "(uint256,address,uint256)", "values": ["9", "@Factory", "0"]}}, {"of": "Factory", "signature": "inspect(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "9"], "returns": {"types": "(uint256,address,uint256)", "values": ["9", "@Factory", "3"]}}]}},
+    {"call": "Factory", "from": "a", "signature": "create2(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "10"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Factory", "event": "Created(bytes32 indexed,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "10"]}], "views": [{"of": "Factory", "signature": "inspect(bytes32,uint256)", "args": ["0x1111111111111111111111111111111111111111111111111111111111111111", "10"], "returns": {"types": "(uint256,address,uint256)", "values": ["10", "@Factory", "0"]}}]}}
+  ]
+}

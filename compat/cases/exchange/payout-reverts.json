@@ -1,0 +1,128 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/payout-reverts",
+  "title": "A payout that reverts undoes the transfer before it",
+  "capability": "exchange.rollback",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "The seed makes D's first counted call, so the payout is its second and fails. The pool must then undo the pull of 100 X that already succeeded: X stays at 1000 in the pool, 10^24 - 1000 with a, and the allowance at 10^24 - 1000.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../tests/fixtures/pool/real-pool.txt"
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    },
+    "D": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/TokenDouble.sol",
+        "contract": "TokenDouble"
+      },
+      "barchan": {
+        "reference": true
+      },
+      "oracle": "double supply 0 balances 1 allowances 2 mode 3 nth 4 calls 5"
+    }
+  },
+  "scenario": "payout-reverts.SCENARIO",
+  "pins": [
+    {
+      "line": "swap-x-for-y P a 100 906",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1000",
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "999999999999999999999000"
+              ]
+            }
+          },
+          {
+            "of": "D",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "10000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "999999999999999999999000"
+              ]
+            }
+          },
+          {
+            "of": "D",
+            "signature": "calls()",
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

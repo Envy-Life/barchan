@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/immutables-late-assignment",
+  "title": "An immutable cannot be assigned after construction",
+  "capability": "contracts.immutables",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Immutables may be assigned only at declaration or in the constructor. ImmutableValidator.cpp reports TypeError 1581 for any other write.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "immutables-late-assignment.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There are no immutables; a value set at creation is a storage field (LANG3)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "1581"
+  }
+}

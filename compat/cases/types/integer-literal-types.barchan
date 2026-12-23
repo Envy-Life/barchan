@@ -1,0 +1,15 @@
+contract C {
+    fn f() external pure -> (uint8, uint32, uint8, int8, uint256, uint256, int256) {
+        let a: uint8 = 12;
+        let b: uint32 = 1234;
+        return (
+            a,
+            b,
+            0xff,
+            -128,
+            115792089237316195423570985008687907853269984665640564039457584007913129639935,
+            0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff,
+            -57896044618658097711785492504343953926634992332820282019728792003956564819968
+        );
+    }
+}

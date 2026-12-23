@@ -1,0 +1,42 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/forty-digit-hex-integer-value",
+  "title": "A 40-digit hexadecimal literal as an integer in Barchan",
+  "capability": "types.address-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The integer is 0xdcad3a6d3569df655070ded06cb7a1b2ccd1d3af = 1259841088174951335562403333186447673233413100463. Solidity must convert the address (types/forty-digit-hex-integer).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "forty-digit-hex-integer-value.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "forty-digit-hex-integer-value.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1259841088174951335562403333186447673233413100463"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+library Fees {
+    fn secret(x: uint256) private pure -> uint256 { return x; }
+}
+
+contract C {
+    fn f(x: uint256) external pure -> uint256 { return Fees.secret(x); }
+}

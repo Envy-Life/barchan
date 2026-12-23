@@ -1,0 +1,52 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-value-slots",
+  "title": "Full-width and separated variables take one slot each",
+  "capability": "contracts.storage-layout.value-types",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "uint256 fills a slot, so the address and the bool between uint256 variables get slots of their own. Slots 0 to 3 hold 1, the address b right-aligned, 2 and true as 1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-value-slots.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "storage-layout-value-slots.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill(address)",
+      "args": [
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000002222222211111111111111111111111111111111",
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000002",
+            "0x0000000000000000000000000000000000000000000000000000000000000003": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    }
+  ]
+}

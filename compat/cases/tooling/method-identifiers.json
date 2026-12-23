@@ -1,0 +1,37 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/method-identifiers",
+  "title": "Method identifiers list the selector of every external function",
+  "capability": "tooling.method-identifiers",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification, function selector: the first four bytes of the Keccak-256 hash of the canonical signature, computed here with `cast sig`. Public state variables are functions too. The compiler lists them in hex without 0x.",
+  "components": {
+    "Token": {
+      "reference": {"source": "../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"},
+      "barchan": {"example": "token", "mir": "../../../tests/fixtures/token/real-token.txt"}
+    },
+    "Pool": {
+      "reference": {"source": "../../../tests/fixtures/pool/ReferencePool.sol", "contract": "ReferencePool"},
+      "barchan": {"example": "pool", "mir": "../../../tests/fixtures/pool/real-pool.txt"}
+    }
+  },
+  "outputs": [
+    {"of": "Token", "pointer": "/evm/methodIdentifiers/totalSupply()", "equals": "18160ddd"},
+    {"of": "Token", "pointer": "/evm/methodIdentifiers/balanceOf(address)", "equals": "70a08231"},
+    {"of": "Token", "pointer": "/evm/methodIdentifiers/allowance(address,address)", "equals": "dd62ed3e"},
+    {"of": "Token", "pointer": "/evm/methodIdentifiers/transfer(address,uint256)", "equals": "a9059cbb"},
+    {"of": "Token", "pointer": "/evm/methodIdentifiers/approve(address,uint256)", "equals": "095ea7b3"},
+    {"of": "Token", "pointer": "/evm/methodIdentifiers/transferFrom(address,address,uint256)", "equals": "23b872dd"},
+    {"of": "Pool", "pointer": "/evm/methodIdentifiers/swapXForY(uint256,uint256)", "equals": "c7f8a78d"},
+    {"of": "Pool", "pointer": "/evm/methodIdentifiers/swapYForX(uint256,uint256)", "equals": "31018339"},
+    {"of": "Pool", "pointer": "/evm/methodIdentifiers/seed(uint256,uint256)", "equals": "166a00e4"},
+    {"of": "Pool", "pointer": "/evm/methodIdentifiers/addLiquidity(uint256,uint256,uint256)", "equals": "422f1043"},
+    {"of": "Pool", "pointer": "/evm/methodIdentifiers/removeLiquidity(uint256,uint256,uint256)", "equals": "857620e1"},
+    {"of": "Pool", "pointer": "/evm/methodIdentifiers/tokenX()", "equals": "16dc165b"},
+    {"of": "Pool", "pointer": "/evm/methodIdentifiers/tokenY()", "equals": "b7d19fc4"},
+    {"of": "Pool", "pointer": "/evm/methodIdentifiers/reserves()", "equals": "75172a8b"},
+    {"of": "Pool", "pointer": "/evm/methodIdentifiers/totalShares()", "equals": "3a98ef39"},
+    {"of": "Pool", "pointer": "/evm/methodIdentifiers/sharesOf(address)", "equals": "f5eb42dc"}
+  ]
+}

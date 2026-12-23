@@ -1,0 +1,41 @@
+enum Mode { Off, On }
+
+contract Values {
+    storage private one: uint8;
+    storage private two: int16;
+    storage private three: address;
+
+    event Sample(
+        account: address indexed, delta: int16 indexed, mark: bytes4 indexed,
+        tiny: uint8, yes: bool, amount: uint256, low: int8
+    );
+    event Ping();
+
+    constructor(a: uint8, b: int16, c: address) {
+        one = a;
+        two = b;
+        three = c;
+    }
+
+    fn first() external view -> uint8 { return one; }
+    fn second() external view -> int16 { return two; }
+    fn third() external view -> address { return three; }
+
+    fn echo(a: int16, b: bytes4, c: address, d: bool, e: uint8) external pure
+        -> (int16, bytes4, address, bool, uint8)
+    {
+        return (a, b, c, d, e);
+    }
+
+    fn small(x: uint8) external pure -> uint8 { return x; }
+    fn signed(x: int16) external pure -> int16 { return x; }
+    fn tag(x: bytes4) external pure -> bytes4 { return x; }
+    fn flag(x: bool) external pure -> bool { return x; }
+    fn who(x: address) external pure -> address { return x; }
+    fn mode(x: Mode) external pure -> Mode { return x; }
+
+    fn sample(delta: int16, mark: bytes4, low: int8) external {
+        emit Sample(caller, delta, mark, 7, true, 1000, low);
+        emit Ping();
+    }
+}

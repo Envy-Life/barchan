@@ -1,0 +1,28 @@
+struct Point { x: uint256, y: uint256 }
+
+contract C {
+    fn arrays(x: uint256) external pure -> (uint256, uint256, uint256, uint256) {
+        let a: [uint256; 2] = [x, 2];
+        let mut b = a;
+        b[0] = 9;
+        return (a[0], a[1], b[0], b[1]);
+    }
+
+    fn structs(x: uint256) external pure -> (uint256, uint256, uint256, uint256) {
+        let p = Point { x: x, y: 2 };
+        let mut q = p;
+        q.x = 9;
+        return (p.x, p.y, q.x, q.y);
+    }
+
+    fn raised(mut p: Point) internal pure -> uint256 {
+        p.x += 1;
+        return p.x;
+    }
+
+    fn arguments(x: uint256) external pure -> (uint256, uint256) {
+        let p = Point { x: x, y: 2 };
+        let result = raised(p);
+        return (result, p.x);
+    }
+}

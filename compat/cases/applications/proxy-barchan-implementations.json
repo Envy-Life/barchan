@@ -1,0 +1,38 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/proxy-barchan-implementations",
+  "title": "A Solidity proxy keeps its state across an upgrade between two implementations",
+  "capability": "applications.proxy",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The proxy is a Solidity peer on every side; the implementations are the components under test, so a proxy built by Barchan is not shown here. DELEGATECALL runs the implementation on the proxy's storage, with the proxy as emitter and the original caller as msg.sender. total is slot 0 and credits[x] is keccak256(x . 1), so after b credits 30 and 10 and c credits 2 the proxy holds 42, 40 and 2 and V1 itself holds nothing. The admin slot is keccak256(\"eip1967.proxy.admin\") - 1. V1 has no debit, so the call reverts with empty data. V2 keeps slots 0 and 1, so the values survive and b can debit 15, leaving 27 and 25. Migrating sets fee, slot 2, to 3, so crediting 10 adds 7: 34 and 32. b cannot debit 33 of its 32, and debiting 32 leaves 0 and the 2 of c.",
+  "components": {
+    "Proxy": {
+      "reference": {"source": "upgradeable.sol", "contract": "UpgradeableProxy"},
+      "barchan": {"reference": true}
+    },
+    "V1": {
+      "reference": {"source": "upgradeable.sol", "contract": "RegistryV1"},
+      "barchan": {"program": "registry-v1.barchan"}
+    },
+    "V2": {
+      "reference": {"source": "upgradeable.sol", "contract": "RegistryV2"},
+      "barchan": {"program": "registry-v2.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "V1", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "V2", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Proxy", "from": "a", "types": "(address)", "args": ["@V1"], "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Upgraded(address indexed)", "args": ["@V1"]}], "storage": {"Proxy": {"0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103": "0x0000000000000000000000001111111111111111111111111111111111111111"}}}},
+    {"call": "Proxy", "from": "b", "signature": "credit(uint256)", "args": ["30"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Proxy", "event": "Credited(address indexed,uint256)", "args": ["@b", "30"]}], "views": [{"of": "Proxy", "signature": "credits(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["30"]}}]}},
+    {"call": "Proxy", "from": "b", "signature": "credit(uint256)", "args": ["10"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Proxy", "event": "Credited(address indexed,uint256)", "args": ["@b", "10"]}], "views": [{"of": "Proxy", "signature": "credits(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["40"]}}]}},
+    {"call": "Proxy", "from": "c", "signature": "credit(uint256)", "args": ["2"], "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Credited(address indexed,uint256)", "args": ["@c", "2"]}], "output": "0x", "storage": {"Proxy": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000002a", "0x92de3e755af43b1d1a489beca0beeb2a6191bca906aef9604abef13e1e64d678": "0x0000000000000000000000000000000000000000000000000000000000000028", "0x69a4ad26e73cd81c8a3f4c36f8ad31b9e645e9898595480251dbca7e9f78a527": "0x0000000000000000000000000000000000000000000000000000000000000002"}, "V1": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000", "0x92de3e755af43b1d1a489beca0beeb2a6191bca906aef9604abef13e1e64d678": "0x0000000000000000000000000000000000000000000000000000000000000000"}}}},
+    {"call": "Proxy", "from": "b", "signature": "debit(uint256)", "args": ["15"], "expect": {"status": "revert"}},
+    {"call": "Proxy", "from": "a", "signature": "upgradeToAndCall(address,bytes)", "args": ["@V2", "0x"], "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Upgraded(address indexed)", "args": ["@V2"]}], "output": "0x", "views": [{"of": "Proxy", "signature": "total()", "args": [], "returns": {"types": "(uint256)", "values": ["42"]}}, {"of": "Proxy", "signature": "credits(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["40"]}}, {"of": "Proxy", "signature": "fee()", "args": [], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Proxy", "from": "b", "signature": "debit(uint256)", "args": ["15"], "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Debited(address indexed,uint256)", "args": ["@b", "15"]}], "output": "0x", "storage": {"Proxy": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000001b", "0x92de3e755af43b1d1a489beca0beeb2a6191bca906aef9604abef13e1e64d678": "0x0000000000000000000000000000000000000000000000000000000000000019", "0x69a4ad26e73cd81c8a3f4c36f8ad31b9e645e9898595480251dbca7e9f78a527": "0x0000000000000000000000000000000000000000000000000000000000000002"}}}},
+    {"call": "Proxy", "from": "a", "signature": "upgradeToAndCall(address,bytes)", "args": ["@V2", "0x454b06080000000000000000000000000000000000000000000000000000000000000003"], "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Upgraded(address indexed)", "args": ["@V2"]}], "output": "0x", "storage": {"Proxy": {"0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000003"}, "V2": {"0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000"}}}},
+    {"call": "Proxy", "from": "b", "signature": "credit(uint256)", "args": ["10"], "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Credited(address indexed,uint256)", "args": ["@b", "7"]}], "output": "0x", "storage": {"Proxy": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000022", "0x92de3e755af43b1d1a489beca0beeb2a6191bca906aef9604abef13e1e64d678": "0x0000000000000000000000000000000000000000000000000000000000000020"}}, "views": [{"of": "Proxy", "signature": "total()", "args": [], "returns": {"types": "(uint256)", "values": ["34"]}}, {"of": "Proxy", "signature": "credits(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["32"]}}]}},
+    {"call": "Proxy", "from": "b", "signature": "debit(uint256)", "args": ["33"], "expect": {"status": "revert", "views": [{"of": "Proxy", "signature": "credits(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["32"]}}]}},
+    {"call": "Proxy", "from": "b", "signature": "debit(uint256)", "args": ["32"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Proxy", "event": "Debited(address indexed,uint256)", "args": ["@b", "32"]}], "views": [{"of": "Proxy", "signature": "credits(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Proxy", "signature": "total()", "args": [], "returns": {"types": "(uint256)", "values": ["2"]}}]}}
+  ]
+}

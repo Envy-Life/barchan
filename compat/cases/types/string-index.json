@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/string-index",
+  "title": "string has no index access",
+  "capability": "types.bytes-and-string",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "string \"does not allow length or index access\". TypeChecker.cpp reports 9961.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "string-index.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no string type (DATA2)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9961"
+  }
+}

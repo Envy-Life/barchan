@@ -1,0 +1,14 @@
+contract C {
+    storage first: uint256;
+    storage second: uint256;
+
+    fn route(mode: uint256, v: uint256) external {
+        if mode == 1 {
+            first = v;
+        } else if mode == 2 {
+            second = v;
+        } else {
+            revert();
+        }
+    }
+}

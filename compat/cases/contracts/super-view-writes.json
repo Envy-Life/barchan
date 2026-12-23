@@ -1,0 +1,52 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/super-view-writes",
+  "title": "super in a view function reaches one that writes",
+  "capability": "contracts.inheritance.linearization",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "C is Viewer, Writer, Left linearizes to C, Left, Writer, Viewer. super in C is Left, and super in Left is the next contract, Writer, which its author never saw. The compiler checks Left alone, where super is the view function of Viewer. So the transaction to f(), declared view, adds 1 to slot 0 and returns 1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "super-view-writes.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "super-view-writes.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "`super` in a `view` function may not reach one that writes, so the build of C refuses the call in Left (docs/language.md, Differences from Solidity).",
+    "refuses": "in `C`, this `super` call runs `Writer.f`, which is neither `view` nor `pure`, from a `view` function"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    }
+  ]
+}

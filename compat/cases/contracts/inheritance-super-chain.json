@@ -1,0 +1,69 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/inheritance-super-chain",
+  "title": "super follows the linearized order, not the direct base",
+  "capability": "contracts.inheritance",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "This follows the reference manual's Final example. Final is Base1, Base2 linearizes to Final, Base2, Base1, Root. Final.run calls super, which is Base2, whose super is Base1, whose super is Root, so the log values are 4, 2, 1, 0.",
+  "components": {
+    "Final": {
+      "reference": {
+        "source": "inheritance-super-chain.sol",
+        "contract": "Final"
+      },
+      "barchan": {
+        "program": "inheritance-super-chain.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "Final",
+      "from": "a"
+    },
+    {
+      "call": "Final",
+      "from": "a",
+      "signature": "run()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "Final",
+            "event": "At(uint256)",
+            "args": [
+              "4"
+            ]
+          },
+          {
+            "emitter": "Final",
+            "event": "At(uint256)",
+            "args": [
+              "2"
+            ]
+          },
+          {
+            "emitter": "Final",
+            "event": "At(uint256)",
+            "args": [
+              "1"
+            ]
+          },
+          {
+            "emitter": "Final",
+            "event": "At(uint256)",
+            "args": [
+              "0"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

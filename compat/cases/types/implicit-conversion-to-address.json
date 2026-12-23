@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/implicit-conversion-to-address",
+  "title": "uint256 does not convert implicitly to address",
+  "capability": "types.conversions.implicit",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "An implicit conversion needs that no information is lost; only literals of address form and address payable convert implicitly to address. The initializer reports 9574.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "implicit-conversion-to-address.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "implicit-conversion-to-address.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9574",
+    "barchan": "expected address, found uint256"
+  }
+}

@@ -1,0 +1,14 @@
+contract C {
+    fn choose(first: bool, a: uint256, b: uint256) external pure -> uint256 {
+        return first ? a : 1 / b;
+    }
+
+    fn sign(x: int256) external pure -> int256 {
+        return x > 0 ? 1 : x < 0 ? -1 : 0;
+    }
+
+    fn small(one: bool) external pure -> uint256 {
+        let sum: uint8 = 255 + (one ? 1 : 0);
+        return sum;
+    }
+}

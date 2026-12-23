@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/library-private-function",
+  "title": "A private library function is not visible outside its library",
+  "capability": "contracts.libraries",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A contract reaches a library function as a member of the library, and a private one is not such a member. TypeChecker.cpp reports TypeError 9582, \"not found or not visible\".",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "library-private-function.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "library-private-function.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9582",
+    "barchan": "`secret` is private to"
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/functions-missing-return",
+  "title": "A function that ends without a return gives zero",
+  "capability": "contracts.functions.return-variables",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A return variable starts with its type's default value and is returned if no return statement gives another. f(true) is 7, and f(false) reaches the end with 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "functions-missing-return.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "functions-missing-return.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A function with results must return on every path (docs/language.md, Differences from Solidity).",
+    "refuses": "`f` must return a value on every path"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(bool)",
+      "args": [
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(bool)",
+      "args": [
+        false
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

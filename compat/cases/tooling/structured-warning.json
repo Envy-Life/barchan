@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/structured-warning",
+  "title": "A warning is reported as structured JSON and does not stop compilation",
+  "capability": "tooling.diagnostics",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Using the compiler, output description: an entry of errors has a type, component, severity, message, code and byte range. A warning does not stop compilation, so the ABI is still there. The unused variable starts at byte 127 and ends at 141. Code 2072 and its text are in StaticAnalyzer.cpp of solc 0.8.30.",
+  "components": {
+    "C": {
+      "reference": {"source": "warning.sol", "contract": "Careless"},
+      "gap": {"status": "missing", "reason": "Barchan has structured errors but reports no warning about a contract that it accepts, in either language (DX2)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/errors/0/type", "equals": "Warning"},
+    {"of": "C", "pointer": "/errors/0/severity", "equals": "warning"},
+    {"of": "C", "pointer": "/errors/0/component", "equals": "general"},
+    {"of": "C", "pointer": "/errors/0/errorCode", "equals": "2072"},
+    {"of": "C", "pointer": "/errors/0/message", "equals": "Unused local variable."},
+    {"of": "C", "pointer": "/errors/0/sourceLocation", "equals": {"file": "warning.sol", "start": 127, "end": 141}},
+    {"of": "C", "pointer": "/abi/0/name", "equals": "run"}
+  ]
+}

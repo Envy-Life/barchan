@@ -1,0 +1,35 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/proxy-refused-migration",
+  "title": "A migration that the new implementation refuses undoes the upgrade",
+  "capability": "applications.proxy",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Migrating to a fee of 11 fails with FeeTooHigh(11, 10), whose data the proxy passes on. The whole upgrade is undone: V1 still answers, so debit, which only V2 has, reverts with empty data, and fee() does too. A fee of 10 is allowed. Crediting 11 then adds 1: 40 + 1 = 41.",
+  "components": {
+    "Proxy": {
+      "reference": {"source": "upgradeable.sol", "contract": "UpgradeableProxy"},
+      "barchan": {"reference": true}
+    },
+    "V1": {
+      "reference": {"source": "upgradeable.sol", "contract": "RegistryV1"},
+      "barchan": {"program": "registry-v1.barchan"}
+    },
+    "V2": {
+      "reference": {"source": "upgradeable.sol", "contract": "RegistryV2"},
+      "barchan": {"program": "registry-v2.barchan"}
+    }
+  },
+  "differs": {"status": "partial", "reason": "A program has no custom errors, so RegistryV2 refuses the fee with empty data (DATA1).", "component": "V2", "at": [{"step": 4, "observable": "output", "observed": "0x"}]},
+  "steps": [
+    {"deploy": "V1", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "V2", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Proxy", "from": "a", "types": "(address)", "args": ["@V1"], "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Upgraded(address indexed)", "args": ["@V1"]}]}},
+    {"call": "Proxy", "from": "b", "signature": "credit(uint256)", "args": ["40"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Proxy", "event": "Credited(address indexed,uint256)", "args": ["@b", "40"]}], "views": [{"of": "Proxy", "signature": "credits(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["40"]}}]}},
+    {"call": "Proxy", "from": "a", "signature": "upgradeToAndCall(address,bytes)", "args": ["@V2", "0x454b0608000000000000000000000000000000000000000000000000000000000000000b"], "expect": {"status": "revert", "error": {"signature": "FeeTooHigh(uint256,uint256)", "args": ["11", "10"]}, "views": [{"of": "Proxy", "signature": "credits(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["40"]}}]}},
+    {"call": "Proxy", "from": "b", "signature": "debit(uint256)", "args": ["15"], "expect": {"status": "revert"}},
+    {"view": "Proxy", "from": "a", "signature": "fee()", "args": [], "expect": {"status": "revert"}},
+    {"call": "Proxy", "from": "a", "signature": "upgradeToAndCall(address,bytes)", "args": ["@V2", "0x454b0608000000000000000000000000000000000000000000000000000000000000000a"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Proxy", "event": "Upgraded(address indexed)", "args": ["@V2"]}], "views": [{"of": "Proxy", "signature": "fee()", "args": [], "returns": {"types": "(uint256)", "values": ["10"]}}]}},
+    {"call": "Proxy", "from": "b", "signature": "credit(uint256)", "args": ["11"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Proxy", "event": "Credited(address indexed,uint256)", "args": ["@b", "1"]}], "views": [{"of": "Proxy", "signature": "credits(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["41"]}}]}}
+  ]
+}

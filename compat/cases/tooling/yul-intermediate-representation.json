@@ -1,0 +1,23 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/yul-intermediate-representation",
+  "title": "The compiler prints its Yul before and after optimization",
+  "capability": "tooling.intermediate-representation",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Using the compiler: ir and irOptimized are Yul objects as text. Yul, specification: an object is `object \"name\" { code { ... } }`, and the runtime is a nested object. debug.debugInfo documents the @use-src annotation, which names source 0.",
+  "components": {
+    "C": {
+      "reference": {"source": "assembly.sol", "contract": "Plain"},
+      "gap": {"status": "missing", "reason": "Both kinds of build publish the generated Yul as a file of its own. A program's artifact also holds it, as the source that its maps lead to, but none has an `ir` field or an optimized form (DX2)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/ir", "contains": "object \"Plain_"},
+    {"of": "C", "pointer": "/ir", "contains": "_deployed\""},
+    {"of": "C", "pointer": "/ir", "contains": "@use-src 0:\"assembly.sol\""},
+    {"of": "C", "pointer": "/irOptimized", "contains": "object \"Plain_"},
+    {"of": "C", "pointer": "/irOptimized", "contains": "_deployed\""},
+    {"of": "C", "pointer": "/irOptimized", "contains": "@use-src 0:\"assembly.sol\""}
+  ]
+}

@@ -1,0 +1,11 @@
+abstract contract Base {
+    storage supply: uint256;
+}
+
+contract C is Base {
+    storage balances: address => uint256;
+
+    fn get(who: address) external view -> (uint256, uint256) {
+        return (supply, balances[who]);
+    }
+}

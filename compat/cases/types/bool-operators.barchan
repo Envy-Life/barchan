@@ -1,0 +1,22 @@
+contract C {
+    storage count: uint256;
+
+    fn touch(value: bool) internal -> bool {
+        count += 1;
+        return value;
+    }
+
+    fn or(left: bool, right: bool) external -> (bool, uint256) {
+        let result = left || touch(right);
+        return (result, count);
+    }
+
+    fn and(left: bool, right: bool) external -> (bool, uint256) {
+        let result = left && touch(right);
+        return (result, count);
+    }
+
+    fn notAndEquality(x: bool, y: bool) external pure -> (bool, bool, bool) {
+        return (!x, x == y, x != y);
+    }
+}

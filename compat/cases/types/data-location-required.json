@@ -1,0 +1,50 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/data-location-required",
+  "title": "A reference type needs a data location",
+  "capability": "types.data-location",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "\"You always have to explicitly provide the data area\". DeclarationTypeChecker.cpp reports a missing or wrong location as 6651. The rule holds for every array, whatever its length. The Barchan local is an array that names no location, and f() is 4 * 10 + 7 = 47.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "data-location-required.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "data-location-required.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Arrays and structs are values that every assignment copies, so there is no data location to state (docs/language.md, Differences from Solidity).",
+    "accepts": true
+  },
+  "rejects": {
+    "reference": "6651"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "47"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

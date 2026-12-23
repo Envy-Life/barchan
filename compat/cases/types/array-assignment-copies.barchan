@@ -1,0 +1,8 @@
+contract C {
+    fn f() external pure -> (uint256, uint256) {
+        let a: [uint256; 2] = [1, 2];
+        let mut b = a;
+        b[0] = 9;
+        return (a[0], b[0]);
+    }
+}

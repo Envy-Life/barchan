@@ -1,0 +1,42 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/gasleft-decreases",
+  "title": "gasleft() falls as work is done",
+  "capability": "types.globals.gas",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "gasleft returns the remaining gas, so a second reading after a storage write is smaller, by at least the 100 gas of a warm access.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "gasleft-decreases.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Neither a program nor CONTRACT can read the remaining gas (EVM1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "true"
+          ]
+        }
+      }
+    }
+  ]
+}

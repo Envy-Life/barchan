@@ -1,0 +1,108 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-call-bare-failure",
+  "title": "A failing inner call reverts the outer call",
+  "capability": "contracts.control.external-calls",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The peer reverts with no data. A high-level call forwards the failure, so the caller reverts with the same empty data and its earlier write to slot 0 is undone. A peer that answers true then takes the same payment of 6, which is stored and logged.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-call-bare-failure.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "control-call-bare-failure.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Peer": {
+      "reference": {
+        "source": "control-call-bare-failure.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "Good": {
+      "reference": {
+        "source": "control-call-bare-failure.sol",
+        "contract": "Good"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Peer",
+      "from": "a",
+      "args": [
+        false
+      ],
+      "types": "(bool)"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Peer",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "deploy": "Good",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Good",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Paid(uint256)",
+            "args": [
+              "6"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    }
+  ]
+}

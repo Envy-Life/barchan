@@ -1,0 +1,99 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/mutability-view-static-caller",
+  "title": "A call through a view interface runs as STATICCALL",
+  "capability": "contracts.mutability.view",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The caller declares bump as view, so it must use STATICCALL. The callee writes storage, which is an exceptional halt inside a static context with no return data, so the caller reverts with empty data and slot 0 stays 0. A caller that used CALL would return 8 and leave 8 in slot 0. double only computes, so the same caller gets 2 * 8 = 16 from it.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mutability-view-static-caller.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "Reader": {
+      "reference": {
+        "source": "mutability-view-static-caller.sol",
+        "contract": "Reader"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A CONTRACT can declare an external function and call it, but always with CALL, and a program has no external calls. Static calls are EVM2."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Reader",
+      "from": "a"
+    },
+    {
+      "call": "Reader",
+      "from": "a",
+      "signature": "ask(address,uint256)",
+      "args": [
+        "@C",
+        "8"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "view": "Reader",
+      "from": "a",
+      "signature": "askDouble(address,uint256)",
+      "args": [
+        "@C",
+        "8"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "16"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "bump(uint256)",
+      "args": [
+        "8"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "8"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000008"
+          }
+        }
+      }
+    }
+  ]
+}

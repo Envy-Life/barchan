@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/keyword-as-name",
+  "title": "A keyword of the language cannot be a name",
+  "capability": "types.globals.reserved-keywords",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "while is a keyword of both languages, so it cannot name a variable. The parser wants an identifier token, and ParserBase.cpp reports an unexpected token as 2314.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "keyword-as-name.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "keyword-as-name.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2314",
+    "barchan": "found the keyword `while`"
+  }
+}

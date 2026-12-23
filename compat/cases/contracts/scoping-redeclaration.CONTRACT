@@ -1,0 +1,8 @@
+storage a: uint256 @ 0
+storage b: uint256 @ 1
+
+view f() -> (uint256) {
+    let x = a
+    let x = b
+    return x
+}

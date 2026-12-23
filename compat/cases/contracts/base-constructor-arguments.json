@@ -1,0 +1,78 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/base-constructor-arguments",
+  "title": "Base arguments come from the is list or from the constructor",
+  "capability": "contracts.inheritance.base-arguments",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Fixed passes 7 in its inheritance list. Squared passes y * y in a modifier-style invocation, so for y = 3 the base stores 9.",
+  "components": {
+    "Fixed": {
+      "reference": {
+        "source": "base-constructor-arguments.sol",
+        "contract": "Fixed"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program passes base arguments only from the constructor; an argument in the `is` list is a syntax error (LANG3)."
+      }
+    },
+    "Squared": {
+      "reference": {
+        "source": "base-constructor-arguments.sol",
+        "contract": "Squared"
+      },
+      "barchan": {
+        "program": "base-constructor-arguments-invocation.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "Fixed",
+      "from": "a",
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "Fixed": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007"
+          }
+        }
+      }
+    },
+    {
+      "deploy": "Squared",
+      "from": "a",
+      "args": [
+        "3"
+      ],
+      "types": "(uint256)",
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "Squared": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"
+          }
+        }
+      }
+    },
+    {
+      "view": "Squared",
+      "from": "a",
+      "signature": "x()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "9"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

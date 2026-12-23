@@ -1,0 +1,36 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-value-types",
+  "title": "The JSON ABI names narrow integers, fixed bytes and enums canonically",
+  "capability": "tooling.abi-functions",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification, JSON and Mapping Solidity to ABI types: type is the canonical type, so an enum is uint8, and the other parameters keep their widths and signs. The two results are unnamed.",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-interface.sol", "contract": "Described"},
+      "barchan": {"program": "abi-interface.barchan"}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/abi/0/type", "equals": "function"},
+    {"of": "C", "pointer": "/abi/0/name", "equals": "describe"},
+    {"of": "C", "pointer": "/abi/0/stateMutability", "equals": "pure"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/name", "equals": "small"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/type", "equals": "uint8"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/name", "equals": "signed"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/type", "equals": "int16"},
+    {"of": "C", "pointer": "/abi/0/inputs/2/name", "equals": "tag"},
+    {"of": "C", "pointer": "/abi/0/inputs/2/type", "equals": "bytes4"},
+    {"of": "C", "pointer": "/abi/0/inputs/3/name", "equals": "who"},
+    {"of": "C", "pointer": "/abi/0/inputs/3/type", "equals": "address"},
+    {"of": "C", "pointer": "/abi/0/inputs/4/name", "equals": "mode"},
+    {"of": "C", "pointer": "/abi/0/inputs/4/type", "equals": "uint8"},
+    {"of": "C", "pointer": "/abi/0/inputs/5", "present": false},
+    {"of": "C", "pointer": "/abi/0/outputs/0/type", "equals": "bool"},
+    {"of": "C", "pointer": "/abi/0/outputs/1/type", "equals": "uint128"},
+    {"of": "C", "pointer": "/abi/0/outputs/0/name", "equals": ""},
+    {"of": "C", "pointer": "/abi/0/outputs/2", "present": false},
+    {"of": "C", "pointer": "/abi/1", "present": false}
+  ]
+}

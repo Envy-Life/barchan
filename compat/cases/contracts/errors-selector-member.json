@@ -1,0 +1,43 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/errors-selector-member",
+  "title": "error.selector is the first four bytes of the signature hash",
+  "capability": "contracts.error-members",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The selector of an error is computed like that of a function: the first four bytes of keccak256(\"InsufficientBalance(uint256,uint256)\"), computed with cast.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "errors-selector-member.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program can return bytes4, but there are no custom errors to take a selector of (DATA1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "id()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4)",
+          "values": [
+            "0xcf479181"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-literal",
+  "title": "A checksummed 40-digit literal is an address",
+  "capability": "types.address-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "0xdCad3a6d3569DF655070DEd06cb7A1b2Ccd1D3AF is the reference's own example of a literal of type address. The ABI word is its 20 bytes, whatever the case of the digits.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-literal.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "address-literal.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "treasury()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "output": "0x000000000000000000000000dcad3a6d3569df655070ded06cb7a1b2ccd1d3af"
+      }
+    }
+  ]
+}

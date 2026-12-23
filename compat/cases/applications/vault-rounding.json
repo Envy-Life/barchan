@@ -1,0 +1,38 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/vault-rounding",
+  "title": "Vault arithmetic rounds every conversion in favor of the vault",
+  "capability": "applications.erc4626",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "EIP-4626: deposit and redeem round down, mint and withdraw round up. Over 106 shares and 160 assets: 5 assets buy floor(530 / 160) = 3 shares and cost ceil(530 / 160) = 4 to withdraw; 3 shares pay floor(480 / 106) = 4 and cost ceil(480 / 106) = 5 to mint. Over 100 and 150, 10 shares are 15 exactly and both roundings agree. 7 * 23 = 161 is one past a multiple of 160 and rounds up to 2. Zero stays zero, and with no shares one asset is one share. 2^255 * 2 = 2^256 overflows with Panic(0x11) in each of the four, and shares over no assets divide by zero, Panic(0x12), also when rounding up.",
+  "components": {
+    "V": {
+      "reference": {"source": "vault-rounding.sol", "contract": "VaultRounding"},
+      "barchan": {"program": "vault-rounding.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "V", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "V", "from": "a", "signature": "toShares(uint256,uint256,uint256)", "args": ["5", "106", "160"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["3"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "sharesForAssets(uint256,uint256,uint256)", "args": ["5", "106", "160"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["4"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "toAssets(uint256,uint256,uint256)", "args": ["3", "106", "160"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["4"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "costOfShares(uint256,uint256,uint256)", "args": ["3", "106", "160"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["5"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "toAssets(uint256,uint256,uint256)", "args": ["10", "100", "150"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["15"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "costOfShares(uint256,uint256,uint256)", "args": ["10", "100", "150"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["15"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "toShares(uint256,uint256,uint256)", "args": ["1", "106", "160"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["0"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "sharesForAssets(uint256,uint256,uint256)", "args": ["1", "106", "160"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["1"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "sharesForAssets(uint256,uint256,uint256)", "args": ["7", "23", "160"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["2"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "costOfShares(uint256,uint256,uint256)", "args": ["0", "106", "160"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["0"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "toShares(uint256,uint256,uint256)", "args": ["9", "0", "0"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["9"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "toAssets(uint256,uint256,uint256)", "args": ["9", "0", "7"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["9"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "costOfShares(uint256,uint256,uint256)", "args": ["9", "0", "7"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["9"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "sharesForAssets(uint256,uint256,uint256)", "args": ["9", "0", "0"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["9"]}, "logs": []}},
+    {"view": "V", "from": "a", "signature": "toShares(uint256,uint256,uint256)", "args": ["57896044618658097711785492504343953926634992332820282019728792003956564819968", "2", "1"], "expect": {"status": "revert", "panic": "0x11"}},
+    {"view": "V", "from": "a", "signature": "toShares(uint256,uint256,uint256)", "args": ["5", "1", "0"], "expect": {"status": "revert", "panic": "0x12"}},
+    {"view": "V", "from": "a", "signature": "sharesForAssets(uint256,uint256,uint256)", "args": ["5", "1", "0"], "expect": {"status": "revert", "panic": "0x12"}},
+    {"view": "V", "from": "a", "signature": "toAssets(uint256,uint256,uint256)", "args": ["57896044618658097711785492504343953926634992332820282019728792003956564819968", "1", "2"], "expect": {"status": "revert", "panic": "0x11"}},
+    {"view": "V", "from": "a", "signature": "costOfShares(uint256,uint256,uint256)", "args": ["57896044618658097711785492504343953926634992332820282019728792003956564819968", "1", "2"], "expect": {"status": "revert", "panic": "0x11"}},
+    {"view": "V", "from": "a", "signature": "sharesForAssets(uint256,uint256,uint256)", "args": ["57896044618658097711785492504343953926634992332820282019728792003956564819968", "2", "1"], "expect": {"status": "revert", "panic": "0x11"}}
+  ]
+}

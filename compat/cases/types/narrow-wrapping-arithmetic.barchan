@@ -1,0 +1,37 @@
+contract C {
+    fn add8(a: uint8, b: uint8) external pure -> uint8 {
+        return a +% b;
+    }
+
+    fn sub64(a: uint64, b: uint64) external pure -> uint64 {
+        return a -% b;
+    }
+
+    fn mul128(a: uint128, b: uint128) external pure -> uint128 {
+        return a *% b;
+    }
+
+    fn iadd8(a: int8, b: int8) external pure -> int8 {
+        return a +% b;
+    }
+
+    fn isub8(a: int8, b: int8) external pure -> int8 {
+        return a -% b;
+    }
+
+    fn imul8(a: int8, b: int8) external pure -> int8 {
+        return a *% b;
+    }
+
+    fn idiv8(a: int8, b: int8) external pure -> int8 {
+        return a /% b;
+    }
+
+    fn neg8(a: int8) external pure -> int8 {
+        return -%a;
+    }
+
+    fn imul128(a: int128, b: int128) external pure -> int128 {
+        return a *% b;
+    }
+}

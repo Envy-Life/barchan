@@ -1,0 +1,79 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-whole-slots",
+  "title": "Two small variables share a slot",
+  "capability": "contracts.storage-layout.packing",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "uint128 low takes the 16 low-order bytes of slot 0 and uint64 mid the next 8, so 5 and 6 are stored as 6 * 2^128 + 5. Slot 1 stays empty. Both read back.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-whole-slots.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "storage-layout-whole-slots.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "partial",
+    "reason": "Every storage field takes a whole slot (docs/language.md, Differences from Solidity): low has slot 0 and mid slot 1. Packing is DATA3.",
+    "at": [
+      {
+        "step": 1,
+        "observable": "storage",
+        "observed": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000600000000000000000000000000000005",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "read()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint128,uint64)",
+          "values": [
+            "5",
+            "6"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

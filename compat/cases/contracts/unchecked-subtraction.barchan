@@ -1,0 +1,6 @@
+// The wrapping operator beside the checked one.
+
+contract C {
+    fn f(a: uint256, b: uint256) external pure -> uint256 { return a -% b; }
+    fn g(a: uint256, b: uint256) external pure -> uint256 { return a - b; }
+}

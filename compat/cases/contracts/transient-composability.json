@@ -1,0 +1,93 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/transient-composability",
+  "title": "Batching calls in one transaction changes a transient contract",
+  "capability": "contracts.transient-storage.composability",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "This is the reference manual's MulService. In one transaction setMultiplier(42) then multiply(1) gives 42 and multiply(2) gives 84. Sent as separate transactions, the multiplier has been cleared and multiply(1) is 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "transient-composability.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan state is persistent only; it has no transient storage (DATA3)."
+      }
+    },
+    "Batch": {
+      "reference": {
+        "source": "transient-composability.sol",
+        "contract": "Batch"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Batch",
+      "from": "a"
+    },
+    {
+      "call": "Batch",
+      "from": "a",
+      "signature": "run(address)",
+      "args": [
+        "@C"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "42",
+            "84"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "setMultiplier(uint256)",
+      "args": [
+        "42"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "multiply(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

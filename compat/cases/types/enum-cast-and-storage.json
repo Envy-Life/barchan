@@ -1,0 +1,253 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/enum-cast-and-storage",
+  "title": "Enum values, order, storage and checked conversion",
+  "capability": "types.enums",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Members are 0, 1, 2, 3 and the default is the first. The ABI type is uint8. Converting 4 is Panic(0x21), and so is 256, 2^64, 2^128 or 2^255, whose low bits alone would name a member. Members compare in declaration order. An enum argument of 4 is malformed calldata, which the decoder rejects without a Panic code.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "enum-cast-and-storage.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "enum-cast-and-storage.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8,bool,bool)",
+          "values": [
+            "0",
+            true,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(uint256)",
+      "args": [
+        "256"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(uint256)",
+      "args": [
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(uint256)",
+      "args": [
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(uint256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint8)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8,bool,bool)",
+          "values": [
+            "2",
+            false,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint8)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8,bool,bool)",
+          "values": [
+            "2",
+            false,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint8)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8,bool,bool)",
+          "values": [
+            "1",
+            false,
+            true
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+item covers(uint256, uint256) -> (bool)
+
+pure check(x: uint256, a: uint256) -> (bool) {
+    let ok = covers(x, a)
+    return ok
+}

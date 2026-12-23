@@ -1,0 +1,7 @@
+storage moved: uint256 @ 0
+event moved(amount: uint256)
+
+view get() -> (uint256) {
+    let v = moved
+    return v
+}
