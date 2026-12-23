@@ -78,3 +78,9 @@ import BarchanVerify.Proof.SubstitutedPeer
 import BarchanVerify.Proof.Lowering
 import BarchanVerify.AutoMir
 import BarchanVerify.Proof.AutoVerify
+import BarchanVerify.Sha256
+import BarchanVerify.Prove.Show
+import BarchanVerify.Prove.Witness
+import BarchanVerify.Prove.Build
+import BarchanVerify.Prove.Dag
+import BarchanVerify.Prove.Cut
