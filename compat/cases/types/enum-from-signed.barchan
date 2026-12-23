@@ -1,0 +1,7 @@
+enum Choice { Left, Right, Straight, Still }
+
+contract C {
+    fn from(x: int256) external pure -> Choice {
+        return Choice(x);
+    }
+}

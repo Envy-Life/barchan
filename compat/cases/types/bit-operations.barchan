@@ -1,0 +1,9 @@
+contract C {
+    fn bits(a: uint8, b: uint8) external pure -> (uint8, uint8, uint8, uint8) {
+        return (a & b, a | b, a ^ b, ~a);
+    }
+
+    fn complement(a: int256) external pure -> int256 {
+        return ~a;
+    }
+}

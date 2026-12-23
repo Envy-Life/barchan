@@ -1,0 +1,45 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/fixed-bytes-number-literals",
+  "title": "Hexadecimal number literals as bytesN",
+  "capability": "types.conversions.fixed-bytes-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A hexadecimal number literal converts to bytesN if its digits exactly fit: 0x1234 and 0x0012 for bytes2, where the leading zeros count. bytes4(0) is four zero bytes. The 64 digits of a bytes32 are its bytes in order.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fixed-bytes-number-literals.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "fixed-bytes-number-literals.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes2,bytes2,bytes4,bytes32)",
+          "values": [
+            "0x1234",
+            "0x0012",
+            "0x00000000",
+            "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

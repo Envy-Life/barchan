@@ -1,0 +1,12 @@
+extern ping()
+storage locked: bool @ 0
+storage count: uint256 @ 1
+
+nonpayable enter(peer: address) {
+    let busy = locked
+    require busy == false
+    locked = true
+    peer.ping()
+    count = 1
+    locked = false
+}

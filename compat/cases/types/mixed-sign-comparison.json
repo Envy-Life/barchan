@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/mixed-sign-comparison",
+  "title": "Signed and unsigned operands have no common type",
+  "capability": "types.operators",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Neither uint8 nor int8 converts to the other, so < does not apply. TypeChecker.cpp reports 2271.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mixed-sign-comparison.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "mixed-sign-comparison.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2271",
+    "barchan": "`uint8` and `int8` have no common type"
+  }
+}

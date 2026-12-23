@@ -1,0 +1,131 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/addmod-and-mulmod",
+  "title": "addmod and mulmod do not wrap",
+  "capability": "types.globals.modular-arithmetic",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "With m = 2^256 - 1: (m + m) mod 10 uses the full sum. 2^256 ends in 6 (6^n ends in 6), so m ends in 5 and 2m ends in 0: result 0. m * m mod 10 = 25 mod 10 = 5. (m + 1) mod m = 1, and m * m mod (m - 1) = 1 because m = 1 mod (m - 1). k = 0 is Panic(0x12).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "addmod-and-mulmod.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no addmod or mulmod. types/modular-arithmetic-by-hand computes the same results with the operators of a program."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "1",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639934"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256,uint256)",
+      "args": [
+        "1",
+        "1",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256,uint256)",
+      "args": [
+        "1",
+        "1",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    }
+  ]
+}

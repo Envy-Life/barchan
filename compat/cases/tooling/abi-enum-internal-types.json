@@ -1,0 +1,53 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-enum-internal-types",
+  "title": "The JSON ABI names an enum in internalType and keeps its type uint8",
+  "capability": "tooling.abi-functions",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification, mapping Solidity to ABI types: an enum is a uint8, so type is uint8 everywhere. The specification's JSON section does not define internalType. The compiler's convention is the type as its messages name it: the kind, then the declaring library or contract if any, so `enum Mode` at file level and `enum Base.Side` for an enum that Enums inherits. A plain uint8 keeps its own name, which tells the two apart.",
+  "components": {
+    "Enums": {
+      "reference": {
+        "source": "abi-enum-internal-types.sol",
+        "contract": "Enums"
+      },
+      "barchan": {
+        "program": "abi-enum-internal-types.barchan"
+      }
+    },
+    "Traded": {
+      "reference": {
+        "source": "abi-enum-internal-types.sol",
+        "contract": "Traded"
+      },
+      "barchan": {
+        "program": "abi-enum-internal-types-event.barchan"
+      }
+    }
+  },
+  "outputs": [
+    {"of": "Enums", "pointer": "/abi/0/name", "equals": "pick"},
+    {"of": "Enums", "pointer": "/abi/0/inputs/0/type", "equals": "uint8"},
+    {"of": "Enums", "pointer": "/abi/0/inputs/0/internalType", "equals": "enum Mode"},
+    {"of": "Enums", "pointer": "/abi/0/inputs/1/type", "equals": "uint8"},
+    {"of": "Enums", "pointer": "/abi/0/inputs/1/internalType", "equals": "enum Math.Rounding"},
+    {"of": "Enums", "pointer": "/abi/0/inputs/2/type", "equals": "uint8"},
+    {"of": "Enums", "pointer": "/abi/0/inputs/2/internalType", "equals": "enum Base.Side"},
+    {"of": "Enums", "pointer": "/abi/0/inputs/3/type", "equals": "uint8"},
+    {"of": "Enums", "pointer": "/abi/0/inputs/3/internalType", "equals": "uint8"},
+    {"of": "Enums", "pointer": "/abi/0/outputs/0/type", "equals": "uint8"},
+    {"of": "Enums", "pointer": "/abi/0/outputs/0/internalType", "equals": "enum Base.Side"},
+    {"of": "Enums", "pointer": "/abi/0/outputs/1/type", "equals": "uint8"},
+    {"of": "Enums", "pointer": "/abi/0/outputs/1/internalType", "equals": "uint8"},
+    {"of": "Traded", "pointer": "/abi/0/type", "equals": "event"},
+    {"of": "Traded", "pointer": "/abi/0/inputs/0/type", "equals": "uint8"},
+    {"of": "Traded", "pointer": "/abi/0/inputs/0/internalType", "equals": "enum Base.Side"},
+    {"of": "Traded", "pointer": "/abi/0/inputs/1/type", "equals": "uint8"},
+    {"of": "Traded", "pointer": "/abi/0/inputs/1/internalType", "equals": "enum Base.Side"},
+    {"of": "Traded", "pointer": "/abi/0/inputs/2/type", "equals": "uint8"},
+    {"of": "Traded", "pointer": "/abi/0/inputs/2/internalType", "equals": "uint8"},
+    {"of": "Traded", "pointer": "/abi/0/inputs/0/indexed", "equals": true},
+    {"of": "Traded", "pointer": "/abi/0/inputs/1/indexed", "equals": false}
+  ]
+}

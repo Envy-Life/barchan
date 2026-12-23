@@ -1,0 +1,104 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/contract-type-call",
+  "title": "A contract-typed value calls its external functions",
+  "capability": "types.contract-types",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "A contract type has the data representation of address, so relay takes an address in the ABI. The peer answers 42. A high-level call to an address with no code reverts without data. A bool answer round-trips.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "contract-type-call.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "contract-type-call.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    },
+    "Answering": {
+      "reference": {
+        "source": "contract-type-call.sol",
+        "contract": "Answering"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "Answering",
+      "from": "a"
+    },
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "relay(address)",
+      "args": [
+        "@Answering"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "42"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "ask(address,uint256)",
+      "args": [
+        "@Answering",
+        "42"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "ask(address,uint256)",
+      "args": [
+        "@Answering",
+        "41"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "false"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "relay(address)",
+      "args": [
+        "0x00000000000000000000000000000000deadbeef"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

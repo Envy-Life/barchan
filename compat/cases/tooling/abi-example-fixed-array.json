@@ -1,0 +1,20 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-example-fixed-array",
+  "title": "The ABI specification's call of bar([\"abc\", \"def\"])",
+  "capability": "tooling.abi-static-encoding",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "ABI specification, Examples: the 68 bytes are copied from the page. A fixed array of a static type is encoded in place, without an offset or a length, and bytes3 is left-aligned. bar returns its argument here, and the encoding of the result has the same form.",
+  "components": {
+    "Foo": {
+      "reference": {"source": "abi-examples.sol", "contract": "Foo"},
+      "gap": {"status": "missing", "reason": "Programs have fixed arrays, but none in an entry point's parameters or results (DATA1)."}
+    }
+  },
+  "steps": [
+    {"deploy": "Foo", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xfce353f661626300000000000000000000000000000000000000000000000000000000006465660000000000000000000000000000000000000000000000000000000000", "expect": {"status": "success", "output": "0x61626300000000000000000000000000000000000000000000000000000000006465660000000000000000000000000000000000000000000000000000000000", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xfce353f6616263000000000000000000000000000000000000000000000000000000000064656600000000000000000000000000000000000000000000000000000000", "expect": {"status": "revert"}}
+  ]
+}

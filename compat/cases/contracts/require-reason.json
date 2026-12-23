@@ -1,0 +1,72 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/require-reason",
+  "title": "require with a message reverts with Error(string)",
+  "capability": "contracts.control.assert-require",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The message is encoded as a call to Error(string): selector 0x08c379a0, offset 32, length 7 and \"unlucky\" padded to 32 bytes. Slot 0 keeps 12.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "require-reason.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "require-reason.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "differs": {
+    "status": "partial",
+    "reason": "A failed require reverts and undoes the write, but always with empty data (RFC 0001). Revert strings are DATA1.",
+    "at": [
+      { "step": 2, "observable": "output", "observed": "0x" }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "12"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000c"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "13"
+      ],
+      "expect": {
+        "status": "revert",
+        "output": "0x08c379a000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000007756e6c75636b7900000000000000000000000000000000000000000000000000",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000c"
+          }
+        }
+      }
+    }
+  ]
+}

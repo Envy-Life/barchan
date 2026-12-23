@@ -1,0 +1,47 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/fixed-bytes-zero-literal",
+  "title": "0 converts implicitly to bytesN",
+  "capability": "types.conversions.fixed-bytes-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Decimal zero is the one decimal literal that converts to any bytesN: four zero bytes.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fixed-bytes-zero-literal.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "fixed-bytes-zero-literal.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A `bytes4` takes a hex literal of exactly 8 digits, so Barchan refuses the initializer (docs/language.md, Differences from Solidity). bytes4(0) is accepted.",
+    "refuses": "`bytes4` takes a hex literal of exactly 8 digits"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4)",
+          "values": [
+            "0x00000000"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

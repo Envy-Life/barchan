@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/treasury-batch",
+  "title": "The second project pays 4 and 6 from 10, and neither 4 nor 7",
+  "capability": "applications.batch-projects",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The treasury imports the same ledger and gives the supply, in units of 100, to its operator b. b first pays 90 to c, which leaves 10. 4 + 7 = 11 reverts whole. 4 + 6 = 10 pays both. Paying a twice in one batch adds up: c is the only other holder, with 90.",
+  "components": {
+    "Treasury": {
+      "reference": {"source": "batch-projects.sol", "contract": "Treasury"},
+      "barchan": {"program": "../../../rattle/examples/batch_alt/contract.barchan", "mir": "../../../tests/fixtures/lang/real-batch_lib.txt"}
+    }
+  },
+  "steps": [
+    {"deploy": "Treasury", "from": "a", "types": "(address,address,uint256,uint256)", "args": ["@a", "@b", "1", "115792089237316195423570985008687907853269984665640564039457584007913129639935"], "expect": {"status": "success", "logs": [{"emitter": "Treasury", "event": "OwnerChanged(address indexed,address indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a"]}, {"emitter": "Treasury", "event": "OperatorChanged(address indexed,address indexed)", "args": ["0x0000000000000000000000000000000000000000", "@b"]}, {"emitter": "Treasury", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@b", "100"]}]}},
+    {"call": "Treasury", "from": "b", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "1", "@c", "90", "@c", "1", "@c", "1", "@c", "1"], "expect": {"status": "success", "returns": {"types": "(uint256,uint256)", "values": ["1", "90"]}, "logs": [{"emitter": "Treasury", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@b", "@c", "90"]}, {"emitter": "Treasury", "event": "BatchPaid(address indexed,uint8,uint256,uint256)", "args": ["@b", "0", "1", "90"]}], "views": [{"of": "Treasury", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["10"]}}, {"of": "Treasury", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["90"]}}]}},
+    {"call": "Treasury", "from": "b", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "2", "@a", "4", "@c", "7", "@c", "1", "@c", "1"], "expect": {"status": "revert", "views": [{"of": "Treasury", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Treasury", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["10"]}}, {"of": "Treasury", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["90"]}}]}},
+    {"call": "Treasury", "from": "b", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "3", "@a", "1", "@c", "6", "@a", "3", "@c", "1"], "expect": {"status": "success", "returns": {"types": "(uint256,uint256)", "values": ["3", "10"]}, "logs": [{"emitter": "Treasury", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@b", "@a", "1"]}, {"emitter": "Treasury", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@b", "@c", "6"]}, {"emitter": "Treasury", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@b", "@a", "3"]}, {"emitter": "Treasury", "event": "BatchPaid(address indexed,uint8,uint256,uint256)", "args": ["@b", "0", "3", "10"]}], "views": [{"of": "Treasury", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["4"]}}, {"of": "Treasury", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Treasury", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["96"]}}]}},
+    {"call": "Treasury", "from": "b", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["1", "1", "@a", "1", "@c", "1", "@c", "1", "@c", "1"], "expect": {"status": "revert", "views": [{"of": "Treasury", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "Treasury", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["4"]}}]}}
+  ]
+}

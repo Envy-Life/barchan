@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-incomplete-list",
+  "title": "override must list every base that defines the function",
+  "capability": "contracts.inheritance.overriding",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A and B both define f, so the override must name both, and it names only A. OverrideChecker.cpp reports TypeError 4327.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overriding-incomplete-list.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "overriding-incomplete-list.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "4327",
+    "barchan": "`f` needs `override(A, B)`"
+  }
+}

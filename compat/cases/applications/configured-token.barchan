@@ -1,0 +1,53 @@
+// One reusable ERC-20 without strings. six-token.barchan and eighteen-token.barchan each configure it.
+
+abstract contract ConfiguredToken {
+    storage private places: uint8;
+    storage private supply: uint256;
+    storage private balances: address => uint256;
+    storage private allowances: address => address => uint256;
+
+    event Transfer(from: address indexed, to: address indexed, value: uint256);
+    event Approval(owner: address indexed, spender: address indexed, value: uint256);
+
+    constructor(digits: uint8, unit: uint256, holder: address, whole: uint256) {
+        places = digits;
+        supply = whole * unit;
+        balances[holder] = supply;
+        emit Transfer(address(0), holder, supply);
+    }
+
+    fn decimals() external view -> uint8 { return places; }
+    fn totalSupply() external view -> uint256 { return supply; }
+    fn balanceOf(account: address) external view -> uint256 { return balances[account]; }
+    fn allowance(owner: address, spender: address) external view -> uint256 { return allowances[owner][spender]; }
+
+    fn transfer(to: address, value: uint256) external -> bool {
+        move(caller, to, value);
+        return true;
+    }
+
+    fn approve(spender: address, value: uint256) external -> bool {
+        allowances[caller][spender] = value;
+        emit Approval(caller, spender, value);
+        return true;
+    }
+
+    fn transferFrom(from: address, to: address, value: uint256) external -> bool {
+        require(value <= allowances[from][caller]);
+        allowances[from][caller] -= value;
+        move(from, to, value);
+        return true;
+    }
+
+    fn before_move(to: address, value: uint256) internal view virtual {
+        require(to != address(0));
+    }
+
+    fn move(from: address, to: address, value: uint256) private {
+        before_move(to, value);
+        require(value <= balances[from]);
+        balances[from] -= value;
+        balances[to] += value;
+        emit Transfer(from, to, value);
+    }
+}

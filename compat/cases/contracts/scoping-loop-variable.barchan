@@ -1,0 +1,7 @@
+contract C {
+    fn f(n: uint256) external pure -> uint256 {
+        let mut sum: uint256 = 0;
+        for i in 0..n { sum += i; }
+        return i;
+    }
+}

@@ -1,0 +1,48 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/exact-literal-arithmetic",
+  "title": "Integer literal arithmetic is exact",
+  "capability": "types.number-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Literal expressions have arbitrary precision until a type is needed: (10^240 + 1) - 10^240 = 1, although 10^240 is within 2^800 and far above 2^256. 2 * 3 - 10 + 5 = 1 passes through -4. 10e18 = 10^19, 10^18 * 3 / 2 = 1.5 * 10^18, 123_000 = 123000 and 0x2eff_abde = 788507614. 2 + 3 fits uint8 and 200 + 100 - 50 = 250 does too.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "exact-literal-arithmetic.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "exact-literal-arithmetic.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "values()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256,uint256,uint256,uint8)",
+          "values": [
+            "1",
+            "1",
+            "10000000000000000000",
+            "1500000000000000000",
+            "123000",
+            "788507614",
+            "250"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

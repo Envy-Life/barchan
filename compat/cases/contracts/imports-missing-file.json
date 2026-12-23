@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/imports-missing-file",
+  "title": "An import that cannot be found is rejected",
+  "capability": "contracts.source.imports",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The compiler must load every imported unit. CompilerStack.cpp reports ParserError 6275 when a source is not found.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "imports-missing-file.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "imports-missing-file.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "6275",
+    "barchan": "cannot read `no-such-file.barchan`"
+  }
+}

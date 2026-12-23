@@ -1,0 +1,111 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/struct-storage-and-memory",
+  "title": "Structs in memory, in storage and with a mapping member",
+  "capability": "types.structs",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A campaign gets ID 0 and records goal 10. Two contributions of 5 and 6 wei make numFunders 2 and amount 11, and funder 1 is b with 6. A returned struct is the ABI tuple of its members.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "struct-storage-and-memory.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A storage field is a word or a mapping of words, an entry point returns only words, and none accepts Ether, so the campaign cannot be stored, returned or paid (DATA3). types/struct-values covers structs in memory."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "open(uint256)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "contribute(uint256)",
+      "args": [
+        "0"
+      ],
+      "value": "5",
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "b",
+      "signature": "contribute(uint256)",
+      "args": [
+        "0"
+      ],
+      "value": "6",
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "totals(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256)",
+          "values": [
+            "10",
+            "2",
+            "11"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "funder(uint256,uint256)",
+      "args": [
+        "0",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "((address,uint256))",
+          "values": [
+            [
+              "@b",
+              "6"
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}

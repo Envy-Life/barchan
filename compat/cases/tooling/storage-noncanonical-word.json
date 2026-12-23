@@ -1,0 +1,123 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/storage-noncanonical-word",
+  "title": "A storage word with bits beyond its type is masked",
+  "capability": "tooling.variable-cleanup",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Shell runs the code of C on its own storage, whose slot 0 it can fill with any word. A uint8 is the low-order byte of its slot, and Solidity cleans the rest when it reads: 0x1ff gives 255. The word 7 is canonical and gives 7.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-noncanonical-word.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "storage-noncanonical-word.barchan"
+      }
+    },
+    "Shell": {
+      "reference": {
+        "source": "storage-noncanonical-word.sol",
+        "contract": "Shell"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Reading a noncanonical storage word reverts with empty data (docs/language.md, Differences from Solidity).",
+    "at": [
+      {
+        "step": 3,
+        "observable": "status",
+        "observed": "revert"
+      },
+      {
+        "step": 3,
+        "observable": "output",
+        "observed": "0x"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Shell",
+      "from": "a",
+      "types": "(address)",
+      "args": [
+        "@C"
+      ]
+    },
+    {
+      "call": "Shell",
+      "from": "a",
+      "signature": "fill(uint256)",
+      "args": [
+        "0x1ff"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "Shell",
+      "from": "a",
+      "signature": "read()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "255"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "Shell",
+      "from": "a",
+      "signature": "fill(uint256)",
+      "args": [
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "Shell",
+      "from": "a",
+      "signature": "read()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "7"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

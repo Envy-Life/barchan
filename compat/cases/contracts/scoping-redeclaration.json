@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/scoping-redeclaration",
+  "title": "A name cannot be declared twice in one scope",
+  "capability": "contracts.control.scoping",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Two declarations of x in the same block clash: DeclarationError 2333.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "scoping-redeclaration.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "scoping-redeclaration.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2333",
+    "barchan": "duplicate name `x`: already bound at"
+  }
+}

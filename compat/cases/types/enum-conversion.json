@@ -1,0 +1,101 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/enum-conversion",
+  "title": "Enum values, bounds and checked conversion",
+  "capability": "types.enums",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Members are 0, 1, 2, 3; the default is the first; type(E).min and max are 0 and 3. The ABI type is uint8. Converting 4 is Panic(0x21). An enum argument of 4 is malformed calldata, which the decoder rejects without a Panic code.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "enum-conversion.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "An enum has no min or max, so bounds() cannot be written. types/enum-cast-and-storage covers the rest."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "bounds()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8,uint8,uint8)",
+          "values": [
+            "0",
+            "0",
+            "3"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "3"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "from(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "set(uint8)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "set(uint8)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

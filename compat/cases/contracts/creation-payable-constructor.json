@@ -1,0 +1,56 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/creation-payable-constructor",
+  "title": "A payable constructor keeps the value sent",
+  "capability": "contracts.creation",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "msg.value is 7 during creation, so slot 0 is 7 and the new account holds 7 wei.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "creation-payable-constructor.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Constructors reject value: neither a CONTRACT nor a program has a payable constructor or can read the value sent (EVM1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "value": "7",
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007"
+          }
+        },
+        "balances": {
+          "C": "7"
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "received()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

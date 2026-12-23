@@ -1,0 +1,49 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/custom-layout-base-slot",
+  "title": "State variables can start at a chosen base slot",
+  "capability": "contracts.custom-layout",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The base slot is 0xAAAA + 0x11 = 0xAABB = 43707, as in the reference manual. a is there, b is at 43708, and the mapping root is 43709, so entry a is at keccak256(h(a) . 43709). Slot 0 stays empty. A CONTRACT names the slot of every root, so it writes the three out.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "custom-layout-base-slot.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "custom-layout-base-slot.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x000000000000000000000000000000000000000000000000000000000000aabb": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x000000000000000000000000000000000000000000000000000000000000aabc": "0x0000000000000000000000000000000000000000000000000000000000000002",
+            "0x084e3aea83b9c94a8ed796b4f0e18419ef31175964f5261575a89acc87c90d9e": "0x0000000000000000000000000000000000000000000000000000000000000003"
+          }
+        }
+      }
+    }
+  ]
+}

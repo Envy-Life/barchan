@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/enum-implicit-conversion",
+  "title": "Integers do not convert implicitly to enums",
+  "capability": "types.enums",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Enums are explicitly convertible to and from integers but \"implicit conversion is not allowed\". The initializer reports 9574.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "enum-implicit-conversion.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "enum-implicit-conversion.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9574",
+    "barchan": "expected `Choice`, found an integer"
+  }
+}

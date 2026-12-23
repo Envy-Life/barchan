@@ -1,0 +1,6 @@
+storage value: uint256 @ 0
+
+nonpayable bump(v: uint256) -> (uint256) {
+    value = v
+    return v
+}

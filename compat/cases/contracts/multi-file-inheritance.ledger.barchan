@@ -1,0 +1,61 @@
+// The ledger, and two bases that adjust its fee.
+
+import { Owned } from "multi-file-inheritance.policy.barchan";
+
+abstract contract Ledger is Owned {
+    storage private supplied: uint256;
+    storage private balances: address => uint256;
+    event Transfer(from: address indexed, to: address indexed, value: uint256);
+
+    constructor(holder: address, supply: uint256) {
+        supplied = supply;
+        balances[holder] = supply;
+        emit Transfer(address(0), holder, supply);
+    }
+
+    fn total() external view -> uint256 { return supplied; }
+    fn balanceOf(who: address) external view -> uint256 { return balances[who]; }
+    fn beforeMove(to: address) internal view virtual { require(to != address(0)); }
+    fn fee(from: address, amount: uint256) internal view virtual -> uint256 { return 2; }
+
+    fn transfer(to: address, amount: uint256) external -> uint256 {
+        beforeMove(to);
+        let cut = fee(caller, amount);
+        balances[caller] -= amount;
+        balances[to] += amount - cut;
+        if cut != 0 {
+            balances[owner()] += cut;
+            emit Transfer(caller, owner(), cut);
+        }
+        emit Transfer(caller, to, amount - cut);
+        return cut;
+    }
+}
+
+abstract contract Taxed is Ledger {
+    storage private rate: uint256;
+    event RateSet(bps: uint256);
+
+    constructor(bps: uint256) {
+        rate = bps;
+        emit RateSet(bps);
+    }
+
+    fn fee(from: address, amount: uint256) internal view virtual override -> uint256 {
+        return super.fee(from, amount) + amount * rate / 10000;
+    }
+}
+
+abstract contract Loyalty is Ledger {
+    storage private loyal: address => bool;
+
+    fn setLoyal(who: address, on: bool) external {
+        only_allowed();
+        loyal[who] = on;
+    }
+
+    fn fee(from: address, amount: uint256) internal view virtual override -> uint256 {
+        let full = super.fee(from, amount);
+        return loyal[from] ? full / 2 : full;
+    }
+}

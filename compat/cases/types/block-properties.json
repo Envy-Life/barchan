@@ -1,0 +1,37 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/block-properties",
+  "title": "Relations between block properties",
+  "capability": "types.globals.block-context",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Each transaction is mined in its own block, so between two of them block.number grows. block.timestamp never falls. The reference says a new block's timestamp must be strictly larger, but that is a rule of the chain: a local node may mine twice in one second, so the case asks only for no decrease. The chain ID is unchanged and nonzero. The hash of the parent block is nonzero, and that of the current or a later block is zero. Without blobs blobhash(0) is zero; the blob base fee is at least 1 (EIP-4844). block.difficulty is an alias of block.prevrandao after Paris.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "block-properties.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Neither a program nor CONTRACT can read a block property (EVM1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "advanced()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    }
+  ]
+}

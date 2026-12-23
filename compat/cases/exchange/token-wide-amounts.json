@@ -1,0 +1,275 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/token-wide-amounts",
+  "title": "Token amounts use all 256 bits",
+  "capability": "exchange.token",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "a holds 2^256 - 1. 2^128 - 1 to b leaves 2^256 - 2^128. 1 more leaves 2^256 - 2^128 - 1 and gives b exactly 2^128, a carry out of the low half. b cannot send 2^128 + 1 to c or itself, whose low half is only 1, but may send itself 2^128. With an allowance of 2^128, c cannot move 2^128 + 1, and moving 1 to a leaves b's balance and the allowance at 2^128 - 1, a borrow from the high half. 2^128 is then more than b has whatever the allowance. The last 2^128 - 1 return to a, which holds everything again.",
+  "components": {
+    "T": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    }
+  },
+  "scenario": "token-wide-amounts.SCENARIO",
+  "pins": [
+    {
+      "line": "transfer T a b 340282366920938463463374607431768211455",
+      "expect": {
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "115792089237316195423570985008687907852929702298719625575994209400481361428480"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "340282366920938463463374607431768211455"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer T a b 1",
+      "expect": {
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "115792089237316195423570985008687907852929702298719625575994209400481361428479"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "340282366920938463463374607431768211456"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer T b c 340282366920938463463374607431768211457",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "340282366920938463463374607431768211456"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer T b b 340282366920938463463374607431768211457",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "transfer T b b 340282366920938463463374607431768211456",
+      "expect": {
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "340282366920938463463374607431768211456"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer-from T c b c 340282366920938463463374607431768211457",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "transfer-from T c b a 1",
+      "expect": {
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "115792089237316195423570985008687907852929702298719625575994209400481361428480"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "340282366920938463463374607431768211455"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@b",
+              "@c"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "340282366920938463463374607431768211455"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer-from T c b a 340282366920938463463374607431768211456",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "340282366920938463463374607431768211455"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer T b a 340282366920938463463374607431768211455",
+      "expect": {
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

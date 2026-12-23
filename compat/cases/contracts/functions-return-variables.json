@@ -1,0 +1,65 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/functions-return-variables",
+  "title": "Named return variables start at zero and an early return overrides them",
+  "capability": "contracts.functions.return-variables",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Return variables have their default value until assigned. f(true) returns early with (7, true). f(false) assigns only x, so the end of the function returns (3, false).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "functions-return-variables.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has early returns, but its results have no names, and a function that can end without `return` is refused (LANG2)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(bool)",
+      "args": [
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool)",
+          "values": [
+            "7",
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(bool)",
+      "args": [
+        false
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool)",
+          "values": [
+            "3",
+            false
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

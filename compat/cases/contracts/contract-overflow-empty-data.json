@@ -1,0 +1,101 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/contract-overflow-empty-data",
+  "title": "An overflow in a CONTRACT reverts with empty data",
+  "capability": "contracts.control.assert-require",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "2 + 3 = 5. 2^128 - 1 + 1 = 2^128 carries across the halves. 2^256 - 1 + 0 is the maximum. 2^256 - 1 + 1 leaves the range, which is Panic(0x11). types/uint256-checked-add shows a program, which panics too.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "contract-overflow-empty-data.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "contract-overflow-empty-data.CONTRACT",
+        "mir": "../../../tests/fixtures/managed/real-managed_token.txt"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A `CONTRACT` reverts with empty data by design (RFC 0001, \"All reverts return empty data\"), so the sum that overflows carries no panic code. A program panics as Solidity does.",
+    "at": [
+      { "step": 4, "observable": "output", "observed": "0x" }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "2",
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211455",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "340282366920938463463374607431768211456"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    }
+  ]
+}

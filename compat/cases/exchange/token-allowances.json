@@ -1,0 +1,210 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/token-allowances",
+  "title": "Delegated transfers spend the allowance exactly",
+  "capability": "exchange.token",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "An approval replaces the last one: 10. 7 leaves 3; 4 exceeds 3. The maximum allowance is spent like any other: 2^256 - 1 - 5. No approval or transfer names the zero address. A delegated self-transfer of 5 still spends the allowance, 2^256 - 1 - 10, and leaves the balance at 85; one of 86 exceeds it. The zero address approves nothing. a itself needs an allowance to use transferFrom.",
+  "components": {
+    "T": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    }
+  },
+  "scenario": "token-allowances.SCENARIO",
+  "pins": [
+    {
+      "line": "approve T zero b 0",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "transfer-from T a a b 1",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "100"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer-from T c a b 7",
+      "expect": {
+        "views": [
+          {
+            "of": "T",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@c"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "3"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "7"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer-from T c a b 4",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "transfer-from T c a b 5",
+      "expect": {
+        "views": [
+          {
+            "of": "T",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@c"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "115792089237316195423570985008687907853269984665640564039457584007913129639930"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "85"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "15"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "approve T a zero 1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "transfer-from T c a zero 1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "transfer-from T c zero b 0",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "transfer-from T c a a 5",
+      "expect": {
+        "views": [
+          {
+            "of": "T",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@c"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "115792089237316195423570985008687907853269984665640564039457584007913129639925"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "85"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer-from T c a a 86",
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/struct-assignment-copies",
+  "title": "Assigning a memory struct gives an alias in Solidity and a copy in Barchan",
+  "capability": "types.data-location.assignment",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Assignments from memory to memory only create references, so adding 5 through q is seen through both names: 1 + 5 = 6 twice. Barchan copies, so its p.x stays 1 while q.x is 6.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "struct-assignment-copies.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "struct-assignment-copies.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Structs are values and an assignment copies them (docs/language.md, Differences from Solidity), so p.x is still 1 and only q.x is 6.",
+    "at": [
+      {
+        "step": 1,
+        "observable": "output",
+        "observed": {
+          "returns": {
+            "types": "(uint256,uint256)",
+            "values": [
+              "1",
+              "6"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "6",
+            "6"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

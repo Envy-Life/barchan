@@ -1,0 +1,9 @@
+contract C {
+    fn choose(first: bool, a: uint256, b: uint256) external pure -> uint256 {
+        return first ? a : 1 / b;
+    }
+
+    fn small(one: bool) external pure -> uint256 {
+        return 255 + (one ? 1 : 0);
+    }
+}

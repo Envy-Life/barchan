@@ -1,0 +1,161 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/compound-target-once",
+  "title": "A compound assignment evaluates its target once",
+  "capability": "types.operators.compound",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "a += e is a = a + e, but a is one expression that is evaluated once. next() adds 1 to a counter and returns it, so values[next()] += 5 increments the counter to 1 and touches only values[1]. A second call uses key 2, which was set to 100 before and becomes 105.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "compound-target-once.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "compound-target-once.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "bump()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "seed(uint256,uint256)",
+      "args": [
+        "2",
+        "100"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "bump()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "105"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

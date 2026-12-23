@@ -1,0 +1,67 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-packed-fields",
+  "title": "Small variables share a slot and keep their neighbours",
+  "capability": "contracts.storage-layout.packing",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "uint128, uint64 and bool take 16 + 8 + 1 = 25 bytes of slot 0, low-order first. The address needs 20 bytes and only 7 remain, so it starts slot 1. Updating mid changes only bytes 16 to 23.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-packed-fields.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Every field takes a whole slot, so small fields are not packed (DATA3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000001000000000000000600000000000000000000000000000005",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000001111111111111111111111111111111111111111"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "update()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000001ffffffffffffffff00000000000000000000000000000005",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000001111111111111111111111111111111111111111"
+          }
+        }
+      }
+    }
+  ]
+}

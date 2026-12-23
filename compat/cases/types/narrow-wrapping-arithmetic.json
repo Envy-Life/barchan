@@ -1,0 +1,379 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/narrow-wrapping-arithmetic",
+  "title": "Wrapping arithmetic reduces to the operand type",
+  "capability": "types.integers.add-sub-mul",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Unchecked results are taken modulo 2^N and read in the type: 255 + 1 = 0 in uint8, 0 - 1 = 2^64 - 1 in uint64, 2^64 * 2^64 = 0 and (2^128 - 1)^2 = 1 in uint128. In int8, 127 + 1 = -128, -128 - 1 = 127, 100 * 3 = 300 - 256 = 44, -128 * -1 = -128, -128 / -1 = -128 and -(-128) = -128. In int128, 2^64 * 2^63 = -2^127. Division by zero is Panic(0x12) even inside unchecked.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "narrow-wrapping-arithmetic.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "narrow-wrapping-arithmetic.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add8(uint8,uint8)",
+      "args": [
+        "255",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add8(uint8,uint8)",
+      "args": [
+        "200",
+        "100"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "44"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add8(uint8,uint8)",
+      "args": [
+        "1",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub64(uint64,uint64)",
+      "args": [
+        "0",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint64)",
+          "values": [
+            "18446744073709551615"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub64(uint64,uint64)",
+      "args": [
+        "9",
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint64)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul128(uint128,uint128)",
+      "args": [
+        "18446744073709551616",
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint128)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul128(uint128,uint128)",
+      "args": [
+        "340282366920938463463374607431768211455",
+        "340282366920938463463374607431768211455"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint128)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "iadd8(int8,int8)",
+      "args": [
+        "127",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int8)",
+          "values": [
+            "-128"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "iadd8(int8,int8)",
+      "args": [
+        "-128",
+        "-128"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int8)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "isub8(int8,int8)",
+      "args": [
+        "-128",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int8)",
+          "values": [
+            "127"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "imul8(int8,int8)",
+      "args": [
+        "100",
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int8)",
+          "values": [
+            "44"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "imul8(int8,int8)",
+      "args": [
+        "-128",
+        "-1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int8)",
+          "values": [
+            "-128"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "idiv8(int8,int8)",
+      "args": [
+        "-128",
+        "-1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int8)",
+          "values": [
+            "-128"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "idiv8(int8,int8)",
+      "args": [
+        "-7",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int8)",
+          "values": [
+            "-3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "idiv8(int8,int8)",
+      "args": [
+        "1",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "neg8(int8)",
+      "args": [
+        "-128"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int8)",
+          "values": [
+            "-128"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "neg8(int8)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int8)",
+          "values": [
+            "-5"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "imul128(int128,int128)",
+      "args": [
+        "18446744073709551616",
+        "9223372036854775808"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int128)",
+          "values": [
+            "-170141183460469231731687303715884105728"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "imul128(int128,int128)",
+      "args": [
+        "-170141183460469231731687303715884105728",
+        "-1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int128)",
+          "values": [
+            "-170141183460469231731687303715884105728"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

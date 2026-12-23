@@ -1,0 +1,7 @@
+abstract contract Base {
+    event moved(amount: uint256);
+}
+
+contract C is Base {
+    fn moved() external pure -> uint256 { return 1; }
+}

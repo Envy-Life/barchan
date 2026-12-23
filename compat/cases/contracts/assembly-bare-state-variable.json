@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/assembly-bare-state-variable",
+  "title": "Assembly cannot name a state variable without .slot or .offset",
+  "capability": "contracts.assembly.external-access",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A storage variable has no single value in assembly, so it needs a suffix. TypeChecker.cpp reports TypeError 1408.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "assembly-bare-state-variable.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no inline assembly in a CONTRACT or a program, and no direct opcode access; low-level operations are EVM2."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "1408"
+  }
+}

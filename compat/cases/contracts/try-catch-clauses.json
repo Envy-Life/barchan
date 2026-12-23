@@ -1,0 +1,169 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/try-catch-clauses",
+  "title": "try/catch selects a clause by the kind of failure and undoes the inner call",
+  "capability": "contracts.control.try-catch",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The peer writes slot 0 and then acts on the mode. Mode 0 returns 6 and the write stays. Mode 1 reverts with the 2-byte string \"no\" and reaches catch Error, tag 1. Mode 2 divides by zero and reaches catch Panic, tag 2, with code 0x12 = 18. Mode 3 uses a custom error, which only the bytes clause accepts, tag 3, with 4 bytes of data. Each failure undoes the peer's write while the caller's write survives. A target without code fails the check before the call, which try does not catch, so the caller reverts empty.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "try-catch-clauses.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan has no try statement: a failed external call always reverts the caller (EVM2)."
+      }
+    },
+    "Peer": {
+      "reference": {
+        "source": "try-catch-clauses.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Peer",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "run(address,uint256)",
+      "args": [
+        "@Peer",
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "0",
+            "6"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "run(address,uint256)",
+      "args": [
+        "@Peer",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "1",
+            "2"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "run(address,uint256)",
+      "args": [
+        "@Peer",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "2",
+            "18"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "run(address,uint256)",
+      "args": [
+        "@Peer",
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "3",
+            "4"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000004"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "run(address,uint256)",
+      "args": [
+        "@c",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000004"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/computed-constant-index",
+  "title": "A computed constant index beyond a fixed array",
+  "capability": "types.arrays",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "uint8(7) is a uint8 and no literal, so solc does not check the index 7 % 4 = 3 of an array of three. It is out of bounds at run time: Panic(0x32). Index 2 is 30.",
+  "components": {
+    "C": {
+      "reference": {"source": "computed-constant-index.sol", "contract": "C"},
+      "barchan": {"program": "computed-constant-index.barchan"}
+    }
+  },
+  "differs": {"status": "deliberately-different", "reason": "The compiler computes a constant index, converted or not, and refuses one that is out of range (docs/language.md, Differences from Solidity).", "refuses": "index 3 is out of range for an array of length 3"},
+  "steps": [
+    {"deploy": "C", "from": "a"},
+    {"view": "C", "from": "a", "signature": "at(uint256)", "args": ["2"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["30"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "past()", "args": [], "expect": {"status": "revert", "panic": "0x32"}}
+  ]
+}

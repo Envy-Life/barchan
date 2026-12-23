@@ -1,0 +1,42 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-literal-any-case",
+  "title": "An address literal in any letter case has the same bytes",
+  "capability": "types.address-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Letter case carries only the checksum, so the literal ending in D3Af names the same 20 bytes as the reference's checksummed example ending in D3AF. Solidity must write the checksummed form (types/address-literal-checksum).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-literal-any-case.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "address-literal-any-case.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "0xdcad3a6d3569df655070ded06cb7a1b2ccd1d3af"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

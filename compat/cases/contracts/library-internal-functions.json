@@ -1,0 +1,112 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/library-internal-functions",
+  "title": "A contract calls an internal library that has a private helper",
+  "capability": "contracts.libraries",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The fee is 30 basis points rounded up. For 1000 it is 30000 / 10000 = 3 exactly, so 997 remains. For 1001 it is 30030 / 10000 rounded up, 4, and 997 remains. The fees add up in slot 0: 3, then 7. The library reverts its caller too: 2^255 * 30 is a multiple of 2^256, so it overflows with Panic(0x11), where wrapping would give 0, and slot 0 keeps 7. For 10^8 the fee is 3 * 10^9 / 10^4 = 300000, which leaves 99700000 and makes the sum 300007.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "library-internal-functions.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "library-internal-functions.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "take(uint256)",
+      "args": [
+        "1000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "997"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "take(uint256)",
+      "args": [
+        "1001"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "997"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "take(uint256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "take(uint256)",
+      "args": [
+        "100000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "99700000"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000000000000000000000000000493e7"
+          }
+        }
+      }
+    }
+  ]
+}

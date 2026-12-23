@@ -1,0 +1,35 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc721-receiver-rejection",
+  "title": "A rejected ERC-721 safe transfer leaves owner, approval and logs unchanged",
+  "capability": "applications.erc721",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "EIP-721: a safe transfer must throw when the recipient is a contract that does not return 0x150b7a02. The refuser returns 0xdeadbeef after logging, so the token's require reverts with empty data and the refuser's own log is undone. The reverter's Error(\"closed\") bubbles through a high-level Solidity call unchanged. The token contract has no onERC721Received and no fallback, so calling it reverts with empty data. a stays the owner and b stays approved after each. A plain transferFrom makes no callback, so it succeeds to the refuser.",
+  "components": {
+    "Token": {
+      "reference": {"source": "collectible.sol", "contract": "Collectible"},
+      "gap": {"status": "missing", "reason": "ERC-721 is LIB2. Its safe transfers need dynamic bytes (DATA2) and a call to the recipient (EVM2), which programs lack. erc721-without-callbacks covers the rest."}
+    },
+    "Refuser": {
+      "reference": {"source": "collectible.sol", "contract": "CollectibleRefuser"},
+      "barchan": {"reference": true}
+    },
+    "Reverter": {
+      "reference": {"source": "collectible.sol", "contract": "CollectibleReverter"},
+      "barchan": {"reference": true}
+    }
+  },
+  "steps": [
+    {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Refuser", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Reverter", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "7"]}]}},
+    {"call": "Token", "from": "a", "signature": "approve(address,uint256)", "args": ["@b", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Approval(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@b", "7"]}]}},
+    {"call": "Token", "from": "b", "signature": "safeTransferFrom(address,address,uint256,bytes)", "args": ["@a", "@Refuser", "7", "0x01"], "expect": {"status": "revert", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@a"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@b"]}}]}},
+    {"call": "Token", "from": "b", "signature": "safeTransferFrom(address,address,uint256)", "args": ["@a", "@Reverter", "7"], "expect": {"status": "revert", "reason": "closed", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@a"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@b"]}}]}},
+    {"call": "Token", "from": "b", "signature": "safeTransferFrom(address,address,uint256)", "args": ["@a", "@Token", "7"], "expect": {"status": "revert", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@a"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@b"]}}]}},
+    {"call": "Token", "from": "c", "signature": "transferFrom(address,address,uint256)", "args": ["@a", "@c", "7"], "expect": {"status": "revert", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@a"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@b"]}}]}},
+    {"call": "Token", "from": "b", "signature": "transferFrom(address,address,uint256)", "args": ["@a", "@Refuser", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@Refuser", "7"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@Refuser"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["0"]}}]}}
+  ]
+}

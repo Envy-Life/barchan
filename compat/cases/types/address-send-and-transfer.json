@@ -1,0 +1,157 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-send-and-transfer",
+  "title": "transfer reverts on failure and send returns false",
+  "capability": "types.address.ether",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "C starts with 10 wei. transfer(3) to an account that accepts Ether moves 3. A transfer to a contract without receive reverts and forwards that contract's error data, which is empty. send there returns false and moves nothing. A transfer of 8 from the remaining 7 fails, with no callee data.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-send-and-transfer.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Neither a program nor CONTRACT can hold or send Ether: a payable constructor, balance, transfer and send do not exist (EVM1)."
+      }
+    },
+    "Sink": {
+      "reference": {
+        "source": "address-send-and-transfer.sol",
+        "contract": "Sink"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "Closed": {
+      "reference": {
+        "source": "address-send-and-transfer.sol",
+        "contract": "Closed"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "Sink",
+      "from": "a"
+    },
+    {
+      "deploy": "Closed",
+      "from": "a"
+    },
+    {
+      "deploy": "C",
+      "from": "a",
+      "value": "10"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,uint256)",
+      "args": [
+        "@Sink",
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "balances": {
+          "C": "7",
+          "Sink": "3"
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "balances(address)",
+      "args": [
+        "@Sink"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "7",
+            "3"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,uint256)",
+      "args": [
+        "@Closed",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "balances": {
+          "C": "7",
+          "Closed": "0"
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "trySend(address,uint256)",
+      "args": [
+        "@Closed",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "false"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "trySend(address,uint256)",
+      "args": [
+        "@Sink",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,uint256)",
+      "args": [
+        "@Sink",
+        "8"
+      ],
+      "expect": {
+        "status": "revert",
+        "balances": {
+          "C": "7",
+          "Sink": "3"
+        }
+      }
+    }
+  ]
+}

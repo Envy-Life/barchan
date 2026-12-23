@@ -1,0 +1,93 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/user-defined-value-type",
+  "title": "wrap, unwrap and a library over a value type",
+  "capability": "types.user-defined-value-types",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "UFixed is uint256 in the ABI. toUFixed(2) = 2 * 10^18. floor(2.5 * 10^18) = 2. wrap keeps the representation. Adding 1 to 2^256 - 1 overflows the underlying checked addition: Panic(0x11).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "user-defined-value-type.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program cannot declare a value type. A struct with one field keeps values apart but cannot be a parameter or a result of an entry point."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "convert(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "2000000000000000000",
+            "2"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "floor(uint256)",
+      "args": [
+        "2500000000000000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "1",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "add(uint256,uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-example-static",
+  "title": "The ABI specification's call of baz(69, true)",
+  "capability": "tooling.abi-static-encoding",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "ABI specification, Examples: the 68 bytes 0xcdcd77c0, 69 and 1 are copied from the page. baz returns x > 32 || y, so 69 and true give one word 1, and the page gives one zero word for false: 32 and false. 33 and false is the first true by size alone, and 0 and true is true by y alone. One byte less than two words is too short.",
+  "components": {
+    "Foo": {
+      "reference": {"source": "abi-examples.sol", "contract": "Foo"},
+      "barchan": {"program": "abi-examples.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Foo", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xcdcd77c000000000000000000000000000000000000000000000000000000000000000450000000000000000000000000000000000000000000000000000000000000001", "expect": {"status": "success", "output": "0x0000000000000000000000000000000000000000000000000000000000000001", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xcdcd77c000000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000000", "expect": {"status": "success", "output": "0x0000000000000000000000000000000000000000000000000000000000000000", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xcdcd77c000000000000000000000000000000000000000000000000000000000000000210000000000000000000000000000000000000000000000000000000000000000", "expect": {"status": "success", "output": "0x0000000000000000000000000000000000000000000000000000000000000001", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xcdcd77c000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001", "expect": {"status": "success", "output": "0x0000000000000000000000000000000000000000000000000000000000000001", "logs": []}},
+    {"view": "Foo", "from": "a", "calldata": "0xcdcd77c0000000000000000000000000000000000000000000000000000000000000004500000000000000000000000000000000000000000000000000000000000000", "expect": {"status": "revert"}}
+  ]
+}

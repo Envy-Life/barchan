@@ -1,4 +1,4 @@
-//! RFC 0029: the conformance runner on controls that must fail, and on small suites that
+//! RFC 0029: the conformance runner on its exchange cases, on controls that must fail, and on small suites that
 //! must not pass for parity.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,6 +14,59 @@ use barchan::tools::solc::Profile;
 
 mod common;
 use common::{repo, tools};
+
+/// Every mandatory case. `FREEZE` lives in the suite, so removing a case together with its line there would go unseen;
+/// this list is the one place outside it that names what parity needs. Keep it sorted.
+const MANDATORY: &[&str] = &[
+    "applications/erc1155-batch-middle-item-fails",
+    "applications/erc1155-batch-receiver-rejection",
+    "applications/erc1155-batch-transfer",
+    "applications/erc1155-single-transfer",
+    "applications/erc20-metadata-two-tokens",
+    "applications/erc4626-deposit-redeem",
+    "applications/erc4626-failure-after-asset-transfer",
+    "applications/erc4626-limits",
+    "applications/erc4626-rounding-boundary",
+    "applications/erc721-operator-approval",
+    "applications/erc721-receiver-callback",
+    "applications/erc721-receiver-rejection",
+    "applications/managed-token-failures",
+    "applications/managed-token-lifecycle",
+    "applications/proxy-failed-upgrade",
+    "applications/proxy-upgrade-keeps-storage",
+    "applications/router-final-call-fails",
+    "applications/router-swap-and-deposit",
+    "exchange/getters-refuse-ether",
+    "exchange/liquidity",
+    "exchange/liquidity-limits",
+    "exchange/liquidity-reversed",
+    "exchange/payout-returns-false",
+    "exchange/payout-returns-false-reversed",
+    "exchange/payout-reverts",
+    "exchange/refuses-ether",
+    "exchange/remove-zero-payout",
+    "exchange/state-before-calls",
+    "exchange/state-before-calls-reversed",
+    "exchange/swap-906",
+    "exchange/swap-906-reversed",
+    "exchange/swap-907-rolls-back",
+    "exchange/swap-907-rolls-back-reversed",
+    "exchange/swap-allowance-99",
+    "exchange/swap-allowance-99-reversed",
+    "exchange/swap-large-reserves",
+    "exchange/swap-other-caller",
+    "exchange/swap-reserve-cap",
+    "exchange/swap-reserve-cap-reversed",
+    "exchange/swap-y-for-x",
+    "exchange/swap-y-for-x-reversed",
+    "exchange/token-allowances",
+    "exchange/token-returns",
+    "exchange/token-returns-reversed",
+    "exchange/token-reverts-with-true",
+    "exchange/token-transfers",
+    "exchange/token-wide-amounts",
+    "exchange/token-without-code",
+];
 
 fn config(suite: PathBuf, out: PathBuf, gate: Gate) -> Config {
     let (solc, anvil) = tools();
@@ -153,6 +206,39 @@ fn count(s: &Summary, outcome: &str) -> u64 {
 /// Asserts that the parity gate failed and that one of its problems contains `text`.
 fn blocked(s: &Summary, text: &str) {
     assert!(s.problems.iter().any(|p| p.contains(text)), "no problem contains `{text}`: {:?}", s.problems);
+}
+
+#[test]
+fn no_mandatory_case_is_lost() {
+    let mut found = vec![];
+    for area in fs::read_dir(repo("compat/cases")).unwrap() {
+        for file in fs::read_dir(area.unwrap().path()).unwrap().map(|e| e.unwrap().path()) {
+            if file.extension().is_some_and(|e| e == "json") {
+                let case: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+                if case["mandatory"] == true {
+                    found.push(case["id"].as_str().unwrap().to_owned());
+                }
+            }
+        }
+    }
+    found.sort();
+    assert_eq!(found, MANDATORY, "if a mandatory case was added or removed on purpose, edit `MANDATORY`");
+}
+
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn every_case_does_what_it_declares_and_every_mandatory_exchange_case_matches() {
+    let tmp = TempDir::new().unwrap();
+    let s = compat::run(&config(repo("compat"), tmp.path().join("out"), Gate::Declared)).unwrap();
+    assert_eq!(s.problems, [] as [&str; 0], "{}", s.text);
+    let cases = s.report["cases"].as_array().unwrap();
+    let exchange: Vec<&Value> = cases.iter().filter(|c| c["id"].as_str().unwrap().starts_with("exchange/")).collect();
+    for c in exchange.iter().filter(|c| c["mandatory"] == true) {
+        assert!(c["runs"].as_array().unwrap().iter().all(|r| r["outcome"] == "matched"), "{c:#}");
+    }
+    // The 906 swap replaces every nonempty subset of its three contracts under both profiles.
+    let swap = exchange.iter().find(|c| c["id"] == "exchange/swap-906").unwrap();
+    assert_eq!(swap["runs"].as_array().unwrap().len(), 14);
 }
 
 #[test]
@@ -864,6 +950,23 @@ fn no_case_overwrites_the_evidence_of_another() {
     let s = t.run(|c| c.gate = Gate::Declared);
     blocked(&s, "cases/tiny-an/swer.json: its evidence has the file names of `tiny/an-swer`; rename one");
     assert_eq!(count(&s, "matched"), 4, "{}", s.text);
+}
+
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn an_example_is_proved_only_if_its_build_was() {
+    let tmp = TempDir::new().unwrap();
+    // A directory with the example's name, and nothing that shows a proof.
+    fs::create_dir_all(tmp.path().join("proved/pool")).unwrap();
+    let mut cfg = config(repo("compat"), tmp.path().join("out"), Gate::Selection);
+    cfg.cases = vec!["exchange/swap-906".to_owned()];
+    cfg.profiles = vec![Profile::Default];
+    cfg.artifacts = BTreeMap::from([(Profile::Default, tmp.path().join("proved"))]);
+    let s = compat::run(&cfg).unwrap();
+    let examples = &s.report["examples"];
+    assert_eq!(examples["default"]["pool"]["proof"], "not-built", "{examples:#}");
+    assert_eq!(examples["default"]["token"]["proof"], "unchecked", "{examples:#}");
+    assert_eq!(examples["optimized"]["token"]["proof"], "not-built", "{examples:#}");
 }
 
 #[test]

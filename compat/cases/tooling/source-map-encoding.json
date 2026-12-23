@@ -1,0 +1,19 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/source-map-encoding",
+  "title": "A source map names the byte range and file of each instruction",
+  "capability": "tooling.source-maps",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Source mappings: an element is s:l:f:j:m and an empty field repeats the previous one. The first instruction belongs to the contract definition, which starts at byte 64 and is 17 bytes long, counted from the source text. The only file has index 0, the instruction is a regular step (-) and no modifier is entered (0).",
+  "components": {
+    "C": {
+      "reference": {"source": "source-map.sol", "contract": "Empty"},
+      "gap": {"status": "missing", "reason": "CONTRACT needs at least one endpoint. A program may be empty, but its source map leads into the published Yul, not to the contract's own text (DX2). source-map-files compares maps on both sides."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/evm/bytecode/sourceMap", "contains": "64:17:0:-:0"},
+    {"of": "C", "pointer": "/evm/deployedBytecode/sourceMap", "contains": "64:17:0:-:0"}
+  ]
+}

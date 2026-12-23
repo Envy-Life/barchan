@@ -1,0 +1,70 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-short-circuit",
+  "title": "&& and || skip the right operand when the left decides",
+  "capability": "contracts.control.evaluation-order",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The order of sibling expressions is unspecified, but boolean operators short-circuit. touch increments slot 0 and returns true: false && touch() and true || touch() leave it at 0; true && touch() and false || touch() add 1 each.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-short-circuit.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "control-short-circuit.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "skip()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool)",
+          "values": [
+            false,
+            true
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "run()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool)",
+          "values": [
+            true,
+            true
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002"
+          }
+        }
+      }
+    }
+  ]
+}

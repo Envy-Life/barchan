@@ -1,0 +1,10 @@
+contract C {
+    fn mixed(x: uint8, z: uint32) external pure -> uint32 {
+        return x + z;
+    }
+
+    fn narrow(x: uint8, y: uint8) external pure -> uint16 {
+        let sum: uint16 = x + y;
+        return sum;
+    }
+}

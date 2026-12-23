@@ -1,0 +1,7 @@
+abstract contract Base {
+    fn hidden() private pure -> uint256 { return 1; }
+}
+
+contract C is Base {
+    fn read() external pure -> uint256 { return hidden(); }
+}

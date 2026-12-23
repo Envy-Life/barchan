@@ -1,0 +1,18 @@
+enum Choice { Left, Right, Straight, Still }
+
+contract C {
+    storage choice: Choice;
+
+    fn from(x: uint256) external pure -> Choice {
+        return Choice(x);
+    }
+
+    fn set(x: Choice) external -> uint256 {
+        choice = x;
+        return uint256(choice);
+    }
+
+    fn get() external view -> (Choice, bool, bool) {
+        return (choice, choice == Choice.Left, choice < Choice.Straight);
+    }
+}

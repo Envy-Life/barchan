@@ -1,0 +1,68 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/creation-constructor-reverts",
+  "title": "A constructor that reverts creates nothing",
+  "capability": "contracts.creation",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "require(cond) without a message reverts with no data. A creation whose constructor reverts fails, so the first deployment must revert with empty data. The same bytecode with a nonzero owner succeeds and stores the right-aligned address in slot 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "creation-constructor-reverts.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "creation-constructor-reverts.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "args": [
+        "0x0000000000000000000000000000000000000000"
+      ],
+      "types": "(address)",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "deploy": "C",
+      "from": "a",
+      "args": [
+        "@a"
+      ],
+      "types": "(address)",
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "b",
+      "signature": "current()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@a"
+          ]
+        },
+        "logs": []
+      },
+      "note": "A sender other than a, so that returning the sender fails."
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+import { plus as add, OFFSET as SHIFT } from "./imports-aliases-lib.barchan";
+
+contract C {
+    fn f(x: uint256) external pure -> uint256 {
+        return add(x, SHIFT);
+    }
+
+    fn twice(x: uint256) external pure -> uint256 {
+        return add(x, x);
+    }
+}

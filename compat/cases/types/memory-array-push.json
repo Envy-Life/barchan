@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/memory-array-push",
+  "title": "A memory array cannot be resized",
+  "capability": "types.array-members",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "push is a member of dynamic storage arrays only. TypeChecker.cpp reports a member that exists only in storage as 4994.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "memory-array-push.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "memory-array-push.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "4994",
+    "barchan": "`push` is not a function"
+  }
+}

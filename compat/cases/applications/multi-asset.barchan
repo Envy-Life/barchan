@@ -1,0 +1,40 @@
+// The part of ERC-1155 that needs neither dynamic data nor a call to the recipient: minting, balances, operators and
+// interface detection. Every transfer of multi-asset.sol takes `bytes`, so none is here.
+
+contract MultiAsset {
+    storage private held: uint256 => address => uint256;
+    storage private operators: address => address => bool;
+    storage private issuer: address;
+
+    event TransferSingle(
+        operator: address indexed, from: address indexed, to: address indexed, id: uint256, value: uint256
+    );
+    event ApprovalForAll(account: address indexed, operator: address indexed, approved: bool);
+
+    constructor() {
+        issuer = caller;
+    }
+
+    fn supportsInterface(id: bytes4) external pure -> bool {
+        return id == 0x01ffc9a7 || id == 0xd9b67a26;
+    }
+
+    fn balanceOf(account: address, id: uint256) external view -> uint256 {
+        return held[id][account];
+    }
+
+    fn isApprovedForAll(account: address, operator: address) external view -> bool {
+        return operators[account][operator];
+    }
+
+    fn mint(to: address, id: uint256, value: uint256) external {
+        require(caller == issuer && to != address(0));
+        held[id][to] += value;
+        emit TransferSingle(caller, address(0), to, id, value);
+    }
+
+    fn setApprovalForAll(operator: address, approved: bool) external {
+        operators[caller][operator] = approved;
+        emit ApprovalForAll(caller, operator, approved);
+    }
+}

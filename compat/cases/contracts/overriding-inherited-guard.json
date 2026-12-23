@@ -1,0 +1,208 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-inherited-guard",
+  "title": "An override changes the limit that an inherited function applies",
+  "capability": "contracts.inheritance.overriding",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "set is defined once in Base and calls the virtual function limit. Narrow keeps the limit 10, and Wide overrides it with ten times the inherited value, 100. So 9 passes in both, 10, 99 and 50 pass only in Wide, and 100 passes in neither.",
+  "components": {
+    "Narrow": {
+      "reference": {
+        "source": "overriding-inherited-guard.sol",
+        "contract": "Narrow"
+      },
+      "barchan": {
+        "program": "overriding-inherited-guard.narrow.barchan"
+      }
+    },
+    "Wide": {
+      "reference": {
+        "source": "overriding-inherited-guard.sol",
+        "contract": "Wide"
+      },
+      "barchan": {
+        "program": "overriding-inherited-guard.wide.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "Narrow",
+      "from": "a"
+    },
+    {
+      "deploy": "Wide",
+      "from": "a"
+    },
+    {
+      "call": "Narrow",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "Narrow": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"
+          }
+        }
+      }
+    },
+    {
+      "call": "Narrow",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "Narrow": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"
+          }
+        }
+      }
+    },
+    {
+      "call": "Wide",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "Wide": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"
+          }
+        }
+      }
+    },
+    {
+      "call": "Wide",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "Wide": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000a"
+          }
+        }
+      }
+    },
+    {
+      "call": "Wide",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "99"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "Wide": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000063"
+          }
+        }
+      }
+    },
+    {
+      "call": "Wide",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "50"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "Wide": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000032"
+          }
+        }
+      }
+    },
+    {
+      "call": "Wide",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "100"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "Wide": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000032"
+          }
+        }
+      }
+    },
+    {
+      "view": "Narrow",
+      "from": "a",
+      "signature": "value()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "9"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "Wide",
+      "from": "a",
+      "signature": "value()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "50"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

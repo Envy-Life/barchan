@@ -1,0 +1,102 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/assert-panic-codes",
+  "title": "assert and built-in checks revert with their panic codes",
+  "capability": "contracts.control.assert-require",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The reference lists the codes: 0x01 for a false assert, 0x12 for division by zero, 0x21 for an enum conversion out of range, 0x31 for pop on an empty array and 0x32 for an index out of bounds. Each revert is Panic(uint256) with that code.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "assert-panic-codes.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program panics with 0x01, 0x12, 0x21 and 0x32, but has no arrays in storage, so there is no pop to panic with 0x31 (DATA3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "check(bool)",
+      "args": [
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "check(bool)",
+      "args": [
+        false
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x01"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(uint256,uint256)",
+      "args": [
+        "1",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pick(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pop()",
+      "args": [],
+      "expect": {
+        "status": "revert",
+        "panic": "0x31"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    }
+  ]
+}

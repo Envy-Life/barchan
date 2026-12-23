@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/width-and-sign-conversion",
+  "title": "A conversion changes the width or the sign, not both",
+  "capability": "types.conversions.explicit",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Since 0.8.0 an explicit conversion may change only one of sign and width. TypeChecker.cpp reports 9640.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "width-and-sign-conversion.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "width-and-sign-conversion.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9640",
+    "barchan": "`uint8` does not convert to `int16`"
+  }
+}

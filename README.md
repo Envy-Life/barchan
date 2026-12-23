@@ -17,7 +17,7 @@ The fast check needs only Rust 1.89 or later, `git` and `python3`. It runs the t
 ```sh
 git clone https://github.com/Envy-Life/barchan.git
 cd barchan
-cargo test --locked                # translator tests; 118 tests needing external tools are ignored
+cargo test --locked                # translator tests; 120 tests needing external tools are ignored
 python3 -I scripts/check-docs.py   # documentation links, schema lists, pins and agent entry points
 ```
 
@@ -28,7 +28,7 @@ Neither command changes a tracked file: Cargo writes only to its target director
 | Level | Adds | Platform | Time | Memory and disk | Submodule |
 | --- | --- | --- | --- | --- | --- |
 | Fast check | Translator tests, docs check ([`ci.yml`](.github/workflows/ci.yml)) | x86-64 Linux in CI; other platforms are untested | Seconds | Under 1 GiB | Not needed |
-| Local EVM runs | `cargo test --locked -- --ignored --skip full_toolchain::` (114 `solc` + Anvil tests, filtering out the 4 tests that need Rattle or Lean visibly; also in [`anvil.yml`](.github/workflows/anvil.yml) on PRs), `translate`, `test-artifacts` and `benchmark` on loopback Anvil | x86-64 Linux | Minutes | Under 1 GiB | Not needed |
+| Local EVM runs | `cargo test --locked -- --ignored --skip full_toolchain::` (116 `solc` + Anvil tests, filtering out the 4 tests that need Rattle or Lean visibly; also in [`anvil.yml`](.github/workflows/anvil.yml) on PRs), `translate`, `test-artifacts` and `benchmark` on loopback Anvil | x86-64 Linux | Minutes | Under 1 GiB | Not needed |
 | Runtime proofs | Lean theorems, binding (including `--swap`, `--exchange` and `--vault`) and negative controls ([verification README](verification/README.md#commands)) | x86-64 Linux | About 3 minutes for a clean proof build; warm checks run in under a second | About 2.5 GiB with `LEAN_NUM_THREADS=1`, or ~10 GiB with default `LEAN_NUM_THREADS=4` ([measured](verification/README.md#resources)) | Not needed |
 | Full checked build | Rattle source and guard proofs for every example; `scripts/evidence-report.sh` (also scheduled on `main` in [`full-verification.yml`](.github/workflows/full-verification.yml)) | x86-64 Linux with GNU coreutils 8.31 or later | 84 minutes to bootstrap Rattle on 28 cores (upstream budgets 4 to 6 hours on 12), then minutes per example | About 32 GiB of memory; about 6 GiB for the compiler and 5 GiB of Bazel output per checkout (`>= 50 GiB` disk for full verification) | `vendor/rattle` |
 

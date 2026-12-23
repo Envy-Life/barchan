@@ -1,0 +1,45 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/assembly-memory-layout",
+  "title": "The free memory pointer starts at 0x80 and the zero slot is zero",
+  "capability": "contracts.assembly.memory",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Solidity reserves 0x00 to 0x7f and starts the free pointer at 0x80. Before any allocation mload(0x40) is therefore 128 and the zero slot at 0x60 is 0. Allocating a two-word array by hand moves the pointer by 3 * 32 = 96 to 224, so the next array starts there.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "assembly-memory-layout.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no inline assembly in a CONTRACT or a program, and no direct opcode access; low-level operations are EVM2."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256)",
+          "values": [
+            "128",
+            "0",
+            "224"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

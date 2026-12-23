@@ -1,0 +1,110 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/calldata-slices",
+  "title": "x[start:end] and its bounds",
+  "capability": "types.array-slices",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The slice runs from start to end - 1: bytes 1 to 2 of 0x01020304 are 0x0203. Omitted bounds are 0 and the length. Index access is relative to the slice, so x[1:][0] = 0x02. start > end and end > length throw; neither is in the Panic list, so the data is empty.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "calldata-slices.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) and no dynamic calldata to slice."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "slice(bytes,uint256,uint256)",
+      "args": [
+        "0x01020304",
+        "1",
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes)",
+          "values": [
+            "0x0203"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "slice(bytes,uint256,uint256)",
+      "args": [
+        "0x01020304",
+        "4",
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes)",
+          "values": [
+            "0x"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "open(bytes)",
+      "args": [
+        "0x01020304"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes,bytes,bytes1)",
+          "values": [
+            "0x0102",
+            "0x0304",
+            "0x02"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "slice(bytes,uint256,uint256)",
+      "args": [
+        "0x01020304",
+        "3",
+        "2"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "slice(bytes,uint256,uint256)",
+      "args": [
+        "0x01020304",
+        "0",
+        "5"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

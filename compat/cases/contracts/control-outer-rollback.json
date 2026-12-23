@@ -1,0 +1,95 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-outer-rollback",
+  "title": "An outer revert undoes a successful inner call",
+  "capability": "contracts.control.external-calls",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The inner call to note(4) succeeds, writes and logs in the peer. The outer check then fails because the returned count is 1 and 0 was wanted, so both contracts return to their state before the transaction and no log survives. When 1 is wanted the same calls succeed and the peer counts 1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-outer-rollback.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "control-outer-rollback.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Peer": {
+      "reference": {
+        "source": "control-outer-rollback.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Peer",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "run(address,uint256,uint256)",
+      "args": [
+        "@Peer",
+        "4",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "run(address,uint256,uint256)",
+      "args": [
+        "@Peer",
+        "4",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "Peer",
+            "event": "Noted(uint256)",
+            "args": [
+              "4"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000004"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    }
+  ]
+}

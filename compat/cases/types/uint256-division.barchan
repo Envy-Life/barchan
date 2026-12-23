@@ -1,0 +1,5 @@
+contract C {
+    fn div(a: uint256, b: uint256) external pure -> uint256 {
+        return a / b;
+    }
+}

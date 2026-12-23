@@ -1,0 +1,11 @@
+contract C {
+    fn at(i: uint256) external pure -> uint256 {
+        let a: [uint256; 3] = [10, 20, 30];
+        return a[i];
+    }
+
+    fn past() external pure -> uint256 {
+        let a: [uint256; 3] = [10, 20, 30];
+        return a[uint8(7) % 4];
+    }
+}

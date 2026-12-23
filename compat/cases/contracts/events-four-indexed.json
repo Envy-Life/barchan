@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/events-four-indexed",
+  "title": "An event indexes at most three parameters",
+  "capability": "contracts.events",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "At most three parameters of a non-anonymous event can be indexed. A fourth is TypeError 7249.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "events-four-indexed.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "events-four-indexed.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7249",
+    "barchan": "event `E` indexes more than 3 fields"
+  }
+}

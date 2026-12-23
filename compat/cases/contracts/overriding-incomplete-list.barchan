@@ -1,0 +1,11 @@
+abstract contract A {
+    fn f() public pure virtual -> uint256 { return 1; }
+}
+
+abstract contract B {
+    fn f() public pure virtual -> uint256 { return 2; }
+}
+
+contract C is A, B {
+    fn f() public pure override(A) -> uint256 { return 3; }
+}

@@ -1,0 +1,38 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/spdx-missing",
+  "title": "A source without a license identifier gets a warning",
+  "capability": "contracts.source.spdx",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Every source file should start with an SPDX comment. The compiler warns when it is missing and still compiles the file. CompilerStack.cpp gives this warning the code 1878, and nothing else in the file warrants one.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "spdx-missing.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Neither compiler front end looks for a license identifier, in a CONTRACT file or in a program (DX2)."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "of": "C",
+      "pointer": "/errors/0/errorCode",
+      "equals": "1878"
+    },
+    {
+      "of": "C",
+      "pointer": "/errors/0/severity",
+      "equals": "warning"
+    },
+    {
+      "of": "C",
+      "pointer": "/errors/1",
+      "present": false
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/link-references",
+  "title": "Link references give the place of each library address in unlinked code",
+  "capability": "tooling.linking",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Using the compiler, output description: linkReferences maps a file and library to the offsets of the 20 bytes that linking replaces. Linked calls an external function of Doubler, so both of its bytecodes refer to it. Doubler refers to nothing.",
+  "components": {
+    "Linked": {
+      "reference": {"source": "link-references.sol", "contract": "Linked"},
+      "gap": {"status": "missing", "reason": "Programs have libraries, but their functions are compiled into the contract. None is deployed on its own, so nothing is linked (EVM3)."}
+    },
+    "Doubler": {
+      "reference": {"source": "link-references.sol", "contract": "Doubler"},
+      "gap": {"status": "missing", "reason": "Programs have libraries, but their functions are compiled into the contract. None is deployed on its own, so nothing is linked (EVM3)."}
+    }
+  },
+  "outputs": [
+    {"of": "Linked", "pointer": "/evm/bytecode/linkReferences/link-references.sol/Doubler/0/length", "equals": 20},
+    {"of": "Linked", "pointer": "/evm/deployedBytecode/linkReferences/link-references.sol/Doubler/0/length", "equals": 20},
+    {"of": "Doubler", "pointer": "/evm/bytecode/linkReferences", "equals": {}}
+  ]
+}

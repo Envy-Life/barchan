@@ -1,0 +1,78 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/constants-take-no-slot",
+  "title": "A constant occupies no storage slot",
+  "capability": "contracts.constants",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The compiler reserves no slot for a constant, so stored is in slot 0 although FEE is declared first. FEE() returns 997 and slot 1 stays empty.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "constants-take-no-slot.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "constants-take-no-slot.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "FEE()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "997"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "store()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000000000000000000000000000003e5",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "stored()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "997"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

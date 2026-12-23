@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-two-bases",
+  "title": "A function inherited from two bases must be overridden explicitly",
+  "capability": "contracts.inheritance.overriding",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A and B define f() independently and no common base implements it, so C must override it: TypeError 6480.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overriding-two-bases.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "overriding-two-bases.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "6480",
+    "barchan": "`C` inherits `f` from `A` and `B`; it must override it"
+  }
+}

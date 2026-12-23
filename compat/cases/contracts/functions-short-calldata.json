@@ -1,0 +1,74 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/functions-short-calldata",
+  "title": "Calldata shorter than the parameters reverts",
+  "capability": "contracts.functions.parameters",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The decoder needs 32 bytes after the selector. With 31 bytes of argument, or none, it reverts with empty data and nothing is written. set(5) with its whole argument stores 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "functions-short-calldata.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "functions-short-calldata.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x60fe47b100000000000000000000000000000000000000000000000000000000000005",
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x60fe47b1",
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,215 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/signed-comparisons",
+  "title": "Signed integers compare by value",
+  "capability": "types.integers.comparisons",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "-1 < 1 although the two's complement word of -1 is the largest unsigned word. min < max. Results in order: <, <=, ==, !=, >=, >. 2^64 > 2^64 - 1, 2^128 > 2^128 - 1 and -2^128 < -2^128 + 1 need every part of the word, not only its low or its high half.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "signed-comparisons.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "signed-comparisons.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(int256,int256)",
+      "args": [
+        "-1",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            "true",
+            "true",
+            "false",
+            "true",
+            "false",
+            "false"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(int256,int256)",
+      "args": [
+        "-3",
+        "-3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            "false",
+            "true",
+            "true",
+            "false",
+            "true",
+            "false"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(int256,int256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967",
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            "false",
+            "false",
+            "false",
+            "true",
+            "true",
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(int256,int256)",
+      "args": [
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            true,
+            true,
+            false,
+            true,
+            false,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(int256,int256)",
+      "args": [
+        "18446744073709551616",
+        "18446744073709551615"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            false,
+            false,
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(int256,int256)",
+      "args": [
+        "-340282366920938463463374607431768211456",
+        "-340282366920938463463374607431768211455"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            true,
+            true,
+            false,
+            true,
+            false,
+            false
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(int256,int256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "340282366920938463463374607431768211455"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            false,
+            false,
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "compare(int256,int256)",
+      "args": [
+        "-18446744073709551616",
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool,bool,bool,bool,bool)",
+          "values": [
+            true,
+            true,
+            false,
+            true,
+            false,
+            false
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

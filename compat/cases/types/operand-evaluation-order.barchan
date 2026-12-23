@@ -1,0 +1,12 @@
+contract C {
+    storage counter: int256;
+
+    fn next() internal -> int256 {
+        counter += 1;
+        return counter;
+    }
+
+    fn f() external -> int256 {
+        return next() - next();
+    }
+}

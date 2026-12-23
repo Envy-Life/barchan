@@ -1,0 +1,16 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/type-error",
+  "title": "Assigning a bool to a uint256 is an error",
+  "capability": "tooling.diagnostics",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Using the compiler, error types: TypeError covers an invalid assignment, and Solidity has no conversion from bool to uint256. TypeChecker.cpp of solc 0.8.30 gives an expression that is not convertible to the expected type code 7407. Barchan must name both types.",
+  "components": {
+    "C": {
+      "reference": {"source": "type-error.sol", "contract": "Mismatched"},
+      "barchan": {"contract": "type-error.CONTRACT", "mir": "../../../tests/fixtures/word_math/real-word_math.txt"}
+    }
+  },
+  "rejects": {"reference": "7407", "barchan": "expected uint256, found bool `flag`"}
+}

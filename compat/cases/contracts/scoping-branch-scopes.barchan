@@ -1,0 +1,17 @@
+contract C {
+    fn f(n: uint256) external pure -> uint256 {
+        let mut total: uint256 = 100;
+        if n > 5 {
+            let same = n * 2;
+            total += same;
+        } else {
+            let same = n + 1;
+            total = same;
+        }
+        for i in 0..3 {
+            let same = i * 10;
+            total += same;
+        }
+        return total;
+    }
+}

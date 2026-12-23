@@ -1,0 +1,93 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/uint256-checked-sub",
+  "title": "Checked uint256 subtraction",
+  "capability": "types.integers.add-sub-mul",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "5 - 3 = 2, 5 - 5 = 0. 2^128 - 1 borrows from the high half and gives 2^128 - 1. 0 - 1 is below the range, which is Panic(0x11).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "uint256-checked-sub.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "uint256-checked-sub.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub(uint256,uint256)",
+      "args": [
+        "5",
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub(uint256,uint256)",
+      "args": [
+        "5",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "340282366920938463463374607431768211455"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sub(uint256,uint256)",
+      "args": [
+        "0",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/literal-own-type",
+  "title": "A literal operand has its own smallest type",
+  "capability": "types.operators",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "256 has type uint16, the smallest that holds it, so uint8 x converts and x * 256 runs in uint16: 2 * 256 = 512 and 255 * 256 = 65280.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "literal-own-type.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "literal-own-type.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A literal takes the type of the other operand, and 256 is no uint8, so Barchan refuses the product (docs/language.md, Differences from Solidity).",
+    "refuses": "`256` does not fit `uint8`"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint8)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "512"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint8)",
+      "args": [
+        "255"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "65280"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

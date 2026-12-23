@@ -1,0 +1,23 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-errors",
+  "title": "The JSON ABI describes custom errors",
+  "capability": "tooling.abi-errors",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification, JSON: an error has type \"error\", name and inputs. \"error\" sorts before \"function\".",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-errors.sol", "contract": "Strict"},
+      "gap": {"status": "missing", "reason": "Neither CONTRACT nor a program declares custom errors (DATA1)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/abi/0/type", "equals": "error"},
+    {"of": "C", "pointer": "/abi/0/name", "equals": "TooMuch"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/name", "equals": "asked"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/type", "equals": "uint256"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/name", "equals": "by"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/type", "equals": "address"}
+  ]
+}

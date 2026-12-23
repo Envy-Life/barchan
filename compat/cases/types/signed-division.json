@@ -1,0 +1,271 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/signed-division",
+  "title": "Signed division truncates and overflows once",
+  "capability": "types.integers.division",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Division rounds towards zero, so -5 / 2 = -2 and 5 / -2 = -2. type(int256).min / -1 = 2^255 does not fit: Panic(0x11) when checked, type(int256).min when unchecked. Division by zero is Panic(0x12) even inside unchecked. -2^255 / 1 is unchanged and (2^255 - 1) / -1 = -2^255 + 1 fits. (-2^128 - 1) / 2^64 = -2^64 - 2^-64 rounds towards zero to -2^64, and (2^64 - 1) / 2^64 is 0. Checked division by zero is Panic(0x12) too.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "signed-division.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "signed-division.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(int256,int256)",
+      "args": [
+        "-5",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-2"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(int256,int256)",
+      "args": [
+        "5",
+        "-2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-2"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(int256,int256)",
+      "args": [
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "-1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "divUnchecked(int256,int256)",
+      "args": [
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "-1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "divUnchecked(int256,int256)",
+      "args": [
+        "1",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(int256,int256)",
+      "args": [
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(int256,int256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819967",
+        "-1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-57896044618658097711785492504343953926634992332820282019728792003956564819967"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(int256,int256)",
+      "args": [
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968",
+        "-57896044618658097711785492504343953926634992332820282019728792003956564819968"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(int256,int256)",
+      "args": [
+        "-340282366920938463463374607431768211457",
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-18446744073709551616"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(int256,int256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "-18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-18446744073709551616"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(int256,int256)",
+      "args": [
+        "18446744073709551615",
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(int256,int256)",
+      "args": [
+        "1",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "divUnchecked(int256,int256)",
+      "args": [
+        "-5",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "divUnchecked(int256,int256)",
+      "args": [
+        "-340282366920938463463374607431768211457",
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-18446744073709551616"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

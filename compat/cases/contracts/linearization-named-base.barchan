@@ -1,0 +1,23 @@
+// run() is virtual, super.run() is the next in line, and Left.run() names one definition.
+
+abstract contract Root {
+    event At(level: uint256);
+    fn run() internal virtual { emit At(0); }
+}
+
+abstract contract Left is Root {
+    fn run() internal virtual override { emit At(1); super.run(); }
+}
+
+abstract contract Right is Root {
+    fn run() internal virtual override { emit At(2); super.run(); }
+}
+
+contract C is Left, Right {
+    fn run() internal override(Left, Right) { emit At(3); }
+
+    fn virtualCall() external { run(); }
+    fn superCall() external { super.run(); }
+    fn leftCall() external { Left.run(); }
+    fn rightCall() external { Right.run(); }
+}

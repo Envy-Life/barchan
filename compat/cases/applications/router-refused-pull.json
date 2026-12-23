@@ -1,0 +1,45 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/router-refused-pull",
+  "title": "A router does not spend its own tokens when the pull from the caller returns false",
+  "capability": "applications.router",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "X returns false to its fifth counted call and moves nothing. The calls before are the gift of 100 X to the router, the pull of the seed, and two pulls while the router takes 10 X through the pool: floor(9970 * 10000 / (1000 * 1000 + 9970)) = floor(99700000 / 1009970) = 98 Y, which an empty vault turns into 98 shares. The fifth is the router's next pull. The router must then revert, although its own 100 X would pay for the swap. Reserves stay at 1010 and 9902.",
+  "components": {
+    "X": {
+      "reference": {"source": "../../../tests/fixtures/pool/TokenDouble.sol", "contract": "TokenDouble"},
+      "barchan": {"reference": true}
+    },
+    "Y": {
+      "reference": {"source": "../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"},
+      "barchan": {"example": "token", "mir": "../../../tests/fixtures/token/real-token.txt"}
+    },
+    "Pool": {
+      "reference": {"source": "../../../tests/fixtures/pool/ReferencePool.sol", "contract": "ReferencePool"},
+      "barchan": {"example": "pool", "mir": "../../../tests/fixtures/pool/real-pool.txt"}
+    },
+    "Vault": {
+      "reference": {"source": "vault.sol", "contract": "Vault"},
+      "barchan": {"reference": true}
+    },
+    "Router": {
+      "reference": {"source": "router.sol", "contract": "Router"},
+      "barchan": {"contract": "router.CONTRACT", "mir": "../../../tests/fixtures/word_math/real-word_math.txt"}
+    }
+  },
+  "steps": [
+    {"deploy": "X", "from": "a", "types": "(address,uint256,uint256,uint256)", "args": ["@a", "1200", "1", "5"], "expect": {"status": "success", "logs": [{"emitter": "X", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "1200"]}]}},
+    {"deploy": "Y", "from": "a", "types": "(address,uint256)", "args": ["@a", "10000"], "expect": {"status": "success", "logs": [{"emitter": "Y", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "10000"]}]}},
+    {"deploy": "Pool", "from": "a", "types": "(address,address)", "args": ["@X", "@Y"], "expect": {"status": "success", "logs": []}},
+    {"deploy": "Vault", "from": "a", "types": "(address,uint256)", "args": ["@Y", "1000000"], "expect": {"status": "success", "logs": []}},
+    {"deploy": "Router", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "X", "from": "a", "signature": "transfer(address,uint256)", "args": ["@Router", "100"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "X", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Router", "100"]}]}},
+    {"call": "X", "from": "a", "signature": "approve(address,uint256)", "args": ["@Pool", "1000"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "X", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "1000"]}]}},
+    {"call": "Y", "from": "a", "signature": "approve(address,uint256)", "args": ["@Pool", "10000"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Y", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "10000"]}]}},
+    {"call": "Pool", "from": "a", "signature": "seed(uint256,uint256)", "args": ["1000", "10000"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["1000"]}, "logs": [{"emitter": "X", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "1000"]}, {"emitter": "Y", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "10000"]}, {"emitter": "Pool", "event": "Deposit(address indexed,uint256,uint256,uint256)", "args": ["@a", "1000", "1000", "10000"]}]}},
+    {"call": "X", "from": "a", "signature": "approve(address,uint256)", "args": ["@Router", "20"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "X", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Router", "20"]}]}},
+    {"call": "Router", "from": "a", "signature": "swapAndDeposit(address,address,uint256,uint256,address)", "args": ["@Pool", "@Vault", "10", "98", "@b"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["98"]}, "logs": [{"emitter": "X", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Router", "10"]}, {"emitter": "X", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@Router", "@Pool", "10"]}, {"emitter": "X", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@Router", "@Pool", "10"]}, {"emitter": "Y", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@Pool", "@Router", "98"]}, {"emitter": "Pool", "event": "Swap(address indexed,uint256,uint256,bool)", "args": ["@Router", "10", "98", true]}, {"emitter": "Y", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@Router", "@Vault", "98"]}, {"emitter": "Y", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@Router", "@Vault", "98"]}, {"emitter": "Vault", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@b", "98"]}, {"emitter": "Vault", "event": "Deposit(address indexed,address indexed,uint256,uint256)", "args": ["@Router", "@b", "98", "98"]}, {"emitter": "Router", "event": "Routed(address indexed,address indexed,uint256,uint256,uint256)", "args": ["@a", "@b", "10", "98", "98"]}]}},
+    {"call": "Router", "from": "a", "signature": "swapAndDeposit(address,address,uint256,uint256,address)", "args": ["@Pool", "@Vault", "10", "0", "@b"], "expect": {"status": "revert", "views": [{"of": "Pool", "signature": "reserves()", "args": [], "returns": {"types": "(uint256,uint256)", "values": ["1010", "9902"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@Router"], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "X", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["90"]}}, {"of": "X", "signature": "calls()", "args": [], "returns": {"types": "(uint256)", "values": ["4"]}}, {"of": "Vault", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["98"]}}]}}
+  ]
+}

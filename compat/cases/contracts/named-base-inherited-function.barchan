@@ -1,0 +1,11 @@
+abstract contract Root {
+    fn run() internal pure virtual -> uint256 { return 1; }
+}
+
+abstract contract Middle is Root { }
+
+contract C is Middle {
+    fn run() internal pure override -> uint256 { return 2; }
+    fn named() external pure -> uint256 { return Middle.run(); }
+    fn plain() external pure -> uint256 { return run(); }
+}

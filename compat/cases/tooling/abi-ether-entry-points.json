@@ -1,0 +1,41 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-ether-entry-points",
+  "title": "The JSON ABI describes payable, receive and fallback entry points",
+  "capability": "tooling.abi-ether",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification, JSON: stateMutability is payable for a function or constructor that accepts ether. receive and fallback have no name, inputs or outputs, so type and stateMutability are their only fields, even for a fallback that takes and returns bytes. receive must be payable; fallback is nonpayable unless declared otherwise. Each contract has one entry.",
+  "components": {
+    "PayableFunction": {
+      "reference": {"source": "abi-ether.sol", "contract": "PayableFunction"},
+      "gap": {"status": "missing", "reason": "Neither language has payable functions or constructors, or a receive or fallback function (EVM1)."}
+    },
+    "PayableConstructor": {
+      "reference": {"source": "abi-ether.sol", "contract": "PayableConstructor"},
+      "gap": {"status": "missing", "reason": "Neither language has payable functions or constructors, or a receive or fallback function (EVM1)."}
+    },
+    "Receiver": {
+      "reference": {"source": "abi-ether.sol", "contract": "Receiver"},
+      "gap": {"status": "missing", "reason": "Neither language has payable functions or constructors, or a receive or fallback function (EVM1)."}
+    },
+    "Fallback": {
+      "reference": {"source": "abi-ether.sol", "contract": "Fallback"},
+      "gap": {"status": "missing", "reason": "Neither language has payable functions or constructors, or a receive or fallback function (EVM1)."}
+    },
+    "PayableFallback": {
+      "reference": {"source": "abi-ether.sol", "contract": "PayableFallback"},
+      "gap": {"status": "missing", "reason": "Neither language has payable functions or constructors, or a receive or fallback function (EVM1)."}
+    }
+  },
+  "outputs": [
+    {"of": "PayableFunction", "pointer": "/abi/0/type", "equals": "function"},
+    {"of": "PayableFunction", "pointer": "/abi/0/stateMutability", "equals": "payable"},
+    {"of": "PayableConstructor", "pointer": "/abi/0/type", "equals": "constructor"},
+    {"of": "PayableConstructor", "pointer": "/abi/0/stateMutability", "equals": "payable"},
+    {"of": "PayableConstructor", "pointer": "/abi/0/inputs", "equals": []},
+    {"of": "Receiver", "pointer": "/abi/0", "equals": {"type": "receive", "stateMutability": "payable"}},
+    {"of": "Fallback", "pointer": "/abi/0", "equals": {"type": "fallback", "stateMutability": "nonpayable"}},
+    {"of": "PayableFallback", "pointer": "/abi/0", "equals": {"type": "fallback", "stateMutability": "payable"}}
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/payroll-repeated-recipient",
+  "title": "Each payment of a batch sees the balances that the earlier ones left",
+  "capability": "applications.batch-projects",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "b is paid 1, 2 and 4 around a payment of 3 to c: b holds 7, c holds 3 and a holds 100 - 10 = 90. A payment to oneself must be covered and moves nothing, so after 1 to b the sender can still name 89, twice, but not 90. The recorded sum counts every payment: 1 + 89 + 89 = 179.",
+  "components": {
+    "Payroll": {
+      "reference": {"source": "batch-projects.sol", "contract": "Payroll"},
+      "barchan": {"program": "../../../rattle/examples/batch/contract.barchan", "mir": "../../../tests/fixtures/lang/real-batch_lib.txt"}
+    }
+  },
+  "steps": [
+    {"deploy": "Payroll", "from": "a", "types": "(address,uint256)", "args": ["@a", "100"], "expect": {"status": "success", "logs": [{"emitter": "Payroll", "event": "OwnerChanged(address indexed,address indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a"]}, {"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "100"]}]}},
+    {"call": "Payroll", "from": "a", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "4", "@b", "1", "@b", "2", "@c", "3", "@b", "4"], "expect": {"status": "success", "returns": {"types": "(uint256,uint256)", "values": ["4", "10"]}, "logs": [{"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "1"]}, {"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "2"]}, {"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@c", "3"]}, {"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "4"]}, {"emitter": "Payroll", "event": "BatchPaid(address indexed,uint8,uint256,uint256)", "args": ["@a", "0", "4", "10"]}], "views": [{"of": "Payroll", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["90"]}}, {"of": "Payroll", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["7"]}}, {"of": "Payroll", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["3"]}}]}},
+    {"call": "Payroll", "from": "a", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "2", "@b", "1", "@a", "90", "@c", "1", "@c", "1"], "expect": {"status": "revert", "views": [{"of": "Payroll", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["90"]}}, {"of": "Payroll", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["7"]}}]}},
+    {"call": "Payroll", "from": "a", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "3", "@b", "1", "@a", "89", "@a", "89", "@c", "1"], "expect": {"status": "success", "returns": {"types": "(uint256,uint256)", "values": ["3", "179"]}, "logs": [{"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "1"]}, {"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@a", "89"]}, {"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@a", "89"]}, {"emitter": "Payroll", "event": "BatchPaid(address indexed,uint8,uint256,uint256)", "args": ["@a", "0", "3", "179"]}], "views": [{"of": "Payroll", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["89"]}}, {"of": "Payroll", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["8"]}}, {"of": "Payroll", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["3"]}}]}}
+  ]
+}

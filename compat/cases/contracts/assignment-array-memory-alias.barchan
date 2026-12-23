@@ -1,0 +1,15 @@
+contract C {
+    fn written() external pure -> (uint256, uint256) {
+        let a: [uint256; 2] = [3, 4];
+        let mut b = a;
+        b[0] = 5;
+        return (b[0], b[1]);
+    }
+
+    fn aliased() external pure -> (uint256, uint256, uint256, uint256) {
+        let a: [uint256; 2] = [3, 4];
+        let mut b = a;
+        b[0] = 5;
+        return (a[0], a[1], b[0], b[1]);
+    }
+}

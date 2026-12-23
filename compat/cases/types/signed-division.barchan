@@ -1,0 +1,9 @@
+contract C {
+    fn div(a: int256, b: int256) external pure -> int256 {
+        return a / b;
+    }
+
+    fn divUnchecked(a: int256, b: int256) external pure -> int256 {
+        return a /% b;
+    }
+}

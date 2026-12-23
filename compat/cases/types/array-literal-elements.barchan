@@ -1,0 +1,11 @@
+contract C {
+    fn pair(i: uint256) external pure -> (uint24, uint24) {
+        let x: [[uint24; 2]; 4] = [[0x1, 1], [0xffffff, 2], [0xff, 3], [0xffff, 4]];
+        return (x[i][0], x[i][1]);
+    }
+
+    fn sum() external pure -> (uint256, uint256) {
+        let x = [uint256(1), 2, 3];
+        return (x.length, x[0] + x[1] + x[2]);
+    }
+}

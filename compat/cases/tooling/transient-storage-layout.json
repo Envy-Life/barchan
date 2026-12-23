@@ -1,0 +1,37 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/transient-storage-layout",
+  "title": "Transient variables have a layout of their own",
+  "capability": "tooling.transient-storage-layout",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Layout of state variables: storage and transient storage are laid out separately and interleaved declarations do not affect each other. kept and keeper are storage slots 0 and 1. In transient storage lock is slot 0, and low and flag share slot 1 at bytes 0 and 16.",
+  "components": {
+    "C": {
+      "reference": {"source": "layout-transient.sol", "contract": "Transient"},
+      "gap": {"status": "missing", "reason": "Neither language has transient storage (DATA3)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/storageLayout/storage/0/label", "equals": "kept"},
+    {"of": "C", "pointer": "/storageLayout/storage/0/slot", "equals": "0"},
+    {"of": "C", "pointer": "/storageLayout/storage/0/offset", "equals": 0},
+    {"of": "C", "pointer": "/storageLayout/storage/0/type", "equals": "t_uint256"},
+    {"of": "C", "pointer": "/storageLayout/storage/1/label", "equals": "keeper"},
+    {"of": "C", "pointer": "/storageLayout/storage/1/slot", "equals": "1"},
+    {"of": "C", "pointer": "/storageLayout/storage/1/offset", "equals": 0},
+    {"of": "C", "pointer": "/storageLayout/storage/1/type", "equals": "t_address"},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/0/label", "equals": "lock"},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/0/slot", "equals": "0"},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/0/offset", "equals": 0},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/0/type", "equals": "t_uint256"},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/1/label", "equals": "low"},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/1/slot", "equals": "1"},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/1/offset", "equals": 0},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/1/type", "equals": "t_uint128"},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/2/label", "equals": "flag"},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/2/slot", "equals": "1"},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/2/offset", "equals": 16},
+    {"of": "C", "pointer": "/transientStorageLayout/storage/2/type", "equals": "t_bool"}
+  ]
+}

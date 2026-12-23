@@ -1,0 +1,117 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/uint256-at-least",
+  "title": "Unsigned 256-bit comparison",
+  "capability": "types.integers.comparisons",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A comparison compares the integer values. 2^128 >= 2^128 - 1 needs the high half: the low half alone (0 against all ones) would give the wrong answer.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "uint256-at-least.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "uint256-at-least.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "atLeast(uint256,uint256)",
+      "args": [
+        "5",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "atLeast(uint256,uint256)",
+      "args": [
+        "4",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "false"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "atLeast(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "340282366920938463463374607431768211455"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "atLeast(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211455",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "false"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "atLeast(uint256,uint256)",
+      "args": [
+        "0",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "false"
+          ]
+        }
+      }
+    }
+  ]
+}

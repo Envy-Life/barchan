@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/assembly-and-opcodes",
+  "title": "The compiler prints assembly and opcodes for the bytecode",
+  "capability": "tooling.assembly",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Layout in memory: the free memory pointer at 0x40 starts at 0x80, so the code starts with mstore(0x40, 0x80): PUSH1 0x80, PUSH1 0x40, MSTORE, which assembles to 60 80 60 40 52. Plain has no immutables, which would change the first value.",
+  "components": {
+    "C": {
+      "reference": {"source": "assembly.sol", "contract": "Plain"},
+      "gap": {"status": "missing", "reason": "The Foundry artifact of a CONTRACT or a program has no assembly or opcode listing (DX2)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/evm/assembly", "contains": "mstore(0x40, 0x80)"},
+    {"of": "C", "pointer": "/evm/bytecode/opcodes", "contains": "PUSH1 0x80 PUSH1 0x40 MSTORE"},
+    {"of": "C", "pointer": "/evm/deployedBytecode/opcodes", "contains": "PUSH1 0x80 PUSH1 0x40 MSTORE"},
+    {"of": "C", "pointer": "/evm/bytecode/object", "contains": "6080604052"},
+    {"of": "C", "pointer": "/evm/legacyAssembly/.code", "present": true}
+  ]
+}

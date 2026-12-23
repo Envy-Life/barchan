@@ -1,0 +1,9 @@
+storage a: uint256 @ 43707
+storage b: uint256 @ 43708
+storage m: address => uint256 @ 43709
+
+nonpayable fill() {
+    a = 1
+    b = 2
+    m[caller] = 3
+}

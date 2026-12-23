@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/library-linking",
+  "title": "A contract linked to a deployed library calls it",
+  "capability": "tooling.linking",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Using the compiler, library linking: replacing the placeholders with the address of the deployed library makes the contract callable. Doubler doubles 21 to 42.",
+  "components": {
+    "Linked": {
+      "reference": {"source": "link-references.sol", "contract": "Linked"},
+      "gap": {"status": "missing", "reason": "Programs have libraries, but their functions are compiled into the contract. None is deployed on its own, so nothing is linked (EVM3)."}
+    },
+    "Doubler": {
+      "reference": {"source": "link-references.sol", "contract": "Doubler"},
+      "gap": {"status": "missing", "reason": "Programs have libraries, but their functions are compiled into the contract. None is deployed on its own, so nothing is linked (EVM3)."}
+    }
+  },
+  "steps": [
+    {"deploy": "Doubler"},
+    {"deploy": "Linked"},
+    {"view": "Linked", "signature": "run(uint256)", "args": ["21"], "expect": {"returns": {"types": "(uint256)", "values": ["42"]}}}
+  ]
+}

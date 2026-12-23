@@ -1,0 +1,7 @@
+view self() -> (address) {
+    return this
+}
+
+view who() -> (address) {
+    return caller
+}

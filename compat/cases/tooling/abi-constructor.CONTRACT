@@ -1,0 +1,12 @@
+# The Founded of abi-constructor.sol.
+storage stored: uint256 @ 0
+
+constructor(by: address, amount: uint256) {
+    require by != 0
+    stored = amount
+}
+
+view value() -> (uint256) {
+    let v = stored
+    return v
+}

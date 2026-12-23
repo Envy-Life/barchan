@@ -1,0 +1,66 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/destructuring-swap",
+  "title": "A tuple assignment swaps two variables",
+  "capability": "contracts.control.destructuring",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "For value types the right side is evaluated before the assignment, so (x, y) = (y, x) swaps: (3, 8) becomes (8, 3). (5, 1) becomes (1, 5).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "destructuring-swap.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "destructuring-swap.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "swap(uint256,uint256)",
+      "args": [
+        "3",
+        "8"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "8",
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "swap(uint256,uint256)",
+      "args": [
+        "5",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "1",
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

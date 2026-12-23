@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/mutability-pure-caller",
+  "title": "A pure function cannot read the caller",
+  "capability": "contracts.mutability.pure",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "msg.sender is part of the environment, which a pure function may not read. ViewPureChecker.cpp reports TypeError 2527.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mutability-pure-caller.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "mutability-pure-caller.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2527",
+    "barchan": "`who` is `pure` but reads `caller`"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/recursive-struct",
+  "title": "A struct cannot contain itself",
+  "capability": "types.structs",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "\"It is not possible for a struct to contain a member of its own type\", because its size must be finite. DeclarationTypeChecker.cpp reports 2046.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "recursive-struct.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "recursive-struct.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2046",
+    "barchan": "struct `Node` contains itself"
+  }
+}

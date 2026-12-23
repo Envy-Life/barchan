@@ -1,0 +1,110 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/array-push-and-pop",
+  "title": "push, pop and length of a storage array",
+  "capability": "types.array-members",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "push(7) appends 7; push() = 8 writes through the returned reference; push() alone appends 0. pop removes the last element and clears its slot, so a later push() reads 0. Length is kept in slot 0. pop on an empty array is Panic(0x31).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "array-push-and-pop.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A storage field is a word or a mapping of words: there is no storage array, push or pop (DATA3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "grow()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "all()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256[])",
+          "values": [
+            [
+              "7",
+              "8",
+              "0"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "popAndPush()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "all()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256[])",
+          "values": [
+            [
+              "7",
+              "0"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "popEmpty()",
+      "args": [],
+      "expect": {
+        "status": "revert",
+        "panic": "0x31"
+      }
+    }
+  ]
+}

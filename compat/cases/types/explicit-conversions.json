@@ -1,0 +1,87 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/explicit-conversions",
+  "title": "Truncation and padding of integers and bytesN",
+  "capability": "types.conversions.explicit",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "uint256(int256(-3)) = 2^256 - 3. Integers lose high-order bits: 0x12345678 to uint16 is 0x5678. bytesN lose trailing bytes and pad on the right: bytes1(0x1234) = 0x12, bytes4(0x1234) = 0x12340000. Through bytes4 a uint32 is 0x12340000, through uint16 it is 0x1234. bytes pad or truncate at the end: bytes3(\"abcdefgh\") = \"abc\".",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "explicit-conversions.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Only dynamicBytes is missing: a program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) to convert from. types/explicit-conversions-static covers the other two functions."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "integers(int256,uint32)",
+      "args": [
+        "-3",
+        "305419896"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint16,uint64)",
+          "values": [
+            "115792089237316195423570985008687907853269984665640564039457584007913129639933",
+            "22136",
+            "305419896"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedBytes(bytes2)",
+      "args": [
+        "0x1234"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes1,bytes4,uint32,uint32,uint8,uint8)",
+          "values": [
+            "0x12",
+            "0x12340000",
+            "4660",
+            "305397760",
+            "52",
+            "18"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "dynamicBytes(bytes)",
+      "args": [
+        "0x6162636465666768"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes16,bytes3)",
+          "values": [
+            "0x61626364656667680000000000000000",
+            "0x616263"
+          ]
+        }
+      }
+    }
+  ]
+}

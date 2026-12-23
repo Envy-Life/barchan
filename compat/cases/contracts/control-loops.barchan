@@ -1,0 +1,22 @@
+// for and while with break and continue.
+
+contract C {
+    fn pick() external pure -> uint256 {
+        let mut sum: uint256 = 0;
+        for i in 1..11 {
+            if i == 3 { continue; }
+            if i == 7 { break; }
+            sum += i;
+        }
+        return sum;
+    }
+
+    fn fact(mut n: uint256) external pure -> uint256 {
+        let mut product: uint256 = 1;
+        while n > 0 {
+            product *= n;
+            n -= 1;
+        }
+        return product;
+    }
+}

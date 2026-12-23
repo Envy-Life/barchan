@@ -1,0 +1,29 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-constructor-arguments",
+  "title": "Constructor arguments follow the code in ABI encoding",
+  "capability": "tooling.abi-static-encoding",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Layout of call data: the arguments of a constructor are appended to its code in ABI encoding. 7, -3 and b come back from the getters. A word of 256 is no uint8, 32768 is no int16 and 2^160 is no address, so each creation must fail with empty data, as a call with the same arguments does under ABI coder v2.",
+  "components": {
+    "C": {
+      "layout": {"reason": "A program gives every field a whole slot from 0 on, so the small fields do not share slot 0. A signed value is sign-extended to the word. Packing is DATA3.", "at": [
+        {"step": 4, "observable": "storage", "observed": {"C": {
+          "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007",
+          "0x0000000000000000000000000000000000000000000000000000000000000001": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd",
+          "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000002222222211111111111111111111111111111111"
+        }}}
+      ]},
+      "reference": {"source": "abi-values.sol", "contract": "Values"},
+      "barchan": {"program": "abi-values.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "types": "(uint256,int16,address)", "args": ["256", "-3", "@b"], "expect": {"status": "revert"}},
+    {"deploy": "C", "from": "a", "types": "(uint8,uint256,address)", "args": ["7", "32768", "@b"], "expect": {"status": "revert"}},
+    {"deploy": "C", "from": "a", "types": "(uint8,int16,uint256)", "args": ["7", "-3", "1461501637330902918203684832716283019655932542976"], "expect": {"status": "revert"}},
+    {"deploy": "C", "from": "a", "types": "(uint8,int16)", "args": ["7", "-3"], "expect": {"status": "revert"}},
+    {"deploy": "C", "from": "a", "types": "(uint8,int16,address)", "args": ["7", "-3", "@b"], "expect": {"status": "success", "logs": [], "views": [{"of": "C", "signature": "first()", "args": [], "returns": {"types": "(uint8)", "values": ["7"]}}, {"of": "C", "signature": "second()", "args": [], "returns": {"types": "(int16)", "values": ["-3"]}}, {"of": "C", "signature": "third()", "args": [], "returns": {"types": "(address)", "values": ["@b"]}}]}}
+  ]
+}

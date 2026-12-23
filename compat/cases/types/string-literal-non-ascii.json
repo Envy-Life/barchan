@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/string-literal-non-ascii",
+  "title": "A plain string literal holds only printable ASCII",
+  "capability": "types.unicode-literals",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "String literals can only contain 0x20 to 0x7E; other characters need the unicode prefix. The scanner yields an illegal token, which Parser.cpp reports as 8936.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "string-literal-non-ascii.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There are no string literals to check: any string in an expression is refused (DATA2)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "8936"
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/events-reverted",
+  "title": "A revert discards the logs and writes made before it",
+  "capability": "contracts.events",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The write and the event precede the check on v. For v = 4 both survive. For v = 0 the call reverts with empty data, which undoes the write and the log, so slot 0 is still 4.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "events-reverted.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "events-reverted.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Set(uint256)",
+            "args": [
+              "4"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000004"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000004"
+          }
+        }
+      }
+    }
+  ]
+}

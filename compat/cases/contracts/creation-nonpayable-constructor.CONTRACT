@@ -1,0 +1,11 @@
+storage owner: address @ 0
+
+constructor(initial: address) {
+    require initial != 0
+    owner = initial
+}
+
+view current() -> (address) {
+    let who = owner
+    return who
+}

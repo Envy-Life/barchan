@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/batch-transfer-failure-midway",
+  "title": "A batch that fails midway undoes the transfers before the failure",
+  "capability": "applications.batch-transfer",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "After sending 10 of 100, a cannot send 95, so the require at index 1 reverts with empty data and undoes the first transfer. Arrays of different lengths revert before the loop. 10 then 90 spends exactly everything.",
+  "components": {
+    "Ledger": {
+      "reference": {"source": "batch-transfer.sol", "contract": "BatchLedger"},
+      "gap": {"status": "missing", "reason": "Programs have loops and arrays, but an entry point cannot take an array: dynamic calldata is DATA2. The payroll cases pay a batch of up to four from separate words."}
+    }
+  },
+  "steps": [
+    {"deploy": "Ledger", "from": "a", "types": "(uint256)", "args": ["100"], "expect": {"status": "success", "logs": [{"emitter": "Ledger", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "100"]}]}},
+    {"call": "Ledger", "from": "a", "signature": "batchTransfer(address[],uint256[])", "args": [["@b", "@c", "@b"], ["10", "95", "1"]], "expect": {"status": "revert", "storage": {"Ledger": {"0xf043c50fe795c69f30b8ff78b84032dc53a9d87ca283ae10a1dacfbb648e83ef": "0x0000000000000000000000000000000000000000000000000000000000000064", "0x5dc23d282f0aa922615cfb50d0e204dc9c050cee2b11e216fa5040efe2416e64": "0x0000000000000000000000000000000000000000000000000000000000000000"}}, "views": [{"of": "Ledger", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Ledger", "from": "a", "signature": "batchTransfer(address[],uint256[])", "args": [["@b", "@c"], ["10"]], "expect": {"status": "revert", "views": [{"of": "Ledger", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Ledger", "from": "a", "signature": "batchTransfer(address[],uint256[])", "args": [["@b", "@c"], ["10", "90"]], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["2"]}, "logs": [{"emitter": "Ledger", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "10"]}, {"emitter": "Ledger", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@c", "90"]}], "views": [{"of": "Ledger", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["10"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["90"]}}]}}
+  ]
+}

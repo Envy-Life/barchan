@@ -1,0 +1,91 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/assert-and-revert-reasons",
+  "title": "assert, require with a message, revert() and revert(reason)",
+  "capability": "types.globals.error-handling",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "assert(false) is Panic(0x01). require(false, \"low\") and revert(\"stop\") are Error(string) with that text. revert() has no data.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "assert-and-revert-reasons.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "require and revert take no message, so Error(string) data cannot be produced (DATA1). types/assert-and-bare-revert covers assert, require and revert() without one."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x01"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "revert",
+        "reason": "low"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "revert",
+        "reason": "stop"
+      }
+    }
+  ]
+}

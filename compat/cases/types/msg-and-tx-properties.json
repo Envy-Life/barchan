@@ -1,0 +1,88 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/msg-and-tx-properties",
+  "title": "msg.data, msg.sig, msg.value, tx.origin and tx.gasprice",
+  "capability": "types.globals.transaction-context",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "inspect(uint256) has 4 + 32 = 36 bytes of calldata starting with its selector, and is sent 9 wei. For a direct call tx.origin is msg.sender. Through Outer, msg.sender is Outer but tx.origin is still the account. The gas price is at least the base fee.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "msg-and-tx-properties.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program and CONTRACT can read only the caller and this. Calldata, the selector, the value, the origin and the gas price are not readable, and every entry point rejects value (EVM1)."
+      }
+    },
+    "Outer": {
+      "reference": {
+        "source": "msg-and-tx-properties.sol",
+        "contract": "Outer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Outer",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "inspect(uint256)",
+      "args": [
+        "1"
+      ],
+      "value": "9",
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool,uint256,bool)",
+          "values": [
+            "36",
+            "true",
+            "9",
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "Outer",
+      "from": "a",
+      "signature": "origin(address)",
+      "args": [
+        "@C"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@a"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "priced()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    }
+  ]
+}

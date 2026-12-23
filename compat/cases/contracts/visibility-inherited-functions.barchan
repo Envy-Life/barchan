@@ -1,0 +1,14 @@
+// Private, internal, public and external functions of a base, seen from a derived contract and from outside.
+
+abstract contract Base {
+    storage private count: uint256;
+
+    fn bump() private -> uint256 { count += 1; return count; }
+    fn twice() internal -> uint256 { bump(); return bump(); }
+    fn once() public -> uint256 { return bump(); }
+    fn peek() external view -> uint256 { return count; }
+}
+
+contract C is Base {
+    fn thrice() external -> uint256 { twice(); return once(); }
+}

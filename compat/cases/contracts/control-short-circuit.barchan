@@ -1,0 +1,18 @@
+contract C {
+    storage calls: uint256;
+
+    fn touch() internal -> bool {
+        calls += 1;
+        return true;
+    }
+
+    fn skip() external -> (bool, bool) {
+        return (false && touch(), true || touch());
+    }
+
+    fn run() external -> (bool, bool) {
+        let a = true && touch();
+        let b = false || touch();
+        return (a, b);
+    }
+}

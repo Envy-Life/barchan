@@ -1,0 +1,65 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/assembly-storage-access",
+  "title": ".slot and .offset locate a packed state variable",
+  "capability": "contracts.assembly.external-access",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "low and high are uint128 values in one slot, so high.slot is 0 and high.offset is 16 bytes. Writing 9 there with a shift of 128 bits and 5 in the low half gives the word 9 * 2^128 + 5, and the getter reads 9.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "assembly-storage-access.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no inline assembly in a CONTRACT or a program, and no direct opcode access; low-level operations are EVM2."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "0",
+            "16"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000900000000000000000000000000000005"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "high()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint128)",
+          "values": [
+            "9"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

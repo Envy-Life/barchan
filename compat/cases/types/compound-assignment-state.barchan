@@ -1,0 +1,8 @@
+contract C {
+    storage total: uint256;
+
+    fn add(v: uint256) external -> uint256 {
+        total += v;
+        return total;
+    }
+}

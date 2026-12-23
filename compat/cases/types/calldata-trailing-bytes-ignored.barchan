@@ -1,0 +1,5 @@
+contract C {
+    fn small(x: uint8, y: uint256) external pure -> uint256 {
+        return x + y;
+    }
+}

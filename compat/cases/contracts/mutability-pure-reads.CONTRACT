@@ -1,0 +1,6 @@
+storage value: uint256 @ 0
+
+pure get() -> (uint256) {
+    let v = value
+    return v
+}

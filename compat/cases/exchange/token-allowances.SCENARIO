@@ -1,0 +1,24 @@
+# c spends what a approved.
+account a 0x1111111111111111111111111111111111111111
+account b 0x2222222211111111111111111111111111111111
+account c 0x3333333333333333333333333333333333333333
+account zero 0x0000000000000000000000000000000000000000
+contract T T
+
+deploy T a a 100
+approve T zero b 0
+transfer-from T a a b 1
+approve T a c 20
+approve T a c 10
+transfer-from T c a b 7
+transfer-from T c a b 4
+transfer-from T c a b 3
+transfer-from T c a b 1
+transfer-from T c a b 0
+approve T a c 115792089237316195423570985008687907853269984665640564039457584007913129639935
+transfer-from T c a b 5
+approve T a zero 1
+transfer-from T c a zero 1
+transfer-from T c zero b 0
+transfer-from T c a a 5
+transfer-from T c a a 86

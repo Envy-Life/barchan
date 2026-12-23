@@ -1,0 +1,80 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/mutability-view-staticcall",
+  "title": "A Barchan callee cannot write under STATICCALL",
+  "capability": "contracts.mutability.view",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Reader, a Solidity peer on every side, declares bump as view, so solc emits STATICCALL. The callee writes storage, which is an exceptional halt inside a static context with no return data, so the caller reverts with empty data and slot 0 stays 0. Called directly, the same function stores 8 and returns it.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mutability-view-staticcall.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "mutability-view-staticcall.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Reader": {
+      "reference": {
+        "source": "mutability-view-staticcall.sol",
+        "contract": "Reader"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Reader",
+      "from": "a"
+    },
+    {
+      "call": "Reader",
+      "from": "a",
+      "signature": "ask(address,uint256)",
+      "args": [
+        "@C",
+        "8"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "bump(uint256)",
+      "args": [
+        "8"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "8"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000008"
+          }
+        }
+      }
+    }
+  ]
+}

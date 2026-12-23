@@ -1,0 +1,3 @@
+contract C {
+    storage while: uint256;
+}

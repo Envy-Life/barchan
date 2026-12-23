@@ -1,0 +1,134 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/modifiers-order-and-skip",
+  "title": "Modifiers nest in order, may skip the body and may repeat it",
+  "capability": "contracts.modifiers",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "nested runs trace(1), trace(2), the body, then the two epilogues in reverse, so the log values are 1, 2, 5, 12, 11, and the return value 7 set by the body survives the epilogues. A modifier that never reaches `_` leaves the return variable at its default 0. A modifier with two `_` runs the body twice, so slot 0 becomes 2.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "modifiers-order-and-skip.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has no modifiers. LANG3 built internal guard functions and virtual policies instead, and neither can wrap, skip or repeat a body."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "nested()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Step(uint256)",
+            "args": [
+              "1"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "Step(uint256)",
+            "args": [
+              "2"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "Step(uint256)",
+            "args": [
+              "5"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "Step(uint256)",
+            "args": [
+              "12"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "Step(uint256)",
+            "args": [
+              "11"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "maybe(bool)",
+      "args": [
+        false
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "maybe(bool)",
+      "args": [
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "bump()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002"
+          }
+        }
+      }
+    }
+  ]
+}

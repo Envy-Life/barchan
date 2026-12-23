@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/visibility-external-called-internally",
+  "title": "An external function cannot be called by its bare name",
+  "capability": "contracts.visibility",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "An external function is not visible internally, so the name f does not resolve inside g: DeclarationError 7576, undeclared identifier. Only this.f() would reach it.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "visibility-external-called-internally.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "visibility-external-called-internally.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7576",
+    "barchan": "`f` is `external`, so the contract cannot call it"
+  }
+}

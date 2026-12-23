@@ -1,0 +1,130 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/interface-typed-call",
+  "title": "A call through an interface reaches the peer with the caller as sender",
+  "capability": "contracts.interfaces",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "pay calls transfer(b, 6) on the peer. The peer sees the calling contract as msg.sender, logs first, stores 6 and returns true, which pay returns. The logs are the peer's then the caller's. A second payment of 9 to c does the same with its own values.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "interface-typed-call.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "interface-typed-call.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Peer": {
+      "reference": {
+        "source": "interface-typed-call.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Peer",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Peer",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "Peer",
+            "event": "Got(address indexed,address indexed,uint256)",
+            "args": [
+              "@C",
+              "@b",
+              "6"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "Paid(uint256)",
+            "args": [
+              "6"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Peer",
+        "@c",
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "Peer",
+            "event": "Got(address indexed,address indexed,uint256)",
+            "args": [
+              "@C",
+              "@c",
+              "9"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "Paid(uint256)",
+            "args": [
+              "9"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"
+          }
+        }
+      }
+    }
+  ]
+}

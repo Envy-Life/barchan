@@ -1,0 +1,27 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/payroll-unauthorized",
+  "title": "Only the owner may pay a batch, and ownership can move",
+  "capability": "applications.batch-projects",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The policy admits the owner alone. b is refused even for an empty batch, and still after it receives 5, because holding funds gives no permission. b cannot make itself owner, and a cannot name the zero address. Once a hands ownership to b, a is refused and b pays 5 to c from its own balance. The owner cannot pay the zero address.",
+  "components": {
+    "Payroll": {
+      "reference": {"source": "batch-projects.sol", "contract": "Payroll"},
+      "barchan": {"program": "../../../rattle/examples/batch/contract.barchan", "mir": "../../../tests/fixtures/lang/real-batch_lib.txt"}
+    }
+  },
+  "steps": [
+    {"deploy": "Payroll", "from": "a", "types": "(address,uint256)", "args": ["@a", "10"], "expect": {"status": "success", "logs": [{"emitter": "Payroll", "event": "OwnerChanged(address indexed,address indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a"]}, {"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "10"]}]}},
+    {"call": "Payroll", "from": "b", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "0", "@c", "1", "@c", "1", "@c", "1", "@c", "1"], "expect": {"status": "revert"}},
+    {"call": "Payroll", "from": "a", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "1", "0x0000000000000000000000000000000000000000", "1", "@c", "1", "@c", "1", "@c", "1"], "expect": {"status": "revert", "views": [{"of": "Payroll", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["10"]}}]}},
+    {"call": "Payroll", "from": "a", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "1", "@b", "5", "@c", "1", "@c", "1", "@c", "1"], "expect": {"status": "success", "returns": {"types": "(uint256,uint256)", "values": ["1", "5"]}, "logs": [{"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "5"]}, {"emitter": "Payroll", "event": "BatchPaid(address indexed,uint8,uint256,uint256)", "args": ["@a", "0", "1", "5"]}], "views": [{"of": "Payroll", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["5"]}}, {"of": "Payroll", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["5"]}}]}},
+    {"call": "Payroll", "from": "b", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "1", "@c", "1", "@c", "1", "@c", "1", "@c", "1"], "expect": {"status": "revert", "views": [{"of": "Payroll", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["5"]}}, {"of": "Payroll", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Payroll", "from": "b", "signature": "setOwner(address)", "args": ["@b"], "expect": {"status": "revert", "views": [{"of": "Payroll", "signature": "owner()", "args": [], "returns": {"types": "(address)", "values": ["@a"]}}]}},
+    {"call": "Payroll", "from": "a", "signature": "setOwner(address)", "args": ["0x0000000000000000000000000000000000000000"], "expect": {"status": "revert", "views": [{"of": "Payroll", "signature": "owner()", "args": [], "returns": {"types": "(address)", "values": ["@a"]}}]}},
+    {"call": "Payroll", "from": "a", "signature": "setOwner(address)", "args": ["@b"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Payroll", "event": "OwnerChanged(address indexed,address indexed)", "args": ["@a", "@b"]}], "views": [{"of": "Payroll", "signature": "owner()", "args": [], "returns": {"types": "(address)", "values": ["@b"]}}]}},
+    {"call": "Payroll", "from": "a", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "1", "@c", "1", "@c", "1", "@c", "1", "@c", "1"], "expect": {"status": "revert", "views": [{"of": "Payroll", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["5"]}}, {"of": "Payroll", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Payroll", "from": "b", "signature": "pay(uint8,uint256,address,uint256,address,uint256,address,uint256,address,uint256)", "args": ["0", "1", "@c", "5", "@c", "1", "@c", "1", "@c", "1"], "expect": {"status": "success", "returns": {"types": "(uint256,uint256)", "values": ["1", "5"]}, "logs": [{"emitter": "Payroll", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@b", "@c", "5"]}, {"emitter": "Payroll", "event": "BatchPaid(address indexed,uint8,uint256,uint256)", "args": ["@b", "0", "1", "5"]}], "views": [{"of": "Payroll", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["5"]}}, {"of": "Payroll", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Payroll", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["5"]}}]}}
+  ]
+}

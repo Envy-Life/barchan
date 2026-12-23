@@ -1,0 +1,13 @@
+contract C {
+    fn left8(x: uint8, y: uint256) external pure -> uint8 {
+        return x << y;
+    }
+
+    fn right(x: int256, y: uint256) external pure -> int256 {
+        return x >> y;
+    }
+
+    fn both(x: uint256, y: uint256) external pure -> (uint256, uint256) {
+        return (x << y, x >> y);
+    }
+}

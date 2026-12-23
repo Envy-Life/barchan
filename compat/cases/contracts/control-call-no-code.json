@@ -1,0 +1,91 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-call-no-code",
+  "title": "A call to an account without code reverts",
+  "capability": "contracts.control.external-calls",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The EVM treats a call to an account without code as a success, so solc checks extcodesize first and reverts with empty data. The write before the call is undone. A peer that answers true then takes the same payment of 6, which is stored and logged.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-call-no-code.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "control-call-no-code.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Good": {
+      "reference": {
+        "source": "control-call-no-code.sol",
+        "contract": "Good"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@c",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "deploy": "Good",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Good",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Paid(uint256)",
+            "args": [
+              "6"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    }
+  ]
+}

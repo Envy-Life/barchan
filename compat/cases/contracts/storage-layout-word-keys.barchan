@@ -1,0 +1,19 @@
+contract C {
+    storage grid: uint256 => uint256 => uint256;
+    storage tags: bytes4 => uint256;
+    storage deltas: int8 => uint256;
+    storage sides: bool => uint256;
+
+    fn fill(x: uint256, y: uint256, tag: bytes4, delta: int8, side: bool) external {
+        grid[x][y] = 11;
+        tags[tag] = 12;
+        deltas[delta] = 13;
+        sides[side] = 14;
+    }
+
+    fn read(x: uint256, y: uint256, tag: bytes4, delta: int8, side: bool)
+        external view -> (uint256, uint256, uint256, uint256)
+    {
+        return (grid[x][y], tags[tag], deltas[delta], sides[side]);
+    }
+}

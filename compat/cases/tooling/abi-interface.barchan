@@ -1,0 +1,7 @@
+enum Mode { Off, On }
+
+contract Described {
+    fn describe(small: uint8, signed: int16, tag: bytes4, who: address, mode: Mode) external pure -> (bool, uint128) {
+        return (mode == Mode.On && signed < 0 && tag != bytes4(0) && who != address(0), small);
+    }
+}

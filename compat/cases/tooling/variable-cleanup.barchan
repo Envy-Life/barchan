@@ -1,0 +1,18 @@
+contract Cleaner {
+    storage private noted: uint8 => uint256;
+
+    event Seen(value: uint8);
+
+    fn marks(key: uint8) external view -> uint256 { return noted[key]; }
+
+    fn next(x: uint8, y: int8) external pure -> (bool, uint8, bool, int8) {
+        let a = x +% 1;
+        let b = y +% 1;
+        return (a == 0, a, b < 0, b);
+    }
+
+    fn mark(x: uint8, value: uint256) external {
+        noted[x +% 1] = value;
+        emit Seen(x +% 1);
+    }
+}

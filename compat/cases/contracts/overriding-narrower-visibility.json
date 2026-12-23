@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-narrower-visibility",
+  "title": "An override cannot turn public into external",
+  "capability": "contracts.inheritance.overriding",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Only external may change, and only to public. OverrideChecker.cpp reports TypeError 9098, \"Overriding function visibility differs\".",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overriding-narrower-visibility.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "overriding-narrower-visibility.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9098",
+    "barchan": "`f` overrides a function that is `public`"
+  }
+}

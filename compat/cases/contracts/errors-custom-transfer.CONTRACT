@@ -1,0 +1,15 @@
+item move_balance(uint256, uint256, uint256) -> (uint256, uint256)
+storage balance: address => uint256 @ 0
+
+constructor() {
+    balance[caller] = 100
+}
+
+nonpayable transfer(to: address, amount: uint256) {
+    require to != caller
+    let own = balance[caller]
+    let other = balance[to]
+    let (own_after, other_after) = move_balance(own, other, amount)
+    balance[caller] = own_after
+    balance[to] = other_after
+}

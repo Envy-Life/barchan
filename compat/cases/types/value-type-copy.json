@@ -1,0 +1,67 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/value-type-copy",
+  "title": "Reading a value type makes an independent copy",
+  "capability": "types.value-types",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Value types \"are always copied when they are used as function arguments or in assignments\". old is copied from 0 before the write of 7, so the first call returns 0 and the slot then holds 7; the next call returns 7.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "value-type-copy.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "value-type-copy.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "swap(uint256)",
+      "args": [
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "swap(uint256)",
+      "args": [
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        }
+      }
+    }
+  ]
+}

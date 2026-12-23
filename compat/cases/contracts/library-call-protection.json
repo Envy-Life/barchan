@@ -1,0 +1,56 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/library-call-protection",
+  "title": "A library rejects a direct call to a function that can modify state",
+  "capability": "contracts.library-call-protection",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The deployed library compares its address with the one at creation. A direct CALL to the nonpayable function log reverts with empty data, while the pure function twice still answers 2 * 4 = 8.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "library-call-protection.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A Barchan library is compiled into the contract that uses it. It is never deployed, so nothing can call it (EVM3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "log(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "twice(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "8"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

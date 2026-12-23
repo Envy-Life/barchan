@@ -1,0 +1,9 @@
+abstract contract Base {
+    fn listPrice() external pure -> uint256 { return rate(); }
+    fn rate() private pure -> uint256 { return 3; }
+}
+
+contract C is Base {
+    fn price() external pure -> uint256 { return rate(); }
+    fn rate() private pure -> uint256 { return 5; }
+}

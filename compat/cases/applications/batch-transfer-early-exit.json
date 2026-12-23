@@ -1,0 +1,20 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/batch-transfer-early-exit",
+  "title": "A batch that ends early keeps the transfers before it",
+  "capability": "applications.batch-transfer",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "break leaves the loop without reverting. The zero recipient at index 1 ends the batch after one transfer of 10, so b holds 10, a holds 90, and c, at index 2, receives nothing. A leading zero recipient ends it at once. The values after the end are never checked, so 1000, more than a holds, does not matter.",
+  "components": {
+    "Ledger": {
+      "reference": {"source": "batch-transfer.sol", "contract": "BatchLedger"},
+      "gap": {"status": "missing", "reason": "Programs have loops and arrays, but an entry point cannot take an array: dynamic calldata is DATA2. The payroll cases pay a batch of up to four from separate words."}
+    }
+  },
+  "steps": [
+    {"deploy": "Ledger", "from": "a", "types": "(uint256)", "args": ["100"], "expect": {"status": "success", "logs": [{"emitter": "Ledger", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "100"]}]}},
+    {"call": "Ledger", "from": "a", "signature": "batchTransfer(address[],uint256[])", "args": [["@b", "0x0000000000000000000000000000000000000000", "@c"], ["10", "20", "1000"]], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["1"]}, "logs": [{"emitter": "Ledger", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "10"]}], "views": [{"of": "Ledger", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["90"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["10"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Ledger", "from": "a", "signature": "batchTransfer(address[],uint256[])", "args": [["0x0000000000000000000000000000000000000000", "@c"], ["1", "1"]], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["0"]}, "logs": [], "views": [{"of": "Ledger", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["90"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["10"]}}, {"of": "Ledger", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}}
+  ]
+}

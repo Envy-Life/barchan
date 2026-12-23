@@ -1,0 +1,16 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/syntax-error",
+  "title": "continue outside a loop is an error",
+  "capability": "tooling.diagnostics",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Using the compiler, error types: SyntaxError, with this very example. The code is the one that solc 0.8.30's own syntax test nameAndTypeResolution/280_continue_not_in_loop.sol gives, 4123. Barchan must say so at the statement.",
+  "components": {
+    "C": {
+      "reference": {"source": "syntax-error.sol", "contract": "Astray"},
+      "barchan": {"program": "syntax-error.barchan"}
+    }
+  },
+  "rejects": {"reference": "4123", "barchan": "syntax-error.barchan:3:9: `continue` is outside a loop"}
+}

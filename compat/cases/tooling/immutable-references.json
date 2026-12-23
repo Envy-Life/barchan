@@ -1,0 +1,19 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/immutable-references",
+  "title": "Immutable references give the place of each immutable in the runtime",
+  "capability": "tooling.immutable-references",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Using the compiler, output description: immutableReferences maps the AST identifier of an immutable to ranges of 32 bytes. Identifiers number nodes from 1: the pragma 1, uint256 2, block 3, block.number 4 and set 5.",
+  "components": {
+    "C": {
+      "reference": {"source": "immutable-references.sol", "contract": "Fixed"},
+      "gap": {"status": "missing", "reason": "Neither language has immutables: a value set by the constructor is in storage (LANG3)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/evm/deployedBytecode/immutableReferences/5/0/length", "equals": 32},
+    {"of": "C", "pointer": "/evm/deployedBytecode/immutableReferences/5/0/start", "present": true}
+  ]
+}

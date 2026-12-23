@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/constant-expression-overflow",
+  "title": "A constant whose expression overflows its type",
+  "capability": "types.integers.add-sub-mul",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "K has type uint8, so K + 100 runs in uint8 wherever L is used: 300 exceeds 255, which is Panic(0x11). Nothing evaluates L before that, so the contract deploys and k() returns 200.",
+  "components": {
+    "C": {
+      "reference": {"source": "constant-expression-overflow.sol", "contract": "C"},
+      "barchan": {"program": "constant-expression-overflow.barchan"}
+    }
+  },
+  "differs": {"status": "deliberately-different", "reason": "The compiler computes every `const`, so one that overflows does not compile (docs/language.md, Differences from Solidity).", "refuses": "this constant overflows 8 bits"},
+  "steps": [
+    {"deploy": "C", "from": "a"},
+    {"view": "C", "from": "a", "signature": "k()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint8)", "values": ["200"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "l()", "args": [], "expect": {"status": "revert", "panic": "0x11"}}
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc20-metadata-two-tokens",
+  "title": "Two ERC-20s from one component keep their own name, symbol, decimals and supply",
+  "capability": "applications.erc20-library",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "EIP-20 defines name() and symbol() as strings and decimals() as uint8. Each token returns what its own constructor received. The second name is 49 bytes, so it does not fit the 31 bytes of one storage slot, and its symbol is empty. A transfer of 1 in one token leaves the other token unchanged.",
+  "components": {
+    "Six": {
+      "reference": {"source": "named-token.sol", "contract": "NamedToken"},
+      "gap": {"status": "missing", "reason": "name and symbol need strings (DATA2). erc20-two-configurations configures one reusable token twice without them."}
+    },
+    "Eighteen": {
+      "reference": {"source": "named-token.sol", "contract": "NamedToken"},
+      "gap": {"status": "missing", "reason": "name and symbol need strings (DATA2). erc20-two-configurations configures one reusable token twice without them."}
+    }
+  },
+  "steps": [
+    {"deploy": "Six", "from": "a", "types": "(string,string,uint8,address,uint256)", "args": ["Dune Dollar", "DUSD", "6", "@a", "1000"], "expect": {"status": "success", "logs": [{"emitter": "Six", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "1000"]}], "views": [{"of": "Six", "signature": "name()", "args": [], "returns": {"types": "(string)", "values": ["Dune Dollar"]}}, {"of": "Six", "signature": "symbol()", "args": [], "returns": {"types": "(string)", "values": ["DUSD"]}}, {"of": "Six", "signature": "decimals()", "args": [], "returns": {"types": "(uint8)", "values": ["6"]}}, {"of": "Six", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["1000"]}}]}},
+    {"deploy": "Eighteen", "from": "a", "types": "(string,string,uint8,address,uint256)", "args": ["A token name that is longer than one storage word", "", "18", "@b", "5"], "expect": {"status": "success", "logs": [{"emitter": "Eighteen", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@b", "5"]}], "views": [{"of": "Eighteen", "signature": "name()", "args": [], "returns": {"types": "(string)", "values": ["A token name that is longer than one storage word"]}}, {"of": "Eighteen", "signature": "symbol()", "args": [], "returns": {"types": "(string)", "values": [""]}}, {"of": "Eighteen", "signature": "decimals()", "args": [], "returns": {"types": "(uint8)", "values": ["18"]}}, {"of": "Eighteen", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["5"]}}]}},
+    {"call": "Six", "from": "a", "signature": "transfer(address,uint256)", "args": ["@b", "1"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Six", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "1"]}], "views": [{"of": "Six", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["999"]}}, {"of": "Six", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["1"]}}, {"of": "Eighteen", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Eighteen", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["5"]}}]}}
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/checked-multiplication",
+  "title": "Checked multiplication panics on overflow",
+  "capability": "contracts.control.checked-arithmetic",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "6 * 7 = 42. 2^128 * 2^128 = 2^256 is one past the largest uint256, so checked arithmetic reverts with Panic(0x11).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "checked-multiplication.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "checked-multiplication.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "6",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "42"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "mul(uint256,uint256)",
+      "args": [
+        "340282366920938463463374607431768211456",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    }
+  ]
+}

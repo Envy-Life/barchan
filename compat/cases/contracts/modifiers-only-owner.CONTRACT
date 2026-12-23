@@ -1,0 +1,13 @@
+# The policy is spelled out in the endpoint: a CONTRACT has no modifiers.
+storage owner: address @ 0
+storage value: uint256 @ 1
+
+constructor() {
+    owner = caller
+}
+
+nonpayable set(v: uint256) {
+    let who = owner
+    require caller == who
+    value = v
+}

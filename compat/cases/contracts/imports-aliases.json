@@ -1,0 +1,80 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/imports-aliases",
+  "title": "An import brings in names and may rename them",
+  "capability": "contracts.source.imports",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A Solidity case file cannot import another file, so it imports itself, which the language allows. plus is bound as add and OFFSET as SHIFT, so f(2) is add(2, 40) = 42 and f(60) is 100, and twice(3) is add(3, 3) = 6.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "imports-aliases.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "imports-aliases.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "42"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "60"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "100"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "twice(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "6"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

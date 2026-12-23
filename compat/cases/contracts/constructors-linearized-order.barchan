@@ -1,0 +1,15 @@
+abstract contract Log {
+    event Built(id: uint256);
+}
+
+abstract contract Base1 is Log {
+    constructor(id: uint256) { emit Built(id); }
+}
+
+abstract contract Base2 is Log {
+    constructor(id: uint256) { emit Built(id); }
+}
+
+contract C is Base1, Base2 {
+    constructor() Base2(2) Base1(1) { emit Built(3); }
+}

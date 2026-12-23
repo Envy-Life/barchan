@@ -1,0 +1,109 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/uint16-checked-arithmetic",
+  "title": "Checked uint16 addition, subtraction and multiplication",
+  "capability": "types.integers",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "quote(9) = 10, quote(10) = 0, and (21855 - 10) * 3 = 65535 = 2^16 - 1 fits. (21856 - 10) * 3 = 65538 does not fit in uint16, so checked multiplication panics with 0x11. (65535 - 10) * 3 is out of range as well.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "uint16-checked-arithmetic.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "uint16-checked-arithmetic.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "quote(uint16)",
+      "args": [
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint16)",
+          "values": [
+            "10"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "quote(uint16)",
+      "args": [
+        "10"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint16)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "quote(uint16)",
+      "args": [
+        "21855"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint16)",
+          "values": [
+            "65535"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x4e8df16d0000000000000000000000000000000000000000000000000000000000010000",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "quote(uint16)",
+      "args": [
+        "21856"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "quote(uint16)",
+      "args": [
+        "65535"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+contract C {
+    fn arithmetic(mut a: uint256) external pure -> (uint256, uint256, uint256, uint256, uint256) {
+        a += 5;
+        let v = a;
+        a -= 3;
+        let w = a;
+        a *= 4;
+        let x = a;
+        a /= 5;
+        let y = a;
+        a %= 5;
+        return (v, w, x, y, a);
+    }
+
+    fn bits(mut a: uint256) external pure -> (uint256, uint256, uint256, uint256, uint256) {
+        a |= 3;
+        let v = a;
+        a &= 6;
+        let w = a;
+        a ^= 5;
+        let x = a;
+        a <<= 4;
+        let y = a;
+        a >>= 2;
+        return (v, w, x, y, a);
+    }
+}

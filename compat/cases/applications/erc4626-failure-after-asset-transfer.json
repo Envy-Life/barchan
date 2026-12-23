@@ -1,0 +1,27 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc4626-failure-after-asset-transfer",
+  "title": "A vault deposit that fails after its asset transfer succeeded undoes both",
+  "capability": "applications.erc4626",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "The vault pulls the assets, mints, logs and only then checks its cap of 99 shares. A deposit of 100 therefore reverts after the asset accepted transferFrom. A revert undoes every state change and log of the call, including those of the contracts it called: a keeps 1000 assets and an allowance of 100, and the vault has neither assets nor shares. 99 is the largest deposit that fits. It spends 99 of the 100 allowance. With no room left a deposit of the last approved asset fails: floor(1*99/99) = 1 share would make 100.",
+  "components": {
+    "Asset": {
+      "reference": {"source": "../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"},
+      "barchan": {"example": "token", "mir": "../../../tests/fixtures/token/real-token.txt"}
+    },
+    "Vault": {
+      "reference": {"source": "vault.sol", "contract": "Vault"},
+      "gap": {"status": "missing", "reason": "The ERC-4626 vault is LIB3. Its views call the asset: programs make no external calls (EVM2), and CONTRACT allows them only in nonpayable functions. A CONTRACT cannot declare `extern balanceOf` beside an endpoint of that name either, and the vault is a token that reads another. vault-rounding covers its arithmetic."}
+    }
+  },
+  "steps": [
+    {"deploy": "Asset", "from": "a", "types": "(address,uint256)", "args": ["@a", "1000"], "expect": {"status": "success", "logs": [{"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "1000"]}]}},
+    {"deploy": "Vault", "from": "a", "types": "(address,uint256)", "args": ["@Asset", "99"], "expect": {"status": "success", "logs": []}},
+    {"call": "Asset", "from": "a", "signature": "approve(address,uint256)", "args": ["@Vault", "100"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Asset", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Vault", "100"]}]}},
+    {"call": "Vault", "from": "a", "signature": "deposit(uint256,address)", "args": ["100", "@a"], "expect": {"status": "revert", "views": [{"of": "Vault", "signature": "totalAssets()", "args": [], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Vault", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Asset", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "Vault", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Asset", "signature": "allowance(address,address)", "args": ["@a", "@Vault"], "returns": {"types": "(uint256)", "values": ["100"]}}, {"of": "Vault", "signature": "maxDeposit(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["99"]}}]}},
+    {"call": "Vault", "from": "a", "signature": "deposit(uint256,address)", "args": ["99", "@a"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["99"]}, "logs": [{"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Vault", "99"]}, {"emitter": "Vault", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "99"]}, {"emitter": "Vault", "event": "Deposit(address indexed,address indexed,uint256,uint256)", "args": ["@a", "@a", "99", "99"]}], "views": [{"of": "Vault", "signature": "totalAssets()", "args": [], "returns": {"types": "(uint256)", "values": ["99"]}}, {"of": "Vault", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["99"]}}, {"of": "Asset", "signature": "allowance(address,address)", "args": ["@a", "@Vault"], "returns": {"types": "(uint256)", "values": ["1"]}}]}},
+    {"call": "Vault", "from": "a", "signature": "deposit(uint256,address)", "args": ["1", "@a"], "expect": {"status": "revert", "views": [{"of": "Vault", "signature": "totalAssets()", "args": [], "returns": {"types": "(uint256)", "values": ["99"]}}, {"of": "Vault", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["99"]}}, {"of": "Asset", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["901"]}}, {"of": "Asset", "signature": "allowance(address,address)", "args": ["@a", "@Vault"], "returns": {"types": "(uint256)", "values": ["1"]}}]}}
+  ]
+}

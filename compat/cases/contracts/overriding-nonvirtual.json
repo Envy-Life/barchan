@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-nonvirtual",
+  "title": "A function must be virtual to be overridden",
+  "capability": "contracts.inheritance.overriding",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Only virtual functions can be overridden. OverrideChecker.cpp reports TypeError 4334.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overriding-nonvirtual.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "overriding-nonvirtual.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "4334",
+    "barchan": "`f` overrides a function that is not `virtual`"
+  }
+}

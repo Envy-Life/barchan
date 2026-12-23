@@ -1,0 +1,5 @@
+contract C {
+    fn quote(x: uint16) external pure -> uint16 {
+        return x < 10 ? x + 1 : (x - 10) * 3;
+    }
+}

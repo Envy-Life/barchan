@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/rational-with-integer",
+  "title": "A fractional literal does not mix with an integer variable",
+  "capability": "types.number-literals",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The reference's own example: 2.5 and uint128 have no common type, so 2.5 + a + 0.5 is rejected. TypeChecker.cpp reports 2271 for the operator.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "rational-with-integer.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There are no fractional literals: 2.5 is refused as a syntax error, not for its type."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2271"
+  }
+}

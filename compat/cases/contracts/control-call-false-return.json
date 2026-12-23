@@ -1,0 +1,106 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-call-false-return",
+  "title": "A false result reverts the caller and undoes the peer",
+  "capability": "contracts.control.external-calls",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The first payment of 6 succeeds. For value 0 the peer stores 0, logs and returns false, and require(ok) then reverts the whole transaction with empty data. The peer's log disappears and 6 stays in both contracts.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-call-false-return.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "control-call-false-return.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Peer": {
+      "reference": {
+        "source": "control-call-false-return.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Peer",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Peer",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "Peer",
+            "event": "Got(address indexed,address indexed,uint256)",
+            "args": [
+              "@C",
+              "@b",
+              "6"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "Paid(uint256)",
+            "args": [
+              "6"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Peer",
+        "@b",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    }
+  ]
+}

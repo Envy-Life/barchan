@@ -1,0 +1,26 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/storage-layout-base-slot",
+  "title": "The storage layout starts at a chosen slot",
+  "capability": "tooling.storage-layout",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Layout in storage and its JSON output: `layout at 0xabc` puts the first variable in slot 2748 and the next whole-slot variable, a mapping, in 2749. slot is a decimal string.",
+  "components": {
+    "C": {
+      "reference": {"source": "layout-base-slot.sol", "contract": "Based"},
+      "barchan": {"contract": "layout-base-slot.CONTRACT", "mir": "../../../tests/fixtures/word_math/real-word_math.txt"}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/storageLayout/storage/0/label", "equals": "first"},
+    {"of": "C", "pointer": "/storageLayout/storage/0/slot", "equals": "2748"},
+    {"of": "C", "pointer": "/storageLayout/storage/0/offset", "equals": 0},
+    {"of": "C", "pointer": "/storageLayout/storage/0/type", "equals": "t_uint256"},
+    {"of": "C", "pointer": "/storageLayout/storage/1/label", "equals": "second"},
+    {"of": "C", "pointer": "/storageLayout/storage/1/slot", "equals": "2749"},
+    {"of": "C", "pointer": "/storageLayout/storage/1/offset", "equals": 0},
+    {"of": "C", "pointer": "/storageLayout/storage/1/type", "equals": "t_mapping(t_address,t_uint256)"},
+    {"of": "C", "pointer": "/storageLayout/storage/2", "present": false}
+  ]
+}

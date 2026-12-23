@@ -1,0 +1,134 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/getters-generated",
+  "title": "public generates a getter for a value and for mappings",
+  "capability": "contracts.getters",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "public makes the compiler generate the getter. That of a value variable takes no argument, that of a mapping takes its key, and that of a nested mapping takes both keys in order. After grant(b, 40) by a, allowed(a, b) is 40 and allowed(b, a) is 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "getters-value-and-mappings.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Storage fields have no `public`: every getter is written as a function (DATA3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "grant(address,uint256)",
+      "args": [
+        "@b",
+        "40"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "total()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "40"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "last(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "40"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "last(address)",
+      "args": [
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "allowed(address,address)",
+      "args": [
+        "@a",
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "40"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "allowed(address,address)",
+      "args": [
+        "@b",
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

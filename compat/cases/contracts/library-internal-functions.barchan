@@ -1,0 +1,26 @@
+// A library with a private helper and a function that returns a struct.
+
+struct Split { fee: uint256, rest: uint256 }
+
+const UNIT: uint256 = 10000;
+
+library Fees {
+    fn ceilBps(amount: uint256, bps: uint256) private pure -> uint256 {
+        return (amount * bps + UNIT - 1) / UNIT;
+    }
+
+    fn split(amount: uint256, bps: uint256) pure -> Split {
+        let fee = ceilBps(amount, bps);
+        return Split { fee: fee, rest: amount - fee };
+    }
+}
+
+contract C {
+    storage kept: uint256;
+
+    fn take(amount: uint256) external -> uint256 {
+        let s = Fees.split(amount, 30);
+        kept += s.fee;
+        return s.rest;
+    }
+}

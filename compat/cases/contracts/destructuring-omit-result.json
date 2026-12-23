@@ -1,0 +1,67 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/destructuring-omit-result",
+  "title": "A destructuring declaration may leave out components",
+  "capability": "contracts.control.destructuring",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "credited keeps only the second result of the pair (10 - 4, 1 + 4), so credited(10, 1, 4) is 5. credited(7, 2, 7) is 9.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "destructuring-omit-result.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "destructuring-omit-result.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "credited(uint256,uint256,uint256)",
+      "args": [
+        "10",
+        "1",
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "credited(uint256,uint256,uint256)",
+      "args": [
+        "7",
+        "2",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "9"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

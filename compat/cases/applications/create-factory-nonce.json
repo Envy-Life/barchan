@@ -1,0 +1,20 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/create-factory-nonce",
+  "title": "A factory's first CREATE lands at the address of nonce 1",
+  "capability": "applications.factory",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "EIP-161: a new contract's nonce is 1. A CREATE address is the last 20 bytes of keccak256(rlp([creator, nonce])), and rlp of a 20-byte address and 1 is 0xd6 0x94 address 0x01. The first child lands there. The second uses nonce 2, so it does not.",
+  "components": {
+    "Factory": {
+      "reference": {"source": "factory.sol", "contract": "Factory"},
+      "gap": {"status": "missing", "reason": "Contract creation is EVM3: Barchan has no CREATE or CREATE2."}
+    }
+  },
+  "steps": [
+    {"deploy": "Factory", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Factory", "from": "a", "signature": "createFirst(uint256)", "args": ["5"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": []}},
+    {"call": "Factory", "from": "a", "signature": "createFirst(uint256)", "args": ["5"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [false]}, "logs": []}}
+  ]
+}

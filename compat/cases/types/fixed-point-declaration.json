@@ -1,0 +1,42 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/fixed-point-declaration",
+  "title": "A fixed point variable can be declared",
+  "capability": "types.fixed-point",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Fixed point numbers \"can be declared, but cannot be assigned to or from\". The contract declares one and otherwise returns 1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fixed-point-declaration.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no fixed point type. Solidity cannot use one either, so only the declaration is unmatched."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "ok()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/require-without-message",
+  "title": "require(condition) reverts without data and undoes state",
+  "capability": "types.globals.error-handling",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "require(bool) \"will revert without any data (not even an error selector)\". A failed call undoes its earlier write, so the slot keeps 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "require-without-message.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "require-without-message.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    }
+  ]
+}

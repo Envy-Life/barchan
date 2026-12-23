@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/transient-initializer",
+  "title": "A transient variable cannot have an initial value",
+  "capability": "contracts.transient-storage",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Transient variables cannot be initialized in their declaration, because the value would be gone after the creation transaction. DeclarationTypeChecker.cpp reports 9825.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "transient-initializer.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan state is persistent only; it has no transient storage (DATA3)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9825"
+  }
+}

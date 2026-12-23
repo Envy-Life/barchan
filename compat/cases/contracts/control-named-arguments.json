@@ -1,0 +1,43 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-named-arguments",
+  "title": "Named arguments may be given in any order",
+  "capability": "contracts.control.named-arguments",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "f({amount: 2, key: 3}) binds by name, so key is 3 and amount is 2, and 10 * key + amount is 32. Positional order would give 23.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-named-arguments.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Function, item and extern calls take their arguments by position; only the fields of a struct and of its literal are named (LANG2)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "g()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "32"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

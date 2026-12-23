@@ -1,0 +1,50 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/events-indexed-string",
+  "title": "An indexed string is stored as its hash",
+  "capability": "contracts.events",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "For an indexed reference type the topic is the keccak256 hash of the data, here of the five bytes \"hello\" without padding or length. The non-indexed string is ABI-encoded in the data.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "events-indexed-string.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Event fields are single words; strings and bytes are DATA2."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fire()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "topics": [
+              "0x8cb173b152503e81ba6b4e17efd6951c58dfe54d89b5d7172fee5e63d16c3164",
+              "0x1c8aff950685c2ed4bc3174f3472287b56d9517b9c948127319a09a7a36deac8"
+            ],
+            "data": "0x00000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000005776f726c64000000000000000000000000000000000000000000000000000000"
+          }
+        ]
+      }
+    }
+  ]
+}

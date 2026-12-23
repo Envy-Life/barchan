@@ -1,0 +1,16 @@
+// external becomes public, nonpayable becomes view, and view becomes pure.
+
+abstract contract Base {
+    storage total: uint256;
+
+    constructor() { total = 5; }
+
+    fn a() external virtual -> uint256 { total = 99; return 1; }
+    fn b() external view virtual -> uint256 { return total; }
+}
+
+contract C is Base {
+    fn a() public view override -> uint256 { return total + 15; }
+    fn b() public pure override -> uint256 { return 2; }
+    fn both() external view -> uint256 { return a() + b(); }
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/fixed-point-assignment",
+  "title": "A fixed point variable cannot be assigned",
+  "capability": "types.fixed-point",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Fixed point numbers cannot be assigned to or from. 1.5 is representable, so the type checker accepts it and code generation stops with \"Not yet implemented - FixedPointType\" (CompilerUtils.cpp), which CompilerStack.cpp reports as 1834.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fixed-point-assignment.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no fixed point type, so a program is refused only because the name is unknown."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "1834"
+  }
+}

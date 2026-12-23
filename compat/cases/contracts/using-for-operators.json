@@ -1,0 +1,84 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/using-for-operators",
+  "title": "A global directive defines operators on a user-defined value type",
+  "capability": "contracts.using-for",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The + on Fixed calls add, which adds the wrapped values, and == calls eq. sum(30, 12) is 42, and same(4, 4) is true while same(4, 5) is false.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "using-for-operators.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has no user-defined value types and no user-defined operators; LANG3 built neither."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "sum(uint256,uint256)",
+      "args": [
+        "30",
+        "12"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "42"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "same(uint256,uint256)",
+      "args": [
+        "4",
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "same(uint256,uint256)",
+      "args": [
+        "4",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            false
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

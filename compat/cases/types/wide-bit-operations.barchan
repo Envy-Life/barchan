@@ -1,0 +1,5 @@
+contract C {
+    fn bits(x: uint256, y: uint256) external pure -> (uint256, uint256, uint256, uint256) {
+        return (x & y, x | y, x ^ y, ~x);
+    }
+}

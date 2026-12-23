@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/abstract-instantiation",
+  "title": "An abstract contract cannot be created with new",
+  "capability": "contracts.abstract",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Abstract contracts cannot be instantiated. TypeChecker.cpp reports TypeError 4614 for the new expression.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "abstract-instantiation.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has abstract contracts, but no contract can create another, so there is no `new` to refuse (EVM3)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "4614"
+  }
+}

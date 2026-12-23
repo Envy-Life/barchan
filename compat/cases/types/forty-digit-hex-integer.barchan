@@ -1,0 +1,6 @@
+contract C {
+    fn f() external pure -> uint256 {
+        let x: uint256 = 0xdCad3a6d3569DF655070DEd06cb7A1b2Ccd1D3AF;
+        return x;
+    }
+}

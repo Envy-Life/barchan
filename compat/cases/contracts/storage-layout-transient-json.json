@@ -1,0 +1,83 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-transient-json",
+  "title": "transientStorageLayout is separate from storageLayout",
+  "capability": "contracts.storage-layout.transient",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Transient variables have their own layout from slot 0: x fills slot 0, then y and z share slot 1 at offsets 0 and 20. The one persistent variable is at slot 0 of storageLayout.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-transient-json.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan state is persistent only; it has no transient storage (DATA3)."
+      }
+    }
+  },
+  "outputs": [
+    {
+      "of": "C",
+      "pointer": "/transientStorageLayout/storage/0/label",
+      "equals": "x"
+    },
+    {
+      "of": "C",
+      "pointer": "/transientStorageLayout/storage/0/slot",
+      "equals": "0"
+    },
+    {
+      "of": "C",
+      "pointer": "/transientStorageLayout/storage/0/offset",
+      "equals": 0
+    },
+    {
+      "of": "C",
+      "pointer": "/transientStorageLayout/storage/1/label",
+      "equals": "y"
+    },
+    {
+      "of": "C",
+      "pointer": "/transientStorageLayout/storage/1/slot",
+      "equals": "1"
+    },
+    {
+      "of": "C",
+      "pointer": "/transientStorageLayout/storage/1/offset",
+      "equals": 0
+    },
+    {
+      "of": "C",
+      "pointer": "/transientStorageLayout/storage/2/label",
+      "equals": "z"
+    },
+    {
+      "of": "C",
+      "pointer": "/transientStorageLayout/storage/2/slot",
+      "equals": "1"
+    },
+    {
+      "of": "C",
+      "pointer": "/transientStorageLayout/storage/2/offset",
+      "equals": 20
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/0/label",
+      "equals": "stored"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/0/slot",
+      "equals": "0"
+    },
+    {
+      "of": "C",
+      "pointer": "/storageLayout/storage/0/offset",
+      "equals": 0
+    }
+  ]
+}

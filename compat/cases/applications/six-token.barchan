@@ -1,0 +1,5 @@
+import { ConfiguredToken } from "configured-token.barchan";
+
+contract SixToken is ConfiguredToken {
+    constructor(holder: address, whole: uint256) ConfiguredToken(6, 1e6, holder, whole) {}
+}

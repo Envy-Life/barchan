@@ -1,0 +1,96 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/reentrancy-storage-lock",
+  "title": "A storage lock rejects reentry, caught or not",
+  "capability": "contracts.control.reentrancy",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "enter sets the lock before it calls the peer. The Forward peer calls enter again, whose require fails with empty data; the failure propagates and everything rolls back. The Catch peer swallows the same failure in try/catch and records it, so the outer call completes once: count in slot 1 is 1, the lock in slot 0 is false again and the peer's caught flag is set. Each peer reenters only once, so without the lock the inner call would succeed: the first transaction would not revert, and the caught flag would stay false.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "reentrancy-storage-lock.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "reentrancy-storage-lock.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Forward": {
+      "reference": {
+        "source": "reentrancy-storage-lock.sol",
+        "contract": "Forward"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "Catch": {
+      "reference": {
+        "source": "reentrancy-storage-lock.sol",
+        "contract": "Catch"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Forward",
+      "from": "a"
+    },
+    {
+      "deploy": "Catch",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "enter(address)",
+      "args": [
+        "@Forward"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "enter(address)",
+      "args": [
+        "@Catch"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          },
+          "Catch": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+// The access policy, and a second role that widens it.
+
+interface IOwned {
+    fn owner() external view -> address;
+    fn transferOwnership(next: address) external;
+}
+
+abstract contract Owned is IOwned {
+    storage private admin: address;
+    event OwnerSet(next: address indexed);
+
+    constructor(first: address) {
+        require(first != address(0));
+        admin = first;
+        emit OwnerSet(first);
+    }
+
+    fn owner() public view -> address { return admin; }
+    fn allowed(who: address) internal view virtual -> bool { return who == admin; }
+    fn only_allowed() internal view { require(allowed(caller)); }
+
+    fn transferOwnership(next: address) public virtual {
+        require(caller == admin);
+        require(next != address(0));
+        admin = next;
+        emit OwnerSet(next);
+    }
+}
+
+abstract contract Guarded is Owned {
+    storage private agent: address;
+    storage private level: uint256;
+    event GuardianSet(next: address indexed);
+
+    constructor(first: address) { appoint(first); }
+
+    fn appoint(next: address) internal {
+        agent = next;
+        emit GuardianSet(next);
+    }
+
+    fn allowed(who: address) internal view virtual override -> bool {
+        return super.allowed(who) || who == agent;
+    }
+
+    fn guardian() external view -> address { return agent; }
+    fn paused() public view -> uint256 { return level; }
+
+    fn setPaused(next: uint256) external {
+        only_allowed();
+        level = next;
+    }
+}

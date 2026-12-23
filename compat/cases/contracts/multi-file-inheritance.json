@@ -1,0 +1,777 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/multi-file-inheritance",
+  "title": "A vault with six contracts in three files keeps its policy, hooks, fees and construction order",
+  "capability": "contracts.inheritance",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The order of the contracts is Owned, Guarded, Ledger, Taxed, Loyalty, Vault. So admin is in slot 0, guardian in 1, paused in 2, total in 3, balances in 4, the rate in 5 and the loyal flags in 6, and the constructors log in that order although Vault lists them backwards. The fee is a flat 2 from Ledger plus 10 percent from Taxed, so 200 costs 22. fee in Vault exempts the owner, then runs Loyalty, which halves the rest: a loyal sender pays (2 + 10) / 2 = 6 on 100, where the other order would give 2 / 2 + 10 = 11. allowed runs Guarded and then Owned, so the guardian may pause and set flags, but transferOwnership checks the owner alone. After it the guardian is the zero address and fees go to the new owner. The three balances of the first vault add up to 1000 after every step. In a second vault of 10^6 the rate is exactly 100 percent. A loyal sender of 10001 pays (2 + 10001) / 2 = 5001, which leaves 5000 for c and 980000 + 5001 for the owner.",
+  "components": {
+    "Vault": {
+      "reference": {
+        "source": "multi-file-inheritance.sol",
+        "contract": "Vault"
+      },
+      "barchan": {
+        "program": "multi-file-inheritance.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "note": "Vault rejects a rate above 100 percent after every base constructor has run.",
+      "deploy": "Vault",
+      "from": "a",
+      "args": [
+        "@a",
+        "@b",
+        "1000",
+        "10001"
+      ],
+      "types": "(address,address,uint256,uint256)",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "note": "Owned rejects the zero address.",
+      "deploy": "Vault",
+      "from": "a",
+      "args": [
+        "0x0000000000000000000000000000000000000000",
+        "@b",
+        "1000",
+        "1000"
+      ],
+      "types": "(address,address,uint256,uint256)",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "deploy": "Vault",
+      "from": "a",
+      "args": [
+        "@a",
+        "@b",
+        "1000",
+        "1000"
+      ],
+      "types": "(address,address,uint256,uint256)",
+      "expect": {
+        "status": "success",
+        "logs": [
+          {
+            "emitter": "Vault",
+            "event": "OwnerSet(address indexed)",
+            "args": [
+              "@a"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "GuardianSet(address indexed)",
+            "args": [
+              "@b"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "0x0000000000000000000000000000000000000000",
+              "@a",
+              "1000"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "RateSet(uint256)",
+            "args": [
+              "1000"
+            ]
+          }
+        ],
+        "storage": {
+          "Vault": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000002222222211111111111111111111111111111111",
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000003": "0x00000000000000000000000000000000000000000000000000000000000003e8",
+            "0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000005": "0x00000000000000000000000000000000000000000000000000000000000003e8",
+            "0x0000000000000000000000000000000000000000000000000000000000000006": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x00000000000000000000000000000000000000000000000000000000000003e8",
+            "0x9f7819f470f2b699656b241cebc3bc4c3b7b82a23abb44c11e106ffa67cf7c35": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x2304083d68c7d33046392ec6fa7c5c71c4c717ce12cf7e813339106d2dfd8e0b": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "note": "The owner pays no fee.",
+      "call": "Vault",
+      "from": "a",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@b",
+        "500"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@a",
+              "@b",
+              "500"
+            ]
+          }
+        ],
+        "storage": {
+          "Vault": {
+            "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x00000000000000000000000000000000000000000000000000000000000001f4",
+            "0x9f7819f470f2b699656b241cebc3bc4c3b7b82a23abb44c11e106ffa67cf7c35": "0x00000000000000000000000000000000000000000000000000000000000001f4",
+            "0x2304083d68c7d33046392ec6fa7c5c71c4c717ce12cf7e813339106d2dfd8e0b": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "b",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@c",
+        "200"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "22"
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@b",
+              "@a",
+              "22"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@b",
+              "@c",
+              "178"
+            ]
+          }
+        ],
+        "storage": {
+          "Vault": {
+            "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x000000000000000000000000000000000000000000000000000000000000020a",
+            "0x9f7819f470f2b699656b241cebc3bc4c3b7b82a23abb44c11e106ffa67cf7c35": "0x000000000000000000000000000000000000000000000000000000000000012c",
+            "0x2304083d68c7d33046392ec6fa7c5c71c4c717ce12cf7e813339106d2dfd8e0b": "0x00000000000000000000000000000000000000000000000000000000000000b2"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "c",
+      "signature": "setLoyal(address,bool)",
+      "args": [
+        "@c",
+        true
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "Vault": {
+            "0x5bb89236be00c33d588afe45337d99ef9fd5df4d9489061d33403d529559f4b8": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "note": "The guardian passes the widened policy.",
+      "call": "Vault",
+      "from": "b",
+      "signature": "setLoyal(address,bool)",
+      "args": [
+        "@c",
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "Vault": {
+            "0x5bb89236be00c33d588afe45337d99ef9fd5df4d9489061d33403d529559f4b8": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "c",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@b",
+        "100"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "6"
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@c",
+              "@a",
+              "6"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@c",
+              "@b",
+              "94"
+            ]
+          }
+        ],
+        "storage": {
+          "Vault": {
+            "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x0000000000000000000000000000000000000000000000000000000000000210",
+            "0x9f7819f470f2b699656b241cebc3bc4c3b7b82a23abb44c11e106ffa67cf7c35": "0x000000000000000000000000000000000000000000000000000000000000018a",
+            "0x2304083d68c7d33046392ec6fa7c5c71c4c717ce12cf7e813339106d2dfd8e0b": "0x000000000000000000000000000000000000000000000000000000000000004e"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "b",
+      "signature": "setPaused(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "Vault": {
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "c",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@b",
+        "10"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "Vault": {
+            "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x0000000000000000000000000000000000000000000000000000000000000210",
+            "0x9f7819f470f2b699656b241cebc3bc4c3b7b82a23abb44c11e106ffa67cf7c35": "0x000000000000000000000000000000000000000000000000000000000000018a",
+            "0x2304083d68c7d33046392ec6fa7c5c71c4c717ce12cf7e813339106d2dfd8e0b": "0x000000000000000000000000000000000000000000000000000000000000004e"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "a",
+      "signature": "setPaused(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "Vault": {
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "note": "The base hook still runs.",
+      "call": "Vault",
+      "from": "c",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "0x0000000000000000000000000000000000000000",
+        "10"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "Vault": {
+            "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x0000000000000000000000000000000000000000000000000000000000000210",
+            "0x9f7819f470f2b699656b241cebc3bc4c3b7b82a23abb44c11e106ffa67cf7c35": "0x000000000000000000000000000000000000000000000000000000000000018a",
+            "0x2304083d68c7d33046392ec6fa7c5c71c4c717ce12cf7e813339106d2dfd8e0b": "0x000000000000000000000000000000000000000000000000000000000000004e"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "b",
+      "signature": "transferOwnership(address)",
+      "args": [
+        "@b"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "Vault": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000002222222211111111111111111111111111111111"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "a",
+      "signature": "transferOwnership(address)",
+      "args": [
+        "0x0000000000000000000000000000000000000000"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "Vault": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000002222222211111111111111111111111111111111"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "a",
+      "signature": "transferOwnership(address)",
+      "args": [
+        "@c"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "Vault",
+            "event": "OwnerSet(address indexed)",
+            "args": [
+              "@c"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "GuardianSet(address indexed)",
+            "args": [
+              "0x0000000000000000000000000000000000000000"
+            ]
+          }
+        ],
+        "storage": {
+          "Vault": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000003333333333333333333333333333333333333333",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "b",
+      "signature": "setPaused(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "Vault": {
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "a",
+      "signature": "setPaused(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "Vault": {
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "a",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@b",
+        "100"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "12"
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@a",
+              "@c",
+              "12"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@a",
+              "@b",
+              "88"
+            ]
+          }
+        ],
+        "storage": {
+          "Vault": {
+            "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x00000000000000000000000000000000000000000000000000000000000001ac",
+            "0x9f7819f470f2b699656b241cebc3bc4c3b7b82a23abb44c11e106ffa67cf7c35": "0x00000000000000000000000000000000000000000000000000000000000001e2",
+            "0x2304083d68c7d33046392ec6fa7c5c71c4c717ce12cf7e813339106d2dfd8e0b": "0x000000000000000000000000000000000000000000000000000000000000005a"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "c",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@b",
+        "91"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11",
+        "storage": {
+          "Vault": {
+            "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x00000000000000000000000000000000000000000000000000000000000001ac",
+            "0x9f7819f470f2b699656b241cebc3bc4c3b7b82a23abb44c11e106ffa67cf7c35": "0x00000000000000000000000000000000000000000000000000000000000001e2",
+            "0x2304083d68c7d33046392ec6fa7c5c71c4c717ce12cf7e813339106d2dfd8e0b": "0x000000000000000000000000000000000000000000000000000000000000005a"
+          }
+        }
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "c",
+      "signature": "setPaused(uint256)",
+      "args": [
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "Vault": {
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000007"
+          }
+        },
+        "views": [
+          {
+            "of": "Vault",
+            "signature": "owner()",
+            "args": [],
+            "returns": {
+              "types": "(address)",
+              "values": [
+                "@c"
+              ]
+            }
+          },
+          {
+            "of": "Vault",
+            "signature": "guardian()",
+            "args": [],
+            "returns": {
+              "types": "(address)",
+              "values": [
+                "0x0000000000000000000000000000000000000000"
+              ]
+            }
+          },
+          {
+            "of": "Vault",
+            "signature": "paused()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "7"
+              ]
+            }
+          },
+          {
+            "of": "Vault",
+            "signature": "total()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "Vault",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "482"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "deploy": "Vault",
+      "from": "a",
+      "args": [
+        "@a",
+        "@b",
+        "1000000",
+        "10000"
+      ],
+      "types": "(address,address,uint256,uint256)",
+      "expect": {
+        "status": "success",
+        "logs": [
+          {
+            "emitter": "Vault",
+            "event": "OwnerSet(address indexed)",
+            "args": [
+              "@a"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "GuardianSet(address indexed)",
+            "args": [
+              "@b"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "0x0000000000000000000000000000000000000000",
+              "@a",
+              "1000000"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "RateSet(uint256)",
+            "args": [
+              "10000"
+            ]
+          }
+        ]
+      },
+      "note": "A rate of exactly 100 percent is allowed."
+    },
+    {
+      "call": "Vault",
+      "from": "a",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@b",
+        "20000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@a",
+              "@b",
+              "20000"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "a",
+      "signature": "setLoyal(address,bool)",
+      "args": [
+        "@b",
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "output": "0x",
+        "logs": []
+      }
+    },
+    {
+      "call": "Vault",
+      "from": "b",
+      "signature": "transfer(address,uint256)",
+      "args": [
+        "@c",
+        "10001"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5001"
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@b",
+              "@a",
+              "5001"
+            ]
+          },
+          {
+            "emitter": "Vault",
+            "event": "Transfer(address indexed,address indexed,uint256)",
+            "args": [
+              "@b",
+              "@c",
+              "5000"
+            ]
+          }
+        ],
+        "views": [
+          {
+            "of": "Vault",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "985001"
+              ]
+            }
+          },
+          {
+            "of": "Vault",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "9999"
+              ]
+            }
+          },
+          {
+            "of": "Vault",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@c"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "5000"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

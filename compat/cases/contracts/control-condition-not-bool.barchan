@@ -1,0 +1,6 @@
+contract C {
+    fn f(x: uint256) external pure -> uint256 {
+        if x { return 1; }
+        return 0;
+    }
+}

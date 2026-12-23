@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overloading-ambiguous-literal",
+  "title": "A call that matches two overloads is rejected",
+  "capability": "contracts.overloading.resolution",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "50 converts implicitly to both uint8 and uint256, so the call has no unique candidate. This is the reference manual's example, TypeError 4487.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overloading-ambiguous-literal.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Two functions of a Barchan contract cannot share a name, in a declaration or in a program (DATA1)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "4487"
+  }
+}

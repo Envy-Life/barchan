@@ -1,0 +1,31 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc721-receiver-callback",
+  "title": "ERC-721 safe transfer calls the receiver with the operator, owner, token and data",
+  "capability": "applications.erc721",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "EIP-721: safeTransferFrom moves the token, emits Transfer, then calls onERC721Received(operator, from, tokenId, data) on a contract recipient and accepts only 0x150b7a02. The four-argument form passes its data on and the three-argument form passes \"\". The receiver logs what it was told, so its log follows Transfer. In the second transfer b is the operator and a the owner. An approval is spent by its transfer. The EIP-165 identifiers are the ones EIP-721 states; 0xffffffff is never supported.",
+  "components": {
+    "Token": {
+      "reference": {"source": "collectible.sol", "contract": "Collectible"},
+      "gap": {"status": "missing", "reason": "ERC-721 is LIB2. Its safe transfers need dynamic bytes (DATA2) and a call to the recipient (EVM2), which programs lack. erc721-without-callbacks covers the rest."}
+    },
+    "Receiver": {
+      "reference": {"source": "collectible.sol", "contract": "CollectibleReceiver"},
+      "barchan": {"reference": true}
+    }
+  },
+  "steps": [
+    {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Receiver", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "7"]}]}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "8"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "8"]}]}},
+    {"call": "Token", "from": "a", "signature": "safeTransferFrom(address,address,uint256,bytes)", "args": ["@a", "@Receiver", "7", "0xbeef"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@Receiver", "7"]}, {"emitter": "Receiver", "event": "Received(address,address,address,uint256,bytes)", "args": ["@Token", "@a", "@a", "7", "0xbeef"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@Receiver"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Receiver"], "returns": {"types": "(uint256)", "values": ["1"]}}]}},
+    {"call": "Token", "from": "a", "signature": "approve(address,uint256)", "args": ["@b", "8"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Approval(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@b", "8"]}]}},
+    {"call": "Token", "from": "b", "signature": "safeTransferFrom(address,address,uint256)", "args": ["@a", "@Receiver", "8"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@Receiver", "8"]}, {"emitter": "Receiver", "event": "Received(address,address,address,uint256,bytes)", "args": ["@Token", "@b", "@a", "8", "0x"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["8"], "returns": {"types": "(address)", "values": ["@Receiver"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Receiver"], "returns": {"types": "(uint256)", "values": ["2"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["8"], "returns": {"types": "(address)", "values": ["0x0000000000000000000000000000000000000000"]}}]}},
+    {"view": "Token", "from": "a", "signature": "supportsInterface(bytes4)", "args": ["0x01ffc9a7"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": []}},
+    {"view": "Token", "from": "a", "signature": "supportsInterface(bytes4)", "args": ["0x80ac58cd"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": []}},
+    {"view": "Token", "from": "a", "signature": "supportsInterface(bytes4)", "args": ["0xffffffff"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [false]}, "logs": []}}
+  ]
+}

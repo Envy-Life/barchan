@@ -1,0 +1,88 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-stricter-inherited",
+  "title": "An override may turn external into public and make mutability stricter",
+  "capability": "contracts.inheritance.overriding",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "a goes from nonpayable to view and b from view to pure, and both from external to public, so both() may call them internally. total stays 5, because the overriding a does not run the write of 99: a() = 5 + 15 = 20, b() = 2 and both() = 22. A transaction to a() leaves slot 0 at 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overriding-stricter-inherited.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "overriding-stricter-inherited.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "expect": {
+        "status": "success",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "a()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "20"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "b()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "both()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "22"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

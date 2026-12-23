@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/base-constructor-arguments-missing",
+  "title": "A contract that omits base arguments must be abstract",
+  "capability": "contracts.inheritance.base-arguments",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Base needs one argument and C supplies none, so C must be abstract. ContractLevelChecker.cpp reports TypeError 3415.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "base-constructor-arguments-missing.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "base-constructor-arguments-missing.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "3415",
+    "barchan": "`C` gives no constructor arguments to `Base`"
+  }
+}

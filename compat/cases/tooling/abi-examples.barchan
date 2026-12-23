@@ -1,0 +1,7 @@
+// The one function of the ABI specification's Foo whose parameters are all value types.
+
+contract Foo {
+    fn baz(x: uint32, y: bool) external pure -> bool {
+        return x > 32 || y;
+    }
+}

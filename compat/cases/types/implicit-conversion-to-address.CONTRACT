@@ -1,0 +1,3 @@
+pure f(x: uint256) -> (address) {
+    return x
+}

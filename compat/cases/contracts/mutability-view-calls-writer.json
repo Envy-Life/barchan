@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/mutability-view-calls-writer",
+  "title": "A view function cannot call a function that writes",
+  "capability": "contracts.mutability.view",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Calling a function that is not view or pure counts as modifying the state, so a view function may not do it. ViewPureChecker.cpp reports TypeError 8961.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mutability-view-calls-writer.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "mutability-view-calls-writer.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "8961",
+    "barchan": "calls `store`, which is neither `view` nor `pure`"
+  }
+}

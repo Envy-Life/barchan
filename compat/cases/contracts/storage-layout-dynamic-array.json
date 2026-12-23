@@ -1,0 +1,76 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-dynamic-array",
+  "title": "A dynamic array keeps its length at the root and its data at the hash",
+  "capability": "contracts.storage-layout.dynamic-arrays",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "wide has its length in slot 0 and element i at keccak256(0) + i. narrow holds two uint128 per slot from keccak256(1), so its third element is alone in the second data slot. nested[1][6] of a uint24[][] at slot 2 is at keccak256(keccak256(2) + 1) + floor(6 / 10), byte offset 18. Popping wide shortens it and clears the element.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-dynamic-array.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A state field is one word or a mapping to one word, in declarations and in programs; dynamic arrays are DATA3."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002",
+            "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563": "0x000000000000000000000000000000000000000000000000000000000000000b",
+            "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e564": "0x000000000000000000000000000000000000000000000000000000000000000c",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000003",
+            "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf6": "0x0000000000000000000000000000000200000000000000000000000000000001",
+            "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf7": "0x0000000000000000000000000000000000000000000000000000000000000003",
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000002",
+            "0x405787fa12a823e0f2b7631cc41b3ba8828b3321ca811111fa75cd3aa3bb5ace": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x405787fa12a823e0f2b7631cc41b3ba8828b3321ca811111fa75cd3aa3bb5acf": "0x0000000000000000000000000000000000000000000000000000000000000007",
+            "0x2f2149d90beac0570c7f26368e4bc897ca24bba51b1a0f4960d358f764f11f31": "0x0000000000000000000000abcdef000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "drop()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563": "0x000000000000000000000000000000000000000000000000000000000000000b",
+            "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e564": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    }
+  ]
+}

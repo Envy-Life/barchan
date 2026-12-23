@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/same-name-state-and-event",
+  "title": "A state variable and an event cannot share a name",
+  "capability": "contracts.inheritance.same-name",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Both names are declared in the contract scope, where only overloads of one kind may repeat a name, so the second is DeclarationError 2333.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "same-name-state-and-event.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "same-name-state-and-event.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2333",
+    "barchan": "duplicate name `moved`: already declared at"
+  }
+}

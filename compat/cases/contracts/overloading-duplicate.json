@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overloading-duplicate",
+  "title": "An exact repeat of a function is refused, by Barchan because it refuses any repeated name",
+  "capability": "contracts.overloading",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Overloads need different parameter types, so an exact repeat is DeclarationError 1686. Barchan has no overloading and refuses every repeated function name, so this does not show that it compares parameters.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overloading-duplicate.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "overloading-duplicate.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "1686",
+    "barchan": "duplicate endpoint `f`"
+  }
+}

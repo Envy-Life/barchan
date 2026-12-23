@@ -1,0 +1,206 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/token-without-code",
+  "title": "A pool over an address without code takes no deposit",
+  "capability": "exchange.rollback",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "A call to an address without code succeeds with no data, so a pool that trusted it would credit a deposit that never came. The seed must revert: over (X, b) after X was pulled, which is undone, and over (b, X) at the first pull.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../tests/fixtures/pool/real-pool.txt"
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "token-without-code.SCENARIO",
+  "pins": [
+    {
+      "line": "seed P a 10 10",
+      "occurrence": 0,
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "0",
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "seed P a 10 10",
+      "occurrence": 1,
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "0",
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "totalShares()",
+            "args": [],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "P",
+            "signature": "sharesOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "X",
+            "signature": "allowance(address,address)",
+            "args": [
+              "@a",
+              "@P"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

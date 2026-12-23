@@ -1,0 +1,18 @@
+enum Mode { Off, On }
+
+library Math {
+    enum Rounding { Down, Up }
+}
+
+abstract contract Base {
+    enum Side { Buy, Sell }
+}
+
+contract Enums is Base {
+    fn pick(mode: Mode, rounding: Math.Rounding, side: Side, raw: uint8) external pure -> (Side, uint8) {
+        if mode == Mode.On && rounding == Math.Rounding.Up {
+            return (Side.Sell, raw);
+        }
+        return (side, raw);
+    }
+}

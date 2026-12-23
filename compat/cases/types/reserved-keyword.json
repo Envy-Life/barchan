@@ -1,0 +1,72 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/reserved-keyword",
+  "title": "A reserved keyword cannot be a name",
+  "capability": "types.globals.reserved-keywords",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "\"final\" is reserved, so it cannot name a variable. The parser wants an identifier token, and ParserBase.cpp reports an unexpected token as 2314. In Barchan it names a field, which keeps the 7 written to it.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "reserved-keyword.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "reserved-keyword.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2314"
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Barchan reserves only its own keywords and type names, so `final` is an ordinary name (docs/language.md, Differences from Solidity).",
+    "accepts": true
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "output": "0x",
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

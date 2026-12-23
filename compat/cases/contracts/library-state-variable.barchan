@@ -1,0 +1,7 @@
+// A library cannot have state variables.
+
+library L {
+    storage x: uint256;
+}
+
+contract C { }

@@ -1,0 +1,20 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/memory-layout-elements",
+  "title": "Memory gives each element a word where storage packs them",
+  "capability": "tooling.memory-layout",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Layout in memory: uint8[4] takes 1 slot in storage and 4 * 32 = 128 bytes in memory. The struct of two uint256 and two uint8 takes 3 slots and 128 bytes. A dynamic array adds a word for its length, so uint8[] of 3 takes 32 + 96 = 128. bytes are packed: 33 of them take a length and two words, 96. New objects start at the free memory pointer, which moves by exactly those sizes.",
+  "components": {
+    "C": {
+      "reference": {"source": "memory-layout.sol", "contract": "Layout"},
+      "gap": {"status": "missing", "reason": "Programs copy values and do not expose memory: they have no inline assembly, dynamic arrays or free memory pointer (DATA2, DATA3)."}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "C", "from": "a", "signature": "storageSlots()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256,uint256)", "values": ["1", "3"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "memoryBytes()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256,uint256,uint256,uint256)", "values": ["128", "128", "128", "96"]}, "logs": []}}
+  ]
+}

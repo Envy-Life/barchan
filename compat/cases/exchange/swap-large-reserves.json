@@ -1,0 +1,91 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/swap-large-reserves",
+  "title": "A swap beyond 64-bit amounts keeps full precision",
+  "capability": "exchange.swap",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "With d = x = 2^80 and y = 1997 the output is floor(997 * 2^80 * 1997 / (1000 * 2^80 + 997 * 2^80)) = 997 exactly, so the reserves become 2^81 and 1000. 1 X alone pays floor(997 * 1997 / (1000 * 2^80 + 997)) = 0, which is refused.",
+  "components": {
+    "X": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "Y": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    },
+    "P": {
+      "reference": {
+        "source": "../../../tests/fixtures/pool/ReferencePool.sol",
+        "contract": "ReferencePool"
+      },
+      "barchan": {
+        "example": "pool",
+        "mir": "../../../tests/fixtures/pool/real-pool.txt"
+      },
+      "oracle": "pool tokenX 0 tokenY 1 reserveX 2 reserveY 3 totalShares 4 shares 5"
+    }
+  },
+  "scenario": "swap-large-reserves.SCENARIO",
+  "pins": [
+    {
+      "line": "swap-x-for-y P a 1 0",
+      "expect": {
+        "status": "revert",
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "args": [],
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "1208925819614629174706176",
+                "1997"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "swap-x-for-y P a 1208925819614629174706176 997",
+      "expect": {
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "997"
+          ]
+        },
+        "views": [
+          {
+            "of": "P",
+            "signature": "reserves()",
+            "returns": {
+              "types": "(uint256,uint256)",
+              "values": [
+                "2417851639229258349412352",
+                "1000"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/token-trailing-calldata",
+  "title": "A transfer with one byte after its arguments",
+  "capability": "exchange.token",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "transfer(b, 25) of a supply of 100 leaves 75 and 25. The ABI decoder does not enforce strict mode, so Solidity ignores the extra byte of the second call and moves 25 more: 50 and 50. balanceOf[x] is at keccak256(x . 1).",
+  "components": {
+    "T": {
+      "reference": {"source": "../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"},
+      "barchan": {"example": "token", "mir": "../../../tests/fixtures/token/real-token.txt"}
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A `CONTRACT` endpoint takes calldata of exactly the declared length (RFC 0001, \"Rejecting trailing bytes is a deliberate choice\"), so the second transfer reverts with empty data and the balances stay at 75 and 25.",
+    "at": [
+      {"step": 2, "observable": "status", "observed": "revert"},
+      {"step": 2, "observable": "output", "observed": "0x"},
+      {"step": 2, "observable": "logs", "observed": []},
+      {"step": 2, "observable": "storage", "observed": {"T": {"0x8eec1c9afb183a84aac7003cf8e730bfb6385f6e43761d6425fba4265de3a9eb": "0x000000000000000000000000000000000000000000000000000000000000004b", "0x92de3e755af43b1d1a489beca0beeb2a6191bca906aef9604abef13e1e64d678": "0x0000000000000000000000000000000000000000000000000000000000000019"}}}
+    ]
+  },
+  "steps": [
+    {"deploy": "T", "from": "a", "types": "(address,uint256)", "args": ["@a", "100"], "expect": {"status": "success", "logs": [{"emitter": "T", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "100"]}]}},
+    {"call": "T", "from": "a", "calldata": "0xa9059cbb00000000000000000000000022222222111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000019", "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "T", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "25"]}], "storage": {"T": {"0x8eec1c9afb183a84aac7003cf8e730bfb6385f6e43761d6425fba4265de3a9eb": "0x000000000000000000000000000000000000000000000000000000000000004b", "0x92de3e755af43b1d1a489beca0beeb2a6191bca906aef9604abef13e1e64d678": "0x0000000000000000000000000000000000000000000000000000000000000019"}}}},
+    {"call": "T", "from": "a", "calldata": "0xa9059cbb00000000000000000000000022222222111111111111111111111111111111110000000000000000000000000000000000000000000000000000000000000019ff", "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "T", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@b", "25"]}], "storage": {"T": {"0x8eec1c9afb183a84aac7003cf8e730bfb6385f6e43761d6425fba4265de3a9eb": "0x0000000000000000000000000000000000000000000000000000000000000032", "0x92de3e755af43b1d1a489beca0beeb2a6191bca906aef9604abef13e1e64d678": "0x0000000000000000000000000000000000000000000000000000000000000032"}}}}
+  ]
+}

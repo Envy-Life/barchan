@@ -1,0 +1,82 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/destructuring-assignment-order",
+  "title": "A tuple assignment stores its components in an order of the compiler's choice",
+  "capability": "contracts.control.destructuring",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The order of the stores is not specified, and it shows only if two components name one variable. 0.8.30 stores the last component first, so the first one stays: last(3, 8) is 3. Barchan stores left to right, so the last one stays: 8.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "destructuring-assignment-order.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "destructuring-assignment-order.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A tuple assignment stores left to right (docs/language.md, Differences from Solidity), so the second value stays.",
+    "at": [
+      {
+        "step": 1,
+        "observable": "output",
+        "observed": {
+          "returns": {
+            "types": "(uint256)",
+            "values": [
+              "8"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "last(uint256,uint256)",
+      "args": [
+        "3",
+        "8"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "last(uint256,uint256)",
+      "args": [
+        "6",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "6"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/shift-by-signed",
+  "title": "Shifting by a signed amount",
+  "capability": "types.integers.shifts",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The right operand of a shift must be unsigned; a signed one is a compilation error. TypeChecker.cpp reports a built-in binary operator that does not apply to its operands as 2271.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "shift-by-signed.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "shift-by-signed.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "2271",
+    "barchan": "a shift amount must be an unsigned integer, not `int256`"
+  }
+}

@@ -1,0 +1,87 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/string-literals",
+  "title": "Escapes, concatenation and bytes32 conversion",
+  "capability": "types.string-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The reference's example is ten bytes: newline 0a, 22, 27, 5c, then abcdef, the escaped newline adding nothing. \"foo\" \"bar\" equals \"foobar\". As bytes32 the literal is its raw bytes, padded on the right. \\x41 is A and \\u00e9 is c3a9 in UTF-8.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "string-literals.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) and no string literal."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "escaped()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes)",
+          "values": [
+            "0x0a22275c616263646566"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "joined()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(string)",
+          "values": [
+            "foobar"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "word()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes32)",
+          "values": [
+            "0x737472696e676c69746572616c00000000000000000000000000000000000000"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "codes()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes)",
+          "values": [
+            "0x41c3a9"
+          ]
+        }
+      }
+    }
+  ]
+}

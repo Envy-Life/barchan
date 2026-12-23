@@ -1,0 +1,87 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/msg-sender",
+  "title": "msg.sender is the immediate caller",
+  "capability": "types.globals.msg-sender",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "msg.sender is the sender of the current call. A direct call sees the account; a call through Forwarder sees Forwarder, not the account that started the transaction.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "msg-sender.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "msg-sender.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    },
+    "Forwarder": {
+      "reference": {
+        "source": "msg-sender.sol",
+        "contract": "Forwarder"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Forwarder",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "whoami()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@a"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "b",
+      "signature": "whoami()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@b"
+          ]
+        }
+      }
+    },
+    {
+      "view": "Forwarder",
+      "from": "a",
+      "signature": "ask(address)",
+      "args": [
+        "@C"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@Forwarder"
+          ]
+        }
+      }
+    }
+  ]
+}

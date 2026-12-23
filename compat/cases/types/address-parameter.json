@@ -1,0 +1,86 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-parameter",
+  "title": "An address is a 20-byte ABI value",
+  "capability": "types.address",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "address holds 20 bytes. The largest one, 2^160 - 1, round-trips. A word with bit 160 set is no address, so the decoder rejects it without a Panic code. Selector of echo(address) is taken from its signature.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-parameter.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "address-parameter.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "echo(address)",
+      "args": [
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@b"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "echo(address)",
+      "args": [
+        "0x0000000000000000000000000000000000000000"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "0x0000000000000000000000000000000000000000"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "echo(address)",
+      "args": [
+        "0xffffffffffffffffffffffffffffffffffffffff"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "0xffffffffffffffffffffffffffffffffffffffff"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x2ffdbf1a0000000000000000000000010000000000000000000000000000000000000000",
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

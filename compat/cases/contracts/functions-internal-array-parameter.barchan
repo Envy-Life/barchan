@@ -1,0 +1,9 @@
+contract C {
+    fn f(a: uint256, b: uint256) external pure -> uint256 {
+        return weigh([a, b]);
+    }
+
+    fn weigh(values: [uint256; 2]) internal pure -> uint256 {
+        return values[0] * 10 + values[1];
+    }
+}

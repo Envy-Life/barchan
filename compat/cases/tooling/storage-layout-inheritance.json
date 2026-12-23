@@ -1,0 +1,54 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/storage-layout-inheritance",
+  "title": "The storage layout starts with the most base contract, or at a chosen base slot",
+  "capability": "tooling.storage-layout",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Layout of state variables: variables follow the linearized inheritance order from the most base contract, so Base comes before Middle and Derived, and contracts may share a slot. second takes byte 0 of slot 1, third bytes 1-20 and fourth byte 21; fifth needs slot 2. The `contract` field names the most derived contract. Based starts at 0xabc = 2748.",
+  "components": {
+    "Derived": {
+      "reference": {"source": "layout-inheritance.sol", "contract": "Derived"},
+      "gap": {"status": "missing", "reason": "Programs have inheritance, but every field takes a whole slot (DATA3). contracts/storage-layout-inherited-json covers inherited fields of full width."}
+    },
+    "Based": {
+      "reference": {"source": "layout-inheritance.sol", "contract": "Based"},
+      "gap": {"status": "missing", "reason": "CONTRACT fields can start at any slot, as storage-layout-base-slot shows, but it has no packed uint8 fields (DATA3)."}
+    }
+  },
+  "outputs": [
+    {"of": "Derived", "pointer": "/storageLayout/storage/0/label", "equals": "first"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/0/slot", "equals": "0"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/0/offset", "equals": 0},
+    {"of": "Derived", "pointer": "/storageLayout/storage/0/type", "equals": "t_uint256"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/1/label", "equals": "second"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/1/slot", "equals": "1"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/1/offset", "equals": 0},
+    {"of": "Derived", "pointer": "/storageLayout/storage/1/type", "equals": "t_uint8"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/2/label", "equals": "third"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/2/slot", "equals": "1"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/2/offset", "equals": 1},
+    {"of": "Derived", "pointer": "/storageLayout/storage/2/type", "equals": "t_address"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/3/label", "equals": "fourth"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/3/slot", "equals": "1"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/3/offset", "equals": 21},
+    {"of": "Derived", "pointer": "/storageLayout/storage/3/type", "equals": "t_bool"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/4/label", "equals": "fifth"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/4/slot", "equals": "2"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/4/offset", "equals": 0},
+    {"of": "Derived", "pointer": "/storageLayout/storage/4/type", "equals": "t_uint256"},
+    {"of": "Derived", "pointer": "/storageLayout/storage/0/contract", "equals": "layout-inheritance.sol:Derived"},
+    {"of": "Based", "pointer": "/storageLayout/storage/0/label", "equals": "first"},
+    {"of": "Based", "pointer": "/storageLayout/storage/0/slot", "equals": "2748"},
+    {"of": "Based", "pointer": "/storageLayout/storage/0/offset", "equals": 0},
+    {"of": "Based", "pointer": "/storageLayout/storage/0/type", "equals": "t_uint256"},
+    {"of": "Based", "pointer": "/storageLayout/storage/1/label", "equals": "second"},
+    {"of": "Based", "pointer": "/storageLayout/storage/1/slot", "equals": "2749"},
+    {"of": "Based", "pointer": "/storageLayout/storage/1/offset", "equals": 0},
+    {"of": "Based", "pointer": "/storageLayout/storage/1/type", "equals": "t_uint8"},
+    {"of": "Based", "pointer": "/storageLayout/storage/2/label", "equals": "third"},
+    {"of": "Based", "pointer": "/storageLayout/storage/2/slot", "equals": "2749"},
+    {"of": "Based", "pointer": "/storageLayout/storage/2/offset", "equals": 1},
+    {"of": "Based", "pointer": "/storageLayout/storage/2/type", "equals": "t_uint8"}
+  ]
+}

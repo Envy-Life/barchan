@@ -1,0 +1,75 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-widen-visibility",
+  "title": "An override may turn external into public and nonpayable into view or pure",
+  "capability": "contracts.inheritance.overriding",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The mutability may become stricter: nonpayable to view and view to pure. external may become public. The derived bodies run even when the call goes through the base type, so via() returns 20 + 2 = 22, and total() is the overriding state variable's getter, 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overriding-widen-visibility.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program overrides functions this way, but it cannot call itself through a base type (EVM2) or override a function with a public state variable (DATA3). contracts/overriding-stricter-inherited covers the overriding rules."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "via()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "22"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "total()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "a()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "20"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

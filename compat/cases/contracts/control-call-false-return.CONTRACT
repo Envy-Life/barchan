@@ -1,0 +1,11 @@
+extern transfer(to: address, value: uint256) -> (bool)
+storage paid: uint256 @ 0
+event Paid(value: uint256)
+
+nonpayable pay(token: address, to: address, value: uint256) -> (bool) {
+    paid = value
+    let ok = token.transfer(to, value)
+    require ok == true
+    emit Paid(value)
+    return ok
+}

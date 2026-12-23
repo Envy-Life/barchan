@@ -1,0 +1,96 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-conversions",
+  "title": "Explicit address conversions and ordering",
+  "capability": "types.address",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The reference gives both truncations of 0x111122223333444455556666777788889999AAAABBBBCCCCDDDDEEEEFFFFCCCC: through bytes20 keeps the first 20 bytes, through uint160 the last 20. Addresses order as uint160 values, so 0x1111… < 0x2222…, and payable(0) is valid.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-conversions.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Only the last function is missing: there is no payable address type to convert to (EVM1). types/address-conversions-by-cast covers the other two and address(0)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "truncate(bytes32)",
+      "args": [
+        "0x111122223333444455556666777788889999aaaabbbbccccddddeeeeffffcccc"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address,address)",
+          "values": [
+            "0x111122223333444455556666777788889999aaaa",
+            "0x777788889999aaaabbbbccccddddeeeeffffcccc"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(address,address)",
+      "args": [
+        "@a",
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "less(address,address)",
+      "args": [
+        "@b",
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "false"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "zero()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "0x0000000000000000000000000000000000000000"
+          ]
+        }
+      }
+    }
+  ]
+}

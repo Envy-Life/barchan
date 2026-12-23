@@ -1,0 +1,73 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-omitted-names",
+  "title": "An unused parameter still occupies its place",
+  "capability": "contracts.control.omitted-names",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The second parameter is never read but is part of the signature func(uint256,uint256) and must be supplied. func(8, 9) returns the first argument, 8, and func(3, 1) returns 3. With only one word after the selector the decoder reverts with empty data.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-omitted-names.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "control-omitted-names.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "func(uint256,uint256)",
+      "args": [
+        "8",
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "8"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "func(uint256,uint256)",
+      "args": [
+        "3",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "calldata": "0x2e72abbb0000000000000000000000000000000000000000000000000000000000000008",
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

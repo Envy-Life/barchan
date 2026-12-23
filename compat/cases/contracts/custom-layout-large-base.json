@@ -1,0 +1,47 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/custom-layout-large-base",
+  "title": "layout at accepts a base slot above 2^64",
+  "capability": "contracts.custom-layout",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The base slot may be any uint256 literal expression. 2**255 is in range, so x is stored at slot 2^255.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "custom-layout-large-base.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A root in a CONTRACT is a 64-bit integer, and the fields of a program always start at slot 0, so a very large base slot cannot be written (DATA3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x8000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    }
+  ]
+}

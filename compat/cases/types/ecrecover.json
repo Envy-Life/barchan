@@ -1,0 +1,67 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/ecrecover",
+  "title": "ecrecover returns the signer, or zero on error",
+  "capability": "types.globals.cryptography",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The key 1 has address 0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf. cast wallet sign --no-hash with that key over keccak256(\"abc\") gave r, s and v = 28. v = 26 is not a valid recovery value, so the result is zero.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "ecrecover.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "No precompile is reachable from a program or from CONTRACT (EVM2)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "recover(bytes32,uint8,bytes32,bytes32)",
+      "args": [
+        "0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45",
+        "28",
+        "0xe6cbd687d6cda3d7cf8e37214d3128a54196b42400aa1c246952a68346238856",
+        "0x1eee2ec3d64cb26e0edd6f86b19784552a39a351ea1779cdad6717e820093242"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "recover(bytes32,uint8,bytes32,bytes32)",
+      "args": [
+        "0x4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45",
+        "26",
+        "0xe6cbd687d6cda3d7cf8e37214d3128a54196b42400aa1c246952a68346238856",
+        "0x1eee2ec3d64cb26e0edd6f86b19784552a39a351ea1779cdad6717e820093242"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "0x0000000000000000000000000000000000000000"
+          ]
+        }
+      }
+    }
+  ]
+}

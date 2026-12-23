@@ -1,0 +1,98 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/functions-early-return",
+  "title": "An early return leaves the function with its values",
+  "capability": "contracts.functions.return-variables",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "f(true) returns (7, true) before the increment, so slot 0 stays 0. f(false) passes the branch, adds 1 and returns (3, false). A second f(false) makes it 2.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "functions-early-return.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "functions-early-return.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "f(bool)",
+      "args": [
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool)",
+          "values": [
+            "7",
+            true
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "f(bool)",
+      "args": [
+        false
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool)",
+          "values": [
+            "3",
+            false
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "f(bool)",
+      "args": [
+        false
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool)",
+          "values": [
+            "3",
+            false
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002"
+          }
+        }
+      }
+    }
+  ]
+}

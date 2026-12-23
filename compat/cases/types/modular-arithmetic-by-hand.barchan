@@ -1,0 +1,27 @@
+// Every intermediate value stays below the modulus, so nothing needs more than 256 bits.
+fn sum(x: uint256, y: uint256, k: uint256) pure -> uint256 {
+    let a = x % k;
+    let b = y % k;
+    return a >= k - b ? a - (k - b) : a + b;
+}
+
+contract C {
+    fn add(x: uint256, y: uint256, k: uint256) external pure -> uint256 {
+        return sum(x, y, k);
+    }
+
+    // Doubles and adds, from the lowest bit of `y` on.
+    fn mul(x: uint256, y: uint256, k: uint256) external pure -> uint256 {
+        let mut result: uint256 = 0;
+        let mut power = x % k;
+        let mut rest = y;
+        while rest > 0 {
+            if rest & 1 == 1 {
+                result = sum(result, power, k);
+            }
+            power = sum(power, power, k);
+            rest >>= 1;
+        }
+        return result;
+    }
+}

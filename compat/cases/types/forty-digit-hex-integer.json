@@ -1,0 +1,50 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/forty-digit-hex-integer",
+  "title": "A 40-digit hexadecimal literal is only an address",
+  "capability": "types.address-literals",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A hexadecimal literal of 40 digits that passes the checksum test has type address, and address does not convert implicitly to uint256. The initializer reports 9574. In Barchan the literal is also an integer, so f() is its value.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "forty-digit-hex-integer.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "forty-digit-hex-integer.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A 40-digit hexadecimal literal is also an integer (docs/language.md, Differences from Solidity).",
+    "accepts": true
+  },
+  "rejects": {
+    "reference": "9574"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0xdCad3a6d3569DF655070DEd06cb7A1b2Ccd1D3AF"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

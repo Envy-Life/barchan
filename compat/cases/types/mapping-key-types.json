@@ -1,0 +1,139 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/mapping-key-types",
+  "title": "uint256, string and enum keys, and named getters",
+  "capability": "types.mappings.keys",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "KeyType can be any built-in value type, bytes, string, contract or enum. Each write is read back under its own key only. A public mapping gets a getter that takes the key.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mapping-key-types.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There are no string keys, and no getters are generated (DATA3). types/mapping-value-type-keys covers every word type as a key."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "store()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "byId(uint256)",
+      "args": [
+        "1606938044258990275541962092341162602522202993782792835301376"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "byId(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "named(string)",
+      "args": [
+        "alice"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "named(string)",
+      "args": [
+        "bob"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "kind(uint8)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "kind(uint8)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    }
+  ]
+}

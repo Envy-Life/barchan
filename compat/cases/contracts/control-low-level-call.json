@@ -1,0 +1,86 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-low-level-call",
+  "title": "call returns the status and data instead of reverting",
+  "capability": "contracts.control.low-level-calls",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A low-level call to a function that reverts returns false with the revert data, here Error(\"no\"), and the caller goes on to write 1. A call to an account without code returns true with empty data, because the EVM reports success and call skips the code check.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-low-level-call.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Only a CONTRACT calls out, through typed `extern` calls, and a failed one always reverts the caller; low-level calls and caught failures are EVM2."
+      }
+    },
+    "Peer": {
+      "reference": {
+        "source": "control-low-level-call.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Peer",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "probe(address)",
+      "args": [
+        "@Peer"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bytes)",
+          "values": [
+            false,
+            "0x08c379a0000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000026e6f000000000000000000000000000000000000000000000000000000000000"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          },
+          "Peer": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "probe(address)",
+      "args": [
+        "@c"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bytes)",
+          "values": [
+            true,
+            "0x"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

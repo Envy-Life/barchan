@@ -1,0 +1,43 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/leading-zero-literal-value",
+  "title": "A decimal literal with leading zeros is decimal in Barchan",
+  "capability": "types.number-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The values are 10 and 7. Solidity must write them without leading zeros (types/leading-zero-literal). Read as octal, 010 would be 8.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "leading-zero-literal-value.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "leading-zero-literal-value.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "10",
+            "7"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

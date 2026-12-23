@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/abstract-missing-implementation",
+  "title": "A contract with an unimplemented function must be abstract",
+  "capability": "contracts.abstract",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "C inherits f without implementing it, so it must be marked abstract: TypeError 3656.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "abstract-missing-implementation.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "abstract-missing-implementation.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "3656",
+    "barchan": "`C` must implement `f`"
+  }
+}

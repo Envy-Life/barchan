@@ -1,0 +1,6 @@
+contract C {
+    fn swap(mut x: uint256, mut y: uint256) external pure -> (uint256, uint256) {
+        (x, y) = (y, x);
+        return (x, y);
+    }
+}

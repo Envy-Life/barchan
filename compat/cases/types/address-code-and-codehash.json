@@ -1,0 +1,79 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-code-and-codehash",
+  "title": "code and codehash of accounts",
+  "capability": "types.address.code",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "code returns the deployed code and codehash its Keccak-256 hash. An account with a balance but no code has codehash keccak256(\"\") = 0xc5d2…a470 (EIP-1052). A non-existent account has empty code and codehash 0 (EIP-161).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-code-and-codehash.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Neither a program nor CONTRACT can read the code or codehash of an account (EVM1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "self()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool)",
+          "values": [
+            "true",
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "inspect(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bytes32)",
+          "values": [
+            "0",
+            "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "inspect(address)",
+      "args": [
+        "0x00000000000000000000000000000000deadbeef"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bytes32)",
+          "values": [
+            "0",
+            "0x0000000000000000000000000000000000000000000000000000000000000000"
+          ]
+        }
+      }
+    }
+  ]
+}

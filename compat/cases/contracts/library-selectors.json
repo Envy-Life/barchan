@@ -1,0 +1,44 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/library-selectors",
+  "title": "Storage parameters change the signature that a library selector hashes",
+  "capability": "contracts.library-selectors",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Library signatures name user types and append \" storage\" to storage pointers, so f(uint256,L.S storage) is the hashed text for f and g(uint256) is the ordinary one. Both selectors come from cast.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "library-selectors.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A Barchan library is never deployed, so its functions have no selectors (EVM3), and no function has a `.selector` member (DATA1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "ids()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes4,bytes4)",
+          "values": [
+            "0xe4f8fd25",
+            "0xe420264a"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

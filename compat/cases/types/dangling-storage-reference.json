@@ -1,0 +1,43 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/dangling-storage-reference",
+  "title": "A reference to a popped element still writes",
+  "capability": "types.dangling-references",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The reference's first example: the write through ptr after pop does not revert, and the following push() exposes an element of length 1 containing 0x42. The reference calls relying on this undefined behavior for future compilers, so this pins 0.8.30 only.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "dangling-storage-reference.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There are no storage arrays or storage references, so a reference cannot dangle (DATA3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "1",
+            "66"
+          ]
+        }
+      }
+    }
+  ]
+}

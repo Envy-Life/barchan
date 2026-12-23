@@ -360,3 +360,19 @@ fn a_change_to_the_shared_policy_reaches_both_projects() {
         }
     }
 }
+
+/// The code of a Solidity file without comments, `pragma`, imports and white space. The files hold no string literal.
+fn solidity_code(source: &str) -> String {
+    let lines = source.lines().map(|l| l.split("//").next().unwrap().trim());
+    lines.filter(|l| !l.starts_with("import ") && !l.starts_with("pragma ")).flat_map(str::split_whitespace).collect()
+}
+
+/// A case of the conformance suite cannot import, so the suite keeps these peers in one file.
+#[test]
+fn the_suite_copies_the_solidity_peers_unchanged() {
+    let peers = ["Shared.sol", "Payroll.sol", "Treasury.sol"]
+        .map(|f| solidity_code(&std::fs::read_to_string(fixture(&format!("lang/{f}"))).unwrap()));
+    let suite = Path::new(env!("CARGO_MANIFEST_DIR")).join("compat/cases/applications/batch-projects.sol");
+    assert!(peers.iter().all(|p| p.contains("contract")), "{peers:?}");
+    assert_eq!(solidity_code(&std::fs::read_to_string(suite).unwrap()), peers.concat());
+}

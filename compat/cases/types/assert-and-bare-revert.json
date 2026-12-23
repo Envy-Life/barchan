@@ -1,0 +1,96 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/assert-and-bare-revert",
+  "title": "assert, and require and revert without a message",
+  "capability": "types.globals.error-handling",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "assert(false) is Panic(0x01). require(false) and revert() have no data. Any other argument is returned.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "assert-and-bare-revert.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "assert-and-bare-revert.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x01"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "4"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

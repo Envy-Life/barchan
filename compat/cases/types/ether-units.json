@@ -1,0 +1,45 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/ether-units",
+  "title": "wei, gwei and ether suffixes",
+  "capability": "types.globals.ether-units",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "1 wei = 1, 1 gwei = 10^9, 1 ether = 10^18. A suffix multiplies a literal, so 0.5 ether = 5 * 10^17.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "ether-units.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A literal takes no unit suffix, and none is fractional. 1 ether is 1e18, and 0.5 ether is 5e17 or 1e18 / 2."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "units()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "1",
+            "1000000000",
+            "1000000000000000000",
+            "500000000000000000"
+          ]
+        }
+      }
+    }
+  ]
+}

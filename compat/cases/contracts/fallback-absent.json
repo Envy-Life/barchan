@@ -1,0 +1,72 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/fallback-absent",
+  "title": "An unknown selector reverts without a fallback",
+  "capability": "contracts.fallback",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Calldata whose first four bytes match no function has nowhere to go without a fallback and reverts with empty data. So does calldata shorter than a selector. set(5) with its whole argument stores 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fallback-absent.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "fallback-absent.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "other(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x60fe47",
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    }
+  ]
+}

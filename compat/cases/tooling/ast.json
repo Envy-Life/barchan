@@ -1,0 +1,29 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/ast",
+  "title": "The AST gives the type, name, identifier and source range of each declaration",
+  "capability": "tooling.ast",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Source mappings: a node's src is start:length:file in bytes. In ast.sol the contract starts at byte 64 and is 37 bytes long, and `uint256 leaves` starts at 84 and is 14 long. Identifiers number nodes from 1 as the parser completes them: the pragma 1, uint256 2, leaves 3, Tree 4 and the source unit 5.",
+  "components": {
+    "C": {
+      "reference": {"source": "ast.sol", "contract": "Tree"},
+      "gap": {"status": "missing", "reason": "Neither kind of build publishes a syntax tree. A program's build.json lists its functions with a file, a line and a digest (DX2)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/ast/nodeType", "equals": "SourceUnit"},
+    {"of": "C", "pointer": "/ast/absolutePath", "equals": "ast.sol"},
+    {"of": "C", "pointer": "/ast/id", "equals": 5},
+    {"of": "C", "pointer": "/ast/nodes/0/nodeType", "equals": "PragmaDirective"},
+    {"of": "C", "pointer": "/ast/nodes/1/nodeType", "equals": "ContractDefinition"},
+    {"of": "C", "pointer": "/ast/nodes/1/name", "equals": "Tree"},
+    {"of": "C", "pointer": "/ast/nodes/1/id", "equals": 4},
+    {"of": "C", "pointer": "/ast/nodes/1/src", "equals": "64:37:0"},
+    {"of": "C", "pointer": "/ast/nodes/1/nodes/0/nodeType", "equals": "VariableDeclaration"},
+    {"of": "C", "pointer": "/ast/nodes/1/nodes/0/name", "equals": "leaves"},
+    {"of": "C", "pointer": "/ast/nodes/1/nodes/0/id", "equals": 3},
+    {"of": "C", "pointer": "/ast/nodes/1/nodes/0/src", "equals": "84:14:0"}
+  ]
+}

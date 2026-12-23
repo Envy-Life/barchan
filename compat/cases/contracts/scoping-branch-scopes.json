@@ -1,0 +1,62 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/scoping-branch-scopes",
+  "title": "Branches and loop bodies have their own variables and share the outer one",
+  "capability": "contracts.control.scoping",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The two branches and the loop body each declare same. For 6 the first branch adds 12 to 100, and the loop adds 0 + 10 + 20 = 30: 142. For 5 the other branch sets total to 6, and the loop makes it 36.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "scoping-branch-scopes.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "scoping-branch-scopes.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "142"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "36"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

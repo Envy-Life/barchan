@@ -1,0 +1,18 @@
+contract C {
+    fn fixedAt(i: uint256) external pure -> uint256 {
+        let x: [uint256; 3] = [10, 20, 30];
+        return x[i];
+    }
+
+    fn grid(row: uint256, column: uint256, value: uint256) external pure -> (uint256, uint256, uint256, uint256) {
+        let mut cells: [[uint256; 3]; 2] = [[0; 3]; 2];
+        cells[row][column] = value;
+        let mut weight: uint256 = 0;
+        for i in 0..2 {
+            for j in 0..3 {
+                weight += cells[i][j] * (10 * i + j);
+            }
+        }
+        return (cells[row][column], weight, cells.length, cells[0].length);
+    }
+}

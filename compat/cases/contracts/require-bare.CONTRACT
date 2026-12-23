@@ -1,0 +1,6 @@
+storage value: uint256 @ 0
+
+nonpayable set(v: uint256) {
+    value = v
+    require v != 13
+}

@@ -1,0 +1,87 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/independent-copies",
+  "title": "A copied array or struct is independent of the original",
+  "capability": "types.data-location.assignment",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Solidity copies each element or field by hand here; Barchan assigns the whole value. The original keeps x and 2 and the copy holds 9 and 2. A helper that writes to its own copy of an argument leaves the caller's value alone: it returns x + 1 and the caller still has x.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "independent-copies.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "independent-copies.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "arrays(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "5",
+            "2",
+            "9",
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "structs(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "5",
+            "2",
+            "9",
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "arguments(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "6",
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

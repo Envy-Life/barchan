@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/natspec-inheritance",
+  "title": "An override without documentation inherits its base function's",
+  "capability": "tooling.natspec",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "NatSpec format, inheritance notes: a function without NatSpec takes the documentation of its base function if the parameter names match. Safe.add has none, so it takes all of Till.add's. Safe.take has its own notice, which replaces the base's.",
+  "components": {
+    "C": {
+      "reference": {"source": "natspec.sol", "contract": "Safe"},
+      "gap": {"status": "missing", "reason": "Both languages have comments but no documentation tags, and no build output carries documentation (DX2)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/userdoc/methods/add(uint256)/notice", "equals": "Adds `amount` coins"},
+    {"of": "C", "pointer": "/devdoc/methods/add(uint256)/details", "equals": "Reverts on overflow"},
+    {"of": "C", "pointer": "/devdoc/methods/add(uint256)/params/amount", "equals": "coins to add"},
+    {"of": "C", "pointer": "/userdoc/methods/take()/notice", "equals": "Removes two coins"}
+  ]
+}

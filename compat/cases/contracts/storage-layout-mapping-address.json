@@ -1,0 +1,51 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-mapping-address",
+  "title": "Address-keyed mappings hash the key with the root",
+  "capability": "contracts.storage-layout.mappings",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The value for key k of a mapping at p is at keccak256(h(k) . p), and a nested mapping repeats the rule with the inner slot as p. So one[a] is at keccak256(a . 0) and two[a][b] at keccak256(b . keccak256(a . 1)). The root slots stay empty.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-mapping-address.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "storage-layout-mapping-address.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill(address)",
+      "args": [
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0xf043c50fe795c69f30b8ff78b84032dc53a9d87ca283ae10a1dacfbb648e83ef": "0x0000000000000000000000000000000000000000000000000000000000000005",
+            "0x9c24a8c0390e944996a828e39651f840b0fd484d3d3047f30a6520dd134ca6ea": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    }
+  ]
+}

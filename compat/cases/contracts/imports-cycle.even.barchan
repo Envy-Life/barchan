@@ -1,0 +1,3 @@
+import { is_odd } from "imports-cycle.odd.barchan";
+
+fn is_even(n: uint256) pure -> bool { return n == 0 ? true : is_odd(n - 1); }

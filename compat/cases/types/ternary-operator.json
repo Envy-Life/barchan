@@ -1,0 +1,115 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/ternary-operator",
+  "title": "?: evaluates one arm and has a non-literal type",
+  "capability": "types.operators.ternary",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Only the chosen arm runs: choosing a over 1 / 0 does not panic. (true ? 1 : 0) has type uint8, so 255 + (true ? 1 : 0) overflows uint8: Panic(0x11), as the reference states.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "ternary-operator.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "ternary-operator.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "In Barchan a literal takes the type that its context asks for, here uint256, so 255 + 1 is 256. Solidity gives each literal its own smallest type, here uint8 (docs/language.md, Differences from Solidity).",
+    "at": [
+      { "step": 5, "observable": "status", "observed": "success" },
+      {"step": 5, "observable": "output", "observed": {"returns": {"types": "(uint256)", "values": ["256"]}}}
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "choose(bool,uint256,uint256)",
+      "args": [
+        "true",
+        "4",
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "4"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "choose(bool,uint256,uint256)",
+      "args": [
+        "false",
+        "4",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "choose(bool,uint256,uint256)",
+      "args": [
+        "false",
+        "4",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "small(bool)",
+      "args": [
+        "false"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "255"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "small(bool)",
+      "args": [
+        "true"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    }
+  ]
+}

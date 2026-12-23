@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/receive-parameters",
+  "title": "receive cannot take parameters",
+  "capability": "contracts.receive",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The receive function cannot have arguments. ContractLevelChecker.cpp reports DeclarationError 6857.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "receive-parameters.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan has no receive function (EVM1)."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "6857"
+  }
+}

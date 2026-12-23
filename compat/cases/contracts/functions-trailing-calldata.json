@@ -1,0 +1,44 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/functions-trailing-calldata",
+  "title": "Bytes after the last parameter are ignored",
+  "capability": "contracts.functions.parameters",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The ABI decoder accepts calldata longer than the encoded arguments and ignores the excess, so set(5) followed by one extra byte still stores 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "functions-trailing-calldata.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "functions-trailing-calldata.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x60fe47b10000000000000000000000000000000000000000000000000000000000000005ff",
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    }
+  ]
+}

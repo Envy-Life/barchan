@@ -1,0 +1,18 @@
+# The Register of abi-functions.sol, with its functions in alphabetical order.
+item mul_words(uint256, uint256) -> (uint256)
+
+storage stored: uint256 @ 0
+
+pure mul(a: uint256, b: uint256) -> (uint256) {
+    let p = mul_words(a, b)
+    return p
+}
+
+nonpayable set(amount: uint256) {
+    stored = amount
+}
+
+view value() -> (uint256) {
+    let v = stored
+    return v
+}

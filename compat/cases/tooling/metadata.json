@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/metadata",
+  "title": "Metadata records the compiler, settings and source hash",
+  "capability": "tooling.metadata",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Contract metadata: the output is one JSON string with sorted keys and no whitespace. It names the compiler version, language, compilation target, EVM version and hash kind, and each source's Keccak-256 hash and license. The hash is of metadata.sol, computed with `cast keccak`. The format version is 1.",
+  "components": {
+    "C": {
+      "reference": {"source": "metadata.sol", "contract": "Trailer"},
+      "gap": {"status": "missing", "reason": "The Foundry artifact and build.json record the compiler, settings and source digests in their own fields, not as Solidity metadata (DX3)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/metadata", "contains": "\"compiler\":{\"version\":\"0.8.30+commit.73712a01\"}"},
+    {"of": "C", "pointer": "/metadata", "contains": "\"language\":\"Solidity\""},
+    {"of": "C", "pointer": "/metadata", "contains": "\"compilationTarget\":{\"metadata.sol\":\"Trailer\"}"},
+    {"of": "C", "pointer": "/metadata", "contains": "\"evmVersion\":\"cancun\""},
+    {"of": "C", "pointer": "/metadata", "contains": "\"bytecodeHash\":\"ipfs\""},
+    {"of": "C", "pointer": "/metadata", "contains": "\"keccak256\":\"0x2dc224f25992f4a90de29fcf671c05783bb6fcbff284d266c543e90e705c8af5\",\"license\":\"Apache-2.0\""},
+    {"of": "C", "pointer": "/metadata", "contains": "\"version\":1}"}
+  ]
+}

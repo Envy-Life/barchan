@@ -1,0 +1,52 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/events-anonymous",
+  "title": "An anonymous event has no signature topic and may index four parameters",
+  "capability": "contracts.events",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "An anonymous event omits the signature hash, so its four indexed arguments 1, 2, 3 and 4 are topics 0 to 3 and the data is the word 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "events-anonymous.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Every event carries its signature topic and indexes at most three fields; there is no `anonymous` (DATA1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fire()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "topics": [
+              "0x0000000000000000000000000000000000000000000000000000000000000001",
+              "0x0000000000000000000000000000000000000000000000000000000000000002",
+              "0x0000000000000000000000000000000000000000000000000000000000000003",
+              "0x0000000000000000000000000000000000000000000000000000000000000004"
+            ],
+            "data": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-if-else",
+  "title": "if, else if and else run exactly one arm",
+  "capability": "contracts.control.structures",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "route(1, v) writes the first slot, route(2, v) the second, and any other mode reaches the revert with empty data and writes neither.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-if-else.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "control-if-else.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "route(uint256,uint256)",
+      "args": [
+        "1",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "route(uint256,uint256)",
+      "args": [
+        "2",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "route(uint256,uint256)",
+      "args": [
+        "3",
+        "7"
+      ],
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    }
+  ]
+}

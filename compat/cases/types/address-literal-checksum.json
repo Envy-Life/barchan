@@ -1,0 +1,50 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-literal-checksum",
+  "title": "A literal with a wrong checksum",
+  "capability": "types.address-literals",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A 39 to 41 digit hexadecimal literal that fails the checksum test is an error. The last digit of the reference's example is lowered here. TypeChecker.cpp reports 9429. Barchan reads the 40 digits in any case, so f() is that address.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-literal-checksum.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "address-literal-checksum.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "An address literal needs no checksum (docs/language.md, Differences from Solidity).",
+    "accepts": true
+  },
+  "rejects": {
+    "reference": "9429"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "0xdcad3a6d3569df655070ded06cb7a1b2ccd1d3af"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

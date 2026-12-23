@@ -1,0 +1,56 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/events-indexed-topics",
+  "title": "Indexed parameters are topics and the rest is data",
+  "capability": "contracts.events",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "topic 0 is keccak256(\"Moved(address,address,uint256,uint256,bool)\"), computed with cast. Topics 1 to 3 are the sender, the recipient and id 7, each left-padded to 32 bytes. The data is the two remaining arguments, 9 and true, as two words.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "events-indexed-topics.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "events-indexed-topics.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "move(address,uint256,uint256)",
+      "args": [
+        "@b",
+        "7",
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "topics": [
+              "0x6119d9395c52aeb69b2f13c0a4d39f87f913e36690281729fc24f3fe567ee4ac",
+              "0x0000000000000000000000001111111111111111111111111111111111111111",
+              "0x0000000000000000000000002222222211111111111111111111111111111111",
+              "0x0000000000000000000000000000000000000000000000000000000000000007"
+            ],
+            "data": "0x00000000000000000000000000000000000000000000000000000000000000090000000000000000000000000000000000000000000000000000000000000001"
+          }
+        ]
+      }
+    }
+  ]
+}

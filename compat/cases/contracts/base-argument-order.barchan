@@ -1,0 +1,20 @@
+abstract contract A {
+    storage a: uint256;
+    constructor(x: uint256) { a = x; }
+}
+
+abstract contract B {
+    storage b: uint256;
+    constructor(x: uint256) { b = x; }
+}
+
+contract C is A, B {
+    event At(place: uint256);
+
+    constructor() A(note(1)) B(note(2)) { }
+
+    fn note(place: uint256) internal -> uint256 {
+        emit At(place);
+        return place * 10;
+    }
+}

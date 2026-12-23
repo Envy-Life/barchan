@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/implicit-sign-change",
+  "title": "uint8 does not convert implicitly to int16",
+  "capability": "types.conversions.implicit",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The reference allows uint8 to uint16 and int128 to int256, but an unsigned value to a signed type is not implicit although int16 holds every uint8: IntegerType::isImplicitlyConvertibleTo asks for equal signedness. The return is reported as 6359.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "implicit-sign-change.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "implicit-sign-change.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "6359",
+    "barchan": "expected `int16`, found `uint8`"
+  }
+}

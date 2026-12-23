@@ -1,0 +1,5 @@
+const OFFSET: uint256 = 40;
+
+fn plus(a: uint256, b: uint256) pure -> uint256 {
+    return a + b;
+}

@@ -1,0 +1,66 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/named-base-inherited-function",
+  "title": "A named base stands for a function that it only inherits",
+  "capability": "contracts.inheritance.linearization",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Middle inherits run from Root and defines none. Solidity looks a member of a contract name up among the functions that the contract itself defines, so Middle.run is not found: TypeError 9582 (TypeChecker.cpp). In Barchan Middle.run() is the one that Middle inherits: named() is 1, while a plain call runs the override, so plain() is 2.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "named-base-inherited-function.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "named-base-inherited-function.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "`A.f()` also names a function that `A` only inherits (docs/language.md, Differences from Solidity).",
+    "accepts": true
+  },
+  "rejects": {
+    "reference": "9582"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "named()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "plain()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "2"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

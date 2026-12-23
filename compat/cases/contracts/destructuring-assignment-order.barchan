@@ -1,0 +1,7 @@
+contract C {
+    fn last(a: uint256, b: uint256) external pure -> uint256 {
+        let mut x: uint256 = 0;
+        (x, x) = (a, b);
+        return x;
+    }
+}

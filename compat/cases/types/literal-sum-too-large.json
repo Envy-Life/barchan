@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/literal-sum-too-large",
+  "title": "A literal sum must fit its type",
+  "capability": "types.number-literals",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "255 + 1 is computed exactly as 256, which uint8 cannot hold. The initializer reports 9574.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "literal-sum-too-large.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "literal-sum-too-large.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9574",
+    "barchan": "does not fit `uint8`"
+  }
+}

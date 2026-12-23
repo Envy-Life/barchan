@@ -1,0 +1,5 @@
+contract C {
+    fn f(a: uint8, b: int8) external pure -> bool {
+        return a < b;
+    }
+}

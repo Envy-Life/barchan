@@ -1,0 +1,68 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/mutability-nonpayable-value",
+  "title": "A function that is not payable rejects value",
+  "capability": "contracts.mutability.payable",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "A function without payable rejects any Ether sent to it with an empty revert before its body runs, so slot 0 and the balance stay 0. Without value the call stores 3.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "mutability-nonpayable-value.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "mutability-nonpayable-value.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "3"
+      ],
+      "value": "1",
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        },
+        "balances": {
+          "C": "0"
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"
+          }
+        }
+      }
+    }
+  ]
+}

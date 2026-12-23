@@ -1,0 +1,3 @@
+view self() -> (address) {
+    return this
+}

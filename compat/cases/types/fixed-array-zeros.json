@@ -1,0 +1,105 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/fixed-array-zeros",
+  "title": "A fixed memory array of zeros",
+  "capability": "types.memory-arrays",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The elements of a new memory array are zero, so after one write of v the sum is v, and the first and last element are zero unless they were written. The length is 7, so index 7 is Panic(0x32).",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fixed-array-zeros.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "fixed-array-zeros.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "put(uint256,uint256)",
+      "args": [
+        "0",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "7",
+            "5",
+            "5",
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "put(uint256,uint256)",
+      "args": [
+        "3",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "7",
+            "340282366920938463463374607431768211456",
+            "0",
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "put(uint256,uint256)",
+      "args": [
+        "6",
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "7",
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+            "0",
+            "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "put(uint256,uint256)",
+      "args": [
+        "7",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    }
+  ]
+}

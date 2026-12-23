@@ -1,0 +1,13 @@
+contract C {
+    fn add(a: int256, b: int256) external pure -> int256 {
+        return a + b;
+    }
+
+    fn sub(a: int256, b: int256) external pure -> int256 {
+        return a - b;
+    }
+
+    fn mul(a: int256, b: int256) external pure -> int256 {
+        return a * b;
+    }
+}

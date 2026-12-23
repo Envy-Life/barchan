@@ -1,0 +1,42 @@
+{
+  "schema": "barchan.compat-inventory/1",
+  "area": "exchange",
+  "sections": [
+    {
+      "docs": "docs/rfcs/0007-erc20.md",
+      "capabilities": [
+        "exchange.token"
+      ]
+    },
+    {
+      "docs": "docs/rfcs/0018-wave-4-amm.md",
+      "capabilities": [
+        "exchange.swap",
+        "exchange.liquidity",
+        "exchange.rollback"
+      ]
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "exchange.token",
+      "title": "The fixed-supply token",
+      "owner": "BASE"
+    },
+    {
+      "id": "exchange.swap",
+      "title": "Swaps with exact rounding, minimums and allowances",
+      "owner": "BASE"
+    },
+    {
+      "id": "exchange.liquidity",
+      "title": "Seeding, adding and removing liquidity",
+      "owner": "BASE"
+    },
+    {
+      "id": "exchange.rollback",
+      "title": "A failed inner call undoes the whole transaction",
+      "owner": "BASE"
+    }
+  ]
+}

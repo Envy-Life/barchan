@@ -1,0 +1,110 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/bool-storage-and-abi",
+  "title": "bool round trip and its two ABI values",
+  "capability": "types.booleans",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "bool has the values true and false, ABI words 1 and 0. The default is false. The word 2 is no bool, so the decoder must reject it; malformed calldata is not in the Panic list, so the revert data is empty. Selector of set(bool) is 0x5f76f6ab.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "bool-storage-and-abi.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "bool-storage-and-abi.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "false"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(bool)",
+      "args": [
+        "true"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x5f76f6ab0000000000000000000000000000000000000000000000000000000000000002",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(bool)",
+      "args": [
+        "false"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "false"
+          ]
+        }
+      }
+    }
+  ]
+}

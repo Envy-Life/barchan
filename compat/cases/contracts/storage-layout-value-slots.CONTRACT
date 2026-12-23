@@ -1,0 +1,11 @@
+storage a: uint256 @ 0
+storage b: address @ 1
+storage c: uint256 @ 2
+storage d: bool @ 3
+
+nonpayable fill(who: address) {
+    a = 1
+    b = who
+    c = 2
+    d = true
+}

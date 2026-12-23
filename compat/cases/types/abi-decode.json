@@ -1,0 +1,85 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/abi-decode",
+  "title": "abi.decode checks its input",
+  "capability": "types.globals.abi-decode",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Words 7 and 1 decode as (uint256, bool). Extra bytes are allowed, since the decoder does not enforce strict mode. One missing word, or a bool word of 2, is malformed; neither is in the Panic list, so the revert data is empty.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "abi-decode.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) and no abi.decode."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "decode(bytes)",
+      "args": [
+        "0x00000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000001"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool)",
+          "values": [
+            "7",
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "decode(bytes)",
+      "args": [
+        "0x00000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000001ff"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,bool)",
+          "values": [
+            "7",
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "decode(bytes)",
+      "args": [
+        "0x0000000000000000000000000000000000000000000000000000000000000007"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "decode(bytes)",
+      "args": [
+        "0x00000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000002"
+      ],
+      "expect": {
+        "status": "revert"
+      }
+    }
+  ]
+}

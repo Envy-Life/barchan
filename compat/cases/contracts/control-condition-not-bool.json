@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/control-condition-not-bool",
+  "title": "A condition must be a bool",
+  "capability": "contracts.control.structures",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "There is no conversion from other types to bool, so if (x) with a uint256 is TypeError 7407.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-condition-not-bool.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "control-condition-not-bool.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "7407",
+    "barchan": "expected `bool`, found `uint256`"
+  }
+}

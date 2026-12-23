@@ -1,0 +1,42 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/unicode-literals",
+  "title": "unicode\"...\" is its UTF-8 bytes",
+  "capability": "types.unicode-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "\"Hello \" is six ASCII bytes and U+1F603 is f0 9f 98 83 in UTF-8, ten bytes in all.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "unicode-literals.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) and no string literal."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes)",
+          "values": [
+            "0x48656c6c6f20f09f9883"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-event-encoding",
+  "title": "Indexed values are padded topics and the rest is ABI-encoded data",
+  "capability": "tooling.abi-event-encoding",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "ABI specification, Events: topic 0 is the Keccak-256 hash of the canonical signature, from `cast keccak`. Each indexed value type is one topic, padded as in the ABI: the address on the left, -2 with ones, 0x12345678 on the right. The data encodes 7, true, 1000 and -1 in declaration order. An event without fields has one topic and empty data. Event names and types make the signature; field names do not.",
+  "components": {
+    "C": {
+      "layout": {"reason": "A program gives every field a whole slot from 0 on, so the small fields do not share slot 0. A signed value is sign-extended to the word. Packing is DATA3.", "at": [
+        {"step": 0, "observable": "storage", "observed": {"C": {
+          "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007",
+          "0x0000000000000000000000000000000000000000000000000000000000000001": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd",
+          "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000002222222211111111111111111111111111111111"
+        }}}
+      ]},
+      "reference": {"source": "abi-values.sol", "contract": "Values"},
+      "barchan": {"program": "abi-values.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "types": "(uint8,int16,address)", "args": ["7", "-3", "@b"], "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "sample(int16,bytes4,int8)", "args": ["-2", "0x12345678", "-1"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "C", "topics": ["0x71d6d3d2e98da37a53245ecbdd80f6528d40329327a6a8b3e632078d30d51c00", "0x0000000000000000000000001111111111111111111111111111111111111111", "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe", "0x1234567800000000000000000000000000000000000000000000000000000000"], "data": "0x0000000000000000000000000000000000000000000000000000000000000007000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000003e8ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}, {"emitter": "C", "topics": ["0xca6e822df923f741dfe968d15d80a18abd25bd1e748bcb9ad81fea5bbb7386af"], "data": "0x"}]}},
+    {"call": "C", "from": "b", "signature": "sample(int16,bytes4,int8)", "args": ["300", "0x000000ff", "127"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "C", "topics": ["0x71d6d3d2e98da37a53245ecbdd80f6528d40329327a6a8b3e632078d30d51c00", "0x0000000000000000000000002222222211111111111111111111111111111111", "0x000000000000000000000000000000000000000000000000000000000000012c", "0x000000ff00000000000000000000000000000000000000000000000000000000"], "data": "0x0000000000000000000000000000000000000000000000000000000000000007000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000003e8000000000000000000000000000000000000000000000000000000000000007f"}, {"emitter": "C", "topics": ["0xca6e822df923f741dfe968d15d80a18abd25bd1e748bcb9ad81fea5bbb7386af"], "data": "0x"}]}},
+    {"view": "C", "from": "a", "signature": "first()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint8)", "values": ["7"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "second()", "args": [], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["-3"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "third()", "args": [], "expect": {"status": "success", "returns": {"types": "(address)", "values": ["@b"]}, "logs": []}}
+  ]
+}

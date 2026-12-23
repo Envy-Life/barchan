@@ -1,0 +1,11 @@
+contract C {
+    storage low: uint128;
+    storage mid: uint64;
+
+    fn fill() external {
+        low = 5;
+        mid = 6;
+    }
+
+    fn read() external view -> (uint128, uint64) { return (low, mid); }
+}

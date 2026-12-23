@@ -1,0 +1,143 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/exponentiation",
+  "title": "Checked and wrapping exponentiation",
+  "capability": "types.integers.exponentiation",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "0**0 = 1 by definition of the EVM. 2**255 fits, 2**256 is Panic(0x11). The result has the base's type: uint8 3**5 = 243 fits and 3**6 = 729 does not, wrapping to 729 mod 256 = 217. (-2)**3 = -8.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "exponentiation.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no **. A power must be written as a loop or a literal."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pow(uint256,uint256)",
+      "args": [
+        "0",
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pow(uint256,uint256)",
+      "args": [
+        "2",
+        "255"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "57896044618658097711785492504343953926634992332820282019728792003956564819968"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pow(uint256,uint256)",
+      "args": [
+        "2",
+        "256"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pow8(uint8,uint256)",
+      "args": [
+        "3",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "243"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pow8(uint8,uint256)",
+      "args": [
+        "3",
+        "6"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pow8Unchecked(uint8,uint256)",
+      "args": [
+        "3",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "217"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "powSigned(int256,uint256)",
+      "args": [
+        "-2",
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "-8"
+          ]
+        }
+      }
+    }
+  ]
+}

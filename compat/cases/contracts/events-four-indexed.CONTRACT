@@ -1,0 +1,5 @@
+event E(a: address indexed, b: address indexed, c: address indexed, d: address indexed)
+
+nonpayable fire() {
+    emit E(caller, caller, caller, caller)
+}

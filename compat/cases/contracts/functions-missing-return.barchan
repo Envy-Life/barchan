@@ -1,0 +1,7 @@
+contract C {
+    fn f(c: bool) external pure -> uint256 {
+        if c {
+            return 7;
+        }
+    }
+}

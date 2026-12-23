@@ -1,0 +1,25 @@
+contract C {
+    fn shift(x: bytes4, n: uint256) external pure -> (bytes4, bytes4) {
+        return (x << n, x >> n);
+    }
+
+    fn shiftWord(x: bytes32, n: uint256) external pure -> (bytes32, bytes32) {
+        return (x << n, x >> n);
+    }
+
+    fn logic(x: bytes4, y: bytes4) external pure -> (bytes4, bytes4, bytes4, bytes4) {
+        return (x & y, x | y, x ^ y, ~x);
+    }
+
+    fn less(x: bytes2, y: bytes2) external pure -> bool {
+        return x < y;
+    }
+
+    fn compare(x: bytes32, y: bytes32) external pure -> (bool, bool, bool, bool) {
+        return (x < y, x <= y, x == y, x > y);
+    }
+
+    fn widen(x: bytes2) external pure -> bytes4 {
+        return x;
+    }
+}

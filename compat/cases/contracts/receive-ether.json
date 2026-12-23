@@ -1,0 +1,50 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/receive-ether",
+  "title": "receive runs on a plain transfer",
+  "capability": "contracts.receive",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A call with empty calldata and 5 wei runs receive, which logs the sender and value and returns nothing. The balance becomes 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "receive-ether.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan has no receive function: a call without a matching selector reverts (EVM1)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "b",
+      "calldata": "0x",
+      "value": "5",
+      "expect": {
+        "status": "success",
+        "output": "0x",
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Received(address indexed,uint256)",
+            "args": [
+              "@b",
+              "5"
+            ]
+          }
+        ],
+        "balances": {
+          "C": "5"
+        }
+      }
+    }
+  ]
+}

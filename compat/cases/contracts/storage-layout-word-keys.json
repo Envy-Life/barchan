@@ -1,0 +1,108 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-word-keys",
+  "title": "Mapping keys of other value types are padded as in memory",
+  "capability": "contracts.storage-layout.mappings",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A value key is padded to 32 bytes as in memory and hashed with the slot. grid[4][9] is at keccak256(9 . keccak256(4 . 0)), the bytes4 key 0xdeadbeef is padded on the right with p = 1, the int8 key -2 is sign-extended with p = 2, and true is 1 with p = 3. The slots come from cast. The keys (9, 4), 0xdeadbeee, 2 and false still read 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-word-keys.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "storage-layout-word-keys.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill(uint256,uint256,bytes4,int8,bool)",
+      "args": [
+        "4",
+        "9",
+        "0xdeadbeef",
+        "-2",
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x270dad311b3ca3c3bb058f4caf8f647cad5cd405ea126fc34428b0be3c4fc850": "0x000000000000000000000000000000000000000000000000000000000000000b",
+            "0x5831a2ad400c27335ca36ac916b17f531eec954581bb328496bcee3e9c5350e4": "0x000000000000000000000000000000000000000000000000000000000000000c",
+            "0x8a2f9a362cf691f53af8c9abba033d2a64b68bfcee470b7430a52aff2060fb4a": "0x000000000000000000000000000000000000000000000000000000000000000d",
+            "0xa15bc60c955c405d20d9149c709e2460f1c2d9a497496a7f46004d1772c3054c": "0x000000000000000000000000000000000000000000000000000000000000000e",
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000003": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "read(uint256,uint256,bytes4,int8,bool)",
+      "args": [
+        "4",
+        "9",
+        "0xdeadbeef",
+        "-2",
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "11",
+            "12",
+            "13",
+            "14"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "read(uint256,uint256,bytes4,int8,bool)",
+      "args": [
+        "9",
+        "4",
+        "0xdeadbeee",
+        "2",
+        false
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "0",
+            "0",
+            "0",
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/this-address",
+  "title": "this is the current contract",
+  "capability": "types.globals.this",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "this converts to the contract's own address, which is where the case deployed it.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "this-address.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "this-address.CONTRACT",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "self()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(address)",
+          "values": [
+            "@C"
+          ]
+        }
+      }
+    }
+  ]
+}

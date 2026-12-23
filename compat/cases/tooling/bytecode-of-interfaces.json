@@ -1,0 +1,29 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/bytecode-of-interfaces",
+  "title": "Interfaces and abstract contracts have an ABI but no bytecode",
+  "capability": "tooling.bytecode",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "Contracts: an interface and an abstract contract cannot be deployed, so their bytecode is the empty string. Their external functions are still in the ABI and have the same selector, from `cast sig`.",
+  "components": {
+    "Interface": {
+      "reference": {"source": "assembly.sol", "contract": "IPlain"},
+      "gap": {"status": "missing", "reason": "Programs have interfaces and abstract contracts, but a build describes only the contract it deploys: it gives them no ABI or method identifiers of their own (COMPAT2)."}
+    },
+    "Abstract": {
+      "reference": {"source": "assembly.sol", "contract": "Unfinished"},
+      "gap": {"status": "missing", "reason": "Programs have interfaces and abstract contracts, but a build describes only the contract it deploys: it gives them no ABI or method identifiers of their own (COMPAT2)."}
+    }
+  },
+  "outputs": [
+    {"of": "Interface", "pointer": "/evm/bytecode/object", "equals": ""},
+    {"of": "Interface", "pointer": "/evm/deployedBytecode/object", "equals": ""},
+    {"of": "Interface", "pointer": "/abi/0/name", "equals": "one"},
+    {"of": "Interface", "pointer": "/evm/methodIdentifiers/one()", "equals": "901717d1"},
+    {"of": "Abstract", "pointer": "/evm/bytecode/object", "equals": ""},
+    {"of": "Abstract", "pointer": "/evm/deployedBytecode/object", "equals": ""},
+    {"of": "Abstract", "pointer": "/abi/0/name", "equals": "one"},
+    {"of": "Abstract", "pointer": "/evm/methodIdentifiers/one()", "equals": "901717d1"}
+  ]
+}

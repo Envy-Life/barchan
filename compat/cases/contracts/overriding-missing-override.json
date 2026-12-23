@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-missing-override",
+  "title": "An overriding function needs the override keyword",
+  "capability": "contracts.inheritance.overriding",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The overriding function must use override unless it implements an interface function. Its absence is TypeError 9456.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "overriding-missing-override.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "overriding-missing-override.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9456",
+    "barchan": "`f` needs `override`"
+  }
+}

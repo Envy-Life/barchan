@@ -1,0 +1,7 @@
+// Solidity types the literals 1 and -1 as uint8 and int8. Barchan's literals have no type of their own, so the
+// conversions state the same types.
+contract C {
+    fn f() external pure {
+        let x = [uint8(1), int8(-1)];
+    }
+}

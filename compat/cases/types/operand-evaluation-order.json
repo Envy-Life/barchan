@@ -1,0 +1,49 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/operand-evaluation-order",
+  "title": "The operands of one operator are evaluated in different orders",
+  "capability": "types.operators",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The order in which the operands are evaluated is not specified. ExpressionCompiler.cpp of 0.8.30 compiles the right operand of a subtraction first, so the right next() is 1, the left one 2 and the difference 1. Barchan guarantees left to right: 1 - 2 = -1.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "operand-evaluation-order.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "operand-evaluation-order.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Barchan guarantees left-to-right evaluation (docs/language.md, Differences from Solidity), so f() is 1 - 2 = -1.",
+    "at": [
+      {"step": 1, "observable": "output", "observed": {"returns": {"types": "(int256)", "values": ["-1"]}}}
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(int256)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc1155-batch-transfer",
+  "title": "ERC-1155 batch moves three assets and calls the receiver once",
+  "capability": "applications.erc1155",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "EIP-1155: a batch emits one TransferBatch with the ids and values in order, then calls onERC1155BatchReceived once, which must return 0xbc197c81. From 10, 20 and 30 of assets 1, 2 and 3, moving 4, 20 and 5 leaves 6, 0 and 25. An empty batch is a valid transfer: it still emits one TransferBatch and calls the receiver.",
+  "components": {
+    "Assets": {
+      "reference": {"source": "multi-asset.sol", "contract": "MultiAsset"},
+      "gap": {"status": "missing", "reason": "ERC-1155 is LIB2. Its batches take dynamic arrays and bytes (DATA2) and call a contract recipient (EVM2), which programs lack. erc1155-balances-and-operators covers the rest."}
+    },
+    "Receiver": {
+      "reference": {"source": "multi-asset.sol", "contract": "BatchReceiver"},
+      "barchan": {"reference": true}
+    }
+  },
+  "steps": [
+    {"deploy": "Assets", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Receiver", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "1", "10"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "1", "10"]}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "2", "20"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "2", "20"]}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "3", "30"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "3", "30"]}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@Receiver", ["1", "2", "3"], ["4", "20", "5"], "0xc0de"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferBatch(address indexed,address indexed,address indexed,uint256[],uint256[])", "args": ["@a", "@a", "@Receiver", ["1", "2", "3"], ["4", "20", "5"]]}, {"emitter": "Receiver", "event": "BatchReceived(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@a", ["1", "2", "3"], ["4", "20", "5"], "0xc0de"]}], "output": "0x", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@a", "@Receiver", "@Receiver", "@Receiver"], ["1", "2", "3", "1", "2", "3"]], "returns": {"types": "(uint256[])", "values": [["6", "0", "25", "4", "20", "5"]]}}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@Receiver", [], [], "0x"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferBatch(address indexed,address indexed,address indexed,uint256[],uint256[])", "args": ["@a", "@a", "@Receiver", [], []]}, {"emitter": "Receiver", "event": "BatchReceived(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@a", [], [], "0x"]}], "output": "0x", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@a", "@Receiver", "@Receiver", "@Receiver"], ["1", "2", "3", "1", "2", "3"]], "returns": {"types": "(uint256[])", "values": [["6", "0", "25", "4", "20", "5"]]}}]}}
+  ]
+}

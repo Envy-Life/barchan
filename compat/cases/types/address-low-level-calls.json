@@ -1,0 +1,200 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/address-low-level-calls",
+  "title": "call, delegatecall and staticcall",
+  "capability": "types.address.low-level-calls",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "call runs Target in its own storage and returns (true, abi.encode(v + 1)). delegatecall uses the caller's storage, so only C.x changes. staticcall fails when the callee writes and returns false. A failing callee's error data is returned, here Error(\"no\"). A call to an address without code succeeds with no data.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "address-low-level-calls.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program makes no external calls. CONTRACT calls only declared extern signatures with static results, and a failed call always reverts: there is no low-level call, delegatecall or staticcall and no returned success flag (EVM2)."
+      }
+    },
+    "Target": {
+      "reference": {
+        "source": "address-low-level-calls.sol",
+        "contract": "Target"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "Target",
+      "from": "a"
+    },
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "viaCall(address,uint256)",
+      "args": [
+        "@Target",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            "true",
+            "8"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "viaCall(address,uint256)",
+      "args": [
+        "@Target",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "view": "Target",
+      "from": "a",
+      "signature": "x()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "x()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "viaDelegate(address,uint256)",
+      "args": [
+        "@Target",
+        "9"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "view": "Target",
+      "from": "a",
+      "signature": "x()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "x()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "9"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "viaStatic(address,uint256)",
+      "args": [
+        "@Target",
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            "false",
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "failure(address)",
+      "args": [
+        "@Target"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,bool)",
+          "values": [
+            "false",
+            "true"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "toNobody(address)",
+      "args": [
+        "0x00000000000000000000000000000000deadbeef"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool,uint256)",
+          "values": [
+            "true",
+            "0"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/delete-mapping-entry",
+  "title": "delete on one mapping entry",
+  "capability": "types.operators.delete",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "delete a[x] on a mapping deletes the value stored at x, so it reads as the initial value 0; other keys keep theirs.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "delete-mapping-entry.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan has no `delete`. Writing the initial value by hand, as in `balances[caller] = 0`, has the same effect on one word (DATA3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "set(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "b",
+      "signature": "set(uint256)",
+      "args": [
+        "4"
+      ],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "clear()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get(address)",
+      "args": [
+        "@a"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "get(address)",
+      "args": [
+        "@b"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "4"
+          ]
+        }
+      }
+    }
+  ]
+}

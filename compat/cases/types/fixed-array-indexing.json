@@ -1,0 +1,265 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/fixed-array-indexing",
+  "title": "Fixed and nested arrays, and out-of-bounds access",
+  "capability": "types.arrays",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Indices are zero-based, so fixedAt picks from [10, 20, 30]. grid writes one element of a zeroed array of two rows of three and weighs each element by 10 * row + column, so only the written one counts: row 1, column 2 weighs 12. The lengths are 2 and 3. An index equal to the length is Panic(0x32), for a read and for a write. So is 2^64, 2^128 or 2^255, whose low bits alone would be in range.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fixed-array-indexing.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "fixed-array-indexing.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "10"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "20"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "30"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "3"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "18446744073709551616"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "57896044618658097711785492504343953926634992332820282019728792003956564819968"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "fixedAt(uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "grid(uint256,uint256,uint256)",
+      "args": [
+        "1",
+        "2",
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "7",
+            "84",
+            "2",
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "grid(uint256,uint256,uint256)",
+      "args": [
+        "0",
+        "1",
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "5",
+            "5",
+            "2",
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "grid(uint256,uint256,uint256)",
+      "args": [
+        "1",
+        "0",
+        "340282366920938463463374607431768211456"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256,uint256,uint256)",
+          "values": [
+            "340282366920938463463374607431768211456",
+            "3402823669209384634633746074317682114560",
+            "2",
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "grid(uint256,uint256,uint256)",
+      "args": [
+        "2",
+        "0",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "grid(uint256,uint256,uint256)",
+      "args": [
+        "0",
+        "3",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "grid(uint256,uint256,uint256)",
+      "args": [
+        "18446744073709551616",
+        "0",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "grid(uint256,uint256,uint256)",
+      "args": [
+        "0",
+        "340282366920938463463374607431768211456",
+        "1"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    }
+  ]
+}

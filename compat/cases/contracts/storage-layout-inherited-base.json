@@ -1,0 +1,58 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-inherited-base",
+  "title": "Inherited, packed and offset variables follow the manual's layout",
+  "capability": "contracts.storage-layout.packing",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The contract is the reference manual's example with layout at 42. Its figure gives a in 42, the array e in 43, the mapping f in 44, g and h in bytes 0 and 2 of 45, s in 46, the inherited k and the derived l together in 47, m in 48, n in 49 and 50 with six 5-byte items per slot, and o in 51. The dynamic data is at keccak256(43) and keccak256(5 . 44). Constants, immutables and transient variables take no slot. A bytes5 item occupies its five bytes as a big-endian number, so 0x00000000c5 is the integer 0xc5 at the item's offset.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "storage-layout-inherited-base.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Every field takes a whole slot, and a program has no layout base, arrays or structs in storage (DATA3). contracts/storage-layout-inherited-order covers the order of full-width inherited fields."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "fill()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000034": "0x0000000000000000000000000000000000000000000000000000000000000000",
+            "0x000000000000000000000000000000000000000000000000000000000000002a": "0x00000000000000000000000000000000000000000000000000000000000000a1",
+            "0x000000000000000000000000000000000000000000000000000000000000002b": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x11c44e4875b74d31ff9fd779bf2566af7bd15b87fc985d01f5094b89e3669e4f": "0x0000000000000000000000000000000000000000000000000000000000000007",
+            "0x2725856731b05cfa500a63e8f96d37c39be7c3bc3491ff70addae414e0520138": "0x00000000000000000000000000000000000000000000000000000001fffffffe",
+            "0x000000000000000000000000000000000000000000000000000000000000002d": "0x0000000000000000000000000000000000000000000000000000000000020001",
+            "0x000000000000000000000000000000000000000000000000000000000000002e": "0x0000000000000000000000000000000000000000000000000000000100000003",
+            "0x000000000000000000000000000000000000000000000000000000000000002f": "0x00000000000000000000abababababababababababababababababababababff",
+            "0x0000000000000000000000000000000000000000000000000000000000000030": "0x000000000000000000000000000000000000000000000a000000000000000001",
+            "0x0000000000000000000000000000000000000000000000000000000000000031": "0x000000000000c500000000000000000000000000000000000000000000000000",
+            "0x0000000000000000000000000000000000000000000000000000000000000032": "0x0000000000000000000000000000000000000000000000000000c700000000c6",
+            "0x0000000000000000000000000000000000000000000000000000000000000033": "0x00000000000000000000000000000000000000000000000000000000000000d0"
+          }
+        }
+      }
+    }
+  ]
+}

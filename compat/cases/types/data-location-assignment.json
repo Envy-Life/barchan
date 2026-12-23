@@ -1,0 +1,73 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/data-location-assignment",
+  "title": "Which assignments copy and which alias",
+  "capability": "types.data-location.assignment",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "memory to memory aliases: writing 9 through b is seen through a. storage to memory copies: writing 9 to the copy leaves storage at 1. storage to a local storage variable aliases: writing 5 through it changes the state. memory to storage copies.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "data-location-assignment.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Structs and arrays exist only as values: there are no dynamic arrays, no arrays in storage and no storage references (DATA3). types/array-assignment-copies shows the difference for a memory array."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "memoryAlias()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "9"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "storageCopy()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "1",
+            "9"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "storageAlias()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        }
+      }
+    }
+  ]
+}

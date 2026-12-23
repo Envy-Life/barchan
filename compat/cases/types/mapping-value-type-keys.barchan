@@ -1,0 +1,25 @@
+enum Kind { A, B }
+
+contract C {
+    storage byId: uint256 => uint256;
+    storage bySigned: int64 => uint256;
+    storage byFlag: bool => uint256;
+    storage byBytes: bytes4 => uint256;
+    storage byKind: Kind => uint256;
+    storage byPair: address => uint8 => uint256;
+
+    fn store() external {
+        byId[1606938044258990275541962092341162602522202993782792835301376] = 1;
+        bySigned[-3] = 2;
+        byFlag[true] = 3;
+        byBytes[0x12345678] = 4;
+        byKind[Kind.B] = 5;
+        byPair[caller][7] = 6;
+    }
+
+    fn get(id: uint256, negative: int64, flag: bool, word: bytes4, kind: Kind, inner: uint8)
+        external view -> (uint256, uint256, uint256, uint256, uint256, uint256)
+    {
+        return (byId[id], bySigned[negative], byFlag[flag], byBytes[word], byKind[kind], byPair[caller][inner]);
+    }
+}

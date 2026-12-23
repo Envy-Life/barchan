@@ -1,0 +1,88 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/transient-lifetime",
+  "title": "Transient state lasts one transaction and never reaches storage",
+  "capability": "contracts.transient-storage",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Within one transaction the external self-call sees the value 42 written before it. Transient storage is discarded at the end of the transaction, so a later transaction and a later eth_call read 0. Slot 0 holds the persistent variable declared after it, because transient variables have a separate layout.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "transient-lifetime.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "Barchan state is persistent only; it has no transient storage (DATA3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "write(uint256)",
+      "args": [
+        "42"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "42"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001",
+            "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "peek()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "copy()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          }
+        }
+      }
+    }
+  ]
+}

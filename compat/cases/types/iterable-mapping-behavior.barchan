@@ -1,0 +1,45 @@
+// Solidity's library keeps a storage struct with a mapping and an array of keys. The same data is four mappings here.
+contract C {
+    storage data: uint256 => uint256;
+    // One more than the key's position, or 0 if the key is absent.
+    storage indexOf: uint256 => uint256;
+    storage keyAt: uint256 => uint256;
+    storage deleted: uint256 => bool;
+    storage used: uint256;
+    storage size: uint256;
+
+    fn insert(k: uint256, v: uint256) external -> uint256 {
+        data[k] = v;
+        if indexOf[k] == 0 {
+            keyAt[used] = k;
+            used += 1;
+            indexOf[k] = used;
+            size += 1;
+        }
+        return size;
+    }
+
+    fn remove(k: uint256) external -> uint256 {
+        let index = indexOf[k];
+        if index != 0 {
+            indexOf[k] = 0;
+            data[k] = 0;
+            deleted[index - 1] = true;
+            size -= 1;
+        }
+        return size;
+    }
+
+    // The key at a position, whether it was removed, and the value stored for that key.
+    fn entry(i: uint256) external view -> (uint256, bool, uint256) { return (keyAt[i], deleted[i], data[keyAt[i]]); }
+
+    fn sizes() external view -> (uint256, uint256) { return (used, size); }
+
+    fn sum() external view -> uint256 {
+        let mut total: uint256 = 0;
+        for i in 0..used {
+            if !deleted[i] { total += data[keyAt[i]]; }
+        }
+        return total;
+    }
+}

@@ -1,0 +1,87 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/constructor-repeats-event",
+  "title": "A constructor with arguments emits the same event twice",
+  "capability": "contracts.creation",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The constructor receives (holder, amount) = (b, 1000), stores 1000 and logs the two events in statement order: Minted(b, 1000), then Minted(0, 7). Both logs repeat the event's 32-byte signature hash, which an optimizer may store once after the code, where the arguments would otherwise start. The arguments must still be read whole. Creation is not payable, so one that sends 1 wei reverts.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "constructor-repeats-event.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "constructor-repeats-event.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a",
+      "args": [
+        "@b",
+        "1000"
+      ],
+      "types": "(address,uint256)",
+      "value": "1",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "deploy": "C",
+      "from": "a",
+      "args": [
+        "@b",
+        "1000"
+      ],
+      "types": "(address,uint256)",
+      "expect": {
+        "status": "success",
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Minted(address indexed,uint256)",
+            "args": [
+              "@b",
+              "1000"
+            ]
+          },
+          {
+            "emitter": "C",
+            "event": "Minted(address indexed,uint256)",
+            "args": [
+              "0x0000000000000000000000000000000000000000",
+              "7"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000000000000000000000000000000000000000000000000000000003e8"
+          }
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "totalSupply()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "1000"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

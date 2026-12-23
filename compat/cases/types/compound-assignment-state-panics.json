@@ -1,0 +1,97 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/compound-assignment-state-panics",
+  "title": "A checked += on storage and its panic code",
+  "capability": "types.operators.compound",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "a += e is a = a + e, checked. 0 + 5 + 7 = 12. Adding 2^256 - 12 to 12 gives 2^256: Panic(0x11), and the slot keeps 12. The next addition starts from the kept value: 12 + 1 = 13.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "compound-assignment-state-panics.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "compound-assignment-state-panics.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "add(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "add(uint256)",
+      "args": [
+        "7"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "12"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "add(uint256)",
+      "args": [
+        "115792089237316195423570985008687907853269984665640564039457584007913129639924"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x11",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000000c"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "add(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "13"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

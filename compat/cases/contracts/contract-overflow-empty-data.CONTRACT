@@ -1,0 +1,7 @@
+# `credit(s, x, v)` is (s + v, x + v), both checked; with x = 0 the second sum cannot overflow.
+item credit(uint256, uint256, uint256) -> (uint256, uint256)
+
+pure add(a: uint256, b: uint256) -> (uint256) {
+    let (sum, _) = credit(a, 0, b)
+    return sum
+}

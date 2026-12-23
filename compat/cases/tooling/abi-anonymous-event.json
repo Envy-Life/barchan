@@ -1,0 +1,26 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-anonymous-event",
+  "title": "The JSON ABI marks an anonymous event",
+  "capability": "tooling.abi-events",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification, JSON: anonymous is true if the event was declared anonymous. It is the contract's only entry.",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-anonymous-event.sol", "contract": "Whisperer"},
+      "gap": {"status": "missing", "reason": "Programs have bytes32 fields but no anonymous events or string fields (DATA1, DATA2). abi-event-encoding covers value fields."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/abi/0/type", "equals": "event"},
+    {"of": "C", "pointer": "/abi/0/name", "equals": "Whispered"},
+    {"of": "C", "pointer": "/abi/0/anonymous", "equals": true},
+    {"of": "C", "pointer": "/abi/0/inputs/0/name", "equals": "topic"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/type", "equals": "bytes32"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/name", "equals": "text"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/type", "equals": "string"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/indexed", "equals": true},
+    {"of": "C", "pointer": "/abi/0/inputs/1/indexed", "equals": false}
+  ]
+}

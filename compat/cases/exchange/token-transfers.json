@@ -1,0 +1,166 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "exchange/token-transfers",
+  "title": "Token transfers, including to oneself, conserve the supply",
+  "capability": "exchange.token",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "100 - 25 = 75. A self-transfer changes nothing but still needs the balance. 76 exceeds 75. The supply goes to the named holder and not to the deployer. The zero address sends nothing, not even 0.",
+  "components": {
+    "T": {
+      "reference": {
+        "source": "../../../tests/fixtures/token/ReferenceToken.sol",
+        "contract": "ReferenceToken"
+      },
+      "barchan": {
+        "example": "token",
+        "mir": "../../../tests/fixtures/token/real-token.txt"
+      },
+      "oracle": "token supply 0 balances 1 allowances 2"
+    }
+  },
+  "scenario": "token-transfers.SCENARIO",
+  "pins": [
+    {
+      "line": "deploy T c a 7",
+      "expect": {
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "7"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@c"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer T zero b 0",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "transfer T a b 25",
+      "expect": {
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "75"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "25"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer T a a 75",
+      "expect": {
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "75"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "line": "transfer T a a 76",
+      "expect": {
+        "status": "revert"
+      }
+    },
+    {
+      "line": "transfer T a b 75",
+      "expect": {
+        "views": [
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@a"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "0"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "balanceOf(address)",
+            "args": [
+              "@b"
+            ],
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "100"
+              ]
+            }
+          },
+          {
+            "of": "T",
+            "signature": "totalSupply()",
+            "returns": {
+              "types": "(uint256)",
+              "values": [
+                "100"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

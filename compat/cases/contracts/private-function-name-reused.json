@@ -1,0 +1,66 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/private-function-name-reused",
+  "title": "A derived contract reuses the name of a base's private function",
+  "capability": "contracts.visibility",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A private function is in scope only in its own contract, but its name is still taken: OverrideChecker.cpp compares the two functions and reports TypeError 4334, because the one in the base is not virtual, and a private function cannot be. Barchan gives each contract its own rate: listPrice() calls the base's 3 and price() the derived 5.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "private-function-name-reused.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "private-function-name-reused.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A derived contract may reuse the name of a base's private function, which it can neither call nor override (docs/language.md, Differences from Solidity).",
+    "accepts": true
+  },
+  "rejects": {
+    "reference": "4334"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "listPrice()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "price()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

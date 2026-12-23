@@ -1,0 +1,164 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/assert-panic-codes-static",
+  "title": "assert, division, enum conversion and indexing revert with their panic codes",
+  "capability": "contracts.control.assert-require",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The reference lists the codes: 0x01 for a false assert, 0x12 for division by zero, 0x21 for an enum conversion out of range and 0x32 for an index out of bounds. Pair has two members and the array 7, 8 has two elements, so 1 is the last valid argument of pick and at, and 2 the first invalid one. An enum is a uint8 in the ABI. 7 / 2 rounds down to 3.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "assert-panic-codes-static.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "assert-panic-codes-static.barchan"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "check(bool)",
+      "args": [
+        true
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "check(bool)",
+      "args": [
+        false
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x01"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(uint256,uint256)",
+      "args": [
+        "7",
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "3"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "div(uint256,uint256)",
+      "args": [
+        "1",
+        "0"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x12"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pick(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint8)",
+          "values": [
+            "1"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "pick(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x21"
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(uint256)",
+      "args": [
+        "0"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "7"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(uint256)",
+      "args": [
+        "1"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "8"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "at(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "revert",
+        "panic": "0x32"
+      }
+    }
+  ]
+}

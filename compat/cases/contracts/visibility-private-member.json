@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/visibility-private-member",
+  "title": "A private function is not a member of a contract instance",
+  "capability": "contracts.visibility",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "The language reference makes external and public functions the only members reachable through a contract instance. Accessing a private one is a member lookup failure, TypeError 9582 (TypeChecker.cpp, \"not found or not visible\").",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "visibility-private-member.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has visibility, but it cannot call another contract, so there is no instance to take a member from (EVM2). contracts/visibility-private-function covers a private function of a base."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9582"
+  }
+}

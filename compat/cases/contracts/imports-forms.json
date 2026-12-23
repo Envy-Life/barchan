@@ -1,0 +1,61 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/imports-forms",
+  "title": "Import forms bring in names, aliases and modules",
+  "capability": "contracts.source.imports",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A case file cannot import another file, so this one imports itself, which the language allows: \"./imports-forms.sol\" is resolved against the importing unit and names the unit being compiled. The first form binds two aliases, and the other two bind the unit as a module. f(2) is add(2, 40) + Lib.STEP = 42 + 100 = 142, and same() compares one constant with itself through both modules.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "imports-forms.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program imports listed names and may alias them, but cannot bind a whole file as a module, and a file that imports itself is a cycle (LANG3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f(uint256)",
+      "args": [
+        "2"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "142"
+          ]
+        },
+        "logs": []
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "same()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

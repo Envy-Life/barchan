@@ -1,0 +1,58 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/abicoder-dirty-address",
+  "title": "ABI coder v2 rejects an address with dirty high bits",
+  "capability": "contracts.source.abi-coder",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "ABI coder v2 is the default and validates its input: a word above 2^160 - 1 is no address, so the call reverts with empty data. The clean word for b is accepted and stored.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "abicoder-dirty-address.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "abicoder-dirty-address.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x2801617e0000000000000000000000012222222211111111111111111111111111111111",
+      "expect": {
+        "status": "revert",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "calldata": "0x2801617e0000000000000000000000002222222211111111111111111111111111111111",
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "()",
+          "values": []
+        },
+        "logs": [],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000002222222211111111111111111111111111111111"
+          }
+        }
+      }
+    }
+  ]
+}

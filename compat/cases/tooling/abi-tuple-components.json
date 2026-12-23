@@ -1,0 +1,41 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-tuple-components",
+  "title": "The JSON ABI nests struct members as tuple components",
+  "capability": "tooling.abi-tuples",
+  "class": "tool-output",
+  "mandatory": false,
+  "derivation": "ABI specification, handling tuple types: a struct has type tuple and its members in components, an array of structs adds its suffix to tuple, and an array of other values keeps its canonical type. The outermost dimension comes last, so an array of uint256[3] is uint256[3][].",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-tuples.sol", "contract": "Orders"},
+      "gap": {"status": "missing", "reason": "Programs have structs and arrays, but none in an entry point's parameters or results (DATA2)."}
+    }
+  },
+  "outputs": [
+    {"of": "C", "pointer": "/abi/0/inputs/0/name", "equals": "order"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/type", "equals": "tuple"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/name", "equals": "limits"},
+    {"of": "C", "pointer": "/abi/0/inputs/1/type", "equals": "uint256[3][]"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/0/name", "equals": "id"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/0/type", "equals": "uint256"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/1/name", "equals": "items"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/1/type", "equals": "tuple[]"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/2/name", "equals": "fees"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/2/type", "equals": "tuple[2]"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/1/components/0/name", "equals": "token"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/1/components/0/type", "equals": "address"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/1/components/1/name", "equals": "amount"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/1/components/1/type", "equals": "uint256"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/2/components/0/name", "equals": "token"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/2/components/0/type", "equals": "address"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/2/components/1/name", "equals": "amount"},
+    {"of": "C", "pointer": "/abi/0/inputs/0/components/2/components/1/type", "equals": "uint256"},
+    {"of": "C", "pointer": "/abi/0/outputs/0/name", "equals": "first"},
+    {"of": "C", "pointer": "/abi/0/outputs/0/type", "equals": "tuple"},
+    {"of": "C", "pointer": "/abi/0/outputs/0/components/0/name", "equals": "token"},
+    {"of": "C", "pointer": "/abi/0/outputs/0/components/0/type", "equals": "address"},
+    {"of": "C", "pointer": "/abi/0/outputs/0/components/1/name", "equals": "amount"},
+    {"of": "C", "pointer": "/abi/0/outputs/0/components/1/type", "equals": "uint256"}
+  ]
+}

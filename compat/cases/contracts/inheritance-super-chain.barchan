@@ -1,0 +1,28 @@
+abstract contract Root {
+    event At(level: uint256);
+
+    fn run() public virtual {
+        emit At(0);
+    }
+}
+
+abstract contract Base1 is Root {
+    fn run() public virtual override {
+        emit At(1);
+        super.run();
+    }
+}
+
+abstract contract Base2 is Root {
+    fn run() public virtual override {
+        emit At(2);
+        super.run();
+    }
+}
+
+contract Final is Base1, Base2 {
+    fn run() public override(Base1, Base2) {
+        emit At(4);
+        super.run();
+    }
+}

@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/library-state-variable",
+  "title": "A library cannot have state variables",
+  "capability": "contracts.libraries",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Libraries cannot have non-constant state variables. ContractLevelChecker.cpp reports TypeError 9957.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "library-state-variable.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "library-state-variable.barchan"
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9957",
+    "barchan": "in a library, found the keyword `storage`"
+  }
+}

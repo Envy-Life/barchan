@@ -1,0 +1,6 @@
+item move_balance(uint256, uint256, uint256) -> (uint256, uint256)
+
+pure credited(from: uint256, to: uint256, amount: uint256) -> (uint256) {
+    let (_, result) = move_balance(from, to, amount)
+    return result
+}

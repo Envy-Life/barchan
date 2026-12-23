@@ -1,0 +1,20 @@
+enum Pair { First, Second }
+
+contract C {
+    fn check(ok: bool) external pure {
+        assert(ok);
+    }
+
+    fn div(a: uint256, b: uint256) external pure -> uint256 {
+        return a / b;
+    }
+
+    fn pick(i: uint256) external pure -> Pair {
+        return Pair(i);
+    }
+
+    fn at(i: uint256) external pure -> uint256 {
+        let list: [uint256; 2] = [7, 8];
+        return list[i];
+    }
+}

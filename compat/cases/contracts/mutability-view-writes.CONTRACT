@@ -1,0 +1,5 @@
+storage value: uint256 @ 0
+
+view set(v: uint256) {
+    value = v
+}

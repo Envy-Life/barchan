@@ -1,0 +1,47 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/fixed-bytes-literals",
+  "title": "Hex, zero and string literals as bytesN",
+  "capability": "types.conversions.fixed-bytes-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The reference marks these as fine: 0x1234 and 0x0012 for bytes2, 0 and 0x0 for bytes4, hex\"12\" and \"x\" for bytes2. Short strings pad on the right: 0x1200 and 0x7800.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "fixed-bytes-literals.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There are no hexadecimal string or string literals (DATA2), and 0 needs a conversion. types/fixed-bytes-number-literals and types/fixed-bytes-zero-literal cover the number literals."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bytes2,bytes2,bytes4,bytes4,bytes2,bytes2)",
+          "values": [
+            "0x1234",
+            "0x0012",
+            "0x00000000",
+            "0x00000000",
+            "0x1200",
+            "0x7800"
+          ]
+        }
+      }
+    }
+  ]
+}

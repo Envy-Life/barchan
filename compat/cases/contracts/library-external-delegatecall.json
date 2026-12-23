@@ -1,0 +1,75 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/library-external-delegatecall",
+  "title": "A linked library function runs in the context of its caller",
+  "capability": "contracts.libraries.external",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "External library functions are called with DELEGATECALL. add(5) therefore writes slot 0 of C, logs with C as the emitter, and sees the external sender b as msg.sender. The library's own slot 0 stays 0.",
+  "components": {
+    "L": {
+      "reference": {
+        "source": "library-external-delegatecall.sol",
+        "contract": "L"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "C": {
+      "reference": {
+        "source": "library-external-delegatecall.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A Barchan library is compiled into the contract that uses it. A linked library needs DELEGATECALL (EVM3) and a storage reference parameter (DATA3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "L",
+      "from": "a"
+    },
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "b",
+      "signature": "add(uint256)",
+      "args": [
+        "5"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "5"
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Added(address indexed,uint256)",
+            "args": [
+              "@b",
+              "5"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"
+          },
+          "L": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"
+          }
+        }
+      }
+    }
+  ]
+}

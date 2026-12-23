@@ -1,0 +1,13 @@
+contract C {
+    fn truncate(b: bytes32) external pure -> (address, address) {
+        return (address(uint160(bytes20(b))), address(uint160(uint256(b))));
+    }
+
+    fn less(x: address, y: address) external pure -> bool {
+        return x < y;
+    }
+
+    fn parts(x: address) external pure -> (uint160, bytes20, address) {
+        return (uint160(x), bytes20(x), address(0));
+    }
+}

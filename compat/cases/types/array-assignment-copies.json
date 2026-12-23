@@ -1,0 +1,62 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/array-assignment-copies",
+  "title": "Assigning a memory array gives an alias in Solidity and a copy in Barchan",
+  "capability": "types.data-location.assignment",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Assignments from memory to memory only create references, so writing 9 through b is seen through both names: 9 and 9. Barchan copies, so its a[0] stays 1 while b[0] is 9.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "array-assignment-copies.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "array-assignment-copies.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Arrays are values and an assignment copies them (docs/language.md, Differences from Solidity), so a[0] is still 1 and only b[0] is 9.",
+    "at": [
+      {
+        "step": 1,
+        "observable": "output",
+        "observed": {
+          "returns": {
+            "types": "(uint256,uint256)",
+            "values": [
+              "1",
+              "9"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "9",
+            "9"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}

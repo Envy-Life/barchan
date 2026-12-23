@@ -1,0 +1,5 @@
+storage stored: uint256 @ 0
+
+nonpayable set(flag: bool) {
+    stored = flag
+}

@@ -1,0 +1,13 @@
+# A contract-typed parameter is an address in the ABI; each member it uses is an `extern`.
+extern answer() -> (uint256)
+extern agree(x: uint256) -> (bool)
+
+nonpayable relay(peer: address) -> (uint256) {
+    let result = peer.answer()
+    return result
+}
+
+nonpayable ask(peer: address, x: uint256) -> (bool) {
+    let result = peer.agree(x)
+    return result
+}

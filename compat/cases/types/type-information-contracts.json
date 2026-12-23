@@ -1,0 +1,58 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/type-information-contracts",
+  "title": "type(C).name, runtimeCode and interfaceId",
+  "capability": "types.globals.type-information-contracts",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "name is the contract's name. A child without immutables deploys exactly type(Child).runtimeCode. interfaceId is the XOR of the interface's own selectors: ping() 0x5c36b186 xor transfer(address,uint256) 0xa9059cbb = 0xf5332d3d, excluding the inherited function.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "type-information-contracts.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "A program has no type(C) or type(I) members, cannot create a contract and has no string or bytes value (LANG3)."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "info()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(string,bytes4)",
+          "values": [
+            "Child",
+            "0xf5332d3d"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "deployed()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            "true"
+          ]
+        }
+      }
+    }
+  ]
+}

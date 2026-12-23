@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/function-type-mutability",
+  "title": "A view function is not a pure function value",
+  "capability": "types.function-types.conversions",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "A converts to B only if A is at least as restrictive: pure to view is allowed, view to pure is not among the listed conversions. The initializer reports 9574.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "function-type-mutability.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no function type to convert."
+      }
+    }
+  },
+  "rejects": {
+    "reference": "9574"
+  }
+}

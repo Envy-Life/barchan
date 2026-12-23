@@ -1,0 +1,93 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/delete-aggregates",
+  "title": "delete on arrays, elements and structs",
+  "capability": "types.operators.delete",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "delete a[1] leaves a gap: [1, 0, 3]. delete of the array sets its length to 0. delete of a struct resets value but not its mapping member, so the entry 9 survives. delete of a local copy does not affect the state it came from.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "delete-aggregates.sol",
+        "contract": "C"
+      },
+      "gap": {
+        "status": "missing",
+        "reason": "There is no delete, and no array or struct in storage (DATA3). A word is cleared by writing 0."
+      }
+    }
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "element()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256[])",
+          "values": [
+            [
+              "1",
+              "0",
+              "3"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "array()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "0"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "structure()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "0",
+            "9"
+          ]
+        }
+      }
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "local()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256,uint256)",
+          "values": [
+            "0",
+            "6"
+          ]
+        }
+      }
+    }
+  ]
+}

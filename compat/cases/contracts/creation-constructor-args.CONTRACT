@@ -1,0 +1,19 @@
+storage supply: uint256 @ 0
+storage balances: address => uint256 @ 1
+event Created(holder: address indexed, amount: uint256)
+
+constructor(holder: address, amount: uint256) {
+    supply = amount
+    balances[holder] = amount
+    emit Created(holder, amount)
+}
+
+view totalSupply() -> (uint256) {
+    let total = supply
+    return total
+}
+
+view balanceOf(account: address) -> (uint256) {
+    let balance = balances[account]
+    return balance
+}

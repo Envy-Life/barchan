@@ -1,0 +1,55 @@
+# Every rounding favors the pool. b joins, a leaves with half of all shares, b joins twice more, and both leave.
+# The pool holds Y first and X second.
+account a 0x1111111111111111111111111111111111111111
+account b 0x2222222211111111111111111111111111111111
+account c 0x3333333333333333333333333333333333333333
+account zero 0x0000000000000000000000000000000000000000
+contract X X
+contract Y Y
+contract P P
+
+deploy X a a 1000000000000000000000000
+deploy Y a a 1000000000000000000000000
+deploy P a X X
+deploy P a zero Y
+deploy P a X zero
+deploy P a Y X
+approve X a P 1000000000000000000000000
+approve Y a P 1000000000000000000000000
+transfer X a b 1000
+transfer Y a b 1000
+approve X b P 1000
+approve Y b P 1000
+add-liquidity P a 10 100 100
+remove-liquidity P a 1 0 0
+swap-x-for-y P a 100 0
+swap-y-for-x P a 100 0
+seed P a 0 10000
+seed P a 1000 0
+seed P a 1000 10000
+swap-x-for-y P a 100 906
+seed P b 1 1
+add-liquidity P b 0 1000 1000
+add-liquidity P b 10 11 90
+add-liquidity P b 10 10 91
+add-liquidity P b 10 5192296858534827628530496329220096 91
+add-liquidity P b 10 11 5192296858534827628530496329220096
+add-liquidity P b 10 11 91
+remove-liquidity P b 11 0 0
+remove-liquidity P b 0 0 0
+remove-liquidity P c 1 0 0
+remove-liquidity P a 505 556 0
+remove-liquidity P a 505 0 4593
+remove-liquidity P a 505 556 4592
+remove-liquidity P a 505 555 4593
+remove-liquidity P a 505 555 4592
+approve X b P 1000
+approve Y b P 1000
+add-liquidity P b 10 1000 1000
+add-liquidity P b 10 1000 1000
+remove-liquidity P b 20 0 0
+remove-liquidity P b 10 11 90
+remove-liquidity P a 495 547 4504
+add-liquidity P b 1 1000 1000
+seed P b 7 5
+add-liquidity P b 7 7 5

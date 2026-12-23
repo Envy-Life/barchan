@@ -1,0 +1,50 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/leading-zero-literal",
+  "title": "A decimal literal with leading zeros is refused",
+  "capability": "types.number-literals",
+  "class": "compile-rejection",
+  "mandatory": false,
+  "derivation": "Octal literals do not exist in Solidity and leading zeros are invalid. The scanner yields an illegal token, which Parser.cpp reports as 8936. In Barchan 010 is the decimal 10, not the octal 8.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "leading-zero-literal.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "leading-zero-literal.barchan"
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A decimal literal may start with zeros (docs/language.md, Differences from Solidity).",
+    "accepts": true
+  },
+  "rejects": {
+    "reference": "8936"
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "view": "C",
+      "from": "a",
+      "signature": "f()",
+      "args": [],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(uint256)",
+          "values": [
+            "10"
+          ]
+        },
+        "logs": []
+      }
+    }
+  ]
+}
