@@ -76,7 +76,7 @@ Build on the [standalone author workflow](first-contract.md). Run the same edit,
 
 ### COMPAT · Solidity conformance and tooling
 
-Own the independent reference suite. Other branches can add cases without defining their own pass rules.
+Own the independent reference suite. Other branches can add cases without defining their own pass rules. [The suite](../compat/README.md) exists, and [its findings](rfc-0029-findings.md) list what each milestone still has to close.
 
 - **COMPAT1 · Executable inventory.** Map the pinned [language and contract features](https://docs.soliditylang.org/en/v0.8.30/contracts.html) to paired sources, expected results and explicit gaps. Start with the existing token and exchange. Detect an intentionally wrong result and an incorrect rejection.
 - **COMPAT2 · Drop-in interfaces.** Run the same Foundry tests and a standard Ethereum client against both builds. Exchange ABI, bytecode, error, event, source map and storage layout artifacts without hand edits. Swap one dependency at a time between languages.
