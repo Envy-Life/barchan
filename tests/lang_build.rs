@@ -575,6 +575,27 @@ fn a_directory_with_two_configurations_is_an_error() {
     }
 }
 
+/// `verify --require-lean-proof` fails without a proof, so a bundle may ask for it only if it holds one.
+#[test]
+fn a_bundle_asks_for_a_lean_proof_only_if_it_holds_one() {
+    let ws = vault_and_gate();
+    let packaged = |name: &str| {
+        ws.ok(&["build", name]);
+        let human = ws.human(&["evidence", name, "--out", &format!("{name}-bundle")]);
+        (common::read_json(&ws.path(&format!("{name}-bundle/evidence.json")))["replay"].clone(), human)
+    };
+    let (replay, human) = packaged("gate");
+    for command in ["verify_offline", "verify_deployed"] {
+        let command = replay[command].as_str().unwrap();
+        assert!(command.starts_with("barchan verify ") && !command.contains("--require-lean-proof"), "{command}");
+    }
+    assert!(human.contains("without a SPEC there is nothing to prove"), "{human}");
+    ws.write("vault/SPEC", "");
+    ws.edit("vault/contract.barchan", "storage total: uint256;", "storage total: uint256; storage transient t: bool;");
+    let (_, human) = packaged("vault");
+    assert!(human.contains("no SPEC can describe this contract: the field `t` is transient"), "{human}");
+}
+
 #[test]
 fn commands_for_proved_contracts_refuse_a_program() {
     let ws = vault_and_gate();

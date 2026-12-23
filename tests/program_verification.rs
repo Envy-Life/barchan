@@ -170,6 +170,9 @@ fn a_program_and_its_proof_are_packaged_and_verified() {
     let spec = common::example("tariff", "SPEC");
     assert_eq!(evidence["specification"], json!({ "file": "SPEC", "sha256": sha256_hex(spec.as_bytes()) }));
     assert_eq!(evidence["proof_files"]["proof/Call1.part"], sha256_hex(b"Call1.part"));
+    for command in ["verify_offline", "verify_deployed"] {
+        assert!(evidence["replay"][command].as_str().unwrap().contains("--require-lean-proof"), "{evidence:#}");
+    }
 
     let report = t.verify("bundle", &["--require-lean-proof"]);
     for claim in RATTLE_CLAIMS {

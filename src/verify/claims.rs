@@ -31,6 +31,8 @@ use crate::wrapper::{self, Wrapper, WrapperFile};
 
 mod program;
 
+pub(super) use program::outside_specifications;
+
 /// JSON schema identifier for multi-claim verification reports produced by `barchan verify`.
 pub const VERIFICATION_SCHEMA: &str = "barchan.verification/1";
 
