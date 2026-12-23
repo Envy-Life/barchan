@@ -3,6 +3,8 @@
 //! Each run starts from the same snapshot, so both sides send the same transactions from the same nonces and
 //! deploy to the same addresses. Raw observations keep those addresses; a report names them.
 
+use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -11,12 +13,14 @@ use serde_json::{Value, json};
 
 use crate::address::Address;
 use crate::codegen::abi::keccak256;
+use crate::compat::attempts::attempted;
 use crate::compat::build::{Built, Unit, unit};
 use crate::compat::case::{
-    Case, Created, Expect, ExpectLog, Kind, Layout, Meaning, Observable, Observed, Output, Place, Ran, Status, Step,
-    ViewCheck, ViewSeen, accounts,
+    Block, Case, Created, Expect, ExpectLog, Kind, Layout, Meaning, Observable, Observed, Output, Place, Ran, Status,
+    Step, ViewCheck, ViewSeen, accounts,
 };
 use crate::compat::encode;
+use crate::compat::rpc;
 use crate::compat::scenario::Model;
 use crate::tools::anvil::{Creation, Executed, Halt, Log, Mined, Node, OutOfGas, Outcome, ReadAnswer, ReadQuery};
 
@@ -216,8 +220,19 @@ pub struct SideRun {
     pub differences: Vec<Difference>,
     /// The address of each deployment, in order. One that failed has the address that it would have had.
     pub addresses: Vec<(String, Address)>,
+    /// Each address at which a component should create a contract that the case names, in order.
+    pub created: Vec<Kid>,
     /// Why the run stopped early, if it did.
     pub stopped: Option<String>,
+}
+
+/// Where a component should create a contract.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kid {
+    pub name: String,
+    /// The component that creates it.
+    pub by: String,
+    pub at: Address,
 }
 
 /// A transaction or `eth_call` with its arguments resolved.
@@ -246,6 +261,8 @@ pub struct Expected {
     pub storage: NamedWords,
     pub views: NamedViews,
     pub balances: Vec<(String, Address, u128)>,
+    /// Whether each contract that a component creates has the code of its own build, or none.
+    pub code: Vec<(String, Address, bool)>,
 }
 
 /// The names a run can resolve: accounts, then current deployments.
@@ -264,6 +281,15 @@ impl Env {
     pub fn new(accounts: Vec<(String, Address)>) -> Env {
         let names = accounts.iter().map(|(n, a)| (*a, n.clone())).collect();
         Env { accounts, names, ..Env::default() }
+    }
+
+    /// Records that the contract `name` of the case is created at `at`, by a component that is deployed if `live`.
+    fn creates(&mut self, name: &str, at: Address, live: bool) -> Result<()> {
+        if let Some(other) = self.names.get(&at) {
+            ensure!(other.split('#').next() == Some(name), "`{name}` has the address of `{other}`");
+        }
+        self.deployed(name, at, live, true);
+        Ok(())
     }
 
     /// Records a deployment of `component` to `at`, or its failure. `wanted` says whether it should have succeeded.
@@ -358,7 +384,16 @@ impl Script<'_> {
     }
 }
 
-/// Runs every step of `case` with `units` on `node`, which it returns to its starting state.
+/// Gives every later block of `node` the values of `block`. No snapshot restores the ones before.
+fn configure(node: &Node, block: &Block) -> Result<()> {
+    let (fee, coinbase) = block.values()?;
+    rpc::request(node, "anvil_setNextBlockBaseFeePerGas", json!([format!("0x{fee:x}")]))?;
+    rpc::request(node, "anvil_setCoinbase", json!([coinbase.to_string()]))?;
+    Ok(())
+}
+
+/// Runs every step of `case` with `units` on `node`, which it returns to its starting state, except for the values of a
+/// `block`.
 pub fn run(node: &Node, case: &Case, scenario: Option<&str>, units: &Units, traces: Traces) -> Result<SideRun> {
     let snapshot = node.snapshot()?;
     let result = run_steps(node, case, scenario, units, traces);
@@ -378,10 +413,14 @@ fn run_steps(node: &Node, case: &Case, scenario: Option<&str>, units: &Units, tr
     for (_, a) in &accounts {
         node.fund(a, FUNDS)?;
     }
+    if let Some(block) = &case.block {
+        configure(node, block)?;
+    }
     let mut env = Env::new(accounts);
     let mut nonces: BTreeMap<Address, u64> = BTreeMap::new();
     let mut run = SideRun::default();
     let mut watch = Watch::default();
+    let mut tried = BTreeSet::new();
     for i in 0..script.len() {
         let at = || format!("step {i}");
         let message = script.message(i, &env).and_then(|m| {
@@ -409,8 +448,15 @@ fn run_steps(node: &Node, case: &Case, scenario: Option<&str>, units: &Units, tr
                 ensure!(!success || effects.address == Some(address), "step {i}: not created at {address}");
                 env.deployed(&message.component, address, success, script.wants_success(i));
                 run.addresses.push((message.component.clone(), address));
+                predict(case, units, &mut env, &mut run.created).with_context(at)?;
             }
             *nonce += 1;
+            if traced && !case.created.is_empty() {
+                let hash = seen.raw["hash"].as_str().context("a mined transaction without its hash")?;
+                let attempts = attempted(node, hash).with_context(at)?;
+                seen.raw["attempts"] = attempts.iter().map(Address::to_string).collect();
+                tried.extend(attempts);
+            }
             watch.read(node, &message, &env, &mut seen).with_context(at)?;
         } else {
             watch.simulate(&effects.balances, &env, &mut seen);
@@ -423,9 +469,12 @@ fn run_steps(node: &Node, case: &Case, scenario: Option<&str>, units: &Units, tr
                 (want.output, want.writes, want.halts) = (None, None, None);
             }
             let check = Check { step: i, against };
-            compare(node, check, &want, &mut seen, &effects, &mut run.differences).with_context(at)?;
+            compare(node, check, &want, units, &mut seen, &effects, &mut run.differences).with_context(at)?;
         }
         run.observations.push(seen);
+    }
+    if traces == Traces::Every && run.stopped.is_none() {
+        run.refuse_untried(case, &tried);
     }
     Ok(run)
 }
@@ -465,7 +514,7 @@ fn wei(text: &str) -> Result<u64> {
 
 /// The address of the contract that `from` creates with its transaction number `nonce`: the last 20 bytes of
 /// `keccak256(rlp([from, nonce]))`.
-fn create_address(from: &Address, nonce: u64) -> Address {
+pub fn create_address(from: &Address, nonce: u64) -> Address {
     let digits: Vec<u8> = nonce.to_be_bytes().into_iter().skip_while(|b| *b == 0).collect();
     let nonce = match digits.as_slice() {
         [b] if *b < 0x80 => digits,
@@ -474,6 +523,42 @@ fn create_address(from: &Address, nonce: u64) -> Address {
     let list = [&[0x80 + 20], from.0.as_slice(), &nonce].concat();
     let hash = keccak256(&[&[0xc0 + list.len() as u8], list.as_slice()].concat());
     Address(hash[12..].try_into().expect("20 bytes"))
+}
+
+/// The address of a contract that `from` creates with `salt` and the initialization code `init`: the last 20 bytes of
+/// `keccak256(0xff ++ from ++ salt ++ keccak256(init))`.
+pub fn create2_address(from: &Address, salt: &[u8; 32], init: &[u8]) -> Address {
+    let hash = keccak256(&[&[0xff], from.0.as_slice(), salt, &keccak256(init)].concat());
+    Address(hash[12..].try_into().expect("20 bytes"))
+}
+
+/// Works out where each contract that `case` names is created, once its creator is deployed, from nothing that the creator
+/// says. A contract whose arguments name a component without an address yet has to wait for it.
+fn predict(case: &Case, units: &Units, env: &mut Env, created: &mut Vec<Kid>) -> Result<()> {
+    for (name, c) in &case.created {
+        let Ok(by) = env.expected(&c.by) else { continue };
+        let at = if let Some(nonce) = c.nonce {
+            create_address(&by, nonce)
+        } else {
+            let waits = Cell::new(false);
+            let names = |n: &str| env.expected(n).inspect_err(|_| waits.set(true));
+            let args = c.types.as_ref().map(|t| encode::tuple(t, &c.args, &names)).transpose();
+            let args = match args {
+                Err(_) if waits.get() => continue,
+                args => args.with_context(|| format!("created `{name}`"))?.unwrap_or_default(),
+            };
+            let u = unit(&units[name]).with_context(|| name.clone())?;
+            let salt = word(c.salt.as_deref().expect("checked: a `nonce` or a `salt`"))?;
+            create2_address(&by, &salt, &[linked(u, case, env)?, args].concat())
+        };
+        if created.iter().rev().find(|k| k.name == *name).is_some_and(|k| k.at == at) {
+            continue;
+        }
+        let live = env.current.get(&c.by) == Some(&by);
+        env.creates(name, at, live)?;
+        created.push(Kid { name: name.clone(), by: c.by.clone(), at });
+    }
+    Ok(())
 }
 
 /// The return or revert data that `e` states, if any.
@@ -524,7 +609,11 @@ fn stated_words(storage: &BTreeMap<String, BTreeMap<String, String>>, env: &Env)
         let at = env.expected(name)?;
         for (slot, value) in slots {
             let slot = word(slot)?;
-            out.push((slot_name(env, &at, &slot), at, slot, word(value)?));
+            let value = match value.strip_prefix('@') {
+                Some(name) => env.expected(name)?.word(),
+                None => word(value)?,
+            };
+            out.push((slot_name(env, &at, &slot), at, slot, value));
         }
     }
     Ok(out)
@@ -586,6 +675,7 @@ pub fn encoded(e: &Expect, kind: Kind, env: &Env) -> Result<Expected> {
         storage: stated_words(&e.storage, env)?,
         views: e.views.iter().map(view).collect::<Result<_>>()?,
         balances: stated_balances(&e.balances, env)?,
+        code: e.code.iter().map(|(n, own)| Ok((n.clone(), names(n)?, *own))).collect::<Result<_>>()?,
     })
 }
 
@@ -635,7 +725,7 @@ pub fn pinned(place: &Place, case: &Case, run: &SideRun) -> Result<Vec<(String, 
 }
 
 /// A 32-byte word from hex, padded on the left.
-fn word(text: &str) -> Result<[u8; 32]> {
+pub fn word(text: &str) -> Result<[u8; 32]> {
     let b = encode::hex_bytes(text)?;
     ensure!(b.len() <= 32, "`{text}` is longer than a word");
     let mut w = [0; 32];
@@ -837,6 +927,7 @@ fn compare(
     node: &Node,
     check: Check,
     want: &Expected,
+    units: &Units,
     seen: &mut Observation,
     effects: &Effects,
     out: &mut Vec<Difference>,
@@ -896,6 +987,17 @@ fn compare(
         seen.raw["balances"][name] = got.clone().into();
         found.push(check.differ(Observable::Balances, name, w.to_string().into(), got.into()));
     }
+    for (name, at, own) in &want.code {
+        let code = node.code(at)?;
+        let got = match unit(&units[name])? {
+            _ if code.is_empty() => "none".to_owned(),
+            u if u.installs(&code) => "its own".to_owned(),
+            _ => hex_of(&code),
+        };
+        seen.raw["code"][name] = got.clone().into();
+        let wanted = if *own { "its own" } else { "none" };
+        found.push(check.differ(Observable::Code, name, wanted.into(), got.into()));
+    }
     // A pin repeats part of the model's expectation; report a value once.
     let value = |d: &Difference| (d.step, d.observable, d.observed.clone());
     let known: Vec<_> = out.iter().filter(|_| check.against == "pin").map(value).collect();
@@ -910,8 +1012,10 @@ fn compare(
 /// code. The words of the components in `own`, which have a storage layout of their own, are left to `against_layouts`.
 ///
 /// Both sides send the same transactions from the same accounts, so a component has the same address on each, and
-/// so has a contract that it creates by nonce. A stored address therefore compares as it is.
+/// so has a contract that it creates by nonce. A stored address therefore compares as it is. A contract created with a
+/// salt has the address that follows from its own code, so the one that the case names compares by name.
 pub fn against_reference(run: &SideRun, reference: &SideRun, own: &BTreeSet<&str>) -> Vec<Difference> {
+    let run = &*aligned(run, reference);
     // The expectation's own comparison comes first.
     let known: BTreeSet<_> = run.differences.iter().map(Difference::place).collect();
     let traced = traced(run, reference);
@@ -948,6 +1052,51 @@ pub fn against_reference(run: &SideRun, reference: &SideRun, own: &BTreeSet<&str
         out.extend(found.into_iter().flatten().filter(|d| !known.contains(&d.place())));
     }
     out
+}
+
+/// `run` with the address of each contract that its components create replaced by the one that the same contract has in
+/// `reference`, wherever a log, output or stored word holds it.
+fn aligned<'r>(run: &'r SideRun, reference: &SideRun) -> Cow<'r, SideRun> {
+    let of = |side: &SideRun, name: &str| -> Vec<Address> {
+        side.created.iter().filter(|k| k.name == name).map(|k| k.at).collect()
+    };
+    let names: BTreeSet<&str> = run.created.iter().map(|k| k.name.as_str()).collect();
+    let mut pairs: BTreeMap<Address, Address> =
+        names.into_iter().flat_map(|n| of(run, n).into_iter().zip(of(reference, n))).collect();
+    pairs.retain(|ours, theirs| ours != theirs);
+    if pairs.is_empty() {
+        return Cow::Borrowed(run);
+    }
+    let account = |a: &Address| *pairs.get(a).unwrap_or(a);
+    let replace = |bytes: &mut [u8]| {
+        let mut at = 0;
+        while let Some(window) = bytes.get_mut(at..at + 20) {
+            let found = pairs.iter().find(|(ours, _)| ours.0 == *window);
+            if let Some((_, theirs)) = found {
+                window.copy_from_slice(&theirs.0);
+            }
+            at += if found.is_some() { 20 } else { 1 };
+        }
+    };
+    let mut run = run.clone();
+    for o in &mut run.observations {
+        replace(&mut o.output);
+        for l in &mut o.logs {
+            l.address = account(&l.address);
+            l.topics.iter_mut().for_each(|t| replace(t));
+            replace(&mut l.data);
+        }
+        if let Some(words) = &mut o.stored {
+            let stored = std::mem::take(words).into_iter().map(|((at, slot), mut word)| {
+                replace(&mut word);
+                ((account(&at), slot), word)
+            });
+            *words = stored.collect();
+        }
+        o.env.current.values_mut().chain(o.env.promised.values_mut()).for_each(|a| *a = account(a));
+        o.env.names = std::mem::take(&mut o.env.names).into_iter().map(|(a, n)| (account(&a), n)).collect();
+    }
+    Cow::Owned(run)
 }
 
 /// The halts that `reference` and `whole` share, by step. A case that is silent about them allows no others: one that
@@ -1020,6 +1169,7 @@ pub fn against_layouts(run: &SideRun, reference: &SideRun, layouts: &BTreeMap<&s
     if layouts.is_empty() || !traced(run, reference) {
         return Ok(out);
     }
+    let run = &*aligned(run, reference);
     out.needless = layouts.keys().map(|n| (*n).to_owned()).collect();
     let mut words = Paired::default();
     for (step, (seen, want)) in run.observations.iter().zip(&reference.observations).enumerate() {
@@ -1104,6 +1254,19 @@ impl SideRun {
         self.add(found);
     }
 
+    /// Records each contract of `created` whose address is not in `tried`, where the steps tried to create one. Nothing
+    /// was ever going to be there, so what the case says about it, such as that it has no code, shows nothing.
+    fn refuse_untried(&mut self, case: &Case, tried: &BTreeSet<Address>) {
+        // Only the whole run shows it, so the difference comes after the last step.
+        let check = Check { step: case.steps.len(), against: "expectation" };
+        let untried = |name: &&String| !self.created.iter().any(|k| k.name == **name && tried.contains(&k.at));
+        let wanted = "a creation at its address";
+        let found = case.created.keys().filter(untried);
+        let found = found.filter_map(|n| check.differ(Observable::Creations, n, wanted.into(), "none".into()));
+        let found = found.collect();
+        self.add(found);
+    }
+
     /// Records each slot that a step of `steps`, which this ran, wrote and its expectation does not state, as a departure
     /// from it. A view's expectation cannot state one, because nothing of it lasts.
     pub fn refuse_unstated_writes(&mut self, steps: &[Step]) -> Result<()> {
@@ -1130,9 +1293,10 @@ impl SideRun {
         self.differences.sort_by_key(|d| (d.step, d.observable));
     }
 
-    /// The component that was deployed at `account`.
+    /// The component that was deployed at `account`, or that creates the contract there.
     fn component(&self, account: &Address) -> Option<&str> {
-        self.addresses.iter().find(|(_, a)| a == account).map(|(n, _)| n.as_str())
+        let deployed = self.addresses.iter().find(|(_, a)| a == account).map(|(n, _)| n.as_str());
+        deployed.or_else(|| self.created.iter().find(|k| k.at == *account).map(|k| k.by.as_str()))
     }
 
     /// The raw record: every observation, and which component each address was.
@@ -1156,10 +1320,15 @@ impl SideRun {
             self.addresses.iter().map(|(n, a)| json!({ "component": n, "address": a.to_string() })).collect();
         let named: BTreeSet<Address> = self.addresses.iter().map(|(_, a)| *a).collect();
         debug_assert_eq!(named.len(), self.addresses.len(), "every creation has a fresh address");
-        json!({
+        let mut record = json!({
             "addresses": addresses, "steps": steps, "stopped": self.stopped,
             "differences": self.differences.iter().map(Difference::json).collect::<Vec<_>>(),
-        })
+        });
+        if !self.created.is_empty() {
+            let kid = |k: &Kid| json!({ "contract": k.name, "by": k.by, "address": k.at.to_string() });
+            record["created"] = self.created.iter().map(kid).collect();
+        }
+        record
     }
 }
 
@@ -1245,6 +1414,47 @@ mod tests {
         ] {
             assert_eq!(create_address(&from, nonce).to_string(), want);
         }
+    }
+
+    #[test]
+    fn a_salted_address_follows_from_the_creator_the_salt_and_the_code() {
+        // Examples 0, 1 and 4 of EIP-1014.
+        let at = |from: &str| Address::parse(from).unwrap();
+        let mut salt = [0; 32];
+        let zero = create2_address(&Address::ZERO, &salt, &[0]);
+        assert_eq!(zero.to_string(), "0x4d1a2e2bb4f88f0250f26ffff098b0b30b26bf38");
+        let from = at("0xdeadbeef00000000000000000000000000000000");
+        assert_eq!(create2_address(&from, &salt, &[0]).to_string(), "0xb928f69bb1d91cd65274e3c79d8986362984fda3");
+        salt[28..].copy_from_slice(&[0xca, 0xfe, 0xba, 0xbe]);
+        let from = at("0x00000000000000000000000000000000deadbeef");
+        let want = "0x60f3f640a8508fc6a86d45df051962668e1e8ac7";
+        assert_eq!(create2_address(&from, &salt, &[0xde, 0xad, 0xbe, 0xef]).to_string(), want);
+    }
+
+    #[test]
+    fn a_created_contract_compares_by_name() {
+        let theirs = Address([5; 20]);
+        let side = |at: Address, stored: u8| {
+            let mut run = stores(&[&[(at, 1, stored)]]);
+            run.created.push(Kid { name: "Kid".to_owned(), by: "P".to_owned(), at });
+            let o = &mut run.observations[0];
+            o.env.creates("Kid", at, true).unwrap();
+            o.output = at.word().to_vec();
+            o.logs = vec![Log { address: at, topics: vec![at.word()], data: [&[7], at.0.as_slice()].concat() }];
+            run
+        };
+        let (run, reference) = (side(CHILD, 9), side(theirs, 9));
+        assert_eq!(against_reference(&run, &reference, &BTreeSet::new()), []);
+        // Another word still differs, under the contract's name.
+        let found = against_reference(&side(CHILD, 8), &reference, &BTreeSet::new());
+        assert_eq!(found.len(), 1);
+        assert!(found[0].detail.starts_with("Kid["), "{:?}", found[0]);
+        // The creator's layout covers it.
+        assert_eq!(against_reference(&side(CHILD, 8), &reference, &BTreeSet::from(["P"])), []);
+        // An address that the case does not name compares as it is.
+        let mut unnamed = run;
+        unnamed.created.clear();
+        assert!(!against_reference(&unnamed, &reference, &BTreeSet::new()).is_empty());
     }
 
     #[test]

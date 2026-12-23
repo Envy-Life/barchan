@@ -1,0 +1,39 @@
+// The Bank of callback.sol.
+
+interface IReceiver {
+    fn received(from: address, amount: uint256, data: bytes) external -> bytes4;
+}
+
+contract Bank {
+    storage credit: address => uint256;
+
+    event Sent(from: address indexed, to: address indexed, amount: uint256);
+    event Refused(to: address indexed, why: bytes32);
+
+    constructor() {
+        credit[caller] = 100;
+    }
+
+    fn creditOf(who: address) external view -> uint256 {
+        return credit[who];
+    }
+
+    fn send(to: address, amount: uint256, data: bytes) external {
+        move(to, amount);
+        require(IReceiver(to).received(caller, amount, data) == IReceiver.received.selector, "refused");
+    }
+
+    fn notify(to: address, amount: uint256, data: bytes) external {
+        move(to, amount);
+        try IReceiver(to).received(caller, amount, data) -> (_) {
+        } catch (why) {
+            emit Refused(to, keccak256(why));
+        }
+    }
+
+    fn move(to: address, amount: uint256) private {
+        credit[caller] -= amount;
+        credit[to] += amount;
+        emit Sent(caller, to, amount);
+    }
+}

@@ -1,0 +1,5 @@
+contract C {
+    fn recover(hash: bytes32, v: uint8, r: bytes32, s: bytes32) external pure -> address {
+        return ecrecover(hash, v, r, s);
+    }
+}

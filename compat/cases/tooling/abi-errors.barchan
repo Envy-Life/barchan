@@ -1,0 +1,7 @@
+contract Strict {
+    error TooMuch(asked: uint256, by: address);
+
+    fn fail(asked: uint256) external view {
+        revert TooMuch(asked, caller);
+    }
+}

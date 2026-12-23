@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/peers-call-each-other",
+  "title": "Two contracts call each other through typed calls and views",
+  "capability": "contracts.control.external-calls",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "Left and Right are the same contract, so each pair of a Barchan and a Solidity build runs in both directions. a sets Left to 3. Right.pull(Left) is a view that reads 3 and adds 1. Left.push(Right, 8) makes Left the sender of Right's set, whose old value is 0. Left.pull(Right) is then 9. Left.bounce(Right, 6) calls Right, which calls Left back: Right is the sender, the old value is 3 and Left ends at 6.",
+  "components": {
+    "Left": {"reference": {"source": "peers.sol", "contract": "Node"}, "barchan": {"program": "peers.barchan"}},
+    "Right": {"reference": {"source": "peers.sol", "contract": "Node"}, "barchan": {"program": "peers.barchan"}}
+  },
+  "steps": [
+    {"deploy": "Left", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Right", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Left", "from": "a", "signature": "set(uint256)", "args": ["3"], "expect": {"status": "success", "logs": [{"emitter": "Left", "event": "Set(address indexed,uint256,uint256)", "args": ["@a", "0", "3"]}], "returns": {"types": "(uint256)", "values": ["0"]}, "storage": {"Left": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"}}}},
+    {"view": "Right", "from": "a", "signature": "pull(address)", "args": ["@Left"], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256)", "values": ["4"]}}},
+    {"call": "Left", "from": "a", "signature": "push(address,uint256)", "args": ["@Right", "8"], "expect": {"status": "success", "logs": [{"emitter": "Right", "event": "Set(address indexed,uint256,uint256)", "args": ["@Left", "0", "8"]}], "returns": {"types": "(uint256)", "values": ["0"]}, "storage": {"Left": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"}, "Right": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000008"}}}},
+    {"view": "Left", "from": "a", "signature": "pull(address)", "args": ["@Right"], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256)", "values": ["9"]}}},
+    {"call": "Left", "from": "a", "signature": "bounce(address,uint256)", "args": ["@Right", "6"], "expect": {"status": "success", "logs": [{"emitter": "Left", "event": "Set(address indexed,uint256,uint256)", "args": ["@Right", "3", "6"]}], "returns": {"types": "(uint256)", "values": ["3"]}, "storage": {"Left": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"}, "Right": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000008"}}}}
+  ]
+}

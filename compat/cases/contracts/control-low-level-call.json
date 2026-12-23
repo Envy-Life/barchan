@@ -4,7 +4,7 @@
   "title": "call returns the status and data instead of reverting",
   "capability": "contracts.control.low-level-calls",
   "class": "valid",
-  "mandatory": false,
+  "mandatory": true,
   "derivation": "A low-level call to a function that reverts returns false with the revert data, here Error(\"no\"), and the caller goes on to write 1. A call to an account without code returns true with empty data, because the EVM reports success and call skips the code check.",
   "components": {
     "C": {
@@ -12,9 +12,8 @@
         "source": "control-low-level-call.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Only a CONTRACT calls out, through typed `extern` calls, and a failed one always reverts the caller; low-level calls and caught failures are EVM2."
+      "barchan": {
+        "program": "control-low-level-call.barchan"
       }
     },
     "Peer": {

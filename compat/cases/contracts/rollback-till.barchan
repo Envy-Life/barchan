@@ -1,0 +1,18 @@
+// The Till of rollback.sol.
+
+contract Till {
+    storage taken: uint256;
+
+    event Taken(from: address indexed, value: uint256);
+
+    error Full(value: uint256);
+
+    fn take(to: address, full: bool) external payable -> uint256 {
+        taken += msg.value;
+        emit Taken(caller, msg.value);
+        let (ok, _) = to.call{value: 1}("");
+        require(ok);
+        if full { revert Full(msg.value); }
+        return taken;
+    }
+}

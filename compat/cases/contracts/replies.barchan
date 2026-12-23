@@ -1,0 +1,44 @@
+// The Asker of replies.sol.
+
+interface IPeer {
+    fn number(mode: uint256) external -> uint256;
+    fn flag(mode: uint256) external -> bool;
+    fn nothing(mode: uint256) external;
+}
+
+contract Asker {
+    storage asked: uint256;
+
+    fn number(peer: IPeer, mode: uint256) external -> uint256 {
+        return peer.number(mode);
+    }
+
+    fn flag(peer: IPeer, mode: uint256) external -> bool {
+        return peer.flag(mode);
+    }
+
+    fn nothing(peer: IPeer, mode: uint256) external {
+        peer.nothing(mode);
+    }
+
+    fn attempt(peer: IPeer, mode: uint256) external -> (bool, uint256, bytes) {
+        asked += 1;
+        try peer.number(mode) -> (n) {
+            return (true, n, "");
+        } catch (data) {
+            return (false, 0, data);
+        }
+    }
+
+    fn low(peer: address, mode: uint256) external -> (bool, bytes) {
+        asked += 1;
+        return peer.call(abi.encodeCall(IPeer.number, mode));
+    }
+
+    fn relay(peer: address, mode: uint256) external -> bytes {
+        asked += 1;
+        let (ok, data) = peer.call(abi.encodeCall(IPeer.number, mode));
+        if !ok { revert(data); }
+        return data;
+    }
+}

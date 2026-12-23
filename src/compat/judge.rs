@@ -257,10 +257,10 @@ impl<'a> Runner<'a> {
     /// Runs the case with the components in `replaced` taken from Barchan.
     fn side(&mut self, l: &Loaded, profile: Profile, replaced: &[String]) -> Side {
         let mut units = Units::new();
-        for (name, c) in &l.case.components {
-            let barchan = replaced.contains(name);
+        for (name, c) in l.case.builds() {
+            let barchan = l.case.takes_barchan(name, replaced);
             let built = if barchan {
-                self.builder.barchan(&l.dir, c, profile)
+                self.builder.barchan(&l.dir, &c, profile)
             } else {
                 self.builder.solidity(&l.dir, &c.reference, profile)
             };
@@ -273,13 +273,18 @@ impl<'a> Runner<'a> {
                 Built::Tool(e) => return failed(FailureClass::ToolFailure, format!("`{name}`: {e}")),
                 Built::Unit(_) => {}
             }
-            units.insert(name.clone(), built);
+            units.insert(name.to_owned(), built);
         }
         let run = if l.case.class == Class::ToolOutput {
             self.outputs(&l.case.outputs, &units)
         } else {
             let traces = self.traces;
-            self.node().and_then(|node| exec::run(node, &l.case, l.scenario.as_deref(), &units, traces))
+            let run = self.node().and_then(|node| exec::run(node, &l.case, l.scenario.as_deref(), &units, traces));
+            if l.case.block.is_some() {
+                // The node keeps the values of its blocks.
+                self.node = None;
+            }
+            run
         };
         run.map_err(|e| {
             let conflict = e.downcast_ref::<Conflict>().is_some();

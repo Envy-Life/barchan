@@ -1,0 +1,5 @@
+contract C {
+    fn hashes(data: bytes) external pure -> (bytes32, bytes32, bytes20) {
+        return (keccak256(data), sha256(data), ripemd160(data));
+    }
+}

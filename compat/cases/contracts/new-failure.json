@@ -12,9 +12,8 @@
         "source": "new-failure.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Barchan contracts cannot create contracts; CREATE and CREATE2 are EVM3."
+      "barchan": {
+        "program": "new-failure.barchan"
       }
     }
   },

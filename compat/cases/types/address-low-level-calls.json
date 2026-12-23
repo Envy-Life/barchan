@@ -12,9 +12,8 @@
         "source": "address-low-level-calls.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A program makes no external calls. CONTRACT calls only declared extern signatures with static results, and a failed call always reverts: there is no low-level call, delegatecall or staticcall and no returned success flag (EVM2)."
+      "barchan": {
+        "program": "address-low-level-calls.barchan"
       }
     },
     "Target": {

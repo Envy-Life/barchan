@@ -230,6 +230,7 @@ impl Reducer<'_, '_> {
             let mut out = l.clone();
             (out.case.class, out.scenario, out.case.scenario) = (Class::Valid, None, None);
             (out.case.differs, out.case.rejects) = (None, None);
+            out.case.created.clear();
             out.case.pins.clear();
             out.case.outputs.clear();
             for c in out.case.components.values_mut() {
@@ -253,9 +254,17 @@ impl Reducer<'_, '_> {
 
     /// `l`, which fails, without each component that the failure does not need.
     fn without_components(&mut self, mut l: Loaded) -> Loaded {
+        for name in l.case.created.keys().cloned().collect::<Vec<_>>() {
+            let mut candidate = l.clone();
+            candidate.case.created.remove(&name);
+            if self.try_case(&candidate).is_some() {
+                l = candidate;
+            }
+        }
         for name in l.case.components.keys().cloned().collect::<Vec<_>>() {
             let mut candidate = l.clone();
             candidate.case.components.remove(&name);
+            candidate.case.created.retain(|_, c| c.by != name);
             if self.try_case(&candidate).is_some() {
                 l = candidate;
             }

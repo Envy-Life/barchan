@@ -1,0 +1,13 @@
+abstract contract Base {
+    fn a() external virtual -> address { return address(0); }
+    fn b() external view virtual -> uint256 { return 1; }
+}
+
+contract C is Base {
+    fn a() public view override -> address { return caller; }
+    fn b() public pure override -> uint256 { return 2; }
+
+    fn via() external -> (address, address, uint256) {
+        return (a(), Base(this).a(), Base(this).b());
+    }
+}

@@ -1,0 +1,13 @@
+contract Child {
+    storage private first: uint256;
+    storage private creator: address;
+
+    constructor(a: uint256) payable {
+        require(a != 0, "zero");
+        first = a;
+        creator = caller;
+    }
+
+    fn x() external view -> uint256 { return first; }
+    fn maker() external view -> address { return creator; }
+}

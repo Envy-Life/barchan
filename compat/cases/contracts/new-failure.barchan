@@ -1,0 +1,15 @@
+import { Child } from "create2-address.child.barchan";
+
+contract C {
+    fn make(a: uint256) external -> Child {
+        return new Child(a);
+    }
+
+    fn attempt(a: uint256) external -> string {
+        try new Child(a) -> (_) {
+            return "created";
+        } catch Error(reason) {
+            return reason;
+        }
+    }
+}

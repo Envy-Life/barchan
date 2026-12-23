@@ -9,11 +9,11 @@
   "components": {
     "Six": {
       "reference": {"source": "named-token.sol", "contract": "NamedToken"},
-      "gap": {"status": "missing", "reason": "name and symbol need strings (DATA2). erc20-two-configurations configures one reusable token twice without them."}
+      "gap": {"status": "missing", "reason": "The two names and symbols are constructor arguments that the token keeps, and a program cannot store a string (DATA3). erc20-two-configurations configures one reusable token twice without them."}
     },
     "Eighteen": {
       "reference": {"source": "named-token.sol", "contract": "NamedToken"},
-      "gap": {"status": "missing", "reason": "name and symbol need strings (DATA2). erc20-two-configurations configures one reusable token twice without them."}
+      "gap": {"status": "missing", "reason": "The two names and symbols are constructor arguments that the token keeps, and a program cannot store a string (DATA3). erc20-two-configurations configures one reusable token twice without them."}
     }
   },
   "steps": [

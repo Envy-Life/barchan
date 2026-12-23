@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program overrides functions this way, but it cannot call itself through a base type (EVM2) or override a function with a public state variable (DATA3). contracts/overriding-stricter-inherited covers the overriding rules."
+        "reason": "A program overrides functions this way and calls itself through a base type, but it cannot override a function with a public state variable (DATA3). contracts/overriding-called-through-the-base covers the calls, and contracts/overriding-stricter-inherited the overriding rules."
       }
     }
   },

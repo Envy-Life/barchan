@@ -1,0 +1,35 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/payment-with-the-stipend",
+  "title": "A payment that gives its receiver 2,300 gas",
+  "capability": "types.address.ether",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "C starts with 10 wei. transfer(3) to an account that accepts Ether moves 3. A transfer to a contract without receive reverts and forwards that contract's error data, which is empty. send there returns false and moves nothing. A transfer of 8 from the remaining 7 fails, with no callee data. All of these steps are those of types/address-send-and-transfer. Both also give the callee no more than 2,300 gas, with or without wei. A log of one word costs 375 + 375 + 8 · 32 = 1,006, so Notes takes 2 and then 0 wei, which leaves 5. Storing in a new slot costs 22,100, and EIP-2200 forbids it with 2,300 or less left, so Greedy runs out of gas whatever it is sent.",
+  "components": {
+    "C": {"reference": {"source": "address-send-and-transfer.sol", "contract": "C"}, "barchan": {"program": "payment-with-the-stipend.barchan"}},
+    "Sink": {"reference": {"source": "address-send-and-transfer.sol", "contract": "Sink"}, "barchan": {"reference": true}},
+    "Closed": {"reference": {"source": "address-send-and-transfer.sol", "contract": "Closed"}, "barchan": {"reference": true}},
+    "Notes": {"reference": {"source": "address-send-and-transfer.sol", "contract": "Notes"}, "barchan": {"reference": true}},
+    "Greedy": {"reference": {"source": "address-send-and-transfer.sol", "contract": "Greedy"}, "barchan": {"reference": true}}
+  },
+  "steps": [
+    {"deploy": "Sink", "from": "a"},
+    {"deploy": "Closed", "from": "a"},
+    {"deploy": "C", "from": "a", "value": "10"},
+    {"call": "C", "from": "a", "signature": "pay(address,uint256)", "args": ["@Sink", "3"], "expect": {"status": "success", "logs": [], "balances": {"C": "7", "Sink": "3"}}},
+    {"view": "C", "from": "a", "signature": "balances(address)", "args": ["@Sink"], "expect": {"status": "success", "returns": {"types": "(uint256,uint256)", "values": ["7", "3"]}}},
+    {"call": "C", "from": "a", "signature": "pay(address,uint256)", "args": ["@Closed", "1"], "expect": {"status": "revert", "balances": {"C": "7", "Closed": "0"}}},
+    {"view": "C", "from": "a", "signature": "trySend(address,uint256)", "args": ["@Closed", "1"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": ["false"]}}},
+    {"view": "C", "from": "a", "signature": "trySend(address,uint256)", "args": ["@Sink", "7"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": ["true"]}}},
+    {"call": "C", "from": "a", "signature": "pay(address,uint256)", "args": ["@Sink", "8"], "expect": {"status": "revert", "balances": {"C": "7", "Sink": "3"}}},
+    {"deploy": "Notes", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Greedy", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "pay(address,uint256)", "args": ["@Notes", "2"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Notes", "event": "Paid(uint256)", "args": ["2"]}], "balances": {"C": "5", "Notes": "2"}}},
+    {"call": "C", "from": "a", "signature": "trySend(address,uint256)", "args": ["@Notes", "0"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Notes", "event": "Paid(uint256)", "args": ["0"]}], "balances": {"C": "5", "Notes": "2"}}},
+    {"call": "C", "from": "a", "signature": "pay(address,uint256)", "args": ["@Greedy", "1"], "expect": {"status": "revert", "halts": ["Greedy"], "balances": {"C": "5", "Greedy": "0"}}},
+    {"call": "C", "from": "a", "signature": "trySend(address,uint256)", "args": ["@Greedy", "1"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [false]}, "logs": [], "halts": ["Greedy"], "balances": {"C": "5", "Greedy": "0"}}},
+    {"call": "C", "from": "a", "signature": "pay(address,uint256)", "args": ["@Greedy", "0"], "expect": {"status": "revert", "halts": ["Greedy"], "balances": {"C": "5", "Greedy": "0"}}},
+    {"call": "C", "from": "a", "signature": "trySend(address,uint256)", "args": ["@Greedy", "0"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [false]}, "logs": [], "halts": ["Greedy"], "balances": {"C": "5", "Greedy": "0"}}}
+  ]
+}

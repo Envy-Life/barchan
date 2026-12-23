@@ -1,0 +1,16 @@
+error InsufficientBalance(available: uint256, required: uint256);
+
+contract C {
+    storage balance: address => uint256;
+
+    constructor() {
+        balance[caller] = 100;
+    }
+
+    fn transfer(to: address, amount: uint256) external {
+        require(to != caller);
+        if amount > balance[caller] { revert InsufficientBalance(balance[caller], amount); }
+        balance[caller] -= amount;
+        balance[to] += amount;
+    }
+}

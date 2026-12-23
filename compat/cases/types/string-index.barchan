@@ -1,0 +1,5 @@
+contract C {
+    fn f(s: string) external pure {
+        let x = s[0];
+    }
+}

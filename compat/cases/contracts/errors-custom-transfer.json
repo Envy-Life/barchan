@@ -8,22 +8,9 @@
   "derivation": "a starts with 100 and sends 60, which leaves 40 and 60. A transfer of 41 then reverts with the selector of InsufficientBalance(uint256,uint256) followed by available 40 and required 41, and both balances stay. A transfer to oneself fails a require without a message, so its data is empty.",
   "components": {
     "C": {
-      "reference": {
-        "source": "errors-custom-transfer.sol",
-        "contract": "C"
-      },
-      "barchan": {
-        "contract": "errors-custom-transfer.CONTRACT",
-        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
-      }
+      "reference": {"source": "errors-custom-transfer.sol", "contract": "C"},
+      "barchan": {"program": "errors-custom-transfer.barchan"}
     }
-  },
-  "differs": {
-    "status": "partial",
-    "reason": "The transfer reverts and is undone, but with empty data: there are no custom errors. They are DATA1.",
-    "at": [
-      { "step": 2, "observable": "output", "observed": "0x" }
-    ]
   },
   "steps": [
     {

@@ -1,0 +1,13 @@
+interface IPeer {
+    fn fail() external;
+}
+
+contract C {
+    storage done: uint256;
+
+    fn probe(target: address) external -> (bool, bytes) {
+        let (ok, data) = target.call(abi.encodeCall(IPeer.fail));
+        done = 1;
+        return (ok, data);
+    }
+}

@@ -12,13 +12,13 @@
         "source": "string-literal-non-ascii.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There are no string literals to check: any string in an expression is refused (DATA2)."
+      "barchan": {
+        "program": "string-literal-non-ascii.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "8936"
+    "reference": "8936",
+    "barchan": "may appear only in a comment"
   }
 }

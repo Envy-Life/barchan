@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program has no type(C) or type(I) members, cannot create a contract and has no string or bytes value (LANG3)."
+        "reason": "A contract has a `creationCode`, but no `name` or `runtimeCode`, and an interface has no `interfaceId` (LANG3)."
       }
     }
   },

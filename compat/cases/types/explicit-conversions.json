@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "Only dynamicBytes is missing: a program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) to convert from. types/explicit-conversions-static covers the other two functions."
+        "reason": "Only dynamicBytes is missing: bytes do not convert to a bytesN (DATA2). types/explicit-conversions-static covers the other two functions."
       }
     }
   },

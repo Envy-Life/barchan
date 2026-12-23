@@ -1,0 +1,14 @@
+contract C {
+    fn read() external view -> (uint256, uint256, uint256, uint256, uint256, address, uint256) {
+        return (
+            block.number, block.timestamp, block.chainid, block.basefee, tx.gasprice, block.coinbase, block.blobbasefee
+        );
+    }
+
+    fn rest() external view -> (uint256, bytes32, bytes32, bytes32, uint256, address, address) {
+        return (
+            block.prevrandao, blockhash(block.number - 1), blockhash(block.number - 2), blockhash(block.number),
+            block.gaslimit, caller, tx.origin
+        );
+    }
+}

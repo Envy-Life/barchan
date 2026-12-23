@@ -4,17 +4,16 @@
   "title": "Relations between block properties",
   "capability": "types.globals.block-context",
   "class": "valid",
-  "mandatory": false,
-  "derivation": "Each transaction is mined in its own block, so between two of them block.number grows. block.timestamp never falls. The reference says a new block's timestamp must be strictly larger, but that is a rule of the chain: a local node may mine twice in one second, so the case asks only for no decrease. The chain ID is unchanged and nonzero. The hash of the parent block is nonzero, and that of the current or a later block is zero. Without blobs blobhash(0) is zero; the blob base fee is at least 1 (EIP-4844). block.difficulty is an alias of block.prevrandao after Paris.",
+  "mandatory": true,
+  "derivation": "Each transaction is mined in its own block, so between two of them block.number grows. block.timestamp never falls. The reference says a new block's timestamp must be strictly larger, but that is a rule of the chain: a local node may mine twice in one second, so the case asks only for no decrease. The chain ID is unchanged and nonzero. The hash of the parent block is nonzero and not that of the block before it, and that of the current or a later block is zero. A block of the node holds 30,000,000 gas. Without blobs blobhash(0) is zero; the blob base fee is at least 1 (EIP-4844). block.difficulty is an alias of block.prevrandao after Paris. Barchan has no block.difficulty, which is the gap of types/block-difficulty, so its side asks only for a nonzero block.prevrandao. types/block-values-direct-and-forwarded compares the values themselves with those that a Solidity peer reads.",
   "components": {
     "C": {
       "reference": {
         "source": "block-properties.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Neither a program nor CONTRACT can read a block property (EVM1)."
+      "barchan": {
+        "program": "block-properties.barchan"
       }
     }
   },

@@ -12,9 +12,8 @@
         "source": "errors-require-custom.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There are no custom errors, and require takes only a condition (DATA1)."
+      "barchan": {
+        "program": "errors-require-custom.barchan"
       }
     }
   },

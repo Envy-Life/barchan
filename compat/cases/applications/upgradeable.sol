@@ -57,6 +57,13 @@ contract UpgradeableProxy {
     }
 }
 
+/// Passes an upgrade on, so that the proxy sees this contract as its caller and the account behind it only as the origin.
+contract Operator {
+    function upgrade(UpgradeableProxy proxy, address implementation, bytes calldata data) external {
+        proxy.upgradeToAndCall(implementation, data);
+    }
+}
+
 // total at slot 0, credits at slot 1. `credit` records the caller, which a delegated call must preserve.
 contract RegistryV1 {
     event Credited(address indexed account, uint256 value);

@@ -1,0 +1,30 @@
+// The Node of peers.sol.
+
+contract Node {
+    storage value: uint256;
+
+    event Set(by: address indexed, from: uint256, to: uint256);
+
+    fn read() external view -> uint256 {
+        return value;
+    }
+
+    fn set(to: uint256) external -> uint256 {
+        let from = value;
+        value = to;
+        emit Set(caller, from, to);
+        return from;
+    }
+
+    fn pull(peer: Node) external view -> uint256 {
+        return peer.read() + 1;
+    }
+
+    fn push(peer: Node, to: uint256) external -> uint256 {
+        return peer.set(to);
+    }
+
+    fn bounce(peer: Node, to: uint256) external -> uint256 {
+        return peer.push(Node(this), to);
+    }
+}

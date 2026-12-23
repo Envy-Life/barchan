@@ -109,6 +109,20 @@ impl Unit {
         })
     }
 
+    /// Whether `code` is what this unit's creation code installs. Its immutables hold whatever its constructor stored.
+    pub fn installs(&self, code: &[u8]) -> bool {
+        let mut code = code.to_vec();
+        if let Origin::Solidity(output) = &self.origin {
+            let places = output["evm"]["deployedBytecode"]["immutableReferences"].as_object();
+            for place in places.into_iter().flatten().flat_map(|(_, p)| p.as_array().into_iter().flatten()) {
+                let at = |k: &str| place[k].as_u64().and_then(|n| usize::try_from(n).ok());
+                let range = at("start").zip(at("length")).and_then(|(start, len)| code.get_mut(start..start + len));
+                range.into_iter().for_each(|r| r.fill(0));
+            }
+        }
+        code == self.runtime
+    }
+
     /// The compiler output for `outputs` checks: a contract's standard-JSON output with its file's `ast` and
     /// `errors`, or the Foundry artifact of a Barchan unit with solc's names for its code.
     pub fn outputs(&self, solc: &Path) -> Result<Value> {
@@ -488,6 +502,21 @@ mod tests {
         };
         assert_eq!(names(&files), ["app/c.barchan", "lib/a.barchan", "lib/b.barchan"]);
         assert_eq!(names(&missing), ["lib/gone.barchan"]);
+    }
+
+    #[test]
+    fn installed_code_may_differ_only_in_its_immutables() {
+        let unit = Unit {
+            creation: vec![],
+            runtime: vec![1, 0, 0, 4],
+            links: vec![],
+            proof: Proof::Reference,
+            origin: Origin::Solidity(json!({ "evm": { "deployedBytecode": {
+                "immutableReferences": { "7": [{ "start": 1, "length": 2 }] },
+            } } })),
+        };
+        assert!(unit.installs(&[1, 8, 9, 4]));
+        assert!(!unit.installs(&[1, 8, 9, 5]) && !unit.installs(&[1]) && !unit.installs(&[]));
     }
 
     #[test]

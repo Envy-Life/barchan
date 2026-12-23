@@ -1,0 +1,23 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/escrow-refuses-stray-calls",
+  "title": "An escrow refuses a plain transfer that a receiver accepts",
+  "capability": "applications.escrow",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "The escrow has no receive and no fallback function, so 4 wei without calldata, an unknown selector and half a selector all revert with empty data. refund with 20 bytes for its address, and with an address whose upper bytes are not 0, name a known function but do not decode. The receiver takes the same 4 wei and logs them.",
+  "components": {
+    "Escrow": {"reference": {"source": "escrow.sol", "contract": "Escrow"}, "barchan": {"program": "escrow.barchan"}, "layout": {"reason": "The arbiter and the payee are immutables in the reference and storage fields here, because Barchan has no immutables: they take slots 1 and 2, after the deposits. Slot 0 holds the deposits on both sides.", "at": [{"step": 0, "observable": "storage", "observed": {"Escrow": {"0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000001111111111111111111111111111111111111111", "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000003333333333333333333333333333333333333333"}}}]}},
+    "Receiver": {"reference": {"source": "../contracts/receive-ether.sol", "contract": "C"}, "barchan": {"program": "../contracts/receive-ether.barchan"}}
+  },
+  "steps": [
+    {"deploy": "Escrow", "from": "a", "types": "(address,address)", "args": ["@a", "@c"], "expect": {"status": "success", "logs": [], "views": [{"of": "Escrow", "signature": "arbiter()", "args": [], "returns": {"types": "(address)", "values": ["@a"]}}, {"of": "Escrow", "signature": "payee()", "args": [], "returns": {"types": "(address)", "values": ["@c"]}}]}},
+    {"deploy": "Receiver", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Escrow", "from": "b", "calldata": "0x", "value": "4", "expect": {"status": "revert", "balances": {"Escrow": "0"}}},
+    {"call": "Receiver", "from": "b", "calldata": "0x", "value": "4", "expect": {"status": "success", "logs": [{"emitter": "Receiver", "event": "Received(address indexed,uint256)", "args": ["@b", "4"]}], "output": "0x", "balances": {"Receiver": "4"}}},
+    {"call": "Escrow", "from": "a", "calldata": "0xdeadbeef", "expect": {"status": "revert"}},
+    {"call": "Escrow", "from": "a", "calldata": "0xdead", "expect": {"status": "revert"}},
+    {"call": "Escrow", "from": "a", "calldata": "0xfa89401a2222222211111111111111111111111111111111", "expect": {"status": "revert"}},
+    {"call": "Escrow", "from": "a", "calldata": "0xfa89401a0100000000000000000000002222222211111111111111111111111111111111", "expect": {"status": "revert"}}
+  ]
+}

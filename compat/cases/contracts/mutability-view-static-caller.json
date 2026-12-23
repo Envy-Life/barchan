@@ -21,9 +21,8 @@
         "source": "mutability-view-static-caller.sol",
         "contract": "Reader"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A CONTRACT can declare an external function and call it, but always with CALL, and a program has no external calls. Static calls are EVM2."
+      "barchan": {
+        "program": "mutability-view-static-caller.barchan"
       }
     }
   },

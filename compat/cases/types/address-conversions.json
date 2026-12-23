@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "Only the last function is missing: there is no payable address type to convert to (EVM1). types/address-conversions-by-cast covers the other two and address(0)."
+        "reason": "Only the last function is missing. There is one address type, which can be sent Ether, so nothing converts to a payable one (EVM1). types/address-conversions-by-cast covers the other two and address(0)."
       }
     }
   },

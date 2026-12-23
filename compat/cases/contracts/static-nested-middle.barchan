@@ -1,0 +1,19 @@
+// The Middle of static-nested.sol.
+
+interface IStore {
+    fn get() external view -> uint256;
+    fn put(v: uint256) external;
+    fn note() external;
+}
+
+contract Middle {
+    fn peek(store: IStore) external view -> uint256 {
+        return store.get();
+    }
+
+    fn poke(store: IStore) external -> (bool, bool) {
+        let (wrote, _) = address(store).call{gas: 50000}(abi.encodeCall(IStore.put, 9));
+        let (logged, _) = address(store).call{gas: 50000}(abi.encodeCall(IStore.note));
+        return (wrote, logged);
+    }
+}

@@ -12,13 +12,13 @@
         "source": "string-index.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There is no string type (DATA2)."
+      "barchan": {
+        "program": "string-index.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "9961"
+    "reference": "9961",
+    "barchan": "`string` cannot be indexed"
   }
 }

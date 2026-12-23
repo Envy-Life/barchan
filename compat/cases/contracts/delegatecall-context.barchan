@@ -1,0 +1,13 @@
+interface ILogic {
+    fn set(v: uint256) external;
+}
+
+contract C {
+    storage value: uint256;
+    storage sender: address;
+
+    fn run(logic: address, v: uint256) external {
+        let (ok, _) = logic.delegatecall(abi.encodeCall(ILogic.set, v));
+        require(ok);
+    }
+}

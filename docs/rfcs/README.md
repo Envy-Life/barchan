@@ -38,7 +38,7 @@ The [Solidity parity roadmap](../solidity-parity.md) groups the work after the s
 | [0032 · GAS](0032-gas.md) | Can deployment and every named hot call match or beat optimized Solidity? | Proposed | 0020, 0021, 0026 | — | Matched receipts, equivalent state changes and current proof bindings |
 | [0033 · PROOF](0033-proof.md) | Can a reviewer verify author-specified guarantees against exact deployed code? | Implemented; agreement with LIB's ERC-4626 reference is open | 0024, 0026, 0030 | — | [Specifications](../specifications.md), `verification/spec.sh`, `spec-mutants.sh`, `spec-replay.sh`, `Prove/`, `barchan verify` for programs, the vault (`check.sh --vault`), the optimized exchange lifecycle (`check.sh --exchange`), [coverage by profile](../verification-claims.md#coverage-by-profile-rfc-0033) and [second authors](../rfc-0033-second-author.md) |
 | [0034 · DATA](0034-data.md) | Can existing Solidity clients and populated storage survive a change of implementation? | Proposed | 0006, 0029, 0030 | — | ABI vectors, two token deployments, raw slot checks and storage-preserving upgrades |
-| [0035 · EVM](0035-evm.md) | Can a Barchan program exchange value, call independent peers and upgrade a live proxy without changing client behavior? | Proposed | 0018, 0029, 0030 | — | Escrow refunds, nested rollback, factory deployments and proxy upgrades |
+| [0035 · EVM](0035-evm.md) | Can a Barchan program exchange value, call independent peers and upgrade a live proxy without changing client behavior? | Implemented | 0018, 0029, 0030 | — | [Findings](../rfc-0035-findings.md), [language](../language.md), `compat/cases`, `tests/lang_*.rs` |
 
 The [Wave 2 plan](wave-2.md) absorbed proposals 0011–0016. Numbers are never reused.
 

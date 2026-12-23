@@ -12,9 +12,8 @@
         "source": "abi-decode.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) and no abi.decode."
+      "barchan": {
+        "program": "abi-decode.barchan"
       }
     }
   },

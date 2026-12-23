@@ -6,6 +6,7 @@
 //! came from neither. Every case, profile and substitution ends in exactly one outcome, so a skipped or
 //! unsupported case stays visible and cannot count as a pass.
 
+mod attempts;
 mod build;
 mod case;
 mod encode;
@@ -14,6 +15,7 @@ mod judge;
 mod reduce;
 mod replay;
 mod report;
+mod rpc;
 mod scenario;
 mod suite;
 

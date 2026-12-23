@@ -8,14 +8,8 @@
   "derivation": "A peer that answers true takes a payment of 6, so slot 0 is 6. The next peer refuses 7. Errors from a high-level call are rethrown with their data, so the outer revert data is Error(\"peer says no\") and slot 0 stays 6.",
   "components": {
     "C": {
-      "reference": {
-        "source": "control-call-reason-bubbles.sol",
-        "contract": "C"
-      },
-      "barchan": {
-        "contract": "control-call-reason-bubbles.CONTRACT",
-        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
-      }
+      "reference": {"source": "control-call-reason-bubbles.sol", "contract": "C"},
+      "barchan": {"program": "control-call-reason-bubbles.barchan"}
     },
     "Peer": {
       "reference": {
@@ -35,13 +29,6 @@
         "reference": true
       }
     }
-  },
-  "differs": {
-    "status": "partial",
-    "reason": "The call reverts and is undone, but with empty data: a CONTRACT does not forward the revert data of an inner call. Error propagation is EVM2.",
-    "at": [
-      { "step": 4, "observable": "output", "observed": "0x" }
-    ]
   },
   "steps": [
     {

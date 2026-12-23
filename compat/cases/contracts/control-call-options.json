@@ -12,9 +12,8 @@
         "source": "control-call-options.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "An `extern` call in a CONTRACT carries no value and no gas option, a program has no external calls, and neither has payable functions (EVM1)."
+      "barchan": {
+        "program": "control-call-options.barchan"
       }
     },
     "Peer": {

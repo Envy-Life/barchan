@@ -1,0 +1,8 @@
+struct Pair { a: uint8, b: uint8 }
+
+contract Packer {
+    fn pack(a: uint8, b: uint8) external pure -> bytes {
+        let p = Pair { a: a, b: b };
+        return abi.encodePacked(p);
+    }
+}

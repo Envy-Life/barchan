@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2)."
+        "reason": "Programs have bytes and strings, but no element of them can be read or written (DATA2)."
       }
     }
   },

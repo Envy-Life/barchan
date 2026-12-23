@@ -1,0 +1,23 @@
+// The Receiver of callback.sol.
+
+interface IBank {
+    fn creditOf(who: address) external view -> uint256;
+}
+
+contract Receiver {
+    storage mode: uint256;
+    storage calls: uint256;
+
+    event Seen(sender: uint256, mine: uint256, data: bytes32, amount: uint256);
+
+    constructor(how: uint256) {
+        mode = how;
+    }
+
+    fn received(from: address, amount: uint256, data: bytes) external -> bytes4 {
+        calls += 1;
+        emit Seen(IBank(caller).creditOf(from), IBank(caller).creditOf(this), keccak256(data), amount);
+        if mode > 1 { revert("not today"); }
+        return mode == 0 ? this.received.selector : bytes4(0xffffffff);
+    }
+}

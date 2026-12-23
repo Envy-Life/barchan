@@ -1,0 +1,120 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/contract-call-reason-empty",
+  "title": "A CONTRACT does not pass on the revert reason of an inner call",
+  "capability": "contracts.control.external-calls",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "A peer that answers true takes a payment of 6, so slot 0 is 6. The next peer refuses 7. Errors from a high-level call are rethrown with their data, so the outer revert data is Error(\"peer says no\") and slot 0 stays 6.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "control-call-reason-bubbles.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "contract": "control-call-reason-bubbles.CONTRACT",
+        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+      }
+    },
+    "Peer": {
+      "reference": {
+        "source": "control-call-reason-bubbles.sol",
+        "contract": "Peer"
+      },
+      "barchan": {
+        "reference": true
+      }
+    },
+    "Good": {
+      "reference": {
+        "source": "control-call-reason-bubbles.sol",
+        "contract": "Good"
+      },
+      "barchan": {
+        "reference": true
+      }
+    }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "A CONTRACT reverts with empty data by design (RFC 0001), also when an inner call gave a reason. A program passes it on: contracts/control-call-reason-bubbles.",
+    "at": [
+      {
+        "step": 4,
+        "observable": "output",
+        "observed": "0x"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "deploy": "C",
+      "from": "a"
+    },
+    {
+      "deploy": "Peer",
+      "from": "a",
+      "args": [
+        true
+      ],
+      "types": "(bool)"
+    },
+    {
+      "deploy": "Good",
+      "from": "a"
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Good",
+        "@b",
+        "6"
+      ],
+      "expect": {
+        "status": "success",
+        "returns": {
+          "types": "(bool)",
+          "values": [
+            true
+          ]
+        },
+        "logs": [
+          {
+            "emitter": "C",
+            "event": "Paid(uint256)",
+            "args": [
+              "6"
+            ]
+          }
+        ],
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    },
+    {
+      "call": "C",
+      "from": "a",
+      "signature": "pay(address,address,uint256)",
+      "args": [
+        "@Peer",
+        "@b",
+        "7"
+      ],
+      "expect": {
+        "status": "revert",
+        "reason": "peer says no",
+        "storage": {
+          "C": {
+            "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000006"
+          }
+        }
+      }
+    }
+  ]
+}

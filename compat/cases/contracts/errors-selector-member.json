@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program can return bytes4, but there are no custom errors to take a selector of (DATA1)."
+        "reason": "A program has custom errors, but an error has no `selector` member (DATA1). `bytes4(keccak256(\"E(uint256)\"))` gives the same bytes."
       }
     }
   },

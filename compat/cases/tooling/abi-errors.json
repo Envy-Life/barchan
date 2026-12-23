@@ -9,7 +9,7 @@
   "components": {
     "C": {
       "reference": {"source": "abi-errors.sol", "contract": "Strict"},
-      "gap": {"status": "missing", "reason": "Neither CONTRACT nor a program declares custom errors (DATA1)."}
+      "barchan": {"program": "abi-errors.barchan"}
     }
   },
   "outputs": [

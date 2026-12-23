@@ -1,0 +1,7 @@
+import { Feline } from "abstract-instantiation.feline.barchan";
+
+contract C {
+    fn make() external -> Feline {
+        return new Feline();
+    }
+}

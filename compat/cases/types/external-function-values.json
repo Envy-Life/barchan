@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "There is no function value and no function ABI type (EVM2)."
+        "reason": "A program calls a function of a contract and takes its `selector`, but has no function value to pass or to store (EVM2)."
       }
     }
   },

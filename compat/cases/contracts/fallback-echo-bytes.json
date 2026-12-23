@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/fallback-echo-bytes",
+  "title": "A fallback returns exactly the bytes that it received",
+  "capability": "contracts.fallback",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "fallback(bytes) returns (bytes) gets the whole calldata and its result is returned without ABI encoding, so every input that selects no function comes back unchanged, whatever its length: none, one byte, three bytes of a known selector, 5, 33 and 100 bytes. twice(21) is 42 and never reaches fallback, and neither does twice with an argument of 3 bytes, which does not decode. The fallback is not payable, so it refuses 1 wei.",
+  "components": {
+    "Echo": {"reference": {"source": "dispatch.sol", "contract": "Echo"}, "barchan": {"program": "dispatch-echo.barchan"}}
+  },
+  "steps": [
+    {"deploy": "Echo", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Echo", "from": "a", "calldata": "0x", "expect": {"status": "success", "logs": [], "output": "0x"}},
+    {"call": "Echo", "from": "a", "calldata": "0x00", "expect": {"status": "success", "logs": [], "output": "0x00"}},
+    {"call": "Echo", "from": "a", "calldata": "0x3cf3bb", "expect": {"status": "success", "logs": [], "output": "0x3cf3bb"}, "note": "three bytes of a known selector"},
+    {"call": "Echo", "from": "a", "calldata": "0xdeadbeef01", "expect": {"status": "success", "logs": [], "output": "0xdeadbeef01"}},
+    {"call": "Echo", "from": "a", "calldata": "0x00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0", "expect": {"status": "success", "logs": [], "output": "0x00070e151c232a31383f464d545b626970777e858c939aa1a8afb6bdc4cbd2d9e0"}},
+    {"call": "Echo", "from": "a", "calldata": "0xfffffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0dfdedddcdbdad9d8d7d6d5d4d3d2d1d0cfcecdcccbcac9c8c7c6c5c4c3c2c1c0bfbebdbcbbbab9b8b7b6b5b4b3b2b1b0afaeadacabaaa9a8a7a6a5a4a3a2a1a0", "expect": {"status": "success", "logs": [], "output": "0xfffffffffffefdfcfbfaf9f8f7f6f5f4f3f2f1f0efeeedecebeae9e8e7e6e5e4e3e2e1e0dfdedddcdbdad9d8d7d6d5d4d3d2d1d0cfcecdcccbcac9c8c7c6c5c4c3c2c1c0bfbebdbcbbbab9b8b7b6b5b4b3b2b1b0afaeadacabaaa9a8a7a6a5a4a3a2a1a0"}},
+    {"view": "Echo", "from": "a", "signature": "twice(uint256)", "args": ["21"], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256)", "values": ["42"]}}},
+    {"call": "Echo", "from": "a", "calldata": "0x3cf3bbf4010203", "expect": {"status": "revert"}},
+    {"call": "Echo", "from": "a", "calldata": "0xdeadbeef01", "value": "1", "expect": {"status": "revert", "balances": {"Echo": "0"}}}
+  ]
+}

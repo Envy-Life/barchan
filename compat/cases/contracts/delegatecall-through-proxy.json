@@ -1,0 +1,23 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/delegatecall-through-proxy",
+  "title": "Code behind a proxy has the storage, balance, logs and caller of the proxy",
+  "capability": "contracts.control.delegatecall",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "EIP-7: DELEGATECALL keeps the sender and the value of the current call and runs foreign code on the current account. So the implementation sees the proxy as address(this), b and then c as the sender, their 4 and 1 wei as the value, and a balance of 4 and then 5. The proxy counts 1 and 2 in its slot 0 and emits the logs. The implementation's own slot 0 and balance stay 0 until b calls it directly, which leaves the proxy alone. When b calls the proxy through Passer with 3 wei, the implementation sees Passer as the sender, not the origin b, and a balance of 5 + 3 = 8.",
+  "components": {
+    "Proxy": {"reference": {"source": "../applications/upgradeable.sol", "contract": "UpgradeableProxy"}, "barchan": {"program": "../applications/upgradeable-proxy.barchan"}},
+    "Implementation": {"reference": {"source": "proxy-context.sol", "contract": "Implementation"}, "barchan": {"program": "proxy-context.barchan"}},
+    "Passer": {"reference": {"source": "proxy-context.sol", "contract": "Passer"}, "barchan": {"reference": true}}
+  },
+  "steps": [
+    {"deploy": "Implementation", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Proxy", "from": "a", "types": "(address)", "args": ["@Implementation"], "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Upgraded(address indexed)", "args": ["@Implementation"]}]}},
+    {"call": "Proxy", "from": "b", "signature": "run()", "args": [], "value": "4", "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Ran(address indexed,address indexed,uint256,uint256)", "args": ["@Proxy", "@b", "4", "4"]}], "returns": {"types": "(address,address,uint256)", "values": ["@Proxy", "@b", "1"]}, "storage": {"Proxy": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"}, "Implementation": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"}}, "balances": {"Proxy": "4", "Implementation": "0"}}},
+    {"call": "Proxy", "from": "c", "signature": "run()", "args": [], "value": "1", "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Ran(address indexed,address indexed,uint256,uint256)", "args": ["@Proxy", "@c", "1", "5"]}], "returns": {"types": "(address,address,uint256)", "values": ["@Proxy", "@c", "2"]}, "storage": {"Proxy": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002"}, "Implementation": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000"}}, "balances": {"Proxy": "5", "Implementation": "0"}}},
+    {"call": "Implementation", "from": "b", "signature": "run()", "args": [], "value": "2", "expect": {"status": "success", "logs": [{"emitter": "Implementation", "event": "Ran(address indexed,address indexed,uint256,uint256)", "args": ["@Implementation", "@b", "2", "2"]}], "returns": {"types": "(address,address,uint256)", "values": ["@Implementation", "@b", "1"]}, "storage": {"Proxy": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000002"}, "Implementation": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"}}, "balances": {"Proxy": "5", "Implementation": "2"}}},
+    {"deploy": "Passer", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Passer", "from": "b", "signature": "pass(address)", "args": ["@Proxy"], "value": "3", "expect": {"status": "success", "logs": [{"emitter": "Proxy", "event": "Ran(address indexed,address indexed,uint256,uint256)", "args": ["@Proxy", "@Passer", "3", "8"]}], "returns": {"types": "(address,address,uint256)", "values": ["@Proxy", "@Passer", "3"]}, "storage": {"Proxy": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000003"}, "Implementation": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000001"}}, "balances": {"Proxy": "8", "Implementation": "2", "Passer": "0"}}}
+  ]
+}

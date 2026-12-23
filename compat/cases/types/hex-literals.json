@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) and no hexadecimal string literal."
+        "reason": "There is no hexadecimal string literal (DATA2)."
       }
     }
   },

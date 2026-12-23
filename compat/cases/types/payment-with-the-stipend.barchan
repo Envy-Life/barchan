@@ -1,0 +1,24 @@
+// There is no transfer or send. This writes them out as Solidity compiles them: the callee gets the EVM's stipend of 2,300
+// gas for a call with value, and the same amount given by hand for one without.
+
+contract C {
+    constructor() payable {}
+
+    fn send(to: address, amount: uint256) private -> (bool, bytes) {
+        return to.call{value: amount, gas: amount == 0 ? 2300 : 0}("");
+    }
+
+    fn pay(to: address, amount: uint256) external {
+        let (ok, reply) = send(to, amount);
+        if !ok { revert(reply); }
+    }
+
+    fn trySend(to: address, amount: uint256) external -> bool {
+        let (ok, _) = send(to, amount);
+        return ok;
+    }
+
+    fn balances(other: address) external view -> (uint256, uint256) {
+        return (address(this).balance, other.balance);
+    }
+}

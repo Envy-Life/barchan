@@ -1,0 +1,5 @@
+contract Decoder {
+    fn echo(a: bytes, b: bytes) external pure -> (bytes, bytes) {
+        return (a, b);
+    }
+}

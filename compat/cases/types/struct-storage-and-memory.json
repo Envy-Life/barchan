@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A storage field is a word or a mapping of words, an entry point returns only words, and none accepts Ether, so the campaign cannot be stored, returned or paid (DATA3). types/struct-values covers structs in memory."
+        "reason": "A storage field is a word or a mapping of words, and an entry point returns no struct, so the campaign cannot be stored or returned (DATA3). types/struct-values covers structs in memory."
       }
     }
   },

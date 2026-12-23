@@ -47,7 +47,7 @@ jobs:
         run: |
           "$BARCHAN_SOLC" --version
           "$BARCHAN_ANVIL" --version
-      - name: Run pinned solc and Anvil integration suite (117 EVM-only tests; 4 full-toolchain filtered out)
+      - name: Run pinned solc and Anvil integration suite (145 EVM-only tests; 4 full-toolchain filtered out)
         run: |
           cargo test --locked -- --ignored --skip full_toolchain::
       # RFC 0029: the same Foundry tests and Ethereum client against every mix of Solidity and Barchan contracts, on

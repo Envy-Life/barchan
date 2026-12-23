@@ -1,0 +1,8 @@
+import { Child } from "create2-address.child.barchan";
+
+contract C {
+    fn make(a: uint256) external payable -> (uint256, address, uint256) {
+        let child = new Child{value: msg.value}(a);
+        return (child.x(), child.maker(), address(child).balance);
+    }
+}

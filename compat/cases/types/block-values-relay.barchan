@@ -1,0 +1,22 @@
+// The Relay of block-values.sol.
+
+interface IValues {
+    fn read() external view -> (uint256, uint256, uint256, uint256, uint256, address, uint256);
+    fn rest() external view -> (uint256, bytes32, bytes32, bytes32, uint256, address, address);
+}
+
+contract Relay {
+    storage private to: IValues;
+
+    constructor(target: IValues) {
+        to = target;
+    }
+
+    fn read() external view -> (uint256, uint256, uint256, uint256, uint256, address, uint256) {
+        return to.read();
+    }
+
+    fn rest() external view -> (uint256, bytes32, bytes32, bytes32, uint256, address, address) {
+        return to.rest();
+    }
+}

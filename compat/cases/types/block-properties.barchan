@@ -1,0 +1,25 @@
+contract C {
+    storage number: uint256;
+    storage time: uint256;
+    storage chain: uint256;
+
+    constructor() {
+        number = block.number;
+        time = block.timestamp;
+        chain = block.chainid;
+    }
+
+    fn advanced() external {
+        require(block.number > number, "number");
+        require(block.timestamp >= time && time != 0, "timestamp");
+        require(block.chainid == chain && chain != 0, "chainid");
+        require(blockhash(block.number - 1) != bytes32(0), "parent hash");
+        require(blockhash(block.number - 1) != blockhash(block.number - 2), "hash before");
+        require(blockhash(block.number) == bytes32(0) && blockhash(block.number + 1) == bytes32(0), "future hash");
+        require(blobhash(0) == bytes32(0), "blobhash");
+        require(block.blobbasefee >= 1, "blobbasefee");
+        require(block.prevrandao != 0, "prevrandao");
+        require(block.gaslimit == 30000000 && gasleft() <= 30000000, "gaslimit");
+        require(block.coinbase == address(uint160(uint256(uint160(block.coinbase)))), "coinbase");
+    }
+}

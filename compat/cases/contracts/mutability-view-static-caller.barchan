@@ -1,0 +1,14 @@
+interface IViewed {
+    fn bump(v: uint256) external view -> uint256;
+    fn double(v: uint256) external view -> uint256;
+}
+
+contract Reader {
+    fn ask(target: address, v: uint256) external view -> uint256 {
+        return IViewed(target).bump(v);
+    }
+
+    fn askDouble(target: address, v: uint256) external view -> uint256 {
+        return IViewed(target).double(v);
+    }
+}

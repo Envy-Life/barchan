@@ -1,0 +1,16 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/block-values",
+  "title": "A contract reads the values of the block that it runs in",
+  "capability": "types.globals.block-context",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "The suite's node starts at the timestamp 1735689600 and mines each transaction in a block of its own, one second later. So the second transaction runs in block 2 at 1735689602. Its chain ID is Anvil's 31337, gas is free, so the base fee and the gas price are 0, and the zero address collects the fees. Without blobs the blob base fee is its minimum of 1 (EIP-4844).",
+  "components": {
+    "C": {"reference": {"source": "block-values.sol", "contract": "C"}, "barchan": {"program": "block-values.barchan"}}
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "read()", "args": [], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256,uint256,uint256,uint256,uint256,address,uint256)", "values": ["2", "1735689602", "31337", "0", "0", "0x0000000000000000000000000000000000000000", "1"]}}}
+  ]
+}

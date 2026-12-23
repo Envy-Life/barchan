@@ -1,0 +1,23 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/static-call-covers-nested-writes",
+  "title": "A static call forbids a write and a log however deep they are",
+  "capability": "contracts.mutability.view",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "EIP-214: a STATICCALL makes every call below it static, and SSTORE and LOG then end their call with an exception that takes all of its gas. Viewer reads 5 through Middle, then asks Middle to write and to log. Middle uses CALL and does not know that it is static. Both calls into Store fail, so nothing is written or logged, and Middle reports false twice. The same poke outside a static call writes 9 and logs. Viewer then reads 9 and fails to write again.",
+  "components": {
+    "Viewer": {"reference": {"source": "static-nested.sol", "contract": "Viewer"}, "barchan": {"program": "static-nested-viewer.barchan"}},
+    "Middle": {"reference": {"source": "static-nested.sol", "contract": "Middle"}, "barchan": {"program": "static-nested-middle.barchan"}},
+    "Store": {"reference": {"source": "static-nested.sol", "contract": "Store"}, "barchan": {"program": "static-nested-store.barchan"}}
+  },
+  "steps": [
+    {"deploy": "Viewer", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Middle", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Store", "from": "a", "expect": {"status": "success", "logs": [], "storage": {"Store": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"}}}},
+    {"view": "Viewer", "from": "a", "signature": "look(address,address)", "args": ["@Middle", "@Store"], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256,bool,bool)", "values": ["5", false, false]}, "halts": ["Store", "Store"]}},
+    {"call": "Viewer", "from": "a", "signature": "look(address,address)", "args": ["@Middle", "@Store"], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256,bool,bool)", "values": ["5", false, false]}, "halts": ["Store", "Store"], "storage": {"Store": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000005"}}}},
+    {"call": "Middle", "from": "a", "signature": "poke(address)", "args": ["@Store"], "expect": {"status": "success", "logs": [{"emitter": "Store", "event": "Noted()", "args": []}], "returns": {"types": "(bool,bool)", "values": [true, true]}, "halts": [], "storage": {"Store": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"}}}},
+    {"call": "Viewer", "from": "a", "signature": "look(address,address)", "args": ["@Middle", "@Store"], "expect": {"status": "success", "logs": [], "returns": {"types": "(uint256,bool,bool)", "values": ["9", false, false]}, "halts": ["Store", "Store"], "storage": {"Store": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"}}}}
+  ]
+}

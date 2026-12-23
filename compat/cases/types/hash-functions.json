@@ -12,9 +12,8 @@
         "source": "hash-functions.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There is no hash function and no bytes value to hash; keccak256 is used only internally for mapping slots (EVM2)."
+      "barchan": {
+        "program": "hash-functions.barchan"
       }
     }
   },

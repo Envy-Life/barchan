@@ -1,0 +1,13 @@
+contract C {
+    fn inspect(x: uint256) external payable -> (uint256, bool, uint256, bool) {
+        return (msg.data.length, msg.sig == this.inspect.selector, msg.value, tx.origin == caller);
+    }
+
+    fn origin() external view -> address {
+        return tx.origin;
+    }
+
+    fn priced() external {
+        require(tx.gasprice >= block.basefee);
+    }
+}

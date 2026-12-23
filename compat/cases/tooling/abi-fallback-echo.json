@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-fallback-echo",
+  "title": "The JSON ABI of a contract with a function and a fallback",
+  "capability": "tooling.abi-ether",
+  "class": "tool-output",
+  "mandatory": true,
+  "derivation": "ABI specification, JSON: a fallback has only type and stateMutability, also when it takes and returns bytes. The function keeps its own entry, and only it has a selector: the first four bytes of keccak256(\"twice(uint256)\"), from cast sig. There is no receive. JSON gives the order of members and entries no meaning, so each is looked for alone: twice is pure, which leaves nonpayable to the fallback.",
+  "components": {
+    "Echo": {"reference": {"source": "../contracts/dispatch.sol", "contract": "Echo"}, "barchan": {"program": "../contracts/dispatch-echo.barchan"}}
+  },
+  "outputs": [
+    {"of": "Echo", "pointer": "/abi", "contains": "\"type\":\"fallback\""},
+    {"of": "Echo", "pointer": "/abi", "contains": "\"type\":\"function\""},
+    {"of": "Echo", "pointer": "/abi", "contains": "\"stateMutability\":\"nonpayable\""},
+    {"of": "Echo", "pointer": "/abi", "contains": "\"stateMutability\":\"pure\""},
+    {"of": "Echo", "pointer": "/abi/1/type", "present": true},
+    {"of": "Echo", "pointer": "/abi/2", "present": false},
+    {"of": "Echo", "pointer": "/evm/methodIdentifiers", "equals": {"twice(uint256)": "3cf3bbf4"}}
+  ]
+}

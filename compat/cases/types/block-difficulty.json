@@ -1,0 +1,16 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/block-difficulty",
+  "title": "block.difficulty is another name for block.prevrandao",
+  "capability": "types.globals.block-context",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Since Paris block.difficulty is a deprecated alias of block.prevrandao (EIP-4399), which is a random word and so not 0.",
+  "components": {
+    "C": {"reference": {"source": "block-difficulty.sol", "contract": "C"}, "gap": {"status": "missing", "reason": "There is no `block.difficulty`: the compiler asks for `block.prevrandao`, which holds the same value (EVM1)."}}
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "same()", "args": [], "expect": {"status": "success", "logs": [], "returns": {"types": "(bool,bool)", "values": [true, true]}}}
+  ]
+}

@@ -12,9 +12,8 @@
         "source": "receive-ether.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Barchan has no receive function: a call without a matching selector reverts (EVM1)."
+      "barchan": {
+        "program": "receive-ether.barchan"
       }
     }
   },

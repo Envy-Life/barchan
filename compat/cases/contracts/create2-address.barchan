@@ -1,0 +1,9 @@
+import { Child } from "create2-address.child.barchan";
+
+contract C {
+    fn make(a: uint256, salt: bytes32) external -> bool {
+        let code = keccak256(abi.encodePacked(Child.creationCode, abi.encode(a)));
+        let predicted = keccak256(abi.encodePacked(bytes1(0xff), address(this), salt, code));
+        return address(new Child{salt: salt}(a)) == address(uint160(uint256(predicted)));
+    }
+}

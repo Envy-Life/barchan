@@ -12,9 +12,8 @@
         "source": "assert-and-revert-reasons.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "require and revert take no message, so Error(string) data cannot be produced (DATA1). types/assert-and-bare-revert covers assert, require and revert() without one."
+      "barchan": {
+        "program": "assert-and-revert-reasons.barchan"
       }
     }
   },

@@ -18,6 +18,9 @@ use common::{repo, tools};
 /// Every mandatory case. `FREEZE` lives in the suite, so removing a case together with its line there would go unseen;
 /// this list is the one place outside it that names what parity needs. Keep it sorted.
 const MANDATORY: &[&str] = &[
+    "applications/create-factory-nonce",
+    "applications/create2-factory",
+    "applications/create2-failures",
     "applications/erc1155-batch-middle-item-fails",
     "applications/erc1155-batch-receiver-rejection",
     "applications/erc1155-batch-transfer",
@@ -30,12 +33,32 @@ const MANDATORY: &[&str] = &[
     "applications/erc721-operator-approval",
     "applications/erc721-receiver-callback",
     "applications/erc721-receiver-rejection",
+    "applications/escrow-adds-deposits-and-clears-first",
+    "applications/escrow-party-refuses-before-release",
+    "applications/escrow-refuses-stray-calls",
+    "applications/escrow-rejects-invalid-calls",
+    "applications/escrow-release-and-refund",
     "applications/managed-token-failures",
     "applications/managed-token-lifecycle",
     "applications/proxy-failed-upgrade",
     "applications/proxy-upgrade-keeps-storage",
     "applications/router-final-call-fails",
     "applications/router-swap-and-deposit",
+    "contracts/callback-sees-updated-state",
+    "contracts/context-direct-and-forwarded",
+    "contracts/control-low-level-call",
+    "contracts/create2-address",
+    "contracts/creation-effects",
+    "contracts/delegatecall-context",
+    "contracts/delegatecall-through-proxy",
+    "contracts/dispatch-entry-points",
+    "contracts/fallback-echo-bytes",
+    "contracts/fallback-input-output",
+    "contracts/peers-call-each-other",
+    "contracts/reply-kinds",
+    "contracts/rollback-caught-and-outer",
+    "contracts/static-call-covers-nested-writes",
+    "contracts/try-catch-clauses",
     "exchange/getters-refuse-ether",
     "exchange/liquidity",
     "exchange/liquidity-limits",
@@ -66,6 +89,12 @@ const MANDATORY: &[&str] = &[
     "exchange/token-transfers",
     "exchange/token-wide-amounts",
     "exchange/token-without-code",
+    "tooling/abi-ether-entry-points",
+    "tooling/abi-fallback-echo",
+    "types/block-properties",
+    "types/block-values",
+    "types/block-values-direct-and-forwarded",
+    "types/msg-and-tx-properties",
 ];
 
 fn config(suite: PathBuf, out: PathBuf, gate: Gate) -> Config {
@@ -264,6 +293,7 @@ fn every_control_fails_in_its_own_class_and_replays() {
         ("broken-reference", "broken-reference"),
         ("broken-reference-of-one-of-two", "broken-reference"),
         ("broken-reference-under-a-strict-caller", "broken-reference"),
+        ("child-that-nothing-creates", "shared-mismatch"),
         ("endless-call", "compiler-disagreement"),
         ("endless-deployment", "broken-reference"),
         ("failed-deployment", "compiler-disagreement"),
@@ -296,7 +326,10 @@ fn every_control_fails_in_its_own_class_and_replays() {
         ("wrong-pin-reason", "broken-expectation"),
         ("wrong-program", "compiler-disagreement"),
         ("wrong-recipient", "compiler-disagreement"),
+        ("wrong-refund-recipient", "compiler-disagreement"),
         ("wrong-word-under-layout", "compiler-disagreement"),
+        ("write-kept-after-rollback", "compiler-disagreement"),
+        ("writes-delayed-until-return", "compiler-disagreement"),
         ("wrongly-accepted", "incorrect-acceptance"),
     ];
     let want = want.map(|(id, class)| (format!("controls/{id}"), BTreeSet::from([class.to_owned()])));
@@ -317,6 +350,7 @@ fn every_control_fails_in_its_own_class_and_replays() {
         ("later-regression", 3, "output"),
         ("second-wrong-slot", 1, "storage"),
         ("failed-deployment", 0, "status"),
+        ("child-that-nothing-creates", 2, "creations"),
         ("endless-call", 1, "status"),
         ("endless-deployment", 0, "status"),
         ("halt-behind-a-caller", 2, "halts"),
@@ -325,6 +359,9 @@ fn every_control_fails_in_its_own_class_and_replays() {
         ("invalid-for-a-revert", 1, "status"),
         ("wrong-word-under-layout", 1, "storage"),
         ("wrong-recipient", 1, "balances"),
+        ("wrong-refund-recipient", 5, "balances"),
+        ("write-kept-after-rollback", 3, "storage"),
+        ("writes-delayed-until-return", 2, "logs"),
         ("accepted-with-a-wrong-result", 1, "output"),
         ("refusal-for-another-reason", 0, "compilation"),
     ] {
@@ -332,6 +369,23 @@ fn every_control_fails_in_its_own_class_and_replays() {
         let failure = &run["failure"];
         assert_eq!((&failure["step"], &failure["observable"]), (&json!(step), &json!(observable)), "{failure:#}");
     }
+    // Each of these fails for its own reason and no other: Party misses its 7 wei, 13 stays where 5 was, and the receiver
+    // sees the credits from before the transfer.
+    let first = |id: &str| {
+        let d = find(&format!("controls/{id}"))["differences"][0].clone();
+        (d["detail"].as_str().unwrap().to_owned(), d["expected"].clone(), d["observed"].clone())
+    };
+    assert_eq!(first("wrong-refund-recipient"), ("Party".to_owned(), json!("7"), json!("0")));
+    let (slot, wanted, kept) = first("write-kept-after-rollback");
+    assert!(slot.starts_with("Shelf["), "{slot}");
+    assert_eq!((numbers(&wanted), numbers(&kept)), (5, 13));
+    let (_, wanted, late) = first("writes-delayed-until-return");
+    let seen = |logs: &Value| {
+        let data = logs[1]["data"].as_str().unwrap()[2..].to_owned();
+        [&data[..64], &data[64..128]].map(|w| u128::from_str_radix(w, 16).unwrap())
+    };
+    assert_eq!((seen(&wanted), seen(&late)), ([70, 30], [100, 0]));
+    assert_eq!(wanted[0], late[0]);
     let d = &find("controls/invalid-for-a-revert")["differences"][0];
     assert_eq!((&d["expected"], &d["observed"]), (&json!("revert"), &json!("out-of-gas")));
     let refused = find("controls/refused-program")["failure"]["message"].clone();
@@ -387,6 +441,152 @@ fn every_control_fails_in_its_own_class_and_replays() {
     assert_eq!((&b["reduction"]["steps_before"], &b["reduction"]["steps_after"]), (&json!(45), &json!(7)), "{b:#}");
     let scenario = b["files"]["scenario"].as_str().unwrap();
     assert!(scenario.lines().last().unwrap().starts_with("swap-x-for-y P "), "{scenario}");
+}
+
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn a_created_contract_is_found_at_the_address_of_its_own_code() {
+    let mut t = Tiny::new();
+    let source = |salt: &str, extra: &str| {
+        format!(
+            "pragma solidity 0.8.30;
+contract Kid {{
+    uint256 immutable kept;
+    address public maker;
+    event Born(address kid);
+    constructor(uint256 x) payable {{ kept = x; maker = msg.sender; emit Born(address(this)); }}
+    function get() external view returns (uint256) {{ return kept; }}
+    {extra}
+}}
+contract C {{
+    Kid public last;
+    function make(uint256 x) external payable returns (Kid) {{
+        last = new Kid{{salt: bytes32(uint256({salt})), value: msg.value}}(x);
+        return last;
+    }}
+}}
+"
+        )
+    };
+    t.write("cases/tiny/makes.sol", &source("7", ""));
+    // Another function gives the child another code, and so another address.
+    t.write("cases/tiny/stands.sol", &source("7", "function more() external pure returns (uint256) { return 1; }"));
+    t.write("cases/tiny/salts.sol", &source("8", ""));
+    let sol = |file: &str, name: &str| json!({ "source": file, "contract": name });
+    let kid = json!({ "returns": { "types": "(uint256)", "values": ["42"] }, "code": { "Kid": true } });
+    let made = json!({
+        "returns": { "types": "(address)", "values": ["@Kid"] },
+        "logs": [{ "emitter": "Kid", "event": "Born(address)", "args": ["@Kid"] }],
+        "storage": { "C": { "0x00": "@Kid" }, "Kid": { "0x00": "@C" } },
+        "balances": { "Kid": "3" }, "code": { "Kid": true },
+    });
+    let case = |stands: &str| {
+        json!({
+            "schema": "barchan.compat-case/1", "id": "tiny/answer", "title": "make creates a child",
+            "capability": "tiny.answer", "class": "valid", "mandatory": false, "derivation": "EIP-1014.",
+            "components": { "C": { "reference": sol("makes.sol", "C"), "barchan": { "stand_in": sol(stands, "C") } } },
+            "created": { "Kid": {
+                "by": "C", "salt": "0x07", "types": "(uint256)", "args": ["42"],
+                "reference": sol("makes.sol", "Kid"), "barchan": { "stand_in": sol(stands, "Kid") },
+            } },
+            "steps": [
+                { "deploy": "C", "expect": { "code": { "Kid": false } } },
+                { "call": "C", "signature": "make(uint256)", "args": ["42"], "value": "3", "expect": made },
+                { "view": "Kid", "signature": "get()", "expect": kid },
+            ],
+        })
+    };
+    t.write("cases/tiny/answer.json", &case("stands.sol").to_string());
+    let s = t.run(|c| c.gate = Gate::Declared);
+    assert_eq!((count(&s, "matched"), &s.problems), (2, &vec![]), "{}", s.text);
+    let raw = fs::read_dir(t.out().join("observations")).unwrap().next().unwrap().unwrap().path();
+    let raw: Value = serde_json::from_slice(&fs::read(raw).unwrap()).unwrap();
+    let at = |side: &str| raw[side]["created"][0]["address"].as_str().unwrap().to_owned();
+    assert_ne!(at("reference"), at("substituted"), "{raw:#}");
+
+    // A creation with another salt is not at the predicted address, whatever the creator returns.
+    t.write("cases/tiny/answer.json", &case("salts.sol").to_string());
+    let s = t.run(|c| c.gate = Gate::Declared);
+    assert_eq!(count(&s, "failed"), 2, "{}", s.text);
+    let run = &s.report["cases"][0]["runs"][0];
+    assert_eq!(run["failure"]["class"], "compiler-disagreement", "{run:#}");
+    let differs = run["differences"].as_array().unwrap();
+    let code = differs.iter().find(|d| d["observable"] == "code").unwrap();
+    assert_eq!((&code["expected"], &code["observed"]), (&json!("its own"), &json!("none")));
+    let replays = fs::read_dir(t.out().join("replays")).unwrap().map(|e| e.unwrap().path());
+    for file in replays {
+        assert_eq!(replay(&file).unwrap().result["reproduced"], true);
+    }
+}
+
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn an_absent_child_counts_only_if_something_tried_to_create_it() {
+    let mut t = Tiny::new();
+    let source = "pragma solidity 0.8.30;
+contract Kid { constructor(uint256 x) payable { require(x != 0); } }
+contract C {
+    function make(uint256 x) external { new Kid(1); try new Kid(x) {} catch {} }
+    function salted(uint256 x) external { try new Kid{salt: bytes32(uint256(7))}(x) {} catch {} }
+    function poor() external { try new Kid{value: 1}(1) {} catch {} }
+    function undone() external { new Kid(1); new Kid(1); revert(); }
+    function both() external { try this.undone() {} catch {} new Kid(1); }
+}
+";
+    t.write("cases/tiny/makes.sol", source);
+    let kid = |at: Value| {
+        let mut kid = json!({
+            "by": "C", "reference": { "source": "makes.sol", "contract": "Kid" },
+            "barchan": { "stand_in": { "source": "makes.sol", "contract": "Kid" } },
+        });
+        kid.as_object_mut().unwrap().extend(at.as_object().unwrap().clone());
+        kid
+    };
+    let nonce = |n: u64| kid(json!({ "nonce": n }));
+    let salted = |salt: &str, arg: &str| kid(json!({ "salt": salt, "types": "(uint256)", "args": [arg] }));
+    let (make, salt) = (("make(uint256)", json!(["0"])), ("salted(uint256)", json!(["0"])));
+    let (poor, both) = (("poor()", json!([])), ("both()", json!([])));
+    for (name, (signature, args), kid, tried) in [
+        // The first child takes nonce 1 and the one that fails nonce 2.
+        ("nonce", &make, nonce(2), true),
+        ("later-nonce", &make, nonce(3), false),
+        // The argument and the salt are both part of the address.
+        ("salt", &salt, salted("0x07", "0"), true),
+        ("other-argument", &salt, salted("0x07", "5"), false),
+        ("other-salt", &salt, salted("0x08", "0"), false),
+        // Without the wei for it the constructor never runs.
+        ("poor", &poor, nonce(1), true),
+        // A revert returns the nonces 1 and 2, and what it undid was still tried.
+        ("undone", &both, nonce(2), true),
+        ("never", &both, nonce(3), false),
+    ] {
+        let case = t.edited(|c| {
+            (c["id"], c["mandatory"]) = (format!("tiny/{name}").into(), false.into());
+            let own = json!({ "source": "makes.sol", "contract": "C" });
+            c["components"]["C"] = json!({ "reference": own, "barchan": { "stand_in": own } });
+            c["created"] = json!({ "Kid": kid });
+            c["steps"] = json!([
+                { "deploy": "C" },
+                { "call": "C", "signature": signature, "args": args, "expect": { "code": { "Kid": false } } },
+            ]);
+        });
+        t.write(&format!("cases/tiny/{name}.json"), &case);
+        let s = t.run(|c| (c.gate, c.cases) = (Gate::Selection, vec![format!("tiny/{name}")]));
+        let cases = s.report["cases"].as_array().unwrap();
+        for run in cases.iter().find(|c| c["id"] == format!("tiny/{name}")).unwrap()["runs"].as_array().unwrap() {
+            if tried {
+                assert_eq!(run["outcome"], "matched", "{name}: {run:#}");
+                continue;
+            }
+            let f = &run["failure"];
+            assert_eq!(
+                (&f["class"], &f["observable"]),
+                (&json!("shared-mismatch"), &json!("creations")),
+                "{name}: {f:#}"
+            );
+            assert_eq!((&f["step"], &run["differences"][0]["detail"]), (&json!(2), &json!("Kid")), "{name}: {run:#}");
+        }
+    }
 }
 
 #[test]
@@ -945,6 +1145,42 @@ contract C { uint256 t; function f() external returns (uint256) { t = block.time
     t.steps("time", json!({ "reference": c, "barchan": { "stand_in": c } }), steps.into());
     let s = t.run(|c| c.gate = Gate::Declared);
     assert_eq!((s.problems.as_slice(), count(&s, "matched")), ([].as_slice(), 4), "{}", s.text);
+}
+
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn a_case_can_give_its_blocks_a_base_fee_and_a_coinbase() {
+    let mut t = Tiny::new();
+    let source = "pragma solidity 0.8.30;
+contract C { event Block(uint256 fee, uint256 price, address coinbase);
+  function f() external { emit Block(block.basefee, tx.gasprice, block.coinbase); } }
+";
+    t.write("cases/tiny/block.sol", source);
+    let coinbase = "0xc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0";
+    // The base fee stays the same from block to block.
+    let write = |t: &Tiny, price: &str| {
+        let log = json!({
+            "emitter": "C", "event": "Block(uint256,uint256,address)", "args": ["7", price, coinbase],
+        });
+        let call = json!({ "call": "C", "signature": "f()", "expect": { "logs": [log] } });
+        let case = t.edited(|v| {
+            let c = json!({ "source": "block.sol", "contract": "C" });
+            v["components"]["C"] = json!({ "reference": c, "barchan": { "stand_in": c } });
+            v["steps"] = json!([{ "deploy": "C" }, call, call, call]);
+            v["block"] = json!({ "base_fee": "7", "coinbase": coinbase });
+        });
+        t.write("cases/tiny/answer.json", &case);
+    };
+    write(&t, "7");
+    let s = t.run(|c| c.gate = Gate::Declared);
+    assert_eq!((s.problems.as_slice(), count(&s, "matched")), ([].as_slice(), 2), "{}", s.text);
+    // A replay has the same blocks: it still logs 7 where the case now says 6.
+    write(&t, "6");
+    let s = t.run(|c| (c.gate, c.profiles) = (Gate::Declared, vec![Profile::Default]));
+    assert_eq!(count(&s, "failed"), 1, "{}", s.text);
+    let bundle = t.replay();
+    assert_eq!(bundle["case"]["block"]["base_fee"], "7", "{bundle:#}");
+    assert_eq!(t.rerun(&bundle).unwrap().result["reproduced"], true);
 }
 
 #[test]

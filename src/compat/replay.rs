@@ -218,6 +218,10 @@ pub fn bundle(
     for (name, c) in &mut case.components {
         *c = pack.component(name, c, l, builder.examples())?;
     }
+    for (name, c) in &mut case.created {
+        let packed = pack.component(name, &c.component(), l, builder.examples())?;
+        (c.reference, c.barchan) = (packed.reference, packed.barchan);
+    }
     case.check().context("the replay's case is malformed")?;
     let replay = Replay {
         schema: REPLAY_SCHEMA.to_owned(),
@@ -238,18 +242,18 @@ pub fn bundle(
     Ok(serde_json::to_value(&replay)?)
 }
 
-/// The digest of each component's creation code, with those in `substitution` taken from Barchan.
+/// The digest of the creation code of each component and of each contract that one creates, with those in `substitution` taken from Barchan.
 fn code(builder: &Builder, l: &Loaded, profile: Profile, substitution: &[String]) -> BTreeMap<String, String> {
-    let digest = |(name, c): (&String, &Component)| {
-        let built = if substitution.contains(name) {
-            builder.barchan(&l.dir, c, profile)
+    let digest = |(name, c): (&str, Component)| {
+        let built = if l.case.takes_barchan(name, substitution) {
+            builder.barchan(&l.dir, &c, profile)
         } else {
             builder.solidity(&l.dir, &c.reference, profile)
         };
         let Built::Unit(u) = built.as_ref() else { return None };
-        Some((name.clone(), sha256_hex(&u.creation)))
+        Some((name.to_owned(), sha256_hex(&u.creation)))
     };
-    l.case.components.iter().filter_map(digest).collect()
+    l.case.builds().into_iter().filter_map(digest).collect()
 }
 
 fn digests(files: &BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -282,8 +286,8 @@ impl Replay {
         let case = Case::parse(&self.case.to_string())?;
         ensure!(case.scenario.is_none() || self.files.contains_key(SCENARIO), "the replay lacks its scenario");
         ensure!(case.substitutions().contains(&self.substitution), "the case has no such substitution");
-        for (name, c) in &case.components {
-            self.check_sources(c).with_context(|| format!("component `{name}`"))?;
+        for (name, c) in case.builds() {
+            self.check_sources(&c).with_context(|| format!("component `{name}`"))?;
         }
         Ok(case)
     }
@@ -383,8 +387,8 @@ pub fn replay(file: &Path, solc: &Path, anvil_path: &Path) -> Result<Reproduced>
     let l = Loaded { case, dir: dir.to_path_buf(), scenario: r.files.get(SCENARIO).cloned() };
     let builder = Builder::new(dir.to_path_buf(), dir.join("artifacts"), solc.to_path_buf(), BTreeMap::default());
     let rebuilt = code(&builder, &l, profile, &r.substitution);
-    let changed: Vec<String> =
-        l.case.components.keys().filter(|n| rebuilt.get(*n) != r.code.get(*n)).cloned().collect();
+    let names = l.case.builds().into_iter().map(|(n, _)| n.to_owned());
+    let changed: Vec<String> = names.filter(|n| rebuilt.get(n) != r.code.get(n)).collect();
     let outcomes = Runner::new(&builder, anvil_path).case(&l, profile, &[&r.substitution]);
     let [outcome] = <[Outcome; 1]>::try_from(outcomes).ok().context("one substitution has one outcome")?;
     let same = outcome.failure.as_ref().is_some_and(|f| Recorded::of(f) == r.failure);

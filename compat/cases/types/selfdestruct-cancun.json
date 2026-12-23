@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "There is no selfdestruct, and a contract cannot be deployed with a value (EVM1)."
+        "reason": "There is no selfdestruct (EVM1). A contract sends its balance with a call."
       }
     },
     "Closed": {

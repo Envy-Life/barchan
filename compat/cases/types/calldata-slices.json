@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program has only word types, structs and fixed arrays: there is no bytes or string type (DATA2) and no dynamic calldata to slice."
+        "reason": "Programs have bytes, but no slice or element of them (DATA2)."
       }
     }
   },

@@ -1,0 +1,17 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/child-that-nothing-creates",
+  "title": "A child whose address was worked out from another argument",
+  "capability": "controls.storage",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "create2 with 13 fails in the constructor, so the address for the argument 13 has no code, and Failed shows it. The address for 99 has none either, but nothing ever tried to create a contract there, so Mistaken shows nothing. Both sides do the same, so the mistake is in the case: shared-mismatch.",
+  "components": {
+    "Maker": {"reference": {"source": "../../../cases/contracts/creation.sol", "contract": "Maker"}, "barchan": {"program": "../../../cases/contracts/creation-maker.barchan"}}
+  },
+  "created": {"Failed": {"by": "Maker", "reference": {"source": "../../../cases/contracts/creation.sol", "contract": "Child"}, "barchan": {"program": "../../../cases/contracts/creation-child.barchan"}, "salt": "0x0000000000000000000000000000000000000000000000000000000000000001", "types": "(uint256)", "args": ["13"]}, "Mistaken": {"by": "Maker", "reference": {"source": "../../../cases/contracts/creation.sol", "contract": "Child"}, "barchan": {"program": "../../../cases/contracts/creation-child.barchan"}, "salt": "0x0000000000000000000000000000000000000000000000000000000000000001", "types": "(uint256)", "args": ["99"]}},
+  "steps": [
+    {"deploy": "Maker", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Maker", "from": "a", "signature": "create2(bytes32,uint256)", "args": ["0x0000000000000000000000000000000000000000000000000000000000000001", "13"], "expect": {"status": "revert", "error": {"signature": "Unlucky(uint256)", "args": ["13"]}, "code": {"Failed": false, "Mistaken": false}}}
+  ]
+}

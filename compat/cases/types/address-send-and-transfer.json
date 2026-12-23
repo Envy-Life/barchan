@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "Neither a program nor CONTRACT can hold or send Ether: a payable constructor, balance, transfer and send do not exist (EVM1)."
+        "reason": "There is no `transfer` or `send` (EVM1). types/payment-with-the-stipend writes them out as calls with a gas limit, with the same results."
       }
     },
     "Sink": {

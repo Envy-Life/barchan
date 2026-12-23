@@ -9,7 +9,7 @@
   "components": {
     "Foo": {
       "reference": {"source": "abi-examples.sol", "contract": "Foo"},
-      "gap": {"status": "missing", "reason": "An entry point takes and returns words only: arrays, bytes and strings in the interface are DATA2."}
+      "gap": {"status": "missing", "reason": "An entry point takes and returns bytes and strings, but no dynamic array (DATA2)."}
     }
   },
   "steps": [

@@ -1,0 +1,9 @@
+contract C {
+    storage x: uint256;
+
+    fn f() external -> bool {
+        let start = gasleft();
+        x = 1;
+        return start - gasleft() >= 100;
+    }
+}

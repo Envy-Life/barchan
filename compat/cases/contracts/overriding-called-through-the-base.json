@@ -1,0 +1,16 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overriding-called-through-the-base",
+  "title": "A contract calls its own overrides through a base type",
+  "capability": "contracts.inheritance.overriding",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A call through a type is a message call by selector, so the override runs whatever the type says. a() called internally sees the account a as its sender. Base(this).a() is a call from C to C, so it sees C. Base(this).b() is 2, the override's value.",
+  "components": {
+    "C": {"reference": {"source": "overriding-called-through-the-base.sol", "contract": "C"}, "barchan": {"program": "overriding-called-through-the-base.barchan"}}
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "via()", "args": [], "expect": {"status": "success", "logs": [], "returns": {"types": "(address,address,uint256)", "values": ["@a", "@C", "2"]}}}
+  ]
+}

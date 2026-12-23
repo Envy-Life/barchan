@@ -1,0 +1,8 @@
+contract C {
+    storage value: uint256;
+
+    fn set(v: uint256) external {
+        value = v;
+        require(v != 13, "unlucky");
+    }
+}

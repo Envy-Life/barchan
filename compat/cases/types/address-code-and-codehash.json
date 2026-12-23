@@ -12,9 +12,8 @@
         "source": "address-code-and-codehash.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Neither a program nor CONTRACT can read the code or codehash of an account (EVM1)."
+      "barchan": {
+        "program": "address-code-and-codehash.barchan"
       }
     }
   },

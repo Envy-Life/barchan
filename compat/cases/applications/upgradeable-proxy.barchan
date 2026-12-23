@@ -1,0 +1,36 @@
+// The UpgradeableProxy of upgradeable.sol, with the implementation and the admin in the same EIP-1967 slots.
+const IMPLEMENTATION: bytes32 = bytes32(uint256(keccak256("eip1967.proxy.implementation")) - 1);
+const ADMIN: bytes32 = bytes32(uint256(keccak256("eip1967.proxy.admin")) - 1);
+
+contract UpgradeableProxy {
+    storage private target: address at IMPLEMENTATION;
+    storage private admin: address at ADMIN;
+
+    event Upgraded(implementation: address indexed);
+
+    constructor(implementation: address) {
+        admin = caller;
+        upgrade(implementation);
+    }
+
+    fn upgradeToAndCall(implementation: address, data: bytes) external {
+        require(caller == admin);
+        upgrade(implementation);
+        if data.length != 0 {
+            let (ok, reply) = implementation.delegatecall(data);
+            if !ok { revert(reply); }
+        }
+    }
+
+    fn upgrade(implementation: address) private {
+        require(implementation.code.length != 0);
+        target = implementation;
+        emit Upgraded(implementation);
+    }
+
+    fallback(input: bytes) external payable -> bytes {
+        let (ok, reply) = target.delegatecall(input);
+        if !ok { revert(reply); }
+        return reply;
+    }
+}
