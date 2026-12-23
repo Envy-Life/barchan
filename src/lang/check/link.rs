@@ -1,7 +1,6 @@
 //! Assembles the deployed contract: finds the functions it reaches, and the one that each call runs.
 
 use std::collections::{HashMap, HashSet};
-use std::mem;
 
 use crate::codegen::abi::selector;
 use crate::lang::ast::{FnKind, Mutability, Visibility};
@@ -18,7 +17,6 @@ use super::types::Cx;
 
 /// The checked code of every function and constructor. Its calls index `Cx::calls`, and its storage fields and events
 /// the tables of `Decls`.
-#[derive(Clone)]
 pub struct Checked {
     /// One per entry of `Decls::fns`: its locals and body.
     pub fns: Vec<(Vec<ir::Local>, Vec<ir::Stmt>)>,
@@ -53,13 +51,13 @@ struct Creation {
 
 struct Linker<'c, 'a> {
     cx: &'c Cx<'a>,
-    /// Linking a function takes its code from here.
-    checked: Checked,
+    /// Linking a function copies its code from here.
+    checked: &'c Checked,
     deployed: usize,
     /// The storage fields and events of the deployed contract: the index of each in the program, by that in `Decls`.
     fields: HashMap<usize, usize>,
     events: HashMap<usize, usize>,
-    names: HashMap<Sym, String>,
+    names: &'c HashMap<Sym, String>,
     ids: HashMap<Origin, FnId>,
     /// In the order of their ids. `link` takes them in this order, and linking one may add others.
     origins: Vec<Origin>,
@@ -72,13 +70,14 @@ struct Linker<'c, 'a> {
 
 pub fn link(cx: &Cx, checked: &Checked, deployed: usize, sources: &Sources) -> Result<Program, Diag> {
     let used = cx.decls.contracts[deployed].ast.name.span;
-    link_within(cx, checked, (deployed, used), sources, &mut Creation::default())
+    link_within(cx, checked, &names(cx), (deployed, used), sources, &mut Creation::default())
 }
 
-/// Links `deployed`, which the last contract of `creation` creates at `used`.
+/// Links `deployed`, which the last contract of `creation` creates at `used`. `all_names` is what `names` gives.
 fn link_within(
     cx: &Cx,
     checked: &Checked,
+    all_names: &HashMap<Sym, String>,
     (deployed, used): (usize, Span),
     sources: &Sources,
     creation: &mut Creation,
@@ -101,11 +100,11 @@ fn link_within(
     let linear = &cx.lineages[deployed].linear;
     let mut linker = Linker {
         cx,
-        checked: checked.clone(),
+        checked,
         deployed,
         fields: HashMap::new(),
         events: HashMap::new(),
-        names: names(cx),
+        names: all_names,
         ids: HashMap::new(),
         origins: vec![],
         errors: vec![],
@@ -131,7 +130,7 @@ fn link_within(
         return Err(refused);
     }
     creation.creators.push(deployed);
-    let children = linker.children.iter().map(|child| link_within(cx, checked, *child, sources, creation));
+    let children = linker.children.iter().map(|child| link_within(cx, checked, all_names, *child, sources, creation));
     let children = children.collect::<Result<_, _>>()?;
     creation.creators.pop();
     let own = cx.decls.contracts[deployed].ast.constructor.as_ref();
@@ -312,7 +311,7 @@ impl Linker<'_, '_> {
 
     fn function(&mut self, f: usize) -> ir::Function {
         let at = self.cx.decls.fns[f];
-        let (locals, mut body) = mem::take(&mut self.checked.fns[f]);
+        let (locals, mut body) = self.checked.fns[f].clone();
         self.stmts(&mut body);
         ir::Function {
             name: self.names[&Sym::Fn(f)].clone(),
@@ -336,43 +335,45 @@ impl Linker<'_, '_> {
             body: vec![],
             span: contract.constructor.as_ref().map_or(contract.span, |k| k.span),
         };
-        if let Some(own) = self.checked.constructors.get_mut(&c) {
+        let own = self.checked.constructors.get(&c);
+        if let Some(own) = own {
             function.params = (0..own.params).collect();
-            function.locals = mem::take(&mut own.locals);
+            function.locals = own.locals.clone();
         }
         if c == self.deployed {
             self.base_constructors(&mut function);
         }
-        if let Some(mut own) = self.checked.constructors.remove(&c) {
-            self.stmts(&mut own.body);
-            function.body.extend(own.body);
+        if let Some(own) = own {
+            let mut body = own.body.clone();
+            self.stmts(&mut body);
+            function.body.extend(body);
         }
         function
     }
 
     /// Adds the base constructors' arguments and calls to the deployed contract's constructor.
     fn base_constructors(&mut self, function: &mut ir::Function) {
-        let cx = self.cx;
+        let (cx, checked) = (self.cx, self.checked);
         let linear = &cx.lineages[self.deployed].linear;
         // The locals that hold each constructor's parameters.
         let mut params: HashMap<usize, Vec<LocalId>> = HashMap::from([(self.deployed, function.params.clone())]);
         for giver in linear {
-            let Some(constructor) = self.checked.constructors.get_mut(giver) else { continue };
-            for (base, args) in mem::take(&mut constructor.arguments) {
+            let Some(constructor) = checked.constructors.get(giver) else { continue };
+            for (base, args) in &constructor.arguments {
                 let mut locals = vec![];
-                for (i, mut value) in args.into_iter().enumerate() {
+                for (param, value) in checked.constructors[base].locals.iter().zip(args) {
+                    let mut value = value.clone();
                     // The argument uses the giver's own parameters, which other locals hold here.
                     rename(&mut value, params.get(giver).map_or(&[], Vec::as_slice));
                     self.expr(&mut value);
-                    let param = &self.checked.constructors[&base].locals[i];
-                    let name = format!("{}.{}", self.names[&Sym::Contract(base)], param.name);
+                    let name = format!("{}.{}", self.names[&Sym::Contract(*base)], param.name);
                     let local = function.locals.len();
                     function.locals.push(ir::Local { name, ty: param.ty.clone(), mutable: false });
                     locals.push(local);
                     let span = value.span;
                     function.body.push(ir::Stmt { kind: StmtKind::Let { local, value }, span });
                 }
-                params.insert(base, locals);
+                params.insert(*base, locals);
             }
         }
         for base in linear[1..].iter().rev() {
