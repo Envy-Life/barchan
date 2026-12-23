@@ -9,8 +9,8 @@ use barchan::word::to_word;
 
 use crate::lang_common::{Rng, abi_tuple};
 
-#[derive(Debug, Clone)]
-enum Shape {
+#[derive(Debug, Clone, PartialEq)]
+pub enum Shape {
     /// The type's name here, and its size in bits. A `bytesN` is in the high bits of its word.
     Word(String, usize),
     Text(&'static str),
@@ -22,28 +22,26 @@ enum Shape {
 
 pub struct Shapes {
     pub source: String,
-    /// The name of each entry point, and its signature's types.
-    entries: Vec<(&'static str, Vec<Shape>)>,
+    /// The calls of one round: the entry point's name, and its signature's types.
+    calls: Vec<(String, Vec<Shape>)>,
 }
 
-struct Types {
+/// The struct types of a program.
+#[derive(Default)]
+pub struct Types {
     declared: String,
     structs: usize,
 }
 
 impl Types {
-    fn random(&mut self, rng: &mut Rng, depth: usize) -> Shape {
+    /// Their declarations.
+    pub fn declared(self) -> String {
+        self.declared
+    }
+
+    pub fn random(&mut self, rng: &mut Rng, depth: usize) -> Shape {
         match rng.below(if depth == 0 { 6 } else { 12 }) {
-            0..5 => {
-                let bits = 8 * *rng.pick(&[1, 2, 3, 5, 8, 9, 16, 20, 31, 32]);
-                match rng.below(7) {
-                    0 | 1 => Shape::Word(format!("uint{bits}"), bits),
-                    2 | 3 => Shape::Word(format!("int{bits}"), bits),
-                    4 => Shape::Word(format!("bytes{}", bits / 8), bits),
-                    5 => Shape::Word("bool".to_owned(), 1),
-                    _ => Shape::Word("address".to_owned(), 160),
-                }
-            }
+            0..5 => Shape::word(rng),
             5 => Shape::Text(rng.pick::<&str>(&["string", "bytes"])),
             6..8 => Shape::List(Box::new(self.random(rng, depth - 1))),
             8 | 9 => Shape::Fixed(Box::new(self.random(rng, depth - 1)), 1 + rng.below(4)),
@@ -60,7 +58,20 @@ impl Types {
 }
 
 impl Shape {
-    fn name(&self) -> String {
+    /// A random word type.
+    pub fn word(rng: &mut Rng) -> Shape {
+        let bits = 8 * *rng.pick(&[1, 2, 3, 5, 8, 9, 16, 20, 31, 32]);
+        match rng.below(7) {
+            0 | 1 => Shape::Word(format!("uint{bits}"), bits),
+            2 | 3 => Shape::Word(format!("int{bits}"), bits),
+            4 => Shape::Word(format!("bytes{}", bits / 8), bits),
+            5 => Shape::Word("bool".to_owned(), 1),
+            _ => Shape::Word("address".to_owned(), 160),
+        }
+    }
+
+    /// The type as a program spells it.
+    pub fn name(&self) -> String {
         match self {
             Shape::Word(name, _) => name.clone(),
             Shape::Text(name) => (*name).to_owned(),
@@ -136,7 +147,7 @@ fn tuple(types: &[Shape], rng: &mut Rng) -> Vec<u8> {
 
 impl Shapes {
     pub fn random(rng: &mut Rng) -> Shapes {
-        let mut types = Types { declared: String::new(), structs: 0 };
+        let mut types = Types::default();
         let (t, u) = (types.random(rng, 3), types.random(rng, 2));
         let paths: Vec<String> = (0..8).map(|_| t.path(rng)).collect();
         let [p, q, r, s, v, w, y, z] = &paths[..] else { unreachable!() };
@@ -219,7 +230,7 @@ contract Fuzz layout packed {{
     fn swap(x: T) external -> T {{ let old = a; (a, map[2]) = (x, old); return old; }}
 }}
 ",
-            types.declared
+            types.declared()
         );
         // `T` and `U` stand alone in the template, and no other name there is one letter in upper case.
         let source = replace_name(&replace_name(&source, "T", &tn), "U", &un);
@@ -257,16 +268,21 @@ contract Fuzz layout packed {{
             ("copied", vec![i, t()]),
             ("swap", vec![t()]),
         ];
-        Shapes { source, entries }
+        Shapes::new(source, entries.into_iter().map(|(name, types)| (name.to_owned(), types)).collect())
     }
 
+    pub fn new(source: String, calls: Vec<(String, Vec<Shape>)>) -> Shapes {
+        Shapes { source, calls }
+    }
+
+    /// The number of calls in a round.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.calls.len()
     }
 
-    /// Entry `i`'s name, and random arguments for it.
-    pub fn call(&self, i: usize, rng: &mut Rng) -> (&'static str, Vec<u8>) {
-        let (name, types) = &self.entries[i];
+    /// The entry point's name of call `i`, and random arguments for it.
+    pub fn call(&self, i: usize, rng: &mut Rng) -> (&str, Vec<u8>) {
+        let (name, types) = &self.calls[i];
         (name, tuple(types, rng))
     }
 }
