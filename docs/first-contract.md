@@ -81,7 +81,7 @@ cd /tmp/my-counter
 | `src/` (`src/lib.rt`) | **Commit** | Rattle source functions with `requires` / `ensures` specifications. |
 | `proofs/` (`proofs/Lib.antt`) | **Commit** | AnTT tactics and proof modules (plus optional `specs/` and `lemmas/` directories). |
 | `ORACLE` | **Commit** | Independent expectation checked by `barchan test` (`increment add 1`). |
-| `CONTRACT` or `EVM.json` (optional) | **Commit** | Contract declarations or wrapper configuration, when moving beyond a pure contract. |
+| `CONTRACT`, `EVM.json` or `contract.barchan` (optional) | **Commit** | Contract declarations, wrapper configuration or a program, when moving beyond a pure contract. |
 | `VECTORS`, `SCENARIOS` (optional) | **Commit** | Input vectors or stateful transaction histories for contract plans. |
 | `.gitignore`, `README.md` | **Commit** | Ignore rules and project usage notes. |
 | `out/` (`out/<name>/`) | **Regenerate** (`barchan build`) | Published artifacts: `abi.json`, `creation.hex`, `runtime.hex`, `<name>.yul`, `mir.txt`, `build.json` (and `EVM.json` when configured). Listed in `.gitignore`. |
@@ -248,7 +248,7 @@ Add `--test` to run the host interpreter and Anvil call matrix after every passi
 Watch mode tracks content hashes across:
 
 - Rattle sources (`src/`), specifications (`specs/`), lemmas (`lemmas/`) and proofs (`proofs/`),
-- the project manifest (`barchan.json`) and contract declarations (`CONTRACT` or `EVM.json`), and
+- the project manifest (`barchan.json`) and contract declarations (`CONTRACT` or `EVM.json`) or the program (`contract.barchan` and its imports), and
 - test inputs (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`) when `--test` is enabled.
 
 When you edit one file, `barchan` preserves modification times on unchanged staged files so Bazel reuses cached Rattle `core` proofs and unchanged targets instead of rebuilding from scratch. If another edit arrives while a build is still running, watch mode marks the finished result as `stale` (never `current`) and immediately starts a fresh rebuild on the settled inputs.

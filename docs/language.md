@@ -138,7 +138,7 @@ emit Event(a, b);   f(x);
 try p.f(x) -> (a, _) { … } catch Error(reason) { … } catch Panic(code) { … } catch (data) { … }
 ```
 
-- A `let`, parameter or loop variable is immutable without `mut`. `mut` is allowed on parameters.
+- A `let` or parameter is immutable without `mut`. A loop variable is always immutable.
 - An assignment evaluates the right side, then the target's indexes and keys left to right, then stores. A compound assignment evaluates its target once, after the right side. `a.push(v)` is an assignment to a new element: it evaluates `v`, then the indexes and keys of `a`. A tuple assignment evaluates its whole right side, then handles the targets left to right. Compound forms exist for every binary arithmetic, shift and bitwise operator, including `+%=`.
 - `for i in a..b` evaluates both bounds once, runs for `a ≤ i < b`, and not at all if `a ≥ b`. The bounds are unsigned integers of a common type. `for x in array` iterates over a copy taken before the first iteration.
 - A function with results must return on every path, and a `while` loop counts as one that can finish. A `try` returns if its first block and each clause do. Code after `return`, `break`, `continue` or `revert` in the same block is an error.
