@@ -24,11 +24,13 @@ Freeze which cases are mandatory before scoring. A capability is **matched** whe
 
 When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-rfc) and include its ID in the title. Define the end-to-end outcome, the three milestones below and the evidence needed to close the branch. Keep milestones independently testable and update their status in that RFC. Leave implementation order and PR boundaries to the agents.
 
-Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md), [0034 DATA](rfcs/0034-data.md) and [0035 EVM](rfcs/0035-evm.md).
+Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md), [0034 DATA](rfcs/0034-data.md) and [0035 EVM](rfcs/0035-evm.md). LIB has no RFC yet.
+
+**Where parity stands.** LANG, DATA, EVM and PROOF are implemented, with the open points that their RFCs list. DX and GAS are proposed. 84 of 97 mandatory cases match. The other 13 are the ERC-721, ERC-1155 and ERC-4626 contracts and the router over the vault. Programs have the arrays, `bytes`, callbacks and external views that these need, so LIB is what is left: the contracts are not written.
 
 ### LANG · Language and contract authoring
 
-The [current validator](../src/mir/validate.rs) admits distinct scalar and word subsets. Aim to let authors express contract logic without hand-assembling limbs or duplicating declarations.
+The [validator](../src/mir/validate.rs) of Rattle functions admits distinct scalar and word subsets. [Programs](language.md) let authors express contract logic without hand-assembling limbs or duplicating declarations.
 
 - **LANG1 · Values and arithmetic.** Expose signed and unsigned widths through 256 bits, addresses, fixed bytes, casts, shifts and explicit checked and wrapping arithmetic. Compare boundary results and failures with [Solidity types](https://docs.soliditylang.org/en/v0.8.30/types.html).
 - **LANG2 · Programs.** Add structs, enums, arrays, tuple destructuring, helpers and loops. Implement a batch transfer with an empty batch, an early exit and a failure midway. Document which bounds apply to execution and which apply only to proofs.

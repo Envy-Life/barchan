@@ -1,6 +1,6 @@
 # RFC 0035 findings
 
-**Status** Complete for EVM; COMPAT parity waits for DATA and LIB · **Date** 2026-12-23 · **RFC** [0035 · EVM](rfcs/0035-evm.md) · **Suite** [`compat/`](../compat/README.md)
+**Status** Complete for EVM; COMPAT parity waits for LIB · **Date** 2026-12-23 · **RFC** [0035 · EVM](rfcs/0035-evm.md) · **Suite** [`compat/`](../compat/README.md)
 
 **Can a Barchan program exchange value, call independent peers and upgrade a live proxy without changing what a client sees?** In every EVM case that the RFC names, yes. The escrow, the factories, the proxy and its implementations run beside Solidity peers under both solc profiles, in every substitution, and match. Both proxy cases match without a stand-in.
 
@@ -9,6 +9,8 @@
 - **Parity is not met.** 14 mandatory cases have no Barchan implementation: ERC-721, ERC-1155, ERC-4626, the router and the metadata of an ERC-20. They belong to DATA and LIB. So `--gate declared` passes and `--gate parity` fails, as it should.
 - **The controls fail as they should.** Each fails in its intended class and for its intended reason, and its replay reproduces that.
 - **An independent review found wrong programs that still passed.** The suite now rejects them. [What the review added](#what-the-review-added) lists each one.
+
+**Changed since this run.** [RFC 0034](rfc-0034-findings.md) closed the metadata case and added others. After it, 84 of 97 mandatory cases match, and the 13 that are missing wait only for LIB. Programs also have `selector` of an error, `bytes.concat`, an index and a slice of `bytes`, and `hex""`, which [Capabilities](#capabilities) lists as missing. The counts and the digest on this page describe this run.
 
 ## Evidence for each acceptance sentence
 
