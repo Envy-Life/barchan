@@ -28,8 +28,9 @@ use std::collections::{HashMap, HashSet};
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::codegen::abi::{self, AbiFunction, AbiType, keccak256};
-use crate::codegen::yul::{Creation, Entry, REVERT, function_name};
+use crate::codegen::yul::{CodeSize, Creation, Entry, REVERT, function_name};
 use crate::contract::{Condition, Constructor, Endpoint, Extern, ItemLayout, Plan, PlanValue, Step, UNCHECKED_DIVMOD};
+use crate::declare::origins::{BodyOrigins, Origins, Span};
 use crate::layout;
 use crate::mir::export::Export;
 use crate::mir::ir::{Function, IntTy, Ty};
@@ -38,26 +39,26 @@ use crate::wrapper::FILE;
 
 pub(crate) const LIMB_MASK: u128 = u128::MAX;
 
-/// A plan lowered to Yul pieces for `yul::assemble_contract_with_helpers`.
+/// A plan lowered to Yul pieces for `yul::assemble_contract`.
 #[derive(Debug, Clone)]
 pub struct Lowered {
     /// The endpoints, in plan order.
     pub entries: Vec<Entry>,
     /// The constructor's decoding and steps, if the plan declares one.
     pub creation: Option<Creation>,
-    /// Whether any runtime endpoint computes a mapping position, so the runtime needs `layout::MAP_SLOT_YUL`.
-    pub runtime_mappings: bool,
-    /// Whether the constructor computes a mapping position, so creation code needs `layout::MAP_SLOT_YUL`.
-    pub creation_mappings: bool,
-    /// Factored Yul helpers for externs called more than once in runtime endpoints.
+    /// The Yul helpers that the endpoints call: one for each extern called more than once, then
+    /// `layout::MAP_SLOT_YUL` if one computes a mapping position.
     pub runtime_helpers: Vec<String>,
-    /// Factored Yul helpers for externs called more than once in the constructor.
+    /// The same for the constructor.
     pub creation_helpers: Vec<String>,
 }
 
 /// The plan's endpoints and constructor. Fails, naming the field, if a layout does not fit its item or a step
 /// does not fit the declarations.
-pub fn lower(plan: &Plan, export: &Export) -> Result<Lowered> {
+///
+/// With `origins`, a comment before each statement's Yul maps it to `CONTRACT` (RFC 0029). The comments are the only
+/// difference.
+pub(crate) fn lower(plan: &Plan, export: &Export, origins: Option<&Origins>) -> Result<Lowered> {
     let at = || format!("{} {FILE}", export.target);
     for (i, layout) in plan.items.iter().enumerate() {
         check_layout(layout, export).with_context(|| format!("{}: field `items[{i}]`", at()))?;
@@ -71,7 +72,7 @@ pub fn lower(plan: &Plan, export: &Export) -> Result<Lowered> {
     let mut runtime_mappings = false;
     let mut entries = vec![];
     for (i, e) in plan.endpoints.iter().enumerate() {
-        let (entry, maps) = entry(plan, e, export, &factored_runtime)
+        let (entry, maps) = entry(plan, e, export, &factored_runtime, origins.map(|o| &o.endpoints[i]))
             .with_context(|| format!("{}: field `endpoints[{i}]` ({})", at(), e.name))?;
         runtime_mappings |= maps;
         entries.push(entry);
@@ -83,18 +84,27 @@ pub fn lower(plan: &Plan, export: &Export) -> Result<Lowered> {
             let mut counts: HashMap<&str, usize> = HashMap::new();
             count_externs(&c.steps, &mut counts);
             factored_creation = counts.into_iter().filter(|(_, n)| *n >= 2).map(|(k, _)| k.to_owned()).collect();
-            let (creation, maps) = creation(plan, c, export, &factored_creation)
+            let at_source = origins.and_then(|o| o.constructor.as_ref());
+            let (creation, maps) = creation(plan, c, export, &factored_creation, at_source)
                 .with_context(|| format!("{}: field `constructor`", at()))?;
             creation_mappings |= maps;
             Some(creation)
         }
         None => None,
     };
-    let runtime_helpers =
-        plan.externs.iter().filter(|x| factored_runtime.contains(&x.name)).map(extern_helper).collect();
-    let creation_helpers =
-        plan.externs.iter().filter(|x| factored_creation.contains(&x.name)).map(extern_helper).collect();
-    Ok(Lowered { entries, creation, runtime_mappings, creation_mappings, runtime_helpers, creation_helpers })
+    let helpers = |factored: &HashSet<String>, mappings: bool| -> Vec<String> {
+        let annotated = |span: Option<Span>, helper: String| match span {
+            Some(s) => format!("{}\n{helper}", s.annotation()),
+            None => helper,
+        };
+        let externs = plan.externs.iter().filter(|x| factored.contains(&x.name));
+        let externs = externs.map(|x| annotated(origins.map(|o| o.externs[&x.name]), extern_helper(x)));
+        let map_slot = mappings.then(|| annotated(origins.map(|o| o.file), layout::MAP_SLOT_YUL.to_owned()));
+        externs.chain(map_slot).collect()
+    };
+    let runtime_helpers = helpers(&factored_runtime, runtime_mappings);
+    let creation_helpers = helpers(&factored_creation, creation_mappings);
+    Ok(Lowered { entries, creation, runtime_helpers, creation_helpers })
 }
 
 fn count_externs<'a>(steps: &'a [Step], counts: &mut HashMap<&'a str, usize>) {
@@ -187,9 +197,16 @@ pub(crate) fn check_layout(layout: &ItemLayout, export: &Export) -> Result<()> {
     Ok(())
 }
 
-fn entry(plan: &Plan, e: &Endpoint, export: &Export, factored: &HashSet<String>) -> Result<(Entry, bool)> {
-    let mut l = Lowering::new(plan, export, &e.inputs, factored);
+fn entry(
+    plan: &Plan,
+    e: &Endpoint,
+    export: &Export,
+    factored: &HashSet<String>,
+    origins: Option<&BodyOrigins>,
+) -> Result<(Entry, bool)> {
+    let mut l = Lowering::new(plan, export, &e.inputs, factored, origins);
     l.steps(&e.steps, 0)?;
+    l.annotate(0, |o| o.end);
     let mut outputs = vec![];
     for (k, v) in e.returns.iter().enumerate() {
         let (yul, ty) = l.value(v).with_context(|| format!("field `returns`: value {k}"))?;
@@ -209,10 +226,44 @@ fn entry(plan: &Plan, e: &Endpoint, export: &Export, factored: &HashSet<String>)
     Ok((Entry { abi, body: l.body, calls: l.items }, l.mappings))
 }
 
-fn creation(plan: &Plan, c: &Constructor, export: &Export, factored: &HashSet<String>) -> Result<(Creation, bool)> {
-    let mut l = Lowering::new(plan, export, &c.inputs, factored);
+fn creation(
+    plan: &Plan,
+    c: &Constructor,
+    export: &Export,
+    factored: &HashSet<String>,
+    origins: Option<&BodyOrigins>,
+) -> Result<(Creation, bool)> {
+    let mut l = Lowering::new(plan, export, &c.inputs, factored, origins);
     l.steps(&c.steps, 0)?;
-    Ok((Creation { params: c.inputs.clone(), body: l.body, calls: l.items }, l.mappings))
+    let size = if repeats_no_wide_constant(&c.steps) { CodeSize::ThroughRuntime } else { CodeSize::Object };
+    Ok((Creation { params: c.inputs.clone(), size, body: l.body, calls: l.items }, l.mappings))
+}
+
+/// Whether solc's optimizer can find no constant of many bytes twice in this constructor's code. It would store such
+/// a constant once, as data after the runtime (`CodeSize`).
+///
+/// `true` is certain, while `false` only means that a repeat was not ruled out. Every step must be a `require`, a
+/// write or an event, every constant must be small, and at most one wide word may be known when solc runs: the topic
+/// of a single event. Loaded, computed and called values are excluded, since solc can fold them and copy the result
+/// to each use. So is a constant mapping key, since solc can compute the hash of its slot.
+fn repeats_no_wide_constant(steps: &[Step]) -> bool {
+    let small = |v: &PlanValue| match v {
+        PlanValue::Const { value, .. } => value.parse::<u64>().is_ok(),
+        PlanValue::Arg(_) | PlanValue::Caller | PlanValue::This => true,
+        PlanValue::Result { .. } => false,
+    };
+    let simple = |s: &Step| {
+        let allowed = match s {
+            Step::Require(_) | Step::Emit { .. } => true,
+            Step::Write { keys, .. } => !keys.iter().any(|k| matches!(k, PlanValue::Const { .. })),
+            Step::Call { .. } | Step::Branch { .. } | Step::Read { .. } | Step::Extern { .. } | Step::DivMod { .. } => {
+                false
+            }
+        };
+        allowed && s.values().into_iter().all(small)
+    };
+    let events = steps.iter().filter(|s| matches!(s, Step::Emit { .. })).count();
+    events <= 1 && steps.iter().all(simple)
 }
 
 /// Whether the mapping access `(field, keys)` appears in `steps` (including nested branch arms).
@@ -264,10 +315,18 @@ struct Lowering<'a> {
     items: Vec<u64>,
     /// Some field is a mapping, so the body needs the slot helper.
     mappings: bool,
+    /// Where each step is written, to annotate its Yul (RFC 0029).
+    origins: Option<&'a BodyOrigins>,
 }
 
 impl<'a> Lowering<'a> {
-    fn new(plan: &'a Plan, export: &'a Export, inputs: &'a [AbiType], factored_externs: &'a HashSet<String>) -> Self {
+    fn new(
+        plan: &'a Plan,
+        export: &'a Export,
+        inputs: &'a [AbiType],
+        factored_externs: &'a HashSet<String>,
+        origins: Option<&'a BodyOrigins>,
+    ) -> Self {
         Lowering {
             plan,
             export,
@@ -279,6 +338,14 @@ impl<'a> Lowering<'a> {
             slots: vec![],
             items: vec![],
             mappings: false,
+            origins,
+        }
+    }
+
+    /// With origins, maps the lines that follow to the span `at` picks.
+    fn annotate(&mut self, depth: usize, at: impl Fn(&BodyOrigins) -> Span) {
+        if let Some(o) = self.origins {
+            self.line(depth, at(o).annotation());
         }
     }
 
@@ -290,6 +357,7 @@ impl<'a> Lowering<'a> {
         for (i, step) in steps.iter().enumerate() {
             let s = self.next;
             self.next += 1;
+            self.annotate(depth, |o| o.steps[s]);
             self.step(s, step, &steps[i + 1..], depth).with_context(|| format!("step {s}"))?;
         }
         Ok(())

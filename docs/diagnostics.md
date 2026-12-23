@@ -17,16 +17,18 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 | `barchan.portable-evidence/2` | The same for a `.barchan` program | The bundle of a program: `artifact_files`, `specification` (`{ "file", "sha256" }`, or `null` without a `SPEC`), `proof_files` (`null` without `--proof`) and the five identities |
 | `barchan.verification/1` | `barchan verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
 
+`foundry-artifact --out` writes a file with a schema of its own, `barchan.foundry-artifact/1`, which [`src/foundry.rs`](../src/foundry.rs) describes.
+
 ---
 
 ### Command envelope (`barchan.diagnostic/1`)
 
-Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `verify`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `diff`, `replay`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
+Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
 
 | Field | Type | Always present | Description |
 | --- | --- | --- | --- |
 | `schema` | string | yes | Always `"barchan.diagnostic/1"`. |
-| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"doctor"`, `"diff"`, `"replay"`, or `"cli"` on CLI parse error). |
+| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, or `"cli"` on CLI parse error). |
 | `ok` | boolean | yes | `true` on success, `false` on failure. |
 | `exit_code` | integer | yes | Process exit code (`0` when `ok` is `true`, otherwise `1..=10`). |
 | `verification_layer` | object | yes | Which verification layers actually ran; see [Verification layer](#verification-layer). |
@@ -73,9 +75,24 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `evidence` | `{ "bundle_dir", "evidence_json", "artifact_dir", "identities" }` |
 | `verify` | Full `barchan.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`). [What the claims mean for a program](specifications.md#give-the-proof-to-a-reviewer) |
 | `benchmark` | `{ "out": string, "markdown": string \| null }` |
+| `foundry-artifact` | `{ "artifact", "source", "profile" }`. `source` is the file that the source maps point into; see [Foundry-shaped artifacts](#foundry-shaped-artifacts) |
 | `doctor` | `{ "module", "checks": [{ "check", "ok": true }] }` |
 | `diff` | Campaign summary (`seed`, `fault`, `attempted`, `distinct_valid`, `duplicates`, `rejected_by_validator`, `rejected_by_analysis`, `timeouts`, `total_inputs_checked`, `refactor_pairs_checked`, `refactor_pair_disagreements`, `disagreements_found`, `layers`, `reproducers`) |
 | `replay` | `{ "repro", "layer", "kind", "fault", "reproduced", "detail" }` |
+
+#### Foundry-shaped artifacts
+
+`barchan foundry-artifact DIR --out FILE` accepts the published directory of any build and writes the ABI, both bytecodes with source maps, `methodIdentifiers` and a `storageLayout`.
+
+| `DIR` holds | `--source` | `source`, where the maps lead |
+| --- | --- | --- |
+| A build of a `CONTRACT` | The `CONTRACT` it was built from | `CONTRACT`, or `<crate>.yul` without `--source` |
+| Any other build of a crate | Leave it out | `<crate>.yul` |
+| A program (`build/5`) | Refused as a `config_error`, because no `CONTRACT` describes a program | `<name>.yul`: a build does not record which statement each part of its Yul came from |
+
+A build of a `CONTRACT` records its digest, and `--source` must be that exact file: even an edited comment is refused, because the maps point into the text. A contract built from `EVM.json` records none. Then `--source` need only declare the published contract, so a file whose parameters or event fields have other names is accepted and mislabels the ABI. Human output then says that the names are `UNCHECKED`; the JSON result does not. `--out` may not be the `--source` file.
+
+A program's `storageLayout` lists the fields of the contract and its bases in slot order, one field to a slot. An `enum` parameter or field has the ABI type `uint8` and is named by `internalType` or by the layout's `label`, as in solc.
 
 ---
 
@@ -235,7 +252,7 @@ Values set on success by command:
 
 | Command | `checked_build` | `unchecked_translation` | `host_run` | `evm_test` | `lean_proof` |
 | --- | --- | --- | --- | --- | --- |
-| `init`, `doctor`, `status`, `evidence`, `check`, `trace` | `false` | `false` | `false` | `false` | `"none"` |
+| `init`, `doctor`, `status`, `evidence`, `check`, `trace`, `foundry-artifact` | `false` | `false` | `false` | `false` | `"none"` |
 | `build` | `true` | `false` | `false` | `false` | `"none"` |
 | `build` of a program with items (its own functions stay unproved) | `true` | `false` | `false` | `false` | `"none"` |
 | `build` of a program without items | `false` | `false` | `false` | `false` | `"none"` |

@@ -9,6 +9,8 @@ pub mod yul;
 
 use anyhow::{Result, bail};
 
+use crate::contract::Plan;
+use crate::declare::origins::Origins;
 use crate::mir::export::Export;
 use crate::mir::ir::Function;
 use crate::mir::validate::{is_word_profile, rfc0001_subset};
@@ -33,32 +35,23 @@ pub fn contract(export: &Export, wrapper: Option<&Wrapper>) -> Result<(Abi, Stri
     let entries = match wrapper {
         Wrapper::StoredCounter(c) => storage::entries(c, export)?,
         Wrapper::Caller(c) => caller::entries(c, export)?,
-        Wrapper::Contract(p) => {
-            let lowered = plan::lower(p, export)?;
-            let mut abi = Abi::new(lowered.entries.iter().map(|e| e.abi.clone()).collect())?;
-            abi.constructor = p.constructor.as_ref().map(|c| c.inputs.clone());
-            abi.events = p.events.clone();
-            let mut runtime_helpers: Vec<&str> = lowered.runtime_helpers.iter().map(String::as_str).collect();
-            if lowered.runtime_mappings {
-                runtime_helpers.push(crate::layout::MAP_SLOT_YUL);
-            }
-            let mut creation_helpers: Vec<&str> = lowered.creation_helpers.iter().map(String::as_str).collect();
-            if lowered.creation_mappings {
-                creation_helpers.push(crate::layout::MAP_SLOT_YUL);
-            }
-            let source = yul::assemble_contract_with_helpers(
-                export,
-                &lowered.entries,
-                lowered.creation.as_ref(),
-                &runtime_helpers,
-                &creation_helpers,
-            )?;
-            return Ok((abi, source));
-        }
+        Wrapper::Contract(p) => return plan_contract(p, export, None),
     };
     let abi = Abi::new(entries.iter().map(|e| e.abi.clone()).collect())?;
     let source = yul::assemble(export, &entries)?;
     Ok((abi, source))
+}
+
+/// The contract of a plan. With `source`, a `CONTRACT` file's name and origins, the Yul also carries comments from
+/// which solc maps bytecode to that file (RFC 0029); without it, this is what a build publishes.
+pub(crate) fn plan_contract(p: &Plan, export: &Export, source: Option<(&str, &Origins)>) -> Result<(Abi, String)> {
+    let lowered = plan::lower(p, export, source.map(|(_, origins)| origins))?;
+    let mut abi = Abi::new(lowered.entries.iter().map(|e| e.abi.clone()).collect())?;
+    abi.constructor = p.constructor.as_ref().map(|c| c.inputs.clone());
+    abi.events = p.events.clone();
+    let helpers = (lowered.runtime_helpers.as_slice(), lowered.creation_helpers.as_slice());
+    let yul = yul::assemble_contract(export, &lowered.entries, lowered.creation.as_ref(), helpers, source)?;
+    Ok((abi, yul))
 }
 
 /// Resolves a wrapper's `step` to the export's sole function, which must be named `step` and stay inside RFC
