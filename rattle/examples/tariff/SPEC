@@ -1,0 +1,30 @@
+# The price list. Every call returns the exact price or reverts, and none writes or logs.
+specification Tariff
+
+create() { }
+
+call quote(units: uint64, speed: enum 3) -> (uint256, uint256) {
+  require 0 < units && units <= 50_000
+  # Fast doubles the unit price; slow takes a tenth off.
+  let normal = units >= 1_000 ? 200 : 250
+  let each = speed == 2 ? 2 * normal : speed == 0 ? normal - normal / 10 : normal
+  return each * units, each
+}
+
+call surcharge(price: uint256, hundredths: uint16) -> (uint256) {
+  require hundredths <= 10_000
+  let whole = price / 100 * hundredths
+  let part = (price % 100 * hundredths + 99) / 100
+  panic 0x11 unless price + whole + part < 2 ** 256
+  return price + whole + part
+}
+
+call affordable(budget: uint256) -> (uint64) {
+  if budget / 250 < 1_000 { return budget / 250 }
+  return min(budget / 200, 50_000)
+}
+
+call correction(degrees: int16) -> (int32) {
+  let d = signed(degrees)
+  return d < 0 ? -3 * d : max(d - 30, 0)
+}

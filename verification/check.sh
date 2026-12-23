@@ -115,7 +115,7 @@ require_tools jq
 for d in "$artifacts" "${role_dirs[@]}"; do
   [[ -n $d ]] || continue
   if [[ $(jq -r '.schema?' "$d/build.json" 2>/dev/null) == barchan.build/5 ]]; then
-    mismatch SCHEMA_UNKNOWN "$d holds a program (barchan.build/5): no Lean theorem covers its functions' bytecode"
+    mismatch SCHEMA_UNKNOWN "$d holds a program (barchan.build/5): prove it against its specification with verification/spec.sh"
   fi
 done
 

@@ -391,7 +391,32 @@ open Lean Elab Command in
             -- RFC 0033: the executable `EXP` and `SAR` rules against their definitions.
             ``BarchanVerify.Proof.Word.wexp_eq, ``BarchanVerify.Proof.Word.wsar_eq,
             -- RFC 0033: accepted certificates verify a contract against its specification.
-            ``BarchanVerify.Prove.Verified.of_checks, ``BarchanVerify.Prove.Verified.history] do
+            ``BarchanVerify.Prove.Verified.of_checks, ``BarchanVerify.Prove.Verified.history,
+            -- RFC 0033: the assumptions of `Verified` can hold, and the specifications have successes and failures.
+            ``BarchanVerify.Prove.Examples.separated_toy,
+            ``BarchanVerify.Prove.Examples.Payroll.init_separated,
+            ``BarchanVerify.Prove.Examples.Payroll.admitted,
+            ``BarchanVerify.Prove.Examples.Payroll.admitted_seven,
+            ``BarchanVerify.Prove.Examples.Payroll.creates,
+            ``BarchanVerify.Prove.Examples.Payroll.pays,
+            ``BarchanVerify.Prove.Examples.Payroll.pays_once,
+            ``BarchanVerify.Prove.Examples.Payroll.seven_reverts,
+            ``BarchanVerify.Prove.Examples.Payroll.zero_strict,
+            ``BarchanVerify.Prove.Examples.Payroll.zero_lenient,
+            ``BarchanVerify.Prove.Examples.Payroll.stranger_reverts,
+            ``BarchanVerify.Prove.Examples.Payroll.build_pays,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.init_separated,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.admitted,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.creates,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.approves,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.delegated,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.over_balance,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.over_allowance,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.wrong_spender,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.transfers,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.over_transfer,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.failed_keeps_allowance,
+            ``BarchanVerify.Prove.Examples.AllowanceToken.build_moves] do
     let axs ← liftCoreM (collectAxioms n)
     IO.println s!"AXIOMS {n} {axs.toList}"
     for a in axs do

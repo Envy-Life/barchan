@@ -85,3 +85,5 @@ import BarchanVerify.Prove.Build
 import BarchanVerify.Prove.Dag
 import BarchanVerify.Prove.Cut
 import BarchanVerify.Prove.Sound.Theorems
+import BarchanVerify.Prove.Examples.Payroll
+import BarchanVerify.Prove.Examples.AllowanceToken

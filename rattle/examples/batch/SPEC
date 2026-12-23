@@ -1,0 +1,75 @@
+# What Payroll must do, for every call and every history. RFC 0033 proves the deployed bytecode against this text.
+# Amounts are exact integers. A revert undoes every write and log, and its data is empty unless `panic` says otherwise.
+specification Payroll
+
+field admin: address
+field supply: uint256
+field balances: address => uint256
+
+event OwnerChanged(address indexed, address indexed)
+event Transfer(address indexed, address indexed, uint256)
+event BatchPaid(address indexed, uint8, uint256, uint256)
+
+const MAX = 2 ** 256 - 1
+
+# The balances of all 2^160 accounts add up to the supply after creation and after every call.
+invariant conserved: supply = sum balances
+
+create(first: address, initial: uint256) {
+  require first != 0
+  admin := first
+  emit OwnerChanged(0, first)
+  supply := initial
+  balances[first] := initial
+  emit Transfer(0, first, initial)
+}
+
+call totalSupply() -> (uint256) { return supply }
+call balanceOf(who: address) -> (uint256) { return balances[who] }
+call owner() -> (address) {
+  require admin < 2 ** 160
+  return admin
+}
+
+call setOwner(next: address) {
+  require admin < 2 ** 160
+  require caller == admin
+  require next != 0
+  emit OwnerChanged(admin, next)
+  admin := next
+}
+
+# Mode 0 rejects a zero amount. Mode 1 ends the batch there and keeps the payments before it.
+call pay(mode: enum 2, count: uint256,
+         to0: address, amount0: uint256, to1: address, amount1: uint256,
+         to2: address, amount2: uint256, to3: address, amount3: uint256) -> (uint256, uint256) {
+  require admin < 2 ** 160
+  require caller == admin
+  require count <= 4
+  var paid = 0
+  var total = 0
+  repeat i 4 {
+    if i >= count { stop }
+    let to = pick(i, to0, to1, to2, to3)
+    let amount = pick(i, amount0, amount1, amount2, amount3)
+    if amount == 0 {
+      require mode == 1
+      stop
+    }
+    require caller != 0
+    require to != 0
+    # The payer must hold the amount, even to pay itself.
+    require balances[caller] >= amount
+    if to != caller {
+      require balances[to] + amount <= MAX
+      balances[caller] := balances[caller] - amount
+      balances[to] := balances[to] + amount
+    }
+    emit Transfer(caller, to, amount)
+    paid := paid + 1
+    panic 0x11 unless total + amount <= MAX
+    total := total + amount
+  }
+  emit BatchPaid(caller, mode, paid, total)
+  return paid, total
+}

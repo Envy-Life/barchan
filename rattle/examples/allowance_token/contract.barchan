@@ -1,0 +1,67 @@
+// A token with allowances. Its supply is fixed at creation and split between two holders.
+
+abstract contract Balances {
+    storage private minted: uint256;
+    storage private balances: address => uint256;
+
+    event Transfer(from: address indexed, to: address indexed, value: uint256);
+
+    fn totalSupply() external view -> uint256 {
+        return minted;
+    }
+
+    fn balanceOf(who: address) external view -> uint256 {
+        return balances[who];
+    }
+
+    fn mint(to: address, amount: uint256) internal {
+        require(to != address(0));
+        minted += amount;
+        balances[to] += amount;
+        emit Transfer(address(0), to, amount);
+    }
+
+    fn move(from: address, to: address, amount: uint256) internal {
+        require(from != address(0) && to != address(0));
+        let held = balances[from];
+        require(held >= amount);
+        balances[from] = held - amount;
+        balances[to] += amount;
+        emit Transfer(from, to, amount);
+    }
+}
+
+contract AllowanceToken is Balances {
+    storage private allowances: address => address => uint256;
+
+    event Approval(owner: address indexed, spender: address indexed, value: uint256);
+
+    constructor(first: address, amount: uint256, second: address, rest: uint256) {
+        mint(first, amount);
+        mint(second, rest);
+    }
+
+    fn allowance(owner: address, spender: address) external view -> uint256 {
+        return allowances[owner][spender];
+    }
+
+    fn approve(spender: address, amount: uint256) external -> bool {
+        require(caller != address(0) && spender != address(0));
+        allowances[caller][spender] = amount;
+        emit Approval(caller, spender, amount);
+        return true;
+    }
+
+    fn transfer(to: address, amount: uint256) external -> bool {
+        move(caller, to, amount);
+        return true;
+    }
+
+    fn transferFrom(from: address, to: address, amount: uint256) external -> bool {
+        let allowed = allowances[from][caller];
+        require(allowed >= amount);
+        allowances[from][caller] = allowed - amount;
+        move(from, to, amount);
+        return true;
+    }
+}
