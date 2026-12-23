@@ -1,21 +1,26 @@
-//! What a checked program says about itself: its ABI, storage, entry points, call graph and proof coverage. Every
-//! value here is derived from the program alone, so a published directory can be checked against its sources.
+//! What a checked program says about itself: its ABI, storage, entry points, errors, call graph, the contracts it
+//! creates and proof coverage. Every value here is derived from the program alone, so a published directory can be
+//! checked against its sources.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use num_bigint::BigUint;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use super::meaning::meanings;
+use super::meaning::{contract_meaning, meanings};
 use crate::artifacts::sha256_hex;
 use crate::codegen::abi::selector;
-use crate::lang::ir::{Expr, ExprKind, FnId, Function, Mutability, Place, Program, Projection, Stmt, StmtKind, Ty};
+use crate::lang::ir::{
+    Builtin, ErrorDef, Expr, ExprKind, FnId, Function, Mutability, Place, Program, Projection, Stmt, StmtKind, Ty,
+};
 
-/// The functions and items that code can call, by index.
+/// The functions and items that code can call, and the contracts that it can create or whose creation code it reads, by
+/// index.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Calls {
     pub functions: BTreeSet<FnId>,
     pub items: BTreeSet<usize>,
+    pub children: BTreeSet<usize>,
 }
 
 impl Calls {
@@ -35,6 +40,7 @@ impl Calls {
                 let direct = Calls::direct(&program.functions[f]);
                 pending.extend(direct.functions);
                 out.items.extend(direct.items);
+                out.children.extend(direct.children);
             }
         }
         out
@@ -128,30 +134,17 @@ impl Calls {
                 self.functions.insert(*function);
                 self.exprs(args);
             }
-            ExprKind::Builtin { args, .. } => self.exprs(args),
+            ExprKind::Builtin { op, args } => {
+                if let Builtin::Create { child, .. } | Builtin::CreationCode(child) = op {
+                    self.children.insert(*child);
+                }
+                self.exprs(args);
+            }
             ExprKind::Item { item, args } => {
                 self.items.insert(*item);
                 self.exprs(args);
             }
         }
-    }
-}
-
-fn mutability(m: Mutability) -> &'static str {
-    match m {
-        Mutability::Pure => "pure",
-        Mutability::View => "view",
-        Mutability::Nonpayable => "nonpayable",
-        Mutability::Payable => "payable",
-    }
-}
-
-/// The word types a function returns, in order.
-fn results(ty: &Ty) -> Vec<&Ty> {
-    match ty {
-        Ty::Unit => vec![],
-        Ty::Tuple(types) => types.iter().collect(),
-        other => vec![other],
     }
 }
 
@@ -168,29 +161,36 @@ fn spelled(program: &Program, ty: &Ty) -> String {
     }
 }
 
-/// The Solidity ABI JSON: the entry points, then the constructor and events if any. Unlike a plan's, it names the
-/// parameters.
+/// The Solidity ABI JSON: the errors, which solc puts first too, the entry points, then the constructor, events,
+/// `receive` and `fallback` if any. Unlike a plan's, it names the parameters. As in solc's, the errors are those that
+/// the contract or a base declares or that its own code reverts with; an error of a contract that it creates or calls
+/// is not among them.
 pub fn abi(program: &Program) -> Value {
-    let param = |name: &str, ty: &Ty| json!({ "name": name, "type": program.abi_name(ty), "internalType": program.internal_name(ty) });
+    let param = |name: &str, ty: &Ty| {
+        let (abi, internal) = (program.abi_name(ty), program.internal_name(ty));
+        json!({ "name": name, "type": abi, "internalType": internal })
+    };
     let inputs = |f: &Function| params(f).map(|(name, ty)| param(name, ty)).collect::<Vec<_>>();
-    let mut out: Vec<Value> = program
-        .entries
-        .iter()
-        .map(|e| {
-            let f = &program.functions[e.function];
-            let outputs: Vec<Value> = results(&f.result).iter().map(|t| param("", t)).collect();
-            json!({
-                "type": "function",
-                "name": e.name,
-                "stateMutability": mutability(e.mutability),
-                "inputs": inputs(f),
-                "outputs": outputs,
-            })
+    let error = |e: &ErrorDef| {
+        let fields: Vec<Value> = e.fields.iter().map(|(name, ty)| param(name, ty)).collect();
+        json!({ "type": "error", "name": e.name, "inputs": fields })
+    };
+    let mut out: Vec<Value> = program.errors.iter().map(error).collect();
+    out.extend(program.entries.iter().map(|e| {
+        let f = &program.functions[e.function];
+        let outputs: Vec<Value> = f.result.components().iter().map(|t| param("", t)).collect();
+        json!({
+            "type": "function",
+            "name": e.name,
+            "stateMutability": e.mutability.keyword(),
+            "inputs": inputs(f),
+            "outputs": outputs,
         })
-        .collect();
+    }));
     if let Some(c) = program.constructor {
         let f = &program.functions[c];
-        out.push(json!({ "type": "constructor", "stateMutability": "nonpayable", "inputs": inputs(f) }));
+        let mutability = if program.payable_constructor { Mutability::Payable } else { Mutability::Nonpayable };
+        out.push(json!({ "type": "constructor", "stateMutability": mutability.keyword(), "inputs": inputs(f) }));
     }
     for e in &program.events {
         let fields: Vec<Value> = e
@@ -204,12 +204,21 @@ pub fn abi(program: &Program) -> Value {
             .collect();
         out.push(json!({ "type": "event", "name": e.name, "inputs": fields, "anonymous": false }));
     }
+    if program.receive.is_some() {
+        out.push(json!({ "type": "receive", "stateMutability": Mutability::Payable.keyword() }));
+    }
+    if let Some((_, mutability)) = program.fallback {
+        out.push(json!({ "type": "fallback", "stateMutability": mutability.keyword() }));
+    }
     Value::Array(out)
+}
+
+fn hex_selector(signature: &str) -> String {
+    format!("0x{}", hex::encode(selector(signature)))
 }
 
 /// The entry points' signatures and selectors, in ABI order.
 pub fn selectors(program: &Program) -> Vec<(String, String)> {
-    let hex_selector = |s: &str| format!("0x{}", hex::encode(selector(s)));
     program
         .entries
         .iter()
@@ -232,16 +241,20 @@ pub fn implementation(program: &Program, f: FnId) -> Value {
     })
 }
 
-/// A function's parameters, as an endpoint or the constructor lists them.
-fn inputs(program: &Program, f: &Function) -> Vec<Value> {
-    params(f).map(|(name, ty)| json!({ "name": name, "type": program.abi_name(ty) })).collect()
+/// Parameters or fields, as an endpoint, the constructor or an error lists them.
+fn inputs<'a>(program: &Program, params: impl Iterator<Item = (&'a str, &'a Ty)>) -> Vec<Value> {
+    params.map(|(name, ty)| json!({ "name": name, "type": program.abi_name(ty) })).collect()
 }
 
 fn names(program: &Program, calls: &Calls) -> Value {
     let mut functions: Vec<&str> = calls.functions.iter().map(|f| program.functions[*f].name.as_str()).collect();
     functions.sort_unstable();
     let items: Vec<&str> = calls.items.iter().map(|i| program.items[*i].name.as_str()).collect();
-    json!({ "functions": functions, "items": items })
+    let mut out = json!({ "functions": functions, "items": items });
+    if !calls.children.is_empty() {
+        out["creates"] = calls.children.iter().map(|c| program.children[*c].name.as_str()).collect();
+    }
+    out
 }
 
 fn endpoints(program: &Program) -> Value {
@@ -255,9 +268,9 @@ fn endpoints(program: &Program) -> Value {
                 "name": e.name,
                 "signature": signature,
                 "selector": selector,
-                "inputs": inputs(program, f),
-                "outputs": results(&f.result).iter().map(|t| program.abi_name(t)).collect::<Vec<_>>(),
-                "mutability": mutability(e.mutability),
+                "inputs": inputs(program, params(f)),
+                "outputs": f.result.components().iter().map(|t| program.abi_name(t)).collect::<Vec<_>>(),
+                "mutability": e.mutability.keyword(),
                 "implementation": implementation(program, e.function),
                 "reaches": names(program, &Calls::reached(program, e.function)),
             })
@@ -286,14 +299,54 @@ fn storage(program: &Program) -> Value {
         .collect()
 }
 
-/// The manifest sections that follow from the program's sources, in manifest order.
+/// The parts of a function that runs without a selector: its declaration and what it reaches.
+fn special(program: &Program, f: FnId) -> Map<String, Value> {
+    Map::from_iter([
+        ("implementation".to_owned(), implementation(program, f)),
+        ("reaches".to_owned(), names(program, &Calls::reached(program, f))),
+    ])
+}
+
+fn errors(program: &Program) -> Value {
+    program
+        .errors
+        .iter()
+        .map(|e| {
+            let signature = program.error_signature(e);
+            let inputs = inputs(program, e.fields.iter().map(|(name, ty)| (name.as_str(), ty)));
+            json!({ "name": e.name, "signature": signature, "selector": hex_selector(&signature), "inputs": inputs })
+        })
+        .collect()
+}
+
+/// A contract that the program creates: the digest of its meaning, the files that declare its functions, storage,
+/// events and errors, and its own sections. Its creation code is part of the program's.
+fn child(program: &Program) -> Value {
+    let functions = program.functions.iter().map(|f| f.span);
+    let state = program.storage.iter().map(|f| f.span).chain(program.events.iter().map(|e| e.span));
+    let spans = functions.chain(state).chain(program.errors.iter().map(|e| e.span));
+    let files = spans.map(|s| program.sources.file(s)).map(|f| (f.path.as_str(), sha256_hex(f.text.as_bytes())));
+    let mut out = json!({
+        "contract": program.name,
+        "meaning_sha256": contract_meaning(program),
+        "files": files.collect::<BTreeMap<_, _>>(),
+    });
+    for (key, value) in sections(program) {
+        out[key] = value;
+    }
+    out
+}
+
+/// The manifest sections that follow from the program's sources, in manifest order. `receive`, `fallback`, `errors` and
+/// `children` are absent from a program that has none.
 pub fn sections(program: &Program) -> Vec<(&'static str, Value)> {
     let constructor = program.constructor.map(|c| {
-        json!({
-            "inputs": inputs(program, &program.functions[c]),
-            "implementation": implementation(program, c),
-            "reaches": names(program, &Calls::reached(program, c)),
-        })
+        let mut v = json!({ "inputs": inputs(program, params(&program.functions[c])) });
+        v.as_object_mut().expect("an object").append(&mut special(program, c));
+        if program.payable_constructor {
+            v["mutability"] = Mutability::Payable.keyword().into();
+        }
+        v
     });
     let functions: Value = meanings(program)
         .into_iter()
@@ -304,13 +357,39 @@ pub fn sections(program: &Program) -> Vec<(&'static str, Value)> {
             v
         })
         .collect();
-    vec![
+    let mut out = vec![
         ("linearization", json!(program.linearization)),
         ("storage", storage(program)),
         ("endpoints", endpoints(program)),
         ("constructor", constructor.unwrap_or(Value::Null)),
         ("functions", functions),
-    ]
+    ];
+    if let Some(f) = program.receive {
+        out.push(("receive", special(program, f).into()));
+    }
+    if let Some((f, mutability)) = program.fallback {
+        let mut v = special(program, f);
+        v.insert("mutability".to_owned(), mutability.keyword().into());
+        v.insert("inputs".to_owned(), inputs(program, params(&program.functions[f])).into());
+        out.push(("fallback", v.into()));
+    }
+    if !program.errors.is_empty() {
+        out.push(("errors", errors(program)));
+    }
+    if !program.children.is_empty() {
+        out.push(("children", program.children.iter().map(child).collect()));
+    }
+    out
+}
+
+/// The contracts that `program` creates, at any depth: each before those that it creates.
+pub fn created(program: &Program) -> Vec<&Program> {
+    let mut out = vec![];
+    for child in &program.children {
+        out.push(child);
+        out.extend(created(child));
+    }
+    out
 }
 
 /// What is proved about the program and what isn't. `items` is the status of the declared items' source and guard
@@ -319,11 +398,26 @@ pub fn coverage(program: &Program, items: &str) -> Value {
     let status = if program.items.is_empty() { "none" } else { items };
     let item_names: Vec<&str> = program.items.iter().map(|i| i.name.as_str()).collect();
     let functions: Vec<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+    let mut program_code = json!({ "status": "unproved", "functions": functions });
+    let mut children: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+    for child in created(program) {
+        children.entry(&child.name).or_default().extend(child.functions.iter().map(|f| f.name.as_str()));
+    }
+    if !children.is_empty() {
+        program_code["children"] = json!(children);
+    }
     json!({
         "rattle_source_proof": { "status": status, "items": item_names },
         "guard_proof": { "status": status, "items": item_names },
-        "program_code": { "status": "unproved", "functions": functions },
+        "program_code": program_code,
         "execution": { "status": "not recorded", "note": "a build does not run the contract" },
         "lean_runtime_theorem": { "status": "none" },
     })
+}
+
+/// How many functions `coverage` lists as unproved, those of created contracts included.
+pub fn unproved_functions(coverage: &Value) -> usize {
+    let code = &coverage["program_code"];
+    let count = |v: &Value| v.as_array().map_or(0, Vec::len);
+    count(&code["functions"]) + code["children"].as_object().into_iter().flatten().map(|(_, v)| count(v)).sum::<usize>()
 }

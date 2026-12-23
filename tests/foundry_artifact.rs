@@ -482,11 +482,11 @@ contract Words {
 }
 ";
 
-/// Builds the program in `project` with the CLI and returns the directory it published.
-fn built_program(tmp: &Path, solc: &Path, profile: Profile) -> PathBuf {
-    let (project, out) = (tmp.join("words"), tmp.join(format!("out-{profile}")));
+/// Builds the program `text` as the project `name` with the CLI and returns the directory it published.
+fn built_program(tmp: &Path, solc: &Path, profile: Profile, name: &str, text: &str) -> PathBuf {
+    let (project, out) = (tmp.join(name), tmp.join(format!("out-{profile}")));
     std::fs::create_dir_all(&project).unwrap();
-    std::fs::write(project.join("contract.barchan"), WORDS).unwrap();
+    std::fs::write(project.join("contract.barchan"), text).unwrap();
     let args = ["build".as_ref(), project.as_os_str(), "--out".as_ref(), out.as_os_str()];
     let run = Command::new(env!("CARGO_BIN_EXE_barchan"))
         .args(args)
@@ -495,7 +495,7 @@ fn built_program(tmp: &Path, solc: &Path, profile: Profile) -> PathBuf {
         .output()
         .unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-    out.join("words")
+    out.join(name)
 }
 
 /// The `foundry-artifact` command on `dir`: the artifact it writes and what it prints, or its error text.
@@ -525,7 +525,7 @@ fn a_program_exports_a_layout_that_reads_its_storage() {
     std::fs::write(&reference, SOLIDITY_WORDS).unwrap();
     let solidity = solc_layout(&solc, &reference);
     for profile in Profile::ALL {
-        let dir = built_program(tmp.path(), &solc, profile);
+        let dir = built_program(tmp.path(), &solc, profile, "words", WORDS);
         let file = tmp.path().join(format!("words-{profile}.json"));
         let (a, _) = foundry_artifact(&dir, &file, &solc, &[]).unwrap();
         let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
@@ -609,5 +609,116 @@ fn a_program_exports_a_layout_that_reads_its_storage() {
         let err = foundry_artifact(&dir, &tmp.path().join("no.json"), &solc, &["--source", source.to_str().unwrap()]);
         assert!(err.unwrap_err().contains("--source, which takes a CONTRACT, does not apply"));
         assert!(!tmp.path().join("no.json").exists());
+    }
+}
+
+/// A program whose storage has contract types and a slot of its own choice, and that takes value, answers calls
+/// without an entry point and creates a contract.
+const PORT: &str = "import { Berth, IPeer } from \"berth.barchan\";
+contract Port {
+    storage count: uint256;
+    storage peers: IPeer => uint256;
+    storage peer: IPeer;
+    storage chosen: IPeer at SLOT;
+    event Received(value: uint256);
+    event Other(size: uint256);
+    fn deposit(to: IPeer) external payable { count += msg.value; peer = to; peers[to] += msg.value; }
+    fn total() external view -> uint256 { return count; }
+    fn open() external payable -> Berth { return new Berth{value: msg.value}(caller); }
+    receive() external payable { emit Received(msg.value); }
+    fallback(input: bytes) external payable -> bytes { emit Other(input.length); return input; }
+}
+";
+const BERTH: &str = "interface IPeer { fn get() external view -> uint256; }
+contract Berth {
+    storage owner: address;
+    storage peer: IPeer at 5;
+    error Closed(who: address);
+    constructor(first: address) payable { owner = first; }
+    fn who() external view -> address { require(owner != address(0), Closed(caller)); return owner; }
+}
+";
+const SLOT: &str = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
+/// The storage of `Port` in Solidity. Its `layout at` moves every field, so the chosen one is in a contract alone.
+const SOLIDITY_PORT: &str = "// SPDX-License-Identifier: Apache-2.0
+pragma solidity 0.8.30;
+interface IPeer {}
+contract Port { uint256 count; mapping(IPeer => uint256) peers; IPeer peer; }
+contract Chosen layout at SLOT { IPeer chosen; }
+contract Berth { address owner; }
+contract BerthPeer layout at 5 { IPeer peer; }
+";
+
+/// `layout`'s entries as label, slot, offset and type, and its types, without solc's AST numbers.
+fn described(layout: &Value) -> (Vec<Value>, Value) {
+    let text = layout.to_string();
+    let (mut plain, mut rest) = (String::new(), text.as_str());
+    while let Some((before, after)) = rest.split_once("t_contract(IPeer)") {
+        plain += before;
+        plain += "t_contract(IPeer)";
+        rest = after.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    let layout: Value = serde_json::from_str(&(plain + rest)).unwrap();
+    let entries = layout["storage"].as_array().unwrap().iter();
+    let entries = entries.map(|e| json!([e["label"], e["slot"], e["offset"], e["type"]])).collect();
+    (entries, layout["types"].clone())
+}
+
+/// solc's `storageLayout`s for the contracts of `text`, joined as if one contract had all the fields.
+fn solc_layouts(solc: &Path, tmp: &Path, text: &str, contracts: &[&str]) -> (Vec<Value>, Value) {
+    std::fs::write(tmp.join("Port.sol"), text).unwrap();
+    let args = ["--combined-json", "storage-layout", "Port.sol"];
+    let out = Command::new(solc).args(args).current_dir(tmp).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let all: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let (mut entries, mut types) = (vec![], json!({}));
+    for contract in contracts {
+        let (more, their) = described(&all["contracts"][format!("Port.sol:{contract}")]["storage-layout"]);
+        entries.extend(more);
+        types.as_object_mut().unwrap().extend(their.as_object().unwrap().clone());
+    }
+    (entries, types)
+}
+
+#[test]
+#[ignore = "needs the pinned solc in BARCHAN_SOLC"]
+fn a_program_that_takes_value_and_creates_a_contract_has_a_whole_artifact() {
+    let (solc, _) = tools();
+    let tmp = TempDir::new().unwrap();
+    let text = PORT.replace("SLOT", SLOT);
+    let solidity = SOLIDITY_PORT.replace("SLOT", SLOT);
+    std::fs::create_dir(tmp.path().join("port")).unwrap();
+    std::fs::write(tmp.path().join("port/berth.barchan"), BERTH).unwrap();
+    for profile in Profile::ALL {
+        let dir = built_program(tmp.path(), &solc, profile, "port", &text);
+        let (a, _) = foundry_artifact(&dir, &tmp.path().join(format!("port-{profile}.json")), &solc, &[]).unwrap();
+        assert_eq!(described(&a["storageLayout"]), solc_layouts(&solc, tmp.path(), &solidity, &["Port", "Chosen"]));
+        let id = |signature: &str| hex::encode(barchan::oracle::selector(signature));
+        let ids = |names: &[&str]| Value::Object(names.iter().map(|n| ((*n).to_owned(), id(n).into())).collect());
+        assert_eq!(a["methodIdentifiers"], ids(&["deposit(address)", "total()", "open()"]));
+
+        let [berth] = a["children"].as_array().unwrap().as_slice() else { panic!("{}", a["children"]) };
+        assert_eq!(berth["contractName"], "Berth");
+        assert_eq!(berth["methodIdentifiers"], ids(&["who()"]));
+        assert_eq!(berth["children"], json!([]));
+        let expected = solc_layouts(&solc, tmp.path(), &solidity, &["Berth", "BerthPeer"]);
+        assert_eq!(described(&berth["storageLayout"]), expected);
+        let kinds: Vec<&Value> = berth["abi"].as_array().unwrap().iter().map(|e| &e["type"]).collect();
+        assert_eq!(kinds, ["error", "function", "constructor"]);
+
+        // The logs of `receive` and of `fallback` and the creation lead to the published Yul. The map ends where the
+        // instructions do, before the code of `Berth`.
+        let yul = std::fs::read_to_string(dir.join("port.yul")).unwrap();
+        let runtime = hex_field(&a["deployedBytecode"]["object"]);
+        let map = decode(a["deployedBytecode"]["sourceMap"].as_str().unwrap());
+        let end = instructions(&runtime)[map.len()];
+        assert_eq!(runtime[end], 0xfe, "{profile}");
+        let who = barchan::oracle::selector("who()");
+        assert!(runtime[end..].windows(4).any(|w| w == who), "{profile}: what follows is `Berth`");
+        assert!(!runtime[..end].windows(4).any(|w| w == who), "{profile}: `Port` never uses this selector");
+        let creates = mapped(&yul, &runtime, &map, 0xf0);
+        assert!(creates.len() == 1 && creates[0].contains("create("), "{profile}: {creates:?}");
+        let logs = mapped(&yul, &runtime, &map, 0xa1);
+        assert!(logs.len() == 2 && logs.iter().all(|l| l.starts_with("log1(")), "{profile}: {logs:?}");
     }
 }

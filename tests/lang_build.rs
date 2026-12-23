@@ -4,6 +4,8 @@
 //! to the Yul changes the bytes. The ignored test compiles with the pinned solc.
 
 mod common;
+#[path = "lang_build/evm.rs"]
+mod evm;
 #[path = "lang_build/trace.rs"]
 mod trace;
 

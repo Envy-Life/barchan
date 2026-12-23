@@ -580,6 +580,51 @@ spec=$work/tariff/c/SPEC
 patch_yul external-call tariff "$quote" "pop(call(gas(), caller(), 0, 0, 0, 0, 0)) $quote"
 control external-call 'PROOF_UNSUPPORTED: quote: ' 'quote: an external call, CALL at byte' "$work/external-call/default/c" "$spec"
 
+# --- 5b. Value and unknown selectors. ------------------------------------------------------------
+# A specification says that both revert. A contract that does something else with them is refused by name. If its manifest
+# hides that, the search meets the call that shows it, and the proof of the contract without the form does not check.
+till() { # NAME CONSTRUCTOR DEPOSIT REST: a contract that proves when nothing in it takes value or other selectors
+  contract "$1" "contract Till {
+    storage total: uint256;
+    $2 { total = first; }
+    $3 { total = amount; }
+    fn read() external view -> uint256 { return total; }
+    $4
+}" 'specification Till
+field total: uint256
+create(first: uint256) { total := first }
+call deposit(amount: uint256) { total := amount }
+call read() -> (uint256) { return total }'
+  build "$1"
+}
+# The same build with a manifest that lists none of the new forms.
+hide() { # NAME
+  cp -r "$work/$1/default/c" "$work/$1-hidden"
+  jq 'del(.receive, .fallback, .constructor.mutability) | .endpoints[].mutability |= if . == "payable" then "nonpayable" else . end' \
+    "$work/$1/default/c/build.json" >"$work/$1-hidden/build.json"
+}
+refused_till() { # NAME BECAUSE CASE CONSTRUCTOR DEPOSIT REST
+  till "$1" "$4" "$5" "$6"
+  control "$1" 'PROOF_UNSUPPORTED: ' "$2" "$work/$1/default/c" "$till_spec"
+  # The saved proof is not even read.
+  control "$1-with-proof" 'PROOF_UNSUPPORTED: ' "$2" "$work/$1/default/c" "$till_spec" --proof "$work/till-proof"
+  hide "$1"
+  control "$1-hidden" "PROOF_DIFFERS: $3: " 'The two ends differ: for example with' "$work/$1-hidden" "$till_spec"
+  readdress "$1-readdressed" "$work/till-proof" "$till_spec" "$work/$1-hidden"
+  control "$1-hidden-with-proof" PROOF_REJECTED '^(Build|Parts[0-9]+): ' "$work/$1-hidden" "$till_spec" --proof "$work/$1-readdressed"
+}
+till_spec=$work/till/c/SPEC
+rejecting='constructor(first: uint256)' deposit='fn deposit(amount: uint256) external'
+till till "$rejecting" "$deposit" ''
+"$prover" search "$till_spec" "$work/till/default/c" "$work/till-proof" >/dev/null
+control till proved . "$work/till/default/c" "$till_spec" --proof "$work/till-proof"
+refused_till till-payable 'deposit\(uint256\). is payable, and a specification says' deposit "$rejecting" "$deposit payable" ''
+refused_till till-payable-constructor 'the constructor is payable, and a specification says' create "$rejecting payable" "$deposit" ''
+refused_till till-receive 'receive. takes calls without calldata, and a specification says' 'any other selector' \
+  "$rejecting" "$deposit" 'receive() external payable { total += 1; }'
+refused_till till-fallback 'fallback. takes calls that no entry point does, and a specification says' 'any other selector' \
+  "$rejecting" "$deposit" 'fallback() external { total += 1; }'
+
 # --- 6. Saved proofs that are for something else or are damaged. ---------------------------------
 "$prover" search "$work/allowance_token/c/SPEC" "$token" "$work/token-proof" >/dev/null
 # The constructor checks `first` twice, so only the creation bytes differ, and the specification is still right.

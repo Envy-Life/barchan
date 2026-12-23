@@ -62,7 +62,7 @@ A parameter, field, constant or `let` cannot have the name of a keyword: `specif
 
 **`bytesN` values.** A `bytes4` is the left end of its word, followed by zeros, so the bytes `0x1234abcd` are the number `0x1234abcd * 2 ** 224`. For `bytesN` the power is `256 - 8 * N`.
 
-You do not write the ABI's own rules. An unknown selector, calldata that is too short, an argument that does not fit its type and a call that sends value must revert with empty data, and the proof covers those too.
+You do not write the ABI's own rules. An unknown selector, calldata that is too short, an argument that does not fit its type and a call that sends value must revert with empty data, and the proof covers those too. A contract that does something else with value or with unknown selectors [has no proof](#contracts-that-take-value-or-other-selectors).
 
 ## Statements
 
@@ -174,7 +174,7 @@ With `--require-lean-proof` all of them fail the verdict. Without it, `SPEC_MISS
 | `SPEC_ABI` | Its entry points or types are not those of the build. |
 | `PROOF_DIFFERS` | On the printed path the code and the specification end differently, or the search could not show that they agree. The message says which. "The two ends differ: for example with …" gives a transaction and both results, observed by running the code and the specification. "They could not be shown equal" means that trial transactions found no difference; there may still be one. |
 | `PROOF_INVARIANT` | The specification itself breaks an invariant. |
-| `PROOF_UNSUPPORTED` | The code uses something outside the supported set, such as an external call, which it names: `an external call, CALL at byte 79`. For a value that is not constant, the byte is where the block starts. |
+| `PROOF_UNSUPPORTED` | The contract accepts value or answers other selectors, and [no specification can say so](#contracts-that-take-value-or-other-selectors). Or the code uses something outside the supported set, such as an external call. The message names it: `an external call, CALL at byte 79`. For a value that is not constant, the byte is where the block starts. |
 | `PROOF_EXHAUSTED` | The search reached its limit, as it does for a loop without a fixed bound. The limit counts steps, not time, so the answer does not depend on the machine. It takes from a few seconds to about a minute. |
 | `PROOF_SPEC`, `PROOF_RUNTIME`, `PROOF_CREATION` | The saved proof is for another specification, runtime or creation code. |
 | `SPEC_MISSING` | There is no specification at that path. |
@@ -184,6 +184,24 @@ With `--require-lean-proof` all of them fail the verdict. Without it, `SPEC_MISS
 | `AXIOM_FORBIDDEN` | The theorem depends on more than Lean's three standard axioms. |
 
 A failed proof is not a proof of a bug, but nothing is claimed for the contract until every entry point proves.
+
+## Contracts that take value or other selectors
+
+A `SPEC` cannot describe a `payable` entry point, a `payable` constructor, `receive` or `fallback`. Its meaning says that a call or a creation with value reverts, and so does a call that names no entry point. Such a contract gets `PROOF_UNSUPPORTED` with the reason, for example `` `deposit(uint256)` is payable``, and `--require-lean-proof` fails. The refusal covers the whole contract, also the entry points that take no value.
+
+Two places give it, before any search:
+
+- **`barchan verify`** checks the reviewer's sources. The evidence is not asked, so a changed manifest or a saved proof makes no difference.
+- **`spec.sh`** reads `build.json`. It has no sources, so this check only gives a clear reason early.
+
+Nothing about the proof depends on either check. `Verified model creation runtime` is a statement about every call to the exact bytes in `creation.hex` and `runtime.hex`, with any value and any calldata. The model computes the selectors from the `SPEC`'s own signatures. The bytes, and not the manifest, therefore decide what happens to value and to other selectors:
+
+- If someone removes `payable`, `receive` or `fallback` from `build.json`, the search usually meets a call that the bytes accept and the specification does not, and ends with `PROOF_DIFFERS`. `spec.sh` alone can prove the bytes only if they behave as the specification says, value and other selectors included. `barchan verify` still fails such a build: its manifest does not follow from the sources.
+- A saved proof of the same contract without the form is about other bytes: `PROOF_RUNTIME` or `PROOF_CREATION`. If its digests are edited to match, the kernel refuses it: `PROOF_REJECTED`.
+
+[`spec-mutants.sh`](../verification/spec-mutants.sh) tries all of this for each of the four forms, next to the same contract without them, which proves.
+
+For example, a `fallback` that always reverts with empty data agrees with a specification. `barchan verify`, which is the gate, refuses that contract too. The statement would be true of it, but the source says that the contract means to handle such calls.
 
 ## What is supported
 
@@ -197,4 +215,4 @@ In the default and the optimized profile:
 - `&&`, `||` and `!` over comparisons and `bool` values, also nested.
 - Loops with a fixed bound. A bound of up to 255 is tested with simple loop bodies. The time grows with the bound and the body.
 
-Not supported: external calls, `payable` entry points, `receive` and `fallback`, `string`, `bytes` and array arguments, loops without a fixed bound, `block` and `tx` values, custom errors, shifts by an amount the code computes, and a table indexed by an unknown value (`t[i]`, although `t[2]` proves, and so does an index that is a known number on every path). A contract that uses one of them gets a failure above, never a partial proof: a helper that proves elsewhere does not carry its proof into an unsupported loop or call. For contracts that call each other, [`verification/README.md`](../verification/README.md) lists the theorems for the exchange and the vault.
+Not supported: external calls, creating contracts, `payable` entry points and constructors, `receive` and `fallback`, a field `at` a slot of 2³² or more, `string`, `bytes` and array arguments, loops without a fixed bound, `block` and `tx` values, custom errors, shifts by an amount the code computes, and a table indexed by an unknown value (`t[i]`, although `t[2]` proves, and so does an index that is a known number on every path). A contract that uses one of them gets a failure above, never a partial proof: a helper that proves elsewhere does not carry its proof into an unsupported loop or call. For contracts that call each other, [`verification/README.md`](../verification/README.md) lists the theorems for the exchange and the vault.
