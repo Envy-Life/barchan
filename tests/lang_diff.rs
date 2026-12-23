@@ -38,7 +38,7 @@ use barchan::word::to_word;
 
 use generate::{Generated, SHAPES, argument, program, spell};
 use lang_common::{Rng, checked, compile_solidity, install, parallel};
-use shapes::Shapes;
+use shapes::{Shape, Shapes};
 
 const ENTRIES: usize = 8;
 const CALLS: usize = 6;
@@ -698,4 +698,35 @@ fn random_types_agree_with_the_bytecode() {
 #[ignore = "needs the pinned solc and Anvil"]
 fn random_state_agrees_with_the_bytecode() {
     compare_many(35, 24, state::program);
+}
+
+/// The slot after the last one is slot 0, so each of these arrays ends at a lower slot than it starts at.
+#[test]
+#[ignore = "needs the pinned solc and Anvil"]
+fn arrays_that_end_at_the_last_slot_agree_with_the_bytecode() {
+    let (solc, anvil) = common::tools();
+    let source = "struct P { a: uint256, small: [uint8; 33] }
+        contract Fuzz layout packed at 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff3 {
+            storage x: uint256;
+            storage rows: [[P; 2]; 2];
+            fn fill(i: uint256) external {
+                x = i;
+                for r in 0..2 { for c in 0..2 { rows[r][c].a = i | 1; rows[r][c].small[32] = 7; } }
+            }
+            fn wipe_row(i: uint256) external { delete rows[i % 2]; }
+            fn read() external view -> [[P; 2]; 2] { return rows; }
+            fn wipe() external { delete rows; }
+        }";
+    let word = || vec![Shape::Word("uint256".to_owned(), 256)];
+    let calls = [
+        ("fill", word()),
+        ("wipe_row", word()),
+        ("read", vec![]),
+        ("fill", word()),
+        ("wipe", vec![]),
+        ("read", vec![]),
+    ];
+    let made = Shapes::new(source.to_owned(), calls.map(|(name, shapes)| (name.to_owned(), shapes)).into());
+    let tally = compare_shapes(&solc, &anvil, &compile_peer(&solc), &made, &mut rng_of(36, 0)).unwrap();
+    assert_eq!((tally.returned, tally.rejected), (24, 0), "{tally:?}");
 }
