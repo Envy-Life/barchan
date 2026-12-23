@@ -1,6 +1,6 @@
 # RFC 0035 findings
 
-**Status** Draft: the cases run and do what they declare, the figures of the final run and the proof results are open · **Date** 2026-12-23 · **RFC** [0035 · EVM](rfcs/0035-evm.md) · **Suite** [`compat/`](../compat/README.md)
+**Status** Complete for EVM; COMPAT parity waits for DATA and LIB · **Date** 2026-12-23 · **RFC** [0035 · EVM](rfcs/0035-evm.md) · **Suite** [`compat/`](../compat/README.md)
 
 **Can a Barchan program exchange value, call independent peers and upgrade a live proxy without changing what a client sees?** In every EVM case that the RFC names, yes. The escrow, the factories, the proxy and its implementations run beside Solidity peers under both solc profiles, in every substitution, and match. Both proxy cases match without a stand-in.
 
@@ -77,16 +77,16 @@
 | DATA owns typed errors, dynamic payloads and chosen slots. EVM owns how calls transport them | Used by [`rollback-caught-and-outer`](../compat/cases/contracts/rollback-caught-and-outer.json) (errors), [`callback-sees-updated-state`](../compat/cases/contracts/callback-sees-updated-state.json) (`bytes`) and the proxy cases (slots). *No separate check* |
 | Coordinate the affected cases as DATA lands | *Open.* The reasons of the DATA and LIB gaps now name only what is left |
 | Give LIB working callbacks and external views. Application acceptance stays in LIB | [`callback-sees-updated-state`](../compat/cases/contracts/callback-sees-updated-state.json), [`peers-call-each-other`](../compat/cases/contracts/peers-call-each-other.json). The ERC-721, ERC-1155, ERC-4626 and router cases stay missing until LIB |
-| Run the suite on one revision with both profiles and every substitution | [Results](#results). **TODO: final run** |
-| Milestone examples and both proxy cases match without stand-ins | They are mandatory in [`tests/compat.rs`](../tests/compat.rs) and none has a stand-in, which the `parity` gate checks. All of them match. **TODO: confirm in the final run** |
+| Run the suite on one revision with both profiles and every substitution | [Results](#results) |
+| Milestone examples and both proxy cases match without stand-ins | They are mandatory in [`tests/compat.rs`](../tests/compat.rs) and none has a stand-in, which the `parity` gate checks. All of them match |
 | Preserve the reference assertions | [Changed cases](#cases-that-changed) |
-| Review changes to `FREEZE` | [Changed cases](#cases-that-changed) names each kind of change. **TODO: digest of the final revision** |
+| Review changes to `FREEZE` | [Changed cases](#cases-that-changed) names each kind of change, and [Results](#results) the digest |
 | Account for every EVM capability, with the remaining differences | [Capabilities](#capabilities) |
-| Publish replay commands and raw observations | [Commands](#commands) says where a run writes them. **TODO: location of the published run** |
+| Publish replay commands and raw observations | [Commands](#commands) says where a run writes them. [Results](#results) links the published ones |
 | A wrong refund recipient fails for the intended reason | Control: [`wrong-refund-recipient`](../compat/controls/cases/controls/wrong-refund-recipient.json), on the balance of Party: 7 expected, 0 seen |
 | A retained write after rollback fails for the intended reason | Control: [`write-kept-after-rollback`](../compat/controls/cases/controls/write-kept-after-rollback.json), on the slot of the callee: 5 expected, 13 seen |
-| Run the existing checks and preserve the exchange proofs | **TODO: final run.** Not part of the suite |
-| A payable entry point with `--require-lean-proof` gives `PROOF_UNSUPPORTED`. Never reuse a proof for the former dispatch rules | **TODO: proof result.** Tested with the verifier, in `tests/program_verification.rs` and `verification/spec-mutants.sh`, not in the suite |
+| Run the existing checks and preserve the exchange proofs | [Results](#results). Not part of the suite |
+| A payable entry point with `--require-lean-proof` gives `PROOF_UNSUPPORTED`. Never reuse a proof for the former dispatch rules | Yes, see [Results](#results). Tested with the verifier, in `tests/program_verification.rs` and `verification/spec-mutants.sh`, not in the suite |
 | Report execution results and proof coverage separately | This page reports execution only. No case is a proof |
 
 ## Capabilities
@@ -150,10 +150,32 @@ Each run writes to the directory after `--out`, which must be new:
 
 ## Results
 
-These figures come from the final revision and are still open. No number from an earlier run stands in for them.
+Everything here ran on commit `9937013` with a clean checkout, on 2026-12-23. The commit after it adds only this section, the observations and the RFC's checkboxes.
 
-- **TODO: the suite.** Revision, SHA-256 of `FREEZE`, and the outcomes of `--gate declared` and `--gate parity`, with each mandatory case that is missing.
-- **TODO: the controls.** Number of controls and of reproduced replays.
-- **TODO: raw observations.** Where the run is published.
-- **TODO: the existing checks.** Commands and counts for the affected paths, and the exchange proofs.
-- **TODO: proof coverage.** The result of `--require-lean-proof` for a payable entry point, which must be `PROOF_UNSUPPORTED`.
+**Execution**
+
+| Run | Result |
+| --- | --- |
+| `barchan compat --gate declared` | Pass. 487 cases, 1,410 outcomes: 1,040 matched, 10 partial, 62 deliberately different, 298 missing, 0 failed |
+| `barchan compat --gate parity` | Fail, as it should. 61 of the 75 mandatory cases match. The other 14 are the four ERC-1155, three ERC-721 and four ERC-4626 cases, two router cases and the metadata of an ERC-20 |
+| `barchan compat --suite compat/controls` | All 100 outcomes of 44 controls fail, each with a replay. `tests/compat.rs` checks the class, and that each replay fails again |
+| `cargo test --locked`, then with `--ignored` | 589 and 149 passed, 0 failed |
+| `scripts/evidence-report.sh` | 136 of 136 checks pass, none skipped |
+
+The SHA-256 of `FREEZE` is `8ea783ff3f9ab737265689a6886a4b20ebb14fdad61546bcb4f7ab1bb6606f4f`.
+
+**Proof coverage**
+
+- No program that takes value, calls out, creates a contract or has `receive` or `fallback` is proved. Their evidence is the execution above.
+- `barchan verify --require-lean-proof` fails with `PROOF_UNSUPPORTED` for a payable entry point, a payable constructor, `receive` and `fallback`. `tests/program_verification.rs` checks this with a stand-in for Lean. `spec-mutants.sh` checks `spec.sh` with real Lean: 110 of 110 controls behave as expected. If the manifest hides the form, the result is `PROOF_DIFFERS`, and for an edited saved proof `PROOF_REJECTED`.
+- The existing proofs hold unchanged, and no theorem was edited. The exchange lifecycle proves for both token orders and both profiles, its 33 mutant controls behave as expected, and so do the 24 of the vault. All nine programs with a `SPEC` prove in both profiles.
+
+**Raw observations.** [`rfc-0035-observations.tar.xz`](evidence/rfc-0035-observations.tar.xz) holds the observations of every case that this page links, and those and the replays of the four controls about refunds, rollback, late writes and creation. The checkout's path is replaced by `.`. The commands above write the rest, about 480 MB.
+
+**Limits**
+
+- `prevrandao` cannot be chosen on Anvil. The case requires that it is not 0 and equals what a peer reads.
+- Six wrong programs from the review still pass their case, such as one that reads with a normal call where a static call is meant and the callee does not write. The reviewer judged that such programs end in the same visible state or fail in another case.
+- The optimizer of solc removes a store that writes back the same value. In a static call the store then no longer fails, in Solidity as in Barchan.
+- A deployed contract named `Runtime` does not compile, because the Yul object inside it has that name. This is older than this RFC.
+- If only a base contract has a constructor, the ABI lists one and the ABI of solc does not. This is older too.
