@@ -343,7 +343,7 @@ impl Run<'_> {
         struct ContractPlan {
             contract: String,
             address: String,
-            getters: Vec<(String, Vec<u8>, Vec<u8>)>,
+            getters: Vec<(String, Vec<u8>, Option<Vec<u8>>)>,
             is_token: bool,
             supply_calls: Vec<Vec<u8>>,
             positions: Vec<(String, [u8; 32], BigUint)>,
@@ -407,7 +407,7 @@ impl Run<'_> {
                     };
                     observed.insert(data.as_slice(), val);
                 }
-                let want = Outcome::Returned(want.clone());
+                let want = want.clone().map_or(Outcome::Reverted(vec![]), Outcome::Returned);
                 report.check(format!("{name}: {}.{}", p.contract, what), got == want, || {
                     format!("got {got:?}, want {want:?}")
                 });

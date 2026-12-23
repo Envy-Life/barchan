@@ -23,6 +23,10 @@
 //!                                                   `addLiquidity(shares, maxX, maxY)` (RFC 0018)
 //! remove-liquidity <sender> <shares> <min x> <min y> [value <wei>]
 //!                                                   `removeLiquidity(shares, minX, minY)` (RFC 0018)
+//! deposit <sender> <assets> <receiver> [value <wei>] `deposit(assets, receiver)`       (RFC 0033)
+//! redeem <sender> <shares> <receiver> <owner> [value <wei>]
+//!                                                   `redeem(shares, receiver, owner)`  (RFC 0033)
+//! donate <sender> <assets> [value <wei>]             `donate(assets)`                   (RFC 0033)
 //! ```
 //!
 //! A file that declares a `contract` is a multi-contract file instead, read by `Deployments`, and a crate's `SETS`
@@ -77,6 +81,12 @@ pub enum Action {
     AddLiquidity { shares: BigUint, max_x: BigUint, max_y: BigUint },
     /// `removeLiquidity(shares, minX, minY)` (RFC 0018).
     RemoveLiquidity { shares: BigUint, min_x: BigUint, min_y: BigUint },
+    /// `deposit(assets, receiver)` (RFC 0033).
+    Deposit { assets: BigUint, receiver: Address },
+    /// `redeem(shares, receiver, owner)` (RFC 0033).
+    Redeem { shares: BigUint, receiver: Address, owner: Address },
+    /// `donate(assets)` (RFC 0033).
+    Donate { assets: BigUint },
 }
 
 impl Action {
@@ -110,6 +120,11 @@ impl Action {
             Action::RemoveLiquidity { shares, min_x, min_y } => {
                 ("removeLiquidity(uint256,uint256,uint256)", vec![w(shares), w(min_x), w(min_y)])
             }
+            Action::Deposit { assets, receiver } => ("deposit(uint256,address)", vec![w(assets), receiver.word()]),
+            Action::Redeem { shares, receiver, owner } => {
+                ("redeem(uint256,address,address)", vec![w(shares), receiver.word(), owner.word()])
+            }
+            Action::Donate { assets } => ("donate(uint256)", vec![w(assets)]),
         };
         Some([keccak256(signature.as_bytes())[..4].to_vec(), words.concat()].concat())
     }
@@ -211,7 +226,7 @@ impl Scenarios {
             ["deploy-args", sender, bytes] => (*sender, Action::Deploy(Creation::Bytes(hex_bytes(bytes)?))),
             _ => call(head, &|name| self.account(name))?.ok_or_else(|| {
                 anyhow!(
-                    "expected `account`, `deploy`, `deploy-args`, `move`, `transfer`, `approve`, `transfer-from`, `grant`, `revoke`, `mint`, `burn`, `swap-x-for-y`, `swap-y-for-x`, `seed`, `add-liquidity` or `remove-liquidity`, found `{text}`"
+                    "expected `account`, `deploy`, `deploy-args`, `move`, `transfer`, `approve`, `transfer-from`, `grant`, `revoke`, `mint`, `burn`, `swap-x-for-y`, `swap-y-for-x`, `seed`, `add-liquidity`, `remove-liquidity`, `deposit`, `redeem` or `donate`, found `{text}`"
                 )
             })?,
         };
@@ -262,6 +277,14 @@ fn call<'a>(head: &[&'a str], party: &dyn Fn(&str) -> Result<Address>) -> Result
         ["remove-liquidity", sender, shares, x, y] => {
             (*sender, Action::RemoveLiquidity { shares: word(shares)?, min_x: word(x)?, min_y: word(y)? })
         }
+        ["deposit", sender, assets, receiver] => {
+            (*sender, Action::Deposit { assets: word(assets)?, receiver: party(receiver)? })
+        }
+        ["redeem", sender, shares, receiver, owner] => {
+            let (receiver, owner) = (party(receiver)?, party(owner)?);
+            (*sender, Action::Redeem { shares: word(shares)?, receiver, owner })
+        }
+        ["donate", sender, assets] => (*sender, Action::Donate { assets: word(assets)? }),
         _ => return Ok(None),
     }))
 }
