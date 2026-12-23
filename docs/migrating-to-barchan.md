@@ -127,7 +127,7 @@ This is for Solidity 0.8 and [the program language](language.md), whose page is 
 | `abi.encodeWithSignature("f(uint256)", x)` | `abi.encodeCall(I.f, x)`, or `abi.encodeWithSelector(bytes4(keccak256("f(uint256)")), x)` |
 | `abi.decode(data, (uint256, address))` | `abi.decode(data, uint256, address)` |
 | `keccak256(bytes(a)) == keccak256(bytes(b))` | the same; there is no `==` for strings |
-| `string.concat(a, b)` | `string(abi.encodePacked(a, b))` |
+| `string.concat(a, b)`, `bytes.concat(a, b)` | the same |
 | `bytes memory b`, `string calldata s` | `b: bytes`, `s: string` |
 
 **Errors**
@@ -137,7 +137,7 @@ This is for Solidity 0.8 and [the program language](language.md), whose page is 
 | `error Refused(address who);` | `error Refused(who: address);` |
 | `revert Refused(a);`, `revert("no");`, `require(c, "no");`, `require(c, Refused(a));` | the same |
 | `assembly { revert(add(e, 32), mload(e)) }` | `revert(e);`, with `e` a `bytes` |
-| `Refused.selector` | `bytes4(keccak256("Refused(address)"))` |
+| `Refused.selector` | the same |
 
 `require(c, Refused(f()))` calls `f` only if `c` is false. Solidity always calls it.
 
@@ -165,6 +165,6 @@ contract Proxy {
 }
 ```
 
-This has no `receive`, so an empty call with value also reaches the implementation. The implementation runs on the proxy's storage. Its own fields take slots from 0, where the proxy must have none. A Barchan field takes a whole slot, so an implementation that shares its layout with a Solidity contract must not rely on packed fields.
+This has no `receive`, so an empty call with value also reaches the implementation. The implementation runs on the proxy's storage. Its own fields take slots from 0, where the proxy must have none. To share storage with a Solidity contract, declare `layout packed`, which places fields as Solidity does. `layout whole` gives each field a slot. Before an upgrade, `barchan check <new> --layout <old build>` compares the two layouts. [Data](data.md#choose-a-storage-layout) has the details.
 
 **Not offered.** `selfdestruct`, inline assembly, function values, deployed libraries and `immutable` have no counterpart. Use a `const` or a `storage` field that only the constructor sets in place of an `immutable`.

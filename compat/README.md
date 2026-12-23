@@ -233,7 +233,7 @@ A Barchan implementation can meet a case with its state in other slots. A progra
 }
 ```
 
-While the component is replaced, its writes are compared with these pins instead of the reference's words. A written slot that is not pinned, a pinned slot that is not written and another word each fail, and `differs` cannot excuse them. List a slot even if the step stores the word that it already holds. Derive the pins from the storage rules in [`docs/language.md`](../docs/language.md), never from a run: `cast index uint256 5 1` gives the slot of key 5 in a mapping at slot 1. For an earlier deployment of the component, give its address in place of its name.
+While the component is replaced, its writes are compared with these pins instead of the reference's words. A written slot that is not pinned, a pinned slot that is not written and another word each fail, and `differs` cannot excuse them. List a slot even if the step stores the word that it already holds. Derive the pins from the storage rules in [`docs/language.md`](../docs/language.md#contracts) and [`docs/data.md`](../docs/data.md#choose-a-storage-layout), never from a run: `cast index uint256 5 1` gives the slot of key 5 in a mapping at slot 1. For an earlier deployment of the component, give its address in place of its name.
 
 A case with a `layout` also needs a view, which shows that both sides read the same values back from their own slots. `expect.storage` still holds and needs `differs` if it fails. The report lists every such component. A `layout` whose words are the reference's is a `stale-declaration`. An exchange scenario takes no `layout` and no `differs`, because its model predicts every step.
 

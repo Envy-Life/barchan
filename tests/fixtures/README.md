@@ -14,6 +14,7 @@ Every fixture is one of three kinds. Keep the kind visible in its file name or i
 | [`contract/`](contract/README.md) | Real `mir 4` exports of `balance_math` and `balance_math_alt`, and edits of them (RFC 0010) | `tests/contract.rs` |
 | [`external/`](external/README.md) | Synthetic: a hand-written plan and a token-like callee in Yul for external calls (RFC 0018) | `tests/external.rs` |
 | [`declare/`](declare/README.md) | Snapshots: the hand-written plans the declared crates replaced, and in `published/` the plans the other declared crates publish (RFC 0017) | `tests/declare.rs` |
+| [`lang/`](lang/README.md) | A real export of `batch_lib` and the record of a real proof, and independent expectations: Solidity peers of the programs (RFC 0030) | `tests/lang_*.rs` |
 | [`managed/`](managed/README.md) | A real export of `managed_token` (RFC 0017) | `tests/managed.rs` |
 | [`pool/`](pool/README.md) | A real export of the pool's items and the first phase's pure plan over it, and independent expectations: a Solidity reference pool and a misbehaving token (RFC 0018) | `tests/pool.rs`, `tests/pool_math.rs` |
 | `pure/` | Snapshots of the pure contracts' Yul and ABI (below) | `tests/pure_output.rs` |
