@@ -19,9 +19,10 @@ use super::tree::{Func, S, Y, shared_pointers, visit};
 const MAX_SHARED: usize = 10;
 
 /// `f` and its parts. `cyclic` names the functions on call cycles; `f` keeps every word in memory.
-pub fn split(f: Func, cyclic: &BTreeSet<String>) -> Vec<Func> {
+/// `never` is a condition that never holds in the contract's functions, which solc cannot tell.
+pub fn split(f: Func, cyclic: &BTreeSet<String>, never: Y) -> Vec<Func> {
     let pointers = f.params.iter().cloned().chain(["frame".to_owned()]).collect();
-    let mut parts = Parts { name: f.name.clone(), comment: f.comment.clone(), pointers, cyclic, made: vec![] };
+    let mut parts = Parts { name: f.name.clone(), comment: f.comment.clone(), pointers, cyclic, never, made: vec![] };
     let body = parts.block(f.body);
     let mut out = vec![Func { body, ..f }];
     out.extend(parts.made);
@@ -39,6 +40,7 @@ struct Parts<'a> {
     /// The variables that a statement may use without declaring them.
     pointers: Vec<String>,
     cyclic: &'a BTreeSet<String>,
+    never: Y,
     made: Vec<Func>,
 }
 
@@ -119,8 +121,8 @@ impl Parts<'_> {
 
     /// A call of a new part.
     fn part(&mut self, mut body: Vec<S>, results: Vec<String>) -> Y {
-        // solc inlines no function that may `leave`. The contract has rejected value by now, so this one never does.
-        body.insert(0, S::If(Y::call("callvalue", []), vec![S::Leave]));
+        // solc inlines no function that may `leave`. This one never does.
+        body.insert(0, S::If(self.never.clone(), vec![S::Leave]));
         let mut used = BTreeSet::new();
         visit(&body, &mut |y| {
             if let Y::Var(v) = y {

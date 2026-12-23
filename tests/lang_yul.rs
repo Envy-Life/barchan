@@ -2,10 +2,15 @@
 //!
 //! The ignored tests need the pinned solc and Anvil (`BARCHAN_SOLC`, `BARCHAN_ANVIL`). Their expected values
 //! come from `docs/language.md` by hand, or from exact arithmetic written here. None comes from the interpreter.
+//! `evm` and `create` compare with Solidity instead.
 
 mod common;
+#[path = "lang_yul/create.rs"]
+mod create;
 #[path = "lang_yul/deep.rs"]
 mod deep;
+#[path = "lang_yul/evm.rs"]
+mod evm;
 #[path = "common/lang.rs"]
 mod lang_common;
 #[path = "lang_yul/programs.rs"]

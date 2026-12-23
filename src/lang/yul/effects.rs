@@ -3,7 +3,7 @@
 //! No expression assigns to a local, so reading one commutes with everything. A failure undoes every write, so a
 //! write commutes with a failure; two failures commute only when nobody can tell them apart.
 
-use crate::lang::ir::{BinOp, Expr, ExprKind, Place, Program, Projection, Ty, UnOp};
+use crate::lang::ir::{BinOp, Builtin, Expr, ExprKind, Place, Program, Projection, Ty, UnOp};
 
 /// A set of effects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +17,8 @@ const OVERFLOW: u8 = 8;
 const DIVISION: u8 = 16;
 const ENUM: u8 = 32;
 const INDEX: u8 = 64;
+/// Uses the scratch space or free memory. No other evaluation can tell, but a statement that is writing there can.
+const MEMORY: u8 = 128;
 const FAILURES: u8 = EMPTY | OVERFLOW | DIVISION | ENUM | INDEX;
 
 impl Effects {
@@ -63,8 +65,47 @@ pub fn of(p: &Program, e: &Expr) -> Effects {
         ExprKind::Struct(fields) => fields.iter().fold(Effects::NONE, |acc, (_, e)| acc | of(p, e)),
         ExprKind::Array(es) | ExprKind::Tuple(es) => all(es),
         ExprKind::Repeat(a) => of(p, a),
-        ExprKind::Call { .. } | ExprKind::Builtin { .. } => Effects::ALL,
+        ExprKind::Call { .. } => Effects::ALL,
+        ExprKind::Builtin { op, args } => all(args) | builtin(op),
         ExprKind::Item { args, .. } => all(args) | Effects(EMPTY),
+    }
+}
+
+/// The effects of `op` itself, once its arguments have values.
+fn builtin(op: &Builtin) -> Effects {
+    match op {
+        Builtin::Value
+        | Builtin::Sig
+        | Builtin::Origin
+        | Builtin::GasPrice
+        | Builtin::Number
+        | Builtin::Timestamp
+        | Builtin::ChainId
+        | Builtin::BaseFee
+        | Builtin::BlobBaseFee
+        | Builtin::PrevRandao
+        | Builtin::GasLimit
+        | Builtin::Coinbase
+        | Builtin::BlockHash
+        | Builtin::BlobHash
+        | Builtin::Keccak256
+        | Builtin::Length => Effects::NONE,
+        Builtin::Data
+        | Builtin::Sha256
+        | Builtin::Ripemd160
+        | Builtin::Ecrecover
+        | Builtin::Text(_)
+        | Builtin::Encode
+        | Builtin::EncodePacked
+        | Builtin::EncodeCall(_)
+        | Builtin::EncodeWithSelector
+        | Builtin::CreationCode(_) => Effects(MEMORY),
+        // A call or creation changes them.
+        Builtin::Balance | Builtin::CodeSize | Builtin::CodeHash => Effects(READS),
+        Builtin::Code => Effects(READS | MEMORY),
+        Builtin::Decode => Effects(EMPTY | MEMORY),
+        // Everything that runs before uses gas.
+        Builtin::GasLeft | Builtin::Call(_) | Builtin::Create { .. } => Effects::ALL,
     }
 }
 

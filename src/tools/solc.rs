@@ -22,6 +22,9 @@ const LIMIT: Duration = Duration::from_secs(600);
 
 static VERSION_CACHE: VersionCache = VersionCache::new();
 
+/// The object that every generated creation code installs.
+const RUNTIME: &str = "Runtime";
+
 /// RFC 0025: the solc settings a build uses. Each profile owns its exact standard-JSON `optimizer` object, so
 /// provenance is recorded from the profile and never inferred from the bytes it produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
@@ -97,13 +100,45 @@ pub fn check_version(solc: &Path) -> Result<()> {
 
 /// Compiles the Yul `object` in `yul`, a source named `file_name`, under `profile`.
 pub fn compile(solc: &Path, file_name: &str, object: &str, yul: &str, profile: Profile) -> Result<Compiled> {
-    let input = json!({
-        "language": "Yul",
-        "sources": { file_name: { "content": yul } },
-        "settings": profile.settings(),
-    });
-    let output = standard_json(solc, &input, "the generated Yul")?;
-    code(&output["contracts"][file_name][object]["evm"], object)
+    code(&yul_evm(solc, file_name, object, yul, profile.settings())?, object)
+}
+
+/// solc's `evm` output for the Yul `object`.
+///
+/// solc names the deployed code only when the creation code holds no other object. When it also holds a contract that
+/// the constructor creates, this compiles the runtime once more on its own, which must give the bytes in the creation
+/// code.
+fn yul_evm(solc: &Path, file_name: &str, object: &str, yul: &str, settings: Value) -> Result<Value> {
+    let run = |object: &str, yul: &str| -> Result<Value> {
+        let input =
+            json!({ "language": "Yul", "sources": { file_name: { "content": yul } }, "settings": settings.clone() });
+        let mut output = standard_json(solc, &input, "the generated Yul")?;
+        Ok(output["contracts"][file_name][object]["evm"].take())
+    };
+    let mut evm = run(object, yul)?;
+    if evm["bytecode"].is_object()
+        && evm["deployedBytecode"].is_null()
+        && let Some(runtime) = runtime_object(yul)
+    {
+        let deployed = run(RUNTIME, runtime)?["bytecode"].take();
+        let bytes = |code: &Value| hex::decode(code["object"].as_str().unwrap_or_default());
+        let (creation, alone) = (bytes(&evm["bytecode"])?, bytes(&deployed)?);
+        if alone.is_empty() || !creation.windows(alone.len()).any(|part| part == alone) {
+            bail!("solc compiled the runtime of `{object}` to other bytes on its own than inside the creation code");
+        }
+        evm["deployedBytecode"] = deployed;
+    }
+    Ok(evm)
+}
+
+/// The text of the runtime object in generated Yul, whose indentation shows where it ends. The comment that names its
+/// source files belongs to it.
+fn runtime_object(yul: &str) -> Option<&str> {
+    let at = yul.find(&format!("\n    object \"{RUNTIME}\" {{\n"))? + 1;
+    let end = at + yul[at..].find("\n    }\n")? + "\n    }\n".len();
+    let line_before = yul[..at - 1].rfind('\n').map_or(0, |i| i + 1);
+    let start = if yul[line_before..].starts_with("/// @use-src") { line_before } else { at };
+    Some(&yul[start..end])
 }
 
 /// One of a contract's bytecodes with solc's source map for it.
@@ -129,9 +164,7 @@ pub fn compile_mapped(solc: &Path, file_name: &str, object: &str, yul: &str, pro
         "evm.bytecode.object", "evm.bytecode.sourceMap",
         "evm.deployedBytecode.object", "evm.deployedBytecode.sourceMap",
     ] } });
-    let input = json!({ "language": "Yul", "sources": { file_name: { "content": yul } }, "settings": settings });
-    let output = standard_json(solc, &input, "the generated Yul")?;
-    let evm = &output["contracts"][file_name][object]["evm"];
+    let evm = &yul_evm(solc, file_name, object, yul, settings)?;
     let map = |key: &str| -> Result<String> {
         let map = evm[key]["sourceMap"].as_str().filter(|m| !m.is_empty());
         Ok(map.with_context(|| format!("solc produced no {key} source map for object `{object}`"))?.to_owned())

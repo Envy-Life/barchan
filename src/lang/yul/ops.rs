@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use num_bigint::BigUint;
 
+use super::abi;
 use super::effects::full_word;
 use super::tree::Y;
 use crate::lang::ir::{BinOp, Program, Ty, UnOp, panic};
@@ -35,13 +36,20 @@ impl Helpers {
         );
         let fixed = [("panic", panic), ("map_slot", MAP_SLOT_YUL.to_owned()), ("repeat", REPEAT.to_owned())];
         let mut helpers = Helpers(fixed.map(|(name, text)| (name.to_owned(), text)).into());
+        helpers.0.extend(abi::HELPERS.map(|(name, text)| (name.to_owned(), text.to_owned())));
         let lines = [panics_if("iszero(lt(index, len))", panic::INDEX), "r := add(base, mul(index, size))".to_owned()];
         helpers.define("element".to_owned(), "base, index, len, size", &lines);
         helpers
     }
 
+    /// The helpers that the helper `name` calls.
+    pub fn called_by(&self, name: &str) -> impl Iterator<Item = &str> {
+        let words = self.0[name].split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+        words.filter_map(move |word| self.0.get_key_value(word)).map(|(k, _)| k.as_str()).filter(move |k| *k != name)
+    }
+
     /// Declares `function name(params) -> r { lines }` once and returns its name.
-    fn define(&mut self, name: String, params: &str, lines: &[String]) -> String {
+    pub fn define(&mut self, name: String, params: &str, lines: &[String]) -> String {
         let define = || format!("function {name}({params}) -> r {{\n    {}\n}}", lines.join("\n    "));
         self.0.entry(name.clone()).or_insert_with(define);
         name
@@ -218,10 +226,12 @@ fn checked(p: &Program, helpers: &mut Helpers, op: BinOp, ty: &Ty, args: [Y; 2])
     Y::call(helpers.define(format!("{prefix}_{name}_{}", suffix(p, ty)), "a, b", &lines), args)
 }
 
-/// Converts a word of type `from` to `to`, another type that the checker lets it convert to.
+/// Converts a value of type `from` to `to`, another type that the checker lets it convert to.
 pub fn convert(p: &Program, helpers: &mut Helpers, from: &Ty, to: &Ty, a: Y) -> Y {
     let right_align = |n: u8, a: Y| if n == 32 { a } else { Y::call("shr", [Y::num(256 - 8 * u16::from(n)), a]) };
     match (from, to) {
+        // `bytes` and `string` have the same representation.
+        (Ty::DynBytes | Ty::String, _) => a,
         (Ty::Bytes(m), Ty::Bytes(n)) => {
             if n >= m {
                 a
@@ -242,7 +252,7 @@ fn narrow(p: &Program, helpers: &mut Helpers, from: &Ty, to: &Ty, a: Y) -> Y {
     // The width of an unsigned representation; a signed one has bits everywhere.
     let bits = |ty: &Ty| match ty {
         Ty::Uint(n) => Some(*n),
-        Ty::Address => Some(160),
+        Ty::Address | Ty::Contract(_) => Some(160),
         Ty::Enum(_) => Some(8),
         _ => None,
     };
