@@ -5,10 +5,10 @@ use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
-use super::bundle::{ensure_no_symlinks_under, find_bundle_stray_entries, resolve_evidence_input};
+use super::bundle::{RootEntry, ensure_no_symlinks_under, find_bundle_stray_entries, resolve_evidence_input};
 use super::identities::{
     CanonicalIdentities, MirLeanMapping, compute_identities_from_loaded, hash_source_inputs, recorded_source_inputs,
     render_lean_mir_term,
@@ -17,10 +17,9 @@ use super::{ClaimedManifest, LoadedArtifactDir, ScratchDir, decode_hex_file, ens
 use crate::RATTLE_REVISION;
 use crate::artifacts::{self, PROVED, sha256_hex};
 use crate::codegen;
-use crate::diagnostics::Stage;
+use crate::diagnostics::{Category, Diagnostic, Stage};
 use crate::guard;
 use crate::inputs::{self, digest};
-use crate::lang::publish;
 use crate::mir::analysis::{self, Model, Shape};
 use crate::mir::export::{self, CompilerHash, Export};
 use crate::mir::ir::{IntTy, Ty};
@@ -30,6 +29,8 @@ use crate::tools::anvil;
 use crate::tools::bazel::{self, Bazel, BuildFailure, CrateDir};
 use crate::tools::solc::{self, Profile};
 use crate::wrapper::{self, Wrapper, WrapperFile};
+
+mod program;
 
 /// JSON schema identifier for multi-claim verification reports produced by `barchan verify`.
 pub const VERIFICATION_SCHEMA: &str = "barchan.verification/1";
@@ -162,7 +163,7 @@ pub struct VerifyOptions<'a> {
     pub deployment: Option<DeploymentTarget>,
     /// Disable shared Bazel disk cache (`--disk_cache=`) and use a fresh output base.
     pub no_cache: bool,
-    /// Skip `verification/check.sh` Lean runtime proof check (records `"unchecked"`).
+    /// Skip the Lean runtime proof check (records `"unchecked"`).
     pub skip_lean: bool,
     /// Fail overall verdict unless `lean_runtime_proof` passes (even for unsupported program families).
     pub require_lean_proof: bool,
@@ -187,8 +188,8 @@ pub struct VerifyReport {
     pub passed: bool,
     /// Ordered map of the 7 independent claim outcomes.
     pub claims: BTreeMap<&'static str, ClaimOutcome>,
-    /// Recomputed canonical identities, when `artifact_dir` could be decoded.
-    pub identities: Option<CanonicalIdentities>,
+    /// Recomputed identities, when `artifact_dir` could be decoded.
+    pub identities: Option<Value>,
     /// Names of claims with status `"fail"`.
     pub failed_claims: Vec<&'static str>,
     /// Names of claims with status `"unchecked"`.
@@ -213,6 +214,14 @@ struct VerifyWorkspace {
 }
 
 impl VerifyWorkspace {
+    /// The workspace of the compiler's `module`, or why there is none.
+    fn for_module(module: &Result<PathBuf>, opts: &VerifyOptions<'_>) -> std::result::Result<Self, String> {
+        match module {
+            Ok(m) => Self::acquire(m, opts.bazel, opts.no_cache, opts.bazel_output_base).map_err(|e| format!("{e:#}")),
+            Err(e) => Err(format!("{e:#}")),
+        }
+    }
+
     fn acquire(
         canonical_module: &Path,
         bazel_program: &Path,
@@ -347,94 +356,32 @@ struct LeanSubprocessRun {
     output: Output,
 }
 
+type Claims = BTreeMap<&'static str, ClaimOutcome>;
+
+/// The outcome of a claim's steps, whether they ran to the end or stopped early.
+fn settle(step: ClaimStep) -> ClaimOutcome {
+    step.unwrap_or_else(|stopped| *stopped)
+}
+
 /// Runs all seven independent verification claims against `opts.project_dir` and `opts.evidence_path`.
 pub fn verify(opts: &VerifyOptions<'_>) -> Result<VerifyReport> {
+    if let Some(out_path) = opts.out_report {
+        remove_old_report(out_path, opts.evidence_path)?;
+    }
     let evidence_root = opts
         .evidence_path
         .canonicalize()
         .with_context(|| format!("no evidence directory at {}", opts.evidence_path.display()))?;
-
     let (bundle_json, artifact_dir) = resolve_evidence_input(&evidence_root)?;
-    for dir in [opts.project_dir, &artifact_dir] {
-        publish::refuse_program(Stage::Verify, "verify", dir)?;
-    }
-    if let Some(out_path) = opts.out_report {
-        ensure_outside_dir(out_path, &evidence_root, "evidence directory")?;
-        ensure_outside_dir(out_path, &artifact_dir, "artifact directory")?;
-    }
 
     let loaded = LoadedArtifactDir::load(&artifact_dir)?;
-    let claimed_manifest = loaded.manifest();
-
-    // Claim 1: artifact_integrity
-    let (claim_integrity, identities) = check_artifact_integrity(&evidence_root, bundle_json.as_ref(), &loaded);
-
-    // Resolve canonical compiler module and verification Bazel workspace.
-    let canonical_module = project::locate_module(opts.module);
-    let workspace = match &canonical_module {
-        Ok(m) => {
-            VerifyWorkspace::acquire(m, opts.bazel, opts.no_cache, opts.bazel_output_base).map_err(|e| format!("{e:#}"))
-        }
-        Err(e) => Err(format!("{e:#}")),
+    let is_program = wrapper::is_program(opts.project_dir)?;
+    require_same_kind(opts.project_dir, is_program, &loaded)?;
+    let (claims, identities) = if is_program {
+        program::check(opts, &evidence_root, bundle_json.as_ref(), &loaded)?
+    } else {
+        check_contract(opts, &evidence_root, bundle_json.as_ref(), &loaded)
     };
-
-    // Run read-only `verification/check.sh` concurrently with Bazel + `solc` reproduction (Claims 2–5).
-    let (claim_source, fresh_build, claim_verdict, claim_guard, claim_repro, reproduced_runtime_bytes, lean_run) =
-        std::thread::scope(|s| {
-            let lean_handle = (!opts.skip_lean && claimed_manifest.is_some()).then(|| {
-                let module_ref = canonical_module.as_deref().ok();
-                let artifact_dir_ref = artifact_dir.as_path();
-                s.spawn(move || run_lean_subprocess(opts, module_ref, artifact_dir_ref))
-            });
-
-            // Claim 2: source_proof (with speculative guard batching)
-            let (claim_source, fresh_build) =
-                check_source_proof(opts.project_dir, workspace.as_ref(), opts.no_cache, &loaded);
-
-            // Claim 3: verdict_mir_correspondence
-            let claim_verdict = check_verdict_mir_correspondence(fresh_build.as_ref(), &loaded);
-
-            // Claim 4: guard_proof
-            let claim_guard = check_guard_proof(fresh_build.as_ref(), claimed_manifest);
-
-            // Claim 5: artifact_reproduction
-            let (claim_repro, reproduced_runtime_bytes) =
-                check_artifact_reproduction(fresh_build.as_ref(), &loaded, opts.solc);
-
-            let lean_run = match lean_handle {
-                Some(handle) => handle.join().expect("lean verification subprocess thread panicked"),
-                None => run_lean_subprocess(opts, canonical_module.as_deref().ok(), &artifact_dir),
-            };
-            (claim_source, fresh_build, claim_verdict, claim_guard, claim_repro, reproduced_runtime_bytes, lean_run)
-        });
-
-    // Claim 6: finalize Lean runtime proof deterministically on main thread.
-    let repro_passed = claim_repro.status == ClaimStatus::Pass;
-    let claimed_profile = claimed_manifest.and_then(|m| m.profile().ok());
-    let (claim_lean, lean_report_mir_term) = finalize_lean_runtime_proof(
-        lean_run,
-        opts.require_lean_proof,
-        &loaded,
-        fresh_build.as_ref(),
-        repro_passed,
-        claimed_profile,
-        reproduced_runtime_bytes.as_deref(),
-    );
-
-    // Cross-link `check.sh`'s `.lean_mir_term` (when present) into `verdict_mir_correspondence`.
-    let claim_verdict = reconcile_lean_mir_term(claim_verdict, lean_report_mir_term.as_deref());
-
-    // Claim 7: deployment_check
-    let claim_deploy = check_deployment(opts.deployment.as_ref(), &loaded, reproduced_runtime_bytes.as_deref());
-
-    let mut claims = BTreeMap::new();
-    claims.insert("artifact_integrity", claim_integrity);
-    claims.insert("source_proof", claim_source);
-    claims.insert("verdict_mir_correspondence", claim_verdict);
-    claims.insert("guard_proof", claim_guard);
-    claims.insert("artifact_reproduction", claim_repro);
-    claims.insert("lean_runtime_proof", claim_lean);
-    claims.insert("deployment_check", claim_deploy);
 
     let failed_claims: Vec<&'static str> =
         CLAIM_NAMES.iter().copied().filter(|k| claims[k].status == ClaimStatus::Fail).collect();
@@ -454,7 +401,7 @@ pub fn verify(opts: &VerifyOptions<'_>) -> Result<VerifyReport> {
         "schema": VERIFICATION_SCHEMA,
         "verdict": if passed { "pass" } else { "fail" },
         "no_cache": opts.no_cache,
-        "identities": identities.as_ref().map(CanonicalIdentities::to_json),
+        "identities": identities,
         "failed_claims": failed_claims,
         "unchecked_claims": unchecked_claims,
         "claims": Value::Object(claims_json),
@@ -468,11 +415,124 @@ pub fn verify(opts: &VerifyOptions<'_>) -> Result<VerifyReport> {
             .with_context(|| format!("could not write {}", out_path.display()))?;
     }
 
+    Ok(VerifyReport { passed, claims, identities, failed_claims, unchecked_claims, json: report_json })
+}
+
+/// Removes an earlier report at `path`, so that its verdict does not outlive a run that ends without one. Any other file
+/// stays until a report replaces it. Fails if `path` is inside the evidence.
+pub fn remove_old_report(path: &Path, evidence: &Path) -> Result<()> {
+    if evidence.exists() {
+        ensure_outside_dir(path, evidence, "evidence directory")?;
+    }
+    let is_report = |bytes: Vec<u8>| {
+        serde_json::from_slice::<Value>(&bytes).is_ok_and(|report| report["schema"] == VERIFICATION_SCHEMA)
+    };
+    if path.is_file() && fs::read(path).is_ok_and(is_report) {
+        fs::remove_file(path).with_context(|| format!("could not remove the old report {}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Fails if one of the project and the evidence is a program and the other a readable build of another kind.
+fn require_same_kind(project_dir: &Path, is_program: bool, loaded: &LoadedArtifactDir) -> Result<()> {
+    let Some(schema) = loaded.manifest().map(|m| &m.value()["schema"]) else { return Ok(()) };
+    let contract = [artifacts::SCHEMA_2, artifacts::SCHEMA_3, artifacts::SCHEMA_4].iter().any(|s| schema == s);
+    let (project, evidence) = match (is_program, schema == artifacts::SCHEMA_5) {
+        (true, false) if contract => ("is a program", "of a plan or a pure contract"),
+        (false, true) => ("is not a program", "of a program"),
+        _ => return Ok(()),
+    };
+    bail!(Diagnostic::new(
+        Category::ConfigError,
+        Stage::Verify,
+        format!(
+            "{} {project} ({}), but {} holds the build {evidence} ({schema})",
+            project_dir.display(),
+            crate::lang::FILE,
+            loaded.dir.display()
+        ),
+        "Pass the evidence of this project.",
+    ))
+}
+
+/// The claims about a plan or a pure contract.
+fn check_contract(
+    opts: &VerifyOptions<'_>,
+    evidence_root: &Path,
+    bundle_json: Option<&Value>,
+    loaded: &LoadedArtifactDir,
+) -> (Claims, Option<Value>) {
+    let claimed_manifest = loaded.manifest();
+
+    // Claim 1: artifact_integrity
+    let (claim_integrity, identities) = check_artifact_integrity(evidence_root, bundle_json, loaded);
+
+    // Resolve canonical compiler module and verification Bazel workspace.
+    let canonical_module = project::locate_module(opts.module);
+    let workspace = VerifyWorkspace::for_module(&canonical_module, opts);
+    let stage = |overlay: &Path| stage_contract(opts.project_dir, overlay);
+
+    // Run read-only `verification/check.sh` concurrently with Bazel + `solc` reproduction (Claims 2–5).
+    let (claim_source, fresh_build, claim_verdict, claim_guard, claim_repro, reproduced_runtime_bytes, lean_run) =
+        std::thread::scope(|s| {
+            let lean_handle = (!opts.skip_lean && claimed_manifest.is_some()).then(|| {
+                let module_ref = canonical_module.as_deref().ok();
+                let artifact_dir_ref = loaded.dir.as_path();
+                s.spawn(move || run_lean_subprocess(opts, module_ref, artifact_dir_ref))
+            });
+
+            // Claim 2: source_proof (with speculative guard batching)
+            let (claim_source, fresh_build) = check_source_proof(&stage, workspace.as_ref(), opts.no_cache, loaded);
+
+            // Claim 3: verdict_mir_correspondence
+            let claim_verdict = check_verdict_mir_correspondence(fresh_build.as_ref(), loaded);
+
+            // Claim 4: guard_proof
+            let claim_guard = settle(check_guard_proof(fresh_build.as_ref(), claimed_manifest));
+
+            // Claim 5: artifact_reproduction
+            let (claim_repro, reproduced_runtime_bytes) =
+                check_artifact_reproduction(fresh_build.as_ref(), loaded, opts.solc);
+
+            let lean_run = match lean_handle {
+                Some(handle) => handle.join().expect("lean verification subprocess thread panicked"),
+                None => run_lean_subprocess(opts, canonical_module.as_deref().ok(), &loaded.dir),
+            };
+            (claim_source, fresh_build, claim_verdict, claim_guard, claim_repro, reproduced_runtime_bytes, lean_run)
+        });
+
+    // Claim 6: finalize Lean runtime proof deterministically on main thread.
+    let repro_passed = claim_repro.status == ClaimStatus::Pass;
+    let claimed_profile = claimed_manifest.and_then(|m| m.profile().ok());
+    let (claim_lean, lean_report_mir_term) = finalize_lean_runtime_proof(
+        lean_run,
+        opts.require_lean_proof,
+        loaded,
+        fresh_build.as_ref(),
+        repro_passed,
+        claimed_profile,
+        reproduced_runtime_bytes.as_deref(),
+    );
+
+    // Cross-link `check.sh`'s `.lean_mir_term` (when present) into `verdict_mir_correspondence`.
+    let claim_verdict = reconcile_lean_mir_term(claim_verdict, lean_report_mir_term.as_deref());
+
+    // Claim 7: deployment_check
+    let claim_deploy = settle(check_deployment(opts.deployment.as_ref(), loaded, reproduced_runtime_bytes.as_deref()));
+
+    let claims = Claims::from([
+        ("artifact_integrity", claim_integrity),
+        ("source_proof", claim_source),
+        ("verdict_mir_correspondence", claim_verdict),
+        ("guard_proof", claim_guard),
+        ("artifact_reproduction", claim_repro),
+        ("lean_runtime_proof", claim_lean),
+        ("deployment_check", claim_deploy),
+    ]);
     // Drop `fresh_build` before `workspace` so any ephemeral Bazel shutdown runs after all reads finish.
     drop(fresh_build);
     drop(workspace);
-
-    Ok(VerifyReport { passed, claims, identities, failed_claims, unchecked_claims, json: report_json })
+    (claims, identities.as_ref().map(CanonicalIdentities::to_json))
 }
 
 /// Claim 1: checks `build.json` schema, exact file set, file SHA-256 digests, known `evm` profile,
@@ -537,6 +597,55 @@ fn check_artifact_integrity_inner(
         ));
     }
 
+    let profile = check_files(loaded, manifest, outputs_obj)?;
+
+    // Recompute canonical identities from the already-loaded artifacts (required to succeed for Claim 1).
+    let recomputed = (|| -> Result<CanonicalIdentities> {
+        let mir_text = loaded.mir_text.as_deref().context("mir.txt is missing or not UTF-8")?;
+        let export = export::parse(mir_text)?;
+        validate_export(&export)?;
+        let wrapper = match loaded.file_bytes(wrapper::FILE) {
+            Some(bytes) => Some(Wrapper::parse(bytes)?),
+            None => None,
+        };
+        let (abi, _) = codegen::contract(&export, wrapper.as_ref())?;
+        compute_identities_from_loaded(loaded, manifest, &export, mir_text, &abi, wrapper.as_ref(), profile)
+    })()
+    .map_err(|err| ClaimOutcome::fail_err("DIGEST_MISMATCH", format!("invalid artifact set: {err:#}"), json!({})))?;
+    *identities_out = Some(recomputed);
+    let recomputed_ref = identities_out.as_ref().expect("set above");
+
+    if let Some(bundle) = bundle_json {
+        let recomputed = recomputed_ref.to_json();
+        check_bundle_integrity(
+            evidence_root,
+            bundle,
+            super::bundle::EVIDENCE_SCHEMA,
+            &[],
+            loaded,
+            manifest,
+            &recomputed,
+        )?;
+    }
+
+    Ok(ClaimOutcome::pass(
+        format!("build.json schema, {} output digests, and `{}` profile verified", outputs_obj.len(), profile.name()),
+        json!({
+            "schema": manifest.value()["schema"],
+            "profile": profile.name(),
+            "outputs_checked": outputs_obj.len(),
+            "bundle_checked": bundle_json.is_some(),
+        }),
+    ))
+}
+
+/// Checks the digests of the files that build.json lists, that the directory holds no others, and that the profile is
+/// known.
+fn check_files(
+    loaded: &LoadedArtifactDir,
+    manifest: ClaimedManifest<'_>,
+    outputs_obj: &serde_json::Map<String, Value>,
+) -> ClaimStep<Profile> {
     // Verify every listed output exists as a regular file inside `artifact_dir` and matches its SHA-256.
     for (name, entry) in outputs_obj {
         if name.contains('/') || name.contains('\\') || name.starts_with('.') {
@@ -589,49 +698,22 @@ fn check_artifact_integrity_inner(
         }
     }
 
-    let profile = manifest.profile().map_err(|err| {
+    manifest.profile().map_err(|err| {
         ClaimOutcome::fail_err("PROFILE_UNKNOWN", format!("{err:#}"), json!({ "evm": manifest.value()["evm"] }))
-    })?;
-
-    // Recompute canonical identities from the already-loaded artifacts (required to succeed for Claim 1).
-    let recomputed = (|| -> Result<CanonicalIdentities> {
-        let mir_text = loaded.mir_text.as_deref().context("mir.txt is missing or not UTF-8")?;
-        let export = export::parse(mir_text)?;
-        validate_export(&export)?;
-        let wrapper = match loaded.file_bytes(wrapper::FILE) {
-            Some(bytes) => Some(Wrapper::parse(bytes)?),
-            None => None,
-        };
-        let (abi, _) = codegen::contract(&export, wrapper.as_ref())?;
-        compute_identities_from_loaded(loaded, manifest, &export, mir_text, &abi, wrapper.as_ref(), profile)
-    })()
-    .map_err(|err| ClaimOutcome::fail_err("DIGEST_MISMATCH", format!("invalid artifact set: {err:#}"), json!({})))?;
-    *identities_out = Some(recomputed);
-    let recomputed_ref = identities_out.as_ref().expect("set above");
-
-    if let Some(bundle) = bundle_json {
-        check_bundle_integrity(evidence_root, bundle, loaded, manifest, recomputed_ref)?;
-    }
-
-    Ok(ClaimOutcome::pass(
-        format!("build.json schema, {} output digests, and `{}` profile verified", outputs_obj.len(), profile.name()),
-        json!({
-            "schema": manifest.value()["schema"],
-            "profile": profile.name(),
-            "outputs_checked": outputs_obj.len(),
-            "bundle_checked": bundle_json.is_some(),
-        }),
-    ))
+    })
 }
 
+/// Checks the parts of a bundle that every kind has. `root_extra` names the further entries at its root.
 fn check_bundle_integrity(
     evidence_root: &Path,
     bundle: &Value,
+    schema: &str,
+    root_extra: &[RootEntry],
     loaded: &LoadedArtifactDir,
     manifest: ClaimedManifest<'_>,
-    recomputed: &CanonicalIdentities,
+    recomputed: &Value,
 ) -> ClaimStep<()> {
-    if bundle["schema"] != super::bundle::EVIDENCE_SCHEMA {
+    if bundle["schema"] != schema {
         return Err(ClaimOutcome::fail_err(
             "EVIDENCE_IDENTITY_MISMATCH",
             format!(
@@ -645,7 +727,7 @@ fn check_bundle_integrity(
     let rel_dir = bundle["artifact_dir"].as_str().unwrap_or_default().trim_end_matches('/');
 
     // Reject stray files or unexpected directories at bundle root / intermediate directories.
-    let bundle_stray = find_bundle_stray_entries(evidence_root, rel_dir)
+    let bundle_stray = find_bundle_stray_entries(evidence_root, rel_dir, root_extra)
         .map_err(|err| ClaimOutcome::fail_err("DIGEST_MISMATCH", format!("{err:#}"), json!({})))?;
     if !bundle_stray.is_empty() {
         return Err(ClaimOutcome::fail_err(
@@ -692,26 +774,37 @@ fn check_bundle_integrity(
             json!({ "expected": expected_guard, "recorded": bundle.get("guard") }),
         ));
     }
-    if recomputed.to_json() != bundle["identities"] {
+    if *recomputed != bundle["identities"] {
         return Err(ClaimOutcome::fail_err(
             "EVIDENCE_IDENTITY_MISMATCH",
             "recomputed artifact identities differ from evidence.json `identities`",
-            json!({ "recomputed": recomputed.to_json(), "recorded": bundle["identities"] }),
+            json!({ "recomputed": recomputed, "recorded": bundle["identities"] }),
         ));
     }
     Ok(())
 }
 
+/// The package that Bazel exports for a project, copied into the workspace.
+struct Staged {
+    krate: CrateDir,
+    /// The package of the exported crate: `krate`'s own, except that a program may export a shared crate.
+    item_package: String,
+    /// The project's source files and digests, named as its build.json names them.
+    snapshot: Vec<(String, String)>,
+}
+
+type Stager<'a> = &'a dyn Fn(&Path) -> Result<Staged>;
+
 /// Claim 2: rebuilds the committed project sources from scratch in an isolated Bazel workspace,
 /// checking Rattle proof, compiler hash, revision, committed source digests, and `proof.crate` bindings.
 fn check_source_proof(
-    project_dir: &Path,
+    stage: Stager<'_>,
     workspace: std::result::Result<&VerifyWorkspace, &String>,
     no_cache: bool,
     loaded: &LoadedArtifactDir,
 ) -> (ClaimOutcome, Option<FreshBuild>) {
     let mut fresh_out = None;
-    match check_source_proof_inner(project_dir, workspace, no_cache, loaded, &mut fresh_out) {
+    match check_source_proof_inner(stage, workspace, no_cache, loaded, &mut fresh_out) {
         Ok(outcome) => (outcome, fresh_out),
         Err(fail) => (*fail, fresh_out),
     }
@@ -751,7 +844,7 @@ fn format_bazel_error(err: &anyhow::Error) -> String {
 }
 
 fn check_source_proof_inner(
-    project_dir: &Path,
+    stage: Stager<'_>,
     workspace: std::result::Result<&VerifyWorkspace, &String>,
     no_cache: bool,
     loaded: &LoadedArtifactDir,
@@ -784,7 +877,7 @@ fn check_source_proof_inner(
     let pin = CompilerHash::read_pin(&pin_path)
         .map_err(|err| ClaimOutcome::fail_err("SOURCE_PROOF_FAILED", format!("{err:#}"), json!({})))?;
 
-    let (krate, snapshot) = stage_into_workspace(project_dir, &ws.overlay_module)
+    let Staged { krate, item_package, snapshot } = stage(&ws.overlay_module)
         .map_err(|err| ClaimOutcome::fail_err("SOURCE_PROOF_FAILED", format!("{err:#}"), json!({})))?;
 
     let wrapper = Wrapper::load(&krate.dir)
@@ -795,7 +888,7 @@ fn check_source_proof_inner(
 
     // Speculatively batch export + guard proof into one Bazel invocation when claimed MIR looks valid;
     // on failure fall back to building only `export_target` so Claim 2 diagnostics are never polluted.
-    let spec = prepare_speculative_guard(loaded.mir_text.as_deref(), &krate.package, &ws.overlay_module);
+    let spec = prepare_speculative_guard(loaded.mir_text.as_deref(), &item_package, &ws.overlay_module);
     let (export_outputs, pre_built_guard) = if let Some(spec) = spec {
         let targets = [export_target.clone(), spec.target.clone()];
         let batch_groups = ["export", "verified", "mir", "harness_label", "theorem", "harness_theorem"];
@@ -865,10 +958,9 @@ fn check_source_proof_inner(
             .with_context(|| format!("{} is not UTF-8", export_path.display()))?;
         let export = export::parse(&export_text)?;
         ensure!(
-            export.package() == krate.package,
-            "exported target `{}` does not belong to package `{}`",
-            export.target,
-            krate.package
+            export.package() == item_package,
+            "exported target `{}` does not belong to package `{item_package}`",
+            export.target
         );
         export.require_compiler(&pin, &pin_path)?;
         validate_export(&export)?;
@@ -1014,19 +1106,20 @@ fn check_source_proof_inner(
 }
 
 /// Stages either a standalone `barchan.json` project or an in-repo crate into `overlay_module`.
-fn stage_into_workspace(project_dir: &Path, overlay_module: &Path) -> Result<(CrateDir, Vec<(String, String)>)> {
+fn stage_contract(project_dir: &Path, overlay_module: &Path) -> Result<Staged> {
     if ProjectManifest::is_project(project_dir)? {
         let canon = project_dir.canonicalize().with_context(|| format!("no project at {}", project_dir.display()))?;
         let manifest = ProjectManifest::load(&canon)?;
         let staged = project::stage(&canon, &manifest, overlay_module, false)?;
-        return Ok((staged.krate, staged.inputs));
+        let item_package = staged.krate.package.clone();
+        return Ok(Staged { krate: staged.krate, item_package, snapshot: staged.inputs });
     }
     let orig = bazel::locate(project_dir)?;
     let dest = overlay_module.join(&orig.package);
     project::stage_crate_dir(&orig.dir, &dest)?;
     let krate = CrateDir { dir: dest, module: overlay_module.to_path_buf(), package: orig.package };
     let snapshot = inputs::snapshot(&krate)?;
-    Ok((krate, snapshot))
+    Ok(Staged { item_package: krate.package.clone(), krate, snapshot })
 }
 
 /// Claim 3: checks that the fresh Rattle verdict's `verified_mir` digest and exported `mir.txt` match
@@ -1110,14 +1203,7 @@ fn reconcile_lean_mir_term(mut claim_verdict: ClaimOutcome, lean_term_from_repor
 
 /// Claim 4: generates the EVM guard crate freshly from verified MIR, proves it in Rattle, and checks
 /// that claimed `build.json` records `proof.status == "proved"` and matching `proof.guard` fields.
-fn check_guard_proof(fresh: Option<&FreshBuild>, claimed_manifest: Option<ClaimedManifest<'_>>) -> ClaimOutcome {
-    match check_guard_proof_inner(fresh, claimed_manifest) {
-        Ok(outcome) => outcome,
-        Err(fail) => *fail,
-    }
-}
-
-fn check_guard_proof_inner(fresh: Option<&FreshBuild>, claimed_manifest: Option<ClaimedManifest<'_>>) -> ClaimStep {
+fn check_guard_proof(fresh: Option<&FreshBuild>, claimed_manifest: Option<ClaimedManifest<'_>>) -> ClaimStep {
     let fresh = fresh.ok_or_else(|| {
         ClaimOutcome::fail_err(
             "BLOCKED_BY_SOURCE_PROOF",
@@ -1266,22 +1352,7 @@ fn check_artifact_reproduction_inner(
         ClaimOutcome::fail_err("PROFILE_UNKNOWN", "claimed build.json is missing or invalid", json!({}))
     })?;
 
-    let profile = manifest.profile().map_err(|err| {
-        ClaimOutcome::fail_err("PROFILE_UNKNOWN", format!("{err:#}"), json!({ "evm": manifest.value()["evm"] }))
-    })?;
-
-    let claimed_solc = manifest.str("/tools/solc");
-    if claimed_solc != Some(solc::VERSION) {
-        return Err(ClaimOutcome::fail_err(
-            "SOLC_VERSION_MISMATCH",
-            format!(
-                "claimed build.json records solc `{}`, expected pinned `{}`",
-                claimed_solc.unwrap_or("missing"),
-                solc::VERSION
-            ),
-            json!({ "claimed_solc": claimed_solc, "expected_solc": solc::VERSION }),
-        ));
-    }
+    let profile = declared_profile(manifest)?;
 
     let (fresh_abi, fresh_yul) = codegen::contract(&fresh.export, fresh.wrapper.as_ref().map(|w| &w.wrapper))
         .map_err(|err| ClaimOutcome::fail_err("YUL_MISMATCH", format!("{err:#}"), json!({})))?;
@@ -1344,71 +1415,10 @@ fn check_artifact_reproduction_inner(
         ));
     }
 
-    let claimed_runtime = loaded.runtime_bytes.as_deref();
-    let claimed_creation = loaded.creation_bytes.as_deref();
-    let runtime_matches = claimed_runtime == Some(expected_runtime);
-    let creation_matches = claimed_creation == Some(compiled.creation.as_slice());
-
-    if !runtime_matches || !creation_matches {
-        // Distinguish profile mislabeling (`PROFILE_MISMATCH`) from exchanged/patched bytecode.
-        let other_profile = match profile {
-            Profile::Default => Profile::Optimized,
-            Profile::Optimized => Profile::Default,
-        };
-        if let Ok(other_compiled) = solc::compile(solc_path, &yul_name, &object_name, &fresh_yul, other_profile)
-            && claimed_runtime == Some(other_compiled.runtime.as_slice())
-            && claimed_creation == Some(other_compiled.creation.as_slice())
-        {
-            return Err(ClaimOutcome::fail_err(
-                "PROFILE_MISMATCH",
-                format!(
-                    "claimed bytecode was compiled under the `{}` profile, not the `{}` profile declared in build.json",
-                    other_profile.name(),
-                    profile.name()
-                ),
-                json!({
-                    "declared_profile": profile.name(),
-                    "actual_matching_profile": other_profile.name(),
-                    "expected_runtime_bytes_sha256": runtime_sha,
-                    "claimed_runtime_bytes_sha256": loaded.runtime_bytes_sha256,
-                }),
-            ));
-        }
-
-        if !runtime_matches {
-            let diff_offset = claimed_runtime.and_then(|c| first_diff_offset(expected_runtime, c));
-            return Err(ClaimOutcome::fail_err(
-                "RUNTIME_REPRODUCTION_MISMATCH",
-                format!(
-                    "claimed runtime.hex does not match pinned solc {} output under the `{}` profile",
-                    solc::VERSION,
-                    profile.name()
-                ),
-                json!({
-                    "profile": profile.name(),
-                    "expected_runtime_bytes_sha256": runtime_sha,
-                    "claimed_runtime_bytes_sha256": loaded.runtime_bytes_sha256,
-                    "expected_len": runtime_len,
-                    "claimed_len": claimed_runtime.map(<[u8]>::len),
-                    "first_diff_offset": diff_offset,
-                }),
-            ));
-        }
-
-        return Err(ClaimOutcome::fail_err(
-            "CREATION_REPRODUCTION_MISMATCH",
-            format!(
-                "claimed creation.hex does not match pinned solc {} output under the `{}` profile",
-                solc::VERSION,
-                profile.name()
-            ),
-            json!({
-                "profile": profile.name(),
-                "expected_creation_bytes_sha256": creation_sha,
-                "claimed_creation_bytes_sha256": loaded.creation_bytes_sha256,
-            }),
-        ));
-    }
+    check_bytecode(loaded, profile, expected_runtime, &compiled.creation, |other| {
+        let other = solc::compile(solc_path, &yul_name, &object_name, &fresh_yul, other).ok()?;
+        Some((other.runtime, other.creation))
+    })?;
 
     // Finally check full manifest-to-derived consistency (schema, contract, functions/endpoints, mir items, wrapper).
     artifacts::published(&loaded.dir)
@@ -1428,6 +1438,104 @@ fn check_artifact_reproduction_inner(
             "runtime_len": runtime_len,
         }),
     ))
+}
+
+/// The profile that build.json declares, if it was built with the pinned solc.
+fn declared_profile(manifest: ClaimedManifest<'_>) -> ClaimStep<Profile> {
+    let profile = manifest.profile().map_err(|err| {
+        ClaimOutcome::fail_err("PROFILE_UNKNOWN", format!("{err:#}"), json!({ "evm": manifest.value()["evm"] }))
+    })?;
+
+    let claimed_solc = manifest.str("/tools/solc");
+    if claimed_solc != Some(solc::VERSION) {
+        return Err(ClaimOutcome::fail_err(
+            "SOLC_VERSION_MISMATCH",
+            format!(
+                "claimed build.json records solc `{}`, expected pinned `{}`",
+                claimed_solc.unwrap_or("missing"),
+                solc::VERSION
+            ),
+            json!({ "claimed_solc": claimed_solc, "expected_solc": solc::VERSION }),
+        ));
+    }
+    Ok(profile)
+}
+
+/// Compares the claimed bytecode with the reproduced. `compile_other` gives the runtime and creation code under the
+/// other profile, to tell a mislabeled profile from other bytes.
+fn check_bytecode(
+    loaded: &LoadedArtifactDir,
+    profile: Profile,
+    expected_runtime: &[u8],
+    expected_creation: &[u8],
+    compile_other: impl FnOnce(Profile) -> Option<(Vec<u8>, Vec<u8>)>,
+) -> ClaimStep<()> {
+    let claimed_runtime = loaded.runtime_bytes.as_deref();
+    let claimed_creation = loaded.creation_bytes.as_deref();
+    let runtime_matches = claimed_runtime == Some(expected_runtime);
+    let creation_matches = claimed_creation == Some(expected_creation);
+
+    if !runtime_matches || !creation_matches {
+        // Distinguish profile mislabeling (`PROFILE_MISMATCH`) from exchanged/patched bytecode.
+        let other_profile = match profile {
+            Profile::Default => Profile::Optimized,
+            Profile::Optimized => Profile::Default,
+        };
+        if let Some((other_runtime, other_creation)) = compile_other(other_profile)
+            && claimed_runtime == Some(other_runtime.as_slice())
+            && claimed_creation == Some(other_creation.as_slice())
+        {
+            return Err(ClaimOutcome::fail_err(
+                "PROFILE_MISMATCH",
+                format!(
+                    "claimed bytecode was compiled under the `{}` profile, not the `{}` profile declared in build.json",
+                    other_profile.name(),
+                    profile.name()
+                ),
+                json!({
+                    "declared_profile": profile.name(),
+                    "actual_matching_profile": other_profile.name(),
+                    "expected_runtime_bytes_sha256": sha256_hex(expected_runtime),
+                    "claimed_runtime_bytes_sha256": loaded.runtime_bytes_sha256,
+                }),
+            ));
+        }
+
+        if !runtime_matches {
+            let diff_offset = claimed_runtime.and_then(|c| first_diff_offset(expected_runtime, c));
+            return Err(ClaimOutcome::fail_err(
+                "RUNTIME_REPRODUCTION_MISMATCH",
+                format!(
+                    "claimed runtime.hex does not match pinned solc {} output under the `{}` profile",
+                    solc::VERSION,
+                    profile.name()
+                ),
+                json!({
+                    "profile": profile.name(),
+                    "expected_runtime_bytes_sha256": sha256_hex(expected_runtime),
+                    "claimed_runtime_bytes_sha256": loaded.runtime_bytes_sha256,
+                    "expected_len": expected_runtime.len(),
+                    "claimed_len": claimed_runtime.map(<[u8]>::len),
+                    "first_diff_offset": diff_offset,
+                }),
+            ));
+        }
+
+        return Err(ClaimOutcome::fail_err(
+            "CREATION_REPRODUCTION_MISMATCH",
+            format!(
+                "claimed creation.hex does not match pinned solc {} output under the `{}` profile",
+                solc::VERSION,
+                profile.name()
+            ),
+            json!({
+                "profile": profile.name(),
+                "expected_creation_bytes_sha256": sha256_hex(expected_creation),
+                "claimed_creation_bytes_sha256": loaded.creation_bytes_sha256,
+            }),
+        ));
+    }
+    Ok(())
 }
 
 /// Returns `true` iff `(fresh, profile)` lies inside the single-contract families proved by `verification/check.sh`
@@ -1844,17 +1952,6 @@ fn check_deployment(
     target: Option<&DeploymentTarget>,
     loaded: &LoadedArtifactDir,
     reproduced_runtime: Option<&[u8]>,
-) -> ClaimOutcome {
-    match check_deployment_inner(target, loaded, reproduced_runtime) {
-        Ok(outcome) => outcome,
-        Err(fail) => *fail,
-    }
-}
-
-fn check_deployment_inner(
-    target: Option<&DeploymentTarget>,
-    loaded: &LoadedArtifactDir,
-    reproduced_runtime: Option<&[u8]>,
 ) -> ClaimStep {
     let target = target.ok_or_else(|| {
         ClaimOutcome::unchecked_err(
@@ -1988,6 +2085,9 @@ pub fn format_human_summary(report: &VerifyReport) -> String {
         let claim = &report.claims[name];
         let code_tag = claim.code.as_deref().map_or_else(String::new, |c| format!(" [{c}]"));
         out.push_str(&format!("  {name:<27} {}{code_tag}: {}\n", claim.status.as_str(), claim.detail));
+        for line in program::summary_lines(&claim.details) {
+            out.push_str(&format!("      {line}\n"));
+        }
     }
     out
 }

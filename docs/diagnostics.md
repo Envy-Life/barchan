@@ -6,7 +6,7 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 
 ## Schemas
 
-`barchan` defines five versioned JSON schemas for developer and reviewer workflows:
+`barchan` defines six versioned JSON schemas for developer and reviewer workflows:
 
 | Schema | Producer / file | Purpose |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 | `barchan.watch-event/1` | `barchan watch --format json` | Newline-delimited JSON (NDJSON) stream, one object per build cycle |
 | `barchan.project/1` | `barchan.json` in a standalone author project | Standalone project manifest |
 | `barchan.portable-evidence/1` | `evidence.json` written by `barchan evidence --out <dir>` | Path-free portable evidence bundle with five canonical recomputable identities |
+| `barchan.portable-evidence/2` | The same for a `.barchan` program | The bundle of a program: `artifact_files`, `specification` (`{ "file", "sha256" }`, or `null` without a `SPEC`), `proof_files` (`null` without `--proof`) and the five identities |
 | `barchan.verification/1` | `barchan verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
 
 ---
@@ -70,7 +71,7 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `trace` of an item | `{ "build", "kind": "item", "crate", "mir_sha256", "proof", "reached_from" }`; see [Trace](#trace) |
 | `test`, `test-artifacts`, `test-deployments` | `{ "passed": integer, "failed": 0, "record"?: string }` |
 | `evidence` | `{ "bundle_dir", "evidence_json", "artifact_dir", "identities" }` |
-| `verify` | Full `barchan.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`) |
+| `verify` | Full `barchan.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`). [What the claims mean for a program](specifications.md#give-the-proof-to-a-reviewer) |
 | `doctor` | `{ "module", "checks": [{ "check", "ok": true }] }` |
 
 ---
@@ -224,7 +225,7 @@ Every envelope includes `verification_layer` so callers never conflate an unchec
 | `unchecked_translation` | boolean | `true` only for `translate`, which lowers a MIR export directly without checking any Rattle proof. |
 | `host_run` | boolean | `true` only when exported functions ran in Rattle's host interpreter (`test` on pure, wrapper or stateless contract-plan crates). |
 | `evm_test` | boolean | `true` only when bytecode was deployed and checked against an oracle on loopback Anvil. |
-| `lean_proof` | string | `"none"` for normal compiler/test subcommands; `"proved"` or `"unchecked"` when `barchan verify` succeeds (depending on whether `lean_runtime_proof` ran and passed or was skipped/outside the supported single-contract families). |
+| `lean_proof` | string | `"none"` for normal compiler/test subcommands; `"proved"` or `"unchecked"` when `barchan verify` succeeds (depending on whether `lean_runtime_proof` ran and passed, or was skipped, not supported or, for a program, without a proof). |
 | `lean_note` | string | Constant reminder: `"Lean proofs are run separately via `verification/check.sh` and cover only named verified runtimes in `docs/verification-claims.md`."` |
 
 Values set on success by command:
@@ -239,7 +240,7 @@ Values set on success by command:
 | `test` (pure, wrapper, stateless plan) | `true` | `false` | `true` | `true` | `"none"` |
 | `test` (stateful plan / multi-contract) | `true` | `false` | `false` | `true` | `"none"` |
 | `test-artifacts`, `test-deployments` | `false` | `false` | `false` | `true` | `"none"` |
-| `verify` | `true` | `false` | `false` | `false` (`deployment_check` compares installed runtime bytes rather than running an Anvil oracle matrix) | `"proved"` or `"unchecked"` |
+| `verify` | `true`, or `false` for a program without items | `false` | `false` | `false` (`deployment_check` compares installed runtime bytes rather than running an Anvil oracle matrix) | `"proved"` or `"unchecked"` |
 | Any failed command (`ok: false`) | `false` | `false` | `false` | `false` | `"none"` |
 
 ## Examples

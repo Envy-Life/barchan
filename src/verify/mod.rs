@@ -15,6 +15,9 @@
 //!    declared profile, distinguishing `PROFILE_MISMATCH` from runtime/creation/Yul/ABI/config mismatches.
 //! 6. `lean_runtime_proof`: execution of `verification/check.sh` with kernel replay and standard-axiom auditing.
 //! 7. `deployment_check`: byte-for-byte comparison against live `eth_getCode` bytecode on Anvil (or hex file).
+//!
+//! For a program (RFC 0033), claims 2 to 4 are about the Rattle items it imports, and `lean_runtime_proof` runs
+//! `verification/spec.sh` with the reviewer's own `SPEC`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -32,10 +35,12 @@ mod bundle;
 mod claims;
 mod identities;
 
-pub use bundle::{EVIDENCE_SCHEMA, EvidenceOptions, EvidenceResult, package_evidence};
+pub use bundle::{
+    EVIDENCE_SCHEMA, EvidenceOptions, EvidenceResult, PROGRAM_EVIDENCE_SCHEMA, SPEC_FILE, package_evidence,
+};
 pub use claims::{
     CLAIM_NAMES, ClaimOutcome, ClaimStatus, DeploymentTarget, VERIFICATION_SCHEMA, VerifyOptions, VerifyReport,
-    first_diff_offset, format_human_summary, parse_check_sh_mismatch, verify,
+    first_diff_offset, format_human_summary, parse_check_sh_mismatch, remove_old_report, verify,
 };
 pub use identities::{
     AbiEndpointIdentity, AbiIdentity, CanonicalIdentities, ConfigurationIdentity, LeanMirTranslation, MirLeanMapping,
@@ -93,23 +98,7 @@ impl LoadedArtifactDir {
     /// Reads every regular file in `dir` once, recording any non-regular entries (symlinks or subdirectories)
     /// without following symlinks, strictly parsing `build.json`, and hex-decoding bytecode files.
     pub(crate) fn load(dir: &Path) -> Result<Self> {
-        let mut files = BTreeMap::new();
-        let mut non_regular = Vec::new();
-
-        for entry in fs::read_dir(dir).with_context(|| format!("could not read {}", dir.display()))? {
-            let entry = entry.with_context(|| format!("could not read entry in {}", dir.display()))?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let ft = entry.file_type().with_context(|| format!("could not inspect {}", entry.path().display()))?;
-            if !ft.is_file() {
-                non_regular.push(name);
-                continue;
-            }
-            let path = entry.path();
-            let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
-            let sha256 = sha256_hex(&bytes);
-            files.insert(name, LoadedFile { bytes, sha256 });
-        }
-        non_regular.sort();
+        let (files, non_regular) = read_flat_dir(dir)?;
 
         let (manifest, manifest_err) = match files.get("build.json") {
             Some(f) => match wrapper::parse_strict_json(&f.bytes) {
@@ -167,6 +156,27 @@ impl LoadedArtifactDir {
     pub(crate) fn file_text(&self, name: &str) -> Option<&str> {
         self.files.get(name).and_then(|f| std::str::from_utf8(&f.bytes).ok())
     }
+}
+
+/// Reads every regular file in `dir` once, and names its other entries, without following symlinks.
+pub(crate) fn read_flat_dir(dir: &Path) -> Result<(BTreeMap<String, LoadedFile>, Vec<String>)> {
+    let mut files = BTreeMap::new();
+    let mut non_regular = Vec::new();
+    for entry in fs::read_dir(dir).with_context(|| format!("could not read {}", dir.display()))? {
+        let entry = entry.with_context(|| format!("could not read entry in {}", dir.display()))?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ft = entry.file_type().with_context(|| format!("could not inspect {}", entry.path().display()))?;
+        if !ft.is_file() {
+            non_regular.push(name);
+            continue;
+        }
+        let path = entry.path();
+        let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
+        let sha256 = sha256_hex(&bytes);
+        files.insert(name, LoadedFile { bytes, sha256 });
+    }
+    non_regular.sort();
+    Ok((files, non_regular))
 }
 
 pub(crate) fn decode_hex_file(bytes: &[u8], path: &Path) -> Result<Vec<u8>> {

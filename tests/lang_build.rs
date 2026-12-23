@@ -9,14 +9,13 @@ mod trace;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
 use barchan::artifacts::{self, sha256_hex};
 use barchan::lang::publish;
+use common::workspace::{Workspace, executable, files, proved_batch, publish_batch};
 
 const POLICY: &str = "\
 abstract contract Owned {
@@ -47,107 +46,13 @@ contract Gate is Owned {
 }
 ";
 
-/// Two projects, `vault` and `gate`, that import `shared/policy.barchan`, and a fake solc.
-struct Workspace {
-    dir: tempfile::TempDir,
-    solc: PathBuf,
-}
-
-impl Workspace {
-    fn new() -> Workspace {
-        let dir = tempfile::tempdir().unwrap();
-        let solc = fake_solc(dir.path());
-        let ws = Workspace { dir, solc };
-        ws.write("shared/policy.barchan", POLICY);
-        ws.write("vault/contract.barchan", VAULT);
-        ws.write("gate/contract.barchan", GATE);
-        ws
-    }
-
-    fn path(&self, rel: &str) -> PathBuf {
-        self.dir.path().join(rel)
-    }
-
-    fn write(&self, rel: &str, text: &str) {
-        let path = self.path(rel);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-    }
-
-    fn edit(&self, rel: &str, from: &str, to: &str) {
-        let text = fs::read_to_string(self.path(rel)).unwrap();
-        assert!(text.contains(from), "{rel} has no `{from}`");
-        self.write(rel, &text.replace(from, to));
-    }
-
-    fn run(&self, args: &[&str]) -> Output {
-        cli().args(args).env("BARCHAN_SOLC", &self.solc).current_dir(self.dir.path()).output().unwrap()
-    }
-
-    /// The whole JSON report of a command, and its exit status.
-    fn report(&self, args: &[&str]) -> (Value, Option<i32>) {
-        let out = self.run(&[&["--format", "json"], args].concat());
-        let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        (serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}{stderr}")), out.status.code())
-    }
-
-    /// The result of a command that succeeds.
-    fn ok(&self, args: &[&str]) -> Value {
-        let (v, code) = self.report(args);
-        assert_eq!(code, Some(0), "{args:?}: {v:#}");
-        v["result"].clone()
-    }
-
-    /// The diagnostic of a command that fails.
-    fn fails(&self, args: &[&str]) -> Value {
-        let (v, code) = self.report(args);
-        assert_ne!(code, Some(0), "{args:?} succeeded: {v:#}");
-        v["diagnostic"].clone()
-    }
-
-    /// What a command that succeeds prints for a person.
-    fn human(&self, args: &[&str]) -> String {
-        String::from_utf8(self.run(args).stdout).unwrap()
-    }
-}
-
-/// The CLI without the caller's tools, so a build that needs Bazel or Rattle fails.
-fn cli() -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_barchan"));
-    for var in ["ANVIL", "FORGE", "MODULE", "BAZEL_OUTPUT_BASE", "NO_CACHE"] {
-        cmd.env_remove(format!("BARCHAN_{var}"));
-    }
-    cmd.env("BARCHAN_BAZEL", "/nonexistent/bazel");
-    cmd
-}
-
-fn executable(path: &Path, script: &str) {
-    fs::write(path, script).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-}
-
-/// A solc whose bytecode is the digest of its input, for any file and object name.
-fn fake_solc(dir: &Path) -> PathBuf {
-    let path = dir.join("solc");
-    let script = r#"#!/bin/sh
-[ "$1" = --version ] && { echo "Version: 0.8.30+commit.73712a01.Linux.g++"; exit; }
-input=$(cat)
-file=$(printf '%s' "$input" | sed -n 's/.*"sources":{"\([^"]*\)".*/\1/p')
-object=$(printf '%s' "$input" | grep -o 'object \\"[A-Za-z0-9]*\\"' | head -n 1 | cut -d'"' -f2 | tr -d '\\')
-code=$(printf '%s' "$input" | sha256sum | cut -c1-64)
-printf '{"contracts":{"%s":{"%s":{"evm":{"bytecode":{"object":"60%s"},"deployedBytecode":{"object":"%s"}}}}}}' \
-  "$file" "$object" "$code" "$code"
-"#;
-    executable(&path, script);
-    path
-}
-
-fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    fs::read_dir(dir)
-        .unwrap()
-        .map(|e| e.unwrap())
-        .map(|e| (e.file_name().into_string().unwrap(), fs::read(e.path()).unwrap()))
-        .collect()
+/// Two projects, `vault` and `gate`, that import `shared/policy.barchan`.
+fn vault_and_gate() -> Workspace {
+    let ws = Workspace::new();
+    ws.write("shared/policy.barchan", POLICY);
+    ws.write("vault/contract.barchan", VAULT);
+    ws.write("gate/contract.barchan", GATE);
+    ws
 }
 
 fn write_all(dir: &Path, files: &BTreeMap<String, Vec<u8>>) {
@@ -200,52 +105,9 @@ fn translate_example(ws: &Workspace, name: &str) -> PathBuf {
     ws.path("out").join(name)
 }
 
-/// The examples `batch` and `batch_lib` in `ws`, and `batch` published there as the real build did: with the export and
-/// the proof record of `real-batch_lib.txt` and `real-batch-proof.json`, and bytecode from the fake solc.
-fn proved_batch(ws: &Workspace) -> PathBuf {
-    publish_batch(ws, |mir| mir).unwrap()
-}
-
-/// `proved_batch` with another export under the same proof record.
-fn publish_batch(ws: &Workspace, edit: impl Fn(String) -> String) -> anyhow::Result<PathBuf> {
-    for file in [
-        "batch/contract.barchan",
-        "batch/BUILD.bazel",
-        "batch_lib/BUILD.bazel",
-        "batch_lib/ledger.barchan",
-        "batch_lib/policy.barchan",
-        "batch_lib/src/lib.rt",
-        "batch_lib/proofs/Lib.antt",
-    ] {
-        let rel = format!("rattle/examples/{file}");
-        ws.write(&rel, &fs::read_to_string(common::repo(&rel)).unwrap());
-    }
-    ws.write("rattle/MODULE.bazel", "module(name = \"barchan\")\n");
-    let real = fs::read(common::fixture("lang/real-batch-proof.json")).unwrap();
-    let real: Value = serde_json::from_slice(&real).unwrap();
-    let text = common::text("lang/real-batch_lib");
-    assert_eq!(real["inputs"]["mir_export"]["sha256"], sha256_hex(text.as_bytes()), "one build made both fixtures");
-    let text = edit(text);
-    let export = barchan::mir::export::parse(&text).unwrap();
-    let program = publish::read(&ws.path("rattle/examples/batch")).unwrap();
-    let recorded = real["inputs"].as_object().unwrap().iter().filter(|(name, _)| *name != "mir_export");
-    let recorded = recorded.map(|(name, v)| (name.clone(), v["sha256"].as_str().unwrap().to_owned()));
-    let options = publish::Options {
-        program: &program,
-        name: "batch",
-        export: Some((&export, text.as_bytes())),
-        out_root: &ws.path("out"),
-        solc: &ws.solc,
-        profile: barchan::tools::solc::Profile::Default,
-        proof: real["proof"].clone(),
-        inputs: recorded.chain(publish::source_digests(&program.sources)).collect(),
-    };
-    Ok(publish::build(&options)?.dir)
-}
-
 #[test]
 fn an_item_free_program_builds_without_bazel_and_claims_no_proof() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let result = ws.ok(&["build", "vault"]);
     assert_eq!(result["proof_status"], "unproved");
     let dir = ws.path("out/vault");
@@ -299,7 +161,7 @@ fn an_item_free_program_builds_without_bazel_and_claims_no_proof() {
 
 #[test]
 fn moving_the_projects_changes_no_byte_and_no_output_holds_an_absolute_path() {
-    let (a, b) = (Workspace::new(), Workspace::new());
+    let (a, b) = (vault_and_gate(), vault_and_gate());
     a.ok(&["build", "vault"]);
     b.ok(&["build", "vault"]);
     let (first, second) = (files(&a.path("out/vault")), files(&b.path("out/vault")));
@@ -315,7 +177,7 @@ fn moving_the_projects_changes_no_byte_and_no_output_holds_an_absolute_path() {
 
 #[test]
 fn a_changed_file_is_rejected_even_with_its_digest_updated() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let dir = translate_example(&ws, "batch");
     let good = files(&dir);
     publish::published(&dir).unwrap();
@@ -350,7 +212,7 @@ fn a_changed_file_is_rejected_even_with_its_digest_updated() {
 
 #[test]
 fn a_resealed_source_edit_must_still_match_everything_derived_from_it() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     ws.ok(&["build", "vault"]);
     let dir = ws.path("out/vault");
     // Edit a source, and repair its own digest and every digest that covers it.
@@ -369,7 +231,7 @@ fn a_resealed_source_edit_must_still_match_everything_derived_from_it() {
 
 #[test]
 fn a_manifest_that_claims_more_than_the_build_shows_is_rejected() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     ws.ok(&["build", "vault"]);
     let vault = ws.path("out/vault");
     let batch = translate_example(&ws, "batch");
@@ -398,7 +260,7 @@ fn a_manifest_that_claims_more_than_the_build_shows_is_rejected() {
 
 #[test]
 fn a_directory_mixed_from_two_builds_is_rejected() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     ws.ok(&["build", "vault"]);
     let dir = ws.path("out/vault");
     let old = files(&dir);
@@ -424,7 +286,7 @@ fn a_directory_mixed_from_two_builds_is_rejected() {
 
 #[test]
 fn a_proved_build_reads_back_and_a_forged_proof_does_not() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let dir = proved_batch(&ws);
     publish::published(&dir).unwrap().check_reproduced(&ws.solc).unwrap();
     let good = common::manifest(&dir);
@@ -495,7 +357,7 @@ fn a_proved_build_reads_back_and_a_forged_proof_does_not() {
 /// another proof could tell, and the readers say that they made none.
 #[test]
 fn a_reader_says_that_it_did_not_check_the_recorded_proof_again() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let genuine = files(&proved_batch(&ws));
     fs::remove_dir_all(ws.path("out")).unwrap();
     let dir = publish_batch(&ws, |mir| {
@@ -527,7 +389,7 @@ fn a_reader_says_that_it_did_not_check_the_recorded_proof_again() {
 
 #[test]
 fn a_build_without_a_checked_proof_records_no_other_input() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     ws.ok(&["build", "vault"]);
     for dir in [ws.path("out/vault"), translate_example(&ws, "batch")] {
         let good = common::manifest(&dir);
@@ -545,7 +407,7 @@ fn a_build_without_a_checked_proof_records_no_other_input() {
 
 #[test]
 fn a_malformed_export_is_an_error_whatever_the_proof_claims() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let dir = proved_batch(&ws);
     // It decodes, but reads a local that nothing assigned.
     let text = String::from_utf8(files(&dir)["mir.txt"].clone()).unwrap();
@@ -564,7 +426,7 @@ fn a_malformed_export_is_an_error_whatever_the_proof_claims() {
 
 #[test]
 fn status_rejects_a_program_build_whose_claims_do_not_follow_from_its_sources() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     ws.ok(&["build", "vault"]);
     let dir = ws.path("out/vault");
     let good = common::manifest(&dir);
@@ -586,7 +448,7 @@ fn status_rejects_a_program_build_whose_claims_do_not_follow_from_its_sources() 
 
 #[test]
 fn a_standalone_crate_that_changes_while_it_is_staged_stops_the_build() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     ws.write("app/barchan.json", r#"{ "schema": "barchan.project/1", "name": "app" }"#);
     let program = "item twice(uint64) -> (uint256);\ncontract App { fn f(x: uint64) external pure -> uint256 { return twice(x); } }\n";
     ws.write("app/contract.barchan", program);
@@ -619,7 +481,7 @@ fn a_standalone_crate_that_changes_while_it_is_staged_stops_the_build() {
 
 #[test]
 fn status_covers_every_import_and_survives_broken_sources() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     assert_eq!(ws.ok(&["status", "vault"])["status"], "absent");
     ws.ok(&["build", "vault"]);
     let status = ws.ok(&["status", "vault"]);
@@ -640,7 +502,7 @@ fn status_covers_every_import_and_survives_broken_sources() {
 #[test]
 fn a_watch_snapshot_follows_imports_out_of_the_project() {
     use barchan::watch::{Snapshot, WatchTarget};
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let target = WatchTarget {
         root: ws.path("vault").canonicalize().unwrap(),
         standalone: false,
@@ -661,7 +523,7 @@ fn a_watch_snapshot_follows_imports_out_of_the_project() {
 
 #[test]
 fn a_directory_with_two_configurations_is_an_error() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     for other in ["CONTRACT", "EVM.json"] {
         fs::write(ws.path("vault").join(other), "{}").unwrap();
         for command in ["build", "check", "test"] {
@@ -677,20 +539,8 @@ fn a_directory_with_two_configurations_is_an_error() {
 
 #[test]
 fn commands_for_proved_contracts_refuse_a_program() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     ws.ok(&["build", "vault"]);
-    for args in [
-        &["evidence", "vault", "--out", "bundle"][..],
-        &["verify", "vault", "--evidence", "out/vault"],
-        // The artifacts alone are enough to refuse, whatever the project directory holds.
-        &["verify", "shared", "--evidence", "out/vault"],
-    ] {
-        let d = ws.fails(args);
-        assert_eq!(d["category"], "proof_failure", "{d:#}");
-        assert!(d["message"].as_str().unwrap().contains("is a program"), "{d:#}");
-        assert!(d["obligation"].as_str().unwrap().contains("the program's own functions"), "{d:#}");
-    }
-    assert!(!ws.path("bundle").exists());
     let d = ws.fails(&["test", "vault"]);
     assert!(d["message"].as_str().unwrap().contains("no independent model"), "{d:#}");
     let e = artifacts::published(&ws.path("out/vault")).err().expect("a program is not a plan").to_string();
@@ -699,7 +549,7 @@ fn commands_for_proved_contracts_refuse_a_program() {
 
 #[test]
 fn an_unproved_build_never_replaces_a_proved_one() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let (mir, example) = (common::fixture("lang/real-batch_lib.txt"), common::example_dir("batch"));
     let translate = ["translate", mir.to_str().unwrap(), "--program", example.to_str().unwrap()];
     for (name, args) in [("vault", &["build", "vault"][..]), ("batch", &translate)] {
@@ -722,7 +572,7 @@ fn an_unproved_build_never_replaces_a_proved_one() {
 
 #[test]
 fn a_program_never_replaces_a_proved_contract() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let dir = proved_batch(&ws);
     // It replaces its own proved build.
     proved_batch(&ws);
@@ -742,7 +592,7 @@ fn a_program_never_replaces_a_proved_contract() {
 
 #[test]
 fn a_directory_that_cannot_name_a_build_is_a_config_error() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     fs::remove_file(&ws.solc).unwrap();
     for name in ["my app", "_x"] {
         ws.write(&format!("{name}/contract.barchan"), "contract C { fn f() external pure {} }\n");
@@ -761,7 +611,7 @@ fn a_directory_that_cannot_name_a_build_is_a_config_error() {
 
 #[test]
 fn check_reports_what_runs_and_locates_errors_without_tools() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     fs::remove_file(&ws.solc).unwrap();
     let result = ws.ok(&["check", "vault"]);
     assert_eq!(endpoint(&result, "add")["implementation"]["function"], "Vault.add");
@@ -779,7 +629,7 @@ fn check_reports_what_runs_and_locates_errors_without_tools() {
 
 #[test]
 fn both_examples_share_one_export_and_keep_their_own_names() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     for name in ["batch", "batch_alt"] {
         let dir = translate_example(&ws, name);
         let m = common::manifest(&dir);
@@ -806,7 +656,7 @@ fn both_examples_share_one_export_and_keep_their_own_names() {
 
 #[test]
 fn an_item_must_match_the_export_at_its_declaration() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let mir = common::fixture("lang/real-batch_lib.txt");
     let program = |item: &str, call: &str| {
         format!(
@@ -836,7 +686,7 @@ fn an_item_must_match_the_export_at_its_declaration() {
 
 #[test]
 fn an_item_crate_behind_a_link_is_an_error_before_any_proof() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     proved_batch(&ws);
     let example = "rattle/examples/batch";
     std::os::unix::fs::symlink("batch_lib", ws.path("rattle/examples/linked")).unwrap();
@@ -848,7 +698,7 @@ fn an_item_crate_behind_a_link_is_an_error_before_any_proof() {
 
 #[test]
 fn a_standalone_project_builds_with_an_import_from_a_sibling() {
-    let ws = Workspace::new();
+    let ws = vault_and_gate();
     let manifest = r#"{ "schema": "barchan.project/1", "name": "my_vault", "out": "artifacts" }"#;
     ws.write("vault/barchan.json", manifest);
     ws.ok(&["build", "vault"]);
@@ -870,7 +720,7 @@ fn a_standalone_project_builds_with_an_import_from_a_sibling() {
 #[test]
 #[ignore = "needs BARCHAN_SOLC"]
 fn the_pinned_solc_compiles_and_reproduces_every_program() {
-    let mut ws = Workspace::new();
+    let mut ws = vault_and_gate();
     ws.solc = PathBuf::from(std::env::var("BARCHAN_SOLC").expect("BARCHAN_SOLC"));
     let mut dirs = vec![translate_example(&ws, "batch"), translate_example(&ws, "batch_alt")];
     for name in ["vault", "gate"] {
