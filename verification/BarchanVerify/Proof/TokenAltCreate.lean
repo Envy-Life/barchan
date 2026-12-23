@@ -1,5 +1,6 @@
 import BarchanVerify.TokenAltCreateBytes
 import BarchanVerify.Proof.TokenAltCorrect
+import BarchanVerify.Proof.TokenCreate
 import BarchanVerify.Proof.Ledger
 import BarchanVerify.Proof.DecodeTree
 
@@ -153,19 +154,14 @@ theorem create_ok (call : Call) (σ : Storage) (args : List UInt8) (hv : call.va
 
 /-! ## The theorem -/
 
-theorem runTx_of {code : List UInt8} {call : Call} {σ : Storage} {f : Frame} {n F : Nat}
-    (h : Halts code (jumpdests code) call n (State.init σ) f) (hF : n ≤ F) :
-    runTx F code call σ =
-      match f.halt with
-      | .ret d => .ok d f.storage f.logs
-      | .revert d => .revert d
-      | h => .failed h := by
-  unfold runTx
-  rw [run_eq h hF]
-  rfl
-
-theorem word_bound (l : List UInt8) (h : l.length ≤ 32) : beNat l < 2 ^ 256 :=
-  Nat.lt_of_lt_of_le (beNat_lt l) (Nat.le_trans (Nat.pow_le_pow_right (by decide : 256 > 0) h) (by decide))
+/-- The default-profile constructor takes these paths. -/
+theorem tokenAlt_createPaths : TokenCreate.TokenCreatePaths Runtimes.tokenAltCreation Runtimes.tokenAlt rootsAlt where
+  value_revert := create_value_revert
+  length_revert := create_length_revert
+  wide_revert := create_wide_revert
+  zero_revert := create_zero_revert
+  ok call σ args hv hl hw hz := by
+    simpa [Event.toLog, balSlot, entry, pad, word, rootsAlt] using create_ok call σ args hv hl hw hz
 
 /-- **Creation.** The `token_alt` creation bytes with constructor arguments `args` appended perform
 the specified deployment at `rootsAlt = ⟨7, 3, 5⟩` for every call value, hash function and
@@ -173,34 +169,8 @@ storage. -/
 theorem tokenAlt_create (call : Call) (σ : Storage) (args : List UInt8) (F : Nat) (hF : 200 ≤ F)
     (ha : args.length < 2 ^ 255) :
     create F (Runtimes.tokenAltCreation ++ args) call σ =
-      Spec.Token.deploy call.keccak rootsAlt call.address Runtimes.tokenAlt call.value.toNat args σ := by
-  unfold create Spec.Token.deploy Spec.Token.deployArgs
-  by_cases hv : call.value ≠ 0#256
-  · rw [runTx_of (create_value_revert { call with calldata := [] } σ args hv) hF]
-    have hv' : call.value.toNat ≠ 0 := fun h => hv (BitVec.eq_of_toNat_eq (by simp [h]))
-    simp [hv']
-  replace hv : call.value = 0#256 := Classical.not_not.mp hv
-  have hv' : call.value.toNat = 0 := by simp [hv]
-  simp only [hv', ne_eq, not_true_eq_false, if_false]
-  by_cases hl : args.length ≠ 64
-  · rw [runTx_of (create_length_revert { call with calldata := [] } σ args hv hl ha) hF]
-    simp [hl]
-  replace hl : args.length = 64 := Classical.not_not.mp hl
-  have hH := word_bound (args.take 32) (List.length_take_le _ _)
-  have hS : beNat (args.drop 32) < 2 ^ 256 := word_bound _ (by simp [hl])
-  have hd : (args.drop 32).take 32 = args.drop 32 := List.take_of_length_le (by simp [hl])
-  by_cases hw : ¬ beNat (args.take 32) < 2 ^ 160
-  · rw [runTx_of (create_wide_revert { call with calldata := [] } σ args hv hl hH (by omega)) hF]
-    simp [hl, hw]
-  replace hw : beNat (args.take 32) < 2 ^ 160 := Classical.not_not.mp hw
-  by_cases hz : beNat (args.take 32) = 0
-  · rw [runTx_of (create_zero_revert { call with calldata := [] } σ args hv hl hz) hF]
-    simp [hl, hz, Spec.Ledger.create]
-  rw [runTx_of (create_ok { call with calldata := [] } σ args hv hl hw hz) hF]
-  have hno : ¬ 115792089237316195423570985008687907853269984665640564039457584007913129639936 ≤
-      beNat (args.drop 32) := by omega
-  simp [hl, hw, hz, hd, hno, Spec.Ledger.create, Spec.Ledger.wordLimit, Event.toLog, balSlot, entry,
-    pad, word, rootsAlt]
+      Spec.Token.deploy call.keccak rootsAlt call.address Runtimes.tokenAlt call.value.toNat args σ :=
+  tokenAlt_createPaths.create call σ args F hF ha
 
 /-! ## From creation to any sequence of calls -/
 

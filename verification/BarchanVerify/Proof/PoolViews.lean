@@ -49,15 +49,15 @@ def knownSelector (s : Nat) : Prop :=
 
 /-! ## Helpers for `runXTx` and `runMTx` -/
 
-private theorem zero_word_eq : (0 : Word) = W 0 := rfl
+theorem zero_word_eq : (0 : Word) = W 0 := rfl
 
-private theorem runXTx_of_xp_view {fuel n : Nat} (hfuel : n ≤ fuel) {call : Call} {env : Env}
+private theorem runXTx_of_xp_view {rt : List UInt8} {fuel n : Nat} (hfuel : n ≤ fuel) {call : Call} {env : Env}
     {σ : Storage} {P_ok : Prop} [Decidable P_ok] {retData : List UInt8}
-    (hxp : XP P PD call env n (XState.init σ) (fun f =>
+    (hxp : XP rt (jumpdests rt) call env n (XState.init σ) (fun f =>
       f.calls = [] ∧
       if P_ok then f = ⟨.ret retData, σ, [], []⟩
       else f.halt = .revert [] ∧ f.storage = σ ∧ f.logs = [])) :
-    runXTx fuel Runtimes.pool call env σ =
+    runXTx fuel rt call env σ =
       if P_ok then .ok retData σ [] [] else .revert [] := by
   have h := (hxp fuel hfuel).2
   unfold runXTx xrun
@@ -66,11 +66,13 @@ private theorem runXTx_of_xp_view {fuel n : Nat} (hfuel : n ≤ fuel) {call : Ca
   · rw [if_pos hok] at h ⊢; rw [h]
   · rw [if_neg hok] at h ⊢; rw [h.1]
 
-private theorem lift_xp_view_mtx {d fuel calleeFuel n : Nat} (hfuel : n ≤ fuel)
+/-- A view path that issues no call lifts from one frame to a transaction of the multi-contract
+model, for any runtime `rt`. -/
+theorem lift_xp_view_mtx {rt : List UInt8} {d fuel calleeFuel n : Nat} (hfuel : n ≤ fuel)
     {code : Addr → List UInt8} {call : Call} {gas : List CallRecord → Nat → Word}
     {world₀ : Addr → Storage} {P_ok : Prop} [Decidable P_ok] {retData : List UInt8}
-    (hcode : code call.address = Runtimes.pool)
-    (hxp : XP P PD call (worldEnv d code call gas calleeFuel world₀) n
+    (hcode : code call.address = rt)
+    (hxp : XP rt (jumpdests rt) call (worldEnv d code call gas calleeFuel world₀) n
       (XState.init (world₀ call.address)) (fun f =>
         f.calls = [] ∧
         if P_ok then f = ⟨.ret retData, world₀ call.address, [], []⟩
@@ -84,10 +86,12 @@ private theorem lift_xp_view_mtx {d fuel calleeFuel n : Nat} (hfuel : n ≤ fuel
   rw [hbridge, hcode, runXTx_of_xp_view hfuel hxp]
   by_cases h : P_ok <;> simp [h, updWorld_self]
 
-private theorem lift_xp_revert_mtx {d fuel calleeFuel n : Nat} (hfuel : n ≤ fuel)
+/-- A path that reverts without issuing a call lifts to a reverted transaction of the multi-contract
+model, for any runtime `rt`. -/
+theorem lift_xp_revert_mtx {rt : List UInt8} {d fuel calleeFuel n : Nat} (hfuel : n ≤ fuel)
     {code : Addr → List UInt8} {call : Call} {gas : List CallRecord → Nat → Word}
-    {world₀ : Addr → Storage} (hcode : code call.address = Runtimes.pool)
-    (hxp : XP P PD call (worldEnv d code call gas calleeFuel world₀) n
+    {world₀ : Addr → Storage} (hcode : code call.address = rt)
+    (hxp : XP rt (jumpdests rt) call (worldEnv d code call gas calleeFuel world₀) n
       (XState.init (world₀ call.address)) (fun f => f.halt = .revert [] ∧ f.calls = [])) :
     runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] := by
   have h := hxp fuel hfuel
@@ -313,13 +317,10 @@ theorem sharesOf_mtx (d fuel calleeFuel : Nat) (hfuel : 200 ≤ fuel)
 
 /-! ## 6. General dispatch and malformed-calldata reverts -/
 
-/-- Any call to `Runtimes.pool` with nonzero ETH value reverts immediately with no calls. -/
-theorem pool_value_revert_mtx (d fuel calleeFuel : Nat) (hfuel : 200 ≤ fuel)
-    (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
-    (world₀ : Addr → Storage)
-    (hcode : code call.address = Runtimes.pool) (hval : call.value ≠ 0) :
-    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] := by
-  refine lift_xp_revert_mtx hfuel hcode ?_
+/-- Every path of a call with nonzero ETH value reverts with no calls. -/
+theorem pool_value_revert_run (call : Call) (env : Env) (σ : Storage)
+    (hval : call.value ≠ 0) :
+    XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
   have hval' : call.value.toNat ≠ 0 := fun h => hval (BitVec.eq_of_toNat_eq (by simpa using h))
   have hvlt : call.value.toNat < 2 ^ 256 := call.value.isLt
   generalize hv : call.value.toNat = v at hval' hvlt
@@ -327,27 +328,53 @@ theorem pool_value_revert_mtx (d fuel calleeFuel : Nat) (hfuel : 200 ≤ fuel)
   unfold XState.init State.init
   pgo [hvW] using exact ⟨rfl, rfl⟩
 
+/-- Any call to `Runtimes.pool` with nonzero ETH value reverts immediately with no calls. -/
+theorem pool_value_revert_mtx (d fuel calleeFuel : Nat) (hfuel : 200 ≤ fuel)
+    (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
+    (world₀ : Addr → Storage)
+    (hcode : code call.address = Runtimes.pool) (hval : call.value ≠ 0) :
+    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] :=
+  lift_xp_revert_mtx hfuel hcode (pool_value_revert_run call _ _ hval)
+
+/-- Every path of a call with an unknown selector reverts with no calls. -/
+theorem pool_unknown_selector_revert_run (call : Call) (env : Env) (σ : Storage)
+    (hunk : ¬ knownSelector SEL) :
+    XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
+  have hw0 := TokenAbi.window_lt call.calldata 0
+  unfold knownSelector at hunk
+  unfold XState.init State.init
+  pgo using exact ⟨rfl, rfl⟩
+
 /-- Any call to `Runtimes.pool` whose selector is not one of the 10 known selectors reverts with no
 external calls. -/
 theorem pool_unknown_selector_revert_mtx (d fuel calleeFuel : Nat) (hfuel : 200 ≤ fuel)
     (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage)
     (hcode : code call.address = Runtimes.pool) (hunk : ¬ knownSelector SEL) :
-    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] := by
-  refine lift_xp_revert_mtx hfuel hcode ?_
-  have hw0 := TokenAbi.window_lt call.calldata 0
-  unfold knownSelector at hunk
-  unfold XState.init State.init
-  pgo using exact ⟨rfl, rfl⟩
+    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] :=
+  lift_xp_revert_mtx hfuel hcode (pool_unknown_selector_revert_run call _ _ hunk)
 
 /-! ### Wrong-calldata-length reverts for the 5 mutating endpoints -/
+
+/-- Every path of `swapXForY` with a wrong calldata length reverts with no calls. -/
+theorem swapXForY_bad_len_revert_run (call : Call) (env : Env) (σ : Storage)
+    (hsel : SEL = 0xc7f8a78d) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 68) :
+    XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
+  have hw0 := TokenAbi.window_lt call.calldata 0
+  unfold XState.init State.init
+  pgo using exact ⟨rfl, rfl⟩
 
 theorem swapXForY_bad_len_revert_mtx (d fuel calleeFuel : Nat) (hfuel : 200 ≤ fuel)
     (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage) (hcode : code call.address = Runtimes.pool)
     (hsel : SEL = 0xc7f8a78d) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 68) :
-    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] := by
-  refine lift_xp_revert_mtx hfuel hcode ?_
+    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] :=
+  lift_xp_revert_mtx hfuel hcode (swapXForY_bad_len_revert_run call _ _ hsel hcd hlen)
+
+/-- Every path of `swapYForX` with a wrong calldata length reverts with no calls. -/
+theorem swapYForX_bad_len_revert_run (call : Call) (env : Env) (σ : Storage)
+    (hsel : SEL = 0x31018339) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 68) :
+    XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
   pgo using exact ⟨rfl, rfl⟩
@@ -356,8 +383,13 @@ theorem swapYForX_bad_len_revert_mtx (d fuel calleeFuel : Nat) (hfuel : 200 ≤ 
     (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage) (hcode : code call.address = Runtimes.pool)
     (hsel : SEL = 0x31018339) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 68) :
-    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] := by
-  refine lift_xp_revert_mtx hfuel hcode ?_
+    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] :=
+  lift_xp_revert_mtx hfuel hcode (swapYForX_bad_len_revert_run call _ _ hsel hcd hlen)
+
+/-- Every path of `seed` with a wrong calldata length reverts with no calls. -/
+theorem seed_bad_len_revert_run (call : Call) (env : Env) (σ : Storage)
+    (hsel : SEL = 0x166a00e4) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 68) :
+    XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
   pgo using exact ⟨rfl, rfl⟩
@@ -366,8 +398,13 @@ theorem seed_bad_len_revert_mtx (d fuel calleeFuel : Nat) (hfuel : 200 ≤ fuel)
     (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage) (hcode : code call.address = Runtimes.pool)
     (hsel : SEL = 0x166a00e4) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 68) :
-    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] := by
-  refine lift_xp_revert_mtx hfuel hcode ?_
+    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] :=
+  lift_xp_revert_mtx hfuel hcode (seed_bad_len_revert_run call _ _ hsel hcd hlen)
+
+/-- Every path of `addLiquidity` with a wrong calldata length reverts with no calls. -/
+theorem addLiquidity_bad_len_revert_run (call : Call) (env : Env) (σ : Storage)
+    (hsel : SEL = 0x422f1043) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 100) :
+    XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
   pgo using exact ⟨rfl, rfl⟩
@@ -376,8 +413,13 @@ theorem addLiquidity_bad_len_revert_mtx (d fuel calleeFuel : Nat) (hfuel : 200 �
     (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage) (hcode : code call.address = Runtimes.pool)
     (hsel : SEL = 0x422f1043) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 100) :
-    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] := by
-  refine lift_xp_revert_mtx hfuel hcode ?_
+    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] :=
+  lift_xp_revert_mtx hfuel hcode (addLiquidity_bad_len_revert_run call _ _ hsel hcd hlen)
+
+/-- Every path of `removeLiquidity` with a wrong calldata length reverts with no calls. -/
+theorem removeLiquidity_bad_len_revert_run (call : Call) (env : Env) (σ : Storage)
+    (hsel : SEL = 0x857620e1) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 100) :
+    XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
   pgo using exact ⟨rfl, rfl⟩
@@ -386,13 +428,72 @@ theorem removeLiquidity_bad_len_revert_mtx (d fuel calleeFuel : Nat) (hfuel : 20
     (code : Addr → List UInt8) (call : Call) (gas : List CallRecord → Nat → Word)
     (world₀ : Addr → Storage) (hcode : code call.address = Runtimes.pool)
     (hsel : SEL = 0x857620e1) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 100) :
-    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] := by
-  refine lift_xp_revert_mtx hfuel hcode ?_
-  have hw0 := TokenAbi.window_lt call.calldata 0
-  unfold XState.init State.init
-  pgo using exact ⟨rfl, rfl⟩
+    runMTx (d + 1) code call gas fuel calleeFuel world₀ = .revert [] :=
+  lift_xp_revert_mtx hfuel hcode (removeLiquidity_bad_len_revert_run call _ _ hsel hcd hlen)
 
-/-! ## 7. ABI calldata encoders for the 5 views -/
+/-! ## 7. The same obligations for any runtime -/
+
+/-- Every path of the five views and of every call the dispatcher or an endpoint's length check
+rejects, in the runtime `rt`, within 200 instructions. A proof for new pool bytes discharges these
+twelve fields; `lift_xp_view_mtx` and `lift_xp_revert_mtx` carry each one to `runMTx`. -/
+structure ViewPaths (rt : List UInt8) : Prop where
+  tokenX : ∀ (call : Call) (env : Env) (σ : Storage), SEL = 0x16dc165b → LEN < 2 ^ 256 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f =>
+      f.calls = [] ∧
+      if call.value = 0 ∧ LEN = 4 ∧ (σ (W 0)).toNat < 2 ^ 160
+      then f = ⟨.ret (toBytes (σ (W 0))), σ, [], []⟩
+      else f.halt = .revert [] ∧ f.storage = σ ∧ f.logs = [])
+  tokenY : ∀ (call : Call) (env : Env) (σ : Storage), SEL = 0xb7d19fc4 → LEN < 2 ^ 256 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f =>
+      f.calls = [] ∧
+      if call.value = 0 ∧ LEN = 4 ∧ (σ (W 1)).toNat < 2 ^ 160
+      then f = ⟨.ret (toBytes (σ (W 1))), σ, [], []⟩
+      else f.halt = .revert [] ∧ f.storage = σ ∧ f.logs = [])
+  reserves : ∀ (call : Call) (env : Env) (σ : Storage), SEL = 0x75172a8b → LEN < 2 ^ 256 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f =>
+      f.calls = [] ∧
+      if call.value = 0 ∧ LEN = 4
+      then f = ⟨.ret (toBytes (σ (W 2)) ++ toBytes (σ (W 3))), σ, [], []⟩
+      else f.halt = .revert [] ∧ f.storage = σ ∧ f.logs = [])
+  totalShares : ∀ (call : Call) (env : Env) (σ : Storage), SEL = 0x3a98ef39 → LEN < 2 ^ 256 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f =>
+      f.calls = [] ∧
+      if call.value = 0 ∧ LEN = 4
+      then f = ⟨.ret (toBytes (σ (W 4))), σ, [], []⟩
+      else f.halt = .revert [] ∧ f.storage = σ ∧ f.logs = [])
+  sharesOf : ∀ (call : Call) (env : Env) (σ : Storage), SEL = 0xf5eb42dc → LEN < 2 ^ 256 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f =>
+      f.calls = [] ∧
+      if call.value = 0 ∧ LEN = 36 ∧ A0 < 2 ^ 160
+      then f = ⟨.ret (toBytes (σ (shareSlot call.keccak A0))), σ, [], []⟩
+      else f.halt = .revert [] ∧ f.storage = σ ∧ f.logs = [])
+  value_revert : ∀ (call : Call) (env : Env) (σ : Storage), call.value ≠ 0 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = [])
+  unknown_selector : ∀ (call : Call) (env : Env) (σ : Storage), ¬ knownSelector SEL →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = [])
+  swapXForY_bad_len : ∀ (call : Call) (env : Env) (σ : Storage),
+    SEL = 0xc7f8a78d → LEN < 2 ^ 256 → LEN ≠ 68 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = [])
+  swapYForX_bad_len : ∀ (call : Call) (env : Env) (σ : Storage),
+    SEL = 0x31018339 → LEN < 2 ^ 256 → LEN ≠ 68 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = [])
+  seed_bad_len : ∀ (call : Call) (env : Env) (σ : Storage),
+    SEL = 0x166a00e4 → LEN < 2 ^ 256 → LEN ≠ 68 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = [])
+  addLiquidity_bad_len : ∀ (call : Call) (env : Env) (σ : Storage),
+    SEL = 0x422f1043 → LEN < 2 ^ 256 → LEN ≠ 100 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = [])
+  removeLiquidity_bad_len : ∀ (call : Call) (env : Env) (σ : Storage),
+    SEL = 0x857620e1 → LEN < 2 ^ 256 → LEN ≠ 100 →
+    XP rt (jumpdests rt) call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = [])
+
+/-- `Runtimes.pool` satisfies every view and rejection obligation. -/
+theorem pool_viewPaths : ViewPaths Runtimes.pool :=
+  ⟨tokenX_run, tokenY_run, reserves_run, totalShares_run, sharesOf_run, pool_value_revert_run,
+   pool_unknown_selector_revert_run, swapXForY_bad_len_revert_run, swapYForX_bad_len_revert_run,
+   seed_bad_len_revert_run, addLiquidity_bad_len_revert_run, removeLiquidity_bad_len_revert_run⟩
+
+/-! ## 8. ABI calldata encoders for the 5 views -/
 
 /-- ABI calldata for `tokenX()`. -/
 def tokenXCalldata : List UInt8 := [0x16, 0xdc, 0x16, 0x5b]

@@ -170,7 +170,7 @@ theorem removeCalldata_arg2 {s minX minY : Nat} (hy : minY < 2 ^ 256) :
 theorem mul_div_le {s total r : Nat} (hs : s ≤ total) : s * r / total ≤ r :=
   Nat.div_le_of_le_mul (Nat.mul_le_mul_right r hs)
 
-private theorem keccak_shareSlot (call : Call) :
+theorem keccak_shareSlot (call : Call) :
     call.keccak (toBytes (BitVec.ofNat 256 call.caller.toNat) ++ toBytes (5#256 : Word)) =
       shareSlot call.keccak call.caller.toNat := rfl
 
@@ -319,9 +319,27 @@ theorem remove_run_phases (call : Call) (env : Env) (σ : Storage) (p : XFrame �
   rw [List.append_assoc] at key
   exact key
 
+/-! ## Consequences of `RemovePhases`, for any runtime -/
+
+/-- Every path of `removeLiquidity` in `code`, within 5000 instructions: the run reverts in one of the
+three phases of `RemoveRevertPhase`, or succeeds in `removeFrame`. This is the only fact about `removeLiquidity` that
+depends on the bytes of a runtime. The theorems below derive the rest from it. -/
+def RemovePhases (code : List UInt8) : Prop :=
+  ∀ (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop) (tx ty rx ry total owned : Nat),
+    SEL = 0x857620e1 → LEN = 100 → EnvWF env → σ (W 0) = W tx → σ (W 1) = W ty → σ (W 2) = W rx →
+    σ (W 3) = W ry → σ (W 4) = W total → σ (shareSlot call.keccak call.caller.toNat) = W owned →
+    tx < 2 ^ 160 → ty < 2 ^ 160 → rx ≤ CAP → ry ≤ CAP → total ≤ CAP → owned ≤ total →
+    shareSlot call.keccak call.caller.toNat ≠ W 0 → shareSlot call.keccak call.caller.toNat ≠ W 1 →
+    (∀ st l c, RemoveRevertPhase call env tx ty rx ry total owned A0 A1 A2 c →
+      p ⟨.revert [], st, l, c⟩) →
+    (RemoveOk call env tx ty rx ry total owned A0 A1 A2 →
+      p (removeFrame call env σ tx ty rx ry total owned A0)) →
+    XP code (jumpdests code) call env 5000 (XState.init σ) p
+
 /-- Every path of `removeLiquidity`, tracking the exact prefix of external calls issued along
 revert paths. -/
-theorem remove_run_calls (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
+theorem RemovePhases.run_calls {code : List UInt8} (hcodeRuns : RemovePhases code)
+    (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (tx ty rx ry total owned : Nat)
     (hsel : SEL = 0x857620e1) (hlen : LEN = 100) (hwf : EnvWF env)
     (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
@@ -334,13 +352,14 @@ theorem remove_run_calls (call : Call) (env : Env) (σ : Storage) (p : XFrame �
       RemoveCalls call tx ty rx ry total A0 c → p ⟨.revert [], st, l, c⟩)
     (hok : RemoveOk call env tx ty rx ry total owned A0 A1 A2 →
       p (removeFrame call env σ tx ty rx ry total owned A0)) :
-    XP P PD call env 5000 (XState.init σ) p :=
-  remove_run_phases call env σ p tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5
+    XP code (jumpdests code) call env 5000 (XState.init σ) p :=
+  hcodeRuns call env σ p tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5
     htx hty hrx hry htot hown hslot0 hslot1
     (fun st l c hp => hrev st l c hp.not_ok hp.calls) hok
 
 /-- Every path of `removeLiquidity`. -/
-theorem remove_run (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
+theorem RemovePhases.run {code : List UInt8} (hcodeRuns : RemovePhases code)
+    (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop)
     (tx ty rx ry total owned : Nat)
     (hsel : SEL = 0x857620e1) (hlen : LEN = 100) (hwf : EnvWF env)
     (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
@@ -352,10 +371,97 @@ theorem remove_run (call : Call) (env : Env) (σ : Storage) (p : XFrame → Prop
     (hrev : ∀ st l c, ¬ RemoveOk call env tx ty rx ry total owned A0 A1 A2 → p ⟨.revert [], st, l, c⟩)
     (hok : RemoveOk call env tx ty rx ry total owned A0 A1 A2 →
       p (removeFrame call env σ tx ty rx ry total owned A0)) :
-    XP P PD call env 5000 (XState.init σ) p :=
-  remove_run_calls call env σ p tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5
+    XP code (jumpdests code) call env 5000 (XState.init σ) p :=
+  hcodeRuns.run_calls call env σ p tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5
     htx hty hrx hry htot hown hslot0 hslot1
     (fun st l c hns _ => hrev st l c hns) hok
+
+/-- `removeLiquidity` commits `removeFrame` exactly when `RemoveOk` holds, and otherwise reverts
+with empty data. -/
+theorem RemovePhases.correct {code : List UInt8} (hcodeRuns : RemovePhases code)
+    (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
+    (σ : Storage) (tx ty rx ry total owned : Nat)
+    (hsel : SEL = 0x857620e1) (hlen : LEN = 100) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
+    (hs4 : σ (W 4) = W total) (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160)
+    (hrx : rx ≤ CAP) (hry : ry ≤ CAP) (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
+    runXTx fuel code call env σ =
+      if RemoveOk call env tx ty rx ry total owned A0 A1 A2
+      then frameTx (removeFrame call env σ tx ty rx ry total owned A0)
+      else .revert [] :=
+  hcodeRuns.run call env σ (fun f => frameTx f = _) tx ty rx ry total owned hsel hlen hwf
+    hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1
+    (fun _ _ _ hn => by simp [frameTx, if_neg hn]) (fun h => by simp [if_pos h]) fuel hfuel
+
+/-- Every `removeLiquidity` run issues only a prefix of `[payX, payY]`. -/
+theorem RemovePhases.calls {code : List UInt8} (hcodeRuns : RemovePhases code)
+    (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
+    (σ : Storage) (tx ty rx ry total owned : Nat)
+    (hsel : SEL = 0x857620e1) (hlen : LEN = 100) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
+    (hs4 : σ (W 4) = W total) (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160)
+    (hrx : rx ≤ CAP) (hry : ry ≤ CAP) (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
+    RemoveCalls call tx ty rx ry total A0 (xrun fuel code call env σ).calls :=
+  hcodeRuns.run_calls call env σ (fun f => RemoveCalls call tx ty rx ry total A0 f.calls)
+    tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown
+    hslot0 hslot1 (fun _ _ _ _ hc => hc) (fun _ => Or.inr (Or.inr rfl)) fuel hfuel
+
+/-- Every call issued during `removeLiquidity` targets either token X (`addr tx`) or token Y
+(`addr ty`). -/
+theorem RemovePhases.callees {code : List UInt8} (hcodeRuns : RemovePhases code)
+    (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
+    (σ : Storage) (tx ty rx ry total owned : Nat)
+    (hsel : SEL = 0x857620e1) (hlen : LEN = 100) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
+    (hs4 : σ (W 4) = W total) (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160)
+    (hrx : rx ≤ CAP) (hry : ry ≤ CAP) (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
+    ∀ r ∈ (xrun fuel code call env σ).calls, r.callee = addr tx ∨ r.callee = addr ty :=
+  (hcodeRuns.calls fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf
+    hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1).callees
+
+/-- When `removeLiquidity` has zero value, admitted amounts, a succeeding first payment call, and
+code at token Y, the outer frame issues both `payX` and `payY` regardless of whether `payY`
+succeeds or reverts. -/
+theorem RemovePhases.calls_both {code : List UInt8} (hcodeRuns : RemovePhases code)
+    (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
+    (σ : Storage) (tx ty rx ry total owned : Nat)
+    (hsel : SEL = 0x857620e1) (hlen : LEN = 100) (hwf : EnvWF env)
+    (hs0 : σ (W 0) = W tx) (hs1 : σ (W 1) = W ty) (hs2 : σ (W 2) = W rx) (hs3 : σ (W 3) = W ry)
+    (hs4 : σ (W 4) = W total) (hs5 : σ (shareSlot call.keccak call.caller.toNat) = W owned)
+    (htx : tx < 2 ^ 160) (hty : ty < 2 ^ 160)
+    (hrx : rx ≤ CAP) (hry : ry ≤ CAP) (htot : total ≤ CAP) (hown : owned ≤ total)
+    (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
+    (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1)
+    (hval : call.value = 0) (hadm : RemoveAdmits rx ry total owned A0 A1 A2)
+    (hpayX : Answers env [] tx (payCall tx call.caller (A0 * rx / total)))
+    (hcode : env.codeSize [payCall tx call.caller (A0 * rx / total)] (addr ty) ≠ 0) :
+    (xrun fuel code call env σ).calls =
+      [payCall tx call.caller (A0 * rx / total), payCall ty call.caller (A0 * ry / total)] := by
+  refine hcodeRuns call env σ
+    (fun f => f.calls =
+      [payCall tx call.caller (A0 * rx / total), payCall ty call.caller (A0 * ry / total)])
+    tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown
+    hslot0 hslot1 ?_ (fun _ => rfl) fuel hfuel
+  intro _ _ c hp
+  rcases hp with ⟨-, h⟩ | ⟨-, h⟩ | ⟨hc, -⟩
+  · exact absurd ⟨hval, hadm, hpayX.1⟩ h
+  · exact absurd ⟨hpayX, hcode⟩ h
+  · exact hc
+
+/-! ## The default runtime -/
+
+/-- `Runtimes.pool` runs every path of `removeLiquidity`. -/
+theorem remove_phases : RemovePhases Runtimes.pool :=
+  remove_run_phases
 
 /-- `removeLiquidity` commits `removeFrame` exactly when `RemoveOk` holds, and otherwise reverts
 with empty data. -/
@@ -372,9 +478,8 @@ theorem removeLiquidity_correct (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Cal
       if RemoveOk call env tx ty rx ry total owned A0 A1 A2
       then frameTx (removeFrame call env σ tx ty rx ry total owned A0)
       else .revert [] :=
-  remove_run call env σ (fun f => frameTx f = _) tx ty rx ry total owned hsel hlen hwf
-    hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1
-    (fun _ _ _ hn => by simp [frameTx, if_neg hn]) (fun h => by simp [if_pos h]) fuel hfuel
+  remove_phases.correct fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3
+    hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1
 
 /-- Every `removeLiquidity` run issues only a prefix of `[payX, payY]`. -/
 theorem removeLiquidity_calls (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call) (env : Env)
@@ -387,9 +492,8 @@ theorem removeLiquidity_calls (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Call)
     (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
     (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
     RemoveCalls call tx ty rx ry total A0 (xrun fuel Runtimes.pool call env σ).calls :=
-  remove_run_calls call env σ (fun f => RemoveCalls call tx ty rx ry total A0 f.calls)
-    tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown
-    hslot0 hslot1 (fun _ _ _ _ hc => hc) (fun _ => Or.inr (Or.inr rfl)) fuel hfuel
+  remove_phases.calls fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3
+    hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1
 
 /-- Every call issued during `removeLiquidity` targets either token X (`addr tx`) or token Y
 (`addr ty`). -/
@@ -403,8 +507,8 @@ theorem removeLiquidity_callees (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : Cal
     (hslot0 : shareSlot call.keccak call.caller.toNat ≠ W 0)
     (hslot1 : shareSlot call.keccak call.caller.toNat ≠ W 1) :
     ∀ r ∈ (xrun fuel Runtimes.pool call env σ).calls, r.callee = addr tx ∨ r.callee = addr ty :=
-  (removeLiquidity_calls fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf
-    hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1).callees
+  remove_phases.callees fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3
+    hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1
 
 /-- When `removeLiquidity` has zero value, admitted amounts, a succeeding first payment call, and
 code at token Y, the outer frame issues both `payX` and `payY` regardless of whether `payY`
@@ -422,17 +526,9 @@ theorem removeLiquidity_calls_both (fuel : Nat) (hfuel : 5000 ≤ fuel) (call : 
     (hpayX : Answers env [] tx (payCall tx call.caller (A0 * rx / total)))
     (hcode : env.codeSize [payCall tx call.caller (A0 * rx / total)] (addr ty) ≠ 0) :
     (xrun fuel Runtimes.pool call env σ).calls =
-      [payCall tx call.caller (A0 * rx / total), payCall ty call.caller (A0 * ry / total)] := by
-  refine remove_run_phases call env σ
-    (fun f => f.calls =
-      [payCall tx call.caller (A0 * rx / total), payCall ty call.caller (A0 * ry / total)])
-    tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2 hs3 hs4 hs5 htx hty hrx hry htot hown
-    hslot0 hslot1 ?_ (fun _ => rfl) fuel hfuel
-  intro _ _ c hp
-  rcases hp with ⟨-, h⟩ | ⟨-, h⟩ | ⟨hc, -⟩
-  · exact absurd ⟨hval, hadm, hpayX.1⟩ h
-  · exact absurd ⟨hpayX, hcode⟩ h
-  · exact hc
+      [payCall tx call.caller (A0 * rx / total), payCall ty call.caller (A0 * ry / total)] :=
+  remove_phases.calls_both fuel hfuel call env σ tx ty rx ry total owned hsel hlen hwf hs0 hs1 hs2
+    hs3 hs4 hs5 htx hty hrx hry htot hown hslot0 hslot1 hval hadm hpayX hcode
 
 /-! ## Connection to `Spec.Pool.step` -/
 

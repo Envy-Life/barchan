@@ -33,15 +33,19 @@ def poolDeployArgs (args : List UInt8) : Option (Nat × Nat) :=
     some (beNat (args.take 32), beNat (args.drop 32))
   else none
 
-/-- The pool creation transaction with `args` appended, which should install `Runtimes.pool` and
-store `tokenX` at slot `0` and `tokenY` at slot `1`. -/
-def poolDeploy (value : Nat) (args : List UInt8) (σ : Storage) : Tx :=
+/-- The pool creation transaction with `args` appended, which should install `runtime` and store
+`tokenX` at slot `0` and `tokenY` at slot `1`. -/
+def poolDeployOf (runtime : List UInt8) (value : Nat) (args : List UInt8) (σ : Storage) : Tx :=
   if value ≠ 0 then .revert [] else
   match poolDeployArgs args with
   | none => .revert []
   | some (x, y) =>
     if x = 0 ∨ y = 0 ∨ x = y then .revert []
-    else .ok Runtimes.pool ((σ.set 0#256 (BitVec.ofNat 256 x)).set 1#256 (BitVec.ofNat 256 y)) []
+    else .ok runtime ((σ.set 0#256 (BitVec.ofNat 256 x)).set 1#256 (BitVec.ofNat 256 y)) []
+
+/-- `poolDeployOf` for the default-profile runtime. -/
+abbrev poolDeploy (value : Nat) (args : List UInt8) (σ : Storage) : Tx :=
+  poolDeployOf Runtimes.pool value args σ
 
 /-- ABI-encoded constructor arguments `(x, y)` for pool creation. -/
 def poolCreateArgs (x y : Addr) : List UInt8 :=
@@ -246,67 +250,110 @@ theorem runTx_of {code : List UInt8} {call : Call} {σ : Storage} {f : Frame} {n
 theorem word_bound (l : List UInt8) (h : l.length ≤ 32) : beNat l < 2 ^ 256 :=
   Nat.lt_of_lt_of_le (beNat_lt l) (Nat.le_trans (Nat.pow_le_pow_right (by decide : 256 > 0) h) (by decide))
 
-/-- **Creation.** The pool creation bytes with constructor arguments `args` appended perform
-`poolDeploy` for every call value, hash function and storage. -/
-theorem pool_create (call : Call) (σ : Storage) (args : List UInt8) (F : Nat) (hF : 200 ≤ F)
+/-- Every path of a pool constructor that appends its arguments to `creation` and installs `runtime`,
+within 200 instructions. These are the only facts about creation that depend on the bytes. -/
+structure PoolCreatePaths (creation runtime : List UInt8) : Prop where
+  value_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value ≠ 0#256 →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) (reverted σ)
+  length_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length ≠ 64 → args.length < 2 ^ 255 →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) (reverted σ)
+  wide_x_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length = 64 → TOKX < 2 ^ 256 → 2 ^ 160 ≤ TOKX →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) (reverted σ)
+  wide_y_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length = 64 → TOKX < 2 ^ 160 → TOKY < 2 ^ 256 → 2 ^ 160 ≤ TOKY →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) (reverted σ)
+  zero_x_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length = 64 → TOKY < 2 ^ 160 → TOKX = 0 →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) (reverted σ)
+  zero_y_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length = 64 → TOKX < 2 ^ 160 → TOKX ≠ 0 → TOKY = 0 →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) (reverted σ)
+  dup_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length = 64 → TOKX < 2 ^ 160 → TOKX ≠ 0 → TOKX = TOKY →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) (reverted σ)
+  ok : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length = 64 → TOKX < 2 ^ 160 → TOKY < 2 ^ 160 →
+    TOKX ≠ 0 → TOKY ≠ 0 → TOKX ≠ TOKY →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ)
+      ⟨.ret runtime,
+        (σ.set 0#256 (BitVec.ofNat 256 TOKX)).set 1#256 (BitVec.ofNat 256 TOKY), []⟩
+
+/-- **Creation, for any constructor bytes.** The paths of `PoolCreatePaths` cover every call value and
+every argument list, and together perform `poolDeployOf runtime`. -/
+theorem PoolCreatePaths.create {creation runtime : List UInt8} (h : PoolCreatePaths creation runtime)
+    (call : Call) (σ : Storage) (args : List UInt8) (F : Nat) (hF : 200 ≤ F)
     (ha : args.length < 2 ^ 255) :
-    create F (Runtimes.poolCreation ++ args) call σ =
-      poolDeploy call.value.toNat args σ := by
-  unfold create poolDeploy poolDeployArgs
+    Evm.create F (creation ++ args) call σ = poolDeployOf runtime call.value.toNat args σ := by
+  unfold Evm.create poolDeployOf poolDeployArgs
   by_cases hv : call.value ≠ 0#256
-  · rw [runTx_of (create_value_revert { call with calldata := [] } σ args hv) hF]
+  · rw [runTx_of (h.value_revert { call with calldata := [] } σ args hv) hF]
     have hv' : call.value.toNat ≠ 0 := fun h => hv (BitVec.eq_of_toNat_eq (by simp [h]))
     simp [hv']
   replace hv : call.value = 0#256 := Classical.not_not.mp hv
   have hv' : call.value.toNat = 0 := by simp [hv]
   simp only [hv', ne_eq, not_true_eq_false, if_false]
   by_cases hl : args.length ≠ 64
-  · rw [runTx_of (create_length_revert { call with calldata := [] } σ args hv hl ha) hF]
+  · rw [runTx_of (h.length_revert { call with calldata := [] } σ args hv hl ha) hF]
     simp [hl]
   replace hl : args.length = 64 := Classical.not_not.mp hl
   have hX := word_bound (args.take 32) (List.length_take_le _ _)
   have hY : beNat (args.drop 32) < 2 ^ 256 := word_bound _ (by simp [hl])
   have hd : (args.drop 32).take 32 = args.drop 32 := List.take_of_length_le (by simp [hl])
   by_cases hwx : ¬ beNat (args.take 32) < 2 ^ 160
-  · rw [runTx_of (create_wide_x_revert { call with calldata := [] } σ args hv hl hX (by omega)) hF]
+  · rw [runTx_of (h.wide_x_revert { call with calldata := [] } σ args hv hl hX (by omega)) hF]
     simp [hl, hwx]
   replace hwx : beNat (args.take 32) < 2 ^ 160 := Classical.not_not.mp hwx
   by_cases hwy : ¬ beNat (args.drop 32) < 2 ^ 160
-  · rw [runTx_of (create_wide_y_revert { call with calldata := [] } σ args hv hl hwx (by rw [hd]; exact hY) (by rw [hd]; omega)) hF]
+  · rw [runTx_of (h.wide_y_revert { call with calldata := [] } σ args hv hl hwx (by rw [hd]; exact hY) (by rw [hd]; omega)) hF]
     simp [hl, hwx, hwy]
   replace hwy : beNat (args.drop 32) < 2 ^ 160 := Classical.not_not.mp hwy
   by_cases hzx : beNat (args.take 32) = 0
-  · rw [runTx_of (create_zero_x_revert { call with calldata := [] } σ args hv hl (by rw [hd]; exact hwy) hzx) hF]
+  · rw [runTx_of (h.zero_x_revert { call with calldata := [] } σ args hv hl (by rw [hd]; exact hwy) hzx) hF]
     simp [hl, hwy, hzx]
   by_cases hzy : beNat (args.drop 32) = 0
-  · rw [runTx_of (create_zero_y_revert { call with calldata := [] } σ args hv hl hwx hzx (by rw [hd]; exact hzy)) hF]
+  · rw [runTx_of (h.zero_y_revert { call with calldata := [] } σ args hv hl hwx hzx (by rw [hd]; exact hzy)) hF]
     simp [hl, hwx, hzx, hzy]
   by_cases hdup : beNat (args.take 32) = beNat (args.drop 32)
-  · rw [runTx_of (create_dup_revert { call with calldata := [] } σ args hv hl hwx hzx (by rw [hd]; exact hdup)) hF]
+  · rw [runTx_of (h.dup_revert { call with calldata := [] } σ args hv hl hwx hzx (by rw [hd]; exact hdup)) hF]
     simp [hl, hwy, hzy, hdup]
-  rw [runTx_of (create_ok { call with calldata := [] } σ args hv hl hwx (by rw [hd]; exact hwy) hzx (by rw [hd]; exact hzy) (by rw [hd]; exact hdup)) hF]
+  rw [runTx_of (h.ok { call with calldata := [] } σ args hv hl hwx (by rw [hd]; exact hwy) hzx (by rw [hd]; exact hzy) (by rw [hd]; exact hdup)) hF]
   simp [hl, hwx, hwy, hzx, hzy, hdup, hd]
+
+/-- The default-profile constructor takes these paths. -/
+theorem pool_createPaths : PoolCreatePaths Runtimes.poolCreation Runtimes.pool :=
+  ⟨create_value_revert, create_length_revert, create_wide_x_revert, create_wide_y_revert,
+   create_zero_x_revert, create_zero_y_revert, create_dup_revert, create_ok⟩
+
+/-- **Creation.** The pool creation bytes with constructor arguments `args` appended perform
+`poolDeploy` for every call value, hash function and storage. -/
+theorem pool_create (call : Call) (σ : Storage) (args : List UInt8) (F : Nat) (hF : 200 ≤ F)
+    (ha : args.length < 2 ^ 255) :
+    create F (Runtimes.poolCreation ++ args) call σ =
+      poolDeploy call.value.toNat args σ :=
+  pool_createPaths.create call σ args F hF ha
 
 /-! ## RFC 0024 corollaries -/
 
 theorem pool_create_zero_x_reverts (call : Call) (σ : Storage) (y : Addr) (F : Nat) (hF : 200 ≤ F) :
     create F (Runtimes.poolCreation ++ poolCreateArgs 0 y) call σ = .revert [] := by
   rw [pool_create call σ _ F hF (by rw [poolCreateArgs_length]; decide)]
-  unfold poolDeploy
+  unfold poolDeploy poolDeployOf
   rw [poolDeployArgs_poolCreateArgs]
   by_cases hv : call.value.toNat = 0 <;> simp [hv]
 
 theorem pool_create_zero_y_reverts (call : Call) (σ : Storage) (x : Addr) (F : Nat) (hF : 200 ≤ F) :
     create F (Runtimes.poolCreation ++ poolCreateArgs x 0) call σ = .revert [] := by
   rw [pool_create call σ _ F hF (by rw [poolCreateArgs_length]; decide)]
-  unfold poolDeploy
+  unfold poolDeploy poolDeployOf
   rw [poolDeployArgs_poolCreateArgs]
   by_cases hv : call.value.toNat = 0 <;> simp [hv]
 
 theorem pool_create_dup_reverts (call : Call) (σ : Storage) (x : Addr) (F : Nat) (hF : 200 ≤ F) :
     create F (Runtimes.poolCreation ++ poolCreateArgs x x) call σ = .revert [] := by
   rw [pool_create call σ _ F hF (by rw [poolCreateArgs_length]; decide)]
-  unfold poolDeploy
+  unfold poolDeploy poolDeployOf
   rw [poolDeployArgs_poolCreateArgs]
   by_cases hv : call.value.toNat = 0 <;> simp [hv]
 
@@ -315,7 +362,7 @@ theorem pool_create_ok (call : Call) (σ : Storage) (x y : Addr) (F : Nat) (hF :
     create F (Runtimes.poolCreation ++ poolCreateArgs x y) call σ =
       .ok Runtimes.pool ((σ.set 0#256 (BitVec.ofNat 256 x.toNat)).set 1#256 (BitVec.ofNat 256 y.toNat)) [] := by
   rw [pool_create call σ _ F hF (by rw [poolCreateArgs_length]; decide)]
-  unfold poolDeploy
+  unfold poolDeploy poolDeployOf
   rw [poolDeployArgs_poolCreateArgs]
   have hv0 : call.value.toNat = 0 := by simp [hv]
   have hx0 : x.toNat ≠ 0 := fun h => hx (BitVec.eq_of_toNat_eq (by simp [h]))

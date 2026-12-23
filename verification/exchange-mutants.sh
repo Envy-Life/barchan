@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Negative controls for RFC 0024's full three-contract exchange lifecycle proof
-# (`verification/check.sh --exchange`).
+# Negative controls for the full three-contract exchange lifecycle proof
+# (`verification/check.sh --exchange`): RFC 0024's for default builds and RFC 0033's for optimized ones.
 #
-#   verification/exchange-mutants.sh <pool-dir> <token-dir> <token_alt-dir> <pool_alt-dir>
+#   verification/exchange-mutants.sh <pool-dir> <token-dir> <token_alt-dir> <pool_alt-dir> \
+#     [<opt-pool-dir> <opt-token-dir> <opt-token_alt-dir>]
+#
+# The last three are real `--profile optimized` builds. Without them the optimized controls (7) are
+# reported as skipped.
 #
 # Verifies:
 #   1. Both token orders (`(pool, token, token_alt)` and `(pool, token_alt, token)`) bind cleanly
@@ -24,6 +28,11 @@
 #      (`lake build BarchanVerify.Proof.TokenAltCreate`) even after updating
 #      `TokenAltCreateBytes.lean` and regenerating the constructor decode tree.
 #   6. Additional creation/runtime/ABI/address/plan/digest/output-path negative controls.
+#   7. Optimized builds: both token orders prove; a mixed profile, a substituted peer at the expected
+#      address, a mutated creation byte, a mutated runtime byte and swapped storage roots are each
+#      rejected. A substituted peer, swapped roots, and one mutation each of the pool constructor, the
+#      token_alt constructor and the pool runtime must also fail in the Lean kernel, after the byte
+#      literals and decode facts are regenerated from the mutated bytes.
 #
 # Every artifact directory stays untouched; all copies live in a temporary directory.
 set -euo pipefail
@@ -31,11 +40,18 @@ set -euo pipefail
 # shellcheck source=verification/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
-(($# == 4)) || die "usage: verification/exchange-mutants.sh <pool-dir> <token-dir> <token_alt-dir> <pool_alt-dir>"
+(($# == 4 || $# == 7)) || die "usage: verification/exchange-mutants.sh <pool-dir> <token-dir> <token_alt-dir> <pool_alt-dir> [<opt-pool-dir> <opt-token-dir> <opt-token_alt-dir>]"
 pool=$(cd "$1" && pwd -P)
 token=$(cd "$2" && pwd -P)
 token_alt=$(cd "$3" && pwd -P)
 pool_alt=$(cd "$4" && pwd -P)
+optimized=0
+if (($# == 7)); then
+  optimized=1
+  opt_pool=$(cd "$5" && pwd -P)
+  opt_token=$(cd "$6" && pwd -P)
+  opt_token_alt=$(cd "$7" && pwd -P)
+fi
 
 use_pinned_lean
 require_tools jq sha256sum xxd python3
@@ -170,13 +186,16 @@ open(bytes_path, "w").write(new_bsrc)
 
 # 2. Decode constructor prefix (before trailing 0xfe) and build balanced InstrTree & DestTree
 OPCODES = {
-    0x00: ".stop", 0x01: ".add", 0x02: ".mul", 0x03: ".sub", 0x04: ".div", 0x06: ".mod",
-    0x10: ".lt", 0x11: ".gt", 0x14: ".eq", 0x15: ".iszero", 0x16: ".and", 0x17: ".or",
-    0x1b: ".shl", 0x1c: ".shr", 0x20: ".keccak256", 0x30: ".address", 0x32: ".origin",
+    0x00: ".stop", 0x01: ".add", 0x02: ".mul", 0x03: ".sub", 0x04: ".div", 0x05: ".sdiv",
+    0x06: ".mod", 0x07: ".smod", 0x08: ".addmod", 0x09: ".mulmod", 0x0a: ".exp",
+    0x0b: ".signextend", 0x10: ".lt", 0x11: ".gt", 0x12: ".slt", 0x13: ".sgt", 0x14: ".eq",
+    0x15: ".iszero", 0x16: ".and", 0x17: ".or", 0x18: ".xor", 0x19: ".not_", 0x1a: ".byte",
+    0x1b: ".shl", 0x1c: ".shr", 0x1d: ".sar", 0x20: ".keccak256", 0x30: ".address", 0x32: ".origin",
     0x33: ".caller", 0x34: ".callvalue", 0x35: ".calldataload", 0x36: ".calldatasize",
-    0x38: ".codesize", 0x39: ".codecopy", 0x50: ".pop", 0x51: ".mload", 0x52: ".mstore",
-    0x54: ".sload", 0x55: ".sstore", 0x56: ".jump", 0x57: ".jumpi", 0x5b: ".jumpdest",
-    0x5f: ".push 0 0", 0xf3: ".return_", 0xfd: ".revert",
+    0x37: ".calldatacopy", 0x38: ".codesize", 0x39: ".codecopy", 0x50: ".pop", 0x51: ".mload",
+    0x52: ".mstore", 0x53: ".mstore8", 0x54: ".sload", 0x55: ".sstore", 0x56: ".jump",
+    0x57: ".jumpi", 0x5b: ".jumpdest", 0x5e: ".mcopy", 0x5f: ".push 0 0", 0xf3: ".return_",
+    0xfd: ".revert",
 }
 entries, dests = [], []
 pc = 0
@@ -223,6 +242,27 @@ psrc, n1 = re.subn(r"(def instrTree : InstrTree :=\n  )[^\n]+", r"\g<1>" + rende
 psrc, n2 = re.subn(r"(def destTree : DestTree :=\n  )[^\n]+", r"\g<1>" + render_dest(dests), psrc, count=1)
 assert n1 == 1 and n2 == 1, f"failed to rewrite decode trees in {proof_path}"
 open(proof_path, "w").write(psrc)
+PY
+}
+
+# rewrite_chunks <BytesFile.lean> <chunk-def-prefix> <runtime.hex>
+# Replaces the bytes of every `<prefix>N` chunk literal in place, keeping the chunk sizes.
+rewrite_chunks() {
+  python3 - "$1" "$2" "$3" <<'PY'
+import re, sys
+path, prefix, hexfile = sys.argv[1:4]
+raw = bytes.fromhex(open(hexfile).read().strip().removeprefix("0x"))
+src, at = open(path).read(), 0
+def chunk(m):
+    global at
+    n = len(re.findall(r"0x[0-9a-f]{2}", m[2]))
+    c = raw[at:at + n]
+    at += n
+    rows = ",\n".join("  " + ", ".join(f"0x{x:02x}" for x in c[i:i + 16]) for i in range(0, n, 16))
+    return m[1] + rows + m[3]
+src = re.sub(rf"(def {re.escape(prefix)}\d+ : List UInt8 := \[\n)(.*?)(\])", chunk, src, flags=re.S)
+assert at == len(raw), f"{path}: {prefix} holds {at} bytes, {hexfile} {len(raw)}"
+open(path, "w").write(src)
 PY
 }
 
@@ -429,6 +469,176 @@ status=0
   --out "$d/nested-report" >/dev/null 2>&1 || status=$?
 report "$([[ $status == 1 && ! -e $d/nested-report ]] && echo 1 || echo 0)" \
   "out-inside-artifact: exit $status (expected exit 1, nothing written)"
+
+# --- 5. RFC 0033: the same lifecycle for optimized builds ----------------------------------------
+if ((optimized)); then
+  # expect_bind <label> <expected-code> <pool> <token_x> <token_y>
+  expect_bind() {
+    local label=$1 want=$2 got
+    got=$(bind_exchange_code "$3" "$4" "$5" "$addr_p" "$addr_x" "$addr_y")
+    report "$([[ $got == "$want" ]] && echo 1 || echo 0)" "$label: $got (expected $want)"
+  }
+
+  # opt_positive <label> <theorem> <token_x> <token_y> <crate-x> <crate-y>
+  opt_positive() {
+    local out ok=1
+    out=$(mktemp -u "$work/report-XXXXXX")
+    "$here/check.sh" --exchange "$opt_pool" "$3" "$4" \
+      --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y" \
+      --out "$out" >"$work/ok-opt.log" 2>&1 || { cat "$work/ok-opt.log" >&2; ok=0; }
+    ((ok)) && { jq -e --arg thm "BarchanVerify.Proof.ExchangeLifecycleOpt.$2" --arg x "$5" --arg y "$6" '
+      ({token: [1402, 1285], token_alt: [1404, 1286]}) as $sizes |
+      .schema == "barchan.exchange-proof/1" and .result == "proved" and .profile.name == "optimized"
+      and .theorem == $thm and (.theorems | length) == 23
+      and ([.theorems[] | select(test("Opt"))] | length) == 23
+      and .contracts.pool.creation_bytes == 4122 and .contracts.pool.runtime_bytes == 4040
+      and .contracts.token_x.crate == $x and .contracts.token_y.crate == $y
+      and [.contracts.token_x | .creation_bytes, .runtime_bytes] == $sizes[$x]
+      and [.contracts.token_y | .creation_bytes, .runtime_bytes] == $sizes[$y]' \
+      "$out/report.json" >/dev/null || ok=0; }
+    report $ok "$1: check.sh --exchange proves $2"
+  }
+  opt_positive "opt-positive (pool, token, token_alt)" exchange_lifecycle_token_tokenAlt_opt \
+    "$opt_token" "$opt_token_alt" token token_alt
+  opt_positive "opt-positive (pool, token_alt, token)" exchange_lifecycle_tokenAlt_token_opt \
+    "$opt_token_alt" "$opt_token" token_alt token
+
+  # Mixed profiles, once in each position. The first goes through check.sh for its exit status.
+  got=$(exchange_check_code "$pool" "$opt_token" "$opt_token_alt" "$addr_p" "$addr_x" "$addr_y")
+  report "$([[ $got == PROFILE_MISMATCH ]] && echo 1 || echo 0)" \
+    "opt-mixed-default-pool: $got (expected PROFILE_MISMATCH)"
+  expect_bind opt-mixed-default-token_x PROFILE_MISMATCH "$opt_pool" "$token" "$opt_token_alt"
+  expect_bind opt-mixed-default-token_y PROFILE_MISMATCH "$opt_pool" "$opt_token" "$token_alt"
+
+  # swap_roots <dir>: the plan's second and third items trade roots, in EVM.json and in the manifest.
+  swap_roots() {
+    local f at
+    for f in EVM.json:.state build.json:.wrapper.state; do
+      at=${f#*:}
+      jq "${at}[1].root as \$b | ${at}[1].root = ${at}[2].root | ${at}[2].root = \$b" "$1/${f%%:*}" >"$1/tmp"
+      mv "$1/tmp" "$1/${f%%:*}"
+    done
+  }
+
+  # A substituted peer: the manifest and the address say one contract, the code is another one's.
+  d=$work/opt-peer-runtime
+  cp -r "$opt_token" "$d"
+  cp "$opt_token_alt/runtime.hex" "$opt_token_alt/creation.hex" "$d/"
+  reseal "$d"
+  peer_got=$(exchange_check_code "$opt_pool" "$d" "$opt_token_alt" "$addr_p" "$addr_x" "$addr_y")
+  report "$([[ $peer_got == RUNTIME_NOT_PROVED ]] && echo 1 || echo 0)" \
+    "opt-substituted-peer (token_alt code at token_x): $peer_got (expected RUNTIME_NOT_PROVED)"
+  d=$work/opt-peer-creation
+  cp -r "$opt_token" "$d"
+  cp "$opt_token_alt/creation.hex" "$d/"
+  reseal "$d"
+  expect_bind "opt-substituted-peer (token_alt creation at token_x)" CREATION_MISMATCH "$opt_pool" "$d" "$opt_token_alt"
+  d=$work/opt-peer-default
+  cp -r "$opt_token_alt" "$d"
+  cp "$token_alt/runtime.hex" "$token_alt/creation.hex" "$d/"
+  reseal "$d"
+  expect_bind "opt-substituted-peer (default token_alt code at token_y)" PROFILE_RUNTIME_MISMATCH "$opt_pool" "$opt_token" "$d"
+  expect_bind "opt-substituted-peer (pool at token_y)" ABI_MISMATCH "$opt_pool" "$opt_token" "$opt_pool"
+
+  # Mutated creation bytes: the pool's duplicate-token check, the token_alt constructor's roots, and a
+  # byte of the runtime that the creation code would install.
+  d_opt_ctor=$work/opt-pool-constructor
+  cp -r "$opt_pool" "$d_opt_ctor"
+  patch_byte "$d_opt_ctor/creation.hex" 0x3e 0x14 0x10
+  reseal "$d_opt_ctor"
+  ctor_got=$(bind_exchange_code "$d_opt_ctor" "$opt_token" "$opt_token_alt" "$addr_p" "$addr_x" "$addr_y")
+  d_opt_talt=$work/opt-talt-constructor
+  cp -r "$opt_token_alt" "$d_opt_talt"
+  patch_byte "$d_opt_talt/creation.hex" 0x35 0x07 0x03
+  patch_byte "$d_opt_talt/creation.hex" 0x3b 0x03 0x07
+  reseal "$d_opt_talt"
+  talt_got=$(bind_exchange_code "$opt_pool" "$opt_token" "$d_opt_talt" "$addr_p" "$addr_x" "$addr_y")
+  d=$work/opt-embedded-runtime
+  cp -r "$opt_pool" "$d"
+  patch_byte "$d/creation.hex" $((82 + 0x0ef2)) 0x03 0x01
+  reseal "$d"
+  expect_bind "opt-mutated-creation (embedded runtime byte)" CREATION_MISMATCH "$d" "$opt_token" "$opt_token_alt"
+
+  # Mutated runtime bytes: the pool's share debit (SUB -> ADD) and token_alt's NOT.
+  d_opt_debit=$work/opt-share-debit
+  cp -r "$opt_pool" "$d_opt_debit"
+  patch_byte "$d_opt_debit/runtime.hex" 0x0ef2 0x03 0x01
+  reseal "$d_opt_debit"
+  debit_got=$(bind_exchange_code "$d_opt_debit" "$opt_token" "$opt_token_alt" "$addr_p" "$addr_x" "$addr_y")
+  d=$work/opt-talt-runtime
+  cp -r "$opt_token_alt" "$d"
+  patch_byte "$d/runtime.hex" 0x03be 0x19 0x15
+  reseal "$d"
+  expect_bind "opt-mutated-runtime (token_alt NOT->ISZERO)" RUNTIME_NOT_PROVED "$opt_pool" "$opt_token" "$d"
+
+  # Swapped roots in the storage plan: token's balances and allowances trade places.
+  d=$work/opt-swapped-plan
+  cp -r "$opt_token" "$d"
+  swap_roots "$d"
+  reseal "$d"
+  roots_got=$(bind_exchange_code "$opt_pool" "$d" "$opt_token_alt" "$addr_p" "$addr_x" "$addr_y")
+  report "$([[ $roots_got == PLAN_MISMATCH ]] && echo 1 || echo 0)" \
+    "opt-swapped-roots (token balances <-> allowances): $roots_got (expected PLAN_MISMATCH)"
+
+  # The kernel, from the cheapest rebuild to the dearest. The first two change only the statement that
+  # ties bytes to roots.
+  for f in PoolOptBytes PoolOptCreateBytes TokenAltOptCreateBytes Proof/PoolOptDecode Proof/PoolOptCreate \
+    Proof/TokenAltOptCreate Proof/ExchangeLifecycleOpt; do
+    cp "$kernel/BarchanVerify/$f.lean" "$work/$(basename "$f").orig"
+  done
+  kdir=$kernel/BarchanVerify
+  sed -i 's/^  token := Runtimes\.tokenOpt$/  token := Runtimes.tokenAltOpt/' "$kdir/Proof/ExchangeLifecycleOpt.lean"
+  ! cmp -s "$kdir/Proof/ExchangeLifecycleOpt.lean" "$work/ExchangeLifecycleOpt.orig" || die "the peer mutant changed nothing"
+  run_kernel_mutant BarchanVerify.Proof.ExchangeLifecycleOpt BarchanVerify/Proof/ExchangeLifecycleOpt.lean \
+    "$work/k-opt-peer.log" "opt-substituted-peer (token_alt runtime as token)" "$peer_got" RUNTIME_NOT_PROVED
+  cp "$work/ExchangeLifecycleOpt.orig" "$kdir/Proof/ExchangeLifecycleOpt.lean"
+  sed -i 's/Runtimes\.tokenOpt TokenCorrect\.roots 200 2000/Runtimes.tokenOpt TokenAltCorrect.rootsAlt 200 2000/' \
+    "$kdir/Proof/ExchangeLifecycleOpt.lean"
+  ! cmp -s "$kdir/Proof/ExchangeLifecycleOpt.lean" "$work/ExchangeLifecycleOpt.orig" || die "the roots mutant changed nothing"
+  run_kernel_mutant BarchanVerify.Proof.ExchangeLifecycleOpt BarchanVerify/Proof/ExchangeLifecycleOpt.lean \
+    "$work/k-opt-roots.log" "opt-swapped-roots (token at token_alt's roots)" "$roots_got" PLAN_MISMATCH
+  cp "$work/ExchangeLifecycleOpt.orig" "$kdir/Proof/ExchangeLifecycleOpt.lean"
+
+  # Each rewrite must reproduce the unmodified files before it is trusted with a mutant.
+  rewrite_prefix_and_trees "$kdir/PoolOptCreateBytes.lean" "$kdir/Proof/PoolOptCreate.lean" \
+    poolOptCreationPrefix "$opt_pool/creation.hex" 82
+  rewrite_prefix_and_trees "$kdir/TokenAltOptCreateBytes.lean" "$kdir/Proof/TokenAltOptCreate.lean" \
+    tokenAltOptCreationPrefix "$opt_token_alt/creation.hex" 118
+  rewrite_chunks "$kdir/PoolOptBytes.lean" poolOptChunk "$opt_pool/runtime.hex"
+  "$verify" pool-opt-decode-facts "$opt_pool/runtime.hex" >"$kdir/Proof/PoolOptDecode.lean"
+  for f in PoolOptBytes PoolOptCreateBytes TokenAltOptCreateBytes Proof/PoolOptDecode Proof/PoolOptCreate \
+    Proof/TokenAltOptCreate; do
+    cmp -s "$kdir/$f.lean" "$work/$(basename "$f").orig" || die "the rewrite does not round-trip $f.lean"
+  done
+
+  rewrite_prefix_and_trees "$kdir/PoolOptCreateBytes.lean" "$kdir/Proof/PoolOptCreate.lean" \
+    poolOptCreationPrefix "$d_opt_ctor/creation.hex" 82
+  run_kernel_mutant BarchanVerify.Proof.PoolOptCreate BarchanVerify/Proof/PoolOptCreate.lean \
+    "$work/k-opt-ctor.log" "opt-mutated-creation (pool EQ->LT)" "$ctor_got" CREATION_MISMATCH
+  cp "$work/PoolOptCreateBytes.orig" "$kdir/PoolOptCreateBytes.lean"
+  cp "$work/PoolOptCreate.orig" "$kdir/Proof/PoolOptCreate.lean"
+
+  rewrite_prefix_and_trees "$kdir/TokenAltOptCreateBytes.lean" "$kdir/Proof/TokenAltOptCreate.lean" \
+    tokenAltOptCreationPrefix "$d_opt_talt/creation.hex" 118
+  run_kernel_mutant BarchanVerify.Proof.TokenAltOptCreate BarchanVerify/Proof/TokenAltOptCreate.lean \
+    "$work/k-opt-talt.log" "opt-swapped-roots (token_alt constructor 7 <-> 3)" "$talt_got" CREATION_MISMATCH
+  cp "$work/TokenAltOptCreateBytes.orig" "$kdir/TokenAltOptCreateBytes.lean"
+  cp "$work/TokenAltOptCreate.orig" "$kdir/Proof/TokenAltOptCreate.lean"
+
+  if (cd "$kernel" && lake build BarchanVerify.Proof.ExchangeLifecycleOpt >"$work/k-opt-restore.log" 2>&1); then
+    report 1 "opt-kernel-restored: the unmodified optimized lifecycle rebuilds cleanly"
+  else
+    cat "$work/k-opt-restore.log" >&2
+    report 0 "opt-kernel-restored: the unmodified optimized lifecycle failed to rebuild"
+  fi
+
+  rewrite_chunks "$kdir/PoolOptBytes.lean" poolOptChunk "$d_opt_debit/runtime.hex"
+  "$verify" pool-opt-decode-facts "$d_opt_debit/runtime.hex" >"$kdir/Proof/PoolOptDecode.lean"
+  run_kernel_mutant BarchanVerify.Proof.PoolOptLiqFns BarchanVerify/Proof/PoolOptLiqFns.lean \
+    "$work/k-opt-debit.log" "opt-mutated-runtime (pool debit_shares 0x0ef2 SUB->ADD)" "$debit_got" RUNTIME_NOT_PROVED
+else
+  echo "skip optimized exchange: pass <opt-pool-dir> <opt-token-dir> <opt-token_alt-dir> to check it"
+fi
 
 if ((failures)); then echo "$failures exchange control(s) misbehaved" >&2; exit 1; fi
 echo "all exchange controls behave as expected"

@@ -30,30 +30,43 @@ private theorem byteAt_append_right {a b : List UInt8} {i : Nat} (h : a.length �
     byteAt (a ++ b) i = byteAt b (i - a.length) := by
   simp only [byteAt, List.getD, List.getElem?_append_right h]
 
+/-- Bytes from offset `0x0e00` on are those of the last chunk, which ends in the event topics. -/
+theorem byteAt_chunk7 (i : Nat) : byteAt P (0x0e00 + i) = byteAt Runtimes.poolOptChunk7 i := by
+  have h0 : Runtimes.poolOptChunk0.length = 512 := rfl
+  have h1 : Runtimes.poolOptChunk1.length = 512 := rfl
+  have h2 : Runtimes.poolOptChunk2.length = 512 := rfl
+  have h3 : Runtimes.poolOptChunk3.length = 512 := rfl
+  have h4 : Runtimes.poolOptChunk4.length = 512 := rfl
+  have h5 : Runtimes.poolOptChunk5.length = 512 := rfl
+  have h6 : Runtimes.poolOptChunk6.length = 512 := rfl
+  unfold P Runtimes.poolOpt
+  rw [byteAt_append_right (by omega), h0,
+      byteAt_append_right (by omega), h1,
+      byteAt_append_right (by omega), h2,
+      byteAt_append_right (by omega), h3,
+      byteAt_append_right (by omega), h4,
+      byteAt_append_right (by omega), h5,
+      byteAt_append_right (by omega), h6]
+  congr 1; omega
+
 set_option maxHeartbeats 0 in
 /-- Trailing 32-byte `Swap` event topic read by `CODECOPY(0, 0x0fa8, 32)`. -/
 theorem swapTopic_codecopy :
     ofBytes ((List.range 32).map (fun i => byteAt P (0x0fa8 + i))) =
       W 0xcc65e4d9060ece2ecf63011ac580550b04c8daeba63fac4dfe8669353cd88859 := by
-  have hlen : ∀ (i : Nat), byteAt P (0x0fa8 + i) = byteAt Runtimes.poolOptChunk7 (0x01a8 + i) := by
-    intro i
-    have h0 : Runtimes.poolOptChunk0.length = 512 := rfl
-    have h1 : Runtimes.poolOptChunk1.length = 512 := rfl
-    have h2 : Runtimes.poolOptChunk2.length = 512 := rfl
-    have h3 : Runtimes.poolOptChunk3.length = 512 := rfl
-    have h4 : Runtimes.poolOptChunk4.length = 512 := rfl
-    have h5 : Runtimes.poolOptChunk5.length = 512 := rfl
-    have h6 : Runtimes.poolOptChunk6.length = 512 := rfl
-    unfold P Runtimes.poolOpt
-    rw [byteAt_append_right (by omega), h0,
-        byteAt_append_right (by omega), h1,
-        byteAt_append_right (by omega), h2,
-        byteAt_append_right (by omega), h3,
-        byteAt_append_right (by omega), h4,
-        byteAt_append_right (by omega), h5,
-        byteAt_append_right (by omega), h6]
-    congr 1; omega
-  simp only [hlen]
+  have h : ∀ i, byteAt P (0x0fa8 + i) = byteAt Runtimes.poolOptChunk7 (0x01a8 + i) := fun i => by
+    rw [← byteAt_chunk7, ← Nat.add_assoc]
+  simp only [h]
+  decide +kernel
+
+set_option maxHeartbeats 0 in
+/-- The 32-byte `Deposit` event topic read by `CODECOPY(0, 0x0f88, 32)`. -/
+theorem depositTopic_codecopy :
+    ofBytes ((List.range 32).map (fun i => byteAt P (0x0f88 + i))) =
+      W 0x36af321ec8d3c75236829c5317affd40ddb308863a1236d2d277a4025cccee1e := by
+  have h : ∀ i, byteAt P (0x0f88 + i) = byteAt Runtimes.poolOptChunk7 (0x0188 + i) := fun i => by
+    rw [← byteAt_chunk7, ← Nat.add_assoc]
+  simp only [h]
   decide +kernel
 
 syntax "pgo_opt" (" [" term,* "]")? (" using " tactic)? : tactic

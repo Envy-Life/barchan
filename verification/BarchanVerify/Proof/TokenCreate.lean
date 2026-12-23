@@ -162,39 +162,77 @@ theorem runTx_of {code : List UInt8} {call : Call} {σ : Storage} {f : Frame} {n
 theorem word_bound (l : List UInt8) (h : l.length ≤ 32) : beNat l < 2 ^ 256 :=
   Nat.lt_of_lt_of_le (beNat_lt l) (Nat.le_trans (Nat.pow_le_pow_right (by decide : 256 > 0) h) (by decide))
 
-/-- **Creation.** The creation bytes with constructor arguments `args` appended perform the
-specified deployment for every call value, hash function and storage. -/
-theorem token_create (call : Call) (σ : Storage) (args : List UInt8) (F : Nat) (hF : 200 ≤ F)
-    (ha : args.length < 2 ^ 255) :
-    create F (Runtimes.tokenCreation ++ args) call σ =
-      Spec.Token.deploy call.keccak roots call.address Runtimes.token call.value.toNat args σ := by
-  unfold create Spec.Token.deploy Spec.Token.deployArgs
+/-- Every path of a token constructor that appends its arguments to `creation`, installs `runtime` and
+keeps its state at roots `r`, within 200 instructions. These are the only facts about creation that
+depend on the bytes. -/
+structure TokenCreatePaths (creation runtime : List UInt8) (r : Roots) : Prop where
+  value_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value ≠ 0#256 →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) ⟨.revert [], σ, []⟩
+  length_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length ≠ 64 → args.length < 2 ^ 255 →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) ⟨.revert [], σ, []⟩
+  wide_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length = 64 → HOLDER < 2 ^ 256 → 2 ^ 160 ≤ HOLDER →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) ⟨.revert [], σ, []⟩
+  zero_revert : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length = 64 → HOLDER = 0 →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ) ⟨.revert [], σ, []⟩
+  ok : ∀ (call : Call) (σ : Storage) (args : List UInt8), call.value = 0#256 →
+    args.length = 64 → HOLDER < 2 ^ 160 → HOLDER ≠ 0 →
+    Halts (creation ++ args) (jumpdests (creation ++ args)) call 200 (State.init σ)
+      ⟨.ret runtime, (σ.set r.supply (BitVec.ofNat 256 SUPPLY)).set (balSlot call.keccak r HOLDER)
+        (BitVec.ofNat 256 SUPPLY), [Event.toLog call.address (.transfer 0 HOLDER SUPPLY)]⟩
+
+/-- **Creation, for any constructor bytes.** The paths of `TokenCreatePaths` cover every call value and
+every argument list, and together perform the specified deployment. -/
+theorem TokenCreatePaths.create {creation runtime : List UInt8} {r : Roots}
+    (h : TokenCreatePaths creation runtime r) (call : Call) (σ : Storage) (args : List UInt8) (F : Nat)
+    (hF : 200 ≤ F) (ha : args.length < 2 ^ 255) :
+    Evm.create F (creation ++ args) call σ =
+      Spec.Token.deploy call.keccak r call.address runtime call.value.toNat args σ := by
+  unfold Evm.create Spec.Token.deploy Spec.Token.deployArgs
   by_cases hv : call.value ≠ 0#256
-  · rw [runTx_of (create_value_revert { call with calldata := [] } σ args hv) hF]
+  · rw [runTx_of (h.value_revert { call with calldata := [] } σ args hv) hF]
     have hv' : call.value.toNat ≠ 0 := fun h => hv (BitVec.eq_of_toNat_eq (by simp [h]))
     simp [hv']
   replace hv : call.value = 0#256 := Classical.not_not.mp hv
   have hv' : call.value.toNat = 0 := by simp [hv]
   simp only [hv', ne_eq, not_true_eq_false, if_false]
   by_cases hl : args.length ≠ 64
-  · rw [runTx_of (create_length_revert { call with calldata := [] } σ args hv hl ha) hF]
+  · rw [runTx_of (h.length_revert { call with calldata := [] } σ args hv hl ha) hF]
     simp [hl]
   replace hl : args.length = 64 := Classical.not_not.mp hl
   have hH := word_bound (args.take 32) (List.length_take_le _ _)
   have hS : beNat (args.drop 32) < 2 ^ 256 := word_bound _ (by simp [hl])
   have hd : (args.drop 32).take 32 = args.drop 32 := List.take_of_length_le (by simp [hl])
   by_cases hw : ¬ beNat (args.take 32) < 2 ^ 160
-  · rw [runTx_of (create_wide_revert { call with calldata := [] } σ args hv hl hH (by omega)) hF]
+  · rw [runTx_of (h.wide_revert { call with calldata := [] } σ args hv hl hH (by omega)) hF]
     simp [hl, hw]
   replace hw : beNat (args.take 32) < 2 ^ 160 := Classical.not_not.mp hw
   by_cases hz : beNat (args.take 32) = 0
-  · rw [runTx_of (create_zero_revert { call with calldata := [] } σ args hv hl hz) hF]
+  · rw [runTx_of (h.zero_revert { call with calldata := [] } σ args hv hl hz) hF]
     simp [hl, hz, Spec.Ledger.create]
-  rw [runTx_of (create_ok { call with calldata := [] } σ args hv hl hw hz) hF]
+  rw [runTx_of (h.ok { call with calldata := [] } σ args hv hl hw hz) hF]
   have hno : ¬ 115792089237316195423570985008687907853269984665640564039457584007913129639936 ≤
       beNat (args.drop 32) := by omega
-  simp [hl, hw, hz, hd, hno, Spec.Ledger.create, Spec.Ledger.wordLimit, Event.toLog, balSlot, entry,
-    pad, word, roots]
+  simp [hl, hw, hz, hd, hno, Spec.Ledger.create, Spec.Ledger.wordLimit, word]
+
+/-- The default-profile constructor takes these paths. -/
+theorem token_createPaths : TokenCreatePaths Runtimes.tokenCreation Runtimes.token roots where
+  value_revert := create_value_revert
+  length_revert := create_length_revert
+  wide_revert := create_wide_revert
+  zero_revert := create_zero_revert
+  ok call σ args hv hl hw hz := by
+    simpa [Event.toLog, balSlot, entry, pad, word, roots] using create_ok call σ args hv hl hw hz
+
+/-- **Creation.** The creation bytes with constructor arguments `args` appended perform the
+specified deployment for every call value, hash function and storage. -/
+theorem token_create (call : Call) (σ : Storage) (args : List UInt8) (F : Nat) (hF : 200 ≤ F)
+    (ha : args.length < 2 ^ 255) :
+    create F (Runtimes.tokenCreation ++ args) call σ =
+      Spec.Token.deploy call.keccak roots call.address Runtimes.token call.value.toNat args σ :=
+  token_createPaths.create call σ args F hF ha
 
 /-! ## From creation to any sequence of calls -/
 
