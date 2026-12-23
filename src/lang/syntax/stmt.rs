@@ -2,7 +2,7 @@
 
 use super::Parser;
 use super::token::{Keyword, Punct, Tok};
-use crate::lang::ast::{BinOp, Binding, Block, Expr, ExprKind, Stmt, StmtKind};
+use crate::lang::ast::{BinOp, Binding, Block, Catch, CatchKind, Expr, ExprKind, Name, Stmt, StmtKind, Try};
 use crate::lang::source::Diag;
 
 /// The operator of a compound assignment.
@@ -60,18 +60,21 @@ impl Parser<'_> {
                 self.bump();
                 StmtKind::Return(if self.eat(Punct::Semi).is_some() { None } else { Some(self.expr_and_semi()?) })
             }
-            Tok::Keyword(Keyword::Require) => StmtKind::Require(self.condition()?),
+            Tok::Keyword(Keyword::Require) => self.require_stmt()?,
             Tok::Keyword(Keyword::Assert) => StmtKind::Assert(self.condition()?),
             Tok::Keyword(Keyword::Revert) => {
                 self.bump();
-                let open = self.expect(Punct::LParen)?;
-                if !self.is(Punct::RParen) && !self.is(Tok::End) {
-                    return Err(Diag::new(self.span(), "`revert()` takes no argument; it reverts with empty data"));
+                if self.is(Tok::Ident) {
+                    StmtKind::RevertWith { failure: self.expr_and_semi()?, named: true }
+                } else {
+                    let open = self.expect(Punct::LParen)?;
+                    let failure = if self.is(Punct::RParen) || self.is(Tok::End) { None } else { Some(self.expr()?) };
+                    self.close(Punct::RParen, open)?;
+                    self.expect(Punct::Semi)?;
+                    failure.map_or(StmtKind::Revert, |failure| StmtKind::RevertWith { failure, named: false })
                 }
-                self.close(Punct::RParen, open)?;
-                self.expect(Punct::Semi)?;
-                StmtKind::Revert
             }
+            Tok::Keyword(Keyword::Try) => self.try_stmt()?,
             Tok::Keyword(Keyword::Emit) => {
                 self.bump();
                 let event = self.name("an event's name")?;
@@ -79,7 +82,10 @@ impl Parser<'_> {
                 self.expect(Punct::Semi)?;
                 StmtKind::Emit { event, args }
             }
-            Tok::Ident if self.text(start) == "unchecked" && *self.peek_at(1) == Tok::from(Punct::LBrace) => {
+            Tok::Ident
+                if matches!(self.text(start), "unchecked" | "assembly")
+                    && *self.peek_at(1) == Tok::from(Punct::LBrace) =>
+            {
                 return Err(self.expected("a statement"));
             }
             Tok::Punct(Punct::LParen) if self.at_tuple_assign() => {
@@ -97,7 +103,73 @@ impl Parser<'_> {
         Ok(kind)
     }
 
-    /// `(c);` after `require` or `assert`.
+    /// `require(c);` or `require(c, failure);`
+    fn require_stmt(&mut self) -> Result<StmtKind, Diag> {
+        self.bump();
+        let open = self.expect(Punct::LParen)?;
+        let cond = self.expr()?;
+        let failure = if self.eat(Punct::Comma).is_some() { Some(self.expr()?) } else { None };
+        self.close(Punct::RParen, open)?;
+        self.expect(Punct::Semi)?;
+        Ok(StmtKind::Require(cond, failure))
+    }
+
+    /// `try f() -> (a, _) { … } catch …`
+    fn try_stmt(&mut self) -> Result<StmtKind, Diag> {
+        self.bump();
+        let call = self.head_expr()?;
+        let results = match self.eat(Punct::Arrow) {
+            Some(arrow) => {
+                let names = self.nonempty_list(
+                    Punct::LParen,
+                    Punct::RParen,
+                    "leave out `->` to drop every result",
+                    Self::name_or_blank,
+                )?;
+                Some((names, arrow.to(self.last_span())))
+            }
+            None => None,
+        };
+        let body = self.block()?;
+        let mut catches = vec![];
+        while self.is(Keyword::Catch) {
+            catches.push(self.catch()?);
+        }
+        if catches.is_empty() {
+            return Err(self.expected("`catch`"));
+        }
+        Ok(StmtKind::Try(Box::new(Try { call, results, body, catches })))
+    }
+
+    fn catch(&mut self) -> Result<Catch, Diag> {
+        let start = self.bump();
+        let kind = match self.peek() {
+            Tok::Ident => match self.text(self.span()) {
+                "Error" => CatchKind::Error,
+                "Panic" => CatchKind::Panic,
+                _ => return Err(self.expected("`Error`, `Panic`, `(` or `{`")),
+            },
+            _ => CatchKind::Any,
+        };
+        if kind != CatchKind::Any {
+            self.bump();
+        }
+        let mut name = None;
+        if kind != CatchKind::Any || self.is(Punct::LParen) {
+            let open = self.expect(Punct::LParen)?;
+            name = self.name_or_blank()?;
+            self.close(Punct::RParen, open)?;
+        }
+        let span = start.to(self.last_span());
+        Ok(Catch { kind, name, body: self.block()?, span })
+    }
+
+    /// A name that a `try` binds, or `_`, which drops the value.
+    fn name_or_blank(&mut self) -> Result<Option<Name>, Diag> {
+        if self.eat(Keyword::Underscore).is_some() { Ok(None) } else { self.name("a name or `_`").map(Some) }
+    }
+
+    /// `(c);` after `assert`.
     fn condition(&mut self) -> Result<Expr, Diag> {
         let keyword = self.bump();
         let open = self.expect(Punct::LParen)?;

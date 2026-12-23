@@ -3,8 +3,8 @@
 use super::token::{Keyword, Punct, Tok, builtin_type};
 use super::{Parser, solidity_hint};
 use crate::lang::ast::{
-    Const, Constructor, Contract, ContractKind, Decl, Enum, Event, EventField, File, Function, Import, ImportName,
-    Item, Library, Mutability, Name, Override, Param, Storage, Struct, Type, TypeKind, Visibility,
+    Const, Constructor, Contract, ContractKind, Decl, Enum, Error, Event, EventField, File, FnKind, Function, Import,
+    ImportName, Item, Library, Mutability, Name, Override, Param, Storage, Struct, Type, TypeKind, Visibility,
 };
 use crate::lang::source::{Diag, Span};
 
@@ -27,6 +27,7 @@ impl Modifier {
             Keyword::Private => Modifier::Visibility(Visibility::Private),
             Keyword::Pure => Modifier::Mutability(Mutability::Pure),
             Keyword::View => Modifier::Mutability(Mutability::View),
+            Keyword::Payable => Modifier::Mutability(Mutability::Payable),
             Keyword::Virtual => Modifier::Virtual,
             Keyword::Override => Modifier::Override,
             _ => return None,
@@ -57,6 +58,7 @@ impl Parser<'_> {
                 Tok::Keyword(Keyword::Const) => Decl::Const(self.constant()?),
                 Tok::Keyword(Keyword::Struct) => Decl::Struct(self.structure()?),
                 Tok::Keyword(Keyword::Enum) => Decl::Enum(self.enumeration()?),
+                Tok::Ident if self.at_error() => Decl::Error(self.error()?),
                 Tok::Keyword(Keyword::Fn) => Decl::Fn(self.function()?),
                 Tok::Keyword(Keyword::Item) => Decl::Item(self.item()?),
                 Tok::Keyword(Keyword::Library) => Decl::Library(self.library()?),
@@ -68,8 +70,8 @@ impl Parser<'_> {
                 }
                 _ => {
                     return Err(self.expected(
-                        "`import`, `const`, `struct`, `enum`, `fn`, `item`, `library`, `interface`, `abstract` or \
-                         `contract`",
+                        "`import`, `const`, `struct`, `enum`, `fn`, `item`, `error`, `library`, `interface`, \
+                         `abstract` or `contract`",
                     ));
                 }
             };
@@ -139,21 +141,42 @@ impl Parser<'_> {
         Ok(Item { name, params, results, span: start.to(end) })
     }
 
+    /// Whether an error's declaration is next. `error` is a common name, so it is a keyword only here.
+    fn at_error(&self) -> bool {
+        self.text(self.span()) == "error" && *self.peek_at(1) == Tok::Ident
+    }
+
+    fn error(&mut self) -> Result<Error, Diag> {
+        let start = self.bump();
+        let name = self.name("an error's name")?;
+        let fields = self.parens(|p| Ok((p.name("an error field's name")?, p.annotation()?)))?;
+        let end = self.expect(Punct::Semi)?;
+        Ok(Error { name, fields, span: start.to(end) })
+    }
+
     fn library(&mut self) -> Result<Library, Diag> {
         let start = self.bump();
         let name = self.name("a library's name")?;
         let open = self.expect(Punct::LBrace)?;
-        let mut library =
-            Library { name, consts: vec![], structs: vec![], enums: vec![], functions: vec![], span: start };
+        let mut library = Library {
+            name,
+            consts: vec![],
+            structs: vec![],
+            enums: vec![],
+            errors: vec![],
+            functions: vec![],
+            span: start,
+        };
         loop {
             match self.peek() {
                 Tok::Keyword(Keyword::Const) => library.consts.push(self.constant()?),
                 Tok::Keyword(Keyword::Struct) => library.structs.push(self.structure()?),
                 Tok::Keyword(Keyword::Enum) => library.enums.push(self.enumeration()?),
                 Tok::Keyword(Keyword::Fn) => library.functions.push(self.function()?),
+                Tok::Ident if self.at_error() => library.errors.push(self.error()?),
                 Tok::Punct(Punct::RBrace) => break,
                 _ => {
-                    let diag = self.expected("`const`, `struct`, `enum`, `fn` or `}` in a library");
+                    let diag = self.expected("`const`, `struct`, `enum`, `error`, `fn` or `}` in a library");
                     return Err(self.note_open(diag, open));
                 }
             }
@@ -181,6 +204,7 @@ impl Parser<'_> {
             consts: vec![],
             structs: vec![],
             enums: vec![],
+            errors: vec![],
             storage: vec![],
             events: vec![],
             constructor: None,
@@ -210,6 +234,8 @@ impl Parser<'_> {
             Tok::Keyword(Keyword::Storage) => contract.storage.push(self.storage()?),
             Tok::Keyword(Keyword::Event) => contract.events.push(self.event()?),
             Tok::Keyword(Keyword::Fn) => contract.functions.push(self.function()?),
+            Tok::Ident if self.at_error() => contract.errors.push(self.error()?),
+            Tok::Ident if self.at_special().is_some() => contract.functions.push(self.special()?),
             Tok::Keyword(Keyword::Constructor) => {
                 if let Some(first) = &contract.constructor {
                     return Err(Diag::new(at, "a contract has one constructor").note(first.span, "the first is here"));
@@ -218,7 +244,8 @@ impl Parser<'_> {
             }
             _ => {
                 let diag = self.expected(
-                    "`storage`, `event`, `constructor`, `fn`, `const`, `struct`, `enum` or `}` in a contract",
+                    "`storage`, `event`, `error`, `constructor`, `receive`, `fallback`, `fn`, `const`, `struct`, \
+                     `enum` or `}` in a contract",
                 );
                 return Err(self.note_open(diag, open));
             }
@@ -235,11 +262,18 @@ impl Parser<'_> {
         while self.eat(Punct::FatArrow).is_some() {
             keys.push(std::mem::replace(&mut ty, self.ty()?));
         }
+        // `at` is a common name, so it is a keyword only here.
+        let slot = if self.is(Tok::Ident) && self.text(self.span()) == "at" {
+            self.bump();
+            Some(self.expr()?)
+        } else {
+            None
+        };
         if !self.is(Punct::Semi) {
-            return Err(self.expected("`=>` or `;`"));
+            return Err(self.expected(if slot.is_some() { "`;`" } else { "`=>`, `at` or `;`" }));
         }
         let end = self.bump();
-        Ok(Storage { name, private, keys, ty, span: start.to(end) })
+        Ok(Storage { name, private, keys, ty, slot, span: start.to(end) })
     }
 
     fn event(&mut self) -> Result<Event, Diag> {
@@ -257,9 +291,10 @@ impl Parser<'_> {
     fn constructor(&mut self) -> Result<Constructor, Diag> {
         let start = self.bump();
         let params = self.params()?;
+        let payable = self.eat(Keyword::Payable).is_some();
         let mut bases = vec![];
         while self.is(Tok::Ident) {
-            // A stray word such as `payable` is not a base.
+            // A stray word such as `memory` is not a base.
             if *self.peek_at(1) != Tok::from(Punct::LParen) && solidity_hint(self.text(self.span())).is_some() {
                 break;
             }
@@ -267,14 +302,19 @@ impl Parser<'_> {
             bases.push((base, self.parens(Self::expr)?));
         }
         if Modifier::of(self.peek()).is_some() {
-            return Err(Diag::new(self.span(), "a constructor has no visibility or other modifier"));
+            let message = if self.is(Keyword::Payable) {
+                "`payable` goes right after a constructor's parameters"
+            } else {
+                "a constructor has no visibility, and its only modifier is `payable`"
+            };
+            return Err(Diag::new(self.span(), message));
         }
         if !self.is(Punct::LBrace) {
             return Err(self.expected("a base constructor call or `{`"));
         }
         let body = self.block()?;
         let span = start.to(body.span);
-        Ok(Constructor { params, bases, body, span })
+        Ok(Constructor { params, payable, bases, body, span })
     }
 
     fn params(&mut self) -> Result<Vec<Param>, Diag> {
@@ -285,9 +325,32 @@ impl Parser<'_> {
         })
     }
 
+    /// The kind of `receive(` or `fallback(`. Both are ordinary names elsewhere.
+    fn at_special(&self) -> Option<FnKind> {
+        let kind = match self.text(self.span()) {
+            "receive" => FnKind::Receive,
+            "fallback" => FnKind::Fallback,
+            _ => return None,
+        };
+        (*self.peek_at(1) == Tok::from(Punct::LParen)).then_some(kind)
+    }
+
+    /// `receive` or `fallback`, which has no `fn`.
+    fn special(&mut self) -> Result<Function, Diag> {
+        let start = self.span();
+        let kind = self.at_special().expect("the caller looked ahead");
+        self.function_after(start, kind)
+    }
+
     fn function(&mut self) -> Result<Function, Diag> {
         let start = self.bump();
+        self.function_after(start, FnKind::Named)
+    }
+
+    /// A function from its name.
+    fn function_after(&mut self, start: Span, kind: FnKind) -> Result<Function, Diag> {
         let mut function = Function {
+            kind,
             name: self.name("a function's name")?,
             params: self.params()?,
             visibility: None,

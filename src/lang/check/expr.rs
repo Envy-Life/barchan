@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use num_bigint::BigInt;
 
 use crate::lang::ast::{self, BinOp, Mutability, Name, UnOp};
-use crate::lang::ir::{Expr, ExprKind, Place, Projection, Ty};
+use crate::lang::ir::{Builtin, Expr, ExprKind, Place, Projection, Ty};
 use crate::lang::source::{Diag, Span};
 
 use super::body::Body;
@@ -81,7 +81,7 @@ pub enum Access {
     Write,
 }
 
-fn typed_expr(kind: ExprKind, ty: Ty, span: Span) -> Expr {
+pub fn typed_expr(kind: ExprKind, ty: Ty, span: Span) -> Expr {
     Expr { kind, ty, span }
 }
 
@@ -113,6 +113,16 @@ impl<'a> Body<'_, 'a> {
         match &e.kind {
             ast::ExprKind::Int { .. } => unreachable!("a literal has the literal shape"),
             ast::ExprKind::Bool(b) => Ok(constant(&BigInt::from(u8::from(*b)), Ty::Bool, e.span)),
+            ast::ExprKind::Str(text) => {
+                self.runtime_only(e.span)?;
+                let ty = if want == Some(&Ty::DynBytes) { Ty::DynBytes } else { Ty::String };
+                let kind = ExprKind::Builtin { op: Builtin::Text(text.clone().into_bytes()), args: vec![] };
+                Ok(typed_expr(kind, ty, e.span))
+            }
+            ast::ExprKind::New(name) => {
+                Err(Diag::new(e.span, format!("create a contract with `new {}(…)`", name.text)))
+            }
+            ast::ExprKind::Options(..) => Err(Diag::new(e.span, "call options need a call after them")),
             ast::ExprKind::Caller => {
                 self.effect(Mutability::View, e.span, "reads `caller`", None)?;
                 Ok(typed_expr(ExprKind::Caller, Ty::Address, e.span))
@@ -122,11 +132,8 @@ impl<'a> Body<'_, 'a> {
                 Ok(typed_expr(ExprKind::This, Ty::Address, e.span))
             }
             ast::ExprKind::Name(_) | ast::ExprKind::Index(..) | ast::ExprKind::Member(..) => {
-                match self.postfix(e, Access::Read)? {
-                    Post::Place(place, ty) => Ok(typed_expr(ExprKind::Load(place), ty, e.span)),
-                    Post::Value(value) => Ok(Expr { span: e.span, ..value }),
-                    Post::Mapping { field, keys } => Err(self.missing_keys(field, keys.len(), e.span)),
-                }
+                let post = self.postfix(e, Access::Read)?;
+                self.read(post, e.span)
             }
             ast::ExprKind::Unary(op, operand) => {
                 let operand = self.typed(operand, if *op == UnOp::Not { None } else { want })?;
@@ -173,6 +180,15 @@ impl<'a> Body<'_, 'a> {
                 let ty = self.cx.array(value.ty.clone(), count, e.span)?;
                 Ok(typed_expr(ExprKind::Repeat(Box::new(value)), ty, e.span))
             }
+        }
+    }
+
+    /// The value that a name, index or member denotes.
+    pub fn read(&self, post: Post, span: Span) -> Result<Expr, Diag> {
+        match post {
+            Post::Place(place, ty) => Ok(typed_expr(ExprKind::Load(place), ty, span)),
+            Post::Value(value) => Ok(Expr { span, ..value }),
+            Post::Mapping { field, keys } => Err(self.missing_keys(field, keys.len(), span)),
         }
     }
 
@@ -228,7 +244,9 @@ impl<'a> Body<'_, 'a> {
     ) -> Result<(Expr, Expr), Diag> {
         let applies = |body: &Self, ty: &Ty| match op {
             Some(op) if !admits(op, ty) => {
-                Err(Diag::new(span, format!("`{}` does not apply to `{}`", spelling(op), body.cx.show(ty))))
+                let is_equality = matches!(op, BinOp::Eq | BinOp::Ne);
+                let hint = if is_equality && ty.is_dynamic() { "; compare their `keccak256`" } else { "" };
+                Err(Diag::new(span, format!("`{}` does not apply to `{}`{hint}", spelling(op), body.cx.show(ty))))
             }
             _ => Ok(()),
         };
@@ -320,6 +338,9 @@ impl<'a> Body<'_, 'a> {
             Ty::Address if literal.hex == Some(40) || convert && fits(value, ty) => {
                 Ok(constant(value, ty.clone(), span))
             }
+            Ty::Contract(_) if convert && (literal.hex == Some(40) || fits(value, &Ty::Address)) => {
+                Ok(constant(value, ty.clone(), span))
+            }
             Ty::Address => digits(40),
             Ty::Bytes(n) if literal.hex == Some(2 * usize::from(*n)) || convert && zero => {
                 Ok(constant(value, ty.clone(), span))
@@ -347,6 +368,7 @@ impl<'a> Body<'_, 'a> {
                 (Ty::Uint(_), Ty::Int(_)) | (Ty::Int(_), Ty::Uint(_)) => {
                     "; change the width and the signedness in two conversions"
                 }
+                (Ty::Contract(_), Ty::Contract(_)) => "; convert it to an `address` first",
                 _ => "",
             };
             let (from, to) = (self.cx.show(&value.ty), self.cx.show(&ty));
@@ -361,6 +383,10 @@ impl<'a> Body<'_, 'a> {
     fn struct_literal(&mut self, path: &'a [Name], fields: &'a [(Name, ast::Expr)], span: Span) -> Result<Expr, Diag> {
         self.runtime_only(span)?;
         let last = path.last().expect("a path has a name");
+        if self.local(&path[0].text).is_some() {
+            let message = "this names no struct, and a call's options need its arguments after them: `{…}(…)`";
+            return Err(Diag::new(span, message));
+        }
         let ty = self.cx.named(self.home, path)?;
         let Ty::Struct(id) = ty else {
             return Err(Diag::new(last.span, format!("`{}` is not a struct", last.text)));
@@ -517,6 +543,11 @@ impl<'a> Body<'_, 'a> {
                 };
                 Ok(Some(constant(&BigInt::from(index), Ty::Enum(i), span)))
             }
+            Some(Sym::Contract(c))
+                if name.text == "creationCode" && !self.cx.lineages[c].members.contains_key("creationCode") =>
+            {
+                self.creation_code(c, name, span).map(Some)
+            }
             Some(base @ (Sym::Library(_) | Sym::Contract(_))) => {
                 self.sym_value(self.cx.member_of(self.home, base, name)?, name).map(Some)
             }
@@ -527,6 +558,12 @@ impl<'a> Body<'_, 'a> {
     fn member(&mut self, base: &'a ast::Expr, name: &'a Name, span: Span, access: Access) -> Result<Post, Diag> {
         if let ast::ExprKind::Super = base.kind {
             return Err(Diag::new(name.span, "`super` can only name a function to call"));
+        }
+        if let Some(value) = self.function_selector(base, name, span)? {
+            return Ok(Post::Value(value));
+        }
+        if let Some(value) = self.environment(base, name, span)? {
+            return Ok(Post::Value(value));
         }
         if let Some(value) = self.static_member(base, name, span)? {
             return Ok(Post::Value(value));
@@ -549,7 +586,10 @@ impl<'a> Body<'_, 'a> {
                 let ty = self.cx.struct_fields(*id)[index].clone();
                 Ok(project(base, Projection::Field(index), ty, span))
             }
-            _ => Err(Diag::new(name.span, format!("`{}` has no member `{}`", self.cx.show(ty), name.text))),
+            _ => {
+                let ty = ty.clone();
+                self.value_member(base, &ty, name, span).map(Post::Value)
+            }
         }
     }
 

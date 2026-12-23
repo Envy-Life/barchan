@@ -70,6 +70,8 @@ impl Signature {
 pub struct FieldTypes {
     pub keys: Vec<Ty>,
     pub ty: Ty,
+    /// The slot that the source chooses.
+    pub slot: Option<BigUint>,
 }
 
 /// Everything the checker knows about the program's declarations.
@@ -82,10 +84,14 @@ pub struct Cx<'a> {
     pub items: Vec<Signature>,
     pub fields: Vec<FieldTypes>,
     pub events: Vec<Vec<Ty>>,
+    /// The field types of each error.
+    pub errors: Vec<Vec<Ty>>,
     /// The constructor parameters of each contract.
     pub constructors: Vec<Vec<Ty>>,
     /// Every checked call, in no order that matters.
     pub calls: RefCell<Vec<Target>>,
+    /// The error that each checked revert names, by where it names it.
+    pub reverts: RefCell<HashMap<Span, usize>>,
     /// Each is computed on first use, and `check_values` uses all of them.
     structs: Vec<OnceCell<StructInfo>>,
     consts: Vec<OnceCell<ConstInfo>>,
@@ -101,6 +107,7 @@ impl<'a> Cx<'a> {
             structs: vec![OnceCell::new(); decls.structs.len()],
             consts: vec![OnceCell::new(); decls.consts.len()],
             calls: RefCell::default(),
+            reverts: RefCell::default(),
             active_structs: RefCell::default(),
             active_consts: RefCell::default(),
             decls,
@@ -109,6 +116,7 @@ impl<'a> Cx<'a> {
             items: vec![],
             fields: vec![],
             events: vec![],
+            errors: vec![],
             constructors: vec![],
         }
     }
@@ -137,6 +145,8 @@ impl<'a> Cx<'a> {
             TypeKind::Bool => word(Ty::Bool),
             TypeKind::Address => word(Ty::Address),
             TypeKind::Bytes(n) => word(Ty::Bytes(*n)),
+            TypeKind::DynBytes => word(Ty::DynBytes),
+            TypeKind::String => word(Ty::String),
             TypeKind::Named(path) => match self.named(home, path)? {
                 Ty::Struct(i) => {
                     let info = self.struct_info(i, path.last().expect("a path has a name"))?;
@@ -173,7 +183,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// Resolves `Payment` or `Lib.Payment` to a struct or enum.
+    /// Resolves `Payment` or `Lib.Payment` to a struct, enum or contract.
     pub fn named(&self, home: Home, path: &[Name]) -> Result<Ty, Diag> {
         let (first, rest) = path.split_first().expect("a path has a name");
         let mut sym = self.resolve(home, first)?;
@@ -184,6 +194,7 @@ impl<'a> Cx<'a> {
         match sym {
             Sym::Struct(i) => Ok(Ty::Struct(i)),
             Sym::Enum(i) => Ok(Ty::Enum(i)),
+            Sym::Contract(i) => Ok(Ty::Contract(i)),
             _ => Err(Diag::new(last.span, format!("`{}` is {}, not a type", last.text, kind(sym)))
                 .note(self.decls.name(sym).span, "declared here")),
         }
@@ -217,6 +228,9 @@ impl<'a> Cx<'a> {
         for (field, ty) in &at.ast.fields {
             unique(&mut seen, field)?;
             let sized = self.sized(at.home, ty, &mut |e| Body::constant(self, at.home).length(e))?;
+            if sized.ty.is_dynamic() {
+                return Err(Diag::new(ty.span, format!("a struct cannot hold `{}`", self.show(&sized.ty))));
+            }
             info.words += sized.words;
             info.depth = info.depth.max(sized.depth + 1);
             info.fields.push(sized.ty);
@@ -269,6 +283,10 @@ impl<'a> Cx<'a> {
             TypeKind::Named(path) => Some(self.named(at.home, path)?),
             _ => Some(self.ty(at.home, &at.ast.ty)?),
         };
+        if let Some(ty) = ty.as_ref().filter(|ty| ty.is_dynamic()) {
+            let message = format!("a constant holds one word, so it cannot be a `{}`", self.show(ty));
+            return Err(Diag::new(at.ast.ty.span, message));
+        }
         let Some(ty) = ty.filter(Ty::is_word) else {
             return Err(Diag::new(at.ast.ty.span, "a constant holds one word, so it cannot be a struct or an array"));
         };
@@ -364,6 +382,9 @@ impl<'a> Cx<'a> {
             Ty::Address => "address".to_owned(),
             Ty::Bytes(n) => format!("bytes{n}"),
             Ty::Enum(i) => self.decls.enums[*i].ast.name.text.clone(),
+            Ty::Contract(i) => self.decls.contracts[*i].ast.name.text.clone(),
+            Ty::DynBytes => "bytes".to_owned(),
+            Ty::String => "string".to_owned(),
             Ty::Struct(i) => self.decls.structs[*i].ast.name.text.clone(),
             Ty::Array(t, n) => format!("[{}; {n}]", self.show(t)),
             Ty::Unit => "()".to_owned(),
@@ -371,6 +392,26 @@ impl<'a> Cx<'a> {
                 let ts: Vec<String> = ts.iter().map(|t| self.show(t)).collect();
                 format!("({})", ts.join(", "))
             }
+        }
+    }
+
+    /// The canonical signature of a function, event or error with this name.
+    pub fn signature(&self, name: &str, types: &[Ty]) -> String {
+        let types: Vec<String> = types.iter().map(|ty| self.abi_name(ty)).collect();
+        format!("{name}({})", types.join(","))
+    }
+
+    /// The canonical signature of error `i`.
+    pub fn error_signature(&self, i: usize) -> String {
+        self.signature(&self.decls.errors[i].ast.name.text, &self.errors[i])
+    }
+
+    /// The ABI's spelling of a type that can cross a call.
+    fn abi_name(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Enum(_) => "uint8".to_owned(),
+            Ty::Contract(_) => "address".to_owned(),
+            _ => self.show(ty),
         }
     }
 
@@ -393,6 +434,9 @@ impl<'a> Cx<'a> {
 }
 
 fn array_type(element: Sized, count: usize, span: Span) -> Result<Sized, Diag> {
+    if element.ty.is_dynamic() {
+        return Err(Diag::new(span, "an array cannot hold `bytes` or `string` values"));
+    }
     if count > MAX_ELEMENTS {
         return Err(Diag::new(span, format!("an array holds at most {MAX_ELEMENTS} elements, not {count}")));
     }
@@ -432,7 +476,9 @@ pub fn explicit(from: &Ty, to: &Ty) -> bool {
         (Ty::Address, Ty::Uint(160) | Ty::Bytes(20)) | (Ty::Uint(160) | Ty::Bytes(20), Ty::Address) => true,
         // Solidity gives an enum no conversion to a signed integer.
         (Ty::Enum(_), Ty::Uint(_)) | (Ty::Uint(_), Ty::Enum(_)) => true,
-        _ => from == to && from.is_word(),
+        (Ty::Address, Ty::Contract(_)) | (Ty::Contract(_), Ty::Address) => true,
+        (Ty::DynBytes, Ty::String) | (Ty::String, Ty::DynBytes) => true,
+        _ => from == to && from.is_abi(),
     }
 }
 
@@ -454,7 +500,7 @@ pub fn admits(op: BinOp, ty: &Ty) -> bool {
     match op {
         Add | Sub | Mul | Div | Rem | AddWrapping | SubWrapping | MulWrapping | DivWrapping => integer,
         BitAnd | BitOr | BitXor => integer || matches!(ty, Ty::Bytes(_)),
-        Lt | Le | Gt | Ge => ty.is_word() && *ty != Ty::Bool,
+        Lt | Le | Gt | Ge => ty.is_word() && !matches!(ty, Ty::Bool | Ty::Contract(_)),
         Eq | Ne => ty.is_word(),
         And | Or => *ty == Ty::Bool,
         Shl | Shr => integer || matches!(ty, Ty::Bytes(_)),

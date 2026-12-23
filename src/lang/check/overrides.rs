@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use crate::lang::ast::{ContractKind, Visibility};
+use crate::lang::ast::{self, ContractKind, FnKind, Mutability, TypeKind, Visibility};
 use crate::lang::source::Diag;
 
 use super::decls::{Owner, Sym, kind};
@@ -24,15 +24,25 @@ impl Cx<'_> {
                 if let Some(span) = f.is_virtual.or(f.overrides.as_ref().map(|o| o.span)) {
                     return fail(span, "is not in a contract, so it cannot be virtual or override");
                 }
+                if f.mutability == Mutability::Payable {
+                    return fail(name.span, "is not an entry point, so it cannot be `payable`");
+                }
                 if f.body.is_none() {
                     return fail(name.span, "needs a body");
                 }
                 continue;
             };
+            check_special(f)?;
             let Some((visibility, span)) = f.visibility else {
                 return fail(name.span, "needs a visibility: `external`, `public`, `internal` or `private`");
             };
+            if f.mutability == Mutability::Payable && !f.is_entry() {
+                return fail(name.span, "is not an entry point, so it cannot be `payable`");
+            }
             match self.decls.contracts[c].ast.kind {
+                ContractKind::Interface if f.kind != FnKind::Named => {
+                    return fail(name.span, "is not part of an interface");
+                }
                 ContractKind::Interface => {
                     if visibility != Visibility::External {
                         return fail(span, "is in an interface, so it must be `external`");
@@ -160,6 +170,10 @@ impl Cx<'_> {
             Err(Diag::new(span, format!("`{}` {what}", name.text))
                 .note(base.name.span, format!("`{owner}` defines it here")))
         };
+        // Only the one with `fn` has a selector.
+        if ast.kind != base.kind {
+            return fail(name.span, "and the function that it overrides must both have `fn`, or neither");
+        }
         let (mine, theirs) = (&self.fns[f], &self.fns[b]);
         if mine.params != theirs.params || mine.result != theirs.result {
             return fail(name.span, "must repeat the signature that it overrides");
@@ -174,7 +188,10 @@ impl Cx<'_> {
             let expected = visibility_name(base_visibility);
             return fail(span, &format!("overrides a function that is `{expected}`"));
         }
-        if ast.mutability > base.mutability {
+        // A caller that may send value to the base function may send it to this one.
+        if ast.mutability > base.mutability
+            || base.mutability == Mutability::Payable && ast.mutability != Mutability::Payable
+        {
             let expected = base.mutability.keyword();
             return fail(name.span, &format!("overrides a function that is `{expected}`"));
         }
@@ -266,6 +283,28 @@ impl Cx<'_> {
     pub fn next_after(&self, c: usize, after: usize, name: &str) -> Option<usize> {
         let mut rest = self.lineages[c].linear.iter().skip_while(|k| **k != after).skip(1);
         rest.find_map(|k| self.decls.shared_function(*k, name).filter(|f| self.decls.fns[*f].ast.body.is_some()))
+    }
+}
+
+/// Checks the form of a `receive` or `fallback` function.
+fn check_special(f: &ast::Function) -> Result<(), Diag> {
+    let fail = |message: &str| Err(Diag::new(f.name.span, message));
+    let external = matches!(f.visibility, Some((Visibility::External, _)));
+    let is_bytes = |ty: &ast::Type| matches!(ty.kind, TypeKind::DynBytes);
+    let plain = f.params.is_empty() && f.results.is_empty();
+    match f.kind {
+        FnKind::Named => Ok(()),
+        FnKind::Receive if external && f.mutability == Mutability::Payable && plain => Ok(()),
+        FnKind::Receive => fail("write `receive() external payable { … }`: it has no parameter and no result"),
+        FnKind::Fallback if !external => fail("`fallback` must be `external`"),
+        FnKind::Fallback if f.mutability < Mutability::Nonpayable => {
+            fail("`fallback` can be `payable`, and no other mutability applies to it")
+        }
+        FnKind::Fallback => match (f.params.as_slice(), f.results.as_slice()) {
+            ([], []) => Ok(()),
+            ([param], [result]) if is_bytes(&param.ty) && is_bytes(result) => Ok(()),
+            _ => fail("`fallback` takes and returns nothing, or takes one `bytes` and returns one `bytes`"),
+        },
     }
 }
 

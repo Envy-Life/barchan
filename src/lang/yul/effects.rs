@@ -63,7 +63,7 @@ pub fn of(p: &Program, e: &Expr) -> Effects {
         ExprKind::Struct(fields) => fields.iter().fold(Effects::NONE, |acc, (_, e)| acc | of(p, e)),
         ExprKind::Array(es) | ExprKind::Tuple(es) => all(es),
         ExprKind::Repeat(a) => of(p, a),
-        ExprKind::Call { .. } => Effects::ALL,
+        ExprKind::Call { .. } | ExprKind::Builtin { .. } => Effects::ALL,
         ExprKind::Item { args, .. } => all(args) | Effects(EMPTY),
     }
 }

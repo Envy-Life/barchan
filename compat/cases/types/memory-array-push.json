@@ -19,6 +19,6 @@
   },
   "rejects": {
     "reference": "4994",
-    "barchan": "`push` is not a function"
+    "barchan": "has no function `push`"
   }
 }

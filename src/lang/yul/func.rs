@@ -297,6 +297,7 @@ impl Lower<'_> {
         match &s.kind {
             StmtKind::Let { local, value } => self.bind_local(*local, value),
             StmtKind::LetTuple { locals, value } => self.bind_tuple(locals, value),
+            StmtKind::RevertWith(_) | StmtKind::Try(_) => todo!("RFC 0035"),
             StmtKind::Assign { place, value } => self.scoped(|l| {
                 l.share_slots(std::slice::from_ref(place), value);
                 l.assign_place(place, value);
@@ -446,7 +447,7 @@ impl Lower<'_> {
             _ => None,
         };
         let keys: Vec<Y> = keys.iter().map(key).collect::<Option<_>>()?;
-        if keys.is_empty() { None } else { Some(ops::map_slot(self.p.storage[*field].slot, keys)) }
+        if keys.is_empty() { None } else { Some(ops::map_slot(&self.p.storage[*field].slot, keys)) }
     }
 
     fn assign_place(&mut self, place: &Place, value: &Expr) {
@@ -669,6 +670,6 @@ fn any(e: &Expr, is: &impl Fn(&Expr) -> bool) -> bool {
             ExprKind::Conditional(c, a, b) => any(c, is) || any(a, is) || any(b, is),
             ExprKind::Struct(fields) => fields.iter().any(|(_, e)| any(e, is)),
             ExprKind::Array(es) | ExprKind::Tuple(es) => within(es),
-            ExprKind::Call { args, .. } | ExprKind::Item { args, .. } => within(args),
+            ExprKind::Call { args, .. } | ExprKind::Item { args, .. } | ExprKind::Builtin { args, .. } => within(args),
         }
 }

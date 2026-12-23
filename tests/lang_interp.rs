@@ -199,7 +199,7 @@ fn conversions_keep_the_documented_bits() {
              fn unsign(x: int8) external pure -> uint8 { return uint8(x); }
              fn widen(x: int8) external pure -> int256 { return x; }
              fn number(x: bytes2) external pure -> uint16 { return uint16(x); }
-             fn bytes(x: uint16) external pure -> bytes2 { return bytes2(x); }
+             fn pack(x: uint16) external pure -> bytes2 { return bytes2(x); }
              fn addr(x: uint160) external pure -> address { return address(x); }
              fn addr_bytes(x: address) external pure -> bytes20 { return bytes20(x); }
              fn mode(x: uint256) external pure -> Mode { return Mode(x); }
@@ -221,7 +221,7 @@ fn conversions_keep_the_documented_bits() {
             ("unsign", vec![int(-1)], Ok(vec![n(255)])),
             ("widen", vec![int(-128)], Ok(vec![int(-128)])),
             ("number", vec![left("1234")], Ok(vec![n(0x1234)])),
-            ("bytes", vec![n(0x12)], Ok(vec![left("0012")])),
+            ("pack", vec![n(0x12)], Ok(vec![left("0012")])),
             ("addr", vec![n(5)], Ok(vec![n(5)])),
             ("addr_bytes", vec![who(BOB)], Ok(vec![left(&"bb".repeat(20))])),
             ("mode", vec![n(2)], Ok(vec![n(2)])),
@@ -655,12 +655,18 @@ fn one_function(lhs: Ty, rhs: Ty, result: Ty, value: ExprKind) -> Program {
         sources: Sources::default(),
         structs: vec![],
         enums: vec![],
+        contracts: vec![],
         storage: vec![],
         events: vec![],
+        errors: vec![],
         items: vec![],
         functions: vec![f],
         entries: vec![],
+        receive: None,
+        fallback: None,
         constructor: None,
+        payable_constructor: false,
+        children: vec![],
         linearization: vec!["T".to_owned()],
     }
 }

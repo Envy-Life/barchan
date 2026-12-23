@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use num_bigint::BigUint;
 use serde_json::{Value, json};
 
 use super::meaning::meanings;
@@ -56,7 +57,12 @@ impl Calls {
                 self.expr(value);
                 places.iter().flatten().for_each(|p| self.place(p));
             }
-            StmtKind::Expr(e) | StmtKind::Require(e) | StmtKind::Assert(e) => self.expr(e),
+            StmtKind::Expr(e) | StmtKind::Require(e) | StmtKind::Assert(e) | StmtKind::RevertWith(e) => self.expr(e),
+            StmtKind::Try(t) => {
+                self.expr(&t.call);
+                self.block(&t.body);
+                t.catches().for_each(|c| self.block(&c.body));
+            }
             StmtKind::If { cond, then_body, else_body } => {
                 self.expr(cond);
                 self.block(then_body);
@@ -122,6 +128,7 @@ impl Calls {
                 self.functions.insert(*function);
                 self.exprs(args);
             }
+            ExprKind::Builtin { args, .. } => self.exprs(args),
             ExprKind::Item { item, args } => {
                 self.items.insert(*item);
                 self.exprs(args);
@@ -135,6 +142,7 @@ fn mutability(m: Mutability) -> &'static str {
         Mutability::Pure => "pure",
         Mutability::View => "view",
         Mutability::Nonpayable => "nonpayable",
+        Mutability::Payable => "payable",
     }
 }
 
@@ -257,6 +265,11 @@ fn endpoints(program: &Program) -> Value {
         .collect()
 }
 
+/// A slot as a number, or as a decimal string when a JSON reader could round it.
+fn slot(slot: &BigUint) -> Value {
+    u32::try_from(slot).map_or_else(|_| slot.to_string().into(), Value::from)
+}
+
 fn storage(program: &Program) -> Value {
     program
         .storage
@@ -265,7 +278,7 @@ fn storage(program: &Program) -> Value {
             json!({
                 "name": f.name,
                 "contract": f.contract,
-                "slot": f.slot,
+                "slot": slot(&f.slot),
                 "keys": f.keys.iter().map(|k| spelled(program, k)).collect::<Vec<_>>(),
                 "type": spelled(program, &f.ty),
             })

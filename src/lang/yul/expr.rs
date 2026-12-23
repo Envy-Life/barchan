@@ -27,6 +27,7 @@ impl Lower<'_> {
     pub(super) fn word(&mut self, e: &Expr) -> Y {
         match &e.kind {
             ExprKind::Const(n) => ops::literal(n),
+            ExprKind::Builtin { .. } => todo!("RFC 0035"),
             ExprKind::Caller => Y::call("caller", []),
             ExprKind::This => Y::call("address", []),
             ExprKind::Load(Place::Local { local, path }) if path.is_empty() => self.word_loc(*local).read(),
@@ -319,7 +320,7 @@ impl Lower<'_> {
     /// The slot of a storage field at `keys`.
     pub(super) fn slot(&mut self, field: usize, keys: &[Expr]) -> Y {
         let keys = self.operands(keys);
-        let slot = ops::map_slot(self.p.storage[field].slot, keys);
+        let slot = ops::map_slot(&self.p.storage[field].slot, keys);
         self.shared_slots.iter().find(|(shared, _)| *shared == slot).map_or(slot, |(_, at)| at.clone())
     }
 

@@ -98,10 +98,12 @@ pub fn width(ty: &Ty) -> u64 {
     match ty {
         Ty::Uint(n) | Ty::Int(n) => u64::from(*n),
         Ty::Bool => 1,
-        Ty::Address => 160,
+        Ty::Address | Ty::Contract(_) => 160,
         Ty::Bytes(n) => 8 * u64::from(*n),
         Ty::Enum(_) => 8,
-        Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => unreachable!("not a word type"),
+        Ty::DynBytes | Ty::String | Ty::Struct(_) | Ty::Array(..) | Ty::Unit | Ty::Tuple(_) => {
+            unreachable!("not a word type")
+        }
     }
 }
 

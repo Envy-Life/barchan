@@ -198,6 +198,7 @@ impl Parser<'_> {
                     let span = start.to(name.span);
                     Tree::node(ExprKind::Member(Box::new(base.expr), name), span, base.height)?
                 }
+                Tok::Punct(Punct::LBrace) if self.at_options() => self.options(base)?,
                 Tok::Punct(Punct::LBrace) if self.bare_structs => match path(&base.expr) {
                     Some(path) => self.struct_literal(path, start)?,
                     None => return Ok(base),
@@ -207,14 +208,48 @@ impl Parser<'_> {
         }
     }
 
-    fn struct_literal(&mut self, path: Vec<Name>, start: Span) -> Result<Tree, Diag> {
-        let fields = self.nonempty_list(Punct::LBrace, Punct::RBrace, "a struct has at least one field", |p| {
-            let name = p.name("a field's name")?;
+    /// Whether the brace that is next holds call options, such as `{value: v}`, which a call follows.
+    fn at_options(&self) -> bool {
+        // In the head of a statement, `{}` is its body.
+        if self.bare_structs && *self.peek_at(1) == Tok::from(Punct::RBrace) {
+            return *self.peek_at(2) == Tok::from(Punct::LParen);
+        }
+        if *self.peek_at(1) != Tok::Ident || *self.peek_at(2) != Tok::from(Punct::Colon) {
+            return false;
+        }
+        let mut open = 0usize;
+        for (i, token) in self.tokens[self.at..].iter().enumerate() {
+            match token.tok {
+                Tok::Punct(Punct::LBrace) => open += 1,
+                Tok::Punct(Punct::RBrace) => open -= 1,
+                _ => {}
+            }
+            if open == 0 {
+                return *self.peek_at(i + 1) == Tok::from(Punct::LParen);
+            }
+        }
+        false
+    }
+
+    fn options(&mut self, base: Tree) -> Result<Tree, Diag> {
+        let (options, below) = self.fields("a call's options are not empty", "an option's name")?;
+        let span = base.expr.span.to(self.last_span());
+        Tree::node(ExprKind::Options(Box::new(base.expr), options), span, base.height.max(below))
+    }
+
+    /// `{ name: value, … }` and the greatest height of a value.
+    fn fields(&mut self, empty: &str, what: &str) -> Result<(Vec<(Name, Expr)>, usize), Diag> {
+        let fields = self.nonempty_list(Punct::LBrace, Punct::RBrace, empty, |p| {
+            let name = p.name(what)?;
             p.expect(Punct::Colon)?;
-            Ok((name, p.tree()?))
+            Ok((name, p.with_structs(true, Self::tree)?))
         })?;
         let below = fields.iter().map(|(_, value)| value.height).max().unwrap_or(0);
-        let fields = fields.into_iter().map(|(name, value)| (name, value.expr)).collect();
+        Ok((fields.into_iter().map(|(name, value)| (name, value.expr)).collect(), below))
+    }
+
+    fn struct_literal(&mut self, path: Vec<Name>, start: Span) -> Result<Tree, Diag> {
+        let (fields, below) = self.fields("a struct has at least one field", "a field's name")?;
         Tree::node(ExprKind::StructLit { path, fields }, start.to(self.last_span()), below)
     }
 
@@ -222,6 +257,22 @@ impl Parser<'_> {
         let span = self.span();
         let kind = match self.peek() {
             Tok::Int { value, hex_digits } => ExprKind::Int { value: value.clone(), hex_digits: *hex_digits },
+            Tok::Str => {
+                let text = self.text(span);
+                let text = &text[1..text.len() - 1];
+                if let Some(at) = text.find('\\') {
+                    let start = span.start + 1 + at as u32;
+                    let message = "a string has no escapes; it holds the characters between its quotes";
+                    return Err(Diag::new(Span { start, end: start + 1, ..span }, message));
+                }
+                ExprKind::Str(text.to_string())
+            }
+            Tok::Keyword(Keyword::New) => {
+                self.bump();
+                let name = self.name("the contract to create")?;
+                let span = span.to(name.span);
+                return Ok(Tree::leaf(ExprKind::New(name), span));
+            }
             Tok::Ident => ExprKind::Name(Name { text: self.text(span).to_string(), span }),
             Tok::Type => return Ok(Tree::leaf(ExprKind::Type(self.builtin()), span)),
             Tok::Keyword(Keyword::True) => ExprKind::Bool(true),

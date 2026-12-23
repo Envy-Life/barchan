@@ -90,6 +90,10 @@ spelled!(Keyword {
     Assert = "assert",
     Revert = "revert",
     Emit = "emit",
+    Try = "try",
+    Catch = "catch",
+    New = "new",
+    Payable = "payable",
     True = "true",
     False = "false",
     Caller = "caller",
@@ -159,6 +163,8 @@ pub(super) fn builtin_type(word: &str) -> Option<TypeKind> {
     match word {
         "bool" => return Some(TypeKind::Bool),
         "address" => return Some(TypeKind::Address),
+        "bytes" => return Some(TypeKind::DynBytes),
+        "string" => return Some(TypeKind::String),
         _ => {}
     }
     let (family, digits) = word.split_at(word.find(|c: char| c.is_ascii_digit())?);

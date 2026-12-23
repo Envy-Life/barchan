@@ -94,7 +94,7 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 
 A build of a `CONTRACT` records its digest, and `--source` must be that exact file: even an edited comment is refused, because the maps point into the text. A contract built from `EVM.json` records none. Then `--source` need only declare the published contract, so a file whose parameters or event fields have other names is accepted and mislabels the ABI. Human output then says that the names are `UNCHECKED`; the JSON result does not. `--out` may not be the `--source` file.
 
-A program's `storageLayout` lists the fields of the contract and its bases in slot order, one field to a slot. An `enum` parameter or field has the ABI type `uint8` and is named by `internalType` or by the layout's `label`, as in solc.
+A program's `storageLayout` lists the fields of the contract and its bases in slot order, one field to a slot, whether the program [chooses the slot](language.md#contracts) or not. An `enum` parameter or field has the ABI type `uint8` and a contract the type `address`. `internalType` or the layout's `label` names it, as in solc. The ABI also lists `receive`, `fallback` and the errors, and gives each function's and the constructor's `stateMutability`.
 
 ---
 

@@ -19,6 +19,7 @@ pub enum Sym {
     Contract(usize),
     Storage(usize),
     Event(usize),
+    Error(usize),
 }
 
 /// What encloses a declaration.
@@ -91,6 +92,7 @@ pub struct Decls<'a> {
     pub contracts: Vec<At<'a, ast::Contract>>,
     pub storage: Vec<At<'a, ast::Storage>>,
     pub events: Vec<At<'a, ast::Event>>,
+    pub errors: Vec<At<'a, ast::Error>>,
     /// The members each library declares.
     pub library_members: Vec<Members<'a>>,
     /// The members each contract declares itself, without the inherited ones.
@@ -150,18 +152,19 @@ impl<'a> Decls<'a> {
             Decl::Struct(s) => (&s.name, Sym::Struct(push(&mut self.structs, s, home))),
             Decl::Enum(e) => (&e.name, Sym::Enum(push(&mut self.enums, e, home))),
             Decl::Fn(f) => (&f.name, Sym::Fn(push(&mut self.fns, f, home))),
+            Decl::Error(e) => (&e.name, Sym::Error(push(&mut self.errors, e, home))),
             Decl::Item(i) => (&i.name, Sym::Item(self.item(i, home)?)),
             Decl::Library(l) => {
                 let id = push(&mut self.libraries, l, home);
                 let home = Home { file, owner: Owner::Library(id) };
-                let list = self.shared(home, &l.consts, &l.structs, &l.enums, &l.functions);
+                let list = self.shared(home, &l.consts, &l.structs, &l.enums, &l.errors, &l.functions);
                 self.library_members.push(Members::new(list)?);
                 (&l.name, Sym::Library(id))
             }
             Decl::Contract(c) => {
                 let id = push(&mut self.contracts, c, home);
                 let home = Home { file, owner: Owner::Contract(id) };
-                let mut list = self.shared(home, &c.consts, &c.structs, &c.enums, &c.functions);
+                let mut list = self.shared(home, &c.consts, &c.structs, &c.enums, &c.errors, &c.functions);
                 list.extend(c.storage.iter().map(|s| (&s.name, Sym::Storage(push(&mut self.storage, s, home)))));
                 list.extend(c.events.iter().map(|e| (&e.name, Sym::Event(push(&mut self.events, e, home)))));
                 self.contract_members.push(Members::new(list)?);
@@ -177,12 +180,14 @@ impl<'a> Decls<'a> {
         consts: &'a [ast::Const],
         structs: &'a [ast::Struct],
         enums: &'a [ast::Enum],
+        errors: &'a [ast::Error],
         functions: &'a [ast::Function],
     ) -> Vec<(&'a Name, Sym)> {
         let mut list = vec![];
         list.extend(consts.iter().map(|c| (&c.name, Sym::Const(push(&mut self.consts, c, home)))));
         list.extend(structs.iter().map(|s| (&s.name, Sym::Struct(push(&mut self.structs, s, home)))));
         list.extend(enums.iter().map(|e| (&e.name, Sym::Enum(push(&mut self.enums, e, home)))));
+        list.extend(errors.iter().map(|e| (&e.name, Sym::Error(push(&mut self.errors, e, home)))));
         list.extend(functions.iter().map(|f| (&f.name, Sym::Fn(push(&mut self.fns, f, home)))));
         list
     }
@@ -238,6 +243,7 @@ impl<'a> Decls<'a> {
             Sym::Contract(i) => &self.contracts[i].ast.name,
             Sym::Storage(i) => &self.storage[i].ast.name,
             Sym::Event(i) => &self.events[i].ast.name,
+            Sym::Error(i) => &self.errors[i].ast.name,
         }
     }
 
@@ -249,6 +255,7 @@ impl<'a> Decls<'a> {
             Sym::Fn(i) => self.fns[i].home.owner,
             Sym::Storage(i) => self.storage[i].home.owner,
             Sym::Event(i) => self.events[i].home.owner,
+            Sym::Error(i) => self.errors[i].home.owner,
             Sym::Item(_) | Sym::Library(_) | Sym::Contract(_) => Owner::File,
         }
     }
@@ -302,15 +309,13 @@ impl<'a> Decls<'a> {
     /// The root file's contract, which is the one to deploy.
     pub fn deployed(&self) -> Result<usize, Diag> {
         let mut found: Option<usize> = None;
-        for (i, c) in self.contracts.iter().enumerate().filter(|(_, c)| c.ast.kind == ContractKind::Contract) {
+        let in_root = |c: &At<ast::Contract>| c.home.file == 0 && c.ast.kind == ContractKind::Contract;
+        for (i, c) in self.contracts.iter().enumerate().filter(|(_, c)| in_root(c)) {
             let name = &c.ast.name;
-            if c.home.file != 0 {
-                let message = format!("only the root file may define a contract; make `{}` abstract", name.text);
-                return Err(Diag::new(name.span, message));
-            }
             if let Some(first) = found.replace(i) {
                 let first = self.contracts[first].ast.name.span;
-                return Err(Diag::new(name.span, "a program deploys one contract").note(first, "the first contract"));
+                let message = "a program deploys one contract; one that it creates goes in a file of its own";
+                return Err(Diag::new(name.span, message).note(first, "the first contract"));
             }
         }
         found.ok_or_else(|| Diag::new(Span::default(), "the root file defines no contract to deploy"))
@@ -333,7 +338,12 @@ fn same_word_type(a: &ast::TypeKind, b: &ast::TypeKind) -> bool {
 }
 
 pub fn unknown(name: &Name) -> Diag {
-    Diag::new(name.span, format!("unknown name `{}`", name.text))
+    let hint = match name.text.as_str() {
+        "type" => "; write `uint8.max`, `C.creationCode` or a function's `.selector`",
+        "selfdestruct" => "; a contract cannot destroy itself",
+        _ => "",
+    };
+    Diag::new(name.span, format!("unknown name `{}`{hint}", name.text))
 }
 
 /// The declaration's kind, for a message.
@@ -348,5 +358,6 @@ pub fn kind(sym: Sym) -> &'static str {
         Sym::Contract(_) => "a contract",
         Sym::Storage(_) => "a storage field",
         Sym::Event(_) => "an event",
+        Sym::Error(_) => "an error",
     }
 }

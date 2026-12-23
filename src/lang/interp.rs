@@ -462,6 +462,7 @@ impl<'p> Run<'p> {
     fn stmt(&mut self, stmt: &'p Stmt, frame: &mut Frame<'p>) -> Result<Flow, Stop> {
         self.step()?;
         match &stmt.kind {
+            StmtKind::RevertWith(_) | StmtKind::Try(_) => todo!("RFC 0035"),
             StmtKind::Let { local, value } => frame.locals[*local] = Some(self.eval(value, frame)?),
             StmtKind::LetTuple { locals, value } => {
                 let parts = self.eval(value, frame)?.parts();
@@ -577,6 +578,7 @@ impl<'p> Run<'p> {
 
     fn eval_kind(&mut self, e: &'p Expr, frame: &mut Frame<'p>) -> Result<Value, Stop> {
         Ok(match &e.kind {
+            ExprKind::Builtin { .. } => todo!("RFC 0035"),
             ExprKind::Const(n) => {
                 let word = word_of(n).expect("checked: a constant is below 2^256");
                 decode(self.program, &e.ty, &word).expect("checked: a constant is canonical")
@@ -692,7 +694,7 @@ impl<'p> Run<'p> {
             }
             Place::Storage { field, keys } => {
                 let field = &self.program.storage[*field];
-                let mut slot = word_of(&field.slot.into()).expect("a u64 is a word");
+                let mut slot = word_of(&field.slot).expect("checked: a slot is below 2^256");
                 for key in self.eval_all(keys, frame)? {
                     slot = keccak256(&[key.encode(), slot].concat());
                 }

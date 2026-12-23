@@ -56,6 +56,8 @@ fn show_type(ty: &Type) -> String {
         TypeKind::Bool => "bool".into(),
         TypeKind::Address => "address".into(),
         TypeKind::Bytes(n) => format!("b{n}"),
+        TypeKind::DynBytes => "bytes".into(),
+        TypeKind::String => "string".into(),
         TypeKind::Named(path) => dotted(path),
         TypeKind::Array(element, count) => format!("[{}; {}]", show_type(element), show(count)),
     }
@@ -67,7 +69,13 @@ fn show(expr: &Expr) -> String {
         ExprKind::Int { value, hex_digits: None } => value.to_string(),
         ExprKind::Int { value, hex_digits: Some(digits) } => format!("{value}#{digits}"),
         ExprKind::Bool(value) => value.to_string(),
+        ExprKind::Str(text) => format!("{text:?}"),
         ExprKind::Name(name) => name.text.clone(),
+        ExprKind::New(name) => format!("new {}", name.text),
+        ExprKind::Options(base, options) => {
+            let options: Vec<_> = options.iter().map(|(name, e)| format!("{}: {}", name.text, show(e))).collect();
+            format!("{}{{{}}}", show(base), options.join(", "))
+        }
         ExprKind::Caller => "caller".into(),
         ExprKind::This => "this".into(),
         ExprKind::Super => "super".into(),
@@ -106,7 +114,7 @@ fn parses_the_documented_programs() {
     assert_eq!(contract.constructor.as_ref().unwrap().bases[0].1.len(), 1);
 
     let names = parsed(programs[1]);
-    assert_eq!(names.decls.len(), 6);
+    assert_eq!(names.decls.len(), 7);
     assert_eq!(names.imports[0].names[1].alias.as_ref().unwrap().text, "P");
     let Decl::Item(item) = &names.decls[3] else { panic!("the fourth declaration is the item") };
     assert_eq!((item.params.len(), item.results.len()), (3, 2));
@@ -288,8 +296,8 @@ fn function_modifiers_have_one_order() {
         ("-> bool view", "f:1:16: `view` goes before `->`"),
         ("override()", "f:1:16: `override()` names no contract"),
         (
-            "payable",
-            "f:1:8: expected a function modifier, `->`, `{` or `;`, found `payable`; payable functions are not supported",
+            "view payable",
+            "f:1:13: a function has one mutability, and this one is already `view`\n  f:1:8: the first is here",
         ),
         ("-> ()", "f:1:11: a function without results has no `->`"),
     ] {
@@ -303,7 +311,7 @@ fn declaration_errors_name_the_offending_token() {
         ("contract", "f:1:9: expected a contract's name, found the end of the file"),
         (
             "contract C {",
-            "f:1:13: expected `storage`, `event`, `constructor`, `fn`, `const`, `struct`, `enum` or `}` in \
+            "f:1:13: expected `storage`, `event`, `error`, `constructor`, `receive`, `fallback`, `fn`, `const`, `struct`, `enum` or `}` in \
           a contract, found the end of the file\n  f:1:12: this `{` is not closed",
         ),
         ("abstract interface I { }", "f:1:10: expected `contract`, found the keyword `interface`"),
@@ -313,16 +321,19 @@ fn declaration_errors_name_the_offending_token() {
             "contract C { constructor() { } constructor() { } }",
             "f:1:32: a contract has one constructor\n  f:1:14: the first is here",
         ),
-        ("contract C { constructor() public { } }", "f:1:28: a constructor has no visibility or other modifier"),
         (
-            "contract C { constructor() payable { } }",
-            "f:1:28: expected a base constructor call or `{`, found `payable`; payable functions are not supported",
+            "contract C { constructor() public { } }",
+            "f:1:28: a constructor has no visibility, and its only modifier is `payable`",
+        ),
+        (
+            "contract C { constructor() payable payable { } }",
+            "f:1:36: `payable` goes right after a constructor's parameters",
         ),
         (
             "library L { storage x: bool; }",
-            "f:1:13: expected `const`, `struct`, `enum`, `fn` or `}` in a library, found the keyword `storage`",
+            "f:1:13: expected `const`, `struct`, `enum`, `error`, `fn` or `}` in a library, found the keyword `storage`",
         ),
-        ("contract C { storage x: address => bool }", "f:1:41: expected `=>` or `;`, found `}`"),
+        ("contract C { storage x: address => bool }", "f:1:41: expected `=>`, `at` or `;`, found `}`"),
         (
             "contract C { storage x: mapping(address => bool); }",
             "f:1:25: expected a type, found `mapping`; write a mapping as `storage name: K => V;`",
@@ -398,15 +409,14 @@ fn statement_errors_name_the_offending_token() {
         ("for i in 0 { } }", "f:3:1: expected `import`"),
         ("for i in a, b { }", "11: expected `..` or `{`, found `,`"),
         ("for (a, b) in c { }", "5: expected a loop variable's name, found `(`"),
-        ("require(c, \"no\");", "10: `require` takes only a condition; it carries no message"),
-        ("revert(\"no\");", "8: `revert()` takes no argument; it reverts with empty data"),
+        ("require(c, \"no\", 1);", "16: expected `)`, found `,`"),
+        ("revert(\"no\", 1);", "12: expected `)`, found `,`"),
         ("x = require(c);", "5: expected an expression, found the keyword `require`"),
         (
             "unchecked { x += 1; }",
             "1: expected a statement, found `unchecked`; write wrapping arithmetic as `+%`, `-%`, `*%`, `/%`",
         ),
         ("fn g() { }", "1: expected a statement, found the keyword `fn`"),
-        ("x = \"text\";", "5: expected an expression, found the string \"text\""),
         ("x = \"text;", "5: this string has no closing `\"` on its line"),
         ("x = 1; /* open", "8: this comment has no closing `*/`"),
         ("/* a /* b */ */", "14: expected a statement, found `*`"),
@@ -428,12 +438,24 @@ fn reports_the_first_error_even_if_the_lexer_fails_later() {
 fn contextual_words_are_names() {
     parsed("struct S { from: address, to: address, length: uint8, max: uint8, msg: bool, uint256x: bool }");
     assert_eq!(show(&expr("msg.sender")), "msg.sender");
+    for word in
+        ["error", "receive", "fallback", "at", "msg", "tx", "block", "abi", "value", "gas", "salt", "Error", "Panic"]
+    {
+        let source = format!(
+            "import {{ {word} as x }} from \"a.barchan\"; error {word}({word}: bool); struct {word} {{ {word}: bool }} fn \
+             {word}({word}: bool) {{ let {word} = {word}; {word} = {word}({word}); {word}({word}); revert {word}({word}); }} \
+             contract C is {word} {{ storage {word}: {word} at {word}; const {word}: bool = {word}; error {word}(); event \
+             {word}({word}: bool); fn {word}() external; }}"
+        );
+        parsed(&source);
+    }
 }
 
 #[test]
 fn nesting_is_limited() {
     type Shape = fn(usize) -> String;
-    let shapes: [(&str, Shape); 10] = [
+    // The options and the call are a level each, and so is the member in a chain.
+    let shapes: [(&str, Shape); 17] = [
         ("parentheses", |n| format!("x = {}a{};", "(".repeat(n), ")".repeat(n))),
         ("unary", |n| format!("x = {}a;", "!".repeat(n))),
         ("sum", |n| format!("x = a{};", " + a".repeat(n))),
@@ -443,6 +465,13 @@ fn nesting_is_limited() {
         ("array", |n| format!("x = {}a{};", "[".repeat(n), "]".repeat(n))),
         ("type", |n| format!("let x: {}bool{} = a;", "[".repeat(n), "; 1]".repeat(n))),
         ("block", |n| format!("{}{}", "while a { ".repeat(n), "}".repeat(n))),
+        ("call", |n| format!("x = {}a{};", "f(".repeat(n), ")".repeat(n))),
+        ("creation", |n| format!("x = {}a{};", "new C(".repeat(n), ")".repeat(n))),
+        ("option", |n| format!("x = {}a{};", "a.f{gas: ".repeat(n / 2), "}()".repeat(n / 2))),
+        ("calls in a chain", |n| format!("x = a{};", ".f{gas: 1}()".repeat(n / 3))),
+        ("try", |n| format!("{}{}", "try a.f() { ".repeat(n), "} catch { }".repeat(n))),
+        ("catch", |n| format!("{}{}", "try a.f() { } catch { ".repeat(n), "}".repeat(n))),
+        ("failure", |n| format!("require(a, {}a{});", "f(".repeat(n), ")".repeat(n))),
         ("else", |n| format!("if a {{ }}{}", " else if a { }".repeat(n))),
     ];
     for (name, shape) in shapes {
@@ -463,7 +492,11 @@ fn nesting_is_limited() {
 /// Broken text must give an error inside the text, never a panic.
 #[test]
 fn survives_damaged_programs() {
-    for program in documented() {
+    let calls = "error E(a: uint256); contract C { storage s: address at 0x1; constructor() payable { } receive() external \
+                 payable { } fallback(d: bytes) external -> bytes { try new C{salt: a, value: 1}(b) -> (c, _) { revert E(1); } \
+                 catch Error(r) { require(a, \"no\"); } catch Panic(p) { revert(\"no\"); } catch (e) { a.f{gas: 1}(b); } } }";
+    parsed(calls);
+    for program in documented().into_iter().chain([calls]) {
         let check = |text: &str| {
             if let Err(diag) = parse(0, text) {
                 rendered(text, diag);
@@ -477,5 +510,214 @@ fn survives_damaged_programs() {
                 check(&[&program[..pair[0]], insert, &program[pair[0]..]].concat());
             }
         }
+    }
+}
+
+/// The program's contract, which stands last.
+fn contract(members: &str) -> Contract {
+    let Some(Decl::Contract(contract)) = parsed(&format!("contract C {{ {members} }}")).decls.pop() else {
+        panic!("no contract: {members}")
+    };
+    contract
+}
+
+#[test]
+fn parses_calls_creations_and_texts() {
+    for (text, tree) in [
+        (r#""a text""#, r#""a text""#),
+        (r#""""#, r#""""#),
+        (r#"bytes("//").length"#, r#"bytes("//").length"#),
+        (r#"string(b)"#, "string(b)"),
+        ("new C(a, 1)", "new C(a, 1)"),
+        ("new C{value: v, salt: s}()", "new C{value: v, salt: s}()"),
+        ("new C(a).f()", "new C(a).f()"),
+        ("I(a).f{value: v + 1, gas: g}(x)", "I(a).f{value: (v Add 1), gas: g}(x)"),
+        ("a.call{gas: P { a: 1 }.a}(d)", "a.call{gas: P{a: 1}.a}(d)"),
+        ("f(new C(), a)[0]", "f(new C(), a)[0]"),
+        ("-a.f{gas: 1}(b).c", "(Neg a.f{gas: 1}(b).c)"),
+        ("abi.decode(d, uint256, [bool; 2], I)", "abi.decode(d, u256, [bool; 2], I)"),
+        ("a.b{c: 1}", "a.b{c: 1}"),
+    ] {
+        assert_eq!(show(&expr(text)), tree, "{text}");
+    }
+}
+
+#[test]
+fn a_call_with_options_can_stand_in_a_head() {
+    for text in [
+        "if p.get{gas: 1}(a) == 2 { }",
+        "while a.f{gas: g}() { }",
+        "for x in p.list{gas: 1}() { }",
+        "for i in 0..p.f{gas: 1}() { }",
+        "try p.f{gas: 1}() { } catch { }",
+        "try new C{salt: s}() { } catch { }",
+        "if new C{value: 1}() == c { }",
+    ] {
+        assert_eq!(body(text).len(), 1, "{text}");
+    }
+    // Without a `(` after the braces, they are the block.
+    let StmtKind::If { cond, then_block, .. } = body("if a.f { g(); }").remove(0).kind else { panic!("an `if`") };
+    assert_eq!((show(&cond), then_block.stmts.len()), ("a.f".to_string(), 1));
+}
+
+#[test]
+fn parses_errors_and_failures() {
+    let decls =
+        parsed("error E(); error Two(a: uint256, b: string); library L { error E(); } interface I { error E(); }")
+            .decls;
+    let Decl::Error(two) = &decls[1] else { panic!("the second declaration is an error") };
+    let fields: Vec<_> = two.fields.iter().map(|(name, ty)| format!("{}: {}", name.text, show_type(ty))).collect();
+    assert_eq!((two.name.text.as_str(), fields.join(", ")), ("Two", "a: u256, b: string".to_string()));
+    let (Decl::Library(library), Decl::Contract(interface)) = (&decls[2], &decls[3]) else { panic!("two owners") };
+    assert_eq!((library.errors.len(), interface.errors.len()), (1, 1));
+
+    let statements = body(
+        r#"revert(); revert("no"); revert(d); revert E(1); revert L.E(1); require(c); require(c, "no"); require(c, E(1));"#,
+    );
+    let found: Vec<String> = statements
+        .iter()
+        .map(|s| match &s.kind {
+            StmtKind::Revert => "revert".to_string(),
+            StmtKind::RevertWith { failure, named: false } => format!("revert with {}", show(failure)),
+            StmtKind::RevertWith { failure, named: true } => format!("revert {}", show(failure)),
+            StmtKind::Require(c, None) => format!("require {}", show(c)),
+            StmtKind::Require(c, Some(failure)) => format!("require {} or {}", show(c), show(failure)),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "revert",
+            r#"revert with "no""#,
+            "revert with d",
+            "revert E(1)",
+            "revert L.E(1)",
+            "require c",
+            r#"require c or "no""#,
+            "require c or E(1)"
+        ]
+    );
+}
+
+#[test]
+fn parses_special_functions_payable_and_slots() {
+    let found = contract(
+        "storage a: address at 0x10; storage b: uint256 => bool at N + 1; constructor(a: address) payable Owned(a) { } \
+         receive() external payable { } fallback(d: bytes) external payable virtual override(A, B) -> bytes { } fn f() \
+         external payable { }",
+    );
+    let slots: Vec<_> = found.storage.iter().map(|s| s.slot.as_ref().map(show)).collect();
+    assert_eq!(slots, [Some("16#2".to_string()), Some("(N Add 1)".to_string())]);
+    let constructor = found.constructor.unwrap();
+    assert!(constructor.payable && constructor.bases.len() == 1);
+    let kinds: Vec<_> = found.functions.iter().map(|f| (f.kind, f.name.text.as_str(), f.mutability)).collect();
+    assert_eq!(
+        kinds,
+        [
+            (FnKind::Receive, "receive", Mutability::Payable),
+            (FnKind::Fallback, "fallback", Mutability::Payable),
+            (FnKind::Named, "f", Mutability::Payable),
+        ]
+    );
+    let fallback = &found.functions[1];
+    assert!(fallback.is_virtual.is_some() && fallback.params.len() == 1 && fallback.results.len() == 1);
+    assert_eq!(fallback.overrides.as_ref().unwrap().bases.len(), 2);
+}
+
+#[test]
+fn parses_try() {
+    let attempt = |text: &str| {
+        let StmtKind::Try(attempt) = body(text).remove(0).kind else { panic!("{text}") };
+        let name = |name: &Option<Name>| name.as_ref().map_or("_".to_string(), |n| n.text.clone());
+        let results = attempt.results.as_ref().map(|(names, _)| names.iter().map(name).collect::<Vec<_>>().join(","));
+        let catches = attempt.catches.iter().map(|c| format!("{:?} {}", c.kind, name(&c.name))).collect::<Vec<_>>();
+        (show(&attempt.call), results, catches.join("; "))
+    };
+    for (text, call, results, catches) in [
+        ("try a.f() { } catch { }", "a.f()", None, "Any _"),
+        ("try a.f(1) -> (x) { } catch (e) { }", "a.f(1)", Some("x"), "Any e"),
+        (
+            "try a.f() -> (x, _) { } catch Error(r) { } catch Panic(_) { } catch (_) { }",
+            "a.f()",
+            Some("x,_"),
+            "Error r; Panic _; Any _",
+        ),
+        ("try new C{salt: s}(1) -> (c) { } catch Panic(c) { }", "new C{salt: s}(1)", Some("c"), "Panic c"),
+    ] {
+        assert_eq!(attempt(text), (call.to_string(), results.map(str::to_string), catches.to_string()), "{text}");
+    }
+}
+
+#[test]
+fn errors_in_calls_and_failures_name_the_offending_token() {
+    for (text, message) in [
+        ("x = new;", "8: expected the contract to create, found `;`"),
+        ("x = new uint8();", "9: expected the contract to create, found the type `uint8`"),
+        ("x = new C{}();", "10: a call's options are not empty"),
+        ("x = a.f{}();", "8: a call's options are not empty"),
+        ("x = a.f{value 1}();", "15: expected `:`, found `1`"),
+        ("x = a.f{value: 1,}();", "17: remove this `,` before `}`"),
+        ("a.call{value: 1};", "1: this value is not used; a statement is an assignment or a call"),
+        ("x = 'no';", "5: a string is written with double quotes"),
+        ("x = \"a\\nb\";", "7: a string has no escapes; it holds the characters between its quotes"),
+        ("x = \"é\";", "6: `é` (U+00E9) may appear only in a comment"),
+        ("revert \"no\";", "8: expected `(`, found the string \"no\""),
+        ("require();", "9: expected an expression, found `)`"),
+        ("require(c, );", "12: expected an expression, found `)`"),
+        ("try a.f() { }", "f:3:1: expected `catch`, found `}`"),
+        ("try a.f() -> x { } catch { }", "14: expected `(`, found `x`"),
+        ("try a.f() -> () { } catch { }", "14: leave out `->` to drop every result"),
+        ("try a.f() -> (x: bool) { } catch { }", "16: expected `,` or `)`, found `:`"),
+        ("try a.f() { } catch Other(e) { }", "21: expected `Error`, `Panic`, `(` or `{`, found `Other`"),
+        ("try a.f() { } catch Error { }", "27: expected `(`, found `{`"),
+        ("try a.f() { } catch Error() { }", "27: expected a name or `_`, found `)`"),
+        ("try a.f() { } catch () { }", "22: expected a name or `_`, found `)`"),
+        ("catch { }", "1: expected a statement, found the keyword `catch`"),
+        ("try { } catch { }", "5: expected an expression, found `{`"),
+        ("try a.f(); catch { }", "10: expected `{`, found `;`"),
+        ("assembly { }", "1: expected a statement, found `assembly`; there is no inline assembly"),
+        ("x = payable(a);", "5: expected an expression, found the keyword `payable`; any `address` can be sent value"),
+        ("throw;", "1: this value is not used; a statement is an assignment or a call"),
+    ] {
+        assert_eq!(body_error(text), message, "{text}");
+    }
+    for (text, message) in [
+        ("error E;", "f:1:8: expected `(`, found `;`"),
+        ("error E(uint256);", "f:1:9: expected an error field's name, found the type `uint256`"),
+        ("error E(a: uint256)", "f:1:20: expected `;`, found the end of the file"),
+        (
+            "error (a: bool);",
+            "f:1:1: expected `import`, `const`, `struct`, `enum`, `fn`, `item`, `error`, `library`, `interface`, `abstract` or `contract`, found `error`",
+        ),
+        (
+            "contract C { receive() external payable }",
+            "f:1:41: expected a function modifier, `->`, `{` or `;`, found `}`",
+        ),
+        (
+            "contract C { receive external payable { } }",
+            "f:1:14: expected `storage`, `event`, `error`, `constructor`, `receive`, `fallback`, `fn`, `const`, `struct`, `enum` or `}` in a contract, found `receive`",
+        ),
+        ("contract C { fallback(d) external { } }", "f:1:24: expected `:`, found `)`"),
+        ("contract C { storage a: address at; }", "f:1:35: expected an expression, found `;`"),
+        ("contract C { storage a at 1; }", "f:1:24: expected `:`, found `at`"),
+        ("contract C { event E(a: bytes at 1); }", "f:1:31: expected `,` or `)`, found `at`"),
+        (
+            "contract C { constructor() Owned(a) payable { } }",
+            "f:1:37: `payable` goes right after a constructor's parameters",
+        ),
+        ("contract C { fn f() payable external { } }", "f:1:29: `external` goes before `payable`"),
+        (
+            "receive() external payable { }",
+            "f:1:1: expected `import`, `const`, `struct`, `enum`, `fn`, `item`, `error`, `library`, `interface`, `abstract` or `contract`, found `receive`",
+        ),
+        ("interface I { error E }", "f:1:23: expected `(`, found `}`"),
+        (
+            "contract C { fn f(a: address payable) external { } }",
+            "f:1:30: expected `,` or `)`, found the keyword `payable`; any `address` can be sent value",
+        ),
+        ("contract C { storage immutable a: bool; }", "f:1:32: expected `:`, found `a`"),
+    ] {
+        assert_eq!(error(text), message, "{text}");
     }
 }
