@@ -1,0 +1,3 @@
+contract C {
+    storage transient x: uint256 = 1;
+}

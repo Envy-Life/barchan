@@ -12,13 +12,13 @@
         "source": "custom-layout-out-of-range.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A storage root has 64 bits, so Barchan refuses 2**256 together with every slot from 2**64 up, which Solidity accepts. That shows nothing about the range of uint256 (DATA3)."
+      "barchan": {
+        "program": "custom-layout-out-of-range.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "6753"
+    "reference": "6753",
+    "barchan": "does not fit `uint256`"
   }
 }

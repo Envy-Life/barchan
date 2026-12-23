@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/transient-packed-neighbors",
+  "title": "A write to a packed transient variable keeps its neighbours",
+  "capability": "contracts.transient-storage",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The three transient variables take 16, 8 and 1 bytes of transient slot 0. Each write replaces only its own bytes, so the last value of each remains: 8, 9 and true. Deleting the middle one leaves 5 and true. A later transaction reads nothing of this, and the only persistent variable is in slot 0.",
+  "components": {
+    "C": {
+      "reference": {
+        "source": "transient-packed-neighbors.sol",
+        "contract": "C"
+      },
+      "barchan": {
+        "program": "transient-packed-neighbors.barchan"
+      }
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a"},
+    {"call": "C", "from": "a", "signature": "run()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256,uint256,bool)", "values": ["8", "9", true]}, "logs": [], "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"}}}},
+    {"call": "C", "from": "a", "signature": "clearMiddle()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256,uint256,bool)", "values": ["5", "0", true]}, "logs": [], "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000009"}}}}
+  ]
+}

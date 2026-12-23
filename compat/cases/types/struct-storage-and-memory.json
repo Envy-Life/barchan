@@ -12,9 +12,8 @@
         "source": "struct-storage-and-memory.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A storage field is a word or a mapping of words, and an entry point returns no struct, so the campaign cannot be stored or returned (DATA3). types/struct-values covers structs in memory."
+      "barchan": {
+        "program": "struct-storage-and-memory.barchan"
       }
     }
   },

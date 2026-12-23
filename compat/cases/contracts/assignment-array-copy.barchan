@@ -1,0 +1,20 @@
+// The same functions, except that a parameter never refers to storage: `h` changes its own copy, as `g` does.
+
+contract C {
+    storage x: [uint256; 20];
+
+    fn f() external {
+        g(x);
+        h(x);
+    }
+
+    fn g(mut y: [uint256; 20]) internal pure { y[2] = 3; }
+    fn h(mut y: [uint256; 20]) internal pure { y[3] = 4; }
+
+    fn aliased() external pure -> uint256 {
+        let a: [uint256; 2] = [0; 2];
+        let mut b = a;
+        b[0] = 5;
+        return a[0];
+    }
+}

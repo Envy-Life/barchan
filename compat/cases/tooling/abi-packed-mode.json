@@ -9,7 +9,7 @@
   "components": {
     "C": {
       "reference": {"source": "abi-packed.sol", "contract": "Packer"},
-      "gap": {"status": "missing", "reason": "Programs have packed encoding, but no dynamic array to pack (DATA2). contracts/create2-address packs an address, a salt and a hash."}
+      "barchan": {"program": "abi-packed.barchan"}
     }
   },
   "steps": [

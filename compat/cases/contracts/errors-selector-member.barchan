@@ -1,0 +1,5 @@
+contract C {
+    error InsufficientBalance(available: uint256, required: uint256);
+
+    fn id() external pure -> bytes4 { return InsufficientBalance.selector; }
+}

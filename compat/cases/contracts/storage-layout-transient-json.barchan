@@ -1,0 +1,6 @@
+contract C {
+    storage transient x: uint256;
+    storage stored: uint256;
+    storage transient y: address;
+    storage transient z: bool;
+}

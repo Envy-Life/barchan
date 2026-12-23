@@ -1,0 +1,42 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-neighbors",
+  "title": "A packed field changes and its neighbours do not",
+  "capability": "contracts.storage-layout.packing",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "Fields share slot 0 from its low end while they fit: 1, 2, 1, 3, 20 and 1 bytes at offsets 0, 1, 3, 4, 7 and 27. Each is written with all bits set or none, or with the other sign, and every other byte of the word stays. The struct has 8, 8 and 16 bytes in one slot, at keccak256(key . 1), and ten uint24 share slot 2.",
+  "components": {
+    "C": {
+      "reference": {"source": "storage-layout-neighbors.sol", "contract": "C"},
+      "barchan": {"program": "storage-layout-neighbors.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": [], "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000002111111111111111111111111111111111111111101020301fffea1"}}}},
+    {"call": "C", "from": "a", "signature": "setA(uint8)", "args": ["255"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000002111111111111111111111111111111111111111101020301fffeff"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setA(uint8)", "args": ["0"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000002111111111111111111111111111111111111111101020301fffe00"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setB(int16)", "args": ["-32768"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000002111111111111111111111111111111111111111101020301800000"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setB(int16)", "args": ["1"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000002111111111111111111111111111111111111111101020301000100"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setC(bool)", "args": [false], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000002111111111111111111111111111111111111111101020300000100"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setD(bytes3)", "args": ["0xff00ff"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000021111111111111111111111111111111111111111ff00ff00000100"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setE(address)", "args": ["0xffffffffffffffffffffffffffffffffffffffff"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000002ffffffffffffffffffffffffffffffffffffffffff00ff00000100"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setE(address)", "args": ["@b"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000022222222211111111111111111111111111111111ff00ff00000100"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setF(uint8)", "args": ["1"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x00000000012222222211111111111111111111111111111111ff00ff00000100"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setD(bytes3)", "args": ["0x000000"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000001222222221111111111111111111111111111111100000000000100"}}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "a()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint8)", "values": ["0"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "b()", "args": [], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["1"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "c()", "args": [], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [false]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "d()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes3)", "values": ["0x000000"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "e()", "args": [], "expect": {"status": "success", "returns": {"types": "(address)", "values": ["@b"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "f()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint8)", "values": ["1"]}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setPair(address,(uint64,int64,uint128))", "args": ["@b", ["1", "-1", "340282366920938463463374607431768211455"]], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000001222222221111111111111111111111111111111100000000000100", "0x92de3e755af43b1d1a489beca0beeb2a6191bca906aef9604abef13e1e64d678": "0xffffffffffffffffffffffffffffffffffffffffffffffff0000000000000001"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setY(address,int64)", "args": ["@b", "5"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x92de3e755af43b1d1a489beca0beeb2a6191bca906aef9604abef13e1e64d678": "0xffffffffffffffffffffffffffffffff00000000000000050000000000000001"}}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "pairs(address)", "args": ["@b"], "expect": {"status": "success", "returns": {"types": "(uint64,int64,uint128)", "values": ["1", "5", "340282366920938463463374607431768211455"]}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setMany(uint256,uint24)", "args": ["9", "16777215"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000001222222221111111111111111111111111111111100000000000100", "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000ffffff000000000000000000000000000000000000000000000000000000"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setMany(uint256,uint24)", "args": ["8", "66051"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000ffffff010203000000000000000000000000000000000000000000000000"}}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "setMany(uint256,uint24)", "args": ["9", "0"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000010203000000000000000000000000000000000000000000000000"}}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "many(uint256)", "args": ["8"], "expect": {"status": "success", "returns": {"types": "(uint24)", "values": ["66051"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "many(uint256)", "args": ["10"], "expect": {"status": "revert", "output": "0x"}}
+  ]
+}

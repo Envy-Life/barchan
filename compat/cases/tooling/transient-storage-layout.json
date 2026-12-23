@@ -9,7 +9,7 @@
   "components": {
     "C": {
       "reference": {"source": "layout-transient.sol", "contract": "Transient"},
-      "gap": {"status": "missing", "reason": "Neither language has transient storage (DATA3)."}
+      "barchan": {"program": "layout-transient.barchan"}
     }
   },
   "outputs": [

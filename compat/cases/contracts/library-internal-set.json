@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program has libraries, but no storage reference to pass to one and no struct that holds a mapping (DATA3). contracts/library-internal-functions covers libraries that work on values."
+        "reason": "A struct of a program can hold this mapping in storage, but a library takes values and never a reference to storage (LANG3). types/struct-with-mapping-and-array changes the same shape in functions of the contract."
       }
     }
   },

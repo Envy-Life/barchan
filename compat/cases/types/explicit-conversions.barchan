@@ -1,0 +1,11 @@
+contract C {
+    fn integers(y: int256, a: uint32) external pure -> (uint256, uint16, uint64) {
+        return (uint256(y), uint16(a), uint64(a));
+    }
+
+    fn fixedBytes(a: bytes2) external pure -> (bytes1, bytes4, uint32, uint32, uint8, uint8) {
+        return (bytes1(a), bytes4(a), uint16(a), uint32(bytes4(a)), uint8(uint16(a)), uint8(bytes1(a)));
+    }
+
+    fn dynamicBytes(s: bytes) external pure -> (bytes16, bytes3) { return (bytes16(s), bytes3(s)); }
+}

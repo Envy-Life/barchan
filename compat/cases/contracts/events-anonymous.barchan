@@ -1,0 +1,5 @@
+contract C {
+    event Raw(a: uint256 indexed, b: uint256 indexed, c: uint256 indexed, d: uint256 indexed, e: uint256) anonymous;
+
+    fn fire() external { emit Raw(1, 2, 3, 4, 5); }
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-callers-static",
+  "title": "A caller and a callee of either language exchange static shapes",
+  "capability": "tooling.abi-static-encoding",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "Each value is what tooling/abi-static-shapes derives. The caller returns the answer of the callee, so an encoder and a decoder that err alike still show. Every substitution runs: a Solidity caller of Barchan, a Barchan caller of Solidity, and both.",
+  "components": {
+    "Callee": {
+      "reference": {"source": "abi-static-shapes.sol", "contract": "Shapes"},
+      "barchan": {"program": "abi-static-shapes.barchan"}
+    },
+    "Caller": {
+      "reference": {"source": "abi-static-shapes.sol", "contract": "ShapeCaller"},
+      "barchan": {"program": "abi-static-callers.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Callee", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Caller", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "Caller", "from": "a", "signature": "flip(address,((int16,bytes3),(int16,bytes3),bool))", "args": ["@Callee", [["-2", "0x616263"], ["300", "0x010203"], true]], "expect": {"status": "success", "returns": {"types": "(((int16,bytes3),(int16,bytes3),bool))", "values": [[["300", "0x010203"], ["-2", "0x616263"], false]]}, "logs": []}},
+    {"view": "Caller", "from": "a", "signature": "transpose(address,uint8[2][3])", "args": ["@Callee", [["1", "2"], ["3", "4"], ["5", "255"]]], "expect": {"status": "success", "returns": {"types": "(uint8[3][2])", "values": [[["1", "3", "5"], ["2", "4", "255"]]]}, "logs": []}},
+    {"view": "Caller", "from": "a", "signature": "second(address,((int16,bytes3),(int16,bytes3),bool)[2])", "args": ["@Callee", [[["-2", "0x616263"], ["300", "0x010203"], true], [["32767", "0xff0001"], ["-32768", "0x7a7978"], false]]], "expect": {"status": "success", "returns": {"types": "(uint256,((int16,bytes3),(int16,bytes3),bool))", "values": ["1", [["32767", "0xff0001"], ["-32768", "0x7a7978"], false]]}, "logs": []}},
+    {"view": "Caller", "from": "a", "signature": "refusal(address,((int16,bytes3),(int16,bytes3),bool),uint8[2])", "args": ["@Callee", [["-2", "0x616263"], ["300", "0x010203"], true], ["7", "8"]], "expect": {"status": "success", "returns": {"types": "(bytes)", "values": ["0x50718eb7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe6162630000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012c0102030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000008"]}, "logs": []}}
+  ]
+}

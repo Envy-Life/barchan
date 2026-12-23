@@ -9,7 +9,7 @@
   "components": {
     "C": {
       "reference": {"source": "abi-indexed-compound.sol", "contract": "Compounds"},
-      "gap": {"status": "missing", "reason": "An event field is a word: arrays, structs and bytes in events are DATA2."}
+      "barchan": {"program": "abi-indexed-compound.barchan"}
     }
   },
   "steps": [

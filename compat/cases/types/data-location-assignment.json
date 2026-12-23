@@ -12,11 +12,49 @@
         "source": "data-location-assignment.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Structs and arrays exist only as values: there are no dynamic arrays, no arrays in storage and no storage references (DATA3). types/array-assignment-copies shows the difference for a memory array."
+      "barchan": {
+        "program": "data-location-assignment.barchan"
       }
     }
+  },
+  "differs": {
+    "status": "deliberately-different",
+    "reason": "Every assignment copies in a program: `b` is not `a`, so `a[0]` stays 0, and a local never refers to storage, so writing 5 to it leaves 1 in the state (docs/language.md, Differences from Solidity).",
+    "at": [
+      {
+        "step": 1,
+        "observable": "output",
+        "observed": {
+          "returns": {
+            "types": "(uint256)",
+            "values": [
+              "0"
+            ]
+          }
+        }
+      },
+      {
+        "step": 3,
+        "observable": "output",
+        "observed": {
+          "returns": {
+            "types": "(uint256)",
+            "values": [
+              "1"
+            ]
+          }
+        }
+      },
+      {
+        "step": 3,
+        "observable": "storage",
+        "observed": {
+          "C": {
+            "0x290decd9548b62a8d60345a988386fc84ba6bc95484008f6362f93160ef3e563": "0x0000000000000000000000000000000000000000000000000000000000000001"
+          }
+        }
+      }
+    ]
   },
   "steps": [
     {

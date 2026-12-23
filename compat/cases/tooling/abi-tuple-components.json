@@ -9,9 +9,10 @@
   "components": {
     "C": {
       "reference": {"source": "abi-tuples.sol", "contract": "Orders"},
-      "gap": {"status": "missing", "reason": "Programs have structs and arrays, but none in an entry point's parameters or results (DATA2)."}
+      "barchan": {"program": "abi-tuples.barchan"}
     }
   },
+  "differs": {"status": "partial", "reason": "A result has a type and no name in a program (LANG3), so the ABI publishes an empty name for it.", "at": [{"step": 18, "observable": "artifact", "observed": ""}]},
   "outputs": [
     {"of": "C", "pointer": "/abi/0/inputs/0/name", "equals": "order"},
     {"of": "C", "pointer": "/abi/0/inputs/0/type", "equals": "tuple"},

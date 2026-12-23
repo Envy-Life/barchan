@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/events-raw-order",
+  "title": "Indexed and anonymous events of two contracts keep their topics, data and order",
+  "capability": "contracts.events",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "A log has the hash of its signature as topic 0 unless it is anonymous, then its indexed values as words: bytes3 left-aligned, -2 and -3 sign-extended. An anonymous event may have four of them or none. The rest is the data. The log of the called contract comes between those of the caller.",
+  "components": {
+    "C": {
+      "reference": {"source": "events-raw-order.sol", "contract": "C"},
+      "barchan": {"program": "events-raw-order.barchan"}
+    },
+    "Echo": {
+      "reference": {"source": "events-raw-order.sol", "contract": "Echo"},
+      "barchan": {"program": "events-raw-order.echo.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Echo", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "fire(address)", "args": ["@Echo"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "C", "topics": ["0x305f065fc798ef6258c4c603f44b760bf0aa298c7552596b43560c8a215871b8", "0x0000000000000000000000001111111111111111111111111111111111111111", "0x6162630000000000000000000000000000000000000000000000000000000000", "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe"], "data": "0x0000000000000000000000000000000000000000000000000000000000000007000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000056669727374000000000000000000000000000000000000000000000000000000"}, {"emitter": "C", "topics": ["0x0000000000000000000000000000000000000000000000000000000000000001", "0x0102030000000000000000000000000000000000000000000000000000000000", "0x0000000000000000000000001111111111111111111111111111111111111111", "0x0000000000000000000000000000000000000000000000000000000000000001"], "data": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd"}, {"emitter": "Echo", "event": "Ping(address indexed,uint256)", "args": ["@C", "9"]}, {"emitter": "C", "topics": ["0x0d6a419a655838d8a24e394140999d94ec1a3b173bd226c9b09100e168a83419"], "data": "0x"}, {"emitter": "C", "topics": [], "data": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000046c61737400000000000000000000000000000000000000000000000000000000"}]}}
+  ]
+}

@@ -1,7 +1,13 @@
-// The one function of the ABI specification's Foo whose parameters are all value types.
+// The Foo of abi-examples.sol.
 
 contract Foo {
-    fn baz(x: uint32, y: bool) external pure -> bool {
-        return x > 32 || y;
+    fn baz(x: uint32, y: bool) external pure -> bool { return x > 32 || y; }
+    fn bar(x: [bytes3; 2]) external pure -> [bytes3; 2] { return x; }
+    fn sam(a: bytes, b: bool, c: [uint256]) external pure -> (bytes, bool, [uint256]) { return (a, b, c); }
+
+    fn f(a: uint256, b: [uint32], c: bytes10, d: bytes) external pure -> (uint256, [uint32], bytes10, bytes) {
+        return (a, b, c, d);
     }
+
+    fn g(a: [[uint256]], b: [string]) external pure -> ([[uint256]], [string]) { return (a, b); }
 }

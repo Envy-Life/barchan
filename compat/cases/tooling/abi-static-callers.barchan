@@ -1,0 +1,32 @@
+// The ShapeCaller of abi-static-shapes.sol.
+
+struct Point { x: int16, tag: bytes3 }
+struct Line { from: Point, to: Point, closed: bool }
+
+interface IShapes {
+    fn flip(line: Line) external pure -> Line;
+    fn transpose(grid: [[uint8; 2]; 3]) external pure -> [[uint8; 3]; 2];
+    fn pick(lines: [Line; 2], at: uint256) external pure -> (Line, uint256);
+    fn refuse(line: Line, pair: [uint8; 2]) external pure;
+}
+
+contract ShapeCaller {
+    fn flip(target: IShapes, line: Line) external view -> Line { return target.flip(line); }
+
+    fn transpose(target: IShapes, grid: [[uint8; 2]; 3]) external view -> [[uint8; 3]; 2] {
+        return target.transpose(grid);
+    }
+
+    fn second(target: IShapes, lines: [Line; 2]) external view -> (uint256, Line) {
+        let (line, at) = target.pick(lines, 1);
+        return (at, line);
+    }
+
+    fn refusal(target: IShapes, line: Line, pair: [uint8; 2]) external view -> bytes {
+        try target.refuse(line, pair) {
+            return "";
+        } catch (why) {
+            return why;
+        }
+    }
+}

@@ -1,0 +1,6 @@
+import { B } from "overloading-external-clash.b.barchan";
+
+contract C {
+    fn f(value: B) external pure -> B { return value; }
+    fn f(value: address) external pure -> address { return value; }
+}

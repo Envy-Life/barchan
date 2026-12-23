@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/lone-narrow-fields-unnamed",
+  "title": "A program with a lone narrow field must name its layout",
+  "capability": "contracts.storage-layout.packing",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "A field that shares its slot with none is still kept in the low bytes: bytes3 0x112233 is the word 0x…00112233 and int16 -2 is 0x…0000fffe, with zeros above. The same holds for the value of a mapping. The reference writes these words.",
+  "components": {
+    "C": {
+      "reference": {"source": "lone-narrow-fields.sol", "contract": "C"},
+      "barchan": {"program": "lone-narrow-fields.unnamed.barchan"}
+    }
+  },
+  "differs": {"status": "deliberately-different", "reason": "Both layouts of a program put `tag` in slot 0, but `layout whole` fills the slot where Solidity uses its low bytes. A program that does not say which could read an old contract wrongly, so it is refused.", "refuses": "`tag` can fill its slot, or only the low bytes: write `layout packed` or `layout whole` after the bases of `C`"},
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "set(bytes3,int16)", "args": ["0x112233", "-2"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000112233", "0x0000000000000000000000000000000000000000000000000000000000000002": "0x000000000000000000000000000000000000000000000000000000000000fffe", "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x000000000000000000000000000000000000000000000000000000000000fffe", "0xfc40ea33816453f766ebc0872d4b5152b468882abe7b6b35528069db4d6e41c4": "0x0000000000000000000000000000000000000000000000000000000000112233"}}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "tag()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes3)", "values": ["0x112233"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "level()", "args": [], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["-2"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "tagOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(bytes3)", "values": ["0x112233"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "levelOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["-2"]}, "logs": []}}
+  ]
+}

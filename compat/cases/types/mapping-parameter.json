@@ -12,13 +12,13 @@
         "source": "mapping-parameter.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A mapping is a storage field and not a type, so a mapping parameter is refused as a syntax error, without a diagnostic for this mistake (DATA3)."
+      "barchan": {
+        "program": "mapping-parameter.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "6651"
+    "reference": "6651",
+    "barchan": "found `=>`"
   }
 }

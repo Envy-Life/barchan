@@ -1,0 +1,21 @@
+contract C {
+    struct Data {
+        a: uint256,
+        b: bytes3,
+        map: uint256 => uint256,
+        c: [uint256; 3],
+        d: [uint256],
+        e: bytes
+    }
+
+    storage public data: uint256 => bool => [Data];
+
+    fn fill() external {
+        data[4][true].push();
+        data[4][true][0].a = 11;
+        data[4][true][0].b = 0x010203;
+        data[4][true][0].c[0] = 99;
+        data[4][true][0].d.push(98);
+        data[4][true][0].e = hex"beef";
+    }
+}

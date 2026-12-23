@@ -1,0 +1,5 @@
+contract C {
+    fn dynamic() external pure -> bytes { return hex"0011_22_FF"; }
+    fn word() external pure -> bytes8 { return hex"0011223344556677"; }
+    fn none() external pure -> bytes { return hex""; }
+}

@@ -9,7 +9,7 @@
   "components": {
     "Foo": {
       "reference": {"source": "abi-examples.sol", "contract": "Foo"},
-      "gap": {"status": "missing", "reason": "An entry point takes and returns bytes and strings, but no dynamic array (DATA2)."}
+      "barchan": {"program": "abi-examples.barchan"}
     }
   },
   "steps": [

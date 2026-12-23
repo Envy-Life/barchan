@@ -1,0 +1,5 @@
+contract Based layout packed at 0xabc {
+    storage first: uint256;
+    storage second: uint8;
+    storage third: uint8;
+}

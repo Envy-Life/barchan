@@ -12,9 +12,8 @@
         "source": "bytes-and-string-concat.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Programs have bytes and strings but no `concat` (DATA2). `abi.encodePacked` joins bytes."
+      "barchan": {
+        "program": "bytes-and-string-concat.barchan"
       }
     }
   },

@@ -12,9 +12,8 @@
         "source": "calldata-slices.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Programs have bytes, but no slice or element of them (DATA2)."
+      "barchan": {
+        "program": "calldata-slices.barchan"
       }
     }
   },

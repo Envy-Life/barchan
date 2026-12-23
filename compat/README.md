@@ -224,11 +224,11 @@ Both sides send the same transactions from the same accounts, so components have
 
 Both sides see the same block numbers and times: `block.timestamp` is 1735689600 (2025-01-01) before the first step and one more in each block, so a transaction sees that plus the number of transactions so far, itself included. Gas is free, so `block.basefee` and `tx.gasprice` are 0, and so is `block.coinbase`. A case that must tell these values apart gives [`block`](#block-values). `block.prevrandao`, the hash of a block and `gasleft()` differ from run to run or between the sides, so no case may return, log or store them. A Solidity peer can read them again in the same transaction and compare, as in [`block-values-direct-and-forwarded`](cases/types/block-values-direct-and-forwarded.json).
 
-A Barchan implementation can meet a case with its state in other slots. A `.barchan` program, for example, gives each field a whole slot where Solidity packs small ones. Declare that on the component, with every slot that it writes in each step, views included, and the word that it leaves there, in the form of a `storage` place of `differs`:
+A Barchan implementation can meet a case with its state in other slots. A program with `layout whole`, for example, gives each field a slot where Solidity packs small ones. Declare that on the component, with every slot that it writes in each step, views included, and the word that it leaves there, in the form of a `storage` place of `differs`:
 
 ```json
 "layout": {
-  "reason": "A program gives every field a whole slot.",
+  "reason": "The program chooses `layout whole`, which gives every field a slot.",
   "at": [{ "step": 1, "observable": "storage", "observed": { "C": { "0x00": "0x01", "0x01": "0x02" } } }]
 }
 ```
@@ -250,6 +250,8 @@ Each step sends one mined transaction, except `view`, which is an `eth_call`. De
 - `{ "view": "C", … }` with the fields of `call`.
 
 `value` is in wei, below 2^64. `note` is a free comment on a step.
+
+`"becomes": "D"` on a `call` or `view` gives the called contract the code that component `D`, already deployed, has on this side. That happens before the step, without a transaction, and lasts. The contract keeps its address, storage and balance, and takes the immutables of `D`. So a case can fill storage through one implementation and read or change it through another, without a proxy. The code at the address then runs under the first component's name: give a `layout` to that one, not to `D`.
 
 An argument is a decimal string for an integer (`"-1"` for a signed one), `0x…` for bytes or an address, `true` or `false`, a JSON string for `string`, or an array for an array or tuple. `"@C"` and `"@a"` stand for an address. `storage` and `balances` also take an address in hex in place of a name.
 
@@ -284,7 +286,7 @@ A call inside a step can end so too, and its caller may then revert as expected 
 
 ### Tool outputs
 
-`outputs` lists checks on the solc standard-JSON output of the component `of`: `{ "of": "C", "pointer": "/storageLayout/storage/0/slot", "equals": "0" }`, `"contains": "text"`, or `"present": true` or `false`. A null counts as absent. A `pointer` starts with `/`. The file's `ast` and `errors` (its warnings) are at `/ast` and `/errors`. The case runs once per profile, with every replaceable component replaced, and sends no transaction. The same pointers are read from the Foundry-shaped artifact that `barchan foundry-artifact` writes for a Barchan component.
+`outputs` lists checks on the solc standard-JSON output of the component `of`: `{ "of": "C", "pointer": "/storageLayout/storage/0/slot", "equals": "0" }`, `"contains": "text"`, or `"present": true` or `false`. A null counts as absent. A `pointer` starts with `/`. The file's `ast` and `errors` (its warnings) are at `/ast` and `/errors`. The case runs once per profile, with every replaceable component replaced, and sends no transaction. The same pointers are read from the Foundry-shaped artifact that `barchan foundry-artifact` writes for a Barchan component. A layout names its contract `FILE:NAME`; the extension of the file does not count, because a program compiles from generated Yul.
 
 ### Exchange scenarios
 

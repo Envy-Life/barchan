@@ -1,0 +1,39 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/lone-narrow-fields",
+  "title": "Narrow fields and mapping values that are alone in their slot change hands",
+  "capability": "contracts.storage-layout.packing",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "A field that shares its slot with none is still kept in the low bytes: bytes3 0x112233 is the word 0x…00112233 and int16 -2 is 0x…0000fffe, with zeros above. The same holds for the value of a mapping. Old is Solidity on both sides. It writes, New takes over its storage, reads and writes, and Reader, Solidity again, reads.",
+  "components": {
+    "Old": {
+      "reference": {"source": "lone-narrow-fields.sol", "contract": "C"},
+      "barchan": {"reference": true}
+    },
+    "New": {
+      "reference": {"source": "lone-narrow-fields.sol", "contract": "C"},
+      "barchan": {"program": "lone-narrow-fields.barchan"}
+    },
+    "Reader": {
+      "reference": {"source": "lone-narrow-fields.sol", "contract": "C"},
+      "barchan": {"reference": true}
+    }
+  },
+  "steps": [
+    {"deploy": "Old", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "New", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Reader", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Old", "from": "a", "signature": "set(bytes3,int16)", "args": ["0x112233", "-2"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"Old": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000112233", "0x0000000000000000000000000000000000000000000000000000000000000002": "0x000000000000000000000000000000000000000000000000000000000000fffe", "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x000000000000000000000000000000000000000000000000000000000000fffe", "0xfc40ea33816453f766ebc0872d4b5152b468882abe7b6b35528069db4d6e41c4": "0x0000000000000000000000000000000000000000000000000000000000112233"}}, "logs": []}},
+    {"view": "Old", "from": "a", "signature": "tag()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes3)", "values": ["0x112233"]}, "logs": []}, "becomes": "New"},
+    {"view": "Old", "from": "a", "signature": "level()", "args": [], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["-2"]}, "logs": []}},
+    {"view": "Old", "from": "a", "signature": "tagOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(bytes3)", "values": ["0x112233"]}, "logs": []}},
+    {"view": "Old", "from": "a", "signature": "levelOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["-2"]}, "logs": []}},
+    {"call": "Old", "from": "a", "signature": "set(bytes3,int16)", "args": ["0xff0001", "32767"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"Old": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000ff0001", "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000007fff", "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x0000000000000000000000000000000000000000000000000000000000007fff", "0xfc40ea33816453f766ebc0872d4b5152b468882abe7b6b35528069db4d6e41c4": "0x0000000000000000000000000000000000000000000000000000000000ff0001"}}, "logs": []}},
+    {"call": "Old", "from": "a", "signature": "set(bytes3,int16)", "args": ["0x000000", "-32768"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"Old": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000000", "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000008000", "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x0000000000000000000000000000000000000000000000000000000000008000", "0xfc40ea33816453f766ebc0872d4b5152b468882abe7b6b35528069db4d6e41c4": "0x0000000000000000000000000000000000000000000000000000000000000000"}}, "logs": []}},
+    {"view": "Old", "from": "a", "signature": "tag()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes3)", "values": ["0x000000"]}, "logs": []}, "becomes": "Reader"},
+    {"view": "Old", "from": "a", "signature": "level()", "args": [], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["-32768"]}, "logs": []}},
+    {"view": "Old", "from": "a", "signature": "tagOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(bytes3)", "values": ["0x000000"]}, "logs": []}},
+    {"view": "Old", "from": "a", "signature": "levelOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["-32768"]}, "logs": []}}
+  ]
+}

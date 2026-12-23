@@ -1,0 +1,29 @@
+contract C {
+    storage transient lock: uint256;
+    storage public kept: uint256;
+
+    fn peek() external view -> uint256 { return lock; }
+
+    fn put(v: uint256) external {
+        lock = v;
+        kept = v;
+    }
+
+    fn putAndFail(v: uint256) external {
+        lock = v;
+        kept = v;
+        require(lock != v);
+    }
+
+    // What a nested call sees, what is left after one that reverts, and what is left after one that succeeds.
+    fn run() external -> (uint256, uint256, uint256, uint256) {
+        kept = 7;
+        lock = 42;
+        let seen = this.peek();
+        try this.putAndFail(99) { } catch { }
+        let rolled = lock;
+        let stored = kept;
+        this.put(43);
+        return (seen, rolled, stored, lock);
+    }
+}

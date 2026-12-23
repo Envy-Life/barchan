@@ -8,7 +8,7 @@
   "derivation": "ABI coder v2 checks that each argument is the encoding of some value and otherwise reverts with empty data (layout of source files, ABI coder pragma). For each type the last valid word is accepted and returned and the first invalid one refused: 255 and 256 for uint8, -2^15 and 2^15 for int16, 0xffff without its sign extension, a fifth nonzero byte in bytes4, 2 for bool, 2^160 for address and 2 for an enum of two members.",
   "components": {
     "C": {
-      "layout": {"reason": "A program gives every field a whole slot from 0 on, so the small fields do not share slot 0. A signed value is sign-extended to the word. Packing is DATA3.", "at": [
+      "layout": {"reason": "The program chooses `layout whole`, which gives every field a slot from 0 on, so the small fields do not share slot 0. A signed value is sign-extended to the word. contracts/storage-layout-neighbors covers packed fields.", "at": [
         {"step": 0, "observable": "storage", "observed": {"C": {
           "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007",
           "0x0000000000000000000000000000000000000000000000000000000000000001": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd",

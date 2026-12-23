@@ -1,0 +1,3 @@
+contract C {
+    fn f(m: uint256 => uint256) public view -> uint256 { return m[0]; }
+}

@@ -12,9 +12,8 @@
         "source": "storage-layout-mapping-struct.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A mapping value is one word, and a key cannot be a string (DATA3). contracts/storage-layout-word-keys covers nested mappings with other keys."
+      "barchan": {
+        "program": "storage-layout-mapping-struct.barchan"
       }
     }
   },

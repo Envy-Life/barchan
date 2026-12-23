@@ -1,0 +1,5 @@
+contract C {
+    fn escaped() external pure -> bytes { return "\n\r\t\"\'\\abc"; }
+    fn codes() external pure -> bytes { return "\x41\u00e9\x00\xff"; }
+    fn word() external pure -> bytes32 { return "stringliteral"; }
+}

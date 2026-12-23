@@ -1,0 +1,19 @@
+// The Catcher of revert-data-kinds.sol.
+
+interface IFails { fn fail(kind: uint256) external; }
+
+contract Catcher {
+    storage public tries: uint256;
+
+    event Caught(why: bytes);
+
+    fn attempt(target: IFails, kind: uint256) external -> bool {
+        tries += 1;
+        try target.fail(kind) {
+            return true;
+        } catch (why) {
+            emit Caught(why);
+            return false;
+        }
+    }
+}

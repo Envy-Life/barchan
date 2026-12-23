@@ -1,0 +1,11 @@
+contract C {
+    enum Pair { First, Second }
+
+    storage list: [uint256];
+
+    fn check(ok: bool) external pure { assert(ok); }
+    fn div(a: uint256, b: uint256) external pure -> uint256 { return a / b; }
+    fn pick(i: uint256) external pure -> Pair { return Pair(i); }
+    fn pop() external { list.pop(); }
+    fn at(i: uint256) external view -> uint256 { return list[i]; }
+}

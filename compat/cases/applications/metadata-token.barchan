@@ -1,0 +1,30 @@
+// A reusable ERC-20 with EIP-20's optional metadata, configured entirely by its constructor. It does what the NamedToken of
+// named-token.sol does. The first four fields have the slots of that contract. `decimals`, which is immutable there,
+// comes last, so it moves none of them.
+
+abstract contract MetadataToken {
+    storage public name: string;
+    storage public symbol: string;
+    storage public totalSupply: uint256;
+    storage public balanceOf: address => uint256;
+    storage public decimals: uint8;
+
+    event Transfer(from: address indexed, to: address indexed, value: uint256);
+
+    constructor(called: string, ticker: string, digits: uint8, holder: address, supply: uint256) {
+        name = called;
+        symbol = ticker;
+        decimals = digits;
+        totalSupply = supply;
+        balanceOf[holder] = supply;
+        emit Transfer(address(0), holder, supply);
+    }
+
+    fn transfer(to: address, value: uint256) external -> bool {
+        require(to != address(0) && balanceOf[caller] >= value);
+        balanceOf[caller] -= value;
+        balanceOf[to] += value;
+        emit Transfer(caller, to, value);
+        return true;
+    }
+}

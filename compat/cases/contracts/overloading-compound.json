@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/overloading-compound",
+  "title": "Overloads with compound parameters are told apart by their canonical types",
+  "capability": "contracts.overloading",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The selector hashes the canonical signature, in which a struct is the tuple of its members. The six signatures give six selectors, although the first two and the last have the same argument words.",
+  "components": {
+    "C": {
+      "reference": {"source": "overloading-compound.sol", "contract": "C"},
+      "barchan": {"program": "overloading-compound.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "C", "from": "a", "signature": "f(uint256[2])", "args": [["8", "9"]], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["1"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "f((uint256,uint256))", "args": [["8", "9"]], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["2"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "f(uint256[])", "args": [["8", "9"]], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["3"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "f(bytes)", "args": ["0x0809"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["4"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "f(string)", "args": ["89"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["5"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "f(uint256,uint256)", "args": ["8", "9"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["6"]}, "logs": []}}
+  ]
+}

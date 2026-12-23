@@ -1,0 +1,12 @@
+contract Packer {
+    fn example() external pure -> bytes {
+        return abi.encodePacked(int16(-1), bytes1(0x42), uint16(0x03), "Hello, world!");
+    }
+
+    fn array(a: uint8, b: uint8) external pure -> bytes {
+        let list: [uint8] = [a, b];
+        return abi.encodePacked(list, uint8(3));
+    }
+
+    fn pair(a: string, b: string) external pure -> bytes { return abi.encodePacked(a, b); }
+}

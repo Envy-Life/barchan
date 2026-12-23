@@ -519,6 +519,10 @@ pub struct Step {
     /// Wei sent, in decimal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
+    /// The component whose code the called contract gets before this step and keeps after it. Its storage, balance and
+    /// address stay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub becomes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expect: Option<Expect>,
     /// A note for the reader.
@@ -551,6 +555,7 @@ impl Step {
             args: vec![],
             calldata: None,
             value: None,
+            becomes: None,
             expect: None,
             note: None,
         }
@@ -930,11 +935,15 @@ impl Case {
             Kind::Deploy => {
                 ensure!(s.signature.is_none() && s.calldata.is_none(), "a deployment takes `types` and `args`");
                 ensure!(s.types.is_some() || s.args.is_empty(), "`args` need `types`");
+                ensure!(s.becomes.is_none(), "only a deployed contract `becomes` another");
             }
             Kind::Call | Kind::View => {
                 ensure!(s.types.is_none(), "a call takes a `signature`, not `types`");
                 ensure!(s.signature.is_some() != s.calldata.is_some(), "a call needs `signature` or `calldata`");
                 ensure!(s.calldata.is_none() || s.args.is_empty(), "`calldata` takes no `args`");
+                if let Some(other) = &s.becomes {
+                    ensure!(self.components.contains_key(other), "`becomes`: no component `{other}`");
+                }
             }
         }
         if let Some(e) = &s.expect {

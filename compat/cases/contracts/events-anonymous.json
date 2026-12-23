@@ -12,9 +12,8 @@
         "source": "events-anonymous.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Every event carries its signature topic and indexes at most three fields; there is no `anonymous` (DATA1)."
+      "barchan": {
+        "program": "events-anonymous.barchan"
       }
     }
   },

@@ -1,0 +1,15 @@
+// The same steps. `last` is a copy of the element and not a reference to it, so there is nothing to push to.
+
+contract C {
+    storage s: [[uint256]];
+
+    constructor() { s.push(); }
+
+    fn f() external -> (uint256, uint256) {
+        let mut last = s[s.length - 1];
+        s.pop();
+        last.push(0x42);
+        s.push();
+        return (s[s.length - 1].length, s[s.length - 1][0]);
+    }
+}

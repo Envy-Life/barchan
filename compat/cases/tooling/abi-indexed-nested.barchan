@@ -1,0 +1,9 @@
+contract Nested {
+    struct Row { raw: bytes, marks: [uint16], tag: bytes3 }
+
+    event Lists(names: [string] indexed, grid: [[uint16]] indexed, tags: [bytes3; 2] indexed);
+    event Rows(row: Row indexed, name: string indexed, plain: string);
+
+    fn lists(names: [string], grid: [[uint16]], tags: [bytes3; 2]) external { emit Lists(names, grid, tags); }
+    fn rows(row: Row, name: string) external { emit Rows(row, name, name); }
+}

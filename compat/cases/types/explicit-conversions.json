@@ -12,9 +12,8 @@
         "source": "explicit-conversions.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Only dynamicBytes is missing: bytes do not convert to a bytesN (DATA2). types/explicit-conversions-static covers the other two functions."
+      "barchan": {
+        "program": "explicit-conversions.barchan"
       }
     }
   },

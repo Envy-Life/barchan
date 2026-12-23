@@ -9,7 +9,7 @@
   "components": {
     "C": {
       "reference": {"source": "memory-layout.sol", "contract": "Layout"},
-      "gap": {"status": "missing", "reason": "Programs copy values and do not expose memory: they have no inline assembly, dynamic arrays or free memory pointer (DATA2, EVM2)."}
+      "gap": {"status": "missing", "reason": "A program copies values and does not expose memory: it has no inline assembly and no free memory pointer to measure (EVM2). contracts/storage-layout-* cover its slots."}
     }
   },
   "steps": [

@@ -1,0 +1,6 @@
+contract C {
+    storage transient multiplier: uint256;
+
+    fn setMultiplier(mul: uint256) external { multiplier = mul; }
+    fn multiply(value: uint256) external view -> uint256 { return value * multiplier; }
+}

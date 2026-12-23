@@ -1,0 +1,21 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/hex-literal-bytes",
+  "title": "One hex literal is its bytes, as bytes and as bytes8",
+  "capability": "types.hex-literals",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "hex\"0011_22_FF\" is the four bytes 00 11 22 ff, with an underscore only between bytes, and an empty literal has none. Eight bytes convert to bytes8 in their order.",
+  "components": {
+    "C": {
+      "reference": {"source": "hex-literal-bytes.sol", "contract": "C"},
+      "barchan": {"program": "hex-literal-bytes.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "C", "from": "a", "signature": "dynamic()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes)", "values": ["0x001122ff"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "word()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes8)", "values": ["0x0011223344556677"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "none()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes)", "values": ["0x"]}, "logs": []}}
+  ]
+}

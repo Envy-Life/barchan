@@ -1,0 +1,19 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/wrong-topic",
+  "title": "An event under the hash of another signature",
+  "capability": "controls.encoding",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The event is Counted(address,uint64). The other contract declares uint256, which has the same data word and another hash as topic 0: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {"source": "Layouts.sol", "contract": "Store"},
+      "barchan": {"stand_in": {"source": "Layouts.sol", "contract": "WrongTopicStore"}}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "setCount(uint64)", "args": ["5"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "logs": [{"emitter": "C", "event": "Counted(address indexed,uint64)", "args": ["@a", "5"]}], "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000500"}}}}
+  ]
+}

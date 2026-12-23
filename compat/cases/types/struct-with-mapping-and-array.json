@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "types/struct-with-mapping-and-array",
+  "title": "A stored struct with a mapping and an array iterates over its keys",
+  "capability": "types.iterable-mappings",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The steps and results of types/iterable-mapping. data[k] is at keccak256(k . 0), the keys start at keccak256(1) with two slots each, and the size is in slot 2.",
+  "components": {
+    "C": {
+      "reference": {"source": "struct-with-mapping-and-array.sol", "contract": "C"},
+      "barchan": {"program": "struct-with-mapping-and-array.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "insert(uint256,uint256)", "args": ["1", "10"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["1"]}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "insert(uint256,uint256)", "args": ["5", "20"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["2"]}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "insert(uint256,uint256)", "args": ["1", "7"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["2"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "sum()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["27"]}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "remove(uint256)", "args": ["5"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["1"]}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000000000000000000000000000000000000000000001", "0x2b232c97452f0950c94e2539fdc7e69d21166113cf7a9bcb99b220a3fe5d720a": "0x0000000000000000000000000000000000000000000000000000000000000000", "0x2b232c97452f0950c94e2539fdc7e69d21166113cf7a9bcb99b220a3fe5d720b": "0x0000000000000000000000000000000000000000000000000000000000000000", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf8": "0x0000000000000000000000000000000000000000000000000000000000000005", "0xb10e2d527612073b26eecdfd717e6a320cf44b4afac2b0732d9fcbe2b7fa0cf9": "0x0000000000000000000000000000000000000000000000000000000000000001"}}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "sum()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["7"]}, "logs": []}}
+  ]
+}

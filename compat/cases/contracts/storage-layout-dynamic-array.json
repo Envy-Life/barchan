@@ -12,9 +12,8 @@
         "source": "storage-layout-dynamic-array.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A state field is one word or a mapping to one word, in declarations and in programs; dynamic arrays are DATA3."
+      "barchan": {
+        "program": "storage-layout-dynamic-array.barchan"
       }
     }
   },

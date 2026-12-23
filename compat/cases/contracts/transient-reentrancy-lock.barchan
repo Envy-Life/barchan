@@ -1,0 +1,16 @@
+// The lock of transient-reentrancy-lock.sol, with its modifier's two halves around the body of `enter`.
+
+interface IPeer { fn ping() external; }
+
+contract C {
+    storage public entries: uint256;
+    storage transient locked: bool;
+
+    fn enter(peer: address) external {
+        require(!locked, "Reentrancy attempt");
+        locked = true;
+        IPeer(peer).ping();
+        entries += 1;
+        locked = false;
+    }
+}

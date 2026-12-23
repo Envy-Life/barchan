@@ -1,0 +1,5 @@
+contract C {
+    event Named(key: string indexed, value: string);
+
+    fn fire() external { emit Named("hello", "world"); }
+}

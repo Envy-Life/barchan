@@ -1,0 +1,26 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/wrong-tail-offset",
+  "title": "A result whose tails start one word late",
+  "capability": "controls.encoding",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The strict encoding of (0xbeef, \"ab\") has offsets 0x40 and 0x80. The other contract leaves a word unused and says 0x60 and 0xa0, so a Solidity reader decodes the same two values, but the bytes differ: compiler-disagreement.",
+  "components": {
+    "C": {
+      "reference": {"source": "Layouts.sol", "contract": "Store"},
+      "barchan": {"stand_in": {"source": "Layouts.sol", "contract": "WrongOffsetStore"}}
+    },
+    "Reader": {
+      "reference": {"source": "Layouts.sol", "contract": "Reader"},
+      "barchan": {"reference": true}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Reader", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "setLabel(string)", "args": ["ab"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "logs": []}},
+    {"view": "Reader", "from": "a", "signature": "hashes(address)", "args": ["@C"], "expect": {"status": "success", "returns": {"types": "(bytes32,bytes32)", "values": ["0x50cc9609ed13c878caf0b7ac27b34f56c318680963224914c6ea863d460f8a7f", "0x67fad3bfa1e0321bd021ca805ce14876e50acac8ca8532eda8cbf924da565160"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "both()", "args": [], "expect": {"status": "success", "output": "0x000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000800000000000000000000000000000000000000000000000000000000000000002beef00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000026162000000000000000000000000000000000000000000000000000000000000", "logs": []}}
+  ]
+}

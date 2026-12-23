@@ -1,0 +1,5 @@
+contract C layout at 0x10000000000000000000000000000000000000000000000000000000000000000 {
+    storage x: uint256;
+
+    fn get() external view -> uint256 { return x; }
+}

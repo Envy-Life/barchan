@@ -8,7 +8,7 @@
   "derivation": "Layout of call data: the arguments of a constructor are appended to its code in ABI encoding. 7, -3 and b come back from the getters. A word of 256 is no uint8, 32768 is no int16 and 2^160 is no address, so each creation must fail with empty data, as a call with the same arguments does under ABI coder v2.",
   "components": {
     "C": {
-      "layout": {"reason": "A program gives every field a whole slot from 0 on, so the small fields do not share slot 0. A signed value is sign-extended to the word. Packing is DATA3.", "at": [
+      "layout": {"reason": "The program chooses `layout whole`, which gives every field a slot from 0 on, so the small fields do not share slot 0. A signed value is sign-extended to the word. contracts/storage-layout-neighbors covers packed fields.", "at": [
         {"step": 4, "observable": "storage", "observed": {"C": {
           "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007",
           "0x0000000000000000000000000000000000000000000000000000000000000001": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd",

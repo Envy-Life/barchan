@@ -1,0 +1,4 @@
+contract C {
+    fn slice(x: bytes, start: uint256, end: uint256) external pure -> bytes { return x[start..end]; }
+    fn open(x: bytes) external pure -> (bytes, bytes, bytes1) { return (x[..2], x[2..], x[1..][0]); }
+}

@@ -8,7 +8,7 @@
   "derivation": "ABI specification, formal specification: uint is padded with zeros on the left, a negative int with ones, bytesN with zeros on the right, address as uint160 and bool as 0 or 1. So -2 is 0xff…fe, 0x12345678 fills the first four bytes, and 200 and the address the last ones. echo returns its arguments, so the output repeats them. -2^15 and 2^15 - 1 are the ends of int16.",
   "components": {
     "C": {
-      "layout": {"reason": "A program gives every field a whole slot from 0 on, so the small fields do not share slot 0. A signed value is sign-extended to the word. Packing is DATA3.", "at": [
+      "layout": {"reason": "The program chooses `layout whole`, which gives every field a slot from 0 on, so the small fields do not share slot 0. A signed value is sign-extended to the word. contracts/storage-layout-neighbors covers packed fields.", "at": [
         {"step": 0, "observable": "storage", "observed": {"C": {
           "0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000007",
           "0x0000000000000000000000000000000000000000000000000000000000000001": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd",

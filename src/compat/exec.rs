@@ -244,6 +244,8 @@ pub struct Message {
     pub value: u64,
     /// Calldata, or a deployment's constructor arguments.
     pub data: Vec<u8>,
+    /// The deployed contract whose code this one's target takes first.
+    pub becomes: Option<Address>,
 }
 
 /// The expected observations of a step, with every value encoded.
@@ -315,6 +317,11 @@ impl Env {
         account
             .or_else(|| self.current.get(name).copied())
             .ok_or_else(|| anyhow!("`@{name}` is neither an account nor a deployed component"))
+    }
+
+    /// The address of the current deployment of the component `name`.
+    fn deployment(&self, name: &str) -> Result<Address> {
+        self.current.get(name).copied().with_context(|| format!("`{name}` is not deployed"))
     }
 
     /// Like `resolve`, but a component that failed to deploy keeps the address that it should have.
@@ -437,6 +444,9 @@ fn run_steps(node: &Node, case: &Case, scenario: Option<&str>, units: &Units, tr
             }
             Err(e) => return Err(e),
         };
+        if let Some(other) = &message.becomes {
+            switch_code(node, &env.current[&message.component], other).with_context(at)?;
+        }
         let traced = traces == Traces::Every || i + 1 == script.len();
         let (mut seen, effects) = send(node, case, &message, units, &env, traced).with_context(at)?;
         if message.kind != Kind::View {
@@ -505,7 +515,15 @@ fn literal(step: &Step, env: &Env) -> Result<Message> {
         from: names(&step.from)?,
         value: step.value.as_deref().map(wei).transpose()?.unwrap_or(0),
         data,
+        becomes: step.becomes.as_deref().map(|n| env.deployment(n)).transpose()?,
     })
+}
+
+/// Gives the contract at `at` the code of the one at `other`, with that one's immutables. No transaction does this.
+fn switch_code(node: &Node, at: &Address, other: &Address) -> Result<()> {
+    let code = node.code(other)?;
+    ensure!(!code.is_empty(), "{other} has no code to take");
+    node.set_code(at, &code)
 }
 
 fn wei(text: &str) -> Result<u64> {
@@ -1351,6 +1369,7 @@ mod tests {
             from: Address::ZERO,
             value: 0,
             data: vec![],
+            becomes: None,
         };
         let observation = |writes: &&[(Address, u8, u8)]| Observation {
             stored: Some(writes.iter().map(|(a, slot, w)| ((*a, word(*slot)), word(*w))).collect()),

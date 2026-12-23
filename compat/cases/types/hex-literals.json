@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "There is no hexadecimal string literal (DATA2)."
+        "reason": "`hex\"…\"` is one literal: adjacent parts do not join, and `bytes.concat` joins them instead. types/hex-literal-bytes covers one literal as `bytes` and as `bytes8`."
       }
     }
   },

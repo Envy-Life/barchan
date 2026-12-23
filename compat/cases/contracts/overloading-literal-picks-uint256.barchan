@@ -1,0 +1,5 @@
+contract C {
+    fn f(x: uint8) public pure -> uint8 { return x; }
+    fn f(x: uint256) public pure -> uint256 { return x + 1; }
+    fn g() external pure -> uint256 { return f(256); }
+}

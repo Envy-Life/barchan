@@ -1,0 +1,10 @@
+contract C {
+    struct Pair { left: uint256, right: uint256 }
+
+    fn f(a: [uint256; 2]) external pure -> uint256 { return 1; }
+    fn f(a: Pair) external pure -> uint256 { return 2; }
+    fn f(a: [uint256]) external pure -> uint256 { return 3; }
+    fn f(a: bytes) external pure -> uint256 { return 4; }
+    fn f(a: string) external pure -> uint256 { return 5; }
+    fn f(a: uint256, b: uint256) external pure -> uint256 { return 6; }
+}

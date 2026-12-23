@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/transient-rollback",
+  "title": "A nested call sees the transient value, and its own write is gone if it reverts",
+  "capability": "contracts.transient-storage",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "EIP-1153: transient storage lasts one transaction, is shared by the frames of a contract, and is rolled back with a frame that reverts. The self-call reads 42. putAndFail writes 99 to both and reverts, so 42 and the persistent 7 are back. put(43) succeeds, so 43 stays. Both fields have slot 0. Raw slot 0 is 43 afterwards, and the next transaction reads 0 from the transient field.",
+  "components": {
+    "C": {
+      "reference": {"source": "transient-rollback.sol", "contract": "C"},
+      "barchan": {"program": "transient-rollback.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "C", "from": "a", "signature": "run()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256,uint256,uint256,uint256)", "values": ["42", "42", "7", "43"]}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000002b"}}, "logs": []}},
+    {"call": "C", "from": "a", "note": "a transaction of its own", "signature": "peek()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["0"]}, "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000002b"}}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "kept()", "args": [], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["43"]}, "logs": []}},
+    {"call": "C", "from": "a", "signature": "putAndFail(uint256)", "args": ["99"], "expect": {"status": "revert", "output": "0x", "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x000000000000000000000000000000000000000000000000000000000000002b"}}}}
+  ]
+}

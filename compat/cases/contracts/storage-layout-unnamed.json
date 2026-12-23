@@ -1,0 +1,20 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "contracts/storage-layout-unnamed",
+  "title": "A program whose fields packing would move must name its layout",
+  "capability": "contracts.storage-layout.packing",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "Slot 0 holds the six fields at offsets 0, 1, 3, 4, 7 and 27, as contracts/storage-layout-neighbors derives.",
+  "components": {
+    "C": {
+      "reference": {"source": "storage-layout-neighbors.sol", "contract": "C"},
+      "barchan": {"program": "storage-layout-unnamed.barchan"}
+    }
+  },
+  "differs": {"status": "deliberately-different", "reason": "A program written before packing gives each field a slot of its own. Reading its storage by Solidity's rules, or the reverse, would silently change the values, so a program that could mean either is refused.", "refuses": "`b` can be in slot 0 at byte 1, or in slot 1: write `layout packed` or `layout whole` after the bases of `C`"},
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": [], "storage": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000002111111111111111111111111111111111111111101020301fffea1"}}}},
+    {"view": "C", "from": "a", "signature": "b()", "args": [], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["-2"]}, "logs": []}}
+  ]
+}

@@ -23,7 +23,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A Barchan library is compiled into the contract that uses it. A program can write a DELEGATECALL by hand, but cannot link a deployed library (EVM3) or pass a storage reference (DATA3)."
+        "reason": "A Barchan library is compiled into the contract that uses it: a program cannot link a deployed one (EVM3), and has no storage reference to pass to it."
       }
     }
   },

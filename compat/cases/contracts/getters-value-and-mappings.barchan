@@ -1,0 +1,11 @@
+contract C {
+    storage public total: uint256;
+    storage public last: address => uint256;
+    storage public allowed: address => address => uint256;
+
+    fn grant(to: address, amount: uint256) external {
+        total = amount;
+        last[caller] = amount;
+        allowed[caller][to] = amount;
+    }
+}

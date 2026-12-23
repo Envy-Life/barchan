@@ -1,0 +1,28 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/whole-over-solidity-state",
+  "title": "A program with `layout whole` over the storage of a Solidity contract",
+  "capability": "controls.storage",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "bytes3 0x112233 alone in slot 0 is the word 0x…00112233 and int16 -2 is 0x…0000fffe. Under `layout whole` no field moves, but each fills its slot, so neither word is a value of its field: the program cannot return 0x112233, whatever it does: compiler-disagreement.",
+  "components": {
+    "Old": {
+      "reference": {"source": "Narrow.sol", "contract": "Narrow"},
+      "barchan": {"reference": true}
+    },
+    "New": {
+      "reference": {"source": "Narrow.sol", "contract": "Narrow"},
+      "barchan": {"program": "whole-over-solidity-state.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Old", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "New", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Old", "from": "a", "signature": "set(bytes3,int16)", "args": ["0x112233", "-2"], "expect": {"status": "success", "returns": {"types": "()", "values": []}, "storage": {"Old": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000112233", "0x0000000000000000000000000000000000000000000000000000000000000002": "0x000000000000000000000000000000000000000000000000000000000000fffe", "0xb7343549a9536f391671c3050c66deb1af0f3ede9688eb847b30447e55d6285a": "0x000000000000000000000000000000000000000000000000000000000000fffe", "0xfc40ea33816453f766ebc0872d4b5152b468882abe7b6b35528069db4d6e41c4": "0x0000000000000000000000000000000000000000000000000000000000112233"}}, "logs": []}},
+    {"view": "Old", "from": "a", "signature": "tag()", "args": [], "expect": {"status": "success", "returns": {"types": "(bytes3)", "values": ["0x112233"]}, "logs": []}, "becomes": "New"},
+    {"view": "Old", "from": "a", "signature": "level()", "args": [], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["-2"]}, "logs": []}},
+    {"view": "Old", "from": "a", "signature": "tagOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(bytes3)", "values": ["0x112233"]}, "logs": []}},
+    {"view": "Old", "from": "a", "signature": "levelOf(address)", "args": ["@a"], "expect": {"status": "success", "returns": {"types": "(int16)", "values": ["-2"]}, "logs": []}}
+  ]
+}

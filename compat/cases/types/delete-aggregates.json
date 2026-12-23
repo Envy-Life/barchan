@@ -12,9 +12,8 @@
         "source": "delete-aggregates.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There is no delete, and no array or struct in storage (DATA3). A word is cleared by writing 0."
+      "barchan": {
+        "program": "delete-aggregates.barchan"
       }
     }
   },

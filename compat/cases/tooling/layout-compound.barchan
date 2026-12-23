@@ -1,0 +1,13 @@
+contract Compound layout packed {
+    enum Mode { Off, On }
+
+    struct Record { low: uint128, high: uint128, pair: [uint256; 2], text: bytes }
+
+    storage lead: uint8;
+    storage record: Record;
+    storage small: [uint16; 20];
+    storage mode: Mode;
+    storage records: uint256 => bytes32 => Record;
+    storage list: [uint256];
+    storage name: string;
+}

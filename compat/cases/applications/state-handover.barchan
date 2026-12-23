@@ -1,0 +1,42 @@
+// The Store of state-handover.sol, whose storage it takes over.
+
+contract Store layout packed {
+    struct Order { amount: uint128, expiry: uint64, filled: bool, memo: string, parts: [uint32] }
+
+    storage public owner: address;
+    storage public nonce: uint64;
+    storage public open: bool;
+    storage public rate: uint24;
+    storage public balances: address => uint256;
+    storage public title: string;
+    storage public orders: uint256 => Order;
+    storage public history: [uint32];
+    storage public tags: string => int64;
+
+    fn setHead(owner_: address, nonce_: uint64, open_: bool, rate_: uint24) external {
+        (owner, nonce, open, rate) = (owner_, nonce_, open_, rate_);
+    }
+
+    fn setRate(v: uint24) external { rate = v; }
+    fn setNonce(v: uint64) external { nonce = v; }
+    fn credit(who: address, v: uint256) external { balances[who] += v; }
+    fn setTitle(v: string) external { title = v; }
+
+    fn setOrder(id: uint256, amount: uint128, expiry: uint64, filled: bool, memo: string) external {
+        orders[id].amount = amount;
+        orders[id].expiry = expiry;
+        orders[id].filled = filled;
+        orders[id].memo = memo;
+    }
+
+    fn fillOrder(id: uint256, part: uint32) external {
+        orders[id].filled = true;
+        orders[id].parts.push(part);
+    }
+
+    fn partsOf(id: uint256) external view -> [uint32] { return orders[id].parts; }
+    fn log(v: uint32) external { history.push(v); }
+    fn forget() external { history.pop(); }
+    fn setTag(name: string, v: int64) external { tags[name] = v; }
+    fn all() external view -> [uint32] { return history; }
+}

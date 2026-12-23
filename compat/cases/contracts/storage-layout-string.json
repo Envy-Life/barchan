@@ -12,9 +12,8 @@
         "source": "storage-layout-string.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "A state field is one word or a mapping to one word, in declarations and in programs; strings in storage are DATA3."
+      "barchan": {
+        "program": "storage-layout-string.barchan"
       }
     }
   },

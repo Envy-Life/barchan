@@ -1,0 +1,29 @@
+// The same assignments. Each copies, whatever it reads from and writes to.
+
+contract C {
+    storage s: [uint256];
+
+    fn memoryAlias() external pure -> uint256 {
+        let a: [uint256] = [0; 1];
+        let mut b = a;
+        b[0] = 9;
+        return a[0];
+    }
+
+    fn storageCopy() external -> (uint256, uint256) {
+        let mut m: [uint256] = [0; 1];
+        m[0] = 1;
+        s = m;
+        m[0] = 2;
+        let mut copy = s;
+        copy[0] = 9;
+        return (s[0], copy[0]);
+    }
+
+    fn storageAlias() external -> uint256 {
+        s.push(1);
+        let mut p = s;
+        p[0] = 5;
+        return s[0];
+    }
+}

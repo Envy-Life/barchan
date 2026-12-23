@@ -1,0 +1,19 @@
+interface Peer {}
+
+contract C layout packed {
+    enum Mode { Off, On, Auto }
+
+    storage mode: Mode;
+    storage count: uint8;
+    storage peer: Peer;
+    storage last: uint64;
+    storage who: [address];
+
+    fn set(mode_: Mode, count_: uint8, peer_: address, last_: uint64) external {
+        (last, peer, count, mode) = (last_, Peer(peer_), count_, mode_);
+    }
+
+    fn setMode(v: Mode) external { mode = v; }
+    fn setPeer(v: address) external { peer = Peer(v); }
+    fn add(v: address) external { who.push(v); }
+}

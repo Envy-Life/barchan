@@ -9,7 +9,7 @@
   "components": {
     "C": {
       "reference": {"source": "layout-packing.sol", "contract": "Packed"},
-      "gap": {"status": "missing", "reason": "CONTRACT and programs give every field a slot of its own (DATA3)."}
+      "barchan": {"program": "layout-packing.barchan"}
     }
   },
   "outputs": [

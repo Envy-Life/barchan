@@ -1,0 +1,17 @@
+contract C {
+    storage transient temporary: uint256;
+    storage persistent: uint256;
+
+    fn peek() external view -> uint256 { return temporary; }
+
+    fn write(v: uint256) external -> uint256 {
+        temporary = v;
+        persistent = 1;
+        return this.peek();
+    }
+
+    fn copy() external -> uint256 {
+        persistent = temporary + 5;
+        return temporary;
+    }
+}

@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "The library works on a storage struct with a mapping and an array, and is attached with using for. A program has none of these, and its libraries cannot reach storage (DATA3). types/iterable-mapping-behavior keeps the same data in plain mappings."
+        "reason": "A program can store this struct with a mapping and an array, but its libraries take values and cannot reach storage, and `using for` attaches nothing (LANG3). types/struct-with-mapping-and-array runs the same steps with functions of the contract."
       }
     }
   },

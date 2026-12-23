@@ -12,9 +12,8 @@
         "source": "getters-value-and-mappings.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "Storage fields have no `public`: every getter is written as a function (DATA3)."
+      "barchan": {
+        "program": "getters-value-and-mappings.barchan"
       }
     }
   },

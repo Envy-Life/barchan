@@ -1,0 +1,22 @@
+// The fields of Narrow.sol, each filling its slot: no field moves, but every word has other bytes.
+
+contract Narrow layout whole {
+    storage first: bytes3;
+    storage middle: uint256;
+    storage last: int16;
+    storage tags: address => bytes3;
+    storage levels: address => int16;
+
+    fn tag() external view -> bytes3 { return first; }
+    fn between() external view -> uint256 { return middle; }
+    fn level() external view -> int16 { return last; }
+    fn tagOf(who: address) external view -> bytes3 { return tags[who]; }
+    fn levelOf(who: address) external view -> int16 { return levels[who]; }
+
+    fn set(t: bytes3, l: int16) external {
+        first = t;
+        last = l;
+        tags[caller] = t;
+        levels[caller] = l;
+    }
+}

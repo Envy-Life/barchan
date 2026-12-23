@@ -19,7 +19,7 @@
   },
   "differs": {
     "status": "partial",
-    "reason": "Every storage field takes a whole slot (docs/language.md, Differences from Solidity): low has slot 0 and mid slot 1. Packing is DATA3.",
+    "reason": "The program chooses `layout whole`, which gives every field a slot: low has slot 0 and mid slot 1. contracts/storage-layout-neighbors covers packed fields.",
     "at": [
       {
         "step": 1,

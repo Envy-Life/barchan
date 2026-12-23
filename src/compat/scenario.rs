@@ -97,7 +97,7 @@ impl Model {
             }
         };
         let (label, component) = (line.text.clone(), line.contract.clone());
-        Ok(Message { label, kind, component, from: line.sender, value: line.value, data })
+        Ok(Message { label, kind, component, from: line.sender, value: line.value, data, becomes: None })
     }
 
     /// Advances the model over step `i` and returns what it and any pin expect. `created` is the address of a

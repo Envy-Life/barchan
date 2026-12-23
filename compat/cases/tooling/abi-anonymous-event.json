@@ -9,7 +9,7 @@
   "components": {
     "C": {
       "reference": {"source": "abi-anonymous-event.sol", "contract": "Whisperer"},
-      "gap": {"status": "missing", "reason": "Programs have bytes32 fields but no anonymous events or string fields (DATA1, DATA2). abi-event-encoding covers value fields."}
+      "barchan": {"program": "abi-anonymous-event.barchan"}
     }
   },
   "outputs": [

@@ -9,7 +9,7 @@
   "components": {
     "C": {
       "reference": {"source": "method-identifiers.sol", "contract": "Overloads"},
-      "gap": {"status": "missing", "reason": "Neither language has overloads, and no entry point takes a struct or an array (DATA1, DATA2). method-identifiers-value-types covers enums and narrow types."}
+      "barchan": {"program": "method-identifiers.barchan"}
     }
   },
   "outputs": [

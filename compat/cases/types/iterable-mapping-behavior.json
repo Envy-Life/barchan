@@ -8,7 +8,7 @@
   "derivation": "A mapping has no key list, so the library keeps one. Inserting keys 1 and 5 gives sizes 1 and 2; inserting key 1 again replaces its value and keeps size 2. The sum is 7 + 20 = 27. After removing key 5 the sum is 7. Removing a key that is absent changes nothing. Key 5 can come back with a new value: 7 + 3 = 10. Inserting 9 with 4 gives size 3, and removing 1 size 2 and the sum 3 + 4 = 7. Four keys were listed in all: 1 (removed, its value 0), 5 (its first entry stays removed), 5 again and 9.",
   "components": {
     "C": {
-      "layout": {"reason": "The program keeps its keys in mappings with a counter, because it has no storage array (DATA3), so its slots differ. data, indexOf, keyAt, deleted, used and size take slots 0 to 5 in this order, and the entry of key k in slot s is at keccak256(k ++ s).", "at": [
+      "layout": {"reason": "The program keeps its keys in mappings with a counter, not in a storage array, so its slots differ; types/struct-with-mapping-and-array keeps an array. data, indexOf, keyAt, deleted, used and size take slots 0 to 5 in this order, and the entry of key k in slot s is at keccak256(k ++ s).", "at": [
         {"step": 1, "observable": "storage", "observed": {"C": {
           "0xada5013122d395ba3c54772283fb069b10426056ef8ca54750cb9bb552a59e7d": "0x000000000000000000000000000000000000000000000000000000000000000a",
           "0xac33ff75c19e70fe83507db0d683fd3465c996598dc972688b7ace676c89077b": "0x0000000000000000000000000000000000000000000000000000000000000001",

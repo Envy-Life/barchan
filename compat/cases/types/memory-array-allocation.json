@@ -12,9 +12,8 @@
         "source": "memory-array-allocation.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There is no allocation of a length known only at run time (DATA2). types/fixed-array-zeros covers a zeroed array of fixed length."
+      "barchan": {
+        "program": "memory-array-allocation.barchan"
       }
     }
   },

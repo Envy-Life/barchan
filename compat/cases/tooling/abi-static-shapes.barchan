@@ -1,0 +1,25 @@
+// The Shapes of abi-static-shapes.sol.
+
+struct Point { x: int16, tag: bytes3 }
+struct Line { from: Point, to: Point, closed: bool }
+
+contract Shapes {
+    event Moved(tag: bytes3 indexed, line: Line, pair: [uint8; 2]);
+    error Rejected(line: Line, pair: [uint8; 2]);
+
+    fn flip(line: Line) external pure -> Line {
+        return Line { from: line.to, to: line.from, closed: !line.closed };
+    }
+
+    fn transpose(grid: [[uint8; 2]; 3]) external pure -> [[uint8; 3]; 2] {
+        let mut out: [[uint8; 3]; 2] = [[0; 3]; 2];
+        for i in 0..3 {
+            for j in 0..2 { out[j][i] = grid[i][j]; }
+        }
+        return out;
+    }
+
+    fn pick(lines: [Line; 2], at: uint256) external pure -> (Line, uint256) { return (lines[at], at); }
+    fn report(line: Line, pair: [uint8; 2]) external { emit Moved(line.from.tag, line, pair); }
+    fn refuse(line: Line, pair: [uint8; 2]) external pure { revert Rejected(line, pair); }
+}

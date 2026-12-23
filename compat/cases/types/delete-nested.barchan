@@ -1,0 +1,30 @@
+contract C {
+    struct Box {
+        value: uint256,
+        name: string,
+        list: [uint16],
+        kept: uint256 => uint256,
+        fixed_: [uint64; 5]
+    }
+
+    storage boxes: address => Box;
+
+    fn fill() external {
+        boxes[caller].value = 8;
+        boxes[caller].name = "0123456789abcdef0123456789abcdefXY";
+        boxes[caller].list.push(5);
+        boxes[caller].list.push(6);
+        boxes[caller].kept[1] = 9;
+        boxes[caller].fixed_[0] = 1;
+        boxes[caller].fixed_[4] = 4;
+    }
+
+    fn wipe() external { delete boxes[caller]; }
+
+    fn read() external view -> (uint256, string, uint256, uint256, [uint64; 5]) {
+        return (
+            boxes[caller].value, boxes[caller].name, boxes[caller].list.length, boxes[caller].kept[1],
+            boxes[caller].fixed_
+        );
+    }
+}

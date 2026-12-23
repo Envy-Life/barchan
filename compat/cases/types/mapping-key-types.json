@@ -12,9 +12,8 @@
         "source": "mapping-key-types.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There are no string keys, and no getters are generated (DATA3). types/mapping-value-type-keys covers every word type as a key."
+      "barchan": {
+        "program": "mapping-key-types.barchan"
       }
     }
   },

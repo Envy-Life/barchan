@@ -1,0 +1,36 @@
+struct IndexValue { keyIndex: uint256, value: uint256 }
+struct KeyFlag { key: uint256, deleted: bool }
+struct Itmap { data: uint256 => IndexValue, keys: [KeyFlag], size: uint256 }
+
+contract C {
+    storage data: Itmap;
+
+    fn insert(key: uint256, value: uint256) external -> uint256 {
+        let keyIndex = data.data[key].keyIndex;
+        data.data[key].value = value;
+        if keyIndex == 0 {
+            data.keys.push(KeyFlag { key: key, deleted: false });
+            data.data[key].keyIndex = data.keys.length;
+            data.size += 1;
+        }
+        return data.size;
+    }
+
+    fn remove(key: uint256) external -> uint256 {
+        let keyIndex = data.data[key].keyIndex;
+        if keyIndex != 0 {
+            delete data.data[key];
+            data.keys[keyIndex - 1].deleted = true;
+            data.size -= 1;
+        }
+        return data.size;
+    }
+
+    fn sum() external view -> uint256 {
+        let mut total: uint256 = 0;
+        for i in 0..data.keys.length {
+            if !data.keys[i].deleted { total += data.data[data.keys[i].key].value; }
+        }
+        return total;
+    }
+}

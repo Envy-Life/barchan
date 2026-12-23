@@ -1,0 +1,27 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "tooling/abi-static-shapes",
+  "title": "Nested static structs and arrays in calls, results, events and errors",
+  "capability": "tooling.abi-static-encoding",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "ABI specification: a static tuple or T[k] is encoded in place, member by member, so Line is five words. Topics, selectors and data come from an encoder written from the document and `cast keccak`. The two points of a line trade places and the grid is transposed, so no answer repeats its argument.",
+  "components": {
+    "C": {
+      "reference": {"source": "abi-static-shapes.sol", "contract": "Shapes"},
+      "barchan": {"program": "abi-static-shapes.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "C", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"view": "C", "from": "a", "signature": "flip(((int16,bytes3),(int16,bytes3),bool))", "args": [[["-2", "0x616263"], ["300", "0x010203"], true]], "expect": {"status": "success", "returns": {"types": "(((int16,bytes3),(int16,bytes3),bool))", "values": [[["300", "0x010203"], ["-2", "0x616263"], false]]}, "logs": []}},
+    {"view": "C", "from": "a", "calldata": "0x108ea6720000000000000000000000000000000000000000000000000000000000007fffff00010000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff80007a797800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "note": "the same from raw words: 5 in, 5 out and no offset", "expect": {"status": "success", "output": "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff80007a797800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffff000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001", "logs": []}},
+    {"view": "C", "from": "a", "calldata": "0x108ea6720000000000000000000000000000000000000000000000000000000000007fffff00010000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff80007a7978000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "expect": {"status": "revert", "output": "0x"}},
+    {"view": "C", "from": "a", "calldata": "0x108ea6720000000000000000000000000000000000000000000000000000000000008000ff00010000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff80007a797800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000", "note": "32768 is no int16", "expect": {"status": "revert", "output": "0x"}},
+    {"view": "C", "from": "a", "signature": "transpose(uint8[2][3])", "args": [[["1", "2"], ["3", "4"], ["5", "255"]]], "expect": {"status": "success", "returns": {"types": "(uint8[3][2])", "values": [[["1", "3", "5"], ["2", "4", "255"]]]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "pick(((int16,bytes3),(int16,bytes3),bool)[2],uint256)", "args": [[[["-2", "0x616263"], ["300", "0x010203"], true], [["32767", "0xff0001"], ["-32768", "0x7a7978"], false]], "1"], "expect": {"status": "success", "returns": {"types": "(((int16,bytes3),(int16,bytes3),bool),uint256)", "values": [[["32767", "0xff0001"], ["-32768", "0x7a7978"], false], "1"]}, "logs": []}},
+    {"view": "C", "from": "a", "signature": "pick(((int16,bytes3),(int16,bytes3),bool)[2],uint256)", "args": [[[["-2", "0x616263"], ["300", "0x010203"], true], [["32767", "0xff0001"], ["-32768", "0x7a7978"], false]], "2"], "expect": {"status": "revert", "panic": "0x32"}},
+    {"call": "C", "from": "a", "signature": "report(((int16,bytes3),(int16,bytes3),bool),uint8[2])", "args": [[["-2", "0x616263"], ["300", "0x010203"], true], ["7", "8"]], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "C", "topics": ["0x8d67ec8b73673388510087edb377eaf06768a77880185a6978756d8dca72182f", "0x6162630000000000000000000000000000000000000000000000000000000000"], "data": "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe6162630000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012c0102030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000008"}]}},
+    {"view": "C", "from": "a", "signature": "refuse(((int16,bytes3),(int16,bytes3),bool),uint8[2])", "args": [[["-2", "0x616263"], ["300", "0x010203"], true], ["7", "8"]], "expect": {"status": "revert", "output": "0x50718eb7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe6162630000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012c0102030000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000070000000000000000000000000000000000000000000000000000000000000008"}}
+  ]
+}

@@ -1,0 +1,15 @@
+contract C layout packed {
+    storage low: uint128;
+    storage mid: uint64;
+    storage flag: bool;
+    storage who: address;
+
+    fn fill() external {
+        low = 5;
+        mid = 6;
+        flag = true;
+        who = caller;
+    }
+
+    fn update() external { mid = uint64.max; }
+}
