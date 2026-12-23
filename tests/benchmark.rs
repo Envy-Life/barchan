@@ -295,6 +295,9 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
     // The optimized Solidity reference is frozen: these are RFC 0032's published receipts.
     let frozen = [
         ("deploy_exchange", 1_393_981),
+        ("deploy_token_x", 340_316),
+        ("deploy_token_y", 340_316),
+        ("deploy_pool", 713_349),
         ("token_x_transfer", 51_666),
         ("swap_x_for_y", 72_520),
         ("revert_min_out", 26_769),
@@ -304,7 +307,13 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
         let row = rows().find(|t| t.id == id).unwrap_or_else(|| panic!("no target `{id}`"));
         assert_eq!(row.gas.as_ref().unwrap().solidity, solidity, "{id}");
     }
-    // Rows without a reference stay unavailable, so nothing can claim every target yet. A default run compares
+    // The application's total hides no contract: it is the sum of three rows that are scored on their own.
+    let gas = |id: &str| rows().find(|t| t.id == id).unwrap().gas.unwrap();
+    let parts = ["deploy_token_x", "deploy_token_y", "deploy_pool"].map(gas);
+    let total = gas("deploy_exchange");
+    assert_eq!(total.barchan, parts.iter().map(|p| p.barchan).sum::<u64>());
+    assert_eq!(total.solidity, parts.iter().map(|p| p.solidity).sum::<u64>());
+    // Rows without a case stay unavailable, so nothing can claim every target yet. A default run compares
     // with an unoptimized reference and scores nothing.
     let unavailable: Vec<_> = rows().filter(|t| t.verdict() == Verdict::Unavailable).map(|t| t.id.as_str()).collect();
     assert_eq!(

@@ -8,9 +8,13 @@ use anyhow::{Context, Result, ensure};
 use super::{Category, Comparison, DEPLOY_POOL, DEPLOY_TOKEN_X, DEPLOY_TOKEN_Y, GasPair};
 use crate::tools::solc::Profile;
 
-/// Mandatory rows with a frozen reference: the row, its label and the operations whose receipt gas it sums.
-const MEASURED: [(&str, &str, &[&str]); 13] = [
+/// Mandatory rows with a frozen reference: the row, its label and the operations whose receipt gas it sums. Each
+/// deployment also has its own row, so that a smaller token cannot hide a larger pool in the application's total.
+const MEASURED: [(&str, &str, &[&str]); 16] = [
     ("deploy_exchange", "Deploy both tokens and pool", &[DEPLOY_TOKEN_X, DEPLOY_TOKEN_Y, DEPLOY_POOL]),
+    (DEPLOY_TOKEN_X, "Deploy token X", &[DEPLOY_TOKEN_X]),
+    (DEPLOY_TOKEN_Y, "Deploy token Y", &[DEPLOY_TOKEN_Y]),
+    (DEPLOY_POOL, "Deploy the pool", &[DEPLOY_POOL]),
     ("token_x_transfer", "Token X transfer", &["token_x_transfer"]),
     ("token_y_transfer", "Token Y transfer", &["token_y_transfer"]),
     ("token_x_approve", "Token X approval", &["token_x_approve"]),
@@ -25,7 +29,7 @@ const MEASURED: [(&str, &str, &[&str]); 13] = [
     ("remove_liquidity_final", "Remove all liquidity", &["remove_liquidity_final"]),
 ];
 
-/// Mandatory rows that nothing can measure yet.
+/// Mandatory rows that the suite has no case for.
 const UNMEASURED: [(&str, &str); 9] = [
     ("deploy_collectible", "Deploy the collectible"),
     ("collectible_transfer", "Collectible transfer"),
@@ -37,7 +41,7 @@ const UNMEASURED: [(&str, &str); 9] = [
     ("deploy_proxy", "Deploy the proxy"),
     ("proxied_call", "Proxied call"),
 ];
-const NO_REFERENCE: &str = "no frozen Solidity reference and no Barchan implementation yet";
+const NO_CASE: &str = "the benchmark has no matched case for this row yet";
 const WRONG_PROFILE: &str = "targets compare with Solidity optimized for 200 runs; this run used the default profile";
 
 /// One target row: its gas on both sides, or why there is none.
@@ -112,7 +116,7 @@ impl Targets {
         mandatory.extend(UNMEASURED.map(|(id, label)| Target {
             id: id.to_owned(),
             label: label.to_owned(),
-            gas: Err(NO_REFERENCE),
+            gas: Err(NO_CASE),
         }));
         let failures = full.operations.iter().filter(|op| op.category == Category::Reverts);
         let failures =
@@ -153,7 +157,7 @@ mod tests {
         let all_met = |mandatory| Targets { mandatory, failures: vec![] }.all_met();
         assert!(all_met(vec![win(), win()]));
         assert!(!all_met(vec![win(), miss]));
-        assert!(!all_met(vec![win(), target(Err(NO_REFERENCE))]));
+        assert!(!all_met(vec![win(), target(Err(NO_CASE))]));
         assert!(!all_met(vec![]));
     }
 }
