@@ -9,7 +9,7 @@ use super::tree::{Y, run};
 use crate::codegen::abi::keccak256;
 
 /// The helpers that never vary.
-pub const HELPERS: [(&str, &str); 15] = [
+pub const HELPERS: [(&str, &str); 16] = [
     (
         "append_packed",
         "function append_packed(to, data) -> end {
@@ -84,6 +84,14 @@ pub const HELPERS: [(&str, &str); 15] = [
     let at := mload(64)
     returndatacopy(at, 0, returndatasize())
     revert(at, returndatasize())
+}",
+    ),
+    (
+        "return_forward",
+        "function return_forward() {
+    let at := mload(64)
+    returndatacopy(at, 0, returndatasize())
+    return(at, returndatasize())
 }",
     ),
     ("require_code", "function require_code(account) {\n    if iszero(extcodesize(account)) { revert(0, 0) }\n}"),

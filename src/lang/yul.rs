@@ -15,6 +15,7 @@ mod codec;
 mod effects;
 mod expr;
 mod external;
+mod forward;
 mod func;
 mod memory;
 mod ops;
@@ -86,8 +87,20 @@ fn object_text(
             .with_context(|| format!("{}: item `{}`", position(program, item.span), item.name))?;
         helpers.0.insert(item_name(item), text);
     }
-    let (funcs, sigs) = lower_functions(program, &mut helpers, &children);
-    let runtime = dispatcher(program, &sigs, &mut helpers)?;
+    let (mut funcs, sigs) = lower_functions(program, &mut helpers, &children);
+    // Whether the fallback needs its argument.
+    let mut reads_input = true;
+    if profile == Profile::Optimized {
+        let fallback = program.fallback.map(|(id, _)| function_name(&program.functions[id]));
+        for func in &mut funcs {
+            let is_fallback = fallback.as_ref() == Some(&func.name);
+            forward::forward_replies(func, is_fallback);
+            let input = func.params.first().filter(|_| is_fallback).cloned();
+            let reads = forward::forward_calldata(func, input.as_deref());
+            reads_input &= !is_fallback || reads;
+        }
+    }
+    let runtime = dispatcher(program, &sigs, reads_input, &mut helpers)?;
     let creation = creation(program, &sigs, name, &mut helpers);
 
     let code = |main: &[S], depth: usize| code_block(main, &funcs, &helpers, export, depth);
@@ -222,8 +235,9 @@ fn prologue(accepts: bool) -> Vec<S> {
     reject.into_iter().chain([run("mstore", [Y::num(64), guard])]).collect()
 }
 
-/// The runtime's statements: one case per entry point, then `receive` and `fallback`.
-fn dispatcher(p: &Program, sigs: &[Signature], helpers: &mut Helpers) -> Result<Vec<S>> {
+/// The runtime's statements: one case per entry point, then `receive` and `fallback`. `reads_input` is false when the
+/// fallback ignores its argument.
+fn dispatcher(p: &Program, sigs: &[Signature], reads_input: bool, helpers: &mut Helpers) -> Result<Vec<S>> {
     let accepts = p.runtime_accepts_value();
     let mut out = prologue(accepts);
     let mut cases: Vec<(String, Vec<S>)> = vec![];
@@ -270,7 +284,7 @@ fn dispatcher(p: &Program, sigs: &[Signature], helpers: &mut Helpers) -> Result<
     if accepts && mutability != Mutability::Payable {
         out.push(reject_value());
     }
-    run_fallback(p, &p.functions[id], sigs[id], helpers, &mut out);
+    run_fallback(p, &p.functions[id], sigs[id], reads_input, helpers, &mut out);
     Ok(out)
 }
 
@@ -287,8 +301,9 @@ fn run_entry(p: &Program, f: &Function, sig: Signature, may_be_short: bool, help
 }
 
 /// Runs the fallback `f` on the whole calldata. Its result, if any, is the raw output.
-fn run_fallback(p: &Program, f: &Function, sig: Signature, helpers: &mut Helpers, out: &mut Vec<S>) {
-    let args = if f.params.is_empty() { vec![] } else { vec![Y::call("whole_calldata", [])] };
+fn run_fallback(p: &Program, f: &Function, sig: Signature, reads_input: bool, helpers: &mut Helpers, out: &mut Vec<S>) {
+    let input = || if reads_input { Y::call("whole_calldata", []) } else { Y::num(0) };
+    let args = if f.params.is_empty() { vec![] } else { vec![input()] };
     let args = arguments(sig, args, out);
     if f.result == Ty::Unit {
         call_and_return(p, helpers, f, sig, args, out);

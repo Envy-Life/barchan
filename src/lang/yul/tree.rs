@@ -158,6 +158,30 @@ impl S {
     }
 }
 
+impl S {
+    /// The blocks directly inside the statement.
+    pub fn blocks(&self) -> impl Iterator<Item = &Vec<S>> {
+        let blocks: Vec<&Vec<S>> = match self {
+            S::If(_, body) | S::Block(body) => vec![body],
+            S::Switch(_, cases, default) => cases.iter().map(|(_, body)| body).chain([default]).collect(),
+            S::For { init, post, body, .. } => vec![init, body, post],
+            _ => vec![],
+        };
+        blocks.into_iter()
+    }
+
+    /// As `blocks`, to change them.
+    pub fn blocks_mut(&mut self) -> impl Iterator<Item = &mut Vec<S>> {
+        let blocks: Vec<&mut Vec<S>> = match self {
+            S::If(_, body) | S::Block(body) => vec![body],
+            S::Switch(_, cases, default) => cases.iter_mut().map(|(_, body)| body).chain([default]).collect(),
+            S::For { init, post, body, .. } => vec![init, body, post],
+            _ => vec![],
+        };
+        blocks.into_iter()
+    }
+}
+
 /// Calls a builtin or function for its effect.
 pub fn run(name: &str, args: impl Into<Vec<Y>>) -> S {
     S::Do(Y::call(name, args))
@@ -265,6 +289,28 @@ pub fn calls(body: &[S]) -> BTreeSet<&str> {
     out
 }
 
+/// Whether `body` calls a builtin or function that `is` accepts.
+pub fn any_call(body: &[S], is: &impl Fn(&str) -> bool) -> bool {
+    let mut found = false;
+    visit(body, &mut |y| found |= matches!(y, Y::Call(name, _) if is(name)));
+    found
+}
+
+/// How many times `body` reads the variable `name`, and how many times it gives it a value.
+pub fn count(body: &[S], name: &str) -> (usize, usize) {
+    let mut reads = 0;
+    visit(body, &mut |y| reads += usize::from(matches!(y, Y::Var(v) if v == name)));
+    (reads, writes(body, name))
+}
+
+fn writes(body: &[S], name: &str) -> usize {
+    let own = |s: &S| match s {
+        S::Let(names, Some(_)) | S::Set(names, _) => usize::from(names.iter().any(|n| n == name)),
+        _ => 0,
+    };
+    body.iter().map(|s| own(s) + s.blocks().map(|b| writes(b, name)).sum::<usize>()).sum()
+}
+
 /// How many different offsets from a pointer `body` computes more than once.
 pub fn shared_pointers(body: &[S]) -> usize {
     let mut uses: BTreeMap<&Y, usize> = BTreeMap::new();
@@ -347,19 +393,12 @@ fn braces(body: &[S]) -> String {
 pub fn drop_releases(body: &mut Vec<S>) {
     body.retain(|s| *s != S::Release);
     for s in body {
-        match s {
-            S::If(_, a) | S::Block(a) | S::For { body: a, .. } => drop_releases(a),
-            S::Switch(_, cases, default) => {
-                cases.iter_mut().for_each(|(_, b)| drop_releases(b));
-                drop_releases(default);
-            }
-            _ => {}
-        }
+        s.blocks_mut().for_each(drop_releases);
     }
 }
 
 /// The EVM builtins that lowering uses. Every other name is a function in the same code block.
-fn is_builtin(name: &str) -> bool {
+pub fn is_builtin(name: &str) -> bool {
     const BUILTINS: &[&str] = &[
         "add",
         "sub",
