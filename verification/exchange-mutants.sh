@@ -477,8 +477,8 @@ kernel_control() {
     require_round_trip PoolOptBytes Proof/PoolOptDecode
     rewrite_chunks "$kdir/PoolOptBytes.lean" poolOptChunk "$d_opt_debit/runtime.hex"
     "$verify" pool-opt-decode-facts "$d_opt_debit/runtime.hex" >"$kdir/Proof/PoolOptDecode.lean"
-    run_kernel_mutant BarchanVerify.Proof.PoolOptLiqFns BarchanVerify/Proof/PoolOptLiqFns.lean \
-      "$work/k-opt-debit.log" "opt-mutated-runtime (pool debit_shares 0x0ef2 SUB->ADD)" "$debit_got" RUNTIME_NOT_PROVED
+    run_kernel_mutant BarchanVerify.Proof.PoolOptRemove BarchanVerify/Proof/PoolOptRemove.lean \
+      "$work/k-opt-debit.log" "opt-mutated-runtime (pool share debit 0x0190 SUB->ADD)" "$debit_got" RUNTIME_NOT_PROVED
     ;;
   esac
 }
@@ -556,7 +556,7 @@ if ((optimized)); then
       .schema == "barchan.exchange-proof/1" and .result == "proved" and .profile.name == "optimized"
       and .theorem == $thm and (.theorems | length) == 23
       and ([.theorems[] | select(test("Opt"))] | length) == 23
-      and .contracts.pool.creation_bytes == 4122 and .contracts.pool.runtime_bytes == 4040
+      and .contracts.pool.creation_bytes == 1652 and .contracts.pool.runtime_bytes == 1570
       and .contracts.token_x.crate == $x and .contracts.token_y.crate == $y
       and [.contracts.token_x | .creation_bytes, .runtime_bytes] == $sizes[$x]
       and [.contracts.token_y | .creation_bytes, .runtime_bytes] == $sizes[$y]' \
@@ -620,14 +620,14 @@ if ((optimized)); then
   talt_got=$(bind_exchange_code "$opt_pool" "$opt_token" "$d_opt_talt" "$addr_p" "$addr_x" "$addr_y")
   d=$work/opt-embedded-runtime
   cp -r "$opt_pool" "$d"
-  patch_byte "$d/creation.hex" $((82 + 0x0ef2)) 0x03 0x01
+  patch_byte "$d/creation.hex" $((82 + 0x0190)) 0x03 0x01
   reseal "$d"
   expect_bind "opt-mutated-creation (embedded runtime byte)" CREATION_MISMATCH "$d" "$opt_token" "$opt_token_alt"
 
   # Mutated runtime bytes: the pool's share debit (SUB -> ADD) and token_alt's NOT.
   d_opt_debit=$work/opt-share-debit
   cp -r "$opt_pool" "$d_opt_debit"
-  patch_byte "$d_opt_debit/runtime.hex" 0x0ef2 0x03 0x01
+  patch_byte "$d_opt_debit/runtime.hex" 0x0190 0x03 0x01
   reseal "$d_opt_debit"
   debit_got=$(bind_exchange_code "$d_opt_debit" "$opt_token" "$opt_token_alt" "$addr_p" "$addr_x" "$addr_y")
   d=$work/opt-talt-runtime

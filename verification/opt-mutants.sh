@@ -307,7 +307,7 @@ EOF
         .profile.name == "optimized" and
         .theorem == "BarchanVerify.Proof.SwapSettlementOpt.swapXForY_opt_settlement_token_tokenAlt" and
         (.theorems | length) == 10 and
-        .contracts.pool.runtime_bytes == 4040 and
+        .contracts.pool.runtime_bytes == 1570 and
         .contracts.token_x.runtime_bytes == 752 and
         .contracts.token_y.runtime_bytes == 753
       ' "$r_opt_ab/report.json" >/dev/null 2>&1; then
@@ -370,13 +370,13 @@ EOF
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
 
   # 1-byte mutations in real optimized runtimes (resealed) -> RUNTIME_NOT_PROVED.
-  d=$(fresh op-addmod0 "$opt_pool"); patch_byte "$d" 8d4 08 01; reseal "$d"
-  expect_check opt-pool-mut-addmod-mulzero RUNTIME_NOT_PROVED --swap "$d" "$opt_token" "$opt_token_alt" \
+  d=$(fresh op-fee "$opt_pool"); patch_byte "$d" 4d6 e5 e6; reseal "$d"
+  expect_check opt-pool-mut-swap-fee RUNTIME_NOT_PROVED --swap "$d" "$opt_token" "$opt_token_alt" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
-  d=$(fresh op-addmod1 "$opt_pool"); patch_byte "$d" a0f 08 01; reseal "$d"
-  expect_check opt-pool-mut-addmod-muladd RUNTIME_NOT_PROVED --swap "$d" "$opt_token" "$opt_token_alt" \
+  d=$(fresh op-minimum "$opt_pool"); patch_byte "$d" 4e4 17 16; reseal "$d"
+  expect_check opt-pool-mut-swap-minimum RUNTIME_NOT_PROVED --swap "$d" "$opt_token" "$opt_token_alt" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
-  d=$(fresh op-topic "$opt_pool"); patch_byte "$d" fa8 cc cd; reseal "$d"
+  d=$(fresh op-topic "$opt_pool"); patch_byte "$d" 602 cc cd; reseal "$d"
   expect_check opt-pool-mut-swap-topic RUNTIME_NOT_PROVED --swap "$d" "$opt_token" "$opt_token_alt" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
   expect_check opt-token-mut-not RUNTIME_NOT_PROVED --swap "$opt_pool" "$d_ot_not" "$opt_token_alt" \
