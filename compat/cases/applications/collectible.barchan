@@ -1,5 +1,5 @@
-// The part of ERC-721 that needs neither dynamic bytes nor a call to the recipient: everything in collectible.sol
-// except the two `safeTransferFrom` functions.
+// Everything in collectible.sol except the two `safeTransferFrom` functions, which take bytes and call the recipient. A
+// program can do both; the whole token is LIB2's.
 
 contract Collectible {
     storage private owners: uint256 => address;

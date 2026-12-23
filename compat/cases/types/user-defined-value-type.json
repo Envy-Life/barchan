@@ -14,7 +14,7 @@
       },
       "gap": {
         "status": "missing",
-        "reason": "A program cannot declare a value type. A struct with one field keeps values apart but cannot be a parameter or a result of an entry point."
+        "reason": "A program cannot declare a value type. A struct with one field keeps values apart and crosses the ABI, but as the tuple `(uint256)`, not as `uint256`: its functions have other signatures and selectors."
       }
     }
   },

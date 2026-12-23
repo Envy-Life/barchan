@@ -15,7 +15,7 @@
         "program": "wrong-word-under-layout.barchan"
       },
       "layout": {
-        "reason": "A program gives every field a whole slot.",
+        "reason": "The program gives every field a slot of its own.",
         "at": [
           {
             "step": 1,
