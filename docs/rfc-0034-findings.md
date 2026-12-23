@@ -87,17 +87,30 @@ A very large program may stop with solc's `StackTooDeepError` under `--profile o
 
 ## Results
 
-The whole suite has 520 cases, run under both solc profiles with every substitution:
+Everything here ran on commit `d462fd1` with a clean checkout, on 2026-12-23. The commit after it adds only this section, the observations and the RFC's checkboxes.
 
-| Outcome | Runs |
+**Execution**
+
+| Run | Result |
 | --- | --- |
-| Matched | 1,240 |
-| Partial | 12 |
-| Deliberately different | 78 |
-| Missing | 182 |
-| Failed | 0 |
+| `barchan compat --gate declared` | Pass. 520 cases, 1,512 outcomes: 1,240 matched, 12 partial, 78 deliberately different, 182 missing, 0 failed. Every case that the RFC links matches |
+| `barchan compat --gate parity` | Fail, as it should. 84 of the 97 mandatory cases match. The other 13 are the four ERC-1155, three ERC-721 and four ERC-4626 cases and two router cases |
+| `barchan compat --suite compat/controls` | All 110 outcomes of 49 controls fail, each with a replay. `tests/compat.rs` checks the class, and that each replay fails again |
+| `cargo test --locked`, then with `--ignored` | 651 and 182 passed, 0 failed |
+| `scripts/evidence-report.sh` | 136 of 136 checks pass, none skipped |
 
-Most missing runs belong to LANG, LIB, DX and EVM. The seven DATA cases are [above](#what-is-missing).
+Most missing outcomes belong to LANG, LIB, DX and EVM. The seven DATA cases are [above](#what-is-missing).
+
+The SHA-256 of `FREEZE` is `935bd9ef88ededec5080a4cfc810ed799e7bf1861ff619e529a3f7d5dd8f79e4`.
+
+**Proof coverage**
+
+- No program with a packed or transient field, a compound value at its interface or an anonymous event is proved. Their evidence is the execution above.
+- The existing proofs hold, and no theorem was edited. All nine programs with a `SPEC` prove in both profiles. `spec-mutants.sh` runs 117 controls with real Lean, and all behave as expected.
+
+**Raw observations.** [`rfc-0034-observations.tar.xz`](evidence/rfc-0034-observations.tar.xz) holds the observations of every case that this page or the RFC names, and those and the replays of six controls: the five above and [`wrong-word-under-layout`](../compat/controls/cases/controls/wrong-word-under-layout.json). A missing case has observations of its reference only. The checkout's path is replaced by `.`. The commands below write the rest.
+
+**Not run.** The drop-in check, `compat/run-dropin.py`.
 
 ## Commands
 
