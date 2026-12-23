@@ -3,7 +3,7 @@
 #
 #   scripts/test-evidence-report.sh
 #
-# Exercises four scenarios against scripts/evidence-report.sh in a disposable temp directory:
+# Exercises five scenarios against scripts/evidence-report.sh in a disposable temp directory:
 #   1. `--only cargo-fmt` passes `cargo-fmt`, skips all other required checks, populates `report.json`,
 #      `summary.tsv`, `timings.tsv`, `revision.txt`, `tools.txt` and `hardware.txt`, sets `verdict == "fail"`
 #      because required checks were skipped, and exits nonzero. The skipped required checks include RFC 0025's
@@ -16,6 +16,9 @@
 #   4. Invalid or malformed filters (`--skip nonexistent-check`, `--only nonexistent-check`, `--skip 'bad[0]'`,
 #      `--only 'bad[0]'`), an existing `OUT` directory, and an unignored `OUT` path inside the checkout all
 #      fail nonzero without creating bogus reports.
+#   5. scripts/benchmark-report.jq accepts two equal benchmark reports with a met and a missed row, and refuses each
+#      change that hides something: another gas in the second run, a row that has no gas or did unequal work, a verdict
+#      or `all_met` that disagrees with the gas, and kinds of work that do not add up to the receipt.
 #
 # Prints `PASS <case>` for each passing case and `test-evidence-report: ok` on success. On failure it prints
 # `FAIL <case>: <reason>` and exits 1; for example:
@@ -233,6 +236,44 @@ elif run_expect_nonzero "unignored-out" "$work/unignored-out.log" \
     fail "unignored-out" "unexpected error or created $unignored: $(cat "$work/unignored-out.log")"
   fi
 fi
+
+# 5. The gate on two benchmark reports.
+jq -n '
+  def row($id; $barchan; $verdict): {
+    id: $id, scope: "whole", verdict: $verdict, gas: { barchan: $barchan, solidity: 100 },
+    refund: { barchan: 5, solidity: 5 },
+    by_work: { barchan: { calls: 5, storage: $barchan }, solidity: { calls: 105 } } };
+  { equivalence: { addresses_matched: true, calldata_matched: true, outcomes_matched: true, storage_matched: true,
+      model_failures: 0 }, operations: [{}], accesses: [{}] } as $c |
+  { schema: "barchan.benchmark/3", toolchain: { profile: "optimized" }, contracts: [{}],
+    comparisons: { pool_over_barchan_tokens: $c, full_deployment: $c },
+    targets: { all_met: false, mandatory: [row("swap"; 99; "met"), row("deposit"; 101; "missed")],
+      failures: [row("refused"; 100; "met")], controls: [row("mint"; 100; "met")] } }' > "$work/run1.json"
+# benchmark_gate CASE CAUSE CHANGE [CHANGE2]: apply CHANGE to the first run and CHANGE2, or CHANGE again, to the second.
+# Expect the error CAUSE, or none if it is empty.
+benchmark_gate() {
+  local label="benchmark-gate $1" cause=$2 got
+  jq "$3" "$work/run1.json" > "$work/a.json"
+  jq "${4-$3}" "$work/run1.json" > "$work/b.json"
+  if got=$(jq -n --slurpfile a "$work/a.json" --slurpfile b "$work/b.json" --arg profile optimized \
+    -f scripts/benchmark-report.jq 2>&1); then
+    if [ -z "$cause" ] && [ "$got" = true ]; then pass "$label"; else fail "$label" "accepted: $got"; fi
+  elif [ -n "$cause" ] && [[ $got == *"$cause"* ]]; then
+    pass "$label: refused"
+  else
+    fail "$label" "$got"
+  fi
+}
+benchmark_gate equal "" .
+benchmark_gate second-run "the two runs differ" . '.targets.mandatory[0].gas.barchan = 98'
+benchmark_gate unequal "rows without gas: swap whole (unequal)" \
+  '.targets.mandatory[0] |= (del(.gas) | .verdict = "unequal")'
+benchmark_gate unavailable "rows without gas: refused whole (unavailable)" \
+  '.targets.failures[0] |= (del(.gas) | .verdict = "unavailable")'
+benchmark_gate wrong-verdict "verdicts disagree with the gas: deposit whole (met)" \
+  '.targets.mandatory[1].verdict = "met" | .targets.all_met = true'
+benchmark_gate wrong-total "all_met disagrees" '.targets.all_met = true'
+benchmark_gate wrong-work "do not add up to the receipt: mint whole" '.targets.controls[0].by_work.barchan.calls = 6'
 
 if [ "$failures" -gt 0 ]; then
   echo "test-evidence-report: $failures failure(s)" >&2
