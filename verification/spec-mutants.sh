@@ -547,6 +547,52 @@ copy_example box_office box_office
 build box_office optimized
 control box-office proved . "$work/box_office/optimized/c" "$work/box_office/c/SPEC"
 
+# --- 4e. What the build says about a field. ------------------------------------------------------
+# An enum's field and key are written with the number of variants. The ABI calls both `uint8`, so only this tells a wrong
+# number. For an argument the number is part of the theorem: larger values revert.
+contract modes 'enum Mode { Off, Slow, Fast }
+contract Modes {
+    storage mode: Mode;
+    storage uses: Mode => uint256;
+    fn set(m: Mode) external { mode = m; uses[m] = 1; }
+    fn get() external view -> Mode { return mode; }
+}' 'specification Modes
+field mode: enum 3
+field uses: enum 3 => uint256
+create() { }
+call set(m: enum 3) {
+  mode := m
+  uses[m] := 1
+}
+call get() -> (enum 3) {
+  require mode < 3
+  return mode
+}'
+in_both modes
+wrong_text modes-field-more modes 'field mode: enum 3' 'field mode: enum 4' 'field .mode. is .enum 3. in the contract'
+wrong_text modes-field-fewer modes 'field mode: enum 3' 'field mode: enum 2' 'field .mode. is .enum 3. in the contract'
+wrong_text modes-field-as-word modes 'field mode: enum 3' 'field mode: uint8' 'field .mode. is .enum 3. in the contract'
+wrong_text modes-key-more modes 'field uses: enum 3' 'field uses: enum 4' 'field .uses. is .enum 3 => uint256. in the contract'
+wrong_in_both modes-argument-more modes 'set(m: enum 3)' 'set(m: enum 4)' set
+wrong_in_both modes-argument-fewer modes 'set(m: enum 3)' 'set(m: enum 2)' set
+wrong_in_both modes-stored-more modes 'require mode < 3' 'require mode < 4' get
+
+# A specification names a field without its contract, so it could mean only one of these two and not say which.
+contract shadowed 'abstract contract Base {
+    storage private x: uint256;
+    fn low() external view -> uint256 { return x; }
+}
+contract Shadowed is Base {
+    storage private x: uint256;
+    fn set(v: uint256) external { x = v; }
+}' 'specification Shadowed
+field x: uint256
+create() { }
+call low() -> (uint256) { return x }
+call set(v: uint256) { x := v }'
+build shadowed
+control shadowed-field 'PROOF_UNSUPPORTED: ' 'two contracts of the program have a field .x.' "$work/shadowed/default/c" "$work/shadowed/c/SPEC"
+
 # --- 5. What is out of scope says so. ------------------------------------------------------------
 # `spend` has a Rattle proof. The loop around it has none, although this specification is right.
 mkdir -p "$work/loop/c"

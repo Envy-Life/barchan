@@ -8,7 +8,7 @@ verification/spec.sh /tmp/out/tariff --spec rattle/examples/tariff/SPEC --save /
 verification/spec.sh /tmp/out/tariff --spec rattle/examples/tariff/SPEC --proof /tmp/proof   # replay it
 ```
 
-Review the `SPEC` before you look at the code. Nothing in it comes from the compiler: selectors and event topics are computed from the signatures you write, and only storage slots are looked up, by field name, in the build. No two fields may share a slot there. If the specification says something you did not mean, the proof is of that.
+Review the `SPEC` before you look at the code. Nothing in it comes from the compiler: selectors and event topics are computed from the signatures you write, and only storage slots are looked up, by field name, in the build. No two fields may share a slot or a name there. If the specification says something you did not mean, the proof is of that.
 
 ## An example
 
@@ -56,7 +56,7 @@ call transfer(to: address, amount: uint256) {
 | `create(name: type, …) { … }` | The constructor. Exactly one, even if it is empty. |
 | `call name(name: type, …) -> (type, …) { … }` | An entry point. List every entry point: one that is missing is an unknown selector, so it must revert. |
 
-Types are the ABI's elementary types. Write an enum as `enum N` with its number of variants, so that larger values revert. `#` starts a comment.
+Types are the ABI's elementary types. Write an enum as `enum N` with its number of variants, also as the type of a field or a key. For an argument it means that larger values revert. For a field or a key the number must be that of the build, and the proof assumes nothing from it: see [stored values](#statements). `#` starts a comment.
 
 A parameter, field, constant or `let` cannot have the name of a keyword: `specification`, `field`, `event`, `const`, `invariant`, `create`, `call`, `require`, `panic`, `unless`, `let`, `var`, `emit`, `if`, `else`, `repeat`, `stop`, `return`, `sum`, `caller`, `this`, `min`, `max`, `pick`, `low`, `signed`, `quot`, `rem`, `band`, `bor`, `bxor`, `true`, `false`, `enum`. The names of parameters are your own, so they may differ from the contract's.
 
@@ -209,10 +209,11 @@ In a `SPEC` a field is the value of a whole slot, an argument or a result is one
 
 - a field or a mapping entry narrower than 32 bytes under `layout packed`, alone in its slot or not, because a write keeps the slot's other bytes;
 - a transient field;
+- two fields of one name, such as a private field of a base and one of the contract, because a specification names a field without its contract;
 - a field, a mapping key, an argument, a result or an event field that is an array, a struct, `string` or `bytes`;
 - an anonymous event that the contract emits.
 
-`build.json` lists the reasons under `coverage.lean_runtime_theorem.unmodelled`. As [for value](#contracts-that-take-value-or-other-selectors), `barchan verify` finds them in the reviewer's sources, and `spec.sh` reads `build.json` only to say so early. Without the list, a packed field or an anonymous event ends with `PROOF_DIFFERS`.
+`build.json` lists these reasons under `coverage.lean_runtime_theorem.unmodelled`, except the one about names, which `spec.sh` finds itself. As [for value](#contracts-that-take-value-or-other-selectors), `barchan verify` finds them in the reviewer's sources, and `spec.sh` reads `build.json` only to say so early. Without the list, a packed field or an anonymous event ends with `PROOF_DIFFERS`.
 
 ## What is supported
 
