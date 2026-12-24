@@ -5,7 +5,7 @@ use crate::lang::ir::{Expr, ExprKind, Ty};
 use crate::lang::source::{Diag, Span};
 
 use super::body::Body;
-use super::decls::{Owner, Sym, kind};
+use super::decls::{Owner, Sym};
 use super::overload::Choice;
 
 /// How a call finds its function, which is an index into `Decls::fns`. Until `link` puts the function that runs in its
@@ -129,7 +129,7 @@ impl<'a> Body<'_, 'a> {
                 .note(declared, "declared here")),
             Sym::Event(_) => Err(Diag::new(name.span, format!("log an event with `emit {}(…)`", name.text))
                 .note(declared, "declared here")),
-            _ => Err(Diag::new(name.span, format!("`{}` is {}, not a function", name.text, kind(sym)))
+            _ => Err(Diag::new(name.span, format!("`{}` is {}, not a function", name.text, self.cx.decls.kind(sym)))
                 .note(declared, "declared here")),
         }
     }
@@ -159,7 +159,8 @@ impl<'a> Body<'_, 'a> {
         }
         if let Some(sym) = self.cx.hidden(c, &name.text) {
             if let (Sym::Storage(_), false) = (sym, self.cx.decls.is_private(sym)) {
-                let message = format!("`{0}` is a storage field, so `super.{0}` names no function", name.text);
+                let kind = self.cx.decls.kind(sym);
+                let message = format!("`{0}` is {kind}, so `super.{0}` names no function", name.text);
                 return Err(Diag::new(name.span, message).note(self.cx.decls.name(sym).span, "declared here"));
             }
             return Err(self.cx.decls.inaccessible(name, sym));

@@ -727,6 +727,56 @@ fn a_program_that_takes_value_and_creates_a_contract_has_a_whole_artifact() {
     }
 }
 
+/// The places of the immutables are where the published runtime has the word that solc's `PUSH32` before it loads, and
+/// the maps still cover the code. A constructor that creates a contract makes solc compile the runtime on its own.
+#[test]
+#[ignore = "needs the pinned solc in BARCHAN_SOLC"]
+fn an_artifact_says_where_the_immutables_are() {
+    let (solc, _) = tools();
+    let tmp = TempDir::new().unwrap();
+    let child = "contract Kid { immutable public n: uint8; constructor(v: uint8) { n = v; } }";
+    std::fs::create_dir(tmp.path().join("root")).unwrap();
+    std::fs::write(tmp.path().join("root/kid.barchan"), child).unwrap();
+    for profile in Profile::ALL {
+        for creates in ["", "let _kid = new Kid(3);"] {
+            let text = format!(
+                "import {{ Kid }} from \"kid.barchan\";
+                 contract Root {{
+                     immutable public owner: address;
+                     immutable fee: uint256;
+                     storage last: Kid;
+                     constructor(f: uint256) {{ owner = caller; fee = f; {creates} }}
+                     fn make() external -> uint256 {{ last = new Kid(4); return fee; }}
+                 }}"
+            );
+            let dir = built_program(tmp.path(), &solc, profile, "root", &text);
+            let (a, _) = foundry_artifact(&dir, &tmp.path().join("root.json"), &solc, &[]).unwrap();
+            let references = &a["deployedBytecode"]["immutableReferences"];
+            let manifest: Value =
+                serde_json::from_str(&std::fs::read_to_string(dir.join("build.json")).unwrap()).unwrap();
+            assert_eq!(*references, manifest["immutableReferences"], "{profile}: {creates}");
+            let code = hex_field(&a["deployedBytecode"]["object"]);
+            let starts = instructions(&code);
+            for name in ["Root.owner", "Root.fee"] {
+                let places = references[name].as_array().unwrap();
+                assert!(!places.is_empty(), "{profile}: {name}");
+                for place in places {
+                    let start = place["start"].as_u64().unwrap() as usize;
+                    assert_eq!((&place["length"], code[start - 1]), (&json!(32), 0x7f));
+                    assert!(starts.contains(&(start - 1)) && code[start..start + 32] == [0; 32], "{profile}: {name}");
+                }
+            }
+            assert_eq!(references.as_object().unwrap().len(), 2, "the child's are in its own code");
+            let map = decode(a["deployedBytecode"]["sourceMap"].as_str().unwrap());
+            let yul = std::fs::read_to_string(dir.join("root.yul")).unwrap();
+            assert!(map.iter().all(|(start, len, source, _)| *source != 0 || start + len <= yul.len() as i64));
+            let creates_one = mapped(&yul, &code, &map, 0xf0);
+            assert!(creates_one.len() == 1 && creates_one[0].contains("create("), "{profile}: {creates_one:?}");
+            assert!(!a["storageLayout"].to_string().contains("owner"), "an immutable has no slot");
+        }
+    }
+}
+
 /// The Solidity type of an ABI parameter, with a tuple's components written out.
 fn spelled(param: &Value) -> String {
     let ty = param["type"].as_str().unwrap();

@@ -9,7 +9,7 @@ use crate::lang::ir::{self, ExprKind, LocalId, Place, StmtKind, Ty};
 use crate::lang::source::{Diag, Span};
 
 use super::consts::{Stop, encode, eval};
-use super::decls::{Home, Owner, Sym, duplicate, kind};
+use super::decls::{Home, Owner, Sym, duplicate};
 use super::expr::{Access, Post};
 use super::types::{Cx, MAX_ELEMENTS, admits, explicit, implicit, spelling};
 
@@ -129,7 +129,7 @@ impl<'c, 'a> Body<'c, 'a> {
             return Err(duplicate(name, self.spans[other], false));
         }
         if let Some(sym) = self.cx.lookup(self.home, &name.text) {
-            let message = format!("`{}` is already {}", name.text, kind(sym));
+            let message = format!("`{}` is already {}", name.text, self.cx.decls.kind(sym));
             return Err(Diag::new(name.span, message).note(self.cx.decls.name(sym).span, "the other declaration"));
         }
         let id = self.add_local(&name.text, ty, mutable, name.span);
@@ -189,6 +189,16 @@ impl<'c, 'a> Body<'c, 'a> {
             _ => return Ok(()),
         };
         Err(Diag::new(span, format!("{name} is not `payable`, so `msg.value` is always 0 here")))
+    }
+
+    /// Checks that the immutable `field`, which `used` names, may get a value here: directly in the constructor of the
+    /// contract that declares it or of one derived from it.
+    pub fn require_constructor(&self, field: usize, used: &Name) -> Result<(), Diag> {
+        if matches!(self.role, Role::Constructor { .. }) {
+            return Ok(());
+        }
+        let message = format!("only a constructor can assign the immutable `{}`, in its own body", used.text);
+        Err(Diag::new(used.span, message).note(self.cx.decls.storage[field].ast.name.span, "declared here"))
     }
 
     /// Refuses an expression that constants do not have.
@@ -388,8 +398,11 @@ impl<'c, 'a> Body<'c, 'a> {
     fn emit(&mut self, event: &'a Name, args: &'a [ast::Expr], span: Span) -> Result<StmtKind, Diag> {
         let sym = self.cx.resolve(self.home, event)?;
         let Sym::Event(id) = sym else {
-            return Err(Diag::new(event.span, format!("`{}` is {}, not an event", event.text, kind(sym)))
-                .note(self.cx.decls.name(sym).span, "declared here"));
+            return Err(Diag::new(
+                event.span,
+                format!("`{}` is {}, not an event", event.text, self.cx.decls.kind(sym)),
+            )
+            .note(self.cx.decls.name(sym).span, "declared here"));
         };
         self.effect(Mutability::Nonpayable, span, &format!("emits `{}`", event.text), None)?;
         let args = self.arguments(event, sym, args, &self.cx.events[id])?;

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::lang::ast::{self, ContractKind, Decl, Name, Visibility};
+use crate::lang::ast::{self, ContractKind, Decl, FieldKind, Name, Visibility};
 use crate::lang::load::Loaded;
 use crate::lang::source::{Diag, Span};
 
@@ -17,6 +17,7 @@ pub enum Sym {
     Item(usize),
     Library(usize),
     Contract(usize),
+    /// A storage field or an immutable, by its `ast::FieldKind`.
     Storage(usize),
     Event(usize),
     Error(usize),
@@ -357,8 +358,25 @@ impl<'a> Decls<'a> {
         match self.in_file(file, &name.text) {
             Some((Sym::Contract(c), _)) => Ok(c),
             Some((sym, _)) => Err(Diag::new(name.span, format!("`{}` is not a contract", name.text))
-                .note(self.name(sym).span, format!("it is {}", kind(sym)))),
+                .note(self.name(sym).span, format!("it is {}", self.kind(sym)))),
             None => Err(unknown(name)),
+        }
+    }
+
+    /// The declaration's kind, for a message.
+    pub fn kind(&self, sym: Sym) -> &'static str {
+        match sym {
+            Sym::Const(_) => "a constant",
+            Sym::Struct(_) => "a struct",
+            Sym::Enum(_) => "an enum",
+            Sym::Fn(_) => "a function",
+            Sym::Item(_) => "an item",
+            Sym::Library(_) => "a library",
+            Sym::Contract(_) => "a contract",
+            Sym::Storage(i) if self.storage[i].ast.kind == FieldKind::Immutable => "an immutable",
+            Sym::Storage(_) => "a storage field",
+            Sym::Event(_) => "an event",
+            Sym::Error(_) => "an error",
         }
     }
 
@@ -404,20 +422,4 @@ pub fn unknown(name: &Name) -> Diag {
         _ => "",
     };
     Diag::new(name.span, format!("unknown name `{}`{hint}", name.text))
-}
-
-/// The declaration's kind, for a message.
-pub fn kind(sym: Sym) -> &'static str {
-    match sym {
-        Sym::Const(_) => "a constant",
-        Sym::Struct(_) => "a struct",
-        Sym::Enum(_) => "an enum",
-        Sym::Fn(_) => "a function",
-        Sym::Item(_) => "an item",
-        Sym::Library(_) => "a library",
-        Sym::Contract(_) => "a contract",
-        Sym::Storage(_) => "a storage field",
-        Sym::Event(_) => "an event",
-        Sym::Error(_) => "an error",
-    }
 }

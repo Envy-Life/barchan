@@ -71,7 +71,9 @@ pub fn compile_solidity(
         "settings": {
             "evmVersion": solc::EVM_VERSION,
             "optimizer": profile.optimizer(),
-            "outputSelection": { "*": { "*": ["evm.bytecode.object", "evm.deployedBytecode.object"] } },
+            "outputSelection": { "*": { "*": [
+                "evm.bytecode.object", "evm.deployedBytecode.object", "evm.deployedBytecode.immutableReferences",
+            ] } },
         },
     });
     solc::check_version(solc).map_err(|e| format!("{e:#}"))?;
@@ -103,7 +105,10 @@ pub fn compile_solidity(
         .map(|(file, name)| {
             let evm = &output["contracts"][*file][*name]["evm"];
             assert!(!evm.is_null(), "solc built no {name} in {file}");
-            Compiled { creation: code(evm, "bytecode"), runtime: code(evm, "deployedBytecode") }
+            let runtime = code(evm, "deployedBytecode");
+            let immutables =
+                solc::immutable_references(&evm["deployedBytecode"]["immutableReferences"], &runtime).unwrap();
+            Compiled { creation: code(evm, "bytecode"), runtime, immutables }
         })
         .collect())
 }

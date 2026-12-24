@@ -119,6 +119,8 @@ pub struct Program {
     pub packing: Option<Packing>,
     /// In declaration order, most base-like contract first.
     pub storage: Vec<Field>,
+    /// The immutables of the deployed contract and its bases, in the order of `storage`.
+    pub immutables: Vec<Immutable>,
     /// The events of the deployed contract and its bases, most base-like contract first.
     pub events: Vec<Event>,
     /// The errors of the deployed contract and its bases, and any others that its code can revert with.
@@ -282,6 +284,25 @@ pub struct Field {
     pub span: Span,
 }
 
+/// A word that the constructor puts into the deployed code. It is zero until then, also for the constructor and for what
+/// it calls. No code can change it later.
+#[derive(Debug, Clone)]
+pub struct Immutable {
+    pub name: String,
+    /// The contract that declares it.
+    pub contract: String,
+    /// A word type.
+    pub ty: Ty,
+    pub span: Span,
+}
+
+impl Immutable {
+    /// Its name in the Yul and in `immutableReferences`, as `Vault.asset`. No other immutable of the program has it.
+    pub fn qualified_name(&self) -> String {
+        format!("{}.{}", self.contract, self.name)
+    }
+}
+
 /// A custom error. Reverting with it is a `StmtKind::RevertWith` of its encoded arguments.
 #[derive(Debug, Clone)]
 pub struct ErrorDef {
@@ -329,7 +350,7 @@ pub struct Entry {
     pub function: FnId,
     /// The one that the implementation declares.
     pub mutability: Mutability,
-    /// For the getter of a storage field, the names of its results. Its parameters have no names.
+    /// For the getter of a storage field or an immutable, the names of its results. Its parameters have no names.
     pub getter: Option<Vec<String>>,
 }
 
@@ -509,6 +530,8 @@ pub enum Place {
     /// An index into `Program::storage`, one key per key type, and the part of the field's value that `path` leads
     /// to. Keys and indexes are evaluated in source order.
     Storage { field: usize, keys: Vec<Expr>, path: Vec<Projection> },
+    /// An index into `Program::immutables`. Only statements of a constructor assign one.
+    Immutable(usize),
 }
 
 /// A step from a struct or array to one of its parts.

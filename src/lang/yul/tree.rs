@@ -438,6 +438,8 @@ pub fn is_builtin(name: &str) -> bool {
         "codecopy",
         "datasize",
         "dataoffset",
+        "loadimmutable",
+        "setimmutable",
         "datacopy",
         "memoryguard",
         "log0",

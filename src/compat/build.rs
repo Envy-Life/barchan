@@ -14,10 +14,11 @@ use crate::artifacts::{self, Options, sha256_hex};
 use crate::codegen;
 use crate::compat::case::{Barchan, Component, ExampleSource, ProgramSource, Solidity};
 use crate::foundry;
-use crate::lang::{self, publish};
+use crate::lang;
+use crate::lang::publish::{self, blank};
 use crate::mir::export::{self, Export};
 use crate::mir::validate::validate_export;
-use crate::tools::solc::{self, Profile};
+use crate::tools::solc::{self, ImmutableReferences, Profile, immutable_references};
 use crate::wrapper::WrapperFile;
 
 /// The CONTRACT file name that source maps and manifests use.
@@ -50,6 +51,8 @@ pub struct Unit {
     /// Creation code. Each unlinked library address is zero until `links` fills it.
     pub creation: Vec<u8>,
     pub runtime: Vec<u8>,
+    /// Where `runtime` holds each immutable.
+    pub immutables: ImmutableReferences,
     /// The offsets in `creation` that take each library's address, by contract name.
     pub links: Links,
     pub proof: Proof,
@@ -60,13 +63,7 @@ pub struct Unit {
 #[derive(Debug, Clone)]
 enum Origin {
     /// A contract of a Solidity file. `outputs` compiles the file again, for more than code.
-    Solidity {
-        path: PathBuf,
-        name: String,
-        profile: Profile,
-        /// solc's `immutableReferences`: where the runtime code holds each immutable.
-        immutables: Value,
-    },
+    Solidity { path: PathBuf, name: String, profile: Profile },
     /// A published directory and the declarations it was built from.
     Declared(PathBuf, String),
     /// A program's published directory.
@@ -117,17 +114,7 @@ impl Unit {
 
     /// Whether `code` is what this unit's creation code installs. Its immutables hold whatever its constructor stored.
     pub fn installs(&self, code: &[u8]) -> bool {
-        let mut code = code.to_vec();
-        if let Origin::Solidity { immutables, .. } = &self.origin {
-            for place in
-                immutables.as_object().into_iter().flatten().flat_map(|(_, p)| p.as_array().into_iter().flatten())
-            {
-                let at = |k: &str| place[k].as_u64().and_then(|n| usize::try_from(n).ok());
-                let range = at("start").zip(at("length")).and_then(|(start, len)| code.get_mut(start..start + len));
-                range.into_iter().for_each(|r| r.fill(0));
-            }
-        }
-        code == self.runtime
+        blank(&self.immutables, code) == self.runtime
     }
 
     /// The compiler output for `outputs` checks: a contract's standard-JSON output with its file's `ast` and
@@ -282,6 +269,7 @@ impl Builder {
         Ok(Built::Unit(Unit {
             creation: p.creation,
             runtime: p.runtime,
+            immutables: p.immutables,
             links: vec![],
             proof: Proof::Unchecked,
             origin: Origin::Program(built.dir),
@@ -362,6 +350,7 @@ fn published(dir: PathBuf, declarations: String, proof: Proof) -> Result<Built> 
     Ok(Built::Unit(Unit {
         creation: p.creation,
         runtime: p.runtime,
+        immutables: ImmutableReferences::new(),
         links: vec![],
         proof,
         origin: Origin::Declared(dir, declarations),
@@ -414,9 +403,9 @@ fn contract(output: &Value, path: &Path, name: &str, profile: Profile) -> Result
     })?;
     let (creation, links) = linkable(&contract["evm"]["bytecode"])?;
     let (runtime, _) = linkable(&contract["evm"]["deployedBytecode"])?;
-    let immutables = contract["evm"]["deployedBytecode"]["immutableReferences"].clone();
-    let origin = Origin::Solidity { path: path.to_owned(), name: name.to_owned(), profile, immutables };
-    Ok(Built::Unit(Unit { creation, runtime, links, proof: Proof::Reference, origin }))
+    let immutables = immutable_references(&contract["evm"]["deployedBytecode"]["immutableReferences"], &runtime)?;
+    let origin = Origin::Solidity { path: path.to_owned(), name: name.to_owned(), profile };
+    Ok(Built::Unit(Unit { creation, runtime, immutables, links, proof: Proof::Reference, origin }))
 }
 
 /// Each library that a creation code calls, with the byte offset of one of its placeholders.
@@ -541,18 +530,15 @@ mod tests {
     fn installed_code_may_differ_only_in_its_immutables() {
         let unit = Unit {
             creation: vec![],
-            runtime: vec![1, 0, 0, 4],
+            runtime: [vec![1; 2], vec![0; 32], vec![4]].concat(),
+            immutables: ImmutableReferences::from([("7".to_owned(), vec![2])]),
             links: vec![],
             proof: Proof::Reference,
-            origin: Origin::Solidity {
-                path: PathBuf::new(),
-                name: String::new(),
-                profile: Profile::Default,
-                immutables: json!({ "7": [{ "start": 1, "length": 2 }] }),
-            },
+            origin: Origin::Solidity { path: PathBuf::new(), name: String::new(), profile: Profile::Default },
         };
-        assert!(unit.installs(&[1, 8, 9, 4]));
-        assert!(!unit.installs(&[1, 8, 9, 5]) && !unit.installs(&[1]) && !unit.installs(&[]));
+        let installed = |last: u8| [vec![1; 2], (0..32).collect(), vec![last]].concat();
+        assert!(unit.installs(&installed(4)));
+        assert!(!unit.installs(&installed(5)) && !unit.installs(&installed(4)[..20]) && !unit.installs(&[]));
     }
 
     #[test]

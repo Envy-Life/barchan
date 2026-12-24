@@ -19,6 +19,8 @@ use crate::codegen;
 use crate::diagnostics::{Category, Diagnostic, Stage};
 use crate::guard::{self, EarlyGuard, ProvedGuard};
 use crate::inputs::{self, digest, hash_source_inputs};
+use crate::lang::ir::Program;
+use crate::lang::publish::{self, Installed};
 use crate::mir::analysis::{self, Model, Shape};
 use crate::mir::export::{self, CompilerHash, Export};
 use crate::mir::ir::{IntTy, Ty};
@@ -26,7 +28,7 @@ use crate::mir::validate::validate_export;
 use crate::project::{self, VerifyWorkspace};
 use crate::tools::anvil;
 use crate::tools::bazel::{Bazel, BuildFailure, CrateDir};
-use crate::tools::solc::{self, Profile};
+use crate::tools::solc::{self, ImmutableReferences, Profile};
 use crate::wrapper::{self, Wrapper, WrapperFile};
 
 mod program;
@@ -389,7 +391,11 @@ fn check_contract(
     let claim_verdict = reconcile_lean_mir_term(claim_verdict, lean_report_mir_term.as_deref());
 
     // Claim 7: deployment_check
-    let claim_deploy = settle(check_deployment(opts.deployment.as_ref(), loaded, reproduced_runtime_bytes.as_deref()));
+    let claim_deploy = settle(check_deployment(
+        opts.deployment.as_ref(),
+        loaded,
+        reproduced_runtime_bytes.as_deref().map(|runtime| Expected { runtime, immutables: None }),
+    ));
 
     let claims = Claims::from([
         ("artifact_integrity", claim_integrity),
@@ -1771,12 +1777,21 @@ pub fn parse_check_sh_mismatch(stderr: &str) -> (String, String) {
     ("LEAN_MISMATCH".to_owned(), stderr.trim().to_owned())
 }
 
+/// The runtime that the verified sources give, and for a program where that holds its immutables.
+struct Expected<'a> {
+    runtime: &'a [u8],
+    immutables: Option<(&'a Program, &'a ImmutableReferences)>,
+}
+
 /// Claim 7: compares claimed & reproduced runtime bytecode byte-for-byte against live installed bytecode
 /// (via `eth_getCode`) or a deployed bytecode hex file.
+///
+/// The creation code chooses the immutables, so nothing here can say what they should be. All other bytes have to match,
+/// and the outcome reports the value of each.
 fn check_deployment(
     target: Option<&DeploymentTarget>,
     loaded: &LoadedArtifactDir,
-    reproduced_runtime: Option<&[u8]>,
+    expected: Option<Expected<'_>>,
 ) -> ClaimStep {
     let target = target.ok_or_else(|| {
         ClaimOutcome::unchecked_err(
@@ -1786,7 +1801,7 @@ fn check_deployment(
         )
     })?;
 
-    let expected_bytes = reproduced_runtime.ok_or_else(|| {
+    let Expected { runtime: expected_bytes, immutables } = expected.ok_or_else(|| {
         ClaimOutcome::fail_err(
             "BLOCKED_BY_REPRODUCTION",
             "cannot verify deployed bytecode because `artifact_reproduction` did not reproduce runtime bytecode from verified sources",
@@ -1857,8 +1872,10 @@ fn check_deployment(
         ));
     }
 
-    if observed_bytes.as_slice() != expected_bytes {
-        let diff_offset = first_diff_offset(expected_bytes, &observed_bytes);
+    let compared = immutables.map(|(_, places)| publish::blank(places, &observed_bytes));
+    let compared = compared.as_deref().unwrap_or(&observed_bytes);
+    if compared != expected_bytes {
+        let diff_offset = first_diff_offset(expected_bytes, compared);
         return Err(ClaimOutcome::fail_err(
             "DEPLOYMENT_CODE_MISMATCH",
             format!(
@@ -1878,16 +1895,35 @@ fn check_deployment(
         ));
     }
 
-    Ok(ClaimOutcome::pass(
-        format!("deployed bytecode matches expected runtime byte-for-byte ({} bytes)", observed_bytes.len()),
-        json!({
-            "source": source_json,
-            "expected_runtime_bytes_sha256": expected_sha,
-            "observed_deployed_bytes_sha256": observed_sha,
-            "expected_len": expected_bytes.len(),
-            "observed_len": observed_bytes.len(),
-        }),
-    ))
+    let mut details = json!({
+        "source": source_json,
+        "expected_runtime_bytes_sha256": expected_sha,
+        "observed_deployed_bytes_sha256": observed_sha,
+        "expected_len": expected_bytes.len(),
+        "observed_len": observed_bytes.len(),
+    });
+    let mut detail =
+        format!("deployed bytecode matches expected runtime byte-for-byte ({} bytes)", observed_bytes.len());
+    let installed = immutables.map(|(program, places)| publish::installed(program, places, &observed_bytes));
+    if let Some(installed) = installed.filter(|i| !i.is_empty()) {
+        details["immutables"] = installed.iter().map(Installed::json).collect();
+        if let Some(bad) = installed.iter().find(|i| !i.valid) {
+            return Err(ClaimOutcome::fail_err(
+                "DEPLOYMENT_IMMUTABLE_INVALID",
+                format!(
+                    "the deployed code holds no one `{}` for the immutable `{}`, so the creation code did not install it",
+                    bad.ty, bad.name
+                ),
+                details,
+            ));
+        }
+        let lines: Vec<String> = installed.iter().map(Installed::line).collect();
+        detail += &format!(
+            " apart from its immutables, whose values were not checked against anything: {}",
+            lines.join(", ")
+        );
+    }
+    Ok(ClaimOutcome::pass(detail, details))
 }
 
 /// Returns the first byte index at which `a` and `b` differ, or `None` if identical.

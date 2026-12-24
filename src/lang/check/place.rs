@@ -4,9 +4,10 @@ use std::collections::HashMap;
 
 use num_bigint::{BigInt, BigUint};
 
-use crate::lang::ast::{self, BinOp};
+use crate::lang::ast::{self, BinOp, FieldKind};
 use crate::lang::ir::{
-    Expr, ExprKind, Field, Function, Local, Packing, Place, Projection, Region, Stmt, StmtKind, StructDef, Ty,
+    Expr, ExprKind, Field, Function, Immutable, Local, Packing, Place, Projection, Region, Stmt, StmtKind, StructDef,
+    Ty,
 };
 use crate::lang::layout::{self, Position};
 use crate::lang::source::Diag;
@@ -16,7 +17,7 @@ use super::decls::{Home, Owner, Sym};
 use super::expr::{constant, typed_expr};
 use super::types::{Cx, FieldTypes, Signature};
 
-/// A storage field of the deployed contract.
+/// A storage field or an immutable of the deployed contract.
 struct Declared<'a> {
     /// Its index in `Decls::storage`.
     index: usize,
@@ -28,7 +29,7 @@ struct Declared<'a> {
 
 impl Declared<'_> {
     fn region(&self) -> Region {
-        if self.ast.transient { Region::Transient } else { Region::Persistent }
+        if self.ast.kind == FieldKind::Transient { Region::Transient } else { Region::Persistent }
     }
 
     /// Whether the source gives its slot. Such a field takes no part in the numbering.
@@ -48,7 +49,8 @@ pub fn fields(
     structs: &[StructDef],
     owner: &dyn Fn(usize) -> String,
 ) -> Result<(HashMap<usize, usize>, Vec<Field>), Diag> {
-    let declared = declared(cx, c);
+    let mut declared = declared(cx, c);
+    declared.retain(|field| field.ast.kind != FieldKind::Immutable);
     let contract = cx.decls.contracts[c];
     let clause = contract.ast.layout.as_ref();
     let home = Home { file: contract.home.file, owner: Owner::Contract(c) };
@@ -71,7 +73,7 @@ pub fn fields(
     let place = |(n, field): (usize, &Declared)| {
         let chosen = || field.types.slot.clone().expect("a field without a number chose one");
         let position = positions.remove(&n).unwrap_or_else(|| Position { slot: chosen(), offset: 0 });
-        let packs = field.ast.transient || chosen_packing == Some(Packing::Packed);
+        let packs = field.region() == Region::Transient || chosen_packing == Some(Packing::Packed);
         Field {
             name: field.ast.name.text.clone(),
             contract: owner(field.contract),
@@ -89,7 +91,20 @@ pub fn fields(
     Ok((declared.iter().enumerate().map(|(n, field)| (field.index, n)).collect(), fields))
 }
 
-/// The fields of contract `c` and its bases, most base-like contract first.
+/// The immutables of contract `c`, in the order and with the indexes that `fields` gives for storage.
+pub fn immutables(cx: &Cx, c: usize, owner: &dyn Fn(usize) -> String) -> (HashMap<usize, usize>, Vec<Immutable>) {
+    let mut declared = declared(cx, c);
+    declared.retain(|field| field.ast.kind == FieldKind::Immutable);
+    let immutable = |field: &Declared| Immutable {
+        name: field.ast.name.text.clone(),
+        contract: owner(field.contract),
+        ty: field.types.ty.clone(),
+        span: field.ast.span,
+    };
+    (declared.iter().enumerate().map(|(n, field)| (field.index, n)).collect(), declared.iter().map(immutable).collect())
+}
+
+/// The fields and immutables of contract `c` and its bases, most base-like contract first.
 fn declared<'a>(cx: &'a Cx, c: usize) -> Vec<Declared<'a>> {
     let mut declared = vec![];
     for &contract in cx.lineages[c].linear.iter().rev() {
@@ -213,6 +228,20 @@ impl Cx<'_> {
 /// Whether the getter of a struct returns a field of this type.
 fn in_getter(ty: &Ty) -> bool {
     !matches!(ty, Ty::Array(..) | Ty::List(_) | Ty::Map(..))
+}
+
+/// The function that reads immutable `i` from outside.
+pub fn immutable_getter(i: usize, immutable: &Immutable) -> Function {
+    let (span, ty) = (immutable.span, immutable.ty.clone());
+    let value = typed_expr(ExprKind::Load(Place::Immutable(i)), ty.clone(), span);
+    Function {
+        name: immutable.qualified_name(),
+        params: vec![],
+        result: ty,
+        locals: vec![],
+        body: vec![Stmt { kind: StmtKind::Return(Some(value)), span }],
+        span,
+    }
 }
 
 /// The function that reads field `i` from outside, and the names of its results. As in Solidity, it takes each key and

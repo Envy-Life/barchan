@@ -18,7 +18,7 @@ use super::{Published, coverage, plain, source_digests, sources_json, unproved, 
 use crate::artifacts::{PROVED, sha256_hex};
 use crate::diagnostics::{Category, Diagnostic, Stage};
 use crate::inputs;
-use crate::lang::ast::{ContractKind, Decl, File, Name};
+use crate::lang::ast::{ContractKind, Decl, FieldKind, File, Name};
 use crate::lang::ir::{FnId, Program};
 use crate::lang::{FILE, load};
 use crate::project;
@@ -221,7 +221,10 @@ fn kind(file: &File, name: &str) -> Option<&'static str> {
                 c.consts.iter().for_each(|x| see(Some(&c.name), &x.name, "a constant"));
                 c.structs.iter().for_each(|s| see(Some(&c.name), &s.name, "a struct"));
                 c.enums.iter().for_each(|e| see(Some(&c.name), &e.name, "an enum"));
-                c.storage.iter().for_each(|s| see(Some(&c.name), &s.name, "a storage field"));
+                c.storage.iter().for_each(|s| {
+                    let kind = if s.kind == FieldKind::Immutable { "an immutable" } else { "a storage field" };
+                    see(Some(&c.name), &s.name, kind);
+                });
                 c.events.iter().for_each(|e| see(Some(&c.name), &e.name, "an event"));
                 c.errors.iter().for_each(|e| see(Some(&c.name), &e.name, "an error"));
                 c.functions.iter().for_each(|f| see(Some(&c.name), &f.name, "function"));

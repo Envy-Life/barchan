@@ -13,19 +13,9 @@
         "contract": "C"
       },
       "barchan": {
-        "contract": "immutables-owner.CONTRACT",
-        "mir": "../../../tests/fixtures/contract/real-balance_math.txt"
+        "program": "immutables-owner.barchan"
       }
     }
-  },
-  "differs": {
-    "status": "partial",
-    "reason": "There are no immutables: the interface matches, but the owner occupies slot 0 instead of the runtime code (LANG3).",
-    "at": [
-      {"step": 0, "observable": "storage", "observed": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111"}}},
-      {"step": 3, "observable": "storage", "observed": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111", "0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000000000000000000000000000000000000000000001"}}},
-      {"step": 4, "observable": "storage", "observed": {"C": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000001111111111111111111111111111111111111111"}}}
-    ]
   },
   "steps": [
     {

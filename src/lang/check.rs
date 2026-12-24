@@ -23,7 +23,7 @@ mod types;
 
 use std::collections::HashMap;
 
-use super::ast;
+use super::ast::{self, FieldKind};
 use super::ir::{Method, Program, Ty};
 use super::load::Loaded;
 use super::on_deep_stack;
@@ -112,10 +112,15 @@ fn fields(cx: &Cx) -> Result<Vec<FieldTypes>, Diag> {
         let keys = cx.tys(at.home, &at.ast.keys)?;
         at.ast.keys.iter().zip(&keys).try_for_each(|(ast, ty)| require_key(ty, ast.span))?;
         let ty = cx.stored_ty(at.home, &at.ast.ty)?;
-        if at.ast.transient && (!keys.is_empty() || !ty.is_word()) {
+        if at.ast.kind == FieldKind::Immutable && !ty.is_word() {
+            let message = format!("an immutable holds one word, not `{}`", cx.show(&ty));
+            return Err(Diag::new(at.ast.ty.span, message));
+        }
+        let transient = at.ast.kind == FieldKind::Transient;
+        if transient && (!keys.is_empty() || !ty.is_word()) {
             return Err(Diag::new(at.ast.ty.span, "a transient field holds one word"));
         }
-        if let (true, Some(slot)) = (at.ast.transient, &at.ast.slot) {
+        if let (true, Some(slot)) = (transient, &at.ast.slot) {
             return Err(Diag::new(slot.span, "a transient field cannot choose its slot"));
         }
         let slot = at.ast.slot.as_ref().map(|e| Body::constant(cx, at.home).slot(e)).transpose()?;

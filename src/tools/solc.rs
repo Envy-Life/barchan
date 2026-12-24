@@ -1,5 +1,6 @@
 //! Runs a pinned `solc` in standard JSON mode on a Yul object, or on a hand-written Solidity contract (RFC 0018).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -11,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
 use super::VersionCache;
+use crate::diagnostics::KnownFailure;
 
 pub const VERSION: &str = "0.8.30+commit.73712a01";
 pub const EVM_VERSION: &str = "cancun";
@@ -22,8 +24,14 @@ const LIMIT: Duration = Duration::from_secs(600);
 
 static VERSION_CACHE: VersionCache = VersionCache::new();
 
+/// The opcode before each immutable's word.
+const PUSH32: u8 = 0x7f;
+
 /// The object that every generated creation code installs.
 const RUNTIME: &str = "Runtime";
+
+/// The object that `only_runtime` writes.
+const WRAPPER: &str = "Wrapper";
 
 /// RFC 0025: the solc settings a build uses. Each profile owns its exact standard-JSON `optimizer` object, so
 /// provenance is recorded from the profile and never inferred from the bytes it produced.
@@ -66,7 +74,9 @@ impl Profile {
         json!({
             "evmVersion": EVM_VERSION,
             "optimizer": self.optimizer(),
-            "outputSelection": { "*": { "*": ["evm.bytecode.object", "evm.deployedBytecode.object"] } },
+            "outputSelection": { "*": { "*": [
+                "evm.bytecode.object", "evm.deployedBytecode.object", "evm.deployedBytecode.immutableReferences",
+            ] } },
         })
     }
 }
@@ -77,9 +87,14 @@ impl fmt::Display for Profile {
     }
 }
 
+/// The places of immutables in runtime code: the offsets of the words that hold each one, which are zero until the
+/// creation code fills them in. The key is the name in Yul, or for Solidity the identifier of the declaration.
+pub type ImmutableReferences = BTreeMap<String, Vec<usize>>;
+
 pub struct Compiled {
     pub creation: Vec<u8>,
     pub runtime: Vec<u8>,
+    pub immutables: ImmutableReferences,
 }
 
 /// Fails unless `solc --version` reports exactly the pinned release. Verified binaries are cached by
@@ -112,7 +127,9 @@ fn yul_evm(solc: &Path, file_name: &str, object: &str, yul: &str, settings: Valu
     let run = |object: &str, yul: &str| -> Result<Value> {
         let input =
             json!({ "language": "Yul", "sources": { file_name: { "content": yul } }, "settings": settings.clone() });
-        let mut output = standard_json(solc, &input, "the generated Yul")?;
+        let output = standard_json(solc, &input, "the generated Yul");
+        let mut output =
+            output.map_err(|e| if format!("{e}").contains(NEVER_ASSIGNED) { never_created() } else { e })?;
         Ok(output["contracts"][file_name][object]["evm"].take())
     };
     let mut evm = run(object, yul)?;
@@ -120,7 +137,10 @@ fn yul_evm(solc: &Path, file_name: &str, object: &str, yul: &str, settings: Valu
         && evm["deployedBytecode"].is_null()
         && let Some(runtime) = runtime_object(yul)
     {
-        let deployed = run(RUNTIME, runtime)?["bytecode"].take();
+        let deployed = match only_runtime(runtime) {
+            None => run(RUNTIME, runtime)?["bytecode"].take(),
+            Some(wrapped) => run(WRAPPER, &wrapped)?["deployedBytecode"].take(),
+        };
         let bytes = |code: &Value| hex::decode(code["object"].as_str().unwrap_or_default());
         let (creation, alone) = (bytes(&evm["bytecode"])?, bytes(&deployed)?);
         if alone.is_empty() || !creation.windows(alone.len()).any(|part| part == alone) {
@@ -129,6 +149,31 @@ fn yul_evm(solc: &Path, file_name: &str, object: &str, yul: &str, settings: Valu
         evm["deployedBytecode"] = deployed;
     }
     Ok(evm)
+}
+
+/// solc's error for creation code from which its optimizer removed everything after a constructor that never ends
+/// normally, and so also the assignments of immutables that the runtime still reads.
+const NEVER_ASSIGNED: &str = "Some immutables were read from but never assigned";
+
+fn never_created() -> anyhow::Error {
+    KnownFailure::config(
+        "a constructor of the program always reverts or never ends, so solc's optimizer dropped the assignment of the \
+         immutables that its contract reads",
+        "Let the constructor finish for some arguments; no contract could be created as it is.",
+    )
+    .into()
+}
+
+/// An object that only installs `runtime`, if that reads immutables. solc says where they are only for the deployed code
+/// of an object, and accepts a read only if that object assigns the immutable.
+fn only_runtime(runtime: &str) -> Option<String> {
+    let reads = runtime.split("loadimmutable(").skip(1);
+    let names: BTreeSet<&str> = reads.filter_map(|after| after.split(')').next()).collect();
+    if names.is_empty() {
+        return None;
+    }
+    let assign: String = names.iter().map(|name| format!("setimmutable(0, {name}, 0) ")).collect();
+    Some(format!("object \"{WRAPPER}\" {{\n    code {{ {assign}return(0, 0) }}\n{runtime}}}\n"))
 }
 
 /// The text of the runtime object in generated Yul, whose indentation shows where it ends. The comment that names its
@@ -154,6 +199,7 @@ pub struct MappedCode {
 pub struct Mapped {
     pub creation: MappedCode,
     pub runtime: MappedCode,
+    pub immutables: ImmutableReferences,
 }
 
 /// RFC 0029: `compile`, with source maps. They point into the files that the `@use-src` and `@src` comments of `yul`
@@ -163,16 +209,18 @@ pub fn compile_mapped(solc: &Path, file_name: &str, object: &str, yul: &str, pro
     settings["outputSelection"] = json!({ "*": { "*": [
         "evm.bytecode.object", "evm.bytecode.sourceMap",
         "evm.deployedBytecode.object", "evm.deployedBytecode.sourceMap",
+        "evm.deployedBytecode.immutableReferences",
     ] } });
     let evm = &yul_evm(solc, file_name, object, yul, settings)?;
     let map = |key: &str| -> Result<String> {
         let map = evm[key]["sourceMap"].as_str().filter(|m| !m.is_empty());
         Ok(map.with_context(|| format!("solc produced no {key} source map for object `{object}`"))?.to_owned())
     };
-    let Compiled { creation, runtime } = code(evm, object)?;
+    let Compiled { creation, runtime, immutables } = code(evm, object)?;
     Ok(Mapped {
         creation: MappedCode { code: creation, source_map: map("bytecode")? },
         runtime: MappedCode { code: runtime, source_map: map("deployedBytecode")? },
+        immutables,
     })
 }
 
@@ -295,7 +343,46 @@ fn code(evm: &Value, object: &str) -> Result<Compiled> {
         }
         hex::decode(hex_text).with_context(|| format!("solc's {key} is not hex"))
     };
-    Ok(Compiled { creation: code("bytecode")?, runtime: code("deployedBytecode")? })
+    let (creation, runtime) = (code("bytecode")?, code("deployedBytecode")?);
+    let immutables = immutable_references(&evm["deployedBytecode"]["immutableReferences"], &runtime)?;
+    Ok(Compiled { creation, runtime, immutables })
+}
+
+/// Reads solc's `immutableReferences`, which may be absent. Fails unless each place is a zero word inside `runtime`
+/// that follows a `PUSH32`, and no two overlap.
+pub fn immutable_references(json: &Value, runtime: &[u8]) -> Result<ImmutableReferences> {
+    let mut out = ImmutableReferences::new();
+    if json.is_null() {
+        return Ok(out);
+    }
+    let mut seen = BTreeSet::new();
+    for (name, places) in json.as_object().context("`immutableReferences` is not an object")? {
+        let places =
+            places.as_array().with_context(|| format!("the places of the immutable `{name}` are not a list"))?;
+        let mut starts = vec![];
+        for place in places {
+            let start = place["start"].as_u64().and_then(|start| usize::try_from(start).ok());
+            let good = start.filter(|&start| {
+                let word = start.checked_sub(1).and_then(|push| runtime.get(push..)?.get(..33));
+                place["length"] == 32 && word.is_some_and(|w| w[0] == PUSH32 && w[1..].iter().all(|b| *b == 0))
+            });
+            starts.push(good.with_context(|| format!("the immutable `{name}` has no word of the runtime at {place}"))?);
+        }
+        seen.extend(starts.iter().copied());
+        starts.sort_unstable();
+        out.insert(name.clone(), starts);
+    }
+    let total: usize = out.values().map(Vec::len).sum();
+    if seen.len() != total || seen.iter().zip(seen.iter().skip(1)).any(|(a, b)| b - a < 33) {
+        bail!("two places of immutables overlap");
+    }
+    Ok(out)
+}
+
+/// `immutables` as solc writes them.
+pub fn immutable_references_json(immutables: &ImmutableReferences) -> Value {
+    let places = |starts: &Vec<usize>| starts.iter().map(|start| json!({ "length": 32, "start": start })).collect();
+    Value::Object(immutables.iter().map(|(name, starts)| (name.clone(), places(starts))).collect())
 }
 
 #[cfg(all(test, unix))]

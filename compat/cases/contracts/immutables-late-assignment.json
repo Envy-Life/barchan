@@ -12,13 +12,13 @@
         "source": "immutables-late-assignment.sol",
         "contract": "C"
       },
-      "gap": {
-        "status": "missing",
-        "reason": "There are no immutables; a value set at creation is a storage field (LANG3)."
+      "barchan": {
+        "program": "immutables-late-assignment.barchan"
       }
     }
   },
   "rejects": {
-    "reference": "1581"
+    "reference": "1581",
+    "barchan": "only a constructor can assign the immutable `limit`"
   }
 }

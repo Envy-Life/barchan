@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::lang::ast::{ContractKind, Name, Visibility};
 use crate::lang::source::{Diag, Span};
 
-use super::decls::{Decls, Owner, Sym, duplicate, kind};
+use super::decls::{Decls, Owner, Sym, duplicate};
 
 /// The most contracts in a chain where each inherits from the next.
 const MAX_INHERITANCE: usize = 128;
@@ -188,8 +188,8 @@ fn members<'a>(decls: &Decls<'a>, c: usize, linear: &[usize]) -> Result<HashMap<
             } else {
                 let message = format!("`{}` inherits two declarations of `{}`", contract.ast.name.text, name.text);
                 Diag::new(contract.ast.name.span, message)
-                    .note(name.span, format!("{} here", kind(sym)))
-                    .note(other_name.span, format!("{} here", kind(other)))
+                    .note(name.span, format!("{} here", decls.kind(sym)))
+                    .note(other_name.span, format!("{} here", decls.kind(other)))
             });
         }
     }

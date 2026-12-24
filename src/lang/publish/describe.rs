@@ -12,8 +12,8 @@ use super::meaning::{contract_meaning, meanings};
 use crate::artifacts::sha256_hex;
 use crate::codegen::abi::selector;
 use crate::lang::ir::{
-    Builtin, ErrorDef, Expr, ExprKind, FnId, Function, Mutability, Place, Program, Projection, Region, Stmt, StmtKind,
-    Ty,
+    Builtin, ErrorDef, Expr, ExprKind, FnId, Function, Immutable, Mutability, Place, Program, Projection, Region, Stmt,
+    StmtKind, Ty,
 };
 
 /// The functions and items that code can call, the contracts it can create or whose creation code it reads, and the
@@ -112,6 +112,7 @@ impl Calls {
                 self.exprs(keys);
                 path.iter().for_each(|p| self.projection(p));
             }
+            Place::Immutable(_) => {}
         }
     }
 
@@ -170,7 +171,7 @@ fn params(f: &Function) -> impl Iterator<Item = (&str, &Ty)> {
 }
 
 /// A stored type: a word as the program spells it, an enum by its name, and any other type as solc labels it.
-fn spelled(program: &Program, ty: &Ty) -> String {
+pub(super) fn spelled(program: &Program, ty: &Ty) -> String {
     match ty {
         Ty::Enum(i) => program.enums[*i].name.clone(),
         word if word.is_word() => program.abi_name(word),
@@ -441,6 +442,12 @@ fn storage(program: &Program) -> Value {
         .collect()
 }
 
+/// Where in the code each immutable is follows from the compiled bytes, so `immutableReferences` has it.
+fn immutables(program: &Program) -> Value {
+    let row = |i: &Immutable| json!({ "name": i.name, "contract": i.contract, "type": spelled(program, &i.ty) });
+    program.immutables.iter().map(row).collect()
+}
+
 /// The parts of a function that runs without a selector: its declaration and what it reaches.
 fn special(program: &Program, f: FnId) -> Map<String, Value> {
     Map::from_iter([
@@ -461,11 +468,12 @@ fn errors(program: &Program) -> Value {
         .collect()
 }
 
-/// A contract that the program creates: the digest of its meaning, the files that declare its functions, storage,
+/// A contract that the program creates: the digest of its meaning, the files that declare its functions, state,
 /// events and errors, and its own sections. Its creation code is part of the program's.
 fn child(program: &Program) -> Value {
     let functions = program.functions.iter().map(|f| f.span);
-    let state = program.storage.iter().map(|f| f.span).chain(program.events.iter().map(|e| e.span));
+    let state = program.storage.iter().map(|f| f.span).chain(program.immutables.iter().map(|i| i.span));
+    let state = state.chain(program.events.iter().map(|e| e.span));
     let spans = functions.chain(state).chain(program.errors.iter().map(|e| e.span));
     let files = spans.map(|s| program.sources.file(s)).map(|f| (f.path.as_str(), sha256_hex(f.text.as_bytes())));
     let mut out = json!({
@@ -479,8 +487,8 @@ fn child(program: &Program) -> Value {
     out
 }
 
-/// The manifest sections that follow from the program's sources, in manifest order. `receive`, `fallback`, `errors` and
-/// `children` are absent from a program that has none.
+/// The manifest sections that follow from the program's sources, in manifest order. `immutables`, `receive`,
+/// `fallback`, `errors` and `children` are absent from a program that has none.
 pub fn sections(program: &Program) -> Vec<(&'static str, Value)> {
     let constructor = program.constructor.map(|c| {
         let mut v = json!({ "inputs": inputs(program, params(&program.functions[c])) });
@@ -508,6 +516,9 @@ pub fn sections(program: &Program) -> Vec<(&'static str, Value)> {
     ];
     if let Some(layout) = layout::section(program) {
         out.push(("layout", layout));
+    }
+    if !program.immutables.is_empty() {
+        out.push(("immutables", immutables(program)));
     }
     if let Some(f) = program.receive {
         out.push(("receive", special(program, f).into()));
@@ -537,8 +548,9 @@ pub fn created(program: &Program) -> Vec<&Program> {
     out
 }
 
-/// What the program stores, takes, returns or logs that no specification can describe. In a `SPEC`, a field or mapping
-/// entry is the value of a whole storage word, an argument or result is one word, and an event has a signature topic.
+/// What the program stores, keeps in its code, takes, returns or logs that no specification can describe. In a `SPEC`,
+/// a field or mapping entry is the value of a whole storage word, an argument or result is one word, and an event has a
+/// signature topic.
 pub fn unmodelled(program: &Program) -> Vec<String> {
     let mut out = vec![];
     for f in &program.storage {
@@ -554,6 +566,9 @@ pub fn unmodelled(program: &Program) -> Vec<String> {
         if let Some(key) = f.keys.iter().find(|k| !k.is_word()) {
             out.push(format!("the field `{name}` has a `{}` key", spelled(program, key)));
         }
+    }
+    for i in &program.immutables {
+        out.push(format!("the immutable `{}` is in the code, whose bytes differ for each deployment", i.name));
     }
     let compound = |f: &Function| params(f).any(|(_, ty)| !ty.is_word());
     for e in &program.entries {

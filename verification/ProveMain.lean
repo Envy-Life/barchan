@@ -91,7 +91,8 @@ def checkAbi (r : Parse.Result) (j : Json) : M Unit := do
 
 /-- Why no specification can say what the build does, as far as its manifest shows. By `Model.call` and `Model.create`
 every call that sends value, every call with an unknown selector and every creation that sends value reverts. An entry
-point that accepts value, a payable constructor, `receive` and `fallback` do something else.
+point that accepts value, a payable constructor, `receive` and `fallback` do something else. The creation code also
+returns exactly the runtime of the build, and a program with immutables writes their values into it.
 
 This names the reason before a search, and nothing depends on it: `Verified` is about all of those calls to the exact
 bytes, so a manifest that hides the reason gets no proof either. -/
@@ -112,9 +113,10 @@ def unsupported (j : Json) : List String :=
   -- A slot that a JSON reader could round is written as text.
   let slots := (list j "storage").filterMap fun f =>
     if (f.getObjValD "slot").getStr?.isOk then some s!"the field `{text f "name"}` has the chosen slot {text f "slot"}, which a mapping's entry could share" else none
+  let immutables := (list j "immutables").map fun i => s!"the immutable `{text i "name"}` is in the code, whose bytes differ for each deployment"
   -- What the compiler found in the sources: storage that is not one value per slot, values of several words, anonymous events.
   let unmodelled := (list ((j.getObjValD "coverage").getObjValD "lean_runtime_theorem") "unmodelled").filterMap (·.getStr?.toOption)
-  value ++ create ++ special ++ unmodelled ++ (if unmodelled.isEmpty then types ++ initTypes else []) ++ slots
+  value ++ create ++ special ++ unmodelled ++ (if unmodelled.isEmpty then immutables ++ types ++ initTypes else []) ++ slots
 
 /-- Where `part` last occurs in `whole`. After the runtime `solc` puts at most the constructor's own constants. -/
 def lastAt (part whole : List UInt8) : Option Nat :=

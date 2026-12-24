@@ -12,7 +12,7 @@ use crate::lang::source::{Diag, Span};
 use super::body::Body;
 use super::call::Target;
 use super::contracts::Lineage;
-use super::decls::{Decls, Home, Owner, Sym, duplicate, kind, unknown};
+use super::decls::{Decls, Home, Owner, Sym, duplicate, unknown};
 
 /// The most elements in one array.
 pub const MAX_ELEMENTS: usize = 1024;
@@ -239,7 +239,7 @@ impl<'a> Cx<'a> {
             Sym::Struct(i) => Ok(Ty::Struct(i)),
             Sym::Enum(i) => Ok(Ty::Enum(i)),
             Sym::Contract(i) => Ok(Ty::Contract(i)),
-            _ => Err(Diag::new(last.span, format!("`{}` is {}, not a type", last.text, kind(sym)))
+            _ => Err(Diag::new(last.span, format!("`{}` is {}, not a type", last.text, self.decls.kind(sym)))
                 .note(self.decls.name(sym).span, "declared here")),
         }
     }

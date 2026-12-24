@@ -11,6 +11,8 @@ mod data;
 mod evm;
 #[path = "lang_check/getters.rs"]
 mod getters;
+#[path = "lang_check/immutables.rs"]
+mod immutables;
 #[path = "common/lang.rs"]
 mod lang_common;
 #[path = "lang_check/limits.rs"]

@@ -104,8 +104,13 @@ struct Target<'p> {
 }
 
 enum At {
-    Local { local: usize, path: Vec<usize> },
+    Local {
+        local: usize,
+        path: Vec<usize>,
+    },
     Stored(Spot),
+    /// An index into `Program::immutables`.
+    Immutable(usize),
 }
 
 /// One transaction in progress.
@@ -268,7 +273,7 @@ impl<'w, 'p> Run<'w, 'p> {
                 let target = self.target(place, frame)?;
                 match &target.at {
                     At::Stored(spot) => self.clear(frame, target.ty, spot)?,
-                    At::Local { .. } => {
+                    At::Local { .. } | At::Immutable(_) => {
                         let value = initial(frame.contract.program, target.ty);
                         self.charge(&value)?;
                         self.assign(target, value, frame)?;
@@ -501,6 +506,7 @@ impl<'w, 'p> Run<'w, 'p> {
                 }
                 Ok(Target { ty, at: At::Stored(spot) })
             }
+            Place::Immutable(i) => Ok(Target { ty: &program.immutables[*i].ty, at: At::Immutable(*i) }),
         }
     }
 
@@ -548,6 +554,7 @@ impl<'w, 'p> Run<'w, 'p> {
         match &target.at {
             At::Local { local, path } => Ok(part_at(frame.local(*local), path).clone()),
             At::Stored(spot) => self.load_stored(frame, target.ty, spot, &mut Budget::new()),
+            At::Immutable(i) => Ok(frame.cx.immutables.borrow()[*i].clone()),
         }
     }
 
@@ -563,6 +570,10 @@ impl<'w, 'p> Run<'w, 'p> {
                 Ok(())
             }
             At::Stored(spot) => self.save(frame, target.ty, &spot, new),
+            At::Immutable(i) => {
+                frame.cx.immutables.borrow_mut()[i] = new;
+                Ok(())
+            }
         }
     }
 

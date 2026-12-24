@@ -271,6 +271,7 @@ fn a_partial_slot_or_an_anonymous_event_has_no_lean_proof() {
     assert_no_lean_proof("layout packed ", "storage s: bytes4;", "the field `s`");
     let anonymous = "event E(a: uint8) anonymous;\n    fn more() external { emit E(1); }";
     assert_no_lean_proof("", anonymous, "the event `E(uint8)` is anonymous");
+    assert_no_lean_proof("", "immutable s: uint256;", "the immutable `s` is in the code");
 }
 
 #[test]
@@ -398,9 +399,10 @@ fn a_manifest_that_gives_the_specification_another_meaning_has_no_lean_proof() {
     let mut slots_exchanged = common::manifest(&t.0.path("out/tariff"));
     slots_exchanged["storage"][0]["slot"] = 1.into();
     slots_exchanged["storage"][1]["slot"] = 0.into();
-    let edits: [(&str, Value); 6] = [
+    let edits: [(&str, Value); 7] = [
         ("storage", slots_exchanged["storage"].clone()),
         ("storage", json!([])),
+        ("immutables", json!([{ "name": "fee", "contract": "Tariff", "type": "uint256" }])),
         ("endpoints", json!([])),
         ("constructor", Value::Null),
         ("receive", json!({})),
@@ -697,6 +699,105 @@ fn a_live_deployment_of_another_tariff_is_caught_under_both_profiles() {
             s.spawn(move || substitute_deployment(profile, &["--skip-lean"], is("unchecked", "SKIPPED_BY_FLAG")));
         }
     });
+}
+
+/// The deployed code differs from `runtime.hex` where the immutables are. `verify` compares everything else and reports
+/// their values, which it can't check.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn the_immutables_of_a_deployment_are_reported() {
+    const VAULT: &str = "contract Vault {
+        immutable public asset: address;
+        immutable cap: uint64;
+        immutable unread: bool;
+        constructor(a: address, c: uint64) { asset = a; cap = c; unread = true; }
+        fn twice() external view -> uint64 { require(cap > 1); return cap *% 2; }
+        fn plain() external view -> uint64 { return cap; }
+    }";
+    let mut ws = Workspace::new();
+    let anvil;
+    (ws.solc, anvil) = common::tools();
+    let node = Node::start_without_tracing(&anvil).unwrap();
+    ws.write("vault/contract.barchan", VAULT);
+    for profile in ["default", "optimized"] {
+        let (out, bundle) = (format!("out-{profile}"), format!("bundle-{profile}"));
+        ws.ok(&["build", "vault", "--profile", profile, "--out", &out]);
+        ws.ok(&["evidence", "vault", "--profile", profile, "--build-out", &out, "--out", &bundle]);
+        let creation = read_hex(&ws.path(&format!("{out}/vault/creation.hex")));
+        let verify = |evidence: &str, target: &[&str]| {
+            verify_report(&ws, &[&["verify", "vault", "--evidence", evidence, "--skip-lean"], target].concat())
+        };
+        let mut code = vec![];
+        for cap in [7u8, 200] {
+            let args = [&[0; 12][..], &[0xa5; 20], &[0; 31], &[cap]].concat();
+            let address;
+            (address, code) = node.deploy(&[creation.clone(), args].concat()).unwrap();
+            let report = verify(&bundle, &["--rpc-url", node.url(), "--address", &address]);
+            assert_eq!(report["failed_claims"], json!([]), "{report:#}");
+            let deployed = &report["claims"]["deployment_check"];
+            let word = |hex: String| format!("0x{hex:0>64}");
+            let expected = json!([
+                { "name": "Vault.asset", "type": "address", "value": word("a5".repeat(20)) },
+                { "name": "Vault.cap", "type": "uint64", "value": word(format!("{cap:x}")) },
+                { "name": "Vault.unread", "type": "bool", "value": null },
+            ]);
+            assert_eq!(deployed["details"]["immutables"], expected);
+            let detail = deployed["detail"].as_str().unwrap();
+            assert!(detail.contains("apart from its immutables, whose values were not checked"), "{detail}");
+            assert!(detail.contains(&format!("Vault.cap: uint64 = {cap}")), "{detail}");
+        }
+
+        // Any other byte still has to be right, and so does the form of each value.
+        let manifest = common::manifest(&ws.path(&format!("{out}/vault")));
+        let place = |name: &str, i: usize| manifest["immutableReferences"][name][i]["start"].as_u64().unwrap() as usize;
+        let check = |code: &[u8]| {
+            ws.write("deployed", &format!("0x{}\n", hex::encode(code)));
+            outcome(&verify(&bundle, &["--deployed-code-file", "deployed"]), "deployment_check")
+        };
+        let flipped = |at: usize| {
+            let mut changed = code.clone();
+            changed[at] ^= 1;
+            changed
+        };
+        assert_eq!(check(&code), is("pass", ""));
+        // Unoptimized code reads an immutable in one place, whatever calls it.
+        let twice = manifest["immutableReferences"]["Vault.cap"].as_array().unwrap().len() > 1;
+        assert_eq!(twice, profile == "optimized");
+        let one_of_two = if twice { "fail" } else { "pass" };
+        assert_eq!(check(&flipped(place("Vault.cap", 0) + 31)).0, one_of_two);
+        for (at, code_of_failure) in [
+            (place("Vault.cap", 0) - 1, "DEPLOYMENT_CODE_MISMATCH"),
+            (place("Vault.cap", 0) + 32, "DEPLOYMENT_CODE_MISMATCH"),
+            (place("Vault.cap", 0), "DEPLOYMENT_IMMUTABLE_INVALID"),
+            (place("Vault.asset", 0) + 11, "DEPLOYMENT_IMMUTABLE_INVALID"),
+        ] {
+            assert_eq!(check(&flipped(at)), is("fail", code_of_failure), "{profile}: byte {at}");
+        }
+        assert_eq!(check(&code[..code.len() - 1]), is("fail", "DEPLOYMENT_CODE_MISMATCH"));
+
+        // The places in the evidence count for nothing: those of the reviewer's own build do.
+        let edit = |edit: &dyn Fn(&mut Value)| {
+            let dir = ws.path("tampered");
+            copy_flat(&ws.path(&format!("{out}/vault")), &dir);
+            let mut m = common::manifest(&dir);
+            edit(&mut m);
+            common::write_manifest(&dir, &m);
+            let report = verify("tampered", &["--deployed-code-file", "deployed"]);
+            (outcome(&report, "artifact_integrity"), outcome(&report, "artifact_reproduction"))
+        };
+        ws.write("deployed", &format!("0x{}\n", hex::encode(&code)));
+        let hidden = edit(&|m| drop(m["immutableReferences"].as_object_mut().unwrap().remove("Vault.cap")));
+        assert_eq!(hidden, (is("pass", ""), is("fail", "IMMUTABLES_MISMATCH")));
+        let invalid: [&dyn Fn(&mut Value); 4] = [
+            &|m| drop(m.as_object_mut().unwrap().remove("immutableReferences")),
+            &|m| m["immutableReferences"]["Vault.other"] = json!([]),
+            &|m| m["immutableReferences"]["Vault.cap"][0]["start"] = 1.into(),
+            &|m| m["immutables"] = json!([]),
+        ];
+        for change in invalid {
+            assert_eq!(edit(change).0, is("fail", "MANIFEST_DERIVED_MISMATCH"));
+        }
+    }
 }
 
 mod full_toolchain {

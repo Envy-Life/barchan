@@ -29,7 +29,7 @@ const PEER: address = {};
 pub const CHILD: &str = "error Bad(a: uint8, why: string, b: bytes);
 contract Child layout whole {
     storage k: uint8;
-    storage by: address;
+    immutable by: address;
     event Born(k: uint8, size: uint256, own: uint256, v: uint256);
     constructor(first: uint8, note: bytes) payable {
         k = first;

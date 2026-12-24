@@ -1,5 +1,6 @@
 //! Messages between accounts: calls, creations and what they undo when they fail.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use num_bigint::BigUint;
@@ -27,6 +28,16 @@ pub(super) struct Context {
     pub value: BigUint,
     pub data: Vec<u8>,
     pub is_static: bool,
+    /// The immutables of the code that runs, which a delegated call takes from the callee. Only the constructor changes
+    /// them.
+    pub immutables: RefCell<Vec<Value>>,
+}
+
+impl Context {
+    /// For a message whose code is not known yet.
+    fn new(this: Address, caller: Address, value: BigUint, data: Vec<u8>, is_static: bool) -> Context {
+        Context { this, caller, value, data, is_static, immutables: RefCell::default() }
+    }
 }
 
 /// A low-level call that a contract or a peer makes.
@@ -42,8 +53,8 @@ pub(super) struct Outgoing {
 impl<'p> Run<'_, 'p> {
     /// The transaction's own message.
     pub fn top_call(&mut self, from: Address, to: Address, value: &BigUint, data: &[u8]) -> Result<Reply, Stop> {
-        let cx = Context { this: to, caller: from, value: value.clone(), data: data.to_vec(), is_static: false };
-        self.deliver(to, &cx, true)
+        let cx = Context::new(to, from, value.clone(), data.to_vec(), false);
+        self.deliver(to, cx, true)
     }
 
     /// Runs the constructor again on a contract that exists. Its code is absent meanwhile, as during a creation.
@@ -69,7 +80,11 @@ impl<'p> Run<'_, 'p> {
         id: FnId,
         args: Vec<Value>,
     ) -> Result<Reply, Stop> {
-        let cx = Context { this: at, caller: from, value: BigUint::ZERO, data: vec![], is_static: false };
+        let cx = Context::new(at, from, BigUint::ZERO, vec![], false);
+        cx.immutables.replace(match self.world.code(at) {
+            Code::Contract(_, immutables) => immutables,
+            _ => contract.blank_immutables(),
+        });
         self.guarded(|run| {
             let result = run.call(contract, &cx, id, args)?;
             let ty = &contract.program.functions[id].result;
@@ -98,11 +113,11 @@ impl<'p> Run<'_, 'p> {
             return if gas == BigUint::ZERO && !pays { Ok(Err(vec![])) } else { Err(RunError::GasCap { gas }.into()) };
         }
         let cx = match kind {
-            CallKind::Call => Context { this: to, caller: from.this, value, data, is_static: from.is_static },
-            CallKind::Static => Context { this: to, caller: from.this, value, data, is_static: true },
-            CallKind::Delegate => Context { data, ..from.clone() },
+            CallKind::Call => Context::new(to, from.this, value, data, from.is_static),
+            CallKind::Static => Context::new(to, from.this, value, data, true),
+            CallKind::Delegate => Context::new(from.this, from.caller, from.value.clone(), data, from.is_static),
         };
-        self.nested(|run| run.deliver(to, &cx, kind == CallKind::Call))
+        self.nested(|run| run.deliver(to, cx, kind == CallKind::Call))
     }
 
     /// Creates a contract from the code that runs in `from`. `args` is the encoding of the constructor's arguments.
@@ -156,7 +171,7 @@ impl<'p> Run<'_, 'p> {
     }
 
     /// Runs the code at `code` in `cx`. `pays` says that the caller sends the value, and not only shows it.
-    fn deliver(&mut self, code: Address, cx: &Context, pays: bool) -> Result<Reply, Stop> {
+    fn deliver(&mut self, code: Address, cx: Context, pays: bool) -> Result<Reply, Stop> {
         if pays && self.world.balance(cx.caller) < cx.value {
             return Ok(Err(vec![]));
         }
@@ -165,10 +180,13 @@ impl<'p> Run<'_, 'p> {
                 run.world.transfer(cx.caller, cx.this, &cx.value);
             }
             match run.world.code(code) {
-                Code::Contract(contract) => run.dispatch(&contract, cx),
+                Code::Contract(contract, immutables) => {
+                    cx.immutables.replace(immutables);
+                    run.dispatch(&contract, &cx)
+                }
                 Code::Native { run: peer, .. } => {
                     run.enter()?;
-                    let reply = peer(&mut Host { run, cx }).map_err(|Halt(stop)| stop)?;
+                    let reply = peer(&mut Host { run, cx: &cx }).map_err(|Halt(stop)| stop)?;
                     run.calls -= 1;
                     Ok(reply)
                 }
@@ -245,12 +263,13 @@ impl<'p> Run<'_, 'p> {
         let program = contract.program;
         accepts(program.payable_constructor, value)?;
         // The arguments follow the creation code, so there is no calldata.
-        let cx = Context { this: at, caller: creator, value: value.clone(), data: vec![], is_static: false };
+        let cx = Context::new(at, creator, value.clone(), vec![], false);
+        cx.immutables.replace(contract.blank_immutables());
         if let Some(id) = program.constructor {
             let args = self.arguments(contract, &program.functions[id], args)?;
             self.call(contract, &cx, id, args)?;
         }
-        self.world.change_code(at, Code::Contract(contract.clone()));
+        self.world.change_code(at, Code::Contract(contract.clone(), cx.immutables.into_inner()));
         Ok(vec![])
     }
 }

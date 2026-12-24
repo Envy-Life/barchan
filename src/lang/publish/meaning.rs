@@ -66,6 +66,9 @@ pub fn contract_meaning(program: &Program) -> String {
     for i in 0..program.storage.len() {
         let _ = writeln!(out, "storage {}", types.field(i));
     }
+    for i in 0..program.immutables.len() {
+        let _ = writeln!(out, "immutable {}", types.immutable(i));
+    }
     sha256_hex(out.as_bytes())
 }
 
@@ -133,6 +136,11 @@ impl Types<'_> {
         let region = if f.region == Region::Transient { "transient " } else { "" };
         let (keys, ty) = (self.list(&f.keys), self.text(&f.ty));
         format!("{}.{}@{region}{}{offset} {keys}=>{ty}", plain(&f.contract), f.name, f.slot)
+    }
+
+    fn immutable(&self, i: usize) -> String {
+        let i = &self.program.immutables[i];
+        format!("{}.{} {}", plain(&i.contract), i.name, self.text(&i.ty))
     }
 
     fn text(&self, ty: &Ty) -> String {
@@ -322,6 +330,7 @@ impl<'a> Writer<'a> {
                 w.exprs(keys);
                 path.iter().for_each(|p| w.projection(p));
             }),
+            Place::Immutable(i) => self.list("immutable", |w| w.word(&w.types.immutable(*i))),
         }
     }
 

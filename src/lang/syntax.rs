@@ -38,7 +38,7 @@ fn solidity_hint(word: &str) -> Option<&'static str> {
         "returns" => "write results as `-> T`",
         "mapping" => "write a mapping as `storage name: K => V;`",
         "constant" => "write `const NAME: T = value;`",
-        "immutable" => "use a `const` or a `storage` field",
+        "immutable" => "write a contract's immutable as `immutable name: T;`",
         "memory" | "calldata" => "values are copied, so nothing has a data location",
         "unchecked" => "write wrapping arithmetic as `+%`, `-%`, `*%`, `/%`",
         "modifier" => "write an internal function and call it first",

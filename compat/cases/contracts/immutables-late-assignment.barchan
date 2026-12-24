@@ -1,0 +1,11 @@
+contract C {
+    immutable limit: uint256;
+
+    constructor() {
+        limit = 1;
+    }
+
+    fn set() external {
+        limit = 2;
+    }
+}

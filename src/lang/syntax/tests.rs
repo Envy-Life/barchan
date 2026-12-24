@@ -319,7 +319,7 @@ fn declaration_errors_name_the_offending_token() {
         ("contract", "f:1:9: expected a contract's name, found the end of the file"),
         (
             "contract C {",
-            "f:1:13: expected `storage`, `event`, `error`, `constructor`, `receive`, `fallback`, `fn`, `const`, `struct`, `enum` or `}` in \
+            "f:1:13: expected `storage`, `immutable`, `event`, `error`, `constructor`, `receive`, `fallback`, `fn`, `const`, `struct`, `enum` or `}` in \
           a contract, found the end of the file\n  f:1:12: this `{` is not closed",
         ),
         ("abstract interface I { }", "f:1:10: expected `contract`, found the keyword `interface`"),
@@ -732,7 +732,7 @@ fn errors_in_calls_and_failures_name_the_offending_token() {
         ),
         (
             "contract C { receive external payable { } }",
-            "f:1:14: expected `storage`, `event`, `error`, `constructor`, `receive`, `fallback`, `fn`, `const`, `struct`, `enum` or `}` in a contract, found `receive`",
+            "f:1:14: expected `storage`, `immutable`, `event`, `error`, `constructor`, `receive`, `fallback`, `fn`, `const`, `struct`, `enum` or `}` in a contract, found `receive`",
         ),
         ("contract C { fallback(d) external { } }", "f:1:24: expected `:`, found `)`"),
         ("contract C { storage a: address at; }", "f:1:35: expected an expression, found `;`"),
@@ -752,7 +752,17 @@ fn errors_in_calls_and_failures_name_the_offending_token() {
             "contract C { fn f(a: address payable) external { } }",
             "f:1:30: expected `,` or `)`, found the keyword `payable`; any `address` can be sent value",
         ),
-        ("contract C { storage immutable a: bool; }", "f:1:32: expected `:`, found `a`"),
+        (
+            "contract C { storage immutable a: bool; }",
+            "f:1:22: an immutable is not in storage; write `immutable name: T;`",
+        ),
+        ("contract C { immutable a; }", "f:1:25: expected `:`, found `;`"),
+        ("contract C { immutable a: bool at 1; }", "f:1:32: expected `;`, found `at`; an immutable has no slot"),
+        (
+            "contract C { immutable override a: bool; }",
+            "f:1:24: only a `public` field has a getter, which can override a function",
+        ),
+        ("contract C { immutable transient a: bool; }", "f:1:34: expected `:`, found `a`"),
     ] {
         assert_eq!(error(text), message, "{text}");
     }

@@ -2,7 +2,7 @@
 
 use barchan::lang::ir::Ty;
 
-use super::{Gen, VARIANTS, fields, number, spell, struct_fields, word_type};
+use super::{Gen, VARIANTS, number, spell, struct_fields, word_type};
 
 /// How deep expressions nest before only constants follow. The parser allows more.
 const NESTING: usize = 16;
@@ -26,7 +26,7 @@ impl Gen<'_> {
             }
         }
         found.retain(|(_, t)| t == ty);
-        let mut fields = fields();
+        let mut fields = self.state(assign);
         fields.retain(|(_, _, t)| t == ty && !self.pure_fn);
         let n = found.len() + fields.len();
         if n == 0 {

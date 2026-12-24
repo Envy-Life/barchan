@@ -2,10 +2,12 @@
 //!
 //! The directory is flat: the Yul, ABI and bytecode, `sources.json` with every source file, and `mir.txt` when the
 //! program declares items. Everything but the bytecode is derived again from `sources.json` and `mir.txt` on reading.
+//! `immutableReferences`, which says where the runtime holds the immutables, is part of the bytecode in that sense.
 //! The items' proofs say nothing about the program's own functions, so a build never records a program as a proved
 //! contract. `verify` checks a program against its specification.
 
 mod describe;
+mod immutables;
 mod inputs;
 mod layout;
 mod meaning;
@@ -28,10 +30,11 @@ use crate::diagnostics::KnownFailure;
 use crate::mir::export::{self, Export};
 use crate::mir::ir::{self as mir, IntTy};
 use crate::mir::validate::{is_word_profile, validate_export};
-use crate::tools::solc::{self, Profile};
+use crate::tools::solc::{self, ImmutableReferences, Profile, immutable_references_json};
 use crate::wrapper::parse_strict_json;
 
 pub use describe::{abi, coverage, sections, selectors, unmodelled, unproved_functions};
+pub use immutables::{Installed, REFERENCES, blank, installed};
 pub use layout::{RULE_KEY, WHOLE, storage_layout};
 pub use proof::{UNCHECKED, UNPROVED, no_items_proof, unchecked_proof};
 pub use trace::{Current, trace};
@@ -242,6 +245,8 @@ pub struct Generated {
     sections: Map<String, Value>,
     pub creation: Vec<u8>,
     pub runtime: Vec<u8>,
+    /// Where `runtime` holds the immutables, by `Immutable::qualified_name`.
+    pub immutables: ImmutableReferences,
 }
 
 /// Generates and compiles `program`. `export` is the items' export and its exact text; it must be valid, and present
@@ -270,6 +275,7 @@ pub fn generate(
         sections: derived.sections,
         creation: compiled.creation,
         runtime: compiled.runtime,
+        immutables: compiled.immutables,
     })
 }
 
@@ -287,7 +293,7 @@ pub fn build(opts: &Options) -> Result<Built> {
     if let Some(export) = export {
         validate_export(export)?;
     }
-    let Generated { mut files, sections, creation, runtime } =
+    let Generated { mut files, sections, creation, runtime, immutables } =
         generate(program, opts.export, opts.name, status, opts.solc, opts.profile)?;
 
     let mut inputs = Map::new();
@@ -303,6 +309,9 @@ pub fn build(opts: &Options) -> Result<Built> {
     manifest.insert("inputs".into(), inputs.into());
     manifest.insert("tools".into(), tools(env!("CARGO_PKG_VERSION")));
     manifest.insert("evm".into(), artifacts::evm(opts.profile));
+    if !program.immutables.is_empty() {
+        manifest.insert(immutables::REFERENCES.into(), immutable_references_json(&immutables));
+    }
     manifest.insert("outputs".into(), output_digests(&files));
     proof::check(&manifest["proof"], program, export)?;
     inputs::check(&manifest["inputs"], &manifest["proof"], program, export, opts.name)?;
@@ -322,7 +331,7 @@ pub fn build(opts: &Options) -> Result<Built> {
 
 /// A published program, checked against its own sources.
 pub struct Published {
-    dir: PathBuf,
+    pub(crate) dir: PathBuf,
     pub name: String,
     pub program: Program,
     /// The items' export, if the program declares any.
@@ -334,7 +343,10 @@ pub struct Published {
     pub build_sha256: String,
     pub mir_sha256: Option<String>,
     pub creation: Vec<u8>,
+    /// With zeros for the immutables.
     pub runtime: Vec<u8>,
+    /// The recorded places of the immutables in `runtime`, by `Immutable::qualified_name`.
+    pub immutables: ImmutableReferences,
     /// The recorded inputs and their digests, `mir_export` and `crate_mir` included.
     inputs: Vec<(String, String)>,
     yul: String,
@@ -363,6 +375,11 @@ impl Published {
                 solc::VERSION,
                 self.profile.name()
             ))
+        );
+        ensure!(
+            compiled.immutables == self.immutables,
+            artifacts::altered(&self.dir)
+                .because("build.json: `immutableReferences` is not where solc puts the immutables".to_owned())
         );
         Ok(())
     }
@@ -413,7 +430,7 @@ fn published_inner(dir: &Path) -> Result<Published> {
     proof::check(&manifest["proof"], &program, export.as_ref())?;
     inputs::check(&manifest["inputs"], &manifest["proof"], &program, export.as_ref(), name)?;
     let derived = derive(&program, export.as_ref(), name, proof_status, profile)?;
-    let own = ["schema", "proof", "inputs", "tools", "evm", "outputs"];
+    let own = ["schema", "proof", "inputs", "tools", "evm", immutables::REFERENCES, "outputs"];
     let keys = manifest.as_object().into_iter().flatten().map(|(k, _)| k);
     if let Some(extra) = keys.into_iter().find(|k| !own.contains(&k.as_str()) && !derived.sections.contains_key(*k)) {
         bail!("build.json: `{extra}` is not a field of {SCHEMA_6}");
@@ -440,6 +457,8 @@ fn published_inner(dir: &Path) -> Result<Published> {
         ensure!(read(file)? == hex_file(&code), "{file} is not in the published form");
         Ok(code)
     };
+    let runtime = code("runtime.hex")?;
+    let immutables = immutables::parse_references(&program, &manifest[immutables::REFERENCES], &runtime)?;
     let inputs = manifest["inputs"].as_object().into_iter().flatten();
     Ok(Published {
         dir: dir.to_owned(),
@@ -449,7 +468,8 @@ fn published_inner(dir: &Path) -> Result<Published> {
         build_sha256: sha256_hex(&read("build.json")?),
         mir_sha256,
         creation: code("creation.hex")?,
-        runtime: code("runtime.hex")?,
+        runtime,
+        immutables,
         inputs: inputs.map(|(k, v)| (k.clone(), v["sha256"].as_str().unwrap_or_default().to_owned())).collect(),
         yul: derived.yul,
         object: derived.object,

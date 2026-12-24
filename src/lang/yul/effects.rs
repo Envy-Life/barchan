@@ -132,6 +132,7 @@ pub fn address(p: &Program, place: &Place) -> Effects {
     match place {
         Place::Local { path, .. } => steps(path),
         Place::Storage { keys, path, .. } => keys.iter().fold(steps(path), |acc, k| acc | of(p, k)),
+        Place::Immutable(_) => Effects::NONE,
     }
 }
 
@@ -154,7 +155,8 @@ pub fn part_type<'p>(p: &'p Program, ty: &'p Ty, proj: &Projection) -> &'p Ty {
 /// The effects of reading `place` once it is found.
 pub fn load(p: &Program, place: &Place) -> Effects {
     match place {
-        Place::Local { .. } => Effects::NONE,
+        // No expression assigns to an immutable either.
+        Place::Local { .. } | Place::Immutable(_) => Effects::NONE,
         Place::Storage { .. } => stored(p, place_type(p, place).expect("a storage place")),
     }
 }

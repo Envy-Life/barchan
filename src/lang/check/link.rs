@@ -5,14 +5,14 @@ use std::collections::{HashMap, HashSet};
 use crate::codegen::abi::selector;
 use crate::lang::ast::{FnKind, Mutability, Visibility};
 use crate::lang::ir::{
-    self, Builtin, Entry, Expr, ExprKind, Field, FnId, LocalId, Place, Program, Projection, StmtKind, Ty,
+    self, Builtin, Entry, Expr, ExprKind, Field, FnId, Immutable, LocalId, Place, Program, Projection, StmtKind, Ty,
 };
 use crate::lang::source::{Diag, Sources, Span};
 
 use super::body::Constructor;
 use super::call::Target;
 use super::decls::{Owner, Sym};
-use super::place::{self, getter};
+use super::place::{self, getter, immutable_getter};
 use super::types::Cx;
 
 /// The checked code of every function and constructor. Its calls index `Cx::calls`, and its storage fields and events
@@ -32,6 +32,8 @@ enum Origin {
     Constructor(usize),
     /// The getter of a storage field of the deployed contract, by the field's index in `Program::storage`.
     Getter(usize),
+    /// The getter of an immutable, by its index in `Program::immutables`.
+    ImmutableGetter(usize),
 }
 
 /// The most contracts in a chain where each creates the next. Each holds the code of those after it.
@@ -56,6 +58,8 @@ struct Linker<'c, 'a> {
     deployed: usize,
     /// The storage fields and events of the deployed contract: the index of each in the program, by that in `Decls`.
     fields: HashMap<usize, usize>,
+    /// As `fields`, for the immutables.
+    immutables: HashMap<usize, usize>,
     events: HashMap<usize, usize>,
     names: &'c HashMap<Sym, String>,
     ids: HashMap<Origin, FnId>,
@@ -103,6 +107,7 @@ fn link_within(
         checked,
         deployed,
         fields: HashMap::new(),
+        immutables: HashMap::new(),
         events: HashMap::new(),
         names: all_names,
         ids: HashMap::new(),
@@ -113,6 +118,7 @@ fn link_within(
     };
     let (structs, enums) = cx.type_tables(&|sym| linker.names[&sym].clone());
     let (storage, events) = linker.state(&structs)?;
+    let immutables = linker.immutables();
     let (entries, names): (Vec<Entry>, Vec<Span>) = linker.entries(&storage, &structs).into_iter().unzip();
     let receive = linker.special(FnKind::Receive).map(|(f, _)| f);
     let fallback = linker.special(FnKind::Fallback);
@@ -124,6 +130,7 @@ fn link_within(
             Origin::Fn(f) => linker.function(f),
             Origin::Constructor(c) => linker.constructor(c),
             Origin::Getter(i) => getter(i, &storage[i], &structs).0,
+            Origin::ImmutableGetter(i) => immutable_getter(i, &immutables[i]),
         });
     }
     if let Some(refused) = linker.refused {
@@ -151,6 +158,7 @@ fn link_within(
         contracts: contracts.collect(),
         packing: cx.decls.contracts[deployed].ast.layout.as_ref().and_then(|l| l.packing),
         storage,
+        immutables,
         events,
         errors: linker.error_defs(),
         items: items.collect(),
@@ -256,6 +264,14 @@ impl Linker<'_, '_> {
         Ok((storage, events))
     }
 
+    /// The immutables of the deployed contract and its bases. Also numbers them.
+    fn immutables(&mut self) -> Vec<Immutable> {
+        let name = |c| self.names[&Sym::Contract(c)].clone();
+        let (numbers, immutables) = place::immutables(self.cx, self.deployed, &name);
+        self.immutables = numbers;
+        immutables
+    }
+
     /// The errors of the ABI, each once.
     fn error_defs(&self) -> Vec<ir::ErrorDef> {
         let mut seen = HashSet::new();
@@ -270,7 +286,11 @@ impl Linker<'_, '_> {
 
     /// The origin of entry `f` of `Decls::fns`, which may be a getter.
     fn origin(&self, f: usize) -> Origin {
-        self.cx.decls.getters.get(&f).map_or(Origin::Fn(f), |field| Origin::Getter(self.fields[field]))
+        let Some(field) = self.cx.decls.getters.get(&f) else { return Origin::Fn(f) };
+        match self.immutables.get(field) {
+            Some(immutable) => Origin::ImmutableGetter(*immutable),
+            None => Origin::Getter(self.fields[field]),
+        }
     }
 
     /// The external interface, ordered by name and then by signature. Each entry comes with the place of its name.
@@ -282,9 +302,14 @@ impl Linker<'_, '_> {
             entries.extend(functions.map(|f| (*name, cx.signature(name, &cx.fns[*f].params), *f)));
         }
         entries.sort_unstable();
-        // The functions take their ids in the order of the entries, and the getters then in that of the fields.
+        // The functions take their ids in the order of the entries, and the getters then in that of the fields and
+        // immutables.
         let mut origins: Vec<Origin> = entries.iter().map(|(.., f)| self.origin(*f)).collect();
-        origins.sort_by_key(|origin| if let Origin::Getter(field) = origin { Some(*field) } else { None });
+        origins.sort_by_key(|origin| match origin {
+            Origin::Getter(field) => (1, *field),
+            Origin::ImmutableGetter(immutable) => (2, *immutable),
+            _ => (0, 0),
+        });
         for origin in origins {
             self.id(origin);
         }
@@ -294,7 +319,11 @@ impl Linker<'_, '_> {
                 name: name.to_owned(),
                 function: self.ids[&origin],
                 mutability: cx.decls.fns[f].ast.mutability,
-                getter: if let Origin::Getter(i) = origin { Some(getter(i, &storage[i], structs).1) } else { None },
+                getter: match origin {
+                    Origin::Getter(i) => Some(getter(i, &storage[i], structs).1),
+                    Origin::ImmutableGetter(_) => Some(vec![String::new()]),
+                    _ => None,
+                },
             };
             (entry, cx.decls.name(Sym::Fn(f)).span)
         };
@@ -496,6 +525,9 @@ impl Linker<'_, '_> {
         if let Place::Storage { field, .. } = place {
             *field = self.fields[field];
         }
+        if let Place::Immutable(i) = place {
+            *i = self.immutables[i];
+        }
         place_exprs(place, &mut |e| self.expr(e));
     }
 
@@ -556,6 +588,7 @@ fn place_exprs(place: &mut Place, visit: &mut dyn FnMut(&mut Expr)) {
             keys.iter_mut().for_each(&mut *visit);
             path.iter_mut().for_each(|p| projection_exprs(p, visit));
         }
+        Place::Immutable(_) => {}
     }
 }
 

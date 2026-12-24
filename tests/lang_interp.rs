@@ -732,6 +732,7 @@ fn one_function(lhs: Ty, rhs: Ty, result: Ty, value: ExprKind) -> Program {
         contracts: vec![],
         packing: None,
         storage: vec![],
+        immutables: vec![],
         events: vec![],
         errors: vec![],
         items: vec![],

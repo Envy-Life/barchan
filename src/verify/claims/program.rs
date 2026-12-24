@@ -11,6 +11,7 @@ use crate::lang::ir::{Mutability, Program};
 use crate::lang::project::Source;
 use crate::lang::publish::{self, Generated, SOURCES_FILE, UNPROVED};
 use crate::tools::bazel;
+use crate::tools::solc::immutable_references_json;
 use crate::verify::bundle::{PROGRAM_EVIDENCE_SCHEMA, Packaged, SPEC_FILE, read_spec, write_files};
 use crate::verify::identities::program_identities;
 
@@ -19,7 +20,7 @@ const NO_PROOF_FOUND: [&str; 2] = ["PROOF_UNSUPPORTED", "PROOF_EXHAUSTED"];
 
 /// The sections of `build.json` that `spec.sh` gives the specification its meaning by, or cites as what the theorem covers.
 /// The theorem itself is about bytes: it holds just as well for a field that the build puts at another field's slot.
-const SPEC_SECTIONS: [&str; 5] = ["storage", "endpoints", "constructor", "receive", "fallback"];
+const SPEC_SECTIONS: [&str; 6] = ["storage", "immutables", "endpoints", "constructor", "receive", "fallback"];
 
 const THEOREM: &str = "SpecProof.verified";
 
@@ -50,7 +51,9 @@ pub(super) fn check(
 
     let [source_proof, correspondence, guard_proof] = rattle;
     let lean = settle(spec_run.and_then(|run| audit(&run, opts.require_lean_proof, loaded, generated.as_ref())));
-    let runtime = generated.as_ref().map(|g| g.runtime.as_slice());
+    let installed = generated
+        .as_ref()
+        .map(|g| Expected { runtime: &g.runtime, immutables: Some((&source.program, &g.immutables)) });
     let claims = Claims::from([
         ("artifact_integrity", settle(integrity)),
         ("source_proof", source_proof),
@@ -58,7 +61,7 @@ pub(super) fn check(
         ("guard_proof", guard_proof),
         ("artifact_reproduction", reproduction),
         ("lean_runtime_proof", lean),
-        ("deployment_check", settle(check_deployment(opts.deployment.as_ref(), loaded, runtime))),
+        ("deployment_check", settle(check_deployment(opts.deployment.as_ref(), loaded, installed))),
     ]);
     Ok((claims, identities.ok()))
 }
@@ -218,6 +221,15 @@ fn reproduce(
         generate(other).ok().map(|g| (g.runtime, g.creation))
     })?;
     identities.as_ref().map_err(Clone::clone)?;
+    let references = immutable_references_json(&built.immutables);
+    let claimed = &manifest.value()[publish::REFERENCES];
+    if !program.immutables.is_empty() && *claimed != references {
+        return Err(ClaimOutcome::fail_err(
+            "IMMUTABLES_MISMATCH",
+            "claimed build.json's `immutableReferences` is not where solc puts the immutables",
+            json!({ "expected": references, "claimed": claimed }),
+        ));
+    }
 
     let (creation_len, runtime_len) = (built.creation.len(), built.runtime.len());
     Ok(ClaimOutcome::pass(

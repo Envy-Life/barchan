@@ -4,13 +4,13 @@ use std::collections::HashMap;
 
 use num_bigint::{BigInt, Sign};
 
-use crate::lang::ast::{self, BinOp, Mutability, Name, UnOp};
+use crate::lang::ast::{self, BinOp, FieldKind, Mutability, Name, UnOp};
 use crate::lang::ir::{Builtin, Expr, ExprKind, Place, Projection, Ty};
 use crate::lang::source::{Diag, Span};
 
 use super::body::Body;
 use super::consts::{Literal, Stop, bounds, compare, encode, fits, fold_binary, fold_unary};
-use super::decls::{Sym, kind};
+use super::decls::Sym;
 use super::types::{admits, admits_unary, common, explicit, spelling, unary_spelling, unique};
 
 /// Whether an expression has a type of its own.
@@ -528,6 +528,17 @@ impl<'a> Body<'_, 'a> {
         let Sym::Storage(field) = sym else {
             return Ok(Post::Value(self.sym_value(sym, name)?));
         };
+        let field_kind = self.cx.decls.storage[field].ast.kind;
+        if field_kind == FieldKind::Immutable {
+            match access {
+                Access::Read => {
+                    let what = format!("reads the immutable `{}`", name.text);
+                    self.effect(Mutability::View, name.span, &what, None)?;
+                }
+                Access::Write => self.require_constructor(field, name)?,
+            }
+            return Ok(Post::Place(Place::Immutable(field), self.cx.fields[field].ty.clone()));
+        }
         let (needed, verb) = match access {
             Access::Read => (Mutability::View, "reads"),
             Access::Write => (Mutability::Nonpayable, "writes"),
@@ -554,11 +565,13 @@ impl<'a> Body<'_, 'a> {
                 let info = self.cx.const_value(i, name)?;
                 Ok(typed_expr(ExprKind::Const(info.word.clone()), info.ty.clone(), name.span))
             }
-            Sym::Storage(_) => {
-                let message = format!("storage has one meaning for each name; write `{}` alone", name.text);
+            Sym::Storage(i) => {
+                let immutable = self.cx.decls.storage[i].ast.kind == FieldKind::Immutable;
+                let what = if immutable { "an immutable" } else { "storage" };
+                let message = format!("{what} has one meaning for each name; write `{}` alone", name.text);
                 Err(Diag::new(name.span, message))
             }
-            _ => Err(Diag::new(name.span, format!("`{}` is {}, not a value", name.text, kind(sym)))
+            _ => Err(Diag::new(name.span, format!("`{}` is {}, not a value", name.text, self.cx.decls.kind(sym)))
                 .note(self.cx.decls.name(sym).span, "declared here")),
         }
     }
@@ -718,6 +731,7 @@ fn project(base: Post, part: Projection, ty: Ty, span: Span) -> Post {
             path.push(part);
             Post::Place(Place::Storage { field, keys, path }, ty)
         }
+        Post::Place(Place::Immutable(_), _) => unreachable!("an immutable is one word, which has no parts"),
         Post::Value(value) => Post::Value(typed_expr(ExprKind::Project(Box::new(value), part), ty, span)),
         Post::Mapping { .. } => unreachable!("a mapping without its keys has no parts"),
     }
