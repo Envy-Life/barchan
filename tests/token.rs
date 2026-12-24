@@ -21,6 +21,7 @@ use barchan::oracle::Oracle;
 use barchan::oracle::token::{self, Call, Event, MAX, Step, Token};
 use barchan::scenarios::{Action, Scenarios};
 use barchan::tools::anvil::{Node, Outcome};
+use barchan::tools::solc::Profile;
 use barchan::word::to_word;
 
 use common::mutants::{self, Mutant};
@@ -363,7 +364,8 @@ fn the_token_scenarios_are_rendered_from_their_sources() {
 /// Both plans lower over the real export to exactly the recorded interface, and differ only in their roots.
 #[test]
 fn the_token_plans_lower_to_the_recorded_abi() {
-    let lower = |name: &str| codegen::contract(&load(EXPORT), Some(&wrapper(&declared(name)))).unwrap();
+    let lower =
+        |name: &str| codegen::contract(&load(EXPORT), Some(&wrapper(&declared(name))), Profile::Default).unwrap();
     let ((abi, yul), (alt_abi, alt_yul)) = (lower("token"), lower("token_alt"));
     let mut got: Vec<(String, String)> =
         abi.functions.iter().map(|f| (f.signature(), format!("0x{}", hex::encode(f.selector())))).collect();

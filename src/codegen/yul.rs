@@ -26,8 +26,8 @@ pub struct Entry {
     /// Statements that see the arguments as `a_0`, `a_1`, ... and must end by returning or reverting. A body
     /// calls its backing function, if any, by `function_name`.
     pub body: Vec<String>,
-    /// Item IDs of every function the body calls, `abi.source` included (RFC 0006). Empty when the body calls
-    /// only `abi.source`.
+    /// Item IDs of every function the body calls (RFC 0006). An item that the optimized profile writes in place
+    /// (RFC 0032) is not among them, though it still is `abi.source` if it is the only one.
     pub calls: Vec<u64>,
 }
 
@@ -73,7 +73,7 @@ impl Entry {
     fn pure(f: &Function, abi: &AbiFunction) -> Entry {
         let args: Vec<String> = (0..abi.params.len()).map(|i| format!("a_{i}")).collect();
         let body = vec![format!("mstore(0, {}({}))", function_name(f), args.join(", ")), "return(0, 32)".to_owned()];
-        Entry { abi: abi.clone(), body, calls: vec![] }
+        Entry { abi: abi.clone(), body, calls: vec![f.item_id] }
     }
 }
 
@@ -132,7 +132,7 @@ pub(crate) fn assemble_contract(
     }
     whole.iter().for_each(|a| line(0, a));
     line(0, &format!("default {REVERT}"));
-    let called = |f: &Function| entries.iter().any(|e| e.abi.source == Some(f.item_id) || e.calls.contains(&f.item_id));
+    let called = |f: &Function| entries.iter().any(|e| e.calls.contains(&f.item_id));
     for s in functions(export, called, runtime_helpers, origins) {
         line(0, &s);
     }

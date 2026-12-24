@@ -474,7 +474,7 @@ fn check_artifact_integrity_inner(
             Some(bytes) => Some(Wrapper::parse(bytes)?),
             None => None,
         };
-        let (abi, _) = codegen::contract(&export, wrapper.as_ref())?;
+        let (abi, _) = codegen::contract(&export, wrapper.as_ref(), profile)?;
         compute_identities_from_loaded(loaded, manifest, &export, mir_text, &abi, wrapper.as_ref(), profile)
     })()
     .map_err(|err| ClaimOutcome::fail_err("DIGEST_MISMATCH", format!("invalid artifact set: {err:#}"), json!({})))?;
@@ -1152,8 +1152,9 @@ fn check_artifact_reproduction_inner(
 
     let profile = declared_profile(manifest)?;
 
-    let (fresh_abi, fresh_yul) = codegen::contract(&fresh.export, fresh.wrapper.as_ref().map(|w| &w.wrapper))
-        .map_err(|err| ClaimOutcome::fail_err("YUL_MISMATCH", format!("{err:#}"), json!({})))?;
+    let lower = |p| codegen::contract(&fresh.export, fresh.wrapper.as_ref().map(|w| &w.wrapper), p);
+    let (fresh_abi, fresh_yul) =
+        lower(profile).map_err(|err| ClaimOutcome::fail_err("YUL_MISMATCH", format!("{err:#}"), json!({})))?;
 
     let crate_name = &fresh.export.crate_name;
     let yul_name = format!("{crate_name}.yul");
@@ -1203,6 +1204,18 @@ fn check_artifact_reproduction_inner(
     // Check Yul correspondence.
     let claimed_yul = loaded.file(&yul_name);
     if loaded.file_text(&yul_name) != Some(fresh_yul.as_str()) {
+        let other = other_profile(profile);
+        if lower(other).is_ok_and(|(_, yul)| loaded.file_text(&yul_name) == Some(yul.as_str())) {
+            return Err(ClaimOutcome::fail_err(
+                "PROFILE_MISMATCH",
+                format!(
+                    "claimed {yul_name} is the `{}` profile's, not that of the `{}` profile declared in build.json",
+                    other.name(),
+                    profile.name()
+                ),
+                json!({ "declared_profile": profile.name(), "actual_matching_profile": other.name() }),
+            ));
+        }
         return Err(ClaimOutcome::fail_err(
             "YUL_MISMATCH",
             format!("claimed {yul_name} differs from the Yul generated from verified MIR and configuration"),
@@ -1214,7 +1227,8 @@ fn check_artifact_reproduction_inner(
     }
 
     check_bytecode(loaded, profile, expected_runtime, &compiled.creation, |other| {
-        let other = solc::compile(solc_path, &yul_name, &object_name, &fresh_yul, other).ok()?;
+        let (_, yul) = lower(other).ok()?;
+        let other = solc::compile(solc_path, &yul_name, &object_name, &yul, other).ok()?;
         Some((other.runtime, other.creation))
     })?;
 
@@ -1268,6 +1282,13 @@ fn declared_profile(manifest: ClaimedManifest<'_>) -> ClaimStep<Profile> {
     Ok(profile)
 }
 
+fn other_profile(profile: Profile) -> Profile {
+    match profile {
+        Profile::Default => Profile::Optimized,
+        Profile::Optimized => Profile::Default,
+    }
+}
+
 /// Compares the claimed bytecode with the reproduced. `compile_other` gives the runtime and creation code under the
 /// other profile, to tell a mislabeled profile from other bytes.
 fn check_bytecode(
@@ -1284,10 +1305,7 @@ fn check_bytecode(
 
     if !runtime_matches || !creation_matches {
         // Distinguish profile mislabeling (`PROFILE_MISMATCH`) from exchanged/patched bytecode.
-        let other_profile = match profile {
-            Profile::Default => Profile::Optimized,
-            Profile::Optimized => Profile::Default,
-        };
+        let other_profile = other_profile(profile);
         if let Some((other_runtime, other_creation)) = compile_other(other_profile)
             && claimed_runtime == Some(other_runtime.as_slice())
             && claimed_creation == Some(other_creation.as_slice())

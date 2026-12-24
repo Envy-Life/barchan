@@ -22,12 +22,16 @@
 //!
 //! RFC 0018's `divmod` reverts on a zero divisor and binds `div(a, b)` and `mod(a, b)`. No proof covers those
 //! words, so a value from it may only be an item call's argument; any other use fails the lowering.
+//!
+//! Under the optimized profile (RFC 0032), `codegen::optimize` writes each item call that it can follow as word
+//! arithmetic. Everything else is the same in both profiles.
 
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::codegen::abi::{self, AbiFunction, AbiType, keccak256};
+use crate::codegen::optimize::{Optimizer, Relation};
 use crate::codegen::yul::{CodeSize, Creation, Entry, REVERT, function_name};
 use crate::contract::{Condition, Constructor, Endpoint, Extern, ItemLayout, Plan, PlanValue, Step, UNCHECKED_DIVMOD};
 use crate::declare::origins::{BodyOrigins, Origins, Span};
@@ -35,6 +39,7 @@ use crate::layout;
 use crate::mir::export::Export;
 use crate::mir::ir::{Function, IntTy, Ty};
 use crate::mir::validate::is_word_profile;
+use crate::tools::solc::Profile;
 use crate::wrapper::FILE;
 
 pub(crate) const LIMB_MASK: u128 = u128::MAX;
@@ -58,7 +63,7 @@ pub struct Lowered {
 ///
 /// With `origins`, a comment before each statement's Yul maps it to `CONTRACT` (RFC 0029). The comments are the only
 /// difference.
-pub(crate) fn lower(plan: &Plan, export: &Export, origins: Option<&Origins>) -> Result<Lowered> {
+pub(crate) fn lower(plan: &Plan, export: &Export, profile: Profile, origins: Option<&Origins>) -> Result<Lowered> {
     let at = || format!("{} {FILE}", export.target);
     for (i, layout) in plan.items.iter().enumerate() {
         check_layout(layout, export).with_context(|| format!("{}: field `items[{i}]`", at()))?;
@@ -72,7 +77,7 @@ pub(crate) fn lower(plan: &Plan, export: &Export, origins: Option<&Origins>) -> 
     let mut runtime_mappings = false;
     let mut entries = vec![];
     for (i, e) in plan.endpoints.iter().enumerate() {
-        let (entry, maps) = entry(plan, e, export, &factored_runtime, origins.map(|o| &o.endpoints[i]))
+        let (entry, maps) = entry(plan, e, export, profile, &factored_runtime, origins.map(|o| &o.endpoints[i]))
             .with_context(|| format!("{}: field `endpoints[{i}]` ({})", at(), e.name))?;
         runtime_mappings |= maps;
         entries.push(entry);
@@ -85,7 +90,7 @@ pub(crate) fn lower(plan: &Plan, export: &Export, origins: Option<&Origins>) -> 
             count_externs(&c.steps, &mut counts);
             factored_creation = counts.into_iter().filter(|(_, n)| *n >= 2).map(|(k, _)| k.to_owned()).collect();
             let at_source = origins.and_then(|o| o.constructor.as_ref());
-            let (creation, maps) = creation(plan, c, export, &factored_creation, at_source)
+            let (creation, maps) = creation(plan, c, export, profile, &factored_creation, at_source)
                 .with_context(|| format!("{}: field `constructor`", at()))?;
             creation_mappings |= maps;
             Some(creation)
@@ -201,10 +206,11 @@ fn entry(
     plan: &Plan,
     e: &Endpoint,
     export: &Export,
+    profile: Profile,
     factored: &HashSet<String>,
     origins: Option<&BodyOrigins>,
 ) -> Result<(Entry, bool)> {
-    let mut l = Lowering::new(plan, export, &e.inputs, factored, origins);
+    let mut l = Lowering::new(plan, export, profile, &e.inputs, factored, origins);
     l.steps(&e.steps, 0)?;
     l.annotate(0, |o| o.end);
     let mut outputs = vec![];
@@ -223,20 +229,21 @@ fn entry(
         _ => None,
     };
     let abi = AbiFunction { name: e.name.clone(), params: e.inputs.clone(), outputs, mutability: e.mutability, source };
-    Ok((Entry { abi, body: l.body, calls: l.items }, l.mappings))
+    Ok((Entry { abi, body: l.body, calls: l.called }, l.mappings))
 }
 
 fn creation(
     plan: &Plan,
     c: &Constructor,
     export: &Export,
+    profile: Profile,
     factored: &HashSet<String>,
     origins: Option<&BodyOrigins>,
 ) -> Result<(Creation, bool)> {
-    let mut l = Lowering::new(plan, export, &c.inputs, factored, origins);
+    let mut l = Lowering::new(plan, export, profile, &c.inputs, factored, origins);
     l.steps(&c.steps, 0)?;
     let size = if repeats_no_wide_constant(&c.steps) { CodeSize::ThroughRuntime } else { CodeSize::Object };
-    Ok((Creation { params: c.inputs.clone(), size, body: l.body, calls: l.items }, l.mappings))
+    Ok((Creation { params: c.inputs.clone(), size, body: l.body, calls: l.called }, l.mappings))
 }
 
 /// Whether solc's optimizer can find no constant of many bytes twice in this constructor's code. It would store such
@@ -284,6 +291,10 @@ enum Binding {
         layout: ItemLayout,
         names: Vec<String>,
     },
+    /// RFC 0032: an item call written as word arithmetic, with one variable per `uint256` result.
+    Words {
+        names: Vec<String>,
+    },
     Read {
         ty: AbiType,
         name: String,
@@ -311,8 +322,12 @@ struct Lowering<'a> {
     scope: Vec<(usize, Binding)>,
     /// Mapping slots cached in locals in the current scope: `(root, key_yul) -> local_name`.
     slots: Vec<((u64, Vec<String>), String)>,
-    /// The distinct items called, in first-call order.
+    /// The distinct items that the steps call, in first-call order.
     items: Vec<u64>,
+    /// The ones among them whose Yul function the body calls.
+    called: Vec<u64>,
+    /// RFC 0032: what is known about the values, under the optimized profile.
+    optimizer: Option<Optimizer>,
     /// Some field is a mapping, so the body needs the slot helper.
     mappings: bool,
     /// Where each step is written, to annotate its Yul (RFC 0029).
@@ -323,6 +338,7 @@ impl<'a> Lowering<'a> {
     fn new(
         plan: &'a Plan,
         export: &'a Export,
+        profile: Profile,
         inputs: &'a [AbiType],
         factored_externs: &'a HashSet<String>,
         origins: Option<&'a BodyOrigins>,
@@ -337,6 +353,8 @@ impl<'a> Lowering<'a> {
             scope: vec![],
             slots: vec![],
             items: vec![],
+            called: vec![],
+            optimizer: (profile == Profile::Optimized).then(Optimizer::default),
             mappings: false,
             origins,
         }
@@ -371,6 +389,14 @@ impl<'a> Lowering<'a> {
                 if args.len() != layout.params.len() {
                     bail!("`{item}` takes {} values, given {}", layout.params.len(), args.len());
                 }
+                if !self.items.contains(&f.item_id) {
+                    self.items.push(f.item_id);
+                }
+                if let Some((lines, names)) = self.optimized_call(s, layout, f, args)? {
+                    lines.into_iter().for_each(|l| self.line(depth, l));
+                    self.scope.push((s, Binding::Words { names }));
+                    return Ok(());
+                }
                 let mut limbs = vec![];
                 for (a, (arg, want)) in args.iter().zip(&layout.params).enumerate() {
                     if *want == AbiType::Uint256
@@ -393,19 +419,20 @@ impl<'a> Lowering<'a> {
                 }
                 let names: Vec<String> = (0..layout.result_scalars()).map(|k| format!("s{s}_{k}")).collect();
                 self.line(depth, format!("let {} := {}({})", names.join(", "), function_name(f), limbs.join(", ")));
-                if !self.items.contains(&f.item_id) {
-                    self.items.push(f.item_id);
+                if !self.called.contains(&f.item_id) {
+                    self.called.push(f.item_id);
                 }
                 self.scope.push((s, Binding::Call { layout: layout.clone(), names }));
             }
             Step::Require(c) => {
-                let c = self.condition(c)?;
-                self.line(depth, format!("if iszero({c}) {REVERT}"));
+                let yul = self.condition(c)?;
+                self.line(depth, format!("if iszero({yul}) {REVERT}"));
+                self.assume(c, true)?;
             }
             Step::Branch { condition, then_steps, else_steps } => {
                 let c = self.condition(condition)?;
-                let then_body = self.arm(then_steps, depth + 1).context("`then`")?;
-                let else_body = self.arm(else_steps, depth + 1).context("`else`")?;
+                let then_body = self.arm(condition, true, then_steps, depth + 1).context("`then`")?;
+                let else_body = self.arm(condition, false, else_steps, depth + 1).context("`else`")?;
                 self.line(depth, format!("switch {c}"));
                 self.line(depth, "case 0 {".to_owned());
                 self.body.extend(else_body);
@@ -487,11 +514,56 @@ impl<'a> Lowering<'a> {
                     words[1].clone()
                 };
                 let names = [format!("d{s}_0"), format!("d{s}_1")];
-                self.line(depth, format!("if iszero({b}) {REVERT}"));
+                let positive = self.optimizer.as_mut().is_some_and(|o| o.divide(&words[0], &words[1], &names));
+                if !positive {
+                    self.line(depth, format!("if iszero({b}) {REVERT}"));
+                }
                 self.line(depth, format!("let {} := div({a}, {b})", names[0]));
                 self.line(depth, format!("let {} := mod({a}, {b})", names[1]));
                 self.scope.push((s, Binding::DivMod { names }));
             }
+        }
+        Ok(())
+    }
+
+    /// RFC 0032: the word arithmetic for a call of `f` and the names of its results, if this profile writes it so.
+    fn optimized_call(
+        &mut self,
+        s: usize,
+        layout: &ItemLayout,
+        f: &Function,
+        args: &[PlanValue],
+    ) -> Result<Option<(Vec<String>, Vec<String>)>> {
+        if self.optimizer.is_none() {
+            return Ok(None);
+        }
+        let mut words = vec![];
+        for (a, (arg, want)) in args.iter().zip(&layout.params).enumerate() {
+            let (yul, ty) = self.argument(arg).with_context(|| format!("argument {a}"))?;
+            if ty != *want {
+                bail!("argument {a} is {}, but `{}` takes {}", ty.abi_name(), layout.item, want.abi_name());
+            }
+            words.push((yul, ty));
+        }
+        let names: Vec<String> = (0..layout.results.len()).map(|k| format!("s{s}_{k}")).collect();
+        let functions = &self.export.functions;
+        let lines = self.optimizer.as_mut().and_then(|o| o.call(f, functions, &words, &layout.results, &names));
+        Ok(lines.map(|lines| (lines, names)))
+    }
+
+    /// Tells the optimizer, if there is one, that `c` holds or fails here.
+    fn assume(&mut self, c: &Condition, holds: bool) -> Result<()> {
+        if self.optimizer.is_none() {
+            return Ok(());
+        }
+        let (a, b, equal) = match c {
+            Condition::Eq(a, b) => (self.value(a)?, self.value(b)?.0, holds),
+            Condition::Ne(a, b) => (self.value(a)?, self.value(b)?.0, !holds),
+            Condition::IsZero(a) => (self.value(a)?, "0".to_owned(), holds),
+        };
+        let relation = if equal { Relation::Equal } else { Relation::Different };
+        if let Some(o) = &mut self.optimizer {
+            o.assume(&a.0, relation, &b, a.1);
         }
         Ok(())
     }
@@ -584,11 +656,15 @@ impl<'a> Lowering<'a> {
         Ok(())
     }
 
-    /// Lowers one arm of a branch into its own lines. Its bindings and cached slots end with it; its step
-    /// numbers do not.
-    fn arm(&mut self, steps: &[Step], depth: usize) -> Result<Vec<String>> {
+    /// Lowers the arm that runs if `condition` is `holds` into its own lines. Its bindings, cached slots and facts end
+    /// with it; its step numbers do not.
+    fn arm(&mut self, condition: &Condition, holds: bool, steps: &[Step], depth: usize) -> Result<Vec<String>> {
         let (outer, visible, saved_slots) = (std::mem::take(&mut self.body), self.scope.len(), self.slots.len());
-        let result = self.steps(steps, depth);
+        let known = self.optimizer.as_ref().map(Optimizer::known);
+        let result = self.assume(condition, holds).and_then(|()| self.steps(steps, depth));
+        if let (Some(o), Some(known)) = (&mut self.optimizer, known) {
+            o.restore(known);
+        }
         self.scope.truncate(visible);
         self.slots.truncate(saved_slots);
         let arm = std::mem::replace(&mut self.body, outer);
@@ -688,6 +764,12 @@ impl<'a> Lowering<'a> {
                             _ => names[first].clone(),
                         };
                         (yul, ty)
+                    }
+                    Binding::Words { names } => {
+                        let name = names
+                            .get(*index)
+                            .ok_or_else(|| anyhow!("`step.{step}.{index}`: the call has {} results", names.len()))?;
+                        (name.clone(), AbiType::Uint256)
                     }
                     Binding::Read { ty, name } if *index == 0 => (name.clone(), *ty),
                     Binding::Read { .. } => bail!("`step.{step}.{index}`: a read has one result"),

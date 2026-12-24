@@ -209,7 +209,7 @@ pub fn is_valid_program(prog: &SpecProgram) -> bool {
         },
         None => None,
     };
-    codegen::contract(&parsed, wrapper.as_ref()).is_ok()
+    codegen::contract(&parsed, wrapper.as_ref(), crate::tools::solc::Profile::Default).is_ok()
 }
 
 // ---------------------------------------------------------------------------

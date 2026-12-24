@@ -22,6 +22,7 @@ use barchan::mir::interp::interpret_all;
 use barchan::mir::ir::{Local, Op, Operand, item_id};
 use barchan::mir::validate::{validate, validate_export};
 use barchan::oracle::Oracle;
+use barchan::tools::solc::Profile;
 use barchan::vectors::Vectors;
 use common::{declared, example, publish, swap_bytecode, text, tools, wrapper};
 
@@ -124,7 +125,7 @@ fn the_admission_predicate_inlines_calls() {
 #[test]
 fn the_helpers_run_only_in_their_arms() {
     let e = export::parse(&text(MATH)).unwrap();
-    let (abi, yul) = codegen::contract(&e, Some(&wrapper(&declared("word_math")))).unwrap();
+    let (abi, yul) = codegen::contract(&e, Some(&wrapper(&declared("word_math"))), Profile::Default).unwrap();
     let sigs: Vec<String> = abi.functions.iter().map(|f| f.signature()).collect();
     assert_eq!(sigs, ["mul(uint256,uint256)", "div(uint256,uint64)", "select(uint64,uint256,uint256,uint64)"]);
     let choose = &yul[yul.find("function fn_choose").unwrap()..];

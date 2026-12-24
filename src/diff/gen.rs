@@ -1272,7 +1272,9 @@ mod tests {
                 let Wrapper::Contract(contract_plan) = Wrapper::parse(plan_json.as_bytes()).expect("parse plan") else {
                     panic!("expected version 2 contract plan");
                 };
-                plan::lower(&contract_plan, &parsed, None).expect("lower plan");
+                for profile in crate::tools::solc::Profile::ALL {
+                    plan::lower(&contract_plan, &parsed, profile, None).expect("lower plan");
+                }
                 for f in &parsed.functions {
                     analysis::paths(f, &parsed.functions).expect("word function within MAX_PATHS");
                 }

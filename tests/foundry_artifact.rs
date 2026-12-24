@@ -241,9 +241,7 @@ fn a_wrong_source_or_profile_is_refused() {
     assert_ne!(moved["bytecode"]["sourceMap"], artifact(&dir, "token", &solc)["bytecode"]["sourceMap"]);
 
     // Relabel the default build as optimized: solc's mapped code is then another runtime.
-    let mut m = manifest(&dir);
-    m["evm"] = artifacts::evm(Profile::Optimized);
-    write_manifest(&dir, &m);
+    common::relabel(&dir, Profile::Optimized);
     let p = artifacts::published(&dir).unwrap();
     let err = foundry::artifact(&p, Some(("CONTRACT", &example("token", "CONTRACT"))), &solc).unwrap_err();
     assert!(err.to_string().contains("differs from the published bytes under the optimized profile"), "{err}");

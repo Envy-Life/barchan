@@ -2,8 +2,9 @@
 # RFC 0022: run a reproducible differential testing campaign and controlled fault-injection self-checks.
 #
 #   scripts/diff-campaign.sh <OUT_DIR> [--seed SEED] [--count N] [--anvil-limit M] [--rattle-limit R]
+#                                      [--profile default|optimized]
 #
-# Defaults: --seed 20261221 --count 2500 --anvil-limit 500 --rattle-limit 12.
+# Defaults: --seed 20261221 --count 2500 --anvil-limit 500 --rattle-limit 12 --profile default.
 # Sources scripts/setup-toolchain.sh --env when BARCHAN_SOLC or BARCHAN_ANVIL is unset.
 set -euo pipefail
 
@@ -11,7 +12,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 die() { echo "error: $*" >&2; exit 1; }
-usage() { sed -n '2,7s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,8s/^# \{0,1\}//p' "$0"; }
 
 is_uint() { [[ $1 =~ ^[0-9]+$ ]]; }
 
@@ -19,6 +20,7 @@ seed=20261221
 count=2500
 anvil_limit=500
 rattle_limit=12
+profile=default
 out_dir=""
 
 while (($# > 0)); do
@@ -45,6 +47,12 @@ while (($# > 0)); do
       (($# >= 2)) || die "--rattle-limit requires a value"
       is_uint "$2" || die "--rattle-limit must be a non-negative integer: $2"
       rattle_limit=$2
+      shift 2
+      ;;
+    --profile)
+      (($# >= 2)) || die "--profile requires a value"
+      [[ $2 == default || $2 == optimized ]] || die "--profile must be default or optimized: $2"
+      profile=$2
       shift 2
       ;;
     -h | --help)
@@ -99,6 +107,7 @@ run_fault_check() {
     --count 30 \
     --mode fast \
     --anvil-limit 30 \
+    --profile "$profile" \
     --fault "$fault" \
     --out "$dir"; then
     die "controlled $fault fault injection did not trigger a disagreement"
@@ -122,13 +131,14 @@ trap cleanup EXIT
 
 # 1. Main seeded differential campaign.
 (
-  echo "==> Running RFC 0022 differential campaign (seed=$seed, count=$count, anvil_limit=$anvil_limit, rattle_limit=$rattle_limit)"
+  echo "==> Running RFC 0022 differential campaign (seed=$seed, count=$count, anvil_limit=$anvil_limit, rattle_limit=$rattle_limit, profile=$profile)"
   "$bin" diff \
     --seed "$seed" \
     --count "$count" \
     --mode anvil \
     --anvil-limit "$anvil_limit" \
     --rattle-limit "$rattle_limit" \
+    --profile "$profile" \
     --out "$out_dir/campaign"
 ) > "$log_dir/step1.log" 2>&1 &
 pid1=$!

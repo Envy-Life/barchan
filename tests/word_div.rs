@@ -21,6 +21,7 @@ use barchan::mir::interp::interpret_all;
 use barchan::mir::ir::Function;
 use barchan::mir::validate::validate_export;
 use barchan::oracle::Oracle;
+use barchan::tools::solc::Profile;
 use barchan::vectors::Vectors;
 use barchan::word::limbs;
 use common::{declared, example, publish, swap_bytecode, text, tools, wrapper};
@@ -95,7 +96,7 @@ fn the_admission_predicate_checks_the_certificate() {
 #[test]
 fn divmod_lowers_to_a_checked_quotient() {
     let e = export::parse(&text(DIV)).unwrap();
-    let (abi, yul) = codegen::contract(&e, Some(&wrapper(&declared("word_div")))).unwrap();
+    let (abi, yul) = codegen::contract(&e, Some(&wrapper(&declared("word_div"))), Profile::Default).unwrap();
     let sigs: Vec<String> = abi.functions.iter().map(|f| f.signature()).collect();
     assert_eq!(sigs, ["divmod(uint256,uint256)"]);
     let body = "                if iszero(a_1) { revert(0, 0) }
@@ -151,7 +152,7 @@ fn unchecked_divmod_results_are_rejected() {
         ),
     ];
     for (config, needle) in cases {
-        let err = match codegen::contract(&e, Some(&wrapper(&config))) {
+        let err = match codegen::contract(&e, Some(&wrapper(&config)), Profile::Default) {
             Ok(_) => panic!("accepted:\n{config}"),
             Err(err) => format!("{err:#}"),
         };

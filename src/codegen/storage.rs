@@ -51,7 +51,7 @@ pub fn entries(config: &StoredCounter, export: &Export) -> Result<Vec<Entry>> {
             format!("sstore({slot}, next)"),
             "return(0, 0)".to_owned(),
         ],
-        calls: vec![],
+        calls: vec![f.item_id],
     };
     Ok(vec![get, increment])
 }

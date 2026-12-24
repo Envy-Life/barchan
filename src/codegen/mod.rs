@@ -3,6 +3,7 @@
 pub mod abi;
 pub mod body;
 pub(crate) mod caller;
+pub(crate) mod optimize;
 pub(crate) mod plan;
 pub(crate) mod storage;
 pub mod yul;
@@ -14,12 +15,13 @@ use crate::declare::origins::Origins;
 use crate::mir::export::Export;
 use crate::mir::ir::Function;
 use crate::mir::validate::{is_word_profile, rfc0001_subset};
+use crate::tools::solc::Profile;
 use crate::wrapper::{FILE, Wrapper};
 use abi::Abi;
 
 /// The contract for validated functions: the pure ABI without a wrapper, else the wrapper's endpoints.
-/// Returns the ABI and the Yul source.
-pub fn contract(export: &Export, wrapper: Option<&Wrapper>) -> Result<(Abi, String)> {
+/// Returns the ABI and the Yul source. Only a plan's Yul depends on `profile`, which also must compile it (RFC 0032).
+pub fn contract(export: &Export, wrapper: Option<&Wrapper>, profile: Profile) -> Result<(Abi, String)> {
     let Some(wrapper) = wrapper else {
         if let Some(f) = export.functions.iter().find(|f| is_word_profile(f)) {
             bail!(
@@ -35,7 +37,7 @@ pub fn contract(export: &Export, wrapper: Option<&Wrapper>) -> Result<(Abi, Stri
     let entries = match wrapper {
         Wrapper::StoredCounter(c) => storage::entries(c, export)?,
         Wrapper::Caller(c) => caller::entries(c, export)?,
-        Wrapper::Contract(p) => return plan_contract(p, export, None),
+        Wrapper::Contract(p) => return plan_contract(p, export, profile, None),
     };
     let abi = Abi::new(entries.iter().map(|e| e.abi.clone()).collect())?;
     let source = yul::assemble(export, &entries)?;
@@ -44,8 +46,13 @@ pub fn contract(export: &Export, wrapper: Option<&Wrapper>) -> Result<(Abi, Stri
 
 /// The contract of a plan. With `source`, a `CONTRACT` file's name and origins, the Yul also carries comments from
 /// which solc maps bytecode to that file (RFC 0029); without it, this is what a build publishes.
-pub(crate) fn plan_contract(p: &Plan, export: &Export, source: Option<(&str, &Origins)>) -> Result<(Abi, String)> {
-    let lowered = plan::lower(p, export, source.map(|(_, origins)| origins))?;
+pub(crate) fn plan_contract(
+    p: &Plan,
+    export: &Export,
+    profile: Profile,
+    source: Option<(&str, &Origins)>,
+) -> Result<(Abi, String)> {
+    let lowered = plan::lower(p, export, profile, source.map(|(_, origins)| origins))?;
     let mut abi = Abi::new(lowered.entries.iter().map(|e| e.abi.clone()).collect())?;
     abi.constructor = p.constructor.as_ref().map(|c| c.inputs.clone());
     abi.events = p.events.clone();

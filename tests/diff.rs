@@ -4,6 +4,7 @@
 mod common;
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::process::Command;
 
 use num_bigint::BigUint;
@@ -44,7 +45,8 @@ fn encode_word_calldata(selector: [u8; 4], words: &[u64]) -> Vec<u8> {
 
 #[test]
 fn rfc0022_distinguishing_cases_match_independent_spec() {
-    let results = diff::run_distinguishing_cases(false, None, None).expect("distinguishing cases");
+    let results =
+        diff::run_distinguishing_cases(false, solc::Profile::Default, None, None).expect("distinguishing cases");
     assert_eq!(results.len(), 6);
     for r in &results {
         assert!(!r.ran_anvil, "case {} should not run Anvil in fast mode", r.name);
@@ -249,7 +251,8 @@ fn deterministic_fast_campaign_covers_supported_language() {
 #[test]
 fn controlled_faults_are_detected_shrunk_and_replayed() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let results = diff::run_fault_self_check(false, None, None, Some(dir.path())).expect("fault self check");
+    let results = diff::run_fault_self_check(false, solc::Profile::Default, None, None, Some(dir.path()))
+        .expect("fault self check");
     assert_eq!(results.len(), 2);
 
     let expected = [
@@ -320,6 +323,7 @@ fn repro_schema_round_trips_and_rejects_tampered_mir() {
         20261221,
         3,
         "repro_roundtrip",
+        solc::Profile::Default,
         Fault::WrongResult,
         u8_case.program.clone(),
         &disagreement,
@@ -365,7 +369,14 @@ fn repro_schema_round_trips_and_rejects_tampered_mir() {
 #[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn rfc0022_distinguishing_cases_run_on_anvil() {
     let (solc, anvil) = common::tools();
-    let results = diff::run_distinguishing_cases(true, Some(&solc), Some(&anvil)).expect("anvil distinguishing cases");
+    for profile in solc::Profile::ALL {
+        distinguishing_cases_on_anvil(profile, &solc, &anvil);
+    }
+}
+
+fn distinguishing_cases_on_anvil(profile: solc::Profile, solc: &Path, anvil: &Path) {
+    let results =
+        diff::run_distinguishing_cases(true, profile, Some(solc), Some(anvil)).expect("anvil distinguishing cases");
     assert_eq!(results.len(), 6);
     for r in &results {
         assert!(r.ran_anvil, "case {} did not reach Anvil", r.name);
@@ -376,14 +387,13 @@ fn rfc0022_distinguishing_cases_run_on_anvil() {
     // Explicitly verify exact ABI output words, exact empty `0x` revert data, and inline-vs-helper
     // bytecode equivalence on a live local Anvil node.
     let cases = distinguishing_cases();
-    let node = Node::start_without_tracing(&anvil).expect("start anvil");
+    let node = Node::start_without_tracing(anvil).expect("start anvil");
 
     let deploy = |prog: &SpecProgram, name: &str| {
         let (exp, wrapper) = parse_and_validate(prog, name);
-        let (abi, yul) = codegen::contract(&exp, wrapper.as_ref()).expect("codegen::contract");
+        let (abi, yul) = codegen::contract(&exp, wrapper.as_ref(), profile).expect("codegen::contract");
         let obj = object_name(&exp.crate_name);
-        let compiled =
-            solc::compile(&solc, &format!("{name}.yul"), &obj, &yul, solc::Profile::Default).expect("solc::compile");
+        let compiled = solc::compile(solc, &format!("{name}.yul"), &obj, &yul, profile).expect("solc::compile");
         let (addr, installed) = node.deploy(&compiled.creation).expect("deploy");
         assert_eq!(installed, compiled.runtime, "deployed runtime mismatch for {name}");
         (addr, abi.functions[0].selector())
@@ -423,9 +433,15 @@ fn rfc0022_distinguishing_cases_run_on_anvil() {
 #[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn controlled_anvil_faults_are_detected_shrunk_and_replayed() {
     let (solc, anvil) = common::tools();
+    for profile in solc::Profile::ALL {
+        faults_are_detected_on_anvil(profile, &solc, &anvil);
+    }
+}
+
+fn faults_are_detected_on_anvil(profile: solc::Profile, solc: &Path, anvil: &Path) {
     let dir = tempfile::tempdir().expect("tempdir");
-    let results =
-        diff::run_fault_self_check(true, Some(&solc), Some(&anvil), Some(dir.path())).expect("anvil fault self check");
+    let results = diff::run_fault_self_check(true, profile, Some(solc), Some(anvil), Some(dir.path()))
+        .expect("anvil fault self check");
     assert_eq!(results.len(), 2);
 
     let expected = [
@@ -449,6 +465,7 @@ fn controlled_anvil_faults_are_detected_shrunk_and_replayed() {
         let path = res.repro_path.as_ref().expect("saved Anvil reproducer path");
         let reloaded = Reproducer::read_file(path).expect("reload Anvil reproducer");
         assert_eq!(reloaded.schema, REPRO_SCHEMA);
+        assert_eq!(reloaded.profile, profile);
         assert_eq!(reloaded.failing_layer, Layer::Anvil);
         assert_eq!(reloaded.disagreement_kind, want_kind);
 
@@ -457,9 +474,9 @@ fn controlled_anvil_faults_are_detected_shrunk_and_replayed() {
             .arg(path)
             .arg("--expect-disagreement")
             .arg("--solc")
-            .arg(&solc)
+            .arg(solc)
             .arg("--anvil")
-            .arg(&anvil)
+            .arg(anvil)
             .output()
             .expect("spawn barchan replay on Anvil");
         assert!(
@@ -476,6 +493,12 @@ fn controlled_anvil_faults_are_detected_shrunk_and_replayed() {
 #[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn seeded_anvil_campaign_matches_independent_spec() {
     let (solc, anvil) = common::tools();
+    for profile in solc::Profile::ALL {
+        seeded_campaign(profile, &solc, &anvil);
+    }
+}
+
+fn seeded_campaign(profile: solc::Profile, solc: &Path, anvil: &Path) {
     let cfg = CampaignConfig {
         seed: 20261221,
         count: 60,
@@ -486,8 +509,9 @@ fn seeded_anvil_campaign_matches_independent_spec() {
         rattle_limit: 0,
         fault: Fault::None,
         out_dir: None,
-        solc: Some(solc),
-        anvil: Some(anvil),
+        solc: Some(solc.to_owned()),
+        profile,
+        anvil: Some(anvil.to_owned()),
         ..CampaignConfig::default()
     };
     let report = diff::run_campaign(&cfg).expect("seeded Anvil campaign");

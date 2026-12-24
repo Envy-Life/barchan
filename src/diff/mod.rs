@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 use crate::codegen::abi::AbiFunction;
 use crate::diff::emit::RattleCrateFiles;
 use crate::diff::exec::{
-    AnvilContext, CpuCompiledOutcome, Disagreement, DisagreementKind, ExecOutcome, Fault, Layer, RattleCheckResult,
+    AnvilContext, Compiler, CpuCompiledOutcome, Disagreement, DisagreementKind, ExecOutcome, Fault, Layer,
+    RattleCheckResult,
 };
 use crate::diff::r#gen::{InputMode, Rng};
 use crate::diff::repro::{ReplayResult, Reproducer};
@@ -56,6 +57,8 @@ pub struct CampaignConfig {
     pub out_dir: Option<PathBuf>,
     /// Optional path to pinned `solc` binary (defaults to `"solc"`).
     pub solc: Option<PathBuf>,
+    /// The profile that lowers and compiles every contract executed on Anvil.
+    pub profile: solc::Profile,
     /// Optional path to pinned `anvil` binary (defaults to `"anvil"`).
     pub anvil: Option<PathBuf>,
     /// Optional path to pinned `bazel` binary (defaults to `"bazel"`).
@@ -81,6 +84,7 @@ impl Default for CampaignConfig {
             fault: Fault::None,
             out_dir: None,
             solc: None,
+            profile: solc::Profile::Default,
             anvil: None,
             bazel: None,
             bazel_output_base: None,
@@ -256,6 +260,8 @@ impl ReproducerSummary {
 pub struct CampaignReport {
     /// Campaign seed.
     pub seed: u64,
+    /// The profile of every contract executed on Anvil.
+    pub profile: solc::Profile,
     /// Active fault mode.
     pub fault: Fault,
     /// Total generated candidate programs attempted.
@@ -293,6 +299,7 @@ impl CampaignReport {
     pub fn to_json(&self) -> Value {
         json!({
             "seed": self.seed,
+            "profile": self.profile.name(),
             "fault": self.fault.as_str(),
             "attempted": self.attempted,
             "distinct_valid": self.distinct_valid,
@@ -317,6 +324,7 @@ impl CampaignReport {
         writeln!(md, "# RFC 0022 Differential Campaign Report").unwrap();
         writeln!(md).unwrap();
         writeln!(md, "- **Seed:** `{}`", self.seed).unwrap();
+        writeln!(md, "- **Profile:** `{}`", self.profile.name()).unwrap();
         writeln!(md, "- **Fault mode:** `{}`", self.fault).unwrap();
         writeln!(md, "- **Attempted:** {}", self.attempted).unwrap();
         writeln!(md, "- **Distinct valid programs:** {}", self.distinct_valid).unwrap();
@@ -406,11 +414,13 @@ pub fn run_campaign(config: &CampaignConfig) -> Result<CampaignReport> {
     let bazel_path = config.bazel.as_deref().unwrap_or_else(|| Path::new("bazel"));
     let rattle_module = config.rattle_module.as_deref().unwrap_or_else(|| Path::new("rattle"));
 
+    let compiler = Compiler { solc: solc_path, profile: config.profile };
+
     if need_anvil {
         solc::check_version(solc_path)?;
     }
     let shared_node = if need_anvil { Some(Node::start_without_tracing(anvil_path)?) } else { None };
-    let shared_anvil_ctx = shared_node.as_ref().map(|node| AnvilContext { solc: solc_path, node });
+    let shared_anvil_ctx = shared_node.as_ref().map(|node| AnvilContext { compiler, node });
 
     if let Some(out_dir) = &config.out_dir {
         fs::create_dir_all(out_dir)
@@ -419,6 +429,7 @@ pub fn run_campaign(config: &CampaignConfig) -> Result<CampaignReport> {
 
     let mut report = CampaignReport {
         seed: config.seed,
+        profile: config.profile,
         fault: config.fault,
         attempted: 0,
         distinct_valid: 0,
@@ -540,9 +551,15 @@ pub fn run_campaign(config: &CampaignConfig) -> Result<CampaignReport> {
                     break;
                 }
 
-                let solc_for_batch = if use_anvil { Some(solc_path) } else { None };
+                let compiler_for_batch = use_anvil.then_some(compiler);
                 let mut compiled_batch = run_parallel_ordered(&batch, |item| {
-                    exec::check_and_compile_cpu(&item.prog, &item.crate_name, &item.inputs, Fault::None, solc_for_batch)
+                    exec::check_and_compile_cpu(
+                        &item.prog,
+                        &item.crate_name,
+                        &item.inputs,
+                        Fault::None,
+                        compiler_for_batch,
+                    )
                 })?;
 
                 if let Some(anvil_ctx) = shared_anvil_ctx.as_ref().filter(|_| use_anvil) {
@@ -615,7 +632,7 @@ pub fn run_campaign(config: &CampaignConfig) -> Result<CampaignReport> {
                                             rattle_module,
                                             bazel_path,
                                             bazel_output_base,
-                                            solc_path,
+                                            compiler,
                                         )?;
                                         Ok((candidates, prepared))
                                     }));
@@ -640,7 +657,7 @@ pub fn run_campaign(config: &CampaignConfig) -> Result<CampaignReport> {
                     &mut refactor_rng,
                     &mut input_rng,
                     shared_anvil_ctx.as_ref(),
-                    solc_path,
+                    compiler,
                 )?)
             } else {
                 None
@@ -666,7 +683,7 @@ pub fn run_campaign(config: &CampaignConfig) -> Result<CampaignReport> {
                         rattle_module,
                         bazel_path,
                         config.bazel_output_base.as_deref(),
-                        solc_path,
+                        compiler,
                     )?;
                     Some((rattle_candidates, prepared))
                 } else {
@@ -775,6 +792,7 @@ fn record_disagreement(
         program_index,
         crate_name,
         filename_prefix,
+        config.profile,
         fault,
         &shrunk,
         config.out_dir.as_deref(),
@@ -801,7 +819,7 @@ fn execute_helper_refactor_checks(
     refactor_rng: &mut Rng,
     input_rng: &mut Rng,
     shared_anvil_ctx: Option<&AnvilContext<'_>>,
-    solc_path: &Path,
+    compiler: Compiler<'_>,
 ) -> Result<ExecutedRefactorBatch> {
     let pairs = (config.count / 20).clamp(3, 30);
 
@@ -817,28 +835,28 @@ fn execute_helper_refactor_checks(
         crate_name: String,
         prog: &'a SpecProgram,
         inputs: &'a [SpecInput],
-        solc: Option<&'a Path>,
+        compiler: Option<Compiler<'a>>,
     }
 
     let mut jobs = Vec::with_capacity(pairs * 2);
     for pair in &generated {
-        let solc_for_pair = if pair.use_anvil { Some(solc_path) } else { None };
+        let compiler = pair.use_anvil.then_some(compiler);
         jobs.push(RefactorJob {
             crate_name: format!("ref_in_{}", pair.pair_idx),
             prog: &pair.inline_prog,
             inputs: &pair.inputs,
-            solc: solc_for_pair,
+            compiler,
         });
         jobs.push(RefactorJob {
             crate_name: format!("ref_hl_{}", pair.pair_idx),
             prog: &pair.helper_prog,
             inputs: &pair.inputs,
-            solc: solc_for_pair,
+            compiler,
         });
     }
 
     let mut compiled = run_parallel_ordered(&jobs, |job| {
-        exec::check_and_compile_cpu(job.prog, &job.crate_name, job.inputs, Fault::None, job.solc)
+        exec::check_and_compile_cpu(job.prog, &job.crate_name, job.inputs, Fault::None, job.compiler)
     })?;
 
     if let Some(anvil_ctx) = shared_anvil_ctx.filter(|_| config.run_anvil) {
@@ -947,6 +965,7 @@ pub struct DistinguishingCaseResult {
 /// optional `solc` + Anvil.
 pub fn run_distinguishing_cases(
     run_anvil: bool,
+    profile: solc::Profile,
     solc: Option<&Path>,
     anvil: Option<&Path>,
 ) -> Result<Vec<DistinguishingCaseResult>> {
@@ -970,9 +989,9 @@ pub fn run_distinguishing_cases(
         prepared.push((case, format!("distinguishing_{i}"), inputs));
     }
 
-    let solc_opt = if run_anvil { Some(solc_path) } else { None };
+    let compiler = run_anvil.then_some(Compiler { solc: solc_path, profile });
     let mut compiled = run_parallel_ordered(&prepared, |(case, crate_name, inputs)| {
-        exec::check_and_compile_cpu(&case.program, crate_name, inputs, Fault::None, solc_opt)
+        exec::check_and_compile_cpu(&case.program, crate_name, inputs, Fault::None, compiler)
     })?;
 
     if let Some(n) = node.as_ref() {
@@ -1022,6 +1041,7 @@ pub struct FaultSelfCheckResult {
 /// standalone replay.
 pub fn run_fault_self_check(
     run_anvil: bool,
+    profile: solc::Profile,
     solc: Option<&Path>,
     anvil: Option<&Path>,
     out_dir: Option<&Path>,
@@ -1029,7 +1049,7 @@ pub fn run_fault_self_check(
     let solc_path = solc.unwrap_or_else(|| Path::new("solc"));
     let anvil_path = anvil.unwrap_or_else(|| Path::new("anvil"));
     let node = if run_anvil { Some(Node::start_without_tracing(anvil_path)?) } else { None };
-    let anvil_ctx = node.as_ref().map(|n| AnvilContext { solc: solc_path, node: n });
+    let anvil_ctx = node.as_ref().map(|n| AnvilContext { compiler: Compiler { solc: solc_path, profile }, node: n });
 
     if let Some(dir) = out_dir {
         fs::create_dir_all(dir)?;
@@ -1084,7 +1104,7 @@ pub fn run_fault_self_check(
         }
 
         let shrunk = shrink_disagreement(&prog, &d, crate_name, fault, anvil_ctx.as_ref());
-        let repro = Reproducer::from_shrink(0, idx, crate_name, fault, &shrunk)?;
+        let repro = Reproducer::from_shrink(0, idx, crate_name, profile, fault, &shrunk)?;
 
         let repro_path = if let Some(dir) = out_dir {
             let p = dir.join(format!("selfcheck_{}.json", fault.as_str()));
@@ -1129,13 +1149,13 @@ pub fn run_distinguishing_rattle_cases(
     rattle_module: &Path,
     bazel: &Path,
     bazel_output_base: Option<&Path>,
-    solc: &Path,
+    compiler: Compiler<'_>,
     anvil: &Path,
 ) -> Result<Vec<(String, RattleCheckResult)>> {
-    solc::check_version(solc)?;
+    solc::check_version(compiler.solc)?;
     let cases = spec::distinguishing_cases();
     let node = Node::start_without_tracing(anvil)?;
-    let anvil_ctx = AnvilContext { solc, node: &node };
+    let anvil_ctx = AnvilContext { compiler, node: &node };
     let inputs_per_case: Vec<Vec<SpecInput>> =
         cases.iter().map(|c| c.vectors.iter().map(|(i, _)| i.clone()).collect()).collect();
     let items: Vec<(&SpecProgram, String, &[SpecInput])> = cases
@@ -1198,16 +1218,18 @@ fn shrink_disagreement(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_reproducer(
     seed: u64,
     program_index: usize,
     crate_name: &str,
     filename_prefix: &str,
+    profile: solc::Profile,
     fault: Fault,
     shrunk: &ShrinkResult,
     out_dir: Option<&Path>,
 ) -> Result<ReproducerSummary> {
-    let repro = Reproducer::from_shrink(seed, program_index, crate_name, fault, shrunk)?;
+    let repro = Reproducer::from_shrink(seed, program_index, crate_name, profile, fault, shrunk)?;
     let path = if let Some(dir) = out_dir {
         let file = dir.join(format!(
             "{filename_prefix}_{program_index}_{}_{}.json",
@@ -1262,6 +1284,7 @@ mod tests {
     fn fast_campaign_explores_distinct_programs_with_zero_disagreements() {
         let cfg = CampaignConfig {
             seed: 42,
+            profile: solc::Profile::Default,
             count: 60,
             input_mode: InputMode::Fast,
             run_anvil: false,
@@ -1292,7 +1315,8 @@ mod tests {
     #[test]
     fn fault_self_check_detects_shrinks_and_replays_both_fault_kinds() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let results = run_fault_self_check(false, None, None, Some(dir.path())).expect("self check");
+        let results =
+            run_fault_self_check(false, solc::Profile::Default, None, None, Some(dir.path())).expect("self check");
         assert_eq!(results.len(), 2);
         for res in &results {
             assert!(
@@ -1309,7 +1333,8 @@ mod tests {
 
     #[test]
     fn distinguishing_cases_all_pass_without_anvil() {
-        let results = run_distinguishing_cases(false, None, None).expect("distinguishing cases");
+        let results =
+            run_distinguishing_cases(false, solc::Profile::Default, None, None).expect("distinguishing cases");
         assert_eq!(results.len(), 6);
         for r in &results {
             assert!(r.disagreement.is_none(), "case {} failed: {:?}", r.name, r.disagreement);

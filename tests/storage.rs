@@ -16,17 +16,18 @@ use barchan::codegen;
 use barchan::evmtest;
 use barchan::mir::export;
 use barchan::oracle::Oracle;
+use barchan::tools::solc::Profile;
 use common::{fake_solc, load, manifest, publish, swap_bytecode, text, tools, wrapper, write_manifest};
 
 const CONFIG: &str = r#"{"version":1,"kind":"stored-counter","step":"increment","slot":0}"#;
 
 fn yul(name: &str) -> String {
-    codegen::contract(&load(name), Some(&wrapper(CONFIG))).unwrap().1
+    codegen::contract(&load(name), Some(&wrapper(CONFIG)), Profile::Default).unwrap().1
 }
 
 #[test]
 fn endpoints_follow_the_rfc() {
-    let (abi, _) = codegen::contract(&load("real-counter"), Some(&wrapper(CONFIG))).unwrap();
+    let (abi, _) = codegen::contract(&load("real-counter"), Some(&wrapper(CONFIG)), Profile::Default).unwrap();
     let got: Vec<(String, String)> = abi.functions.iter().map(|f| (f.signature(), f.selector_hex())).collect();
     assert_eq!(got, [("get()".into(), "0x6d4ce63c".into()), ("increment()".into(), "0xd09de08a".into())]);
     assert_eq!(
@@ -90,7 +91,7 @@ fn configurations_that_do_not_fit_the_export_name_the_crate_and_field() {
         (u16_counter, CONFIG, "must take one u8 and return u8"),
     ];
     for (export, config, needle) in cases {
-        let err = format!("{:#}", codegen::contract(&export, Some(&wrapper(config))).unwrap_err());
+        let err = format!("{:#}", codegen::contract(&export, Some(&wrapper(config)), Profile::Default).unwrap_err());
         assert!(err.contains(&export.target) && err.contains("EVM.json") && err.contains("field `step`"), "{err}");
         assert!(err.contains(needle), "{err}");
     }

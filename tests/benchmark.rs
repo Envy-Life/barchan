@@ -16,7 +16,7 @@ use barchan::scenarios::Deployments;
 use barchan::tools::anvil;
 use barchan::tools::solc::{self, Profile};
 
-use common::{declared, fixture, manifest, publish_with, tools, write_manifest};
+use common::{declared, fixture, manifest, publish_with, tools};
 
 /// The harness that measures repeated accesses on both sides.
 fn harness() -> PathBuf {
@@ -389,9 +389,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
     let tmp = tempfile::tempdir().unwrap();
     let (ref_pool, ref_token) = (fixture("pool/ReferencePool.sol"), fixture("token/ReferenceToken.sol"));
     let relabel = |dir: &Path, claimed: Profile| {
-        let mut m = manifest(dir);
-        m["evm"] = artifacts::evm(claimed);
-        write_manifest(dir, &m);
+        common::relabel(dir, claimed);
         assert_eq!(artifacts::profile_of(&manifest(dir)).unwrap(), claimed);
         artifacts::read_verified(dir).expect("every output digest still matches");
     };

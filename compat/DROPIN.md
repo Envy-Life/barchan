@@ -57,7 +57,7 @@ A fresh node and a fixed deployment order give each role the same address in eve
 
 - Barchan's token names its fields `supply`, `balances` and `allowances`; the Solidity token uses `totalSupply`, `balanceOf` and `allowance`. The client finds the balance mapping by its reported type and records the label.
 - Barchan's artifact has no solc `metadata`, so the source text comes from its `sources` field. `declaringSource` in [sourcemap.mjs](client/sourcemap.mjs) reads both shapes.
-- In Solidity the failing instruction maps to the `require`. In Barchan it maps to the `item swap_settle` declaration, and the statement that called it is one frame out. The client reports both frames. A Barchan `require`, such as the one that refuses a second seed, maps to itself.
+- In Solidity the failing instruction maps to the `require`. In Barchan's default profile it maps to the `item swap_settle` declaration, and the statement that called it is one frame out. The client reports both frames. The optimized profile writes the item's arithmetic in place, so the instruction maps to the statement itself. A Barchan `require`, such as the one that refuses a second seed, maps to itself.
 
 ## Limits
 

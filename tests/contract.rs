@@ -23,6 +23,7 @@ use barchan::mir::interp::interpret_all;
 use barchan::mir::ir::{BinOp, IntTy, Local, Op, Operand, Ty};
 use barchan::mir::validate::validate;
 use barchan::oracle::Oracle;
+use barchan::tools::solc::Profile;
 use barchan::vectors::Vectors;
 use barchan::word::limbs;
 use barchan::wrapper::Wrapper;
@@ -177,7 +178,7 @@ fn too_many_paths_fail_fast() {
 #[test]
 fn a_word_function_needs_a_plan() {
     let e = export::parse(&text(MATH)).unwrap();
-    let err = codegen::contract(&e, None).unwrap_err().to_string();
+    let err = codegen::contract(&e, None, Profile::Default).unwrap_err().to_string();
     assert!(err.contains("EVM.json version 2"), "{err}");
 }
 
@@ -230,7 +231,7 @@ fn the_word_table_round_trips() {
 #[test]
 fn the_plan_lowers_to_split_calls_and_packed_returns() {
     let e = export::parse(&text(MATH)).unwrap();
-    let (abi, yul) = codegen::contract(&e, Some(&wrapper(&plan_text()))).unwrap();
+    let (abi, yul) = codegen::contract(&e, Some(&wrapper(&plan_text())), Profile::Default).unwrap();
     let got: Vec<(String, String)> = abi.functions.iter().map(|f| (f.signature(), f.selector_hex())).collect();
     assert_eq!(
         got,
@@ -309,7 +310,7 @@ fn plans_that_do_not_fit_the_export_are_rejected() {
         ),
     ];
     for (config, needle) in cases {
-        let err = match codegen::contract(&e, Some(&wrapper(&config))) {
+        let err = match codegen::contract(&e, Some(&wrapper(&config)), Profile::Default) {
             Ok(_) => panic!("accepted:\n{config}"),
             Err(err) => format!("{err:#}"),
         };
@@ -365,7 +366,7 @@ fn the_vector_runner_follows_require_and_branches() {
         let covers_endpoint = v["endpoints"][1].clone();
         v["endpoints"] = json!([covers_endpoint]);
         let Wrapper::Contract(plan) = wrapper(&v.to_string()) else { panic!("a plan") };
-        codegen::contract(&e, Some(&Wrapper::Contract(plan.clone()))).expect("the plan lowers");
+        codegen::contract(&e, Some(&Wrapper::Contract(plan.clone())), Profile::Default).expect("the plan lowers");
         let calls = host_inputs(&e, &plan, &oracle, &vectors).unwrap();
         assert_eq!(calls.len(), 1, "one item is called");
         calls[0].1.clone()
@@ -413,7 +414,7 @@ fn the_vector_runner_refuses_what_it_cannot_test() {
     v["endpoints"][1]["mutability"] = json!("view");
     v["endpoints"][1]["returns"] = json!(["step.0.0", "caller"]);
     let Wrapper::Contract(plan) = wrapper(&v.to_string()) else { panic!("a plan") };
-    codegen::contract(&e, Some(&Wrapper::Contract(plan.clone()))).expect("the plan lowers");
+    codegen::contract(&e, Some(&Wrapper::Contract(plan.clone())), Profile::Default).expect("the plan lowers");
     let err = host_inputs(&e, &plan, &oracle, &vectors).unwrap_err().to_string();
     assert!(err.contains("`covers` reads `caller`"), "{err}");
 
@@ -443,7 +444,7 @@ fn an_address_constant_must_fit() {
     v["endpoints"][1]["returns"] =
         json!(["step.0.0", "const.address.1461501637330902918203684832716283019655932542975"]);
     let e = export::parse(&text(MATH)).unwrap();
-    let (abi, yul) = codegen::contract(&e, Some(&wrapper(&v.to_string()))).unwrap();
+    let (abi, yul) = codegen::contract(&e, Some(&wrapper(&v.to_string())), Profile::Default).unwrap();
     assert_eq!(abi.functions[1].outputs, [AbiType::Bool, AbiType::Address]);
     assert!(yul.contains("mstore(32, 1461501637330902918203684832716283019655932542975)"), "{yul}");
 }
