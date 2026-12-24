@@ -26,7 +26,7 @@ When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-
 
 Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md), [0034 DATA](rfcs/0034-data.md), [0035 EVM](rfcs/0035-evm.md) and [0036 LIB](rfcs/0036-lib.md).
 
-**Where parity stands.** LANG, DATA, EVM, PROOF and GAS are implemented, with the open points that their RFCs list. DX is proposed. Every mandatory [gas target](rfc-0032-findings.md) is met. 93 of 97 mandatory cases match. The four missing cases exercise ERC-1155 transfers. LIB also turns the existing [application fixtures](../compat/cases/applications/) into reusable components.
+**Where parity stands.** LANG, DATA, EVM, PROOF, GAS and DX are implemented, with the open points that their RFCs list. Every mandatory [gas target](rfc-0032-findings.md) is met. 93 of 97 mandatory cases match. The four missing cases exercise ERC-1155 transfers. LIB also turns the existing [application fixtures](../compat/cases/applications/) into reusable components.
 
 ### LANG · Language and contract authoring
 

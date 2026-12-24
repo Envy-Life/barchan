@@ -1,0 +1,77 @@
+{
+  "schema": "barchan.diagnostic/1",
+  "command": "build",
+  "ok": false,
+  "exit_code": 5,
+  "verification_layer": {
+    "checked_build": false,
+    "unchecked_translation": false,
+    "host_run": false,
+    "evm_test": false,
+    "lean_proof": "none",
+    "lean_note": "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."
+  },
+  "tools": {
+    "barchan": "0.1.0",
+    "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "solc": "0.8.30+commit.73712a01",
+    "anvil": "1.5.1",
+    "bazel": "9.3.1"
+  },
+  "artifacts": {
+    "status": "stale",
+    "dir": "$WORK/home/river_gauge/out/river_gauge",
+    "proof_status": "proved",
+    "changed_inputs": [
+      "src/lib.rt"
+    ],
+    "preserved": true
+  },
+  "result": null,
+  "diagnostic": {
+    "category": "proof_failure",
+    "stage": "source_proof",
+    "message": "`increment` returns `x + 37`, but its `ensures` promises `result ≡ x + 1`: at x = 0 it returns 37, not 1",
+    "location": {
+      "file": "src/lib.rt",
+      "line": 6,
+      "column": 5
+    },
+    "related": [
+      {
+        "location": {
+          "file": "src/lib.rt",
+          "line": 8,
+          "column": 5
+        },
+        "message": "`increment` returns `x + 37` here"
+      }
+    ],
+    "obligation": "goal returns, line 8 : ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 37 (at `known.args.x` = `0`)",
+    "cause": "ERROR: $WORK/home/river_gauge/.barchan/workspace/rattle/BUILD.bazel:5:15: Checking the theorem of //gen/project/river_gauge:river_gauge failed: (Exit 1): rattle failed\nerror: `increment` has goals that its tactic doesn't prove",
+    "next_action": "Make `x + 37` (src/lib.rt:8:5) and `result ≡ x + 1` (src/lib.rt:6:5) agree. If the new result is intended, change `ORACLE` and your client tests too. Then run `barchan build` again.",
+    "details": {
+      "target": "//gen/project/river_gauge:evm",
+      "obligations": [
+        {
+          "name": "returns",
+          "line": 8,
+          "statement": "⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 37",
+          "counterexample": "at `known.args.x` = `0`",
+          "location": {
+            "file": "src/lib.rt",
+            "line": 6,
+            "column": 5
+          },
+          "message": "`increment` returns `x + 37`, but its `ensures` promises `result ≡ x + 1`: at x = 0 it returns 37, not 1"
+        }
+      ],
+      "raw_excerpt": "ERROR: $WORK/home/river_gauge/.barchan/workspace/rattle/BUILD.bazel:5:15: Checking the theorem of //gen/project/river_gauge:river_gauge failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/river_gauge:river_gauge) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name river_gauge --output bazel-out/k8-fastbuild/bin/river_gauge.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)\nUse --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging\nerror: `increment` has goals that its tactic doesn't prove\n --> src/lib.rt:4:1\n  |\n4 | pub fn increment(x: u8) -> u8\n  | ^\n      this-call : ThisCall\n      args : { x : ℕ; }\n      requires : ⟦x < 219⟧ where x = args.x\n      ranges : { x : args.x < (2 ^ 8); }\n    goal returns, line 8 : ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 37\n      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.\n      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.river_gauge.contracts.increment-ensures-as-written {𝓁} record {} known.this-call known.args.x (Prim.Native.Nat.◌+◌ known.args.x 37)`\n      -- at `known.args.x` = `0`\n    if a goal is false, fix the code, its contract or an invariant\n    otherwise answer each goal in proofs/, like this:\n      from RattleGenerated.Prelude use ThisTarget\n      mod proofs ⦃this_target : ThisTarget⦄ where\n      from Rattle.river_gauge.crate.needs use increment-returns-goal\n      pub increment-returns {𝓁} : increment-returns-goal {𝓁}\n      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.\n      increment-returns known = grind_qf\nfound 1 error\nTarget //gen/project/river_gauge:evm failed to build\nERROR: Build did NOT complete successfully\nFAILED: ",
+      "timings": {
+        "prepare": 0.0,
+        "source_proof": 0.973,
+        "total": 0.973
+      }
+    }
+  }
+}

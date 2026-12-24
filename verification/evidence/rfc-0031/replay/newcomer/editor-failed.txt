@@ -1,0 +1,134 @@
+[0.00s] {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {"positionEncoding": "utf-16", "textDocumentSync": {"openClose": true, "change": 2, "save": true}, "documentFormattingProvider": true, "definitionProvider": true, "referencesProvider": true, "hoverProvider": true, "completionProvider": {"triggerCharacters": [":", "."]}, "documentSymbolProvider": true}, "serverInfo": {"name": "barchan", "version": "0.1.0"}}}
+[2.05s] saved text version=1 n=2 lib.rt
+[
+ {
+  "range": {
+   "start": {
+    "line": 0,
+    "character": 0
+   },
+   "end": {
+    "line": 0,
+    "character": 0
+   }
+  },
+  "severity": 2,
+  "source": "rattle types",
+  "message": "types and proofs are not being checked: the checks are being prepared",
+  "relatedInformation": []
+ },
+ {
+  "range": {
+   "start": {
+    "line": 0,
+    "character": 0
+   },
+   "end": {
+    "line": 0,
+    "character": 0
+   }
+  },
+  "severity": 3,
+  "source": "barchan build",
+  "message": "the checked build in $WORK/home/river_gauge/out/river_gauge is of an older version of this file; `barchan build` proves and publishes this text",
+  "relatedInformation": []
+ }
+]
+[2.31s] saved text version=1 n=1 lib.rt
+[
+ {
+  "range": {
+   "start": {
+    "line": 0,
+    "character": 0
+   },
+   "end": {
+    "line": 0,
+    "character": 0
+   }
+  },
+  "severity": 3,
+  "source": "barchan build",
+  "message": "the checked build in $WORK/home/river_gauge/out/river_gauge is of an older version of this file; `barchan build` proves and publishes this text",
+  "relatedInformation": []
+ }
+]
+[2.31s] {"jsonrpc": "2.0", "method": "window/logMessage", "params": {"type": 3, "message": "rattle types of $WORK/home/river_gauge: no errors in 21 ms"}}
+[3.54s] saved text version=1 n=2 lib.rt
+[
+ {
+  "range": {
+   "start": {
+    "line": 5,
+    "character": 4
+   },
+   "end": {
+    "line": 5,
+    "character": 30
+   }
+  },
+  "severity": 1,
+  "source": "rattle proof trial",
+  "message": "`increment` returns `x + 37`, but its `ensures` promises `result ≡ x + 1`: at x = 0 it returns 37, not 1\ngoal `returns`: ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 37\ncounterexample: at `known.args.x` = `0`\n(from a proof trial of this text, which gives no verdict)",
+  "relatedInformation": [
+   {
+    "location": {
+     "uri": "file://$WORK/home/river_gauge/src/lib.rt",
+     "range": {
+      "start": {
+       "line": 7,
+       "character": 4
+      },
+      "end": {
+       "line": 7,
+       "character": 10
+      }
+     }
+    },
+    "message": "`increment` returns `x + 37` here"
+   }
+  ]
+ },
+ {
+  "range": {
+   "start": {
+    "line": 0,
+    "character": 0
+   },
+   "end": {
+    "line": 0,
+    "character": 0
+   }
+  },
+  "severity": 3,
+  "source": "barchan build",
+  "message": "the checked build in $WORK/home/river_gauge/out/river_gauge is of an older version of this file; `barchan build` proves and publishes this text",
+  "relatedInformation": []
+ }
+]
+[3.54s] {"jsonrpc": "2.0", "method": "window/logMessage", "params": {"type": 3, "message": "rattle proof trial of $WORK/home/river_gauge: 1 errors in 826 ms"}}
+== unsaved edit v2: 'result ≡ x + 1' -> 'result ≡ x + 37'
+[14.07s] unsaved v2 version=2 n=1 lib.rt
+[
+ {
+  "range": {
+   "start": {
+    "line": 0,
+    "character": 0
+   },
+   "end": {
+    "line": 0,
+    "character": 0
+   }
+  },
+  "severity": 3,
+  "source": "barchan build",
+  "message": "the checked build in $WORK/home/river_gauge/out/river_gauge does not include these unsaved edits; `barchan build` proves and publishes this text",
+  "relatedInformation": []
+ }
+]
+[14.07s] {"jsonrpc": "2.0", "method": "window/logMessage", "params": {"type": 3, "message": "rattle types of $WORK/home/river_gauge: no errors in 19 ms"}}
+[14.88s] {"jsonrpc": "2.0", "method": "window/logMessage", "params": {"type": 3, "message": "rattle proof trial of $WORK/home/river_gauge: every goal passed, without a verdict in 410 ms"}}
+file on disk unchanged
+[26.00s] {"jsonrpc": "2.0", "id": 2, "result": null}
+lsp exit 0
