@@ -1,13 +1,13 @@
 # RFC 0034 findings
 
-**Status** Implemented; parity stays open until LIB · **Date** 2026-12-23 · **RFC** [0034 · DATA](rfcs/0034-data.md) · **Guide** [Data in Barchan programs](data.md) · **Suite** [`compat/`](../compat/README.md)
+**Status** Implemented; parity followed with [LIB](rfc-0036-findings.md) · **Date** 2026-12-23 · **RFC** [0034 · DATA](rfcs/0034-data.md) · **Guide** [Data in Barchan programs](data.md) · **Suite** [`compat/`](../compat/README.md)
 
 **Can existing Solidity clients and populated storage survive a change of implementation?** In every case that the RFC names, yes. Overloads, tuples, arrays, `bytes` and `string` cross the ABI in both directions with the same bytes. A program takes over the state of a Solidity contract, by a change of code or behind a proxy, and gives it back. Both token deployments match without a stand-in.
 
 - **What a case shows.** A Solidity reference and a Barchan program get the same transactions. Each must meet an expectation that was derived by hand, and then agree with the other in status, output, logs and storage. Slots are read raw, at addresses computed outside both compilers. None of this is a proof.
 - **Silent changes of layout are refused.** A program that packing would move does not compile until its author picks `layout packed` or `layout whole`. `barchan check new --layout out/old` compares two layouts before an upgrade.
 - **Proofs do not cover the new shapes.** A `SPEC` has no words for a packed or transient field, a value that is not one word, or an anonymous event. Such a program is refused by name.
-- **Parity is not met.** The 13 mandatory cases without a Barchan implementation belong to LIB. So `--gate declared` passes and `--gate parity` fails, as it should.
+- **Parity was not met in this run.** The 13 mandatory cases without a Barchan implementation belonged to LIB, so `--gate parity` failed. [RFC 0036](rfc-0036-findings.md) has closed them, and the gate now passes.
 
 ## Evidence for each acceptance sentence
 

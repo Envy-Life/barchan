@@ -1,6 +1,6 @@
 # RFC 0035 findings
 
-**Status** Complete for EVM; COMPAT parity waits for LIB · **Date** 2026-12-23 · **RFC** [0035 · EVM](rfcs/0035-evm.md) · **Suite** [`compat/`](../compat/README.md)
+**Status** Complete for EVM; COMPAT parity followed with [LIB](rfc-0036-findings.md) · **Date** 2026-12-23 · **RFC** [0035 · EVM](rfcs/0035-evm.md) · **Suite** [`compat/`](../compat/README.md)
 
 **Can a Barchan program exchange value, call independent peers and upgrade a live proxy without changing what a client sees?** In every EVM case that the RFC names, yes. The escrow, the factories, the proxy and its implementations run beside Solidity peers under both solc profiles, in every substitution, and match. Both proxy cases match without a stand-in.
 
@@ -10,7 +10,7 @@
 - **The controls fail as they should.** Each fails in its intended class and for its intended reason, and its replay reproduces that.
 - **An independent review found wrong programs that still passed.** The suite now rejects them. [What the review added](#what-the-review-added) lists each one.
 
-**Changed since this run.** [RFC 0034](rfc-0034-findings.md) closed the metadata case and added others. After it, 84 of 97 mandatory cases match, and the 13 that are missing wait only for LIB. Programs also have `selector` of an error, `bytes.concat`, an index and a slice of `bytes`, and `hex""`, which [Capabilities](#capabilities) lists as missing. The counts and the digest on this page describe this run.
+**Changed since this run.** [RFC 0034](rfc-0034-findings.md) closed the metadata case and added others. [RFC 0036](rfc-0036-findings.md) closed the rest, and the parity gate now passes. Programs also have `selector` of an error, `bytes.concat`, an index and a slice of `bytes`, and `hex""`, which [Capabilities](#capabilities) lists as missing. The counts and the digest on this page describe this run.
 
 ## Evidence for each acceptance sentence
 
@@ -78,7 +78,7 @@
 | Start with the existing Solidity peers and fixed inputs | The reference assertions of every existing case are kept |
 | DATA owns typed errors, dynamic payloads and chosen slots. EVM owns how calls transport them | Used by [`rollback-caught-and-outer`](../compat/cases/contracts/rollback-caught-and-outer.json) (errors), [`callback-sees-updated-state`](../compat/cases/contracts/callback-sees-updated-state.json) (`bytes`) and the proxy cases (slots). *No separate check* |
 | Coordinate the affected cases as DATA lands | *Open.* The reasons of the DATA and LIB gaps now name only what is left |
-| Give LIB working callbacks and external views. Application acceptance stays in LIB | [`callback-sees-updated-state`](../compat/cases/contracts/callback-sees-updated-state.json), [`peers-call-each-other`](../compat/cases/contracts/peers-call-each-other.json). The ERC-721, ERC-1155, ERC-4626 and router cases stay missing until LIB |
+| Give LIB working callbacks and external views. Application acceptance stays in LIB | [`callback-sees-updated-state`](../compat/cases/contracts/callback-sees-updated-state.json), [`peers-call-each-other`](../compat/cases/contracts/peers-call-each-other.json). [RFC 0036](rfc-0036-findings.md) has since closed the ERC-721, ERC-1155, ERC-4626 and router cases |
 | Run the suite on one revision with both profiles and every substitution | [Results](#results) |
 | Milestone examples and both proxy cases match without stand-ins | They are mandatory in [`tests/compat.rs`](../tests/compat.rs) and none has a stand-in, which the `parity` gate checks. All of them match |
 | Preserve the reference assertions | [Changed cases](#cases-that-changed) |

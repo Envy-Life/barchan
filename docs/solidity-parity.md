@@ -26,7 +26,7 @@ When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-
 
 Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md), [0034 DATA](rfcs/0034-data.md), [0035 EVM](rfcs/0035-evm.md) and [0036 LIB](rfcs/0036-lib.md).
 
-**Where parity stands.** LANG, DATA, EVM, PROOF, GAS and DX are implemented, with the open points that their RFCs list. Every mandatory [gas target](rfc-0032-findings.md) is met. 123 of 123 mandatory cases match. LIB also turns the existing [application fixtures](../compat/cases/applications/) into reusable components.
+**Where parity stands.** LANG, DATA, EVM, PROOF, GAS, DX and LIB are implemented, with the open points that their RFCs list. Every mandatory [gas target](rfc-0032-findings.md) is met. 123 of 123 mandatory cases match, so the application suite below has [behavioral parity](rfc-0036-findings.md). That is agreement on its cases, not a proof. The programs of those cases come from [reusable components](../lib/README.md).
 
 ### LANG · Language and contract authoring
 
@@ -101,7 +101,7 @@ Start with **COMPAT** and **LANG** so the reference tests and the type system ev
 | DATA | Derive encoding and layout vectors from Solidity. | Agree on type identities with LANG1 before exposing new ABI types. |
 | EVM | Model call context and build Solidity peers. | DATA1 for typed errors, DATA2 for dynamic replies, DATA3 for the upgrade exercise. |
 | PROOF | Define the theorem domains and rejection cases for new shapes. | LANG and DATA semantics for each family, then concrete EVM behavior and GAS artifacts for composed proofs. |
-| LIB | Complete ERC-1155 transfers and exercise the existing components from standalone projects. | Recheck GAS against the library builds and reconcile the vault reference with PROOF3. |
+| LIB | Done: every mandatory case matches, and GAS was rechecked against the library builds. | Prove a vault that agrees with LIB's reference (PROOF3). |
 
 Agree on type and artifact identities, fixture inputs, profile names and evidence labels wherever branches meet. Work against small fixtures until the upstream behavior lands. A dependency gates the affected acceptance test, never an entire unrelated branch.
 

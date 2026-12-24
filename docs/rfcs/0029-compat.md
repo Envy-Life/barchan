@@ -20,7 +20,7 @@ The [benchmark](../../src/benchmark/suite.rs) already compares paired deployment
 ## COMPAT2 · Drop-in interfaces
 
 - [x] Run unchanged Foundry assertions and a standard Ethereum client against reference, mixed and all-Barchan deployments. Replace one component at a time. Exercise a Solidity caller of a Barchan pool and a Barchan caller of Solidity tokens. Only deployment bindings may change between runs.
-  - Evidence: the 16 runs of the [drop-in check](../../compat/DROPIN.md).
+  - Evidence: the 16 exchange runs of the [drop-in check](../../compat/DROPIN.md), which has 48 runs since [RFC 0036](0036-lib.md).
 - [ ] Consume ABI, creation and runtime bytecode, events, errors, source maps and storage layout through ordinary tooling without editing generated files. Decode a receipt and a revert, locate the failing expression and read a populated field from its reported slot. Corrupt one artifact at a time and show the corresponding check fails.
   - Missing: neither contract of the drop-in check declares a custom error to decode. Programs have declared them since [RFC 0035](0035-evm.md), but none is in the check. Also, the client reads source maps with a decoder written for this check, not with ordinary tooling. The [drop-in check](../../compat/DROPIN.md#what-it-checks) shows the rest.
 - [x] Compare raw return and revert bytes, ordered log emitters, topics and data, balances and relevant storage. Document any address correspondence. Keep raw observations available. Different implementation bytes are expected. A changed assertion or missing log is a gap.
@@ -37,6 +37,6 @@ The [benchmark](../../src/benchmark/suite.rs) already compares paired deployment
 
 Run the [integrated suite](../solidity-parity.md#finish-on-one-revision) on one revision. Require every mandatory substitution to pass and publish remaining language differences, replay commands and [verification scope](../verification-claims.md) separately. A complete report with red cases is useful evidence and leaves COMPAT open.
 
-**COMPAT is open.** 123 of 123 mandatory cases match. The other work of LIB and one item on ordinary tooling are open. [The findings](../rfc-0029-findings.md) describe the first frozen run, when 32 of 48 matched, and what CI runs.
+**The parity gate passes; COMPAT is open for one item.** 123 of 123 mandatory cases match since [RFC 0036](0036-lib.md) added the ERC-1155 transfers. CI now runs that gate. The item on ordinary tooling above is still open: no custom error is decoded in the drop-in check, and source maps are read with a decoder of our own. [The findings](../rfc-0029-findings.md) describe the first frozen run, when 32 of 48 matched.
 
 GAS can consume the token and pool cases immediately. DATA, EVM, DX and LIB supply richer artifacts and peers as they land. Use the [existing checks](../../.agents/skills/verify/SKILL.md) alongside the new client and replay tests.
