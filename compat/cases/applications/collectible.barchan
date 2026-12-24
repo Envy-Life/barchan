@@ -1,11 +1,15 @@
-// Everything in collectible.sol except the two `safeTransferFrom` functions, which take bytes and call the recipient. A
-// program can do both; the whole token is LIB2's.
+// The Collectible of collectible.sol: ERC-721 with owner-only minting and safe transfers. The recipient's callback runs
+// after the transfer is recorded. A program has no immutables, so the issuer has the slot after the mappings.
+
+interface ICollectibleReceiver {
+    fn onERC721Received(operator: address, from: address, id: uint256, data: bytes) external -> bytes4;
+}
 
 contract Collectible {
     storage private owners: uint256 => address;
     storage private counts: address => uint256;
     storage private approvals: uint256 => address;
-    storage private operators: address => address => bool;
+    storage public isApprovedForAll: address => address => bool;
     storage private issuer: address;
 
     event Transfer(from: address indexed, to: address indexed, tokenId: uint256 indexed);
@@ -36,10 +40,6 @@ contract Collectible {
         return approvals[id];
     }
 
-    fn isApprovedForAll(owner: address, operator: address) external view -> bool {
-        return operators[owner][operator];
-    }
-
     fn mint(to: address, id: uint256) external {
         require(caller == issuer && to != address(0) && owners[id] == address(0));
         owners[id] = to;
@@ -49,23 +49,35 @@ contract Collectible {
 
     fn approve(to: address, id: uint256) external {
         let owner = ownerOf(id);
-        require(caller == owner || operators[owner][caller]);
+        require(caller == owner || isApprovedForAll[owner][caller]);
         approvals[id] = to;
         emit Approval(owner, to, id);
     }
 
     fn setApprovalForAll(operator: address, approved: bool) external {
-        operators[caller][operator] = approved;
+        isApprovedForAll[caller][operator] = approved;
         emit ApprovalForAll(caller, operator, approved);
     }
 
-    fn transferFrom(from: address, to: address, id: uint256) external {
+    fn transferFrom(from: address, to: address, id: uint256) public {
         require(ownerOf(id) == from && to != address(0));
-        require(caller == from || caller == approvals[id] || operators[from][caller]);
-        approvals[id] = address(0);
+        require(caller == from || caller == approvals[id] || isApprovedForAll[from][caller]);
+        delete approvals[id];
         owners[id] = to;
         counts[from] -= 1;
         counts[to] += 1;
         emit Transfer(from, to, id);
+    }
+
+    fn safeTransferFrom(from: address, to: address, id: uint256) external {
+        safeTransferFrom(from, to, id, "");
+    }
+
+    fn safeTransferFrom(from: address, to: address, id: uint256, data: bytes) public {
+        transferFrom(from, to, id);
+        if to.code.length != 0 {
+            let answer = ICollectibleReceiver(to).onERC721Received(caller, from, id, data);
+            require(answer == ICollectibleReceiver.onERC721Received.selector);
+        }
     }
 }

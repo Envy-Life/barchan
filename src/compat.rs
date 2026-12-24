@@ -11,6 +11,7 @@ mod build;
 mod case;
 mod encode;
 mod exec;
+pub mod gas;
 mod judge;
 mod reduce;
 mod replay;

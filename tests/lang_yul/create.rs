@@ -312,7 +312,7 @@ contract C {
         ("b.barchan", &leaf("Both")),
         ("c.barchan", &leaf("Later")),
     ];
-    let text = yul::generate(&check_files(&files).unwrap(), None).unwrap();
+    let text = yul::generate(&check_files(&files).unwrap(), None, Profile::Default).unwrap();
     let (creation, runtime) = text.split_once("    object \"Runtime\" {").unwrap();
     // The runtime ends where the objects of the creation code start.
     let (runtime, after) = runtime.split_once("\n    }\n").unwrap();

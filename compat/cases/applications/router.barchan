@@ -1,0 +1,37 @@
+// The Router of router.sol: takes X from the caller, swaps it for Y in a pool and deposits all of the Y in a vault for
+// `receiver`. The deposit is the final call, so its failure undoes the swap.
+
+interface IRoutedToken {
+    fn approve(spender: address, value: uint256) external -> bool;
+    fn transferFrom(from: address, to: address, value: uint256) external -> bool;
+}
+
+interface IRoutedPool {
+    fn tokenX() external view -> address;
+    fn tokenY() external view -> address;
+    fn swapXForY(amountIn: uint256, minOut: uint256) external -> uint256;
+}
+
+interface IRoutedVault {
+    fn deposit(assets: uint256, receiver: address) external -> uint256;
+}
+
+contract Router {
+    event Routed(
+        by: address indexed, receiver: address indexed, paid: uint256, bought: uint256, shares: uint256
+    );
+
+    fn swapAndDeposit(pool: address, vault: address, amountIn: uint256, minOut: uint256, receiver: address)
+        external -> uint256
+    {
+        let input = IRoutedToken(IRoutedPool(pool).tokenX());
+        let output = IRoutedToken(IRoutedPool(pool).tokenY());
+        require(input.transferFrom(caller, address(this), amountIn));
+        require(input.approve(pool, amountIn));
+        let bought = IRoutedPool(pool).swapXForY(amountIn, minOut);
+        require(output.approve(vault, bought));
+        let shares = IRoutedVault(vault).deposit(bought, receiver);
+        emit Routed(caller, receiver, amountIn, bought, shares);
+        return shares;
+    }
+}

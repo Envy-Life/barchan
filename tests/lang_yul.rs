@@ -75,12 +75,12 @@ struct Suite {
 }
 
 fn generate(source: &str, export: Option<&Export>) -> String {
-    yul::generate(&program(source), export).unwrap()
+    yul::generate(&program(source), export, Profile::Default).unwrap()
 }
 
 fn compile(source: &str, export: Option<&Export>, profile: Profile) -> Compiled {
     let program = program(source);
-    let text = yul::generate(&program, export).unwrap();
+    let text = yul::generate(&program, export, profile).unwrap();
     solc::compile(&tools().0, "program.yul", &yul::object(&program), &text, profile)
         .unwrap_or_else(|e| panic!("{profile}: {e:#}"))
 }
@@ -177,10 +177,10 @@ fn only_conflicting_operands_are_bound() {
 #[test]
 fn an_item_needs_a_matching_export() {
     let source = "item mul_words(uint256, uint64) -> (uint256);\ncontract C { fn f(a: uint256) external pure -> uint256 { return mul_words(a, 2); } }";
-    let err = format!("{:#}", yul::generate(&program(source), None).unwrap_err());
+    let err = format!("{:#}", yul::generate(&program(source), None, Profile::Default).unwrap_err());
     assert_eq!(err, "contract.barchan:1: item `mul_words` needs a Rattle export");
     let export = load_export("word_math/real-word_math");
-    let err = format!("{:#}", yul::generate(&program(source), Some(&export)).unwrap_err());
+    let err = format!("{:#}", yul::generate(&program(source), Some(&export), Profile::Default).unwrap_err());
     assert!(err.contains("2 values are 3 limbs, but word_math::mul_words takes 4"), "{err}");
 }
 
@@ -712,7 +712,7 @@ contract C { fn run(n: uint256) external pure -> uint256 { return help(n) * 1000
     let second = "fn help(n: uint256) pure -> uint256 { return n / 2; }
 fn other(n: uint256) pure -> uint256 { return help(n); }";
     let program = lang_common::check_files(&[("a.barchan", first), ("b.barchan", second)]).unwrap();
-    let yul = yul::generate(&program, None).unwrap();
+    let yul = yul::generate(&program, None, Profile::Default).unwrap();
     let names: Vec<&str> = yul.lines().filter_map(|l| l.trim().strip_prefix("function ")?.split('(').next()).collect();
     assert!(names.contains(&"fn$help$2") && names.contains(&"fn$help$3"), "{names:?}");
     let distinct: std::collections::BTreeSet<&&str> = names.iter().collect();

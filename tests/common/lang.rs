@@ -43,15 +43,15 @@ pub fn compile_barchan(
     export: Option<&Export>,
     profile: Profile,
 ) -> Result<Compiled, String> {
-    let (object, yul) = barchan_yul(root, export)?;
+    let (object, yul) = barchan_yul(root, export, profile)?;
     solc::compile(solc, &format!("{object}.yul"), &object, &yul, profile).map_err(|e| format!("{e:#}"))
 }
 
-/// The object name and Yul of the program whose root file is `root`.
-pub fn barchan_yul(root: &Path, export: Option<&Export>) -> Result<(String, String), String> {
+/// The object name and Yul, for `profile`, of the program whose root file is `root`.
+pub fn barchan_yul(root: &Path, export: Option<&Export>, profile: Profile) -> Result<(String, String), String> {
     let loaded = lang::load::load(root).map_err(|e| format!("{e:#}"))?;
     let program = lang::check::check(&loaded).map_err(|e| e.to_string())?;
-    let yul = lang::yul::generate(&program, export).map_err(|e| format!("{e:#}"))?;
+    let yul = lang::yul::generate(&program, export, profile).map_err(|e| format!("{e:#}"))?;
     Ok((lang::yul::object(&program), yul))
 }
 

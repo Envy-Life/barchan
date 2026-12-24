@@ -13,6 +13,7 @@ use super::tree::Y;
 use super::{abi, codec, storage};
 use crate::lang::ir::{BinOp, Program, Ty, UnOp, panic};
 use crate::layout::MAP_SLOT_YUL;
+use crate::tools::solc::Profile;
 
 /// Fills `total` bytes from `start` with copies of the first `size`. Each copy doubles the filled part.
 const REPEAT: &str = "function repeat(start, size, total) {
@@ -30,7 +31,8 @@ const REPEAT: &str = "function repeat(start, size, total) {
 pub struct Helpers(pub BTreeMap<String, String>);
 
 impl Helpers {
-    pub fn new() -> Helpers {
+    /// The helpers that never vary, for the optimizer or not.
+    pub fn new(profile: Profile) -> Helpers {
         let selector = hex::encode(panic::SELECTOR);
         let panic = format!(
             "function panic(code) {{\n    mstore(0, shl(224, 0x{selector}))\n    mstore(4, code)\n    revert(0, 36)\n}}"
@@ -39,6 +41,12 @@ impl Helpers {
         let mut helpers = Helpers(fixed.map(|(name, text)| (name.to_owned(), text)).into());
         let shared = abi::HELPERS.into_iter().chain(memory::HELPERS).chain(storage::HELPERS).chain(codec::HELPERS);
         helpers.0.extend(shared.map(|(name, text)| (name.to_owned(), text.to_owned())));
+        if profile == Profile::Optimized {
+            for name in memory::BOUNDED {
+                let text = helpers.0.get_mut(name).expect("a helper that never varies");
+                *text = text.replace("allocate_bytes(", "reserve_bytes(");
+            }
+        }
         helpers.0.extend(codec::source_helpers());
         let lines = [panics_if("iszero(lt(index, len))", panic::INDEX), "r := add(base, mul(index, size))".to_owned()];
         helpers.define("element".to_owned(), "base, index, len, size", &lines);

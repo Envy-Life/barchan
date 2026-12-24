@@ -258,9 +258,9 @@ fn arrays_that_end_at_the_last_slot_are_cleared() {
             fn wipe_row(i: uint256) external { delete rows[i]; }
             fn wipe() external { delete rows; }
         }";
-    let (object, yul) = yul_of(source);
     let node = Node::start(&tools().1).unwrap();
     for profile in Profile::ALL {
+        let (object, yul) = yul_for(source, profile);
         let code = solc::compile(&tools().0, "program.yul", &object, &yul, profile).unwrap();
         let (at, _) = node.deploy(&code.creation).unwrap();
         let send = |signature: &str, args: &[V]| {

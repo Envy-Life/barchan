@@ -82,7 +82,7 @@ pub fn solidity(file: &str, name: &str, profile: Profile) -> Compiled {
 
 /// The program in `file`.
 pub fn barchan(file: &str, profile: Profile) -> Compiled {
-    let (object, yul) = barchan_yul(&source(file), None).unwrap_or_else(|e| panic!("{file}: {e}"));
+    let (object, yul) = barchan_yul(&source(file), None, profile).unwrap_or_else(|e| panic!("{file}: {e}"));
     solc::compile(&tools().0, "program.yul", &object, &yul, profile)
         .unwrap_or_else(|e| panic!("{file} {profile}: {e:#}"))
 }
@@ -90,7 +90,7 @@ pub fn barchan(file: &str, profile: Profile) -> Compiled {
 /// A program given as text.
 pub fn barchan_text(files: &[(&str, &str)], profile: Profile) -> Compiled {
     let program: Program = check_files(files).unwrap_or_else(|e| panic!("{e}"));
-    let yul = yul::generate(&program, None).unwrap();
+    let yul = yul::generate(&program, None, profile).unwrap();
     solc::compile(&tools().0, "program.yul", &yul::object(&program), &yul, profile)
         .unwrap_or_else(|e| panic!("{profile}: {e:#}\n{yul}"))
 }
@@ -694,6 +694,205 @@ fn large_functions_keep_their_values() {
         for depth in 0..5 {
             for len in [0, 5, 32] {
                 world.good(&calls, "walks(address,bytes,uint256)", &[at(&peer), b(pattern(len)), w(depth)], 0);
+            }
+        }
+    });
+}
+
+/// Every shape in which a program passes calldata or a reply on, and those where another call or a second use comes
+/// between, so that the bytes must have been kept.
+const FORWARDS: &str = "contract Forwards {
+    storage target: address;
+    storage count: uint256;
+    constructor(to: address) { target = to; }
+    fn first(a: bytes, b: bytes) external -> uint256 {
+        let (ok, reply) = target.call(a);
+        if !ok { revert(reply); }
+        let (_, later) = target.call(b);
+        count += later.length;
+        return count;
+    }
+    fn between(a: bytes, b: bytes) external -> uint256 {
+        let (ok, reply) = target.call(a);
+        let (also, later) = target.call(b);
+        if !ok { revert(reply); }
+        if !also { revert(later); }
+        return 7;
+    }
+    // Few enough words for the stack, where `between` keeps its own in memory.
+    fn replaced(a: bytes) external -> uint256 {
+        let (ok, reply) = target.call(a);
+        let (_, _) = target.call(\"x\");
+        if !ok { revert(reply); }
+        return 8;
+    }
+    fn many(a: bytes, b: bytes) external -> uint256 {
+        for i in 0..3 {
+            let (ok, reply) = target.call(i < 2 ? a : b);
+            count += 1;
+            if !ok { revert(reply); }
+        }
+        return count;
+    }
+    fn both(a: bytes, b: bytes) external -> (bool, bytes) { return target.call(a.length == 0 ? b : a); }
+    fn twice() external -> (bytes, bytes) {
+        let input = msg.data;
+        let (_, one) = target.call(input);
+        let (_, two) = target.call(input);
+        return (one, two);
+    }
+    fn once() external -> uint256 {
+        let input = msg.data;
+        count += 1;
+        let (ok, reply) = target.call(input);
+        if ok { revert(reply); }
+        return 9;
+    }
+    fallback(input: bytes) external payable -> bytes {
+        if input.length % 2 == 1 {
+            let kept = msg.data;
+            let (_, reply) = target.call(kept);
+            count += 1;
+            return reply;
+        }
+        let (ok, reply) = target.call{value: msg.value}(input);
+        if !ok { revert(reply); }
+        return reply;
+    }
+}";
+
+const FORWARDS_SOLIDITY: &str = "contract Forwards {
+    address target;
+    uint256 count;
+    constructor(address to) { target = to; }
+    function first(bytes calldata a, bytes calldata b) external returns (uint256) {
+        (bool ok, bytes memory reply) = target.call(a);
+        if (!ok) stop(reply);
+        (, bytes memory later) = target.call(b);
+        count += later.length;
+        return count;
+    }
+    function between(bytes calldata a, bytes calldata b) external returns (uint256) {
+        (bool ok, bytes memory reply) = target.call(a);
+        (bool also, bytes memory later) = target.call(b);
+        if (!ok) stop(reply);
+        if (!also) stop(later);
+        return 7;
+    }
+    function replaced(bytes calldata a) external returns (uint256) {
+        (bool ok, bytes memory reply) = target.call(a);
+        target.call(\"x\");
+        if (!ok) stop(reply);
+        return 8;
+    }
+    function many(bytes calldata a, bytes calldata b) external returns (uint256) {
+        for (uint256 i = 0; i < 3; i++) {
+            (bool ok, bytes memory reply) = target.call(i < 2 ? a : b);
+            count += 1;
+            if (!ok) stop(reply);
+        }
+        return count;
+    }
+    function both(bytes calldata a, bytes calldata b) external returns (bool, bytes memory) {
+        return target.call(a.length == 0 ? b : a);
+    }
+    function twice() external returns (bytes memory one, bytes memory two) {
+        (, one) = target.call(msg.data);
+        (, two) = target.call(msg.data);
+    }
+    function once() external returns (uint256) {
+        count += 1;
+        (bool ok, bytes memory reply) = target.call(msg.data);
+        if (ok) stop(reply);
+        return 9;
+    }
+    fallback(bytes calldata input) external payable returns (bytes memory) {
+        if (input.length % 2 == 1) {
+            (, bytes memory kept) = target.call(input);
+            count += 1;
+            return kept;
+        }
+        (bool ok, bytes memory reply) = target.call{value: msg.value}(input);
+        if (!ok) stop(reply);
+        return reply;
+    }
+    function stop(bytes memory data) private pure { assembly { revert(add(data, 32), mload(data)) } }
+}";
+
+/// Answers with its value, a counter and the calldata, and fails when the last byte is 0xff.
+const ECHO: &str = "contract Echo {
+    uint256 seen;
+    fallback(bytes calldata input) external payable returns (bytes memory out) {
+        seen++;
+        out = abi.encodePacked(uint8(seen), uint8(msg.value), input);
+        if (input.length != 0 && input[input.length - 1] == 0xff) {
+            assembly { revert(add(out, 32), mload(out)) }
+        }
+    }
+}";
+
+#[test]
+#[ignore = "needs the pinned solc and Anvil"]
+fn forwarded_bytes_are_those_of_the_right_call() {
+    let sides = sides(
+        |p| barchan_text(&[("forwards.barchan", FORWARDS)], p),
+        |p| solidity_text(FORWARDS_SOLIDITY, "Forwards", p),
+    );
+    let echo = solidity_text(ECHO, "Echo", Profile::Default).creation;
+    let inputs: Vec<Vec<u8>> = [0, 1, 2, 5, 31, 32, 33, 64, 200]
+        .into_iter()
+        .flat_map(|len| {
+            let good = pattern(len);
+            let mut bad = good.clone();
+            bad.extend([0, 0xff]);
+            [good, bad]
+        })
+        .collect();
+    compare(&sides, |world, code: &Compiled| {
+        let echo = world.create(&echo, &[], 0).unwrap();
+        let forwards = world.create(&code.creation, &[at(&echo)], 0).unwrap();
+        for (i, input) in inputs.iter().enumerate() {
+            let other = &inputs[(7 * i + 3) % inputs.len()];
+            for function in ["first", "between", "many", "both"] {
+                world.raw(&forwards, &data(&format!("{function}(bytes,bytes)"), &[b(input), b(other)]), 0);
+            }
+            world.raw(&forwards, &data("replaced(bytes)", &[b(input)]), 0);
+            for function in ["twice()", "once()"] {
+                world.raw(&forwards, &[data(function, &[]), input.clone()].concat(), 0);
+            }
+            for value in [0, 3] {
+                world.raw(&forwards, input, value);
+                world.raw(&forwards, &[&[0xab; 4][..], input].concat(), value);
+            }
+            world.state(&forwards, &[]);
+            world.state(&echo, &[]);
+        }
+    });
+}
+
+/// Each number of functions finds every one of them, and no selector beside one finds any.
+#[test]
+#[ignore = "needs the pinned solc and Anvil"]
+fn every_selector_finds_its_own_function() {
+    parallel(17, |count| {
+        for (profile, fallback) in
+            Profile::ALL.into_iter().flat_map(|p| [(p, ""), (p, "fallback() external { stop(); }")])
+        {
+            let functions: String =
+                (0..count).map(|i| format!("fn f{i}() external pure -> uint256 {{ return {i}; }}\n")).collect();
+            let source = format!("fn stop() pure {{ revert(\"none\"); }}\ncontract Many {{ {functions} {fallback} }}");
+            let world = World::new(format!("{profile}: {count}"));
+            let code = barchan_text(&[("m.barchan", &source)], profile);
+            let (at, _) = world.node.deploy(&code.creation).unwrap();
+            let known: Vec<u32> = (0..count).map(|i| u32::from_be_bytes(selector(&format!("f{i}()")))).collect();
+            let missing = if fallback.is_empty() { vec![] } else { data("Error(string)", &[b("none")]) };
+            let near = known.iter().flat_map(|id| [id.wrapping_sub(1), *id, id.wrapping_add(1)]);
+            for id in near.chain([0, u32::MAX]) {
+                let want = match known.iter().position(|k| *k == id) {
+                    Some(i) => Outcome::Returned(to_word(&big(i)).to_vec()),
+                    None => Outcome::Reverted(missing.clone()),
+                };
+                assert_eq!(world.node.call(&at, &id.to_be_bytes(), 0).unwrap(), want, "{}: {id:#010x}", world.name);
             }
         }
     });

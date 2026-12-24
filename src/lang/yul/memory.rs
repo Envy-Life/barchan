@@ -11,7 +11,7 @@ use super::tree::{S, Y, run};
 use crate::lang::ir::{Program, Ty};
 
 /// The helpers that never vary.
-pub const HELPERS: [(&str, &str); 9] = [
+pub const HELPERS: [(&str, &str); 10] = [
     (
         // Solidity's limit: the free memory pointer stays below 2^64. `size` is below 2^255.
         "allocate",
@@ -35,6 +35,15 @@ pub const HELPERS: [(&str, &str); 9] = [
         "function allocate_bytes(size) -> data {
     if shr(64, size) { panic(0x41) }
     data := allocate(add(size, 32))
+    mstore(data, size)
+}",
+    ),
+    (
+        // `allocate_bytes` for a size that has a bound: see `BOUNDED`.
+        "reserve_bytes",
+        "function reserve_bytes(size) -> data {
+    data := mload(64)
+    mstore(64, and(add(add(data, size), 63), not(31)))
     mstore(data, size)
 }",
     ),
@@ -91,6 +100,12 @@ pub const HELPERS: [(&str, &str); 9] = [
 }",
     ),
 ];
+
+/// The helpers whose allocation can't reach the limit of `allocate`, so that the optimizer gets one without its checks
+/// and can inline it. The size is that of the calldata, of the last reply, of an account's code or of a part of a value
+/// in memory. A transaction pays for each of these byte by byte, and all other memory is written once it is allocated,
+/// so gas ends the transaction long before the sum of all sizes is 2^64.
+pub const BOUNDED: [&str; 5] = ["whole_calldata", "return_data", "code_of", "slice", "read_calldata_bytes"];
 
 /// Whether the stack holds a value of the type as one word: a word, or the pointer to a `[T]`, `bytes` or `string`. A
 /// struct or fixed array is flat in the memory that it is part of.

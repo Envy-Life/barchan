@@ -30,7 +30,7 @@ A crate with a `contract.barchan` holds a program in [the Barchan language](lang
 | Parse | `lang::syntax` | One file's grammar |
 | Load | `lang::load` | Imports, their paths and cycles |
 | Check | `lang::check` | Names, types, conversions, visibility, mutability and inheritance. `check::builtin` owns calls, creation, encoding and what the language says about the chain, and `check::link` the contracts that each contract holds. The result, `lang::ir`, is fully explicit |
-| Lower | `lang::yul` | The Yul object, using `codegen::body` for the proved items |
+| Lower | `lang::yul` | The Yul object for one solc profile, using `codegen::body` for the proved items. For the optimizer it also leaves out checks that gas makes unreachable (`memory::BOUNDED`) and passes calldata and replies on without a copy (`yul::forward`) |
 | Publish | `lang::publish` | `build/6`: the sources, the entry table, the digests of each function's text and meaning, and what has no proof |
 | Run on the host | `lang::interp` | A second implementation of the language, for tests only |
 
@@ -56,6 +56,7 @@ A program's Foundry-shaped artifact comes from `foundry::program_artifact`, whic
 | `compat::scenario` | Lowering an exchange scenario to steps, with expectations from `oracle::world` |
 | `compat::exec` | Running one side on Anvil and comparing each step with its expectation |
 | `compat::judge` | What the differences between the sides mean: the outcome and the failure class |
+| `compat::gas` | What a step costs on each side, for steps of cases that are `matched`: the application rows of [RFC 0032](rfcs/0032-gas.md). `cargo test --locked --test compat_gas -- --ignored --nocapture` prints them |
 | `compat::reduce`, `compat::replay` | Shrinking a failure, and saving and rerunning it as one file |
 | `compat::report` | Totals, capability statuses, gates, `report.json` and `report.md` |
 

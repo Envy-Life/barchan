@@ -166,7 +166,13 @@ struct Derived {
 }
 
 /// `export` must be valid, and present exactly when the program declares items.
-fn derive(program: &Program, export: Option<&Export>, name: &str, proof_status: &str) -> Result<Derived> {
+fn derive(
+    program: &Program,
+    export: Option<&Export>,
+    name: &str,
+    proof_status: &str,
+    profile: Profile,
+) -> Result<Derived> {
     if let Some(export) = export {
         check_items(program, export)?;
     }
@@ -174,7 +180,7 @@ fn derive(program: &Program, export: Option<&Export>, name: &str, proof_status: 
     let distinct: BTreeSet<&String> = selectors.iter().map(|(_, s)| s).collect();
     ensure!(distinct.len() == selectors.len(), "two entry points have the same selector: {selectors:?}");
 
-    let yul = yul::generate(program, export)?;
+    let yul = yul::generate(program, export, profile)?;
     let object = crate::codegen::yul::object_name(&program.name);
     let mut out = Map::new();
     out.insert(
@@ -248,7 +254,7 @@ pub fn generate(
     solc: &Path,
     profile: Profile,
 ) -> Result<Generated> {
-    let derived = derive(program, export.map(|(e, _)| e), name, proof_status)?;
+    let derived = derive(program, export.map(|(e, _)| e), name, proof_status, profile)?;
     let compiled = solc::compile(solc, &format!("{name}.yul"), &derived.object, &derived.yul, profile)?;
     let contents = [
         derived.yul.into_bytes(),
@@ -406,7 +412,7 @@ fn published_inner(dir: &Path) -> Result<Published> {
     let proof_status = manifest["proof"]["status"].as_str().unwrap_or_default();
     proof::check(&manifest["proof"], &program, export.as_ref())?;
     inputs::check(&manifest["inputs"], &manifest["proof"], &program, export.as_ref(), name)?;
-    let derived = derive(&program, export.as_ref(), name, proof_status)?;
+    let derived = derive(&program, export.as_ref(), name, proof_status, profile)?;
     let own = ["schema", "proof", "inputs", "tools", "evm", "outputs"];
     let keys = manifest.as_object().into_iter().flatten().map(|(k, _)| k);
     if let Some(extra) = keys.into_iter().find(|k| !own.contains(&k.as_str()) && !derived.sections.contains_key(*k)) {

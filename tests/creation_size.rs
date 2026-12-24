@@ -168,14 +168,16 @@ fn a_repeated_event_logs_its_arguments() {
         fn first() external view -> uint256 { return a; }
     }";
     let program = program(source);
-    let twice = (yul::generate(&program, None).unwrap(), yul::object(&program));
-    let counter = (lower(plan), object_name(&load(EXPORT).crate_name));
+    let counter = object_name(&load(EXPORT).crate_name);
     let node = Node::start(&tools().1).unwrap();
     let sender = node.default_sender();
     let args = [HOLDER.word().to_vec(), word(9)].concat();
-    for (what, (yul, object)) in [("CONTRACT", &counter), ("program", &twice)] {
+    for what in ["CONTRACT", "program"] {
         for profile in Profile::ALL {
-            let code = compile(yul, object, profile);
+            let code = match what {
+                "CONTRACT" => compile(&lower(plan), &counter, profile),
+                _ => compile(&yul::generate(&program, None, profile).unwrap(), &yul::object(&program), profile),
+            };
             let moved = !code.creation.ends_with(&code.runtime);
             assert_eq!(moved, profile == Profile::Optimized, "{what}: {profile}: solc's data after the runtime");
             let create =

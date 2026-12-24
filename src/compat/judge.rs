@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -252,6 +252,22 @@ impl<'a> Runner<'a> {
             outcomes.push(outcome);
         }
         outcomes
+    }
+
+    /// The runs of the reference and of the side that replaces `replaced`, if the case is matched. Every other outcome is
+    /// an error, so what the runs cost can be compared.
+    pub fn matched(&mut self, l: &Loaded, profile: Profile, replaced: &[String]) -> Result<[SideRun; 2]> {
+        let id = &l.case.id;
+        let who = format!("{id} ({profile}, {})", replaced.join("+"));
+        let mut run = |replaced: &[String]| {
+            self.side(l, profile, replaced).map_err(|o| anyhow!("{who}: {}", o.failure.expect("a failure").message))
+        };
+        let (reference, side) = (run(&[])?, run(replaced)?);
+        ensure!(!reference.halts_silently() && !side.halts_silently(), "{who}: a call inside took all of its gas");
+        let outcome = judge(&l.case, replaced, &reference, &side, None);
+        let why = outcome.failure.map_or_else(|| format!("it is {}", outcome.verdict.name()), |f| f.message);
+        ensure!(outcome.verdict == Verdict::Matched, "{who}: not matched, so its gas is not compared: {why}");
+        Ok([reference, side])
     }
 
     /// Runs the case with the components in `replaced` taken from Barchan.

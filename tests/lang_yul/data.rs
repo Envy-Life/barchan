@@ -244,10 +244,15 @@ pub fn file(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The program's Yul, or its diagnostic.
+/// The program's object and its Yul for the default profile, which solc's optimizer takes too.
 pub fn yul_of(source: &str) -> (String, String) {
+    yul_for(source, Profile::Default)
+}
+
+/// The program's object and its Yul for `profile`.
+pub fn yul_for(source: &str, profile: Profile) -> (String, String) {
     let program = checked(source).unwrap_or_else(|e| panic!("{e}"));
-    (yul::object(&program), yul::generate(&program, None).unwrap())
+    (yul::object(&program), yul::generate(&program, None, profile).unwrap())
 }
 
 /// The topics and the data of a log.
@@ -259,11 +264,15 @@ const MAX_CODE: usize = 24_576;
 impl Twins {
     /// Deploys the program and the contract `name`, each with `args` after its creation code.
     pub fn new(barchan: &str, solidity: &str, name: &str, args: &[V]) -> Twins {
-        let (object, yul) = yul_of(barchan);
-        Twins::of_yul(&object, &yul, solidity, name, args)
+        Twins::built(|profile| yul_for(barchan, profile), solidity, name, args)
     }
 
+    /// The same Yul under both profiles.
     pub fn of_yul(object: &str, yul: &str, solidity: &str, name: &str, args: &[V]) -> Twins {
+        Twins::built(|_| (object.to_owned(), yul.to_owned()), solidity, name, args)
+    }
+
+    fn built(yul: impl Fn(Profile) -> (String, String) + Sync, solidity: &str, name: &str, args: &[V]) -> Twins {
         let solc = tools().0;
         let creations = parallel(4, |i| {
             let profile = Profile::ALL[i % 2];
@@ -271,7 +280,8 @@ impl Twins {
                 let files = [("a.sol".to_owned(), solidity.to_owned())];
                 compile_solidity(&solc, &files, &[("a.sol", name)], profile).map(|mut all| all.remove(0))
             } else {
-                solc::compile(&solc, "program.yul", object, yul, profile).map_err(|e| format!("{e:#}"))
+                let (object, yul) = yul(profile);
+                solc::compile(&solc, "program.yul", &object, &yul, profile).map_err(|e| format!("{e:#}"))
             };
             let language = if i < 2 { "Solidity" } else { "Barchan" };
             let built = built.unwrap_or_else(|e| panic!("{name}, {language}, {profile}: {e}"));
