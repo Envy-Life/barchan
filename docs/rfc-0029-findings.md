@@ -17,7 +17,7 @@ target/debug/barchan compat --out "$(mktemp -d)" --gate declared   # passes: eve
 target/debug/barchan compat --out "$(mktemp -d)" --gate parity     # fails: mandatory cases are missing
 ```
 
-**Changed since this run.** [RFC 0035](rfc-0035-findings.md) added payable code, `receive` and `fallback`, external and low-level calls, `try`, creation, `DELEGATECALL`, chosen slots, `bytes` and `string` values and custom errors to programs. It replaced most EVM gaps with programs and added cases, some of them mandatory. [RFC 0034](rfc-0034-findings.md) did the same for the ABI and storage: overloads, structs, arrays, dynamic values, packed and transient fields and getters. After both, 84 of 97 mandatory cases match, and the other 13 wait only for LIB. The counts, tables and digest on this page describe the frozen run and not the suite of today.
+**Changed since this run.** [RFC 0035](rfc-0035-findings.md) added payable code, `receive` and `fallback`, external and low-level calls, `try`, creation, `DELEGATECALL`, chosen slots, `bytes` and `string` values and custom errors to programs. It replaced most EVM gaps with programs and added cases, some of them mandatory. [RFC 0034](rfc-0034-findings.md) did the same for the ABI and storage: overloads, structs, arrays, dynamic values, packed and transient fields and getters. [RFC 0036](rfc-0036-findings.md) then wrote the collectibles, the vault and the router, and the parity gate passes: 122 of 122 mandatory cases match. The counts, tables and digest on this page describe the frozen run and not the suite of today.
 
 ## Totals
 

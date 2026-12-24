@@ -55,7 +55,7 @@ Pull requests and pushes to `main` also run an independent **PR Anvil** workflow
 | Docs, schemas and agent entry points | `python3 -I scripts/check-docs.py` | no toolchain | `ci.yml` |
 | No former project name (RFC 0028) | `python3 -I scripts/check-names.py` | no toolchain | `ci.yml` |
 | Anvil integration suite | `scripts/ignored-tests.sh --skip full_toolchain::` (without `--skip` when Rattle and Lean are installed), after `eval "$(scripts/setup-toolchain.sh --env)"` | pinned `solc` 0.8.30, Foundry 1.5.1, `jq` (plus Rattle, Bazel, Lean without `--skip`) | `anvil.yml` (PR); `full-verification.yml` (without `--skip`) |
-| [Solidity conformance suite](compat/README.md) | `target/debug/barchan compat --out "$(mktemp -d)" --gate declared` | pinned `solc` 0.8.30, Anvil 1.5.1 | `anvil.yml` (PR) and scheduled, as an ignored test |
+| [Solidity conformance suite](compat/README.md) | `target/debug/barchan compat --out "$(mktemp -d)"` | pinned `solc` 0.8.30, Anvil 1.5.1 | `anvil.yml` (PR) and scheduled, as an ignored test |
 | [Drop-in check](compat/DROPIN.md) | `python3 -I compat/run-dropin.py --out out/dropin` | pinned `solc` 0.8.30, Foundry 1.5.1, Node 22 or later and npm | `anvil.yml` (PR), scheduled |
 | Evidence report gating | `scripts/test-evidence-report.sh` | `jq`, `xxd`, `rustfmt` | `ci.yml` |
 | Runtime proofs on translated fixtures | [verification README](verification/README.md#commands) | solc, Lean, Anvil ([resources](verification/README.md#resources)) | no |

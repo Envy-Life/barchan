@@ -1,6 +1,6 @@
 # RFC 0033 · PROOF · Verify the contract a user actually calls
 
-**Status** Implemented, except agreement with LIB's ERC-4626 reference · **Date** 2026-12-23 · **Baseline** `c8a6b0d` · [Parity roadmap](../solidity-parity.md#proof--formal-verification)
+**Status** Implemented, except a proof against LIB's ERC-4626 reference · **Date** 2026-12-23 · **Baseline** `c8a6b0d` · [Parity roadmap](../solidity-parity.md#proof--formal-verification)
 
 An author writes a Barchan contract and states what it must guarantee. A reviewer with the sources, portable evidence and deployment addresses can independently check those guarantees against the exact installed code. Neither should need to write Lean for a new contract in a supported family.
 
@@ -36,4 +36,4 @@ A reviewer working from a clean checkout runs the [existing verification workflo
 
 Publish a [coverage table](../verification-claims.md) per profile with each property, domain, assumptions, exact artifacts and peers, replay command, time and peak memory. Separate source and guard checks, creation, runtime, live code comparison and sampled behavior. Require all three milestones, with default coverage throughout and optimized coverage for PROOF1 and the exchange. Keep unproved combinations visible.
 
-Start with [LANG](0030-lang.md) and the existing exchange today. Share cases with [COMPAT](0029-compat.md), use DATA's actual encodings and layouts, and recheck changed [GAS](0032-gas.md) artifacts. The final vault proof needs LIB's reference and EVM's call semantics. Those dependencies leave the earlier proofs free to proceed.
+Start with [LANG](0030-lang.md) and the existing exchange today. Share cases with [COMPAT](0029-compat.md), use DATA's actual encodings and layouts, and recheck changed [GAS](0032-gas.md) artifacts. The final vault proof needs LIB's reference and EVM's call semantics. LIB's reference now exists. The proved vault [differs from it on purpose](../rfc-0036-findings.md#two-vaults), so that item stays open until a contract that follows the reference has a proof. Those dependencies leave the earlier proofs free to proceed.

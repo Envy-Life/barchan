@@ -34,6 +34,16 @@ Every example that Rattle proves needs a counterpart, usually `<name>_alt`, that
 
 [`box_office`](box_office), [`stake_ledger`](stake_ledger) and [`lockers`](lockers) are three more programs with a `SPEC`, by another author who had not seen the prover: seat prices with a shared helper, a staking ledger with roles and two summed invariants, and packed rentals with signed accounts and a loop. The [log](../../docs/rfc-0033-second-author-2.md) records the first attempts, the limits they found and what has changed since. The contracts stand as first written.
 
+These import the reusable contracts of [`lib/`](../../lib/README.md) ([RFC 0036](../../docs/rfcs/0036-lib.md)), and each matches a Solidity reference in the [conformance suite](../../compat/README.md):
+
+| Program | What it is |
+| --- | --- |
+| [`managed_supply`](managed_supply) | An ERC-20 whose owner appoints minters. The only one of these with a `SPEC` |
+| [`cash_token`](cash_token), [`points_token`](points_token) | Two ERC-20s with metadata that differ in configuration and rules |
+| [`collectible`](collectible), [`multi_asset`](multi_asset) | ERC-721 and ERC-1155 |
+| [`share_vault`](share_vault), [`savings_vault`](savings_vault) | ERC-4626 vaults with transferable shares. The second one's shares have a name, a symbol and decimals |
+| [`vault_router`](vault_router) | Swaps in `pool` and deposits in the vault, in one call |
+
 `build` proves the functions a program declares as `item`, and lists the program functions that have no proof. `test` refuses a program, since there is no `ORACLE` for one. The Solidity peers, the independent model and the replay command are in [`tests/fixtures/lang/`](../../tests/fixtures/lang/README.md).
 
 ## Several contracts (RFC 0018)

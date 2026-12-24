@@ -45,6 +45,7 @@ Neither command changes a tracked file: Cargo writes only to its target director
 | `docs/` | The [RFC index](docs/rfcs/README.md), [architecture guide](docs/architecture.md), [verification claims](docs/verification-claims.md), [diagnostics schemas](docs/diagnostics.md), [first-contract tutorial](docs/first-contract.md), [maintenance](docs/maintenance.md), the [Rust standard](docs/standards/rust.md), and wave findings reports (`docs/rfc-*-findings.md`, `docs/rfc-0023-notes.md`) |
 | `.agents/skills/` | Task guides for agents, shared by Claude Code (`.claude/skills` links here) and Codex; `CLAUDE.md` links to `AGENTS.md` |
 | `tests/` | Translator tests and MIR fixtures, which need no Rattle |
+| `lib/` | [Contracts to build on](lib/README.md): tokens, access rules, collectibles and a vault in the Barchan language |
 | `compat/` | The [Solidity conformance suite](compat/README.md) and the [drop-in check](compat/DROPIN.md) with Foundry and ethers |
 | `examples/` | Standalone interoperability examples, including [Foundry](examples/foundry-first-contract/README.md), and the [frozen task](examples/first-edit/TASK.md) of the first-edit comparison |
 | `vendor/rattle` | Rattle, at the [pinned revision](docs/maintenance.md#supported-platforms-and-versions) |
