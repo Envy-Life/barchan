@@ -1,0 +1,11 @@
+// What a withdrawal costs.
+
+const MOST: uint256 = 50;
+
+library Fees {
+    /// One percent, rounded down.
+    fn share(amount: uint256) pure -> uint256 { return amount / 100; }
+}
+
+/// No fee is above the maximum.
+fn clamp(fee: uint256) pure -> uint256 { return fee > MOST ? MOST : fee; }

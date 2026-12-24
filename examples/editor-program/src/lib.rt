@@ -1,0 +1,17 @@
+//! The proved subtraction behind `contract.barchan` (RFC 0031). A 256-bit word is two `u128` limbs, low limb first.
+
+/// Takes `a` from `x`, which must cover it.
+#[total]
+pub fn spend(xl: u128, xh: u128, al: u128, ah: u128) -> (u128, u128)
+    requires { al + 340282366920938463463374607431768211456 * ah ≤ xl + 340282366920938463463374607431768211456 * xh }
+    ensures { result.0 + 340282366920938463463374607431768211456 * result.1 ≡ (xl + 340282366920938463463374607431768211456 * xh) - (al + 340282366920938463463374607431768211456 * ah) }
+{
+    let borrow = xl < al;
+    let nl = if borrow {
+        xl + (340282366920938463463374607431768211455 - al) + 1
+    } else {
+        xl - al
+    };
+    let nh = if borrow { xh - ah - 1 } else { xh - ah };
+    (nl, nh)
+}

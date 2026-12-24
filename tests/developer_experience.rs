@@ -119,6 +119,7 @@ struct MockToolchain {
     anvil: PathBuf,
     forge: PathBuf,
     bazel: PathBuf,
+    formatter: PathBuf,
 }
 
 impl MockToolchain {
@@ -162,7 +163,10 @@ impl MockToolchain {
         let bazel_bin = bin.join("bazel");
         common::write_executable(&bazel_bin, &format!("#!/bin/sh\necho \"bazel {MOCK_BAZEL_VERSION}\"\n"));
 
-        Self { module, bin, solc_ok, solc_wrong, anvil: anvil_bin, forge: forge_bin, bazel: bazel_bin }
+        let formatter = bin.join("rattle-format");
+        common::write_executable(&formatter, "#!/bin/sh\nprintf 'fn f(x: u8) -> u8 {\\n    x\\n}\\n' > \"$1\"\n");
+
+        Self { module, bin, solc_ok, solc_wrong, anvil: anvil_bin, forge: forge_bin, bazel: bazel_bin, formatter }
     }
 
     /// Returns a `PATH` string with `self.bin` prepended so `git` resolves to the mock stub.
@@ -347,6 +351,8 @@ fn doctor_diagnoses_missing_and_mismatched_tools_in_human_and_json() {
                 mock.forge.to_str().unwrap(),
                 "--bazel",
                 mock.bazel.to_str().unwrap(),
+                "--formatter",
+                mock.formatter.to_str().unwrap(),
             ])
             .output()
             .unwrap()

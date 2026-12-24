@@ -1,7 +1,7 @@
 //! Declarations and types.
 
 use super::token::{Keyword, Punct, Tok, builtin_type};
-use super::{Parser, solidity_hint};
+use super::{Parser, Role, solidity_hint};
 use crate::lang::ast::{
     Block, Const, Constructor, Contract, ContractKind, Decl, Enum, Error, Event, EventField, FieldKind, File, FnKind,
     Function, Import, ImportName, Item, Layout, Library, Mutability, Name, Override, Packing, Param, Storage, Struct,
@@ -76,6 +76,7 @@ impl Parser<'_> {
     pub(super) fn file(&mut self) -> Result<File, Diag> {
         let mut file = File::default();
         while !self.is(Tok::End) {
+            self.mark(Role::Start);
             let start = self.span();
             let decl = match self.peek() {
                 Tok::Keyword(Keyword::Import) => {
@@ -185,6 +186,7 @@ impl Parser<'_> {
     fn library(&mut self) -> Result<Library, Diag> {
         let start = self.bump();
         let name = self.name("a library's name")?;
+        self.mark(Role::Block);
         let open = self.expect(Punct::LBrace)?;
         let mut library = Library {
             name,
@@ -195,14 +197,14 @@ impl Parser<'_> {
             functions: vec![],
             span: start,
         };
-        loop {
+        while !self.is(Punct::RBrace) {
+            self.mark(Role::Start);
             match self.peek() {
                 Tok::Keyword(Keyword::Const) => library.consts.push(self.constant()?),
                 Tok::Keyword(Keyword::Struct) => library.structs.push(self.structure()?),
                 Tok::Keyword(Keyword::Enum) => library.enums.push(self.enumeration()?),
                 Tok::Keyword(Keyword::Fn) => library.functions.push(self.function()?),
                 Tok::Ident if self.at_error() => library.errors.push(self.error()?),
-                Tok::Punct(Punct::RBrace) => break,
                 _ => {
                     let diag = self.expected("`const`, `struct`, `enum`, `error`, `fn` or `}` in a library");
                     return Err(self.note_open(diag, open));
@@ -229,6 +231,7 @@ impl Parser<'_> {
             let message = "only a contract that is deployed has a layout: name it there";
             return Err(Diag::new(layout.span, message));
         }
+        self.mark(Role::Block);
         let open = self.expect(Punct::LBrace)?;
         let mut contract = Contract {
             kind,
@@ -246,6 +249,7 @@ impl Parser<'_> {
             span: start,
         };
         while !self.is(Punct::RBrace) {
+            self.mark(Role::Start);
             self.member(&mut contract, open)?;
         }
         contract.span = start.to(self.bump());

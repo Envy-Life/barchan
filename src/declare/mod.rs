@@ -64,6 +64,7 @@
 //! `div_check`. `divmod` names nothing else: no item, field, event, parameter or local may take it, though an
 //! endpoint may.
 
+mod format;
 pub(crate) mod origins;
 mod resolve;
 mod syntax;
@@ -76,6 +77,8 @@ use anyhow::Result;
 use self::origins::{BodyOrigins, Labelled, Origins, Span};
 use self::syntax::{Decl, Declared, Stmt};
 use crate::contract::Plan;
+
+pub(crate) use format::format;
 
 /// The declarations' file name, in the crate's directory.
 pub const FILE: &str = "CONTRACT";

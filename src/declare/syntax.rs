@@ -65,20 +65,55 @@ enum Tok {
     End,
 }
 
+impl Tok {
+    /// The token as the file spells it; empty at the end of the file.
+    fn spelling(&self) -> String {
+        match self {
+            Tok::Ident(s) | Tok::Int(s) => s.clone(),
+            Tok::Hex(s) => format!("0x{s}"),
+            Tok::Sym(s) => (*s).to_owned(),
+            Tok::End => String::new(),
+        }
+    }
+}
+
 impl fmt::Display for Tok {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Tok::Ident(s) | Tok::Int(s) => write!(f, "`{s}`"),
-            Tok::Hex(s) => write!(f, "`0x{s}`"),
-            Tok::Sym(s) => write!(f, "`{s}`"),
             Tok::End => f.write_str("the end of the file"),
+            other => write!(f, "`{}`", other.spelling()),
         }
     }
 }
 
 /// Lexes and parses a whole file into its declarations, in document order.
 pub(super) fn parse(text: &str) -> Result<Vec<Declared>> {
-    Parser { tokens: lex(text)?, at: 0, params: vec![], stmts: vec![] }.file()
+    Parser::new(lex(text)?.tokens).file().map(|(decls, _)| decls)
+}
+
+/// A `#` comment: its text from the `#` on, without trailing space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Comment {
+    pub(super) text: String,
+    pub(super) pos: Pos,
+}
+
+/// What `format` lays out: a valid file's words, their positions and which of them start a declaration or
+/// statement, and its comments.
+pub(super) struct Layout {
+    pub(super) words: Vec<(String, Pos)>,
+    /// Indices into `words`, ascending.
+    pub(super) starts: Vec<usize>,
+    pub(super) comments: Vec<Comment>,
+}
+
+/// Reads the layout of a file that parses.
+pub(super) fn layout(text: &str) -> Result<Layout> {
+    let Lexed { mut tokens, comments } = lex(text)?;
+    tokens.pop();
+    let words = tokens.iter().map(|t| (t.tok.spelling(), t.pos)).collect();
+    let (_, starts) = Parser::new(lex(text)?.tokens).file()?;
+    Ok(Layout { words, starts, comments })
 }
 
 /// A token and where it is written.
@@ -89,8 +124,15 @@ struct Token {
     span: Span,
 }
 
-fn lex(text: &str) -> Result<Vec<Token>> {
+/// A lexed file, before it is parsed. `tokens` ends with `Tok::End`.
+struct Lexed {
+    tokens: Vec<Token>,
+    comments: Vec<Comment>,
+}
+
+fn lex(text: &str) -> Result<Lexed> {
     let mut out = vec![];
+    let mut comments = vec![];
     let mut line_start = 0;
     for (l, line) in text.split('\n').enumerate() {
         let chars: Vec<char> = line.chars().collect();
@@ -99,6 +141,8 @@ fn lex(text: &str) -> Result<Vec<Token>> {
             let pos = Pos { line: l + 1, col: c + 1 };
             let ch = chars[c];
             if ch == '#' {
+                let comment: String = chars[c..].iter().collect();
+                comments.push(Comment { text: comment.trim_end().to_owned(), pos });
                 break;
             }
             if ch.is_whitespace() {
@@ -124,7 +168,7 @@ fn lex(text: &str) -> Result<Vec<Token>> {
     }
     let pos = Pos { line: text.lines().count() + 1, col: 1 };
     out.push(Token { tok: Tok::End, pos, span: Span { start: text.len(), end: text.len() } });
-    Ok(out)
+    Ok(Lexed { tokens: out, comments })
 }
 
 /// A word that starts with a digit: a decimal or a `0x` literal.
@@ -264,9 +308,15 @@ struct Parser {
     params: Vec<Labelled>,
     /// The current declaration's `Declared::stmts`.
     stmts: Vec<Span>,
+    /// The indices of the tokens that start a declaration or statement, for `layout`.
+    starts: Vec<usize>,
 }
 
 impl Parser {
+    fn new(tokens: Vec<Token>) -> Self {
+        Self { tokens, at: 0, params: vec![], stmts: vec![], starts: vec![] }
+    }
+
     fn peek(&self) -> &Tok {
         &self.tokens[self.at].tok
     }
@@ -350,7 +400,8 @@ impl Parser {
         Span { start: self.tokens[first].span.start, end: self.tokens[self.at - 1].span.end }
     }
 
-    fn file(mut self) -> Result<Vec<Declared>> {
+    /// The declarations, and where each of them and each statement starts.
+    fn file(mut self) -> Result<(Vec<Declared>, Vec<usize>)> {
         let mut decls = vec![];
         while *self.peek() != Tok::End {
             let first = self.at;
@@ -363,10 +414,11 @@ impl Parser {
             let (params, stmts) = (std::mem::take(&mut self.params), std::mem::take(&mut self.stmts));
             decls.push(Declared { decl, head, params, stmts });
         }
-        Ok(decls)
+        Ok((decls, self.starts))
     }
 
     fn decl(&mut self) -> Result<Decl> {
+        self.starts.push(self.at);
         let pos = self.pos();
         let (tok, _) = self.next();
         let Tok::Ident(word) = tok else {
@@ -471,6 +523,7 @@ impl Parser {
 
     /// One statement. Its range joins `stmts`.
     fn stmt(&mut self) -> Result<Stmt> {
+        self.starts.push(self.at);
         if self.is_word("if") {
             return self.if_stmt();
         }

@@ -1,0 +1,28 @@
+// A till that takes a fee on each withdrawal (RFC 0031). `tests/lsp.rs` edits a copy of this project.
+//
+// Two files declare a `clamp`, and each of their libraries has a `share`. The names must lead to the right ones.
+
+import { Fees, clamp as clamp_fee } from "lib/fees.barchan";
+import { Limits, Window, clamp } from "lib/limits.barchan";
+
+item spend(uint256, uint256) -> (uint256);
+
+contract Till {
+    storage balances: address => uint256;
+    storage window: Window;
+
+    event Withdrawn(who: address indexed, amount: uint256, fee: uint256);
+
+    constructor() { window = Window { least: 1, most: 1_000 }; }
+
+    fn deposit(amount: uint256) external { balances[caller] += amount; }
+
+    fn withdraw(wanted: uint256) external -> uint256 {
+        let amount = clamp(wanted, window);
+        let fee = clamp_fee(Fees.share(amount));
+        // The proof of `spend` needs the balance to cover both, which its guard checks.
+        balances[caller] = spend(balances[caller], amount + fee);
+        emit Withdrawn(caller, amount, fee);
+        return Limits.share(amount);
+    }
+}

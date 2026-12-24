@@ -1,4 +1,5 @@
-//! The external programs barchan drives: Bazel (and through it Rattle), solc, Anvil and Forge.
+//! The external programs barchan drives: Bazel (and through it Rattle), solc, Anvil, Forge and Rattle's
+//! formatter.
 
 use std::collections::HashSet;
 use std::fs;
@@ -14,6 +15,7 @@ use anyhow::{Context, Result, bail};
 pub mod anvil;
 pub mod bazel;
 pub mod forge;
+pub mod formatter;
 pub mod solc;
 
 /// Exclusive temporary directory created with `mkdir` (atomic on POSIX) and removed on drop.
@@ -102,6 +104,8 @@ pub enum Tool {
     Bazel,
     Anvil,
     Forge,
+    /// Rattle's own source formatter, built from the pinned revision (RFC 0031).
+    Formatter,
 }
 
 impl Tool {
@@ -112,6 +116,7 @@ impl Tool {
             Tool::Bazel => "bazel",
             Tool::Anvil => "anvil",
             Tool::Forge => "forge",
+            Tool::Formatter => "rattle-format",
         }
     }
 
@@ -122,6 +127,7 @@ impl Tool {
             Tool::Bazel => "bazel",
             Tool::Anvil => "anvil",
             Tool::Forge => "forge",
+            Tool::Formatter => "rattle-format",
         }
     }
 

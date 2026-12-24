@@ -12,6 +12,7 @@ use std::thread;
 
 pub mod ast;
 pub mod check;
+mod format;
 pub mod interp;
 pub mod ir;
 pub mod layout;
@@ -21,6 +22,8 @@ pub mod publish;
 pub mod source;
 pub mod syntax;
 pub mod yul;
+
+pub use format::format;
 
 /// The root file's name, in the crate's directory.
 pub const FILE: &str = "contract.barchan";
