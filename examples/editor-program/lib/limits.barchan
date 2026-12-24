@@ -1,0 +1,14 @@
+// How much one withdrawal may move.
+
+struct Window { least: uint256, most: uint256 }
+
+library Limits {
+    /// How many whole units of ten `amount` holds.
+    fn share(amount: uint256) pure -> uint256 { return amount / 10; }
+}
+
+/// Moves `amount` into the window.
+fn clamp(amount: uint256, window: Window) pure -> uint256 {
+    if amount < window.least { return window.least; }
+    return amount > window.most ? window.most : amount;
+}

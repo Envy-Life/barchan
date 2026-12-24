@@ -73,6 +73,8 @@ pub enum Category {
     InitConflict,
     /// Artifact publication or verification refused an unsafe overwrite or tampered file.
     ArtifactConflict,
+    /// `fmt --check` found a file that `fmt` would lay out differently.
+    Unformatted,
     /// A build, the executed code and the sources on disk do not belong together, so no source location would be true.
     StaleSourceMap,
     /// The published build does not match the current sources, or skipped the proof, so it must not be tested.
@@ -85,7 +87,7 @@ pub enum Category {
 
 impl Category {
     /// Every error category in declaration order.
-    pub const ALL: [Category; 18] = [
+    pub const ALL: [Category; 19] = [
         Category::Usage,
         Category::MissingTool,
         Category::MismatchedTool,
@@ -100,6 +102,7 @@ impl Category {
         Category::TestFailure,
         Category::InitConflict,
         Category::ArtifactConflict,
+        Category::Unformatted,
         Category::StaleSourceMap,
         Category::StaleArtifacts,
         Category::LockMismatch,
@@ -123,6 +126,7 @@ impl Category {
             Category::TestFailure => "test_failure",
             Category::InitConflict => "init_conflict",
             Category::ArtifactConflict => "artifact_conflict",
+            Category::Unformatted => "unformatted",
             Category::StaleSourceMap => "stale_source_map",
             Category::StaleArtifacts => "stale_artifacts",
             Category::LockMismatch => "lock_mismatch",
@@ -136,7 +140,7 @@ impl Category {
             Category::InternalError => 1,
             Category::Usage => 2,
             Category::MissingTool | Category::MismatchedTool | Category::ToolchainConfig => 3,
-            Category::SyntaxError | Category::ProgramError | Category::ConfigError => 4,
+            Category::SyntaxError | Category::ProgramError | Category::ConfigError | Category::Unformatted => 4,
             Category::ProofFailure | Category::GuardProofFailure => 5,
             Category::ValidationError => 6,
             Category::CodegenError => 7,
@@ -189,13 +193,15 @@ pub enum Stage {
     Verify,
     /// Watching project inputs for incremental rebuilds.
     Watch,
+    /// Laying out source files (`fmt`).
+    Format,
     /// Resolving an execution trace to source (`debug`).
     Debug,
 }
 
 impl Stage {
     /// Every pipeline stage in declaration order.
-    pub const ALL: [Stage; 19] = [
+    pub const ALL: [Stage; 20] = [
         Stage::Init,
         Stage::Doctor,
         Stage::Status,
@@ -214,6 +220,7 @@ impl Stage {
         Stage::Evidence,
         Stage::Verify,
         Stage::Watch,
+        Stage::Format,
         Stage::Debug,
     ];
 
@@ -238,6 +245,7 @@ impl Stage {
             Stage::Evidence => "evidence",
             Stage::Verify => "verify",
             Stage::Watch => "watch",
+            Stage::Format => "format",
             Stage::Debug => "debug",
         }
     }
@@ -990,6 +998,10 @@ pub fn classify_error(stage: Stage, err: &anyhow::Error) -> Diagnostic {
         Stage::HostRun | Stage::EvmTest => {
             (Category::TestFailure, "Inspect the failing test checks above and re-run the command.")
         }
+        Stage::Format => (
+            Category::SyntaxError,
+            "Fix the error at the reported location and re-run `barchan fmt`; the file is unchanged.",
+        ),
         Stage::ClientTest => (Category::TestFailure, "Read the failing client tests above, then re-run the command."),
         // A claim of `verify` that fails is a diagnostic of its own.
         Stage::Debug => (
@@ -1758,6 +1770,7 @@ mod tests {
             (Category::TestFailure, "test_failure", 8),
             (Category::InitConflict, "init_conflict", 9),
             (Category::ArtifactConflict, "artifact_conflict", 10),
+            (Category::Unformatted, "unformatted", 4),
             (Category::StaleSourceMap, "stale_source_map", 11),
             (Category::StaleArtifacts, "stale_artifacts", 11),
             (Category::LockMismatch, "lock_mismatch", 12),
@@ -1791,6 +1804,7 @@ mod tests {
             (Stage::Evidence, "evidence"),
             (Stage::Verify, "verify"),
             (Stage::Watch, "watch"),
+            (Stage::Format, "format"),
             (Stage::Debug, "debug"),
         ];
         assert_eq!(cases.map(|(stage, _)| stage), Stage::ALL);

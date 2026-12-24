@@ -23,17 +23,17 @@ Three commands also write files with schemas of their own. `foundry-artifact --o
 
 ### Command envelope (`barchan.diagnostic/1`)
 
-Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`, `debug`, `workspace`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
+Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`, `fmt`, `debug`, `workspace`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
 
 | Field | Type | Always present | Description |
 | --- | --- | --- | --- |
 | `schema` | string | yes | Always `"barchan.diagnostic/1"`. |
-| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"client-test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, `"compat"`, `"compat-replay"`, `"debug"`, `"workspace"`, or `"cli"` on CLI parse error). |
+| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"client-test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, `"compat"`, `"compat-replay"`, `"fmt"`, `"debug"`, `"workspace"`, or `"cli"` on CLI parse error). |
 | `ok` | boolean | yes | `true` on success, `false` on failure. |
 | `exit_code` | integer | yes | Process exit code (`0` when `ok` is `true`, otherwise one of the [codes below](#categories-and-exit-codes)). |
 | `verification_layer` | object | yes | Which verification layers actually ran; see [Verification layer](#verification-layer). |
 | `tools` | object | yes | Pinned tool versions (`barchan`, `rattle_revision`, `solc`, `anvil`, `bazel`). |
-| `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `evidence`, `verify`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `check`, `trace`, `foundry-artifact`, `diff`, `replay`, `compat-replay`, `debug`, `workspace`, or errors before a target is resolved). |
+| `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `evidence`, `verify`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `check`, `trace`, `foundry-artifact`, `diff`, `replay`, `compat-replay`, `fmt`, `debug`, `workspace`, or errors before a target is resolved). |
 | `result` | object or `null` | yes | Command-specific structured result when `ok` is `true`; `null` on failure. |
 | `diagnostic` | object or `null` | yes | Structured error object when `ok` is `false`; `null` on success. |
 
@@ -51,8 +51,8 @@ Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, 
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `category` | string | One of the 18 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
-| `stage` | string | One of the 19 pipeline stages in [Pipeline stages](#pipeline-stages). |
+| `category` | string | One of the 19 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
+| `stage` | string | One of the 20 pipeline stages in [Pipeline stages](#pipeline-stages). |
 | `message` | string | Concise summary of the failure. |
 | `location` | object or `null` | `{ "file": string, "line": integer|null, "column": integer|null }` (1-indexed line and column when known). Staged paths such as `gen/project/<name>/` are stripped so `file` names the author's own file. For a workspace member that uses a library's crate, a staged path is relative to the workspace root, such as `libs/limits/src/lib.rt`. |
 | `related` | array | Other places that take part in the failure, most relevant first: `{ "location", "message" }`, with `location` as above. Empty if none is known. |
@@ -69,6 +69,7 @@ Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, 
 | `status` | `{ "project", "status", "dir", "proof_status", "changed_inputs": string[] }`, and `outdated` or `unproved` where [they apply](#artifact-status-semantics) |
 | `build`, `translate` | `{ "crate", "target", "dir", "functions": [{ "signature", "selector" }], "creation_len", "runtime_len" }` |
 | `build`, `translate --program` of a program | The same with `name` as `crate`, plus `{ "contract", "proof_status", "coverage" }` |
+| `fmt` | `{ "files", "changed", "check" }`: how many files were read, the paths that changed or would change, and whether `--check` was given. `diagnostic.details` holds the same on failure |
 | `check` | `{ "name", "contract", "linearization", "storage", "endpoints", "constructor", "functions", "coverage" }`, as `build.json` records them. Each entry of `functions` has the digest of its text (`sha256`) and of its meaning (`meaning_sha256`). With `--layout` there is also `upgrade` |
 | `trace` of a function | `{ "build", "kind": "function", "implementation", "file_sha256", "proof": "unproved", "reached_from", "calls", "source" }`; see [Trace](#trace) |
 | `trace` of an item | `{ "build", "kind": "item", "crate", "mir_sha256", "proof", "reached_from" }`; see [Trace](#trace) |
@@ -180,6 +181,7 @@ Every process exit code below and every `diagnostic.category` value is stable:
 | `3` | `toolchain_config` | Toolchain setup, submodule checkout, `rattle/setup.bazelrc`, or Bazel module preflight failed, or Bazel could not compile the Rattle tools. |
 | `4` | `syntax_error` | Lexing, parsing or type-checking failed on Rattle source, `CONTRACT` declarations, or JSON input. |
 | `4` | `program_error` | A `.barchan` program does not compile. `location` names the file, line and column, and `cause` includes the notes. |
+| `4` | `unformatted` | `barchan fmt --check` found files that `barchan fmt` would change. `cause` lists them, one per line. |
 | `4` | `config_error` | Contract configuration, declaration resolution, manifest validation or test input files (`ORACLE`, `VECTORS`, `SCENARIOS`, `SETS`) are invalid, or an input that a command names (a project, an artifact directory, an export, an evidence bundle, a suite or a replay file) is missing or is not what the command reads. |
 | `5` | `proof_failure` | Rattle source proof, verdict MIR binding or proof-provider check failed. |
 | `5` | `guard_proof_failure` | Generated Rattle guard proof failed because the EVM guard admits inputs outside the source function's `requires` precondition. |
@@ -194,7 +196,7 @@ Every process exit code below and every `diagnostic.category` value is stable:
 
 ## Pipeline stages
 
-Every `diagnostic.stage` names one of 19 `snake_case` stages matching [`src/diagnostics.rs`](../src/diagnostics.rs) and the pipeline in [`docs/architecture.md`](architecture.md#the-pipeline):
+Every `diagnostic.stage` names one of 20 `snake_case` stages matching [`src/diagnostics.rs`](../src/diagnostics.rs) and the pipeline in [`docs/architecture.md`](architecture.md#the-pipeline):
 
 | Stage | Description |
 | --- | --- |
@@ -216,6 +218,7 @@ Every `diagnostic.stage` names one of 19 `snake_case` stages matching [`src/diag
 | `evidence` | Packaging a current proved build into a portable evidence bundle (`barchan evidence`). |
 | `verify` | Independently reproducing and verifying claims from committed sources and evidence (`barchan verify`). |
 | `watch` | Capturing snapshots and waiting for edits in `barchan watch`. |
+| `format` | [Laying out source files](editor.md#format-source-files) (`barchan fmt`). |
 | `debug` | Matching a trace with builds and their sources (`barchan debug`). |
 
 ## Artifact status semantics

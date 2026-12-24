@@ -5,12 +5,14 @@
 #   scripts/setup-toolchain.sh             # solc, Bazel and Foundry (anvil, forge, cast)
 #   scripts/setup-toolchain.sh --evm-only  # only pinned solc and Anvil (no Bazel or setup.bazelrc)
 #   scripts/setup-toolchain.sh --rattle    # also bootstrap the pinned Rattle compiler (32 GiB; 84 min on
-#                                          # 28 cores, 4 to 6 hours on 12), or reuse a cached one
+#                                          # 28 cores, 4 to 6 hours on 12), or reuse a cached one, and
+#                                          # build Rattle's source formatter for `barchan fmt`
 #   scripts/setup-toolchain.sh --lean      # also the Lean release pinned in verification/lean-toolchain
 #   scripts/setup-toolchain.sh --only TOOL # install/recover only TOOL (repeatable or comma-separated:
-#                                          # solc, bazel, foundry, anvil, forge, cast, bazelrc, rattle, lean)
+#                                          # solc, bazel, foundry, anvil, forge, cast, bazelrc, rattle,
+#                                          # rattle-format, lean)
 #   scripts/setup-toolchain.sh --install DIR
-#                                          # install a standalone prefix (alias --prefix DIR) with
+#                                          # install everything into a standalone prefix (alias --prefix DIR):
 #                                          # barchan, pinned tools, rattle/, vendor/rattle/,
 #                                          # verification/, examples/foundry-first-contract/ and env.sh
 #   scripts/setup-toolchain.sh --info      # show prerequisites, pinned versions and resource expectations
@@ -59,6 +61,7 @@ want_forge=false
 want_cast=false
 want_bazelrc=false
 want_rattle=false
+want_format=false
 want_lean=false
 
 select_only() {
@@ -87,9 +90,10 @@ select_only() {
       cast) want_cast=true ;;
       bazelrc) want_bazelrc=true ;;
       rattle) want_rattle=true ;;
+      rattle-format) want_format=true ;;
       lean) want_lean=true ;;
       *)
-        echo "setup-toolchain: unknown tool '$item' for --only (expected: solc, bazel, foundry, anvil, forge, cast, bazelrc, rattle, lean)" >&2
+        echo "setup-toolchain: unknown tool '$item' for --only (expected: solc, bazel, foundry, anvil, forge, cast, bazelrc, rattle, rattle-format, lean)" >&2
         usage >&2
         exit 2
         ;;
@@ -176,8 +180,8 @@ Bootstrap resources and time:
 
 Targeted recovery:
   --only <tool>   Verify or restore only selected tool(s) without touching others
-                  (solc, bazel, foundry, anvil, forge, cast, bazelrc, rattle, lean;
-                  repeatable or comma-separated)
+                  (solc, bazel, foundry, anvil, forge, cast, bazelrc, rattle,
+                  rattle-format, lean; repeatable or comma-separated)
 EOF
 }
 
@@ -193,6 +197,9 @@ env_lines() {
   printf 'export BARCHAN_FORGE=%q\n' "$bin/forge"
   if [ -x "$bin/cast" ]; then
     printf 'export BARCHAN_CAST=%q\n' "$bin/cast"
+  fi
+  if [ -x "$bin/rattle-format" ]; then
+    printf 'export BARCHAN_FORMATTER=%q\n' "$bin/rattle-format"
   fi
   printf 'export BARCHAN_MODULE=%q\n' "$root/rattle"
 }
@@ -211,13 +218,15 @@ elif ! $only_mode; then
   want_bazelrc=true
   if [ -n "$install_prefix" ]; then
     want_rattle=true
+    want_format=true
     want_lean=true
   else
     want_rattle=$with_rattle
+    want_format=$with_rattle
     want_lean=$with_lean
   fi
 else
-  if $with_rattle; then want_rattle=true; fi
+  if $with_rattle; then want_rattle=true; want_format=true; fi
   if $with_lean; then want_lean=true; fi
 fi
 
@@ -423,6 +432,39 @@ if $want_rattle; then
   fi
 fi
 
+# Rattle's own source formatter (RFC 0031), which it publishes only as a Bazel target. Building it needs the
+# compiler, and shares the disk cache of `barchan build`.
+if $want_format; then
+  format_stamp=$tc/rattle-format-revision
+  format_ok() {
+    local probe status=0
+    [ -x "$bin/rattle-format" ] || return 1
+    probe=$(mktemp -d)
+    echo 'fn f(x:u8)->u8{x}' > "$probe/f.rt"
+    "$bin/rattle-format" "$probe/f.rt" 2> /dev/null && [ "$(head -n 1 "$probe/f.rt")" = "fn f(x: u8) -> u8 {" ] || status=1
+    rm -f "$probe/f.rt"
+    rmdir "$probe"
+    return "$status"
+  }
+  if [ "$(cat "$format_stamp" 2> /dev/null)" != "$RATTLE_REVISION" ] || ! format_ok; then
+    [ -x "$root/vendor/rattle/rattle/build/rattle" ] || die "the formatter needs Rattle; run scripts/setup-toolchain.sh --rattle"
+    { [ -x "$bin/bazel" ] && [ -f "$root/rattle/setup.bazelrc" ]; } ||
+      die "the formatter needs Bazel; run scripts/setup-toolchain.sh --only bazel,bazelrc,rattle-format"
+    target=@rattle//tools/format/cli:rattle_format
+    options=(--disk_cache="${BARCHAN_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/barchan/bazel-cache}" --symlink_prefix=/)
+    (cd "$root/rattle" && "$bin/bazel" build "${options[@]}" "$target" >&2) || die "could not build Rattle's formatter"
+    built=$(cd "$root/rattle" && "$bin/bazel" cquery "${options[@]}" --output=files "$target" 2> /dev/null) ||
+      die "could not find Rattle's formatter"
+    base=$(cd "$root/rattle" && "$bin/bazel" info execution_root 2> /dev/null)
+    part=$(mktemp "$bin/rattle-format.XXXXXX")
+    cp "$base/$built" "$part"
+    chmod 755 "$part"
+    mv "$part" "$bin/rattle-format"
+    format_ok || die "unexpected rattle-format"
+    echo "$RATTLE_REVISION" > "$format_stamp"
+  fi
+fi
+
 install_standalone() {
   local prefix=$1
   mkdir -p "$prefix"
@@ -451,7 +493,7 @@ install_standalone() {
   install -m 0755 "$root/target/release/barchan" "$prefix/bin/barchan"
 
   local tool
-  for tool in "solc-$SOLC_VERSION" bazel anvil forge cast; do
+  for tool in "solc-$SOLC_VERSION" bazel anvil forge cast rattle-format; do
     if [ -x "$bin/$tool" ]; then
       install -m 0755 "$bin/$tool" "$prefix/.toolchain/bin/$tool"
     fi
@@ -577,7 +619,8 @@ install_standalone() {
     # shellcheck disable=SC2016 # $PATH expands when sourced.
     printf 'export PATH=%q:%q:"$PATH"\n' "$prefix/bin" "$prefix/.toolchain/bin"
     local var
-    for var in "SOLC solc-$SOLC_VERSION" "BAZEL bazel" "ANVIL anvil" "FORGE forge" "CAST cast"; do
+    for var in "SOLC solc-$SOLC_VERSION" "BAZEL bazel" "ANVIL anvil" "FORGE forge" "CAST cast" \
+      "FORMATTER rattle-format"; do
       tool=$prefix/.toolchain/bin/${var#* }
       if [ -x "$tool" ]; then printf 'export BARCHAN_%s=%q\n' "${var% *}" "$tool"; fi
     done

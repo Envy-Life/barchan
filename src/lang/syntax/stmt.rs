@@ -1,7 +1,7 @@
 //! Statements and blocks.
 
-use super::Parser;
 use super::token::{Keyword, Punct, Tok};
+use super::{Parser, Role};
 use crate::lang::ast::{BinOp, Binding, Block, Catch, CatchKind, Expr, ExprKind, Name, Stmt, StmtKind, Try};
 use crate::lang::source::Diag;
 
@@ -30,6 +30,7 @@ fn compound_op(tok: &Tok) -> Option<BinOp> {
 impl Parser<'_> {
     pub(super) fn block(&mut self) -> Result<Block, Diag> {
         self.nested(|p| {
+            p.mark(Role::Block);
             let open = p.expect(Punct::LBrace)?;
             let mut stmts = vec![];
             while !p.is(Punct::RBrace) {
@@ -44,6 +45,7 @@ impl Parser<'_> {
     }
 
     fn stmt(&mut self) -> Result<Stmt, Diag> {
+        self.mark(Role::Start);
         let start = self.span();
         let kind = match *self.peek() {
             Tok::Keyword(Keyword::Let) => self.let_stmt()?,

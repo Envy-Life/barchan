@@ -10,6 +10,8 @@ mod stmt;
 mod tests;
 mod token;
 
+use std::ops::Range;
+
 use super::ast::{File, Name};
 use super::source::{Diag, Span};
 use token::{Keyword, Punct, Tok, Token, lex};
@@ -19,15 +21,44 @@ use token::{Keyword, Punct, Tok, Token, lex};
 const MAX_DEPTH: usize = 128;
 
 /// Parses the text of source file `file`.
-pub(crate) fn parse(file: u32, text: &str) -> Result<File, Diag> {
+pub fn parse(file: u32, text: &str) -> Result<File, Diag> {
+    read(file, text).map(|(file, _)| file)
+}
+
+/// What a token begins, for `lang::format`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Role {
+    /// A statement, or a declaration at any level.
+    Start,
+    /// A `{` around statements or declarations.
+    Block,
+    Inner,
+}
+
+/// The tokens of a file that parses.
+pub(super) struct Layout {
+    pub tokens: Vec<(Range<usize>, Role)>,
+}
+
+pub(super) fn layout(text: &str) -> Result<Layout, Diag> {
+    let (_, parser) = read(0, text)?;
+    let mut tokens: Vec<_> =
+        parser.tokens.iter().map(|t| (t.span.start as usize..t.span.end as usize, Role::Inner)).collect();
+    parser.roles.iter().for_each(|(at, role)| tokens[*at].1 = *role);
+    // `Tok::End` is no token of the file.
+    tokens.pop();
+    Ok(Layout { tokens })
+}
+
+fn read(file: u32, text: &str) -> Result<(File, Parser<'_>), Diag> {
     let (tokens, lex_error) = lex(file, text);
     let end = tokens.last().expect("the lexer ends with a token").span.start;
-    let mut parser = Parser { text, tokens, at: 0, depth: 0, bare_structs: true };
+    let mut parser = Parser { text, tokens, at: 0, depth: 0, bare_structs: true, roles: vec![] };
     match (parser.file(), lex_error) {
         // The parser ran into the place where the lexer stopped, so the lexer knows the cause.
         (Err(diag), Some(lex_error)) if diag.span.start >= end => Err(lex_error),
         (Err(diag), _) | (Ok(_), Some(diag)) => Err(diag),
-        (Ok(file), None) => Ok(file),
+        (Ok(file), None) => Ok((file, parser)),
     }
 }
 
@@ -58,6 +89,8 @@ struct Parser<'a> {
     depth: usize,
     /// Whether `name {` starts a struct literal. In the head of an `if`, `while` or `for` it starts the body instead.
     bare_structs: bool,
+    /// The tokens that begin something, by index.
+    roles: Vec<(usize, Role)>,
 }
 
 impl From<Keyword> for Tok {
@@ -99,6 +132,11 @@ impl Parser<'_> {
         let span = self.span();
         self.at = (self.at + 1).min(self.tokens.len() - 1);
         span
+    }
+
+    /// Notes what the next token begins.
+    fn mark(&mut self, role: Role) {
+        self.roles.push((self.at, role));
     }
 
     fn is(&self, tok: impl Into<Tok>) -> bool {

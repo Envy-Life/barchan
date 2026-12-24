@@ -27,6 +27,7 @@ use barchan::diff::r#gen::InputMode;
 use barchan::diff::repro::Reproducer;
 use barchan::evmtest::ArtifactSet;
 use barchan::evmtest::plan::{self as word_plan, HostRows};
+use barchan::format::{self, LayoutChanged, Outcome};
 use barchan::guard::{self, EarlyGuard, ProvedGuard};
 use barchan::inputs::{self, digest};
 use barchan::lang::{self, publish};
@@ -40,7 +41,7 @@ use barchan::test_files::TestFiles;
 use barchan::timings::Timings;
 use barchan::tools::bazel::{self, Bazel, BuildFailure, CrateDir, DiskCache, OutputGroups, TempOutputBase};
 use barchan::tools::solc::{self, Profile};
-use barchan::tools::{Tool, anvil, forge};
+use barchan::tools::{Tool, anvil, forge, formatter};
 use barchan::vectors::Vectors;
 use barchan::verify::{self, ClaimStatus, DeploymentTarget, EvidenceOptions, VerifyOptions};
 use barchan::watch::{self, Snapshot, StatCache, WatchConfig, WatchTarget};
@@ -81,12 +82,27 @@ struct Tools {
     anvil: Option<PathBuf>,
     #[arg(long, env = "BARCHAN_FORGE")]
     forge: Option<PathBuf>,
+    #[command(flatten)]
+    formatter: FormatterArg,
     /// Compiler `rattle/` Bazel module for standalone author projects (auto-discovered when omitted).
     #[arg(long, env = "BARCHAN_MODULE")]
     module: Option<PathBuf>,
     /// Optional isolated Bazel `--output_base` directory (for clean-build checks without touching the warm cache).
     #[arg(long, env = "BARCHAN_BAZEL_OUTPUT_BASE")]
     bazel_output_base: Option<PathBuf>,
+}
+
+#[derive(Args, Clone)]
+struct FormatterArg {
+    /// Rattle's source formatter, which `scripts/setup-toolchain.sh --rattle` builds.
+    #[arg(long, env = "BARCHAN_FORMATTER")]
+    formatter: Option<PathBuf>,
+}
+
+impl FormatterArg {
+    fn path(&self) -> PathBuf {
+        Tool::Formatter.resolve(self.formatter.as_deref())
+    }
 }
 
 impl Tools {
@@ -465,6 +481,17 @@ enum Cmd {
         #[arg(long)]
         max_runs: Option<u64>,
     },
+    /// Lay out `.rt`, `.barchan` and `CONTRACT` files in place (RFC 0031). Each keeps its tokens and comments.
+    Fmt {
+        /// Files, or directories to search for such files. Defaults to the current directory.
+        #[arg(default_value = ".")]
+        paths: Vec<PathBuf>,
+        /// Write nothing, and fail if a file is not laid out.
+        #[arg(long)]
+        check: bool,
+        #[command(flatten)]
+        formatter: FormatterArg,
+    },
     /// Translate a MIR export to out/<crate>/. Does NOT check a Rattle proof: build.json says so.
     Translate {
         /// The adapter's export of a crate.
@@ -772,6 +799,7 @@ fn command_name(cmd: &Cmd) -> &'static str {
         Cmd::Check { .. } => "check",
         Cmd::Trace { .. } => "trace",
         Cmd::Watch { .. } => "watch",
+        Cmd::Fmt { .. } => "fmt",
         Cmd::Translate { .. } => "translate",
         Cmd::TestArtifacts { .. } => "test-artifacts",
         Cmd::TestDeployments { .. } => "test-deployments",
@@ -876,6 +904,7 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
         }
         Cmd::Verify(args) => run_verify(&args, format),
         Cmd::Watch { .. } => unreachable!("watch is handled in main"),
+        Cmd::Fmt { paths, check, formatter } => run_fmt(&paths, check, &formatter.path(), format),
         Cmd::Check { dir, layout } => program::check(&dir, layout.as_deref(), format),
         Cmd::Trace { artifact_dir, function, source, solc } => {
             let solc = Tool::Solc.resolve(solc.as_deref());
@@ -1085,6 +1114,52 @@ fn run_init(dir: &Path, name: Option<&str>, format: OutputFormat) -> CmdResult {
             Err(CommandFailure::new(Stage::Init, err, None))
         }
     }
+}
+
+fn run_fmt(paths: &[PathBuf], check: bool, program: &Path, output: OutputFormat) -> CmdResult {
+    let files = format::collect(paths).at_stage(Stage::Format)?;
+    let mut changed: Vec<String> = vec![];
+    let mut failures: Vec<anyhow::Error> = vec![];
+    // One unreadable file must not hide the state of the others.
+    for file in &files {
+        match format::format_file(file, check, program) {
+            Ok(Outcome::Unchanged) => {}
+            Ok(Outcome::Changed) => changed.push(file.display().to_string()),
+            Err(e) => failures.push(e),
+        }
+    }
+    if output == OutputFormat::Human {
+        for file in &changed {
+            println!("{} {file}", if check { "would format" } else { "formatted" });
+        }
+    }
+    let result = json!({ "files": files.len(), "changed": changed, "check": check });
+    if let Some(first) = failures.first() {
+        let cause: Vec<String> = failures.iter().map(|e| format!("{e:#}")).collect();
+        let mut diag = diagnostics::classify_error(Stage::Format, first);
+        if failures.iter().any(|e| e.is::<LayoutChanged>()) {
+            diag.category = Category::InternalError;
+            diag.next_action = "Report the file and `barchan doctor`'s output.".to_owned();
+        } else if diag.category == Category::SyntaxError && first.chain().any(|e| e.is::<io::Error>()) {
+            diag.category = Category::InternalError;
+            diag.next_action = "Check that the path exists and can be read and written.".to_owned();
+        }
+        diag.message = format!("{} of {} files could not be formatted and are unchanged", cause.len(), files.len());
+        diag.cause = cause.join("\n");
+        return Err(CommandFailure::from_diag(diag.with_details(Some(result)), None));
+    }
+    if check && !changed.is_empty() {
+        let diag = Diagnostic::new(
+            Category::Unformatted,
+            Stage::Format,
+            format!("{} of {} files are not laid out", changed.len(), files.len()),
+            "Run `barchan fmt` on the listed files.",
+        )
+        .with_cause(changed.join("\n"))
+        .with_details(Some(result));
+        return Err(CommandFailure::from_diag(diag, None));
+    }
+    Ok(CommandSuccess { verification_layer: VerificationLayer::none(), artifacts: None, result })
 }
 
 /// Computes current artifact status for either a standalone project or an in-repo crate, without mutating disk.
@@ -3007,6 +3082,7 @@ fn run_doctor(tools: &Tools, format: OutputFormat) -> CmdResult {
     let solc_path = tools.solc_path();
     let anvil_path = tools.anvil_path();
     let forge_path = tools.forge_path();
+    let formatter_path = tools.formatter.path();
     let bazel_path = tools.bazel_path();
     let bazel = Bazel::new(module.clone(), bazel_path.clone());
     let bazel_version = bazel.pinned_version();
@@ -3014,11 +3090,12 @@ fn run_doctor(tools: &Tools, format: OutputFormat) -> CmdResult {
     let install_prefix = bazel::module_install_prefix(&module);
 
     // Run subprocess version/git checks in parallel so doctor latency is max(checks) rather than sum.
-    let (revision, solc_res, anvil_res, forge_res, bazel_res) = std::thread::scope(|s| {
+    let (revision, solc_res, anvil_res, forge_res, bazel_res, formatter_res) = std::thread::scope(|s| {
         let solc_h = s.spawn(|| solc::check_version(&solc_path));
         let anvil_h = s.spawn(|| anvil::check_version(&anvil_path));
         let forge_h = s.spawn(|| forge::check_version(&forge_path));
         let bazel_h = s.spawn(|| bazel::check_version(&bazel_path, &bazel_version));
+        let formatter_h = s.spawn(|| formatter::check(&formatter_path));
         let revision = bazel.rattle_revision();
         (
             revision,
@@ -3026,6 +3103,7 @@ fn run_doctor(tools: &Tools, format: OutputFormat) -> CmdResult {
             anvil_h.join().expect("anvil check thread"),
             forge_h.join().expect("forge check thread"),
             bazel_h.join().expect("bazel check thread"),
+            formatter_h.join().expect("formatter check thread"),
         )
     });
 
@@ -3093,6 +3171,11 @@ fn run_doctor(tools: &Tools, format: OutputFormat) -> CmdResult {
             "scripts/setup-toolchain.sh --only foundry",
         ),
         DoctorCheck::tool(format!("bazel is {bazel_version}"), bazel_res, "scripts/setup-toolchain.sh --only bazel"),
+        DoctorCheck::tool(
+            "Rattle's formatter lays out source",
+            formatter_res,
+            "scripts/setup-toolchain.sh --only rattle-format",
+        ),
     ];
 
     let mut failed = 0usize;
@@ -3171,6 +3254,7 @@ mod tests {
             bazel: Some(PathBuf::from("/nonexistent/bazel")),
             anvil: Some(PathBuf::from("/nonexistent/anvil")),
             forge: Some(PathBuf::from("/nonexistent/forge")),
+            formatter: FormatterArg { formatter: Some(PathBuf::from("/nonexistent/rattle-format")) },
             module: Some(prefix_mod),
             bazel_output_base: None,
         };
