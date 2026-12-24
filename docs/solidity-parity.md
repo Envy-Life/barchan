@@ -24,9 +24,9 @@ Freeze which cases are mandatory before scoring. A capability is **matched** whe
 
 When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-rfc) and include its ID in the title. Define the end-to-end outcome, the three milestones below and the evidence needed to close the branch. Keep milestones independently testable and update their status in that RFC. Leave implementation order and PR boundaries to the agents.
 
-Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md), [0034 DATA](rfcs/0034-data.md) and [0035 EVM](rfcs/0035-evm.md). LIB has no RFC yet.
+Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md), [0034 DATA](rfcs/0034-data.md), [0035 EVM](rfcs/0035-evm.md) and [0036 LIB](rfcs/0036-lib.md).
 
-**Where parity stands.** LANG, DATA, EVM, PROOF and GAS are implemented, with the open points that their RFCs list. DX is proposed. Every mandatory [gas target](rfc-0032-findings.md) is met. 93 of 97 mandatory cases match. The other four are the ERC-1155 contract, which programs have everything for but which is not written. The ERC-721, the ERC-4626 vault and the router are [programs of the suite](../compat/cases/applications/), and what is left of LIB is to publish them as libraries.
+**Where parity stands.** LANG, DATA, EVM, PROOF and GAS are implemented, with the open points that their RFCs list. DX is proposed. Every mandatory [gas target](rfc-0032-findings.md) is met. 93 of 97 mandatory cases match. The four missing cases exercise ERC-1155 transfers. LIB also turns the existing [application fixtures](../compat/cases/applications/) into reusable components.
 
 ### LANG · Language and contract authoring
 
@@ -86,7 +86,7 @@ Own the independent reference suite. Other branches can add cases without defini
 
 ### LIB · Reusable libraries and applications
 
-Use applications to expose missing features early. Select reference implementations and fix their behavior before porting them.
+[RFC 0036](rfcs/0036-lib.md) starts with the [multi-asset token](../compat/cases/applications/multi-asset.barchan). Require the compatibility suite and independent consumer projects to use the same library sources.
 
 - **LIB1 · Fungible assets.** Package reusable arithmetic, authorization and [ERC-20](https://eips.ethereum.org/EIPS/eip-20) components. Include metadata, allowance handling and a managed supply example. Run one shared test suite across two independently configured tokens.
 - **LIB2 · Collectibles and batches.** Implement [ERC-721](https://eips.ethereum.org/EIPS/eip-721) and [ERC-1155](https://eips.ethereum.org/EIPS/eip-1155) contracts. Exercise dynamic data, receiver callbacks, rejection and atomic batch rollback with Solidity peers.
@@ -101,7 +101,7 @@ Start with **COMPAT** and **LANG** so the reference tests and the type system ev
 | DATA | Derive encoding and layout vectors from Solidity. | Agree on type identities with LANG1 before exposing new ABI types. |
 | EVM | Model call context and build Solidity peers. | DATA1 for typed errors, DATA2 for dynamic replies, DATA3 for the upgrade exercise. |
 | PROOF | Define the theorem domains and rejection cases for new shapes. | LANG and DATA semantics for each family, then concrete EVM behavior and GAS artifacts for composed proofs. |
-| LIB | Extract existing token behavior and write shared client tests. | LANG3 for reusable packages, DATA2 and EVM2 for receiver hooks and the final router. |
+| LIB | Complete ERC-1155 transfers and exercise the existing components from standalone projects. | Recheck GAS against the library builds and reconcile the vault reference with PROOF3. |
 
 Agree on type and artifact identities, fixture inputs, profile names and evidence labels wherever branches meet. Work against small fixtures until the upstream behavior lands. A dependency gates the affected acceptance test, never an entire unrelated branch.
 
