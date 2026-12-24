@@ -1,0 +1,18 @@
+//! Word profile function: calls and u128.
+
+#[total]
+pub fn half(x: u128) -> u128
+    requires { x < 1000 }
+    ensures { result ≡ x / 2 }
+{
+    x / 2
+}
+
+#[total]
+pub fn scale(x: u128, y: u128) -> (u128, u128)
+    requires { x < 2000 }
+    ensures { result.0 ≡ x / 2 }
+    ensures { result.1 ≡ y + 1 }
+{
+    (half(x), y - 1)
+}

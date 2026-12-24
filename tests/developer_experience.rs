@@ -2,7 +2,8 @@
 //! artifact freshness (`status`), toolchain diagnostics (`doctor`), unchecked translation (`translate`),
 //! CLI usage errors, and structured configuration/syntax diagnostics with artifact preservation.
 //!
-//! Runs in fast CI (`cargo test --locked`) without Rattle, Bazel, `solc`, or Anvil.
+//! Runs in fast CI (`cargo test --locked`) without Rattle, Bazel, `solc`, or Anvil, except for the ignored tests of
+//! RFC 0031's client tests and failed first edit.
 
 mod common;
 
@@ -10,6 +11,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -23,8 +27,16 @@ use barchan::tools::{anvil, forge, solc};
 const BIN: &str = env!("CARGO_BIN_EXE_barchan");
 const MOCK_BAZEL_VERSION: &str = "9.3.1";
 const MOCK_COMPILER_HASH: &str = "178810e5606b0129";
-const SCAFFOLD_FILES: [&str; 6] =
-    ["barchan.json", "src/lib.rt", "proofs/Lib.antt", "ORACLE", ".gitignore", "README.md"];
+const SCAFFOLD_FILES: [&str; 8] = [
+    "barchan.json",
+    "src/lib.rt",
+    "proofs/Lib.antt",
+    "ORACLE",
+    ".gitignore",
+    "README.md",
+    "foundry.toml",
+    "test/Increment.t.sol",
+];
 
 /// Builds a `Command` for `barchan` with all `BARCHAN_*` environment variables cleared so the
 /// host environment never leaks into tools-free tests.
@@ -76,6 +88,10 @@ fn snapshot_dir(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 /// Publishes a synthetic `proved` artifact directory under `<proj>/out/counter/` matching the
 /// project's current source inputs, using `common::fake_solc` and `tests/fixtures/real-counter.txt`.
 fn publish_proved_counter(proj: &Path, solc_path: &Path) -> PathBuf {
+    publish_counter(proj, solc_path, artifacts::PROVED)
+}
+
+fn publish_counter(proj: &Path, solc_path: &Path, proof_status: &str) -> PathBuf {
     let manifest = ProjectManifest::load(proj).unwrap();
     let export_text = common::text("real-counter");
     let parsed = export::parse(&export_text).unwrap();
@@ -87,7 +103,7 @@ fn publish_proved_counter(proj: &Path, solc_path: &Path) -> PathBuf {
         out_root: &out_root,
         solc: solc_path,
         profile: solc::Profile::Default,
-        proof: json!({ "status": artifacts::PROVED }),
+        proof: json!({ "status": proof_status }),
         inputs,
     };
     artifacts::build(&opts, None).unwrap().dir
@@ -303,6 +319,7 @@ fn status_reports_absent_current_and_stale_without_mutating_artifacts() {
     let stdout = String::from_utf8_lossy(&stale_human.stdout);
     assert!(stdout.contains("stale"), "stdout:\n{stdout}");
     assert!(stdout.contains("src/lib.rt"), "stdout:\n{stdout}");
+    assert!(stdout.contains("(the published build, not these sources)"), "stdout:\n{stdout}");
 
     assert_eq!(snapshot_dir(&artifact_dir), before, "status must never mutate published artifacts");
 }
@@ -390,7 +407,7 @@ fn doctor_diagnoses_missing_and_mismatched_tools_in_human_and_json() {
 
     // 3. All pinned tools present -> exit 0, `ok == true`, no verification layer claimed.
     let ok_out = run_doctor("json", &mock.solc_ok);
-    assert_eq!(ok_out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&ok_out.stderr));
+    assert_eq!(ok_out.status.code(), Some(0), "stdout: {}", String::from_utf8_lossy(&ok_out.stdout));
     let body = parse_json(&ok_out);
     assert_eq!(body["ok"], true);
     assert_eq!(body["verification_layer"]["checked_build"], false);
@@ -418,7 +435,7 @@ fn translate_preserves_unchecked_layer_and_rejects_missing_solc_structured() {
         ])
         .output()
         .unwrap();
-    assert_eq!(ok_out.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&ok_out.stderr));
+    assert_eq!(ok_out.status.code(), Some(0), "stdout: {}", String::from_utf8_lossy(&ok_out.stdout));
     let body = parse_json(&ok_out);
     assert_eq!(body["schema"], SCHEMA);
     assert_eq!(body["command"], "translate");
@@ -782,4 +799,531 @@ fn legacy_names_are_rejected_before_anything_is_written() {
     let report = parse_json(&out);
     let text = report.to_string();
     assert!(text.contains("RATTLE_EVM_SOLC -> BARCHAN_SOLC"), "{text}");
+}
+
+/// Runs `client-test` on `proj` and returns the exit code and report.
+fn client_test(proj: &Path, envs: &[(&str, &Path)]) -> (Option<i32>, Value) {
+    let mut cmd = cli();
+    cmd.args(["client-test", proj.to_str().unwrap(), "--format", "json"]).envs(envs.iter().copied());
+    let out = cmd.output().unwrap();
+    (out.status.code(), parse_json(&out))
+}
+
+/// RFC 0031: neither client tests nor a CI gate may accept a build of other sources, whatever Forge would say.
+#[test]
+fn client_tests_and_status_check_refuse_a_build_of_other_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("counter");
+    assert!(cli().args(["init", proj.to_str().unwrap()]).output().unwrap().status.success());
+    let forge_ran = tmp.path().join("forge-ran");
+    let forge = tmp.path().join("forge");
+    common::write_executable(&forge, &format!("#!/bin/sh\ntouch '{}'\n", forge_ran.display()));
+    let gate = || {
+        let out = cli().args(["status", "--check", proj.to_str().unwrap(), "--format", "json"]).output().unwrap();
+        (out.status.code(), parse_json(&out))
+    };
+    let refused = |status: &str, reason: &str| {
+        for (code, report) in [client_test(&proj, &[("BARCHAN_FORGE", &forge)]), gate()] {
+            assert_eq!(code, Some(11), "{report}");
+            assert_eq!(report["diagnostic"]["category"], "stale_artifacts");
+            assert_eq!(report["artifacts"]["status"], status);
+            assert_eq!(report["verification_layer"]["evm_test"], false);
+            assert!(report["result"].is_null());
+            let message = report["diagnostic"]["message"].as_str().unwrap();
+            assert!(message.contains(reason), "{message}");
+        }
+        assert!(!forge_ran.exists(), "forge must not run");
+    };
+
+    refused("absent", "there is no build");
+    // The step to take must lead to the artifacts that this command reads.
+    let out = tmp.path().join("elsewhere");
+    let out = out.to_str().unwrap();
+    let mut check = cli();
+    check.args(["status", "--check", proj.to_str().unwrap(), "--profile", "optimized", "--out", out]);
+    let report = parse_json(&check.args(["--format", "json"]).output().unwrap());
+    let next = report["diagnostic"]["next_action"].as_str().unwrap();
+    assert!(next.starts_with(&format!("Run `barchan build --profile optimized --out {out}`")), "{next}");
+    publish_proved_counter(&proj, &common::fake_solc(tmp.path()));
+    assert_eq!(gate().0, Some(0));
+
+    let source = proj.join("src/lib.rt");
+    let original = fs::read_to_string(&source).unwrap();
+    fs::write(&source, original.replace("    x + 1", "    x + 2")).unwrap();
+    refused("stale", "changed: src/lib.rt");
+
+    // Restoring the source restores the match. A tampered artifact breaks it again.
+    fs::write(&source, original).unwrap();
+    assert_eq!(gate().0, Some(0));
+    fs::write(proj.join("out/counter/creation.hex"), "0x00\n").unwrap();
+    refused("stale", "changed: creation.hex");
+
+    // No Solidity error is behind a missing file.
+    publish_proved_counter(&proj, &common::fake_solc(tmp.path()));
+    let config = proj.join("foundry.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::remove_file(&config).unwrap();
+    let (code, report) = client_test(&proj, &[("BARCHAN_FORGE", &forge)]);
+    assert_eq!(code, Some(8), "{report}");
+    assert!(report["diagnostic"]["next_action"].as_str().unwrap().starts_with("Add a `foundry.toml`"), "{report}");
+    fs::write(&config, text).unwrap();
+
+    // A translation matches its sources, but nothing proved it.
+    fs::remove_dir_all(proj.join("out")).unwrap();
+    publish_counter(&proj, &common::fake_solc(tmp.path()), "unchecked");
+    refused("current", "whose proof was not checked");
+}
+
+/// An edit while `status --check` reads the project may decide the answer, but the answer has to be one: exit 0 with a
+/// `current` report, or exit 11 with a `stale` one.
+#[test]
+fn status_check_reports_what_it_decided_on() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("counter");
+    assert!(cli().args(["init", proj.to_str().unwrap()]).output().unwrap().status.success());
+    publish_proved_counter(&proj, &common::fake_solc(tmp.path()));
+    let source = proj.join("src/lib.rt");
+    let original = fs::read_to_string(&source).unwrap();
+    // Each write replaces the file, so that no read sees half of one.
+    let write = |text: &str| {
+        fs::write(tmp.path().join("next"), text).unwrap();
+        fs::rename(tmp.path().join("next"), &source).unwrap();
+    };
+    let done = AtomicBool::new(false);
+    let mut seen = [0, 0];
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            // Bounded, so that a panic below can't leave this running.
+            let started = Instant::now();
+            while !done.load(Ordering::Relaxed) && started.elapsed() < Duration::from_secs(60) {
+                for text in [format!("{original}// edited\n"), original.clone()] {
+                    write(&text);
+                    thread::sleep(Duration::from_micros(300));
+                }
+            }
+        });
+        let mut wrong = vec![];
+        for _ in 0..150 {
+            let out = cli().args(["status", "--check", proj.to_str().unwrap(), "--format", "json"]).output().unwrap();
+            let (code, report) = (out.status.code(), parse_json(&out));
+            let expected = if code == Some(0) { "current" } else { "stale" };
+            seen[usize::from(code == Some(0))] += 1;
+            if report["artifacts"]["status"] != expected {
+                wrong.push(report);
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        assert!(wrong.is_empty(), "{} of 150, such as {:#}", wrong.len(), wrong[0]);
+    });
+    assert!(seen.iter().all(|n| *n > 0), "the edits must fall on both sides: {seen:?}");
+}
+
+/// The build proves and publishes the sources that it read. If they are not the author's any more, it says so.
+#[test]
+fn a_build_refuses_sources_that_change_meanwhile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("counter");
+    fs::create_dir(&proj).unwrap();
+    fs::write(proj.join("barchan.json"), r#"{ "schema": "barchan.project/1", "name": "counter" }"#).unwrap();
+    let source = proj.join("contract.barchan");
+    let program = "contract Counter {\n    fn get() external pure -> uint8 { return 1; }\n}\n";
+    let fake = common::fake_solc(tmp.path());
+    let solc = tmp.path().join("editing-solc");
+    let build = |then: &str| {
+        fs::write(&source, program).unwrap();
+        let script = format!("#!/bin/sh\n[ \"$1\" = --version ] || {{ {then}; }}\nexec '{}' \"$@\"\n", fake.display());
+        common::write_executable(&solc, &script);
+        let out = cli().env("BARCHAN_SOLC", &solc).arg("build").arg(&proj).args(["--format", "json"]).output().unwrap();
+        (out.status.code(), parse_json(&out))
+    };
+    let (code, report) = build("true");
+    assert_eq!((code, &report["artifacts"]["status"]), (Some(0), &json!("current")), "{report:#}");
+
+    let (code, report) = build(&format!("echo '// edited' >> '{}'", source.display()));
+    assert_eq!(code, Some(11), "{report:#}");
+    assert_eq!(report["diagnostic"]["category"], "stale_artifacts");
+    assert_eq!(report["artifacts"]["status"], "stale");
+    assert_eq!(report["artifacts"]["changed_inputs"], json!(["contract.barchan"]));
+    assert_eq!(report["artifacts"]["preserved"], false, "this run published it");
+    let message = report["diagnostic"]["message"].as_str().unwrap();
+    assert!(message.contains("changed during the build (contract.barchan)"), "{message}");
+}
+
+/// Sets the pinned tools that `client-test` needs.
+fn evm_tools(cmd: &mut Command) -> &mut Command {
+    for var in ["BARCHAN_SOLC", "BARCHAN_ANVIL", "BARCHAN_FORGE"] {
+        cmd.env(var, std::env::var_os(var).unwrap_or_else(|| panic!("set {var}")));
+    }
+    cmd
+}
+
+fn real_client_test(proj: &Path, args: &[&str]) -> (Option<i32>, Value) {
+    let mut cmd = cli();
+    let out = evm_tools(&mut cmd).arg("client-test").arg(proj).args(args).args(["--format", "json"]).output().unwrap();
+    (out.status.code(), parse_json(&out))
+}
+
+/// The scaffolded client tests on a real deployment of `x + 1`, and RFC 0031's repaired expectations against that
+/// same code: it still accepts 254.
+#[test]
+#[ignore = "needs the pinned solc, Anvil and Forge in BARCHAN_SOLC, BARCHAN_ANVIL and BARCHAN_FORGE"]
+fn scaffolded_client_tests_tell_one_increment_from_two() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("counter");
+    assert!(cli().args(["init", proj.to_str().unwrap()]).output().unwrap().status.success());
+    publish_proved_counter(&proj, &PathBuf::from(std::env::var_os("BARCHAN_SOLC").expect("set BARCHAN_SOLC")));
+
+    let (code, report) = real_client_test(&proj, &[]);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(report["result"]["passed"], 2);
+    assert_eq!(report["verification_layer"]["evm_test"], true);
+    assert_eq!(report["verification_layer"]["checked_build"], false);
+
+    let (code, report) = real_client_test(&proj, &["--constructor-args", "0x00"]);
+    assert_ne!(code, Some(0), "{report}");
+    assert!(report["diagnostic"]["message"].as_str().unwrap().contains("takes no arguments"), "{report}");
+
+    // Forge alone cannot tell whether `out/` is current, so it must not pass.
+    let mut forge = Command::new(std::env::var_os("BARCHAN_FORGE").unwrap());
+    forge.args(["test", "--offline", "--use"]).arg(std::env::var_os("BARCHAN_SOLC").unwrap()).current_dir(&proj);
+    let out = forge.env_remove("BARCHAN_ADDRESS").output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success() && text.contains("run these tests with `barchan client-test`"), "{text}");
+
+    let test = proj.join("test/Increment.t.sol");
+    let mut text = fs::read_to_string(&test).unwrap();
+    for (from, to) in [
+        ("expectReturn(0, 1);", "expectReturn(253, 254);"),
+        ("expectReturn(41, 42);", ""),
+        ("expectReturn(254, 255);", ""),
+        ("expectRevert(255);", "expectRevert(254);"),
+    ] {
+        assert_eq!(text.matches(from).count(), 1, "{from}");
+        text = text.replace(from, to);
+    }
+    fs::write(&test, &text).unwrap();
+    let (code, report) = real_client_test(&proj, &[]);
+    assert_eq!(code, Some(8), "{report}");
+    assert_eq!(report["diagnostic"]["category"], "test_failure");
+    let message = report["diagnostic"]["message"].as_str().unwrap();
+    assert!(message.contains("1 of 2") && message.contains("increment(254) should revert"), "{message}");
+
+    fs::write(&test, text.replace("expectRevert(254);", "expectRevert(254)")).unwrap();
+    let (code, report) = real_client_test(&proj, &[]);
+    assert_eq!(code, Some(8), "{report}");
+    assert!(report["diagnostic"]["message"].as_str().unwrap().contains("did not run"), "{report}");
+
+    // No test at all is not a pass.
+    fs::write(&test, "// SPDX-License-Identifier: UNLICENSED\npragma solidity 0.8.30;\n").unwrap();
+    let (code, report) = real_client_test(&proj, &[]);
+    assert_eq!(code, Some(8), "{report}");
+}
+
+/// A program has client tests too. This one's constructor takes an argument.
+#[test]
+#[ignore = "needs the pinned solc, Anvil and Forge in BARCHAN_SOLC, BARCHAN_ANVIL and BARCHAN_FORGE"]
+fn client_tests_deploy_a_program_with_its_constructor_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("offset");
+    assert!(cli().args(["init", proj.to_str().unwrap()]).output().unwrap().status.success());
+    for unused in ["src/lib.rt", "proofs/Lib.antt", "ORACLE"] {
+        fs::remove_file(proj.join(unused)).unwrap();
+    }
+    let manifest = json!({ "schema": "barchan.project/1", "name": "offset", "functions": [], "out": "out" });
+    fs::write(proj.join("barchan.json"), manifest.to_string()).unwrap();
+    let program = "contract Offset {
+    storage step: uint8;
+    constructor(by: uint8) { step = by; }
+    fn increment(x: uint8) external view -> uint8 { return x + step; }
+}
+";
+    fs::write(proj.join("contract.barchan"), program).unwrap();
+    let mut build = cli();
+    let out = evm_tools(&mut build).arg("build").arg(&proj).args(["--format", "json"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+
+    let (code, report) = real_client_test(&proj, &[]);
+    assert_ne!(code, Some(0), "{report}");
+    assert!(report["diagnostic"]["message"].as_str().unwrap().contains("give --constructor-args"), "{report}");
+    assert!(report["diagnostic"]["next_action"].as_str().unwrap().contains("--constructor-args HEX"), "{report}");
+    let (code, report) = real_client_test(&proj, &["--constructor-args", &format!("0x{:064x}", 1)]);
+    assert_eq!(code, Some(0), "{report}");
+    // The scaffolded expectations are for 1.
+    let (code, report) = real_client_test(&proj, &["--constructor-args", &format!("0x{:064x}", 2)]);
+    assert_eq!(code, Some(8), "{report}");
+
+    fs::write(proj.join("contract.barchan"), program.replace("x + step", "x + step + 1")).unwrap();
+    let (code, report) = real_client_test(&proj, &["--constructor-args", &format!("0x{:064x}", 1)]);
+    assert_eq!(code, Some(11), "{report}");
+}
+
+/// Forge's version and a passing report, after `then` has run in the project.
+fn passing_forge(path: &Path, then: &str) {
+    let script = format!(
+        r#"#!/bin/sh
+[ "$1" = --version ] && {{ echo "forge Version: 1.5.1-v1.5.1"; exit; }}
+echo '{{"test/A.t.sol:A":{{"test_results":{{"test_a()":{{"status":"Success"}}}}}}}}'
+{then}
+"#
+    );
+    common::write_executable(path, &script);
+}
+
+/// `client-test` with the pinned solc and Anvil and a script in Forge's place.
+fn client_test_with(proj: &Path, forge: &Path, args: &[&str]) -> (Option<i32>, Value) {
+    let mut cmd = cli();
+    evm_tools(&mut cmd)
+        .env("BARCHAN_FORGE", forge)
+        .envs([("FOUNDRY_MATCH_TEST", "none"), ("DAPP_TEST_FUZZ_RUNS", "1")]);
+    let out = cmd.arg("client-test").arg(proj).args(args).args(["--format", "json"]).output().unwrap();
+    (out.status.code(), parse_json(&out))
+}
+
+/// A pass must be about the current sources and the build that was deployed. Forge says "passed" in every case here.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn client_tests_refuse_what_changes_while_forge_runs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("counter");
+    assert!(cli().args(["init", proj.to_str().unwrap()]).output().unwrap().status.success());
+    let solc = PathBuf::from(std::env::var_os("BARCHAN_SOLC").expect("set BARCHAN_SOLC"));
+    let source = proj.join("src/lib.rt");
+    let original = fs::read_to_string(&source).unwrap();
+
+    // A second build, of another source.
+    fs::write(&source, format!("{original}// edited\n")).unwrap();
+    publish_proved_counter(&proj, &solc);
+    fs::rename(proj.join("out"), tmp.path().join("other-out")).unwrap();
+    fs::write(&source, &original).unwrap();
+
+    let forge = tmp.path().join("forge");
+    let edit = "echo '// edited' >> src/lib.rt";
+    let swap = format!("rm -r out && cp -r '{}' out", tmp.path().join("other-out").display());
+    let settings = "env | grep -E '^(FOUNDRY|DAPP)_' && exit 1; exit 0";
+    for (then, code, says) in [
+        ("", Some(0), ""),
+        (settings, Some(0), ""),
+        (edit, Some(11), "changed: src/lib.rt"),
+        (
+            "echo '// edited' >> test/Increment.t.sol",
+            Some(11),
+            "the tests changed during the run (test/Increment.t.sol)",
+        ),
+        ("echo >> foundry.toml", Some(11), "the tests changed during the run (foundry.toml)"),
+        (&format!("{edit}; {swap}"), Some(10), "another build replaced"),
+        ("exit 3", Some(8), "forge ended with exit status: 3"),
+    ] {
+        fs::write(&source, &original).unwrap();
+        publish_proved_counter(&proj, &solc);
+        passing_forge(&forge, then);
+        let (found, report) = client_test_with(&proj, &forge, &[]);
+        assert_eq!(found, code, "{then}: {report:#}");
+        if code != Some(0) {
+            assert!(report["diagnostic"]["message"].as_str().unwrap().contains(says), "{then}: {report:#}");
+        }
+    }
+
+    // An intact build whose creation code installs something else than its runtime.hex.
+    fs::write(&source, &original).unwrap();
+    let dir = publish_proved_counter(&proj, &solc);
+    fs::write(dir.join("runtime.hex"), "0x00\n").unwrap();
+    let mut manifest = common::manifest(&dir);
+    manifest["outputs"]["runtime.hex"] = json!({ "sha256": artifacts::sha256_hex(b"0x00\n") });
+    common::write_manifest(&dir, &manifest);
+    passing_forge(&forge, "");
+    let (code, report) = client_test_with(&proj, &forge, &[]);
+    assert_eq!(code, Some(8), "{report:#}");
+    assert!(report["diagnostic"]["message"].as_str().unwrap().contains("differs from"), "{report:#}");
+}
+
+/// The same for a program, whose builds have another format.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn client_tests_refuse_another_build_of_a_program() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("one");
+    fs::create_dir(&proj).unwrap();
+    fs::write(proj.join("barchan.json"), r#"{ "schema": "barchan.project/1", "name": "one" }"#).unwrap();
+    fs::write(proj.join("foundry.toml"), "").unwrap();
+    let build = |value: u8| {
+        let program = format!("contract One {{\n    fn get() external pure -> uint8 {{ return {value}; }}\n}}\n");
+        fs::write(proj.join("contract.barchan"), program).unwrap();
+        let out = evm_tools(&mut cli()).arg("build").arg(&proj).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    build(2);
+    let other = tmp.path().join("other");
+    fs::create_dir(&other).unwrap();
+    for name in ["out", "contract.barchan"] {
+        fs::rename(proj.join(name), other.join(name)).unwrap();
+    }
+    build(1);
+    let forge = tmp.path().join("forge");
+    passing_forge(&forge, &format!("rm -r out && cp -r '{0}/out' '{0}/contract.barchan' .", other.display()));
+    let (code, report) = client_test_with(&proj, &forge, &[]);
+    assert_eq!(code, Some(10), "{report:#}");
+    // The replacement is a good build by itself.
+    passing_forge(&forge, "");
+    let (code, report) = client_test_with(&proj, &forge, &[]);
+    assert_eq!(code, Some(0), "{report:#}");
+}
+
+/// The Foundry example passes only on a build that is current before and after its tests, or says that it can't tell.
+#[test]
+#[ignore = "needs the pinned solc, Anvil and Forge in BARCHAN_SOLC, BARCHAN_ANVIL and BARCHAN_FORGE"]
+fn the_foundry_example_checks_the_build_again_at_its_end() {
+    let tmp = tempfile::tempdir().unwrap();
+    let proj = tmp.path().join("counter");
+    assert!(cli().args(["init", proj.to_str().unwrap()]).output().unwrap().status.success());
+    let solc = PathBuf::from(std::env::var_os("BARCHAN_SOLC").expect("set BARCHAN_SOLC"));
+    let source = proj.join("src/lib.rt");
+    let original = fs::read_to_string(&source).unwrap();
+    fs::write(&source, format!("{original}// edited\n")).unwrap();
+    publish_proved_counter(&proj, &solc);
+    let other = tmp.path().join("other-out");
+    fs::rename(proj.join("out"), &other).unwrap();
+    fs::write(&source, &original).unwrap();
+    let dir = publish_proved_counter(&proj, &solc);
+
+    let forge = tmp.path().join("forge");
+    let real = std::env::var("BARCHAN_FORGE").expect("set BARCHAN_FORGE");
+    let run = |dir: &Path, then: &str| {
+        // The example runs `forge test` and then `forge script`.
+        let script = format!("#!/bin/sh\nif [ \"$1\" = script ]; then {then}; fi\nexec '{real}' \"$@\"\n");
+        common::write_executable(&forge, &script);
+        let mut cmd = Command::new(common::repo("examples/foundry-first-contract/run.sh"));
+        cmd.arg(dir).env("BARCHAN", env!("CARGO_BIN_EXE_barchan"));
+        let out = evm_tools(&mut cmd).env("BARCHAN_FORGE", &forge).output().unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        (out.status.success(), String::from_utf8(text).unwrap())
+    };
+    let (passed, text) = run(&dir, ":");
+    assert!(passed && text.contains("freshness current"), "{text}");
+    // A copy elsewhere may be of any source.
+    let (passed, text) = run(&other.join("counter"), ":");
+    assert!(passed && text.contains("freshness not checked"), "{text}");
+
+    let edit = format!("echo '// edited' >> '{}'", source.display());
+    let swap = format!("{edit}; rm -r '{0}'; cp -r '{1}' '{0}'", proj.join("out").display(), other.display());
+    for (then, says) in [(edit, "changed: src/lib.rt"), (swap, "changed during the run")] {
+        fs::write(&source, &original).unwrap();
+        let (passed, text) = run(&dir, &then);
+        assert!(!passed && text.contains(says) && !text.contains("first-contract: ok"), "{then}: {text}");
+    }
+}
+
+mod full_toolchain {
+    use super::*;
+
+    /// The same for the real proofs of a crate and of a crate with a `CONTRACT`.
+    #[test]
+    #[ignore = "needs pinned Rattle, Bazel, and solc (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
+    fn a_proved_build_refuses_sources_that_change_meanwhile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bazel = std::env::var("BARCHAN_BAZEL").expect("set BARCHAN_BAZEL");
+        for (name, edited) in [("counter", "src/lib.rt"), ("word_div", "CONTRACT")] {
+            let proj = tmp.path().join(name);
+            if edited == "CONTRACT" {
+                let example = common::example_dir(name);
+                common::copy_tree(&example.join("src"), &proj.join("src"));
+                common::copy_tree(&example.join("proofs"), &proj.join("proofs"));
+                fs::copy(example.join("CONTRACT"), proj.join("CONTRACT")).unwrap();
+                let functions = json!(["wide_mul", "mul_words", "div_check"]);
+                let manifest = json!({ "schema": "barchan.project/1", "name": name, "functions": functions });
+                fs::write(proj.join("barchan.json"), manifest.to_string()).unwrap();
+            } else {
+                assert!(cli().args(["init", proj.to_str().unwrap()]).output().unwrap().status.success());
+            }
+            let wrapper = tmp.path().join("bazel");
+            let comment = if edited == "CONTRACT" { "# edited" } else { "// edited" };
+            let edit = format!("echo '{comment}' >> '{}'", proj.join(edited).display());
+            let script = format!("#!/bin/sh\n[ \"$1\" = --version ] || {{ {edit}; }}\nexec '{bazel}' \"$@\"\n");
+            common::write_executable(&wrapper, &script);
+            let build = |bazel: &Path| {
+                let mut cmd = cli();
+                cmd.env("BARCHAN_BAZEL", bazel).arg("build").arg(&proj).args(["--format", "json"]);
+                let out = cmd.output().unwrap();
+                (out.status.code(), parse_json(&out))
+            };
+            let (code, report) = build(&wrapper);
+            assert!(fs::read_to_string(proj.join(edited)).unwrap().contains(comment), "the script did not run");
+            assert_eq!(code, Some(11), "{report:#}");
+            assert_eq!(report["artifacts"]["status"], "stale");
+            assert_eq!(report["artifacts"]["changed_inputs"], json!([edited]));
+            let (code, report) = build(Path::new(&bazel));
+            assert_eq!((code, &report["artifacts"]["status"]), (Some(0), &json!("current")), "{report:#}");
+        }
+    }
+
+    /// A source or an oracle that is edited while Anvil runs is not what was tested.
+    #[test]
+    #[ignore = "needs pinned Rattle, Bazel, solc and Anvil (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
+    fn a_test_run_refuses_a_source_that_changes_meanwhile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("counter");
+        assert!(cli().args(["init", proj.to_str().unwrap()]).output().unwrap().status.success());
+        let source = proj.join("src/lib.rt");
+        let anvil = tmp.path().join("anvil");
+        let script = format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] || echo '// edited' >> '{}'\nexec '{}' \"$@\"\n",
+            source.display(),
+            std::env::var("BARCHAN_ANVIL").expect("set BARCHAN_ANVIL")
+        );
+        common::write_executable(&anvil, &script);
+        let test = |anvil: Option<&Path>| {
+            let mut cmd = cli();
+            cmd.arg("test").arg(&proj).args(["--format", "json"]);
+            let out = anvil.iter().fold(&mut cmd, |cmd, path| cmd.env("BARCHAN_ANVIL", path)).output().unwrap();
+            (out.status.code(), parse_json(&out))
+        };
+        let (code, report) = test(Some(&anvil));
+        assert!(fs::read_to_string(&source).unwrap().ends_with("// edited\n"), "the script did not run");
+        assert_eq!(code, Some(11), "{report:#}");
+        assert_eq!(report["artifacts"]["status"], "stale");
+        assert_eq!(report["verification_layer"]["evm_test"], false);
+        // The edit is harmless, so the next run passes.
+        assert_eq!(test(None).0, Some(0));
+
+        let script =
+            fs::read_to_string(&anvil).unwrap().replace("// edited", "# edited").replace("src/lib.rt", "ORACLE");
+        common::write_executable(&anvil, &script);
+        let (code, report) = test(Some(&anvil));
+        assert_eq!(code, Some(11), "{report:#}");
+        assert_eq!(report["artifacts"]["status"], "current");
+        let message = report["diagnostic"]["message"].as_str().unwrap();
+        assert!(message.contains("the tests changed during the run (ORACLE)"), "{message}");
+    }
+
+    /// RFC 0031's first edit on the real prover: the report names the promise, the code and an input, and publishes
+    /// nothing for the new source.
+    #[test]
+    #[ignore = "needs pinned Rattle, Bazel, and solc (`eval \"$(scripts/setup-toolchain.sh --env)\"`)"]
+    fn a_failed_first_edit_names_the_promise_and_the_code() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("first-edit");
+        assert!(cli().args(["init", proj.to_str().unwrap()]).output().unwrap().status.success());
+        let source = proj.join("src/lib.rt");
+        let text = fs::read_to_string(&source).unwrap();
+        fs::write(&source, text.replace("x < 255", "x < 254").replace("    x + 1\n", "    x + 2\n")).unwrap();
+
+        let out = cli()
+            .args(["build", proj.to_str().unwrap(), "--format", "json"])
+            .env("BARCHAN_MODULE", common::repo("rattle"))
+            .env("BARCHAN_SOLC", std::env::var_os("BARCHAN_SOLC").expect("set BARCHAN_SOLC"))
+            .env("BARCHAN_BAZEL", std::env::var_os("BARCHAN_BAZEL").expect("set BARCHAN_BAZEL"))
+            .output()
+            .unwrap();
+        let report = parse_json(&out);
+        assert_eq!(out.status.code(), Some(5), "{report}");
+        let diag = &report["diagnostic"];
+        assert_eq!(
+            diag["message"],
+            "`increment` returns `x + 2`, but its `ensures` promises `result ≡ x + 1`: at x = 0 it returns 2, not 1"
+        );
+        assert_eq!(diag["location"], json!({ "file": "src/lib.rt", "line": 6, "column": 5 }));
+        assert_eq!(diag["related"][0]["location"], json!({ "file": "src/lib.rt", "line": 8, "column": 5 }));
+        assert!(diag["details"]["timings"]["source_proof"].as_f64().unwrap() > 0.0);
+        assert_eq!(report["artifacts"]["status"], "absent");
+        assert!(!proj.join("out").exists());
+    }
 }

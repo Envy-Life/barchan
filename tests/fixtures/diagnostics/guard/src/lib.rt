@@ -1,0 +1,9 @@
+//! Guard failure.
+
+#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 253 }
+    ensures { result ≡ x + 2 }
+{
+    x + 2
+}

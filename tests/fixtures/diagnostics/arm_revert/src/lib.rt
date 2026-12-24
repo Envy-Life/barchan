@@ -1,0 +1,8 @@
+//! The subtraction in the taken arm reverts wherever `y` exceeds `x`.
+
+#[total]
+pub fn gap(x: u16, y: u16) -> u16
+    ensures { result ≡ x + 1 }
+{
+    if x < y { x - y } else { x + 1 }
+}

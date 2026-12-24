@@ -1,0 +1,50 @@
+ERROR: /work/multiline/.barchan/workspace/rattle/gen/project/multiline/BUILD.bazel:5:15: Checking the theorem of //gen/project/multiline:multiline failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/multiline:multiline) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name multiline --output bazel-out/k8-fastbuild/bin/gen/project/multiline/multiline.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `increment` has goals that its tactic doesn't prove
+ --> gen/project/multiline/src/lib.rt:4:1
+  |
+4 | pub fn increment(x: u16, y: u16, z: u16) -> u16
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; y : ℕ; z : ℕ; }
+      requires : ⟦x < 254⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 16); y : args.y < (2 ^ 16); z : args.z < (2 ^ 16); }
+    goal overflow_mul-a, line 8 : (args.x * args.y) < (2 ^ 16)
+      a : { result : ℕ; is : a.result ≡ args.x * args.y; range : a.result < (2 ^ 16); }
+    goal nonzero_div-b, line 10 : 0 < args.z
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ 0 known.args.z`, at `known.args.z` = `0`, `known.args.x` = `0`, `known.a.result` = `0`, `known.args.y` = `0`, `Prim.Native.Nat.◌*◌ known.args.x known.args.y` = `0`
+      b : { result : ℕ; is : b.result ≡ a.result / args.z; range : b.result < (2 ^ 16); }
+    goal overflow_add-result, line 12 : (args.y + 1) < (2 ^ 16)
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ (Prim.Native.Nat.◌+◌ known.args.y 1) (Prim.Native.Nat.◌^◌ 2 16)`, at `known.args.y` = `65535`
+      -- `known.b.result` = `0`, `known.a.result` = `0`, `known.args.z` = `0`, `Prim.Native.Nat.◌/◌ known.a.result known.args.z` = `0`, `Prim.Native.Nat.◌%◌ known.a.result known.args.z` = `0`, `Prim.Native.Nat.◌*◌ known.args.z (Prim.Native.Nat.◌/◌ known.a.result known.args.z)`
+      -- = `0`, `known.args.x` = `0`, `Prim.Native.Nat.◌*◌ known.args.x known.args.y` = `0`, `Prim.Native.Nat.◌*◌ known.args.y known.args.x` = `0`
+    goal overflow_add-result-2, line 11 : (b.result + (args.y + 1)) < (2 ^ 16)
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ (Prim.Native.Nat.◌+◌ known.b.result (Prim.Native.Nat.◌+◌ known.args.y 1)) (Prim.Native.Nat.◌^◌ 2 16)`
+      -- at `known.args.y` = `65535`, `known.b.result` = `0`, `known.a.result` = `0`, `known.args.z` = `0`, `Prim.Native.Nat.◌/◌ known.a.result known.args.z` = `0`, `Prim.Native.Nat.◌%◌ known.a.result known.args.z` = `0`, `Prim.Native.Nat.◌*◌ known.args.z (Prim.Native.Nat.◌/◌ known.a.result known.args.z)`
+      -- = `0`, `known.args.x` = `0`, `Prim.Native.Nat.◌*◌ known.args.x known.args.y` = `0`, `Prim.Native.Nat.◌*◌ known.args.y known.args.x` = `0`
+    goal returns, line 13 : ⟦result ≡ x * y / z⟧ where x = args.x, y = args.y, z = args.z, result = b.result + (args.y + 1)
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.multiline.contracts.increment-ensures-as-written {𝓁} record {} known.this-call known.args.x known.args.y known.args.z (Prim.Native.Nat.◌+◌ known.b.result (Prim.Native.Nat.◌+◌ known.args.y 1))`
+      -- at `Prim.Native.Nat.◌/◌ (Prim.Native.Nat.◌*◌ known.args.x known.args.y) known.args.z` = `0`, `Prim.Native.Nat.◌*◌ known.args.x known.args.y` = `0`, `known.args.y` = `0`, `known.args.x`
+      -- = `0`, `known.args.z` = `0`, `known.b.result` = `0`, `Prim.Native.Nat.◌*◌ known.args.z (Prim.Native.Nat.◌/◌ (Prim.Native.Nat.◌*◌ known.args.x known.args.y) known.args.z)` = `0`
+      -- `Prim.Native.Nat.◌*◌ known.args.y known.args.x` = `0`, `Prim.Native.Nat.◌%◌ (Prim.Native.Nat.◌*◌ known.args.x known.args.y) known.args.z` = `0`, `known.a.result` = `0`
+      -- `Prim.Native.Nat.◌/◌ known.a.result known.args.z` = `0`, `Prim.Native.Nat.◌%◌ known.a.result known.args.z` = `0`, `Prim.Native.Nat.◌*◌ known.args.z (Prim.Native.Nat.◌/◌ known.a.result known.args.z)`
+      -- = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.multiline.crate.needs use increment-overflow_mul-a-goal
+      pub increment-overflow_mul-a {𝓁} : increment-overflow_mul-a-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      increment-overflow_mul-a known = grind_qf
+
+found 1 error
+Target //gen/project/multiline:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

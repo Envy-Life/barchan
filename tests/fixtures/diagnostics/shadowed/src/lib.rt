@@ -1,0 +1,12 @@
+//! The inner block gives `x` another meaning before the test.
+
+#[total]
+pub fn choose(x: u8, y: u8) -> u8
+    requires { y ≡ 100 }
+    ensures { result ≡ 1 }
+{
+    {
+        let x = y;
+        if x < 10 { 1 } else { 2 }
+    }
+}

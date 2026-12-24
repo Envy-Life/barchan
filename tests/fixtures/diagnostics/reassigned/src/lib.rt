@@ -1,0 +1,9 @@
+//! The parameter has another value by the time of the test.
+
+#[total]
+pub fn pick(mut x: u8) -> u8
+    ensures { result ≡ 1 }
+{
+    x = 100;
+    if x < 10 { 1 } else { 2 }
+}

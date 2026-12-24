@@ -1,0 +1,12 @@
+//! A shadowed name, a long clause and a u128 product.
+
+#[total]
+pub fn increment(first_operand: u128, second_operand: u128) -> u128
+    requires { first_operand < 2 ^ 64 }
+    ensures {
+        result ≡ first_operand * second_operand + first_operand * second_operand
+            + second_operand * second_operand + first_operand + second_operand + 12345678
+    }
+{
+    first_operand * second_operand
+}

@@ -1,0 +1,34 @@
+ERROR: /work/later_call/.barchan/workspace/rattle/gen/project/later_call/BUILD.bazel:5:15: Checking the theorem of //gen/project/later_call:later_call failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/later_call:later_call) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name later_call --output bazel-out/k8-fastbuild/bin/gen/project/later_call/later_call.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `gate` has goals that its tactic doesn't prove
+  --> gen/project/later_call/src/lib.rt:11:1
+   |
+11 | pub fn gate(x: u16, y: u16) -> u16
+   | ^
+      this-call : ThisCall
+      args : { x : ℕ; y : ℕ; }
+      ranges : { x : args.x < (2 ^ 16); y : args.y < (2 ^ 16); }
+    goal nonzero_div-q, line 13 : 0 < args.y
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ 0 known.args.y`, at `known.args.y` = `0`, `known.args.x` = `0`
+      q : { result : ℕ; is : q.result ≡ args.x / args.y; range : q.result < (2 ^ 16); }
+    goal pos-requires, line 14 : ⟦0 < n⟧ where n = q.result
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.later_call.crate.contracts.pos-requires-as-written {𝓁} record {} known.this-call known.q.result`, at `known.q.result` = `0`
+      -- `known.args.x` = `0`, `known.args.y` = `0`, `Prim.Native.Nat.◌/◌ known.args.x known.args.y` = `0`, `Prim.Native.Nat.◌%◌ known.args.x known.args.y` = `0`, `Prim.Native.Nat.◌*◌ known.args.y (Prim.Native.Nat.◌/◌ known.args.x known.args.y)`
+      -- = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.later_call.crate.needs use gate-nonzero_div-q-goal
+      pub gate-nonzero_div-q {𝓁} : gate-nonzero_div-q-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      gate-nonzero_div-q known = grind_qf
+
+found 1 error
+Target //gen/project/later_call:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

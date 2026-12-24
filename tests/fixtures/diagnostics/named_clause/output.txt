@@ -1,0 +1,54 @@
+ERROR: /work/twofn/.barchan/workspace/rattle/gen/project/twofn/BUILD.bazel:5:15: Checking the theorem of //gen/project/twofn:twofn failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/twofn:twofn) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name twofn --output bazel-out/k8-fastbuild/bin/gen/project/twofn/twofn.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `increment` has goals that its tactic doesn't prove
+ --> gen/project/twofn/src/lib.rt:4:1
+  |
+4 | pub fn increment(x: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x < 200⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 8); }
+    goal returns, line 11 : ⟦result ≡ x + 1  -- the promise, kept
+    ⟧ where x = args.x, result = args.x + 2
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.twofn.contracts.increment-ensures-as-written {𝓁} record {} known.this-call known.args.x (Prim.Native.Nat.◌+◌ known.args.x 2)`
+      -- at `known.args.x` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.twofn.crate.needs use increment-returns-goal
+      pub increment-returns {𝓁} : increment-returns-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      increment-returns known = grind_qf
+
+error: `second` has goals that its tactic doesn't prove
+  --> gen/project/twofn/src/lib.rt:15:1
+   |
+15 | pub fn second(x: u8) -> u8
+   | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x < 200⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 8); }
+      r : { result : ℕ; is : r.result ≡ args.x + 4; range : r.result < (2 ^ 8); }
+    goal returns-clause-step, line 22 : ⟦result ≡ x + 3⟧ where x = args.x, result = r.result
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.twofn.contracts.second-ensures-step {𝓁} record {} known.this-call known.args.x known.r.result`, at `known.args.x` = `0`
+      -- `known.r.result` = `4`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.twofn.crate.needs use second-returns-clause-step-goal
+      pub second-returns-clause-step {𝓁} : second-returns-clause-step-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      second-returns-clause-step known = grind_qf
+
+found 2 errors
+Target //gen/project/twofn:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

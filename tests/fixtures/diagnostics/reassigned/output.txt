@@ -1,0 +1,38 @@
+ERROR: /work/reassigned/.barchan/workspace/rattle/gen/project/reassigned/BUILD.bazel:5:15: Checking the theorem of //gen/project/reassigned:reassigned failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/reassigned:reassigned) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name reassigned --output bazel-out/k8-fastbuild/bin/gen/project/reassigned/reassigned.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `pick` has goals that its tactic doesn't prove
+ --> gen/project/reassigned/src/lib.rt:4:1
+  |
+4 | pub fn pick(mut x: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      ranges : { x : args.x < (2 ^ 8); }
+      if-x-lt10 : { value : ℕ; branch :
+      | inl way
+        if-x-lt10 : { is : 100 < 10; }
+        value-is : if-x-lt10.value ≡ 1
+      | inr way
+        if-x-lt10 : { is : 10 ≤ 100; }
+        value-is : if-x-lt10.value ≡ 2
+      }
+      ranges-if-x-lt10 : { value : if-x-lt10.value < (2 ^ 8); }
+    goal returns, line 8 : ⟦result ≡ 1⟧ where result = if-x-lt10.value
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.reassigned.contracts.pick-ensures-as-written {𝓁} record {} known.this-call known.args.x known.if-x-lt10.value`
+      -- at `known.if-x-lt10.value` = `2`, `known.args.x` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.reassigned.crate.needs use pick-returns-goal
+      pub pick-returns {𝓁} : pick-returns-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      pick-returns known = grind_qf
+
+found 1 error
+Target //gen/project/reassigned:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

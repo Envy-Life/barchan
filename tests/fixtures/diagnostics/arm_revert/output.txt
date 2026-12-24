@@ -1,0 +1,49 @@
+ERROR: /work/arm_revert/.barchan/workspace/rattle/gen/project/arm_revert/BUILD.bazel:5:15: Checking the theorem of //gen/project/arm_revert:arm_revert failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/arm_revert:arm_revert) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name arm_revert --output bazel-out/k8-fastbuild/bin/gen/project/arm_revert/arm_revert.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `gap` has goals that its tactic doesn't prove
+ --> gen/project/arm_revert/src/lib.rt:4:1
+  |
+4 | pub fn gap(x: u16, y: u16) -> u16
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; y : ℕ; }
+      ranges : { x : args.x < (2 ^ 16); y : args.y < (2 ^ 16); }
+      if-x-y : { is : args.x < args.y; }
+    goal overflow_sub-result, line 7 : args.y ≤ args.x
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌≤◌ known.args.y known.args.x`, at `known.args.y` = `1`, `known.args.x` = `0`
+      -- no longer known: if-x-y
+      if-x-y : { is : args.y ≤ args.x; }
+    goal overflow_add-result, line 7 : (args.x + 1) < (2 ^ 16)
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ (Prim.Native.Nat.◌+◌ known.args.x 1) (Prim.Native.Nat.◌^◌ 2 16)`, at `known.args.x` = `65535`
+      -- `known.args.y` = `0`
+      -- no longer known: if-x-y
+      if-x-y : { value : ℕ; branch :
+      | inl way
+        if-x-y : { is : args.x < args.y; }
+        value-is : if-x-y.value ≡ args.x - args.y
+      | inr way
+        if-x-y : { is : args.y ≤ args.x; }
+        value-is : if-x-y.value ≡ args.x + 1
+      }
+      ranges-if-x-y : { value : if-x-y.value < (2 ^ 16); }
+    goal returns, line 7 : ⟦result ≡ x + 1⟧ where x = args.x, result = if-x-y.value
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.arm_revert.contracts.gap-ensures-as-written {𝓁} record {} known.this-call known.args.x known.args.y known.if-x-y.value`
+      -- at `known.args.x` = `0`, `known.if-x-y.value` = `0`, `known.args.y` = `1`, `Prim.Native.Nat.◌-◌ known.args.x known.args.y` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.arm_revert.crate.needs use gap-overflow_sub-result-goal
+      pub gap-overflow_sub-result {𝓁} : gap-overflow_sub-result-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      gap-overflow_sub-result known = grind_qf
+
+found 1 error
+Target //gen/project/arm_revert:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

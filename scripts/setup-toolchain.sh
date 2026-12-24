@@ -484,7 +484,7 @@ install_standalone() {
     cp -a --reflink=auto "$lean/." "$prefix/.toolchain/lean/"
   fi
 
-  # Install clean rattle/ Bazel module (omitting gen/, bazel-* and examples/).
+  # Install clean rattle/ Bazel module (omitting gen/, bazel-* and examples/, but see the specifications below).
   rm -rf "$prefix/rattle"
   mkdir -p "$prefix/rattle"
   local f
@@ -532,6 +532,12 @@ install_standalone() {
     mkdir -p "$prefix/verification"
     (cd "$root/verification" && cp -a lean-toolchain lakefile.toml lake-manifest.json ./*.lean BarchanVerify \
       check.sh lib.sh replay.sh spec.sh "$prefix/verification/")
+    # Some proofs read a specification from rattle/examples/, which is otherwise not installed.
+    local spec
+    while IFS= read -r spec; do
+      install -D -m 0644 "$root/$spec" "$prefix/$spec"
+    done < <(grep -rhoE 'spec_model% "[./]*rattle/examples/[^"]+"' "$root/verification/BarchanVerify" |
+      sed -E 's|.*"[./]*(rattle/examples/[^"]+)"|\1|' | sort -u)
     if [ -d "$root/verification/.lake/build" ]; then
       echo "setup-toolchain: seeding Lean build artifacts from checkout into $prefix/verification/.lake" >&2
       mkdir -p "$prefix/verification/.lake"

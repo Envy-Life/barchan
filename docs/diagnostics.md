@@ -10,7 +10,7 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 
 | Schema | Producer / file | Purpose |
 | --- | --- | --- |
-| `barchan.diagnostic/1` | Every non-watch CLI subcommand with `--format json` (including CLI usage errors) | Single-object result or failure envelope |
+| `barchan.diagnostic/1` | Every CLI subcommand but `watch`, with `--format json` (including CLI usage errors) | Single-object result or failure envelope |
 | `barchan.watch-event/1` | `barchan watch --format json` | Newline-delimited JSON (NDJSON) stream, one object per build cycle |
 | `barchan.project/1` | `barchan.json` in a standalone author project | Standalone project manifest |
 | `barchan.portable-evidence/1` | `evidence.json` written by `barchan evidence --out <dir>` | Path-free portable evidence bundle with five canonical recomputable identities |
@@ -23,14 +23,14 @@ Two commands also write files with schemas of their own. `foundry-artifact --out
 
 ### Command envelope (`barchan.diagnostic/1`)
 
-Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
+Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
 
 | Field | Type | Always present | Description |
 | --- | --- | --- | --- |
 | `schema` | string | yes | Always `"barchan.diagnostic/1"`. |
-| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, `"compat"`, `"compat-replay"`, or `"cli"` on CLI parse error). |
+| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"client-test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, `"compat"`, `"compat-replay"`, or `"cli"` on CLI parse error). |
 | `ok` | boolean | yes | `true` on success, `false` on failure. |
-| `exit_code` | integer | yes | Process exit code (`0` when `ok` is `true`, otherwise `1..=10`). |
+| `exit_code` | integer | yes | Process exit code (`0` when `ok` is `true`, otherwise one of the [codes below](#categories-and-exit-codes)). |
 | `verification_layer` | object | yes | Which verification layers actually ran; see [Verification layer](#verification-layer). |
 | `tools` | object | yes | Pinned tool versions (`barchan`, `rattle_revision`, `solc`, `anvil`, `bazel`). |
 | `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `evidence`, `verify`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `check`, `trace`, `foundry-artifact`, `diff`, `replay`, `compat-replay`, or errors before a target is resolved). |
@@ -51,14 +51,15 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `category` | string | One of the 15 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
-| `stage` | string | One of the 17 pipeline stages in [Pipeline stages](#pipeline-stages). |
+| `category` | string | One of the 16 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
+| `stage` | string | One of the 18 pipeline stages in [Pipeline stages](#pipeline-stages). |
 | `message` | string | Concise summary of the failure. |
 | `location` | object or `null` | `{ "file": string, "line": integer|null, "column": integer|null }` (1-indexed line and column when known). Staged paths such as `gen/project/<name>/` are stripped so `file` names the author's own file. |
+| `related` | array | Other places that take part in the failure, most relevant first: `{ "location", "message" }`, with `location` as above. Empty if none is known. |
 | `obligation` | string or `null` | Failing proof goal(s) and counterexamples for `proof_failure` and `guard_proof_failure`, when extractable. |
 | `cause` | string | Underlying error text preserved for operators and downstream checks. |
 | `next_action` | string | Concrete recovery step the author or agent can run next. |
-| `details` | object or `null` | Optional structured metadata: for Bazel/Rattle failures, `{ "target": string, "obligations"?: [{ "name", "line", "statement", "counterexample" }], "raw_excerpt": string }`; for `init_conflict`, `{ "dir": string, "conflicting": string[] }`; for `verify` failures, the full `barchan.verification/1` report; for `doctor`, `{ "module": string, "checks": object[] }`; for a `program_error` with notes, `{ "notes": [{ "file", "line", "column", "message" }] }`. |
+| `details` | object or `null` | Optional structured metadata: for Bazel/Rattle failures, `{ "target": string, "obligations"?: [{ "name", "line", "statement", "counterexample", "counterexample_confirmed", "location"?, "message"? }], "raw_excerpt": string, "timings"? }`; for `init_conflict`, `{ "dir": string, "conflicting": string[] }`; for `verify` failures, the full `barchan.verification/1` report; for `doctor`, `{ "module": string, "checks": object[] }`; for a `program_error` with notes, `{ "notes": [{ "file", "line", "column", "message" }] }`. |
 
 #### `result` payloads on success
 
@@ -72,6 +73,7 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `trace` of a function | `{ "build", "kind": "function", "implementation", "file_sha256", "proof": "unproved", "reached_from", "calls", "source" }`; see [Trace](#trace) |
 | `trace` of an item | `{ "build", "kind": "item", "crate", "mir_sha256", "proof", "reached_from" }`; see [Trace](#trace) |
 | `test`, `test-artifacts`, `test-deployments` | `{ "passed": integer, "failed": 0, "record"?: string }` |
+| `client-test` | `{ "passed": integer, "failed": 0, "address": string, "tests": string[] }`, each test as `<file>:<contract>::<test>` |
 | `evidence` | `{ "bundle_dir", "evidence_json", "artifact_dir", "identities" }` |
 | `verify` | Full `barchan.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`). [What the claims mean for a program](specifications.md#give-the-proof-to-a-reviewer) |
 | `benchmark` | `{ "out": string, "markdown": string \| null }` |
@@ -81,6 +83,14 @@ Every non-watch subcommand (`init`, `status`, `build`, `test`, `evidence`, `veri
 | `doctor` | `{ "module", "checks": [{ "check", "ok": true }] }` |
 | `diff` | Campaign summary (`seed`, `fault`, `attempted`, `distinct_valid`, `duplicates`, `rejected_by_validator`, `rejected_by_analysis`, `timeouts`, `total_inputs_checked`, `refactor_pairs_checked`, `refactor_pair_disagreements`, `disagreements_found`, `layers`, `reproducers`) |
 | `replay` | `{ "repro", "layer", "kind", "fault", "reproduced", "detail" }` |
+
+A `build` that ran Bazel also has `timings`, the wall time of its stages in seconds: `{ "prepare", "source_proof", "guard_proof", "publication", "total" }`. The stages are consecutive and add up to `total`. `source_proof` includes the MIR export, Bazel's own overhead and, when the sources have not changed since the last build, the guard proof. A failed proof reports the stages that ran in `details.timings`. No published file records a time.
+
+#### Proof failures in the author's terms
+
+For a failed goal, `message` and `location` name the clause or expression to look at, and `related` the code that disagrees with it. `obligation`, `cause` and `details.raw_excerpt` keep Rattle's own words. The report states an input only if every `requires` admits it and Barchan, running the body on it with strict arithmetic, gets to the return, operation or call that the goal is about and finds the goal false there. An input on which an earlier step reverts, a `requires` that Barchan cannot read, and a loop, an assignment or another step it does not run all leave the answer open. The report then says that Rattle cannot prove the goal. Each entry of `details.obligations` has the values that Rattle's solver found as `counterexample`, and `counterexample_confirmed` says whether Barchan got to the failure on them. `obligation` repeats those values in Rattle's words, confirmed or not. For a call, the report gives the values of the callee's parameters beside the caller's, because the callee's `requires` is about its own names.
+
+An expression is named only if it is certainly the one. If several on the goal's line fit, or if one may be in code that Barchan does not read, such as a `match`, the report names none. The same holds for a name that a `let` gives a second meaning. The location is then the clause, or the function's header as Rattle reports it.
 
 #### Foundry-shaped artifacts
 
@@ -155,7 +165,7 @@ Example `barchan.json`:
 
 ## Categories and exit codes
 
-Every process exit code in `0..=10` and every `diagnostic.category` value is stable:
+Every process exit code below and every `diagnostic.category` value is stable:
 
 | Exit code | Category | Meaning |
 | --- | --- | --- |
@@ -175,10 +185,11 @@ Every process exit code in `0..=10` and every `diagnostic.category` value is sta
 | `8` | `test_failure` | Host interpreter run, Anvil EVM test assertions, independent verification claim checks (`barchan verify`), or differential/replay equivalence checks (`diff`, `replay`) failed. The check ran: an input that cannot be read is a `config_error`. |
 | `9` | `init_conflict` | `barchan init` refused to overwrite existing files or conflicting paths; no files were modified. |
 | `10` | `artifact_conflict` | Publication or verification refused an unsafe overwrite (such as `translate` over a `proved` directory), an output inside an artifact directory, an artifact directory that was altered, or one that [another version of Barchan](#artifact-status-semantics) built; or `barchan evidence` found no build, a stale one, or one for another profile; or `check --layout` found that the new layout would misread deployed state. |
+| `11` | `stale_artifacts` | `client-test` or `status --check` refused artifacts that are absent, were not built from the current sources, or came from `translate`, which checks no proof. Also `build` when a source changed while it ran, and `test` or `client-test` when a source or [a test file](#changes-during-a-command) did, whatever the tests' result. |
 
 ## Pipeline stages
 
-Every `diagnostic.stage` names one of 17 `snake_case` stages matching [`src/diagnostics.rs`](../src/diagnostics.rs) and the pipeline in [`docs/architecture.md`](architecture.md#the-pipeline):
+Every `diagnostic.stage` names one of 18 `snake_case` stages matching [`src/diagnostics.rs`](../src/diagnostics.rs) and the pipeline in [`docs/architecture.md`](architecture.md#the-pipeline):
 
 | Stage | Description |
 | --- | --- |
@@ -196,6 +207,7 @@ Every `diagnostic.stage` names one of 17 `snake_case` stages matching [`src/diag
 | `publication` | Re-checking input snapshots, writing `build.json` and atomically publishing `<out>/<crate>/` (or checking `--record` placement). |
 | `host_run` | Executing exported functions in Rattle's host interpreter. |
 | `evm_test` | Deploying and checking bytecode on a disposable loopback Anvil node. |
+| `client_test` | Running the project's own Foundry tests on the deployed build (`barchan client-test`). |
 | `evidence` | Packaging a current proved build into a portable evidence bundle (`barchan evidence`). |
 | `verify` | Independently reproducing and verifying claims from committed sources and evidence (`barchan verify`). |
 | `watch` | Capturing snapshots and waiting for edits in `barchan watch`. |
@@ -218,12 +230,25 @@ Status meanings:
 
 - **`absent`**: No `build.json` exists in `<out>/<crate>/` (`preserved: false`).
 - **`current`**: `build.json`, every recorded source input digest, and every listed output file match the current project state (`changed_inputs: []`). On a freshly published `build` or `translate`, `preserved` is `false`; on `status`, `preserved` is `true` because the intact directory is already on disk.
-- **`stale`**: Artifacts exist on disk, but at least one source file, manifest field, or output file differs from `build.json` (or `build.json` is unreadable/corrupt), or a watch build was superseded by a mid-build edit.
+- **`stale`**: Artifacts exist on disk, but at least one source file, manifest field, or output file differs from `build.json` (or `build.json` is unreadable/corrupt), or a source was [edited while the command ran](#changes-during-a-command).
   - When a build fails after an earlier good build, `status` is `"stale"`, `preserved` is `true`, and `changed_inputs` lists what changed since that good build.
   - On `barchan status`, if an output file inside `<out>/<crate>/` was deleted or tampered with, `status` is `"stale"`, `changed_inputs` includes that output filename, and `preserved` is `false`.
   - A program's build must also follow from its own `sources.json` and `mir.txt`. If it doesn't, `status` is `"stale"`, `changed_inputs` includes `"build.json"`, `preserved` is `false`, `proof_status` is `null` and `unproved` is absent.
   - A program's build with an older schema, such as `barchan.build/5`, is `"stale"` with `outdated` set. It may be intact, so `"build.json"` is not in `changed_inputs`. Every command that reads what such a build says refuses it as an `artifact_conflict`: build the program again with this version. `barchan check --layout <dir>` still reads its storage, so compare the storage first if the program is deployed.
   - `translate --program` records only the `.barchan` files and the export, so a later edit to the items' crate doesn't make its output stale.
+
+### Changes during a command
+
+A command that takes a while compares the author's files again at its end, so that no success is about files that are no longer there:
+
+| Command | Compared at the end | If they changed |
+| --- | --- | --- |
+| `build` | The sources | Exit 11. The build of the earlier sources is proved and published, and `artifacts` says that it is `stale` |
+| `test` | The sources, the build, and `ORACLE`, `VECTORS`, `SCENARIOS`, `SETS` and the oracles and Solidity files that `SETS` names | Exit 11, or 10 for another build |
+| `client-test` | The sources, the build, `foundry.toml`, `remappings.txt` and every `.sol` file in the project, hidden directories excepted | Exit 11, or 10 for another build |
+| `watch` | The sources, and with `--test` the test files | The event is `stale`, and the next cycle starts |
+
+If only a test file changed, the artifacts are still those of the sources, so `artifacts.status` stays `current` while `ok` is `false`. `client-test` cannot see a change to a file that a test opens itself or that lies outside the project. A crate in this repository, whose build reads the sources in place, is refused before it is published if they change while its proofs run.
 
 **Non-mutation guarantee:** Publication writes to a staging directory and renames it into `<out>/<crate>/` only after every stage succeeds. A failed `build`, `test`, `translate`, or `watch` cycle never mutates or deletes an existing `<out>/<crate>/`. In addition, an unchecked `translate`, and a `build` of a program without items, refuses to overwrite an existing `proved` directory and exits with code `10` (`artifact_conflict`). By the same rule a program with items, whose proofs cover only those items, refuses to overwrite the `proved` build of a plan, wrapper or pure crate. `build` checks this before it proves anything.
 
@@ -276,7 +301,7 @@ Values set on success by command:
 | `translate` | `false` | `true` | `false` | `false` | `"none"` |
 | `test` (pure, wrapper, stateless plan) | `true` | `false` | `true` | `true` | `"none"` |
 | `test` (stateful plan / multi-contract) | `true` | `false` | `false` | `true` | `"none"` |
-| `test-artifacts`, `test-deployments`, `benchmark` | `false` | `false` | `false` | `true` | `"none"` |
+| `client-test`, `test-artifacts`, `test-deployments`, `benchmark` | `false` | `false` | `false` | `true` | `"none"` |
 | `compat`, `compat-replay` | `false` | `false` | `false` | `true` if a step ran on Anvil | `"none"` |
 | `verify` | `true`, or `false` for a program without items | `false` | `false` | `false` (`deployment_check` compares installed runtime bytes rather than running an Anvil oracle matrix) | `"proved"` or `"unchecked"` |
 | `diff` | `true` when Rattle proofs ran (`--rattle-limit > 0`), else `false` | `false` | `true` when Rattle host runs executed, else `false` | `true` when Anvil executed programs, else `false` | `"none"` |
@@ -370,32 +395,36 @@ Exit code: `5`.
   "diagnostic": {
     "category": "proof_failure",
     "stage": "source_proof",
-    "message": "`increment` has goals that its tactic doesn't prove",
+    "message": "`increment` returns `x + 2`, but its `ensures` promises `result ≡ x + 1`: at x = 0 it returns 2, not 1",
     "location": {
       "file": "src/lib.rt",
-      "line": 4,
-      "column": 1
+      "line": 6,
+      "column": 5
     },
-    "obligation": "goal overflow_add-result, line 8 : (args.x + 2) < (2 ^ 8) (at `known.args.x` = `254`); goal returns, line 8 : ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 2 (at `known.args.x` = `0`)",
+    "related": [
+      {
+        "location": { "file": "src/lib.rt", "line": 8, "column": 5 },
+        "message": "`increment` returns `x + 2` here"
+      }
+    ],
+    "obligation": "goal returns, line 8 : ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 2 (at `known.args.x` = `0`)",
     "cause": "ERROR: .../BUILD.bazel:5:15: Checking the theorem of //gen/project/my_counter:my_counter failed: (Exit 1): rattle failed\nerror: `increment` has goals that its tactic doesn't prove",
-    "next_action": "Inspect the failing proof goals and counterexamples, align the function body, `requires`/`ensures`, or `proofs/` file, and re-run `barchan build`.",
+    "next_action": "Make `x + 2` (src/lib.rt:8:5) and `result ≡ x + 1` (src/lib.rt:6:5) agree. If the new result is intended, change `ORACLE` and your client tests too. Then run `barchan build` again.",
     "details": {
       "target": "//gen/project/my_counter:evm",
       "obligations": [
         {
-          "name": "overflow_add-result",
-          "line": 8,
-          "statement": "(args.x + 2) < (2 ^ 8)",
-          "counterexample": "at `known.args.x` = `254`"
-        },
-        {
           "name": "returns",
           "line": 8,
           "statement": "⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 2",
-          "counterexample": "at `known.args.x` = `0`"
+          "counterexample": "at `known.args.x` = `0`",
+          "counterexample_confirmed": true,
+          "location": { "file": "src/lib.rt", "line": 6, "column": 5 },
+          "message": "`increment` returns `x + 2`, but its `ensures` promises `result ≡ x + 1`: at x = 0 it returns 2, not 1"
         }
       ],
-      "raw_excerpt": "ERROR: .../BUILD.bazel:5:15: Checking the theorem of //gen/project/my_counter:my_counter failed: (Exit 1): rattle failed\nerror: `increment` has goals that its tactic doesn't prove\n --> src/lib.rt:4:1\n..."
+      "raw_excerpt": "ERROR: .../BUILD.bazel:5:15: Checking the theorem of //gen/project/my_counter:my_counter failed: (Exit 1): rattle failed\nerror: `increment` has goals that its tactic doesn't prove\n --> src/lib.rt:4:1\n...",
+      "timings": { "prepare": 0.0, "source_proof": 0.813, "total": 0.813 }
     }
   }
 }
@@ -445,6 +474,7 @@ Exit code: `4`.
       "line": 8,
       "column": 1
     },
+    "related": [],
     "obligation": null,
     "cause": "ERROR: .../BUILD.bazel:5:15: Running the mir step of //gen/project/my_counter:my_counter failed: (Exit 1): rattle failed\nerror: expected an expression",
     "next_action": "Fix the syntax or type error at the reported source location and re-run `barchan build`.",
@@ -488,6 +518,7 @@ Exit code: `3`.
     "stage": "doctor",
     "message": "1 toolchain check(s) failed",
     "location": null,
+    "related": [],
     "obligation": null,
     "cause": "solc is 0.8.30+commit.73712a01: could not run /no/such/solc: No such file or directory (os error 2)",
     "next_action": "Run `scripts/setup-toolchain.sh --only solc` then re-run `barchan doctor`.",

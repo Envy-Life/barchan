@@ -1,0 +1,30 @@
+ERROR: /work/rfc/.barchan/workspace/rattle/gen/project/rfc/BUILD.bazel:5:15: Checking the theorem of //gen/project/rfc:rfc failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/rfc:rfc) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name rfc --output bazel-out/k8-fastbuild/bin/gen/project/rfc/rfc.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `increment` has goals that its tactic doesn't prove
+ --> gen/project/rfc/src/lib.rt:4:1
+  |
+4 | pub fn increment(x: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x < 254⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 8); }
+    goal returns, line 8 : ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 2
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.rfc.contracts.increment-ensures-as-written {𝓁} record {} known.this-call known.args.x (Prim.Native.Nat.◌+◌ known.args.x 2)`
+      -- at `known.args.x` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.rfc.crate.needs use increment-returns-goal
+      pub increment-returns {𝓁} : increment-returns-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      increment-returns known = grind_qf
+
+found 1 error
+Target //gen/project/rfc:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

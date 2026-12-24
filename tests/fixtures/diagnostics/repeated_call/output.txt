@@ -1,0 +1,38 @@
+ERROR: /work/callee/.barchan/workspace/rattle/gen/project/callee/BUILD.bazel:5:15: Checking the theorem of //gen/project/callee:callee failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/callee:callee) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name callee --output bazel-out/k8-fastbuild/bin/gen/project/callee/callee.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `increment` has goals that its tactic doesn't prove
+  --> gen/project/callee/src/lib.rt:13:1
+   |
+13 | pub fn increment(x: u8) -> u8
+   | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x < 254⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 8); }
+    goal half-requires-clause-unnamed-1, line 17 : ⟦x < 100⟧ where x = args.x
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.callee.crate.contracts.half-requires-unnamed-1 {𝓁} record {} known.this-call known.args.x known.args.x`, at `known.args.x`
+      -- = `100`
+    goal half-requires-clause-small, line 17 : ⟦y < 100⟧ where y = args.x
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.callee.crate.contracts.half-requires-small {𝓁} record {} known.this-call known.args.x known.args.x`, at `known.args.x` = `100`
+      half : { result : ℕ; ensures : { value : ⟦result ≡ x / 2⟧ where x = args.x, result = half.result; }; range : half.result < (2 ^ 8); }
+    goal half-2-requires-clause-unnamed-1, line 17 : ⟦x < 100⟧ where x = args.x
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.callee.crate.contracts.half-requires-unnamed-1 {𝓁} record {} known.this-call known.args.x 2`, at `known.args.x` = `100`
+      -- `known.half.result` = `50`, `Prim.Native.Nat.◌/◌ known.args.x 2` = `50`, `Prim.Native.Nat.◌%◌ known.args.x 2` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.callee.crate.needs use increment-half-requires-clause-unnamed-1-goal
+      pub increment-half-requires-clause-unnamed-1 {𝓁} : increment-half-requires-clause-unnamed-1-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      increment-half-requires-clause-unnamed-1 known = grind_qf
+
+found 1 error
+Target //gen/project/callee:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

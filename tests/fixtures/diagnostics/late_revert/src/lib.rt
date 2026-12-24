@@ -1,0 +1,10 @@
+//! The division reverts at y = 0, where the counterexample puts it, so the function returns nothing there.
+
+#[total]
+pub fn quota(x: u16, y: u16) -> u16
+    requires { x < 200 }
+    ensures { result < 7 }
+{
+    let q = x / y;
+    q + 7
+}

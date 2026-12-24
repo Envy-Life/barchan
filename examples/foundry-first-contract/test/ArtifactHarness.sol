@@ -68,7 +68,7 @@ abstract contract ArtifactHarness {
 
     function expectedStep() internal view returns (uint256 step) {
         step = vm.envOr("EXPECTED_STEP", uint256(1));
-        require(step == 1 || step == 2, "EXPECTED_STEP must be 1 or 2");
+        require(step >= 1 && step <= 214, "EXPECTED_STEP must be 1 to 214");
     }
 
     function deployCreationCode(bytes memory creationCode) internal returns (address deployed) {
@@ -106,18 +106,20 @@ abstract contract ArtifactHarness {
 
     function verifyContractBehavior(address deployed, ContractArtifacts memory artifacts, uint256 step) internal view {
         assertRuntimeMatches(deployed, artifacts.runtimeCode);
-        if (step == 1) {
-            assertCallReturnsUint8(deployed, artifacts.selector, 41, 42);
-            assertCallReturnsUint8(deployed, artifacts.selector, 254, 255);
-            assertCallRevertsEmpty(deployed, artifacts.selector, 255);
-        } else if (step == 2) {
-            assertCallReturnsUint8(deployed, artifacts.selector, 41, 43);
-            assertCallReturnsUint8(deployed, artifacts.selector, 253, 255);
-            assertCallRevertsEmpty(deployed, artifacts.selector, 254);
-            assertCallRevertsEmpty(deployed, artifacts.selector, 255);
-        } else {
-            revert("unsupported EXPECTED_STEP");
-        }
+        assertValidCalls(deployed, artifacts.selector, step);
+        assertOverflowReverts(deployed, artifacts.selector, step);
+    }
+
+    /// 41, and the largest input whose sum fits in a `uint8`.
+    function assertValidCalls(address deployed, bytes4 selector, uint256 step) internal view {
+        assertCallReturnsUint8(deployed, selector, 41, uint8(41 + step));
+        assertCallReturnsUint8(deployed, selector, uint8(255 - step), 255);
+    }
+
+    /// The first input whose sum does not fit, and the largest input.
+    function assertOverflowReverts(address deployed, bytes4 selector, uint256 step) internal view {
+        assertCallRevertsEmpty(deployed, selector, uint8(256 - step));
+        assertCallRevertsEmpty(deployed, selector, 255);
     }
 
     function readHexArtifact(string memory path) internal view returns (bytes memory) {

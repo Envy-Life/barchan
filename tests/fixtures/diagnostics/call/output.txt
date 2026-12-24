@@ -1,0 +1,38 @@
+ERROR: /work/word/.barchan/workspace/rattle/gen/project/word/BUILD.bazel:5:15: Checking the theorem of //gen/project/word:word failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/word:word) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name word --output bazel-out/k8-fastbuild/bin/gen/project/word/word.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `scale` has goals that its tactic doesn't prove
+  --> gen/project/word/src/lib.rt:12:1
+   |
+12 | pub fn scale(x: u128, y: u128) -> (u128, u128)
+   | ^
+      this-call : ThisCall
+      args : { x : ℕ; y : ℕ; }
+      requires : ⟦x < 2000⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 128); y : args.y < (2 ^ 128); }
+    goal half-requires, line 17 : ⟦x < 1000⟧ where x = args.x
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.word.contracts.half-requires-as-written {𝓁} record {} known.this-call known.args.x`, at `known.args.x` = `1000`, `known.args.y`
+      -- = `0`
+      half : { result : ℕ; ensures : { value : ⟦result ≡ x / 2⟧ where x = args.x, result = half.result; }; range : half.result < (2 ^ 128); }
+    goal overflow_sub-result, line 17 : 1 ≤ args.y
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌≤◌ 1 known.args.y`, at `known.args.y` = `0`, `known.args.x` = `0`, `known.half.result` = `0`, `Prim.Native.Nat.◌/◌ known.args.x 2` = `0`, `Prim.Native.Nat.◌%◌ known.args.x 2` = `0`
+    goal returns-clause-unnamed-2, line 17 : ⟦result.1 ≡ y + 1⟧ where y = args.y, result = (half.result, args.y - 1)
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.word.contracts.scale-ensures-unnamed-2 {𝓁} record {} known.this-call known.args.x known.args.y (known.half.result, Prim.Native.Nat.◌-◌ known.args.y 1)`
+      -- at `Prim.Native.Nat.◌-◌ known.args.y 1` = `0`, `known.args.y` = `0`, `known.args.x` = `0`, `known.half.result` = `0`, `Prim.Native.Nat.◌/◌ known.args.x 2` = `0`, `Prim.Native.Nat.◌%◌ known.args.x 2` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.word.crate.needs use scale-half-requires-goal
+      pub scale-half-requires {𝓁} : scale-half-requires-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      scale-half-requires known = grind_qf
+
+found 1 error
+Target //gen/project/word:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

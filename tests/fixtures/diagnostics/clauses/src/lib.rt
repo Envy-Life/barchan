@@ -1,0 +1,11 @@
+//! Two promises.
+
+#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 254 }
+    ensures { x < result }
+    ensures { result ≡ x + 1 }
+    ensures { result < 100 }
+{
+    x + 2
+}

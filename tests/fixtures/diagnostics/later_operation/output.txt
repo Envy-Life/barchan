@@ -1,0 +1,33 @@
+ERROR: /work/later_operation/.barchan/workspace/rattle/gen/project/later_operation/BUILD.bazel:5:15: Checking the theorem of //gen/project/later_operation:later_operation failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/later_operation:later_operation) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name later_operation --output bazel-out/k8-fastbuild/bin/gen/project/later_operation/later_operation.theorem --threads 12 ... (remaining 96 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `less` has goals that its tactic doesn't prove
+ --> gen/project/later_operation/src/lib.rt:4:1
+  |
+4 | pub fn less(x: u16, y: u16) -> u16
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; y : ℕ; }
+      ranges : { x : args.x < (2 ^ 16); y : args.y < (2 ^ 16); }
+    goal nonzero_div-q, line 6 : 0 < args.y
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ 0 known.args.y`, at `known.args.y` = `0`, `known.args.x` = `0`
+      q : { result : ℕ; is : q.result ≡ args.x / args.y; range : q.result < (2 ^ 16); }
+    goal overflow_sub-result, line 7 : 1 ≤ q.result
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌≤◌ 1 known.q.result`, at `known.q.result` = `0`, `known.args.x` = `0`, `known.args.y` = `0`, `Prim.Native.Nat.◌/◌ known.args.x known.args.y` = `0`, `Prim.Native.Nat.◌%◌ known.args.x known.args.y` = `0`, `Prim.Native.Nat.◌*◌ known.args.y (Prim.Native.Nat.◌/◌ known.args.x known.args.y)`
+      -- = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.later_operation.crate.needs use less-nonzero_div-q-goal
+      pub less-nonzero_div-q {𝓁} : less-nonzero_div-q-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      less-nonzero_div-q known = grind_qf
+
+found 1 error
+Target //gen/project/later_operation:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

@@ -1,0 +1,15 @@
+/tmp/tmp.FpAuC4JCPD/compiler/backend/abi/tables/assembly/src/Print.antt: note: this answer rests on 3 native extension(s) enabled (--allow-native-ext, or the project file) (`antt report` has more, under `trust`)
+ERROR: /work/scope/.barchan/workspace/rattle/gen/project/scope/BUILD.bazel:5:15: Checking the contracts of //gen/project/scope:scope failed: (Exit 1): rattle failed: error executing RattleContracts command (from _library rule target //gen/project/scope:scope) bazel-out/k8-fastbuild/bin/external/rattle+/rattle contracts --crate-name scope --library-crates core --output bazel-out/k8-fastbuild/bin/gen/project/scope/scope.contracts --threads 12 --logic-hashes ... (remaining 91 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `∧` is not in scope; `∧` joins cofibrations: the conjunction of two propositions is their pair type, `A × B`
+ --> gen/project/scope/src/lib.rt:6:30
+  |
+6 |     ensures { result ≡ x + 1 ∧ x < 5 }
+  |                              ^
+
+found 1 error
+Target //gen/project/scope:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

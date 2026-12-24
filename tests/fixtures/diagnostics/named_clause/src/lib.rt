@@ -1,0 +1,23 @@
+//! Two broken functions.
+
+#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 200 }
+    ensures {
+        result ≡
+            x + 1  -- the promise, kept
+    }
+{
+    x + 2
+}
+
+#[total]
+pub fn second(x: u8) -> u8
+    requires { x < 200 }
+    ensures above { x < result }
+    ensures step { result ≡ x + 3 }
+{
+    let r = x
+        + 4;
+    r
+}

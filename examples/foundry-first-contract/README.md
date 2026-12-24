@@ -11,7 +11,11 @@ Given any artifact directory containing `creation.hex`, `runtime.hex`, and `abi.
 3. Deploys `creation.hex` and asserts that the deployed runtime bytecode (`deployed.code` / `eth_getCode`) matches `runtime.hex` byte-for-byte.
 4. Calls the deployed contract using the ABI-derived selector for valid inputs and checks empty-data reverts on overflow:
    - `EXPECTED_STEP=1` (default): `41 -> 42`, `254 -> 255`, and `255` reverts with empty revert data.
-   - `EXPECTED_STEP=2`: `41 -> 43`, `253 -> 255`, and both `254` and `255` revert with empty revert data.
+   - Any other step up to 214: `41 -> 41 + step`, `255 - step -> 255`, and `256 - step` and `255` revert with empty revert data.
+
+If the artifacts lie inside a standalone project, `run.sh` first runs `barchan status --check`. It refuses a build of other sources, with the reason, before it starts a node. It checks again after the tests, and that the artifacts are still the ones it tested. Artifacts outside a project carry no link to your sources: `run.sh` tests them, but says that it did not check their freshness.
+
+Use `run.sh` and not `forge test` in this directory. Forge reads whatever artifacts it is given, so by itself it also passes on an old build.
 
 ## Files
 
@@ -47,12 +51,4 @@ examples/foundry-first-contract/run.sh "$tmp/counter" 1
 
 barchan translate tests/fixtures/add_two.txt --out "$tmp"
 examples/foundry-first-contract/run.sh "$tmp/add_two" 2
-```
-
-To run `forge test` directly inside this directory against an already-running loopback Anvil node:
-
-```bash
-cd examples/foundry-first-contract
-BARCHAN_ARTIFACT_DIR=/path/to/artifacts EXPECTED_STEP=1 \
-  forge test --offline --use "$BARCHAN_SOLC" --fork-url http://127.0.0.1:8545
 ```

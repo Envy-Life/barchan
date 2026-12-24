@@ -1,0 +1,29 @@
+ERROR: /work/guard/.barchan/workspace/rattle/gen/guard_evm_guard/BUILD.bazel:5:15: Checking the theorem of //gen/guard_evm_guard:guard_evm_guard failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/guard_evm_guard:guard_evm_guard) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name guard_evm_guard --output bazel-out/k8-fastbuild/bin/gen/guard_evm_guard/guard_evm_guard.theorem --threads 12 --logic-hashes ... (remaining 99 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `admitted_increment` has goals that its tactic doesn't prove
+ --> gen/guard_evm_guard/src/lib.rt:6:1
+  |
+6 | pub fn admitted_increment(x: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x ≤ 253⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 8); }
+    goal increment-requires, line 10 : ⟦x < 253⟧ where x = args.x
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.guard.contracts.increment-requires-as-written {𝓁} record {} known.this-call known.args.x`, at `known.args.x` = `253`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.guard_evm_guard.crate.needs use admitted_increment-increment-requires-goal
+      pub admitted_increment-increment-requires {𝓁} : admitted_increment-increment-requires-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      admitted_increment-increment-requires known = grind_qf
+
+found 1 error
+Target //gen/guard_evm_guard:proved failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

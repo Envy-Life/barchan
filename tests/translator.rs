@@ -302,7 +302,7 @@ fn publication_replaces_only_artifacts() {
     std::fs::create_dir(&other).unwrap();
     std::fs::write(other.join("keep.txt"), "mine").unwrap();
     let err = artifacts::publish(&other, &artifact_files("x", "proved"), artifacts::Proved::Contract).unwrap_err();
-    assert!(format!("{err:#}").contains("not a barchan artifact directory"), "{err:#}");
+    assert!(format!("{err:#}").contains("has no build.json"), "{err:#}");
     assert_eq!(std::fs::read_to_string(other.join("keep.txt")).unwrap(), "mine");
 
     let mut left: Vec<String> =
