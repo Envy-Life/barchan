@@ -15,6 +15,8 @@ use crate::declare::origins::Origins;
 use crate::mir::export::Export;
 use crate::mir::ir::Function;
 use crate::mir::validate::{is_word_profile, rfc0001_subset};
+use crate::sourcemap::items::Items;
+use crate::sourcemap::origin::Marks;
 use crate::tools::solc::Profile;
 use crate::wrapper::{FILE, Wrapper};
 use abi::Abi;
@@ -44,20 +46,30 @@ pub fn contract(export: &Export, wrapper: Option<&Wrapper>, profile: Profile) ->
     Ok((abi, source))
 }
 
-/// The contract of a plan. With `source`, a `CONTRACT` file's name and origins, the Yul also carries comments from
-/// which solc maps bytecode to that file (RFC 0029); without it, this is what a build publishes.
+/// What a source map needs to know while a plan's Yul is written.
+#[derive(Clone, Copy)]
+pub(crate) struct Notes<'a> {
+    pub(crate) marks: &'a Marks,
+    /// The name of the Yul text itself, which its comments refer to.
+    pub(crate) file: &'a str,
+    pub(crate) origins: &'a Origins,
+    pub(crate) items: &'a Items,
+}
+
+/// The contract of a plan. With `notes`, comments also map the Yul to the `CONTRACT` it was declared in; without,
+/// this is what a build publishes. The comments are the only difference.
 pub(crate) fn plan_contract(
     p: &Plan,
     export: &Export,
     profile: Profile,
-    source: Option<(&str, &Origins)>,
+    notes: Option<Notes>,
 ) -> Result<(Abi, String)> {
-    let lowered = plan::lower(p, export, profile, source.map(|(_, origins)| origins))?;
+    let lowered = plan::lower(p, export, profile, notes)?;
     let mut abi = Abi::new(lowered.entries.iter().map(|e| e.abi.clone()).collect())?;
     abi.constructor = p.constructor.as_ref().map(|c| c.inputs.clone());
     abi.events = p.events.clone();
     let helpers = (lowered.runtime_helpers.as_slice(), lowered.creation_helpers.as_slice());
-    let yul = yul::assemble_contract(export, &lowered.entries, lowered.creation.as_ref(), helpers, source)?;
+    let yul = yul::assemble_contract(export, &lowered.entries, lowered.creation.as_ref(), helpers, notes)?;
     Ok((abi, yul))
 }
 

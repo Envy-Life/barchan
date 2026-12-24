@@ -16,6 +16,7 @@ use barchan::client;
 use barchan::codegen;
 use barchan::compat::{self, Gate};
 use barchan::contract::{Plan, Runner};
+use barchan::debug;
 use barchan::diagnostics::{
     self, ArtifactReport, Category, Diagnostic, KnownFailure, OutputFormat, Report, Stage, ToolVersions,
     VerificationLayer,
@@ -573,12 +574,12 @@ enum Cmd {
         profile: ProfileArg,
     },
     /// RFC 0029: write a published build as one Foundry-shaped JSON artifact, with source maps and a storage layout.
-    /// A program's bytecode maps to its published Yul.
+    /// A program's bytecode maps to its own files, imports included.
     FoundryArtifact {
         /// An artifact directory written by `build`, `test` or `translate`, e.g. out/pool.
         dir: PathBuf,
         /// The `CONTRACT` the build was declared in. Bytecode then maps to it and the ABI takes its names; without
-        /// it, bytecode maps to the published Yul. A program takes no `--source`.
+        /// it, bytecode maps to the published Yul. A program takes no `--source`: its build holds its files.
         ///
         /// It must be the exact file that the build recorded, comments included. A build configured by `EVM.json`
         /// records no `CONTRACT`, so only the declared contract is compared: wrong parameter and event names go
@@ -588,6 +589,26 @@ enum Cmd {
         /// Write the artifact here, outside DIR and not over the `--source` file.
         #[arg(long)]
         out: PathBuf,
+        #[arg(long, env = "BARCHAN_SOLC")]
+        solc: Option<PathBuf>,
+    },
+    /// Trace a failing execution to the source expression that failed (RFC 0031).
+    #[command(group(ArgGroup::new("trace").required(true).args(["forge_dump", "tx"])))]
+    Debug {
+        /// The file that `forge test --debug --dump <FILE>` wrote.
+        #[arg(long)]
+        forge_dump: Option<PathBuf>,
+        /// A mined transaction, on a node that serves `debug_traceTransaction`.
+        #[arg(long, requires = "rpc_url")]
+        tx: Option<String>,
+        #[arg(long, requires = "tx")]
+        rpc_url: Option<String>,
+        /// The artifact directory of a contract in the trace. Repeat for each.
+        #[arg(long = "artifact", required = true)]
+        artifacts: Vec<PathBuf>,
+        /// The project or crate an artifact was built from, if it was published elsewhere. Repeat for each.
+        #[arg(long = "source")]
+        sources: Vec<PathBuf>,
         #[arg(long, env = "BARCHAN_SOLC")]
         solc: Option<PathBuf>,
     },
@@ -756,6 +777,7 @@ fn command_name(cmd: &Cmd) -> &'static str {
         Cmd::TestDeployments { .. } => "test-deployments",
         Cmd::Benchmark { .. } => "benchmark",
         Cmd::FoundryArtifact { .. } => "foundry-artifact",
+        Cmd::Debug { .. } => "debug",
         Cmd::Workspace(_) => "workspace",
         Cmd::Doctor { .. } => "doctor",
         Cmd::Diff(_) => "diff",
@@ -930,6 +952,14 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
         }
         Cmd::FoundryArtifact { dir, source, out, solc } => {
             run_foundry_artifact(&dir, source.as_deref(), &out, &Tool::Solc.resolve(solc.as_deref()), format)
+        }
+        Cmd::Debug { forge_dump, tx, rpc_url, artifacts, sources, solc } => {
+            let input = match (forge_dump, tx, rpc_url) {
+                (Some(path), _, _) => debug::Input::ForgeDump(path),
+                (_, Some(hash), Some(rpc_url)) => debug::Input::Transaction { rpc_url, hash },
+                _ => unreachable!("clap requires a dump, or a transaction and its node"),
+            };
+            run_debug(&input, &artifacts, &sources, &Tool::Solc.resolve(solc.as_deref()), format)
         }
         Cmd::Workspace(cmd) => workspace_commands::run(cmd, format),
         Cmd::Doctor { tools } => run_doctor(&tools, format),
@@ -1633,6 +1663,25 @@ fn run_foundry_artifact(
             "source": artifact["sourceName"],
             "profile": profile.name(),
         }),
+    })
+}
+
+/// RFC 0031: explains a failing execution against published builds.
+fn run_debug(
+    input: &debug::Input,
+    artifacts: &[PathBuf],
+    sources: &[PathBuf],
+    solc: &Path,
+    format: OutputFormat,
+) -> CmdResult {
+    let report = debug::run(input, artifacts, sources, solc).at_stage(Stage::Debug)?;
+    if format == OutputFormat::Human {
+        print!("{}", report.text());
+    }
+    Ok(CommandSuccess {
+        verification_layer: VerificationLayer::none(),
+        artifacts: None,
+        result: serde_json::to_value(&report).map_err(Into::into).at_stage(Stage::Debug)?,
     })
 }
 

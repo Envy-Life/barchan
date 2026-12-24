@@ -1,0 +1,60 @@
+// Code that solc's optimizer merges, or that hides which failure is whose. tests/debug.rs finds each expression by its
+// text, on the line that starts its function.
+
+import { Kid } from "kid.barchan";
+
+error Paused();
+error Closed();
+error Bad(n: uint256);
+error Numbered(n: uint256);
+
+interface IPeer {
+    fn bad(n: uint256) external;
+    fn boom() external -> uint256;
+    fn shut() external;
+}
+
+contract Merged {
+    storage paused: uint256;
+    storage total: uint256;
+    storage balances: address => uint256;
+    storage kid: Kid;
+
+    // Its creation code holds the kid's runtime.
+    constructor(n: uint256) { kid = new Kid(); require(n != 0, Numbered(n)); }
+
+    fn withdraw2(n: uint256) external { balances[caller] -= n; total -= n; }
+    fn burn2(n: uint256) external { balances[caller] -= n; total -= n; }
+
+    fn pause() external { paused = 1; }
+    fn adds(n: uint256) external { require(paused == 0, Paused()); total += n; }
+    fn takes(n: uint256) external { require(paused == 0, Paused()); total -= n; }
+
+    fn ext_a(p: IPeer) internal -> uint256 { return p.boom(); }
+    fn ext_b(p: IPeer) internal -> uint256 { return p.boom(); }
+    fn aa(p: IPeer) external -> uint256 { return ext_a(p); }
+    fn bb(p: IPeer) external -> uint256 { return ext_b(p); }
+    fn a2(p: IPeer) external -> uint256 { return p.boom(); }
+
+    fn flag(x: bool) external pure { revert(); }
+    fn passes(c: uint256, a: uint256) external pure { require(c < a); revert(); }
+    fn three(a: uint256, b: uint256, c: uint256) external pure {
+        require(a != c, Numbered(3));
+        require(c < a + 3);
+        require(a < b + 3);
+        revert();
+    }
+    fn two(a: uint256) external pure { if a == 1 { revert Numbered(1); } revert Closed(); }
+    fn alike(a: uint256, b: uint256) external pure -> uint256 { return (a / b) - (1 / b); }
+
+    fn bad(n: uint256) external pure { revert Bad(n); }
+    fn boom() external pure -> uint256 { revert Bad(9); }
+    fn shut() external pure { revert Closed(); }
+    fn again(p: IPeer) external { try p.bad(3) { } catch (data) { revert Bad(3); } }
+    fn on(p: IPeer) external { try p.bad(3) { } catch (data) { revert(data); } }
+    fn low(p: IPeer) external {
+        let (_, _) = address(p).call(abi.encodeCall(IPeer.shut));
+        if total == 0 { revert Closed(); }
+    }
+    fn makes(n: uint256) external -> uint256 { let k = new Kid(); return k.half(n); }
+}

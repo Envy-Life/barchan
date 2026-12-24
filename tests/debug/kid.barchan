@@ -1,0 +1,5 @@
+// What debug/merged.barchan creates.
+
+contract Kid {
+    fn half(n: uint256) external pure -> uint256 { return 50 - n; }
+}

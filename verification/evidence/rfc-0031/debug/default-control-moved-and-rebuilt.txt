@@ -1,0 +1,26 @@
+NestedDebugTest failed
+  cause: checked subtraction leaves its type's range (arithmetic)
+  values: left = 7, right = 8
+  reverted with: Panic(0x11)
+  call stack, outermost first:
+   0. NestedDebugTest calls
+       at  test/NestedDebug.t.sol:47:9
+       47 |         router.collect(address(vault), 7, 5, 3);
+          |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   1. router.collect [Barchan, default] calls
+       at  router/contract.barchan:12:20
+       12 |         let paid = vault.withdraw(amount, fee);
+          |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   2. vault.withdraw [Barchan, default] calls inside the contract
+       at  vault/contract.barchan:9:20
+       9 |         let paid = Fees.net(amount, fee);
+         |                    ^^^^^^^^^^^^^^^^^^^^^
+   3. vault.withdraw [Barchan, default] fails
+       at  vault/fees.barchan:8:16
+       8 |         return amount - fee;
+         |                ^^^^^^^^^^^^
+
+frames:
+  0. call NestedDebugTest reverted: named by Foundry, not compared with its code
+    1. call router.collect [Barchan, default] reverted: what ran is in router/default/router; its other code was not seen
+      2. call vault.withdraw [Barchan, default] reverted: what ran is in vault/default/vault; its other code was not seen

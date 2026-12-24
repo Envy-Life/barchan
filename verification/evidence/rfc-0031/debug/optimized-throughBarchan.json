@@ -1,0 +1,200 @@
+{
+  "schema": "barchan.diagnostic/1",
+  "command": "debug",
+  "ok": true,
+  "exit_code": 0,
+  "verification_layer": {
+    "checked_build": false,
+    "unchecked_translation": false,
+    "host_run": false,
+    "evm_test": false,
+    "lean_proof": "none",
+    "lean_note": "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."
+  },
+  "tools": {
+    "barchan": "0.1.0",
+    "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "solc": "0.8.30+commit.73712a01",
+    "anvil": "1.5.1",
+    "bazel": "9.3.1"
+  },
+  "artifacts": null,
+  "result": {
+    "schema": "barchan.debug-trace/1",
+    "trace": "throughBarchan.json",
+    "artifacts": [
+      {
+        "dir": "vault/optimized/vault",
+        "name": "vault",
+        "profile": "optimized",
+        "proof_status": "unproved",
+        "runtime_sha256": "3ed7f3d53e97ac00fbbf566214c9d391f5910638926a71f62c211fd203dbff58",
+        "project": "WORK/vault",
+        "sources": [
+          {
+            "path": "contract.barchan",
+            "sha256": "5981fed536034660379406a51fb6a014218637fa5428e6711294fcbbd64b67ed"
+          },
+          {
+            "path": "fees.barchan",
+            "sha256": "d5547e1bdbf4b49211c6fe469ace8f86512110c3ad565a1698b5d1ebb6d58330"
+          }
+        ]
+      },
+      {
+        "dir": "router/optimized/router",
+        "name": "router",
+        "profile": "optimized",
+        "proof_status": "unproved",
+        "runtime_sha256": "580af709b91e447c0e4ff47066e064f9df6de81ad0085bb044cf9f9e0cda6209",
+        "project": "WORK/router",
+        "sources": [
+          {
+            "path": "contract.barchan",
+            "sha256": "9d1db43d0af5f3740bb944eeb8decfb47a20e22fc4c27cd415dc99e39f3e9bf7"
+          }
+        ]
+      }
+    ],
+    "frames": [
+      {
+        "parent": null,
+        "kind": "call",
+        "code_address": "0x7fa9385be102ac3eac297483dd6233d62b3e1496",
+        "contract": "NestedDebugTest",
+        "function": null,
+        "artifact": null,
+        "identified_by": "foundry",
+        "outcome": "reverted",
+        "replaced": null
+      },
+      {
+        "parent": 0,
+        "kind": "call",
+        "code_address": "0x2e234dae75c793f67a35089c9d99245e1c58470b",
+        "contract": "router",
+        "function": "collect",
+        "artifact": 1,
+        "identified_by": "executed_instructions",
+        "outcome": "reverted",
+        "replaced": null
+      },
+      {
+        "parent": 1,
+        "kind": "call",
+        "code_address": "0x5615deb798bb3e4dfa0139dfa1b3d433cc23b72f",
+        "contract": "vault",
+        "function": "withdraw",
+        "artifact": 0,
+        "identified_by": "executed_instructions",
+        "outcome": "reverted",
+        "replaced": null
+      }
+    ],
+    "failure": {
+      "frame": 2,
+      "cause": "arithmetic",
+      "summary": "checked subtraction leaves its type's range",
+      "stack": [
+        {
+          "frame": 0,
+          "kind": "call",
+          "place": {
+            "path": "test/NestedDebug.t.sol",
+            "start": 1631,
+            "length": 39,
+            "line": 47,
+            "column": 9,
+            "end_line": 47,
+            "end_column": 48,
+            "excerpt": "        router.collect(address(vault), 7, 5, 3);",
+            "precision": "solidity",
+            "function": null,
+            "note": null
+          },
+          "candidates": [],
+          "note": null,
+          "assumed": false
+        },
+        {
+          "frame": 1,
+          "kind": "call",
+          "place": {
+            "path": "contract.barchan",
+            "start": 379,
+            "length": 27,
+            "line": 12,
+            "column": 20,
+            "end_line": 12,
+            "end_column": 47,
+            "excerpt": "        let paid = vault.withdraw(amount, fee);",
+            "precision": "expression",
+            "function": "Router.collect",
+            "note": null
+          },
+          "candidates": [],
+          "note": null,
+          "assumed": false
+        },
+        {
+          "frame": 2,
+          "kind": "internal_call",
+          "place": {
+            "path": "contract.barchan",
+            "start": 225,
+            "length": 21,
+            "line": 9,
+            "column": 20,
+            "end_line": 9,
+            "end_column": 41,
+            "excerpt": "        let paid = Fees.net(amount, fee);",
+            "precision": "expression",
+            "function": "Vault.withdraw",
+            "note": null
+          },
+          "candidates": [],
+          "note": null,
+          "assumed": false
+        },
+        {
+          "frame": 2,
+          "kind": "failure",
+          "place": {
+            "path": "fees.barchan",
+            "start": 227,
+            "length": 12,
+            "line": 6,
+            "column": 16,
+            "end_line": 6,
+            "end_column": 28,
+            "excerpt": "        return amount - fee;",
+            "precision": "expression",
+            "function": "Fees.net",
+            "note": null
+          },
+          "candidates": [],
+          "note": null,
+          "assumed": false
+        }
+      ],
+      "values": [
+        {
+          "name": "left",
+          "value": "7"
+        },
+        {
+          "name": "right",
+          "value": "8"
+        }
+      ],
+      "revert_data": {
+        "hex": "0x4e487b710000000000000000000000000000000000000000000000000000000000000011",
+        "decoded": "Panic(0x11)"
+      },
+      "handled": null
+    },
+    "caught": [],
+    "warnings": []
+  },
+  "diagnostic": null
+}

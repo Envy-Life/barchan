@@ -19,8 +19,36 @@ use super::immutable;
 use super::memory::in_one_word;
 use super::ops;
 use super::storage::{self, Location};
-use super::tree::{S, Y, run};
-use crate::lang::ir::{BinOp, Expr, ExprKind, Place, Projection, Ty};
+use super::tree::{self, At, S, Y, run};
+use crate::lang::ir::{BinOp, Builtin, Expr, ExprKind, Place, Projection, Ty, UnOp};
+use crate::sourcemap::origin::{Precision, Role};
+
+/// What lowering an expression makes beside its statements.
+pub(super) trait Stamp {
+    fn stamp(&mut self, at: At);
+}
+
+impl Stamp for () {
+    fn stamp(&mut self, _: At) {}
+}
+
+impl Stamp for Y {
+    fn stamp(&mut self, at: At) {
+        Y::stamp(self, at);
+    }
+}
+
+impl Stamp for Option<Y> {
+    fn stamp(&mut self, at: At) {
+        self.iter_mut().for_each(|y| y.stamp(at));
+    }
+}
+
+impl Stamp for Vec<Y> {
+    fn stamp(&mut self, at: At) {
+        self.iter_mut().for_each(|y| y.stamp(at));
+    }
+}
 
 impl Lower<'_> {
     /// One word (`in_one_word`), or the pointer to a struct or array.
@@ -28,7 +56,31 @@ impl Lower<'_> {
         if in_one_word(&e.ty) { self.word(e) } else { self.pointer(e) }
     }
 
+    /// Runs `f`, which lowers `e`, and says so of all that it makes, except what it made for a part of `e`.
+    pub(super) fn of<T: Stamp>(&mut self, e: &Expr, f: impl FnOnce(&mut Self) -> T) -> T {
+        let role = match &e.kind {
+            ExprKind::Binary(BinOp::Div | BinOp::Rem | BinOp::DivWrapping, ..) => Role::Divisor,
+            ExprKind::Binary(BinOp::Add | BinOp::Sub | BinOp::Mul, ..) | ExprKind::Unary(UnOp::Neg, _) => {
+                Role::Arithmetic
+            }
+            ExprKind::Builtin { op: Builtin::Call(_), .. } => Role::ExternalCall,
+            ExprKind::Builtin { op: Builtin::Create { .. }, .. } => Role::Create,
+            ExprKind::Builtin { op: Builtin::Decode, .. } => Role::Decoding,
+            _ => Role::Compute,
+        };
+        let at = At::new(Precision::Expression, e.span, role);
+        let start = self.out.len();
+        let mut made = f(self);
+        tree::stamp(&mut self.out[start..], at);
+        made.stamp(at);
+        made
+    }
+
     pub(super) fn word(&mut self, e: &Expr) -> Y {
+        self.of(e, |l| l.lower_word(e))
+    }
+
+    fn lower_word(&mut self, e: &Expr) -> Y {
         match &e.kind {
             ExprKind::Const(n) => ops::literal(n),
             ExprKind::Builtin { op, args } => self.builtin(op, args, &e.ty).pop().expect("checked: one value"),
@@ -64,7 +116,7 @@ impl Lower<'_> {
                 let (mut then, y) = self.collect(|l| l.word(b));
                 then.push(result.set(y));
                 let cond = if *op == BinOp::And { result.read() } else { result.read().negated() };
-                self.out.push(S::If(cond, then));
+                self.out.push(S::when(cond, then));
                 result.read()
             }
             ExprKind::Binary(op, a, b) => {
@@ -147,6 +199,10 @@ impl Lower<'_> {
 
     /// The pointer to a struct or array, or to the word a projection names.
     pub(super) fn pointer(&mut self, e: &Expr) -> Y {
+        self.of(e, |l| l.lower_pointer(e))
+    }
+
+    fn lower_pointer(&mut self, e: &Expr) -> Y {
         match &e.kind {
             ExprKind::Load(place @ Place::Local { .. }) => self.place_pointer(place),
             ExprKind::Project(base, proj) => {
@@ -216,6 +272,10 @@ impl Lower<'_> {
 
     /// Evaluates `e` and writes its words from `at`, which no part of `e` may read.
     pub(super) fn evaluate_into(&mut self, at: &Y, e: &Expr) {
+        self.of(e, |l| l.lower_into(at, e));
+    }
+
+    fn lower_into(&mut self, at: &Y, e: &Expr) {
         match &e.kind {
             ExprKind::Call { function, args } if self.sigs[*function].results == Results::Out => {
                 let call = self.call(*function, args, Some(at.clone()));
@@ -297,6 +357,10 @@ impl Lower<'_> {
 
     /// The values of a tuple: each a word or a pointer, usable together in any order.
     pub(super) fn components(&mut self, e: &Expr) -> Vec<Y> {
+        self.of(e, |l| l.lower_components(e))
+    }
+
+    fn lower_components(&mut self, e: &Expr) -> Vec<Y> {
         let Ty::Tuple(types) = &e.ty else { return vec![self.value(e)] };
         match &e.kind {
             ExprKind::Tuple(values) => self.operands(values),
@@ -319,6 +383,10 @@ impl Lower<'_> {
 
     /// The call of `e` if it leaves its results on the stack.
     pub(super) fn multi_call(&mut self, e: &Expr) -> Option<Y> {
+        self.of(e, |l| l.lower_multi_call(e))
+    }
+
+    fn lower_multi_call(&mut self, e: &Expr) -> Option<Y> {
         match &e.kind {
             ExprKind::Call { function, args } if self.sigs[*function].results != Results::Out => {
                 Some(self.call(*function, args, None))
@@ -423,12 +491,12 @@ impl Lower<'_> {
         let (then, ()) = self.collect(|l| lower(l, then));
         let other = other.map_or(vec![], |other| self.collect(|l| lower(l, other)).0);
         self.out.extend(if other.is_empty() {
-            vec![S::If(y, then)]
+            vec![S::when(y, then)]
         } else if then.is_empty() {
-            vec![S::If(y.negated(), other)]
+            vec![S::when(y.negated(), other)]
         } else if self.spill {
             // A `switch` keeps its value on the stack under both arms, and arms nest without limit.
-            vec![S::If(y.clone(), then), S::If(y.negated(), other)]
+            vec![S::when(y.clone(), then), S::when(y.negated(), other)]
         } else {
             vec![S::Switch(y, vec![("0".to_owned(), other)], then)]
         });
@@ -440,7 +508,7 @@ impl Lower<'_> {
 pub(super) fn is_simple(y: &Y) -> bool {
     match y {
         Y::Num(_) => true,
-        Y::Call(name, args) if name == "mload" => {
+        Y::Call(name, args, _) if name == "mload" => {
             args[0].base().is_some_and(|base| ["frame", "args", "out"].contains(&base))
         }
         _ => y.base().is_some(),

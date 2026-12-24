@@ -7,6 +7,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::lang::source;
+
 /// A half-open byte range of the `CONTRACT` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Span {
@@ -15,9 +17,9 @@ pub(crate) struct Span {
 }
 
 impl Span {
-    /// The solc annotation that maps the Yul after it to this span of source 0.
-    pub(crate) fn annotation(self) -> String {
-        format!("/// @src 0:{}:{}", self.start, self.end)
+    /// This span in a source map, whose first file is the `CONTRACT`.
+    pub(crate) fn mapped(self) -> source::Span {
+        source::Span { file: 0, start: self.start as u32, end: self.end as u32 }
     }
 }
 

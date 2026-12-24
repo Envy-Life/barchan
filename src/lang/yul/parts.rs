@@ -13,6 +13,7 @@
 use std::collections::BTreeSet;
 
 use super::tree::{Func, S, Y, shared_pointers, visit};
+use crate::sourcemap::origin::Origin;
 
 /// The most pointers that a function may compute more than once. Chosen by trial: at 16 solc rejected 2 of 3,000
 /// random programs, and at 12 none.
@@ -25,7 +26,15 @@ pub fn split(f: Func, cyclic: &BTreeSet<String>, taken: &BTreeSet<String>, never
     // The checker names a second `help`, from another file, `help$2`.
     let whole = f.name.clone();
     let names = (1..).map(move |n| format!("{whole}${n}")).filter(|name| !taken.contains(name));
-    let mut parts = Parts { names: Box::new(names), comment: f.comment.clone(), pointers, cyclic, never, made: vec![] };
+    let mut parts = Parts {
+        names: Box::new(names),
+        comment: f.comment.clone(),
+        owner: f.owner,
+        pointers,
+        cyclic,
+        never,
+        made: vec![],
+    };
     let body = parts.block(f.body);
     let mut out = vec![Func { body, ..f }];
     out.extend(parts.made);
@@ -41,6 +50,7 @@ struct Parts<'a> {
     /// The names for the parts to come.
     names: Box<dyn Iterator<Item = String> + 'a>,
     comment: String,
+    owner: Origin,
     /// The variables that a statement may use without declaring them.
     pointers: Vec<String>,
     cyclic: &'a BTreeSet<String>,
@@ -84,7 +94,7 @@ impl Parts<'_> {
             S::Break | S::Continue => in_loop,
             S::Comment(_) | S::Let(_, None) => true,
             S::Let(_, Some(y)) | S::Set(_, y) | S::Do(y) => self.is_free(y),
-            S::If(y, a) => self.is_free(y) && all(a, in_loop),
+            S::If(y, a, _) => self.is_free(y) && all(a, in_loop),
             S::Switch(y, cases, default) => {
                 self.is_free(y) && cases.iter().all(|(_, b)| all(b, in_loop)) && all(default, in_loop)
             }
@@ -102,7 +112,7 @@ impl Parts<'_> {
     /// A statement that stays, with its conditions and the statements inside it moved where they can be.
     fn keep(&mut self, s: S) -> S {
         match s {
-            S::If(y, a) => S::If(self.value(y), self.block(a)),
+            S::If(y, a, at) => S::If(self.value(y), self.block(a), at),
             S::Switch(y, cases, default) => {
                 let y = self.value(y);
                 let cases = cases.into_iter().map(|(label, b)| (label, self.block(b))).collect();
@@ -126,7 +136,7 @@ impl Parts<'_> {
     /// A call of a new part.
     fn part(&mut self, mut body: Vec<S>, results: Vec<String>) -> Y {
         // solc inlines no function that may `leave`. This one never does.
-        body.insert(0, S::If(self.never.clone(), vec![S::Leave]));
+        body.insert(0, S::when(self.never.clone(), [S::Leave]));
         let mut used = BTreeSet::new();
         visit(&body, &mut |y| {
             if let Y::Var(v) = y {
@@ -136,7 +146,14 @@ impl Parts<'_> {
         let params: Vec<String> = self.pointers.iter().filter(|p| used.contains(*p)).cloned().collect();
         let name = self.names.next().expect("there is always a next number");
         let call = Y::call(name.clone(), params.iter().map(Y::var).collect::<Vec<_>>());
-        self.made.push(Func { name, comment: format!("part of {}", self.comment), params, results, body });
+        self.made.push(Func {
+            name,
+            comment: format!("part of {}", self.comment),
+            params,
+            results,
+            body,
+            owner: self.owner,
+        });
         call
     }
 }

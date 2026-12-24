@@ -249,7 +249,7 @@ fn a_tuple_rebuilt_after_one_arm_reads_its_own_fields() {
     let f = function(&e, "rebuilt");
     assert_eq!(interpret_all(f, &e.functions, &[9, 5]), Some(vec![5, 9]), "the MIR rebuilds the tuple");
     // On the path where p0 ≥ p1, local 4 is the rebuilt tuple's field 0, p1.
-    let yul = codegen::body::function(f, &e.functions).join("\n");
+    let yul = codegen::body::function(f, &e.functions, None).join("\n");
     assert!(yul.contains("        t_4 := p_1\n"), "{yul}");
     assert!(!yul.contains("t_4 := p_0"), "{yul}");
 }
@@ -299,7 +299,7 @@ fn a_tuple_built_in_one_arm_stays_in_it() {
     let f = function(&e, "swapped");
     assert_eq!(interpret_all(f, &e.functions, &[1, 5]), Some(vec![1]));
     assert_eq!(interpret_all(f, &e.functions, &[5, 1]), Some(vec![7]));
-    let yul = codegen::body::function(f, &e.functions).join("\n");
+    let yul = codegen::body::function(f, &e.functions, None).join("\n");
     let then_arm = &yul[yul.find("    default {\n        t_4").expect("the outer then arm")..];
     assert!(then_arm.starts_with("    default {\n        t_4 := p_0\n"), "{yul}");
 }

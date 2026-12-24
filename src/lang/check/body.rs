@@ -36,8 +36,6 @@ pub struct Body<'c, 'a> {
     pub home: Home,
     role: Role<'a>,
     pub locals: Vec<ir::Local>,
-    /// Where each local is declared.
-    spans: Vec<Span>,
     /// The visible locals.
     scope: HashMap<&'a str, LocalId>,
     /// Their names, innermost last.
@@ -59,7 +57,7 @@ pub struct Constructor {
 
 impl<'c, 'a> Body<'c, 'a> {
     fn new(cx: &'c Cx<'a>, home: Home, role: Role<'a>, result: Ty) -> Self {
-        Body { cx, home, role, locals: vec![], spans: vec![], scope: HashMap::new(), visible: vec![], result, loops: 0 }
+        Body { cx, home, role, locals: vec![], scope: HashMap::new(), visible: vec![], result, loops: 0 }
     }
 
     /// A checker for constant expressions outside any function.
@@ -126,7 +124,7 @@ impl<'c, 'a> Body<'c, 'a> {
     /// Binds a name, which must mean nothing yet.
     fn declare(&mut self, name: &'a Name, ty: Ty, mutable: bool) -> Result<LocalId, Diag> {
         if let Some(other) = self.local(&name.text) {
-            return Err(duplicate(name, self.spans[other], false));
+            return Err(duplicate(name, self.locals[other].span, false));
         }
         if let Some(sym) = self.cx.lookup(self.home, &name.text) {
             let message = format!("`{}` is already {}", name.text, self.cx.decls.kind(sym));
@@ -147,8 +145,7 @@ impl<'c, 'a> Body<'c, 'a> {
 
     /// Adds a local. No name means it unless `declare` puts one in scope.
     fn add_local(&mut self, name: &str, ty: Ty, mutable: bool, span: Span) -> LocalId {
-        self.locals.push(ir::Local { name: name.to_owned(), ty, mutable });
-        self.spans.push(span);
+        self.locals.push(ir::Local { name: name.to_owned(), ty, mutable, span });
         self.locals.len() - 1
     }
 
@@ -366,7 +363,7 @@ impl<'c, 'a> Body<'c, 'a> {
                 let holds = Box::new(self.expect(cond, &Ty::Bool)?);
                 let cond = ir::Expr { kind: ExprKind::Unary(ast::UnOp::Not, holds), ty: Ty::Bool, span: cond.span };
                 let fail = StmtKind::RevertWith(self.failure(failure, None)?);
-                let then_body = vec![ir::Stmt { kind: fail, span: failure.span }];
+                let then_body = vec![ir::Stmt { kind: fail, span: stmt.span }];
                 StmtKind::If { cond, then_body, else_body: vec![] }
             }
             ast::StmtKind::Assert(cond) => StmtKind::Assert(self.expect(cond, &Ty::Bool)?),
@@ -552,7 +549,7 @@ impl<'c, 'a> Body<'c, 'a> {
             let l = &self.locals[*local];
             if !l.mutable {
                 return Err(Diag::new(e.span, format!("`{}` is immutable", l.name))
-                    .note(self.spans[*local], "declared without `mut` here"));
+                    .note(self.locals[*local].span, "declared without `mut` here"));
             }
         }
         Ok((place, ty))

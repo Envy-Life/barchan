@@ -713,7 +713,7 @@ fn items_run_the_export_on_limbs() {
 
 /// A program of one function `f(a: lhs, b: rhs) -> result { return value; }`, without the checker.
 fn one_function(lhs: Ty, rhs: Ty, result: Ty, value: ExprKind) -> Program {
-    let local = |name: &str, ty| Local { name: name.to_owned(), ty, mutable: false };
+    let local = |name: &str, ty| Local { name: name.to_owned(), ty, mutable: false, span: Span::default() };
     let span = Span::default();
     let value = Expr { kind: value, ty: result.clone(), span };
     let f = Function {

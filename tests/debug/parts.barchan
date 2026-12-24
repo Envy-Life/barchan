@@ -1,0 +1,17 @@
+// What the lab imports.
+
+enum Mode { Off, On }
+
+library Steps {
+    fn outer(a: uint256, b: uint256) pure -> uint256 { return inner(b, a) * 2; }
+    fn inner(big: uint256, less: uint256) pure -> uint256 { return big - less; }
+}
+
+contract Fussy {
+    storage public kept: uint256;
+    constructor(n: uint256) { kept = n - 3; }
+}
+
+contract Child {
+    fn half(n: uint256) external pure -> uint256 { return 50 - n; }
+}

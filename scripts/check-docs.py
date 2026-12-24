@@ -146,7 +146,7 @@ def check_skills():
 SCHEMA_LITERAL = re.compile(r'''["'](barchan\.[a-z0-9_-]+/\d+)["']''')
 SCHEMA_CONSTANT = re.compile(r'const \w*SCHEMA: &str = "(barchan\.[a-z0-9_-]+/\d+)";')
 # The modules whose schemas docs/diagnostics.md describes. docs/maintenance.md lists the others.
-CLI_MODULES = ("src/diagnostics.rs", "src/project.rs", "src/foundry.rs", "src/verify/")
+CLI_MODULES = ("src/diagnostics.rs", "src/project.rs", "src/foundry.rs", "src/debug/", "src/verify/")
 
 
 def read(rel):

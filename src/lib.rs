@@ -18,6 +18,9 @@
 //!    (`tools::anvil`) against the independent `oracle`, with `VECTORS` (`vectors`) for word endpoints. `client`
 //!    runs the author's own Foundry tests on the published build.
 //!
+//! `sourcemap` leads each instruction to its source. `foundry` writes that for Solidity tools, and `debug` explains a
+//! failing execution with it.
+//!
 //! `syntax` reads Rattle source with spans for tools that point at it: `blame` ties a failed proof goal to the author's clause and expression. `word` and `address` hold shared value helpers. `main.rs` orchestrates the CLI.
 
 pub mod address;
@@ -28,6 +31,7 @@ pub mod client;
 pub mod codegen;
 pub mod compat;
 pub mod contract;
+pub mod debug;
 pub(crate) mod declare;
 pub mod diagnostics;
 pub mod diff;
@@ -42,6 +46,7 @@ pub mod mir;
 pub mod oracle;
 pub mod project;
 pub mod scenarios;
+pub mod sourcemap;
 pub mod syntax;
 pub mod test_files;
 pub mod timings;

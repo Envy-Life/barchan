@@ -1,0 +1,346 @@
+barchan-mir 5
+adapter barchan-export 0.5.0
+compiler 178810e5606b0129
+limits max-type-depth 128
+crate probe
+target //gen/project/probe:probe
+functions 11
+function 5992024598013538863 probe::pair
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 2 u128 u128
+result term.1
+locals 11
+local 0 param u128
+local 1 param u128
+local 2 var term.1
+local 3 var non-null
+local 4 var non-null
+local 5 var usize
+local 6 var u32
+local 7 var unit
+local 8 var raw-pointer
+local 9 var non-null
+local 10 var non-null
+ops 2 2
+op 0 assign 2 construct term.1 0 2 copy 0 copy 1
+op 1 return copy 2
+end
+function 7224764719860309543 probe::wild
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 2 u128 u128
+result u128
+locals 17
+local 0 param u128
+local 1 param u128
+local 2 var u128
+local 3 var u128
+local 4 var u128
+local 5 var u128
+local 6 var u128
+local 7 var term.1
+local 8 var term.1
+local 9 var non-null
+local 10 var non-null
+local 11 var usize
+local 12 var u32
+local 13 var unit
+local 14 var raw-pointer
+local 15 var non-null
+local 16 var non-null
+ops 8 8
+op 0 call 7 5992024598013538863 2 copy 0 copy 1
+op 1 assign 3 extract copy 7 0 1
+op 2 assign 8 construct term.1 0 2 copy 0 copy 3
+op 3 assign 4 extract copy 8 0 0
+op 4 assign 5 extract copy 8 0 1
+op 5 assign 6 operand copy 4
+op 6 assign 2 binary bit-and - u128 copy 6 copy 5
+op 7 return copy 2
+end
+function 7594923802722165523 probe::field
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 2 u128 u128
+result u128
+locals 14
+local 0 param u128
+local 1 param u128
+local 2 var u128
+local 3 var term.1
+local 4 var u128
+local 5 var u128
+local 6 var non-null
+local 7 var non-null
+local 8 var usize
+local 9 var u32
+local 10 var unit
+local 11 var raw-pointer
+local 12 var non-null
+local 13 var non-null
+ops 5 5
+op 0 call 3 5992024598013538863 2 copy 0 copy 1
+op 1 assign 4 extract copy 3 0 0
+op 2 assign 5 extract copy 3 0 1
+op 3 assign 2 binary bit-xor - u128 copy 4 copy 5
+op 4 return copy 2
+end
+function 1676452731537295020 probe::direct
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 2 u128 u128
+result u128
+locals 12
+local 0 param u128
+local 1 param u128
+local 2 var u128
+local 3 var term.1
+local 4 var non-null
+local 5 var non-null
+local 6 var usize
+local 7 var u32
+local 8 var unit
+local 9 var raw-pointer
+local 10 var non-null
+local 11 var non-null
+ops 3 3
+op 0 call 3 5992024598013538863 2 copy 0 copy 1
+op 1 assign 2 extract copy 3 0 1
+op 2 return copy 2
+end
+function 4601931663718403275 probe::consts
+generics 0 0
+terms 0
+entry start
+params 1 u128
+result u128
+locals 16
+local 0 param u128
+local 1 var u128
+local 2 var u128
+local 3 var u128
+local 4 var bool
+local 5 var u128
+local 6 var u128
+local 7 var u128
+local 8 var non-null
+local 9 var non-null
+local 10 var usize
+local 11 var u32
+local 12 var unit
+local 13 var raw-pointer
+local 14 var non-null
+local 15 var non-null
+ops 6 10
+op 0 assign 2 operand wide-const u128 340282366920938463463374607431768211455
+op 1 assign 3 operand const u128 5
+op 2 assign 5 operand wide-const u128 5192296858534827628530496329220095
+op 3 assign 4 binary lt - u128 copy 0 copy 5
+op 4 cond copy 4 then 1 else 3
+op 4.then.0 assign 1 operand const u128 7
+op 4.else.0 assign 7 operand wide-const u128 5192296858534827628530496329220095
+op 4.else.1 assign 6 binary bit-and - u128 copy 7 copy 2
+op 4.else.2 assign 1 binary bit-or - u128 copy 6 copy 3
+op 5 return copy 1
+end
+function 18161583092849161874 probe::early
+generics 0 0
+terms 0
+entry start
+params 1 u128
+result u128
+locals 11
+local 0 param u128
+local 1 var u128
+local 2 var bool
+local 3 var non-null
+local 4 var non-null
+local 5 var usize
+local 6 var u32
+local 7 var unit
+local 8 var raw-pointer
+local 9 var non-null
+local 10 var non-null
+ops 4 5
+op 0 assign 2 binary eq - u128 copy 0 const u128 3
+op 1 cond copy 2 then 1 else 0
+op 1.then.0 return const u128 4
+op 2 assign 1 operand copy 0
+op 3 return copy 1
+end
+function 12292787019051722920 probe::early_else
+generics 0 0
+terms 0
+entry start
+params 1 u128
+result u128
+locals 13
+local 0 param u128
+local 1 var u128
+local 2 var bool
+local 3 var u128
+local 4 var u128
+local 5 var non-null
+local 6 var non-null
+local 7 var usize
+local 8 var u32
+local 9 var unit
+local 10 var raw-pointer
+local 11 var non-null
+local 12 var non-null
+ops 2 6
+op 0 assign 2 binary eq - u128 copy 0 const u128 3
+op 1 cond copy 2 then 2 else 2
+op 1.then.0 assign 3 binary bit-and - u128 copy 0 const u128 1
+op 1.then.1 return copy 3
+op 1.else.0 assign 4 binary bit-or - u128 copy 0 const u128 1
+op 1.else.1 return copy 4
+end
+function 15948332302090451953 probe::blocks
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 2 u128 u128
+result u128
+locals 20
+local 0 param u128
+local 1 param u128
+local 2 var u128
+local 3 var u128
+local 4 var u128
+local 5 var u128
+local 6 var u128
+local 7 var u128
+local 8 var term.1
+local 9 var bool
+local 10 var bool
+local 11 var u128
+local 12 var non-null
+local 13 var non-null
+local 14 var usize
+local 15 var u32
+local 16 var unit
+local 17 var raw-pointer
+local 18 var non-null
+local 19 var non-null
+ops 9 15
+op 0 assign 6 binary bit-and - u128 copy 0 copy 1
+op 1 assign 3 binary bit-or - u128 copy 6 const u128 1
+op 2 assign 4 binary bit-xor - u128 copy 3 copy 0
+op 3 assign 7 binary bit-and - u128 copy 0 const u128 2
+op 4 call 8 5992024598013538863 2 copy 0 copy 1
+op 5 assign 9 binary eq - u128 copy 0 const u128 1
+op 6 cond copy 9 then 1 else 2
+op 6.then.0 assign 5 operand const u128 1
+op 6.else.0 assign 10 binary eq - u128 copy 0 const u128 2
+op 6.else.1 cond copy 10 then 1 else 2
+op 6.else.1.then.0 assign 5 operand copy 4
+op 6.else.1.else.0 assign 11 binary bit-and - u128 copy 4 const u128 7
+op 6.else.1.else.1 assign 5 operand copy 11
+op 7 assign 2 operand copy 5
+op 8 return copy 2
+end
+function 16949442075540520373 probe::wide_tail
+generics 0 0
+terms 0
+entry start
+params 1 u128
+result u128
+locals 11
+local 0 param u128
+local 1 var u128
+local 2 var u128
+local 3 var non-null
+local 4 var non-null
+local 5 var usize
+local 6 var u32
+local 7 var unit
+local 8 var raw-pointer
+local 9 var non-null
+local 10 var non-null
+ops 3 3
+op 0 assign 2 operand copy 0
+op 1 assign 1 operand wide-const u128 340282366920938463463374607431768211455
+op 2 return copy 1
+end
+function 15338954693848774822 probe::tail_call
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 2 u128 u128
+result term.1
+locals 16
+local 0 param u128
+local 1 param u128
+local 2 var term.1
+local 3 var u128
+local 4 var term.1
+local 5 var bool
+local 6 var u128
+local 7 var u128
+local 8 var non-null
+local 9 var non-null
+local 10 var usize
+local 11 var u32
+local 12 var unit
+local 13 var raw-pointer
+local 14 var non-null
+local 15 var non-null
+ops 7 9
+op 0 assign 5 binary lt - u128 copy 0 copy 1
+op 1 cond copy 5 then 1 else 1
+op 1.then.0 call 4 5992024598013538863 2 copy 0 copy 1
+op 1.else.0 assign 4 construct term.1 0 2 copy 1 copy 0
+op 2 assign 3 extract copy 4 0 0
+op 3 assign 7 operand wide-const u128 18446744073709551616
+op 4 assign 6 binary bit-and - u128 const u128 18446744073709551615 copy 7
+op 5 call 2 5992024598013538863 2 copy 3 copy 6
+op 6 return copy 2
+end
+function 7100324389343837753 probe::unused
+generics 0 2
+terms 2
+term 0 type u128
+term 1 tuple 2 0 0
+entry start
+params 2 u128 u128
+result bool
+locals 14
+local 0 param u128
+local 1 param u128
+local 2 var bool
+local 3 var u128
+local 4 var term.1
+local 5 var bool
+local 6 var non-null
+local 7 var non-null
+local 8 var usize
+local 9 var u32
+local 10 var unit
+local 11 var raw-pointer
+local 12 var non-null
+local 13 var non-null
+ops 5 5
+op 0 call 4 5992024598013538863 2 copy 0 copy 1
+op 1 assign 3 binary bit-and - u128 copy 0 copy 1
+op 2 assign 5 binary lt - u128 copy 0 copy 1
+op 3 assign 2 binary eq - bool copy 5 const bool 1
+op 4 return copy 2
+end

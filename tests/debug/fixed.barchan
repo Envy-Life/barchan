@@ -1,0 +1,31 @@
+// A contract whose code differs for each deployment, as does that of the one it creates.
+
+import { Floor } from "floor.barchan";
+
+contract Fixed {
+    immutable cap: uint256;
+    immutable target: address;
+    storage kid: Floor;
+
+    constructor(n: uint256) {
+        require(n != 7);
+        cap = n;
+        target = address(this);
+        kid = new Floor(n + 1);
+    }
+
+    fn take(n: uint256) external view -> uint256 {
+        require(n <= cap);
+        return n;
+    }
+
+    fn left(n: uint256) external view -> uint256 { return cap - n; }
+
+    fn below(n: uint256) external view -> uint256 { return kid.above(n); }
+
+    // The optimized code passes the reply on without a value of it.
+    fn relay(data: bytes) external {
+        let (ok, reply) = target.call(data);
+        if !ok { revert(reply); }
+    }
+}

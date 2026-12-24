@@ -1817,7 +1817,7 @@ fn check_deployment(
 
     let (observed_bytes, source_json) = match target {
         DeploymentTarget::Rpc { url, address } => {
-            let bytes = anvil::eth_get_code(url, address).map_err(|err| {
+            let bytes = anvil::eth_get_code(url, address, "latest").map_err(|err| {
                 ClaimOutcome::fail_err(
                     "DEPLOYMENT_RPC_ERROR",
                     format!("{err:#}"),

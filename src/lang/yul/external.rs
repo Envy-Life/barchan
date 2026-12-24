@@ -9,8 +9,9 @@ use super::effects;
 use super::func::Lower;
 use super::memory::has_pointer;
 use super::ops;
-use super::tree::{S, Y, free_memory, revert_empty, run};
+use super::tree::{self, At, S, Y, free_memory, revert_empty, run};
 use crate::lang::ir::{Builtin, Call, CallKind, CallOption, Catch, Expr, ExprKind, Method, Try, Ty};
+use crate::sourcemap::origin::Role;
 
 /// A call of a method that has ended.
 struct Ended {
@@ -117,7 +118,8 @@ impl Lower<'_> {
 
     /// Reverts with the callee's revert data if `success` is zero.
     fn forward_failure(&mut self, success: &Y) {
-        self.out.push(S::If(success.clone().negated(), vec![run("revert_forward", [])]));
+        let failed = success.clone().negated();
+        self.out.push(S::when(failed, [run("revert_forward", [])]));
     }
 
     /// The values of `es`, in memory or on the stack unless evaluating them has no effect at all.
@@ -165,7 +167,7 @@ impl Lower<'_> {
     /// The values of `types` whose encoding is in the `bytes` at `data`. Checks them all now.
     fn decoded(&mut self, data: &Y, types: &[Ty]) -> Vec<Y> {
         let head = Y::num(codec::head_size(self.p, types));
-        self.out.push(S::If(Y::call("lt", [Y::load(data.clone()), head]), vec![revert_empty()]));
+        self.out.push(S::when(Y::call("lt", [Y::load(data.clone()), head]), [revert_empty()]));
         let values = Encoded::contents(data).values(self.p, self.helpers, types);
         values.into_iter().map(|y| self.snapshot(y)).collect()
     }
@@ -188,7 +190,9 @@ impl Lower<'_> {
         let end = self.encode(&at.clone().plus(4), values, &args[1 + options.len()..], false);
         if *result == Ty::Unit {
             // Nothing else would tell an account without code from a success.
-            self.out.push(run("require_code", [to.clone()]));
+            let mut check = run("require_code", [to.clone()]);
+            check.stamp(At::role(Role::ExternalCode));
+            self.out.push(check);
         }
         let input = [at.clone(), codec::distance(&at, &end)];
         let fixed = if !has_fixed_place(result) { 0 } else { 32 * result.components().len() };
@@ -232,12 +236,16 @@ impl Lower<'_> {
         }
         if !has_fixed_place(ty) {
             let data = self.snapshot(Y::call("return_data", []));
-            return self.decoded(&data, types);
+            let start = self.out.len();
+            let values = self.decoded(&data, types);
+            tree::stamp(&mut self.out[start..], At::role(Role::ExternalResult));
+            return values;
         }
         let short = Y::call("lt", [Y::call("returndatasize", []), Y::num(32 * types.len())]);
-        self.out.push(S::If(short, vec![revert_empty()]));
+        self.out.push(S::reject(Role::ExternalResult, short, revert_empty()));
         let decode = |(i, ty)| {
-            let y = ops::canonical(self.p, self.helpers, ty, Y::load(ended.reply.clone().offset(i)));
+            let mut y = ops::canonical(self.p, self.helpers, ty, Y::load(ended.reply.clone().offset(i)));
+            y.stamp(At::role(Role::ExternalResult));
             self.snapshot(y)
         };
         types.iter().enumerate().map(decode).collect()
@@ -290,8 +298,8 @@ impl Lower<'_> {
             l.body(&t.body);
         });
         // Neither arm changes the condition, and an `if` keeps nothing on the stack below its arm.
-        self.out.push(S::If(success.clone().negated(), failed));
-        self.out.push(S::If(success, done));
+        self.out.push(S::when(success.clone().negated(), failed));
+        self.out.push(S::when(success, done));
     }
 
     /// The first clause that takes the revert data of the last call, or a revert with it.
@@ -307,7 +315,7 @@ impl Lower<'_> {
                 l.out.push(open.set(Y::num(0)));
                 l.clause(clause, reason.clone());
             });
-            self.out.push(S::If(reason, body));
+            self.out.push(S::when(reason, body));
         }
         if let Some(clause) = &t.panic {
             // A clause that ran may have made calls of its own. Then this reads their data, but `open` is zero.
@@ -315,17 +323,21 @@ impl Lower<'_> {
                 l.out.push(open.set(Y::num(0)));
                 l.clause(clause, Y::call("panic_code", []));
             });
-            self.out.push(S::If(Y::call("and", [open.read(), Y::call("is_panic", [])]), body));
+            self.out.push(S::when(Y::call("and", [open.read(), Y::call("is_panic", [])]), body));
         }
         let (body, ()) = self.collect(|l| l.last_clause(t));
-        self.out.push(S::If(open.read(), body));
+        self.out.push(S::when(open.read(), body));
     }
 
     /// The clause without a condition, or a revert with the callee's data.
     fn last_clause(&mut self, t: &Try) {
         match &t.any {
             Some(clause) => self.clause(clause, Y::call("return_data", [])),
-            None => self.out.push(run("revert_forward", [])),
+            None => {
+                let mut pass_on = run("revert_forward", []);
+                pass_on.stamp(At::role(Role::ExternalCall));
+                self.out.push(pass_on);
+            }
         }
     }
 

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::address::Address;
 use crate::compat::encode;
-use crate::compat::exec::{create_address, create2_address, word};
+use crate::compat::exec::{create2_address, word};
 use crate::compat::rpc;
 use crate::tools::anvil::Node;
 
@@ -47,7 +47,7 @@ impl Attempt {
     fn address(&self) -> Result<Address> {
         let creator = Address::parse(&self.creator)?;
         match (self.nonce, &self.salt) {
-            (Some(nonce), None) => Ok(create_address(&creator, nonce)),
+            (Some(nonce), None) => Ok(creator.created(nonce)),
             (None, Some(salt)) => Ok(create2_address(&creator, &word(&even(salt))?, &encode::hex_bytes(&self.init)?)),
             _ => bail!("a creation needs exactly one of a nonce and a salt"),
         }

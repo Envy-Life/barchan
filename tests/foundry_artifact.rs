@@ -41,11 +41,6 @@ fn a_source_must_declare_the_published_contract() {
     let p = artifacts::published(&dir).unwrap();
     let err = foundry::artifact(&p, Some(("CONTRACT", &example("token", "CONTRACT"))), &solc).unwrap_err();
     assert!(err.to_string().contains("not built from a contract plan"), "{err}");
-    // solc's `@use-src` takes printable ASCII only, and the name is inside quotes.
-    for name in ["", "a\"b", "a\\b", "a\nb", "a\u{2028}b", "⌊a⌋"] {
-        let err = foundry::artifact(&p, Some((name, "")), &solc).unwrap_err();
-        assert!(err.to_string().contains("cannot name a source"), "{name:?}: {err}");
-    }
 }
 
 /// One decoded source-map entry: start, length, file and jump.
@@ -517,7 +512,7 @@ fn foundry_artifact(dir: &Path, out: &Path, solc: &Path, more: &[&str]) -> Resul
 }
 
 /// A program's artifact: its bytes, names and layout describe the deployed contract, and its maps lead into the
-/// published Yul, the only source it lists. The slots are read back through the layout alone.
+/// program's own file, the only source it lists. The slots are read back through the layout alone.
 #[test]
 #[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL, and Cast beside Anvil"]
 fn a_program_exports_a_layout_that_reads_its_storage() {
@@ -541,17 +536,17 @@ fn a_program_exports_a_layout_that_reads_its_storage() {
         let ids = json!({ "tagOf(address)": id("tagOf(address)"), "never()": id("never()") });
         assert_eq!(a["methodIdentifiers"], ids);
 
-        // The maps lead to real Yul: the code of every log is an emit's.
+        // The code of every log is an emit's.
         let sources = a["sources"].as_object().unwrap();
-        assert_eq!(sources.keys().collect::<Vec<_>>(), ["words.yul"]);
-        let yul = read("words.yul");
-        assert_eq!(sources["words.yul"]["content"], yul.as_str());
+        assert_eq!(sources.keys().collect::<Vec<_>>(), ["contract.barchan"]);
+        assert_eq!(sources["contract.barchan"]["content"], WORDS);
         let runtime = hex_field(&a["deployedBytecode"]["object"]);
         assert!(fits(&decode(a["deployedBytecode"]["sourceMap"].as_str().unwrap()), &runtime), "{profile}");
         let creation = hex_field(&a["bytecode"]["object"]);
         let map = decode(a["bytecode"]["sourceMap"].as_str().unwrap());
-        let logs = mapped(&yul, &creation, &map, 0xa2);
-        assert!(logs.len() == 2 && logs.iter().all(|l| l.starts_with("log2(")), "{profile}: {logs:?}");
+        let emits: Vec<&str> =
+            WORDS.match_indices("emit ").map(|(i, _)| WORDS[i..].split_inclusive(';').next().unwrap()).collect();
+        assert_eq!(mapped(WORDS, &creation, &map, 0xa2), emits, "{profile}");
 
         let holder = Address([0xa1; 20]);
         let (at, code) = node.deploy(&[creation, holder.word().to_vec()].concat()).unwrap();
@@ -710,9 +705,8 @@ fn a_program_that_takes_value_and_creates_a_contract_has_a_whole_artifact() {
         // An error comes before a function, as in solc's output.
         assert_eq!(kinds, ["error", "function", "constructor"]);
 
-        // The logs of `receive` and of `fallback` and the creation lead to the published Yul. The map ends where the
+        // The logs of `receive` and of `fallback` and the creation lead to the program's text. The map ends where the
         // instructions do, before the code of `Berth`.
-        let yul = std::fs::read_to_string(dir.join("port.yul")).unwrap();
         let runtime = hex_field(&a["deployedBytecode"]["object"]);
         let map = decode(a["deployedBytecode"]["sourceMap"].as_str().unwrap());
         let end = instructions(&runtime)[map.len()];
@@ -720,10 +714,10 @@ fn a_program_that_takes_value_and_creates_a_contract_has_a_whole_artifact() {
         let who = barchan::oracle::selector("who()");
         assert!(runtime[end..].windows(4).any(|w| w == who), "{profile}: what follows is `Berth`");
         assert!(!runtime[..end].windows(4).any(|w| w == who), "{profile}: `Port` never uses this selector");
-        let creates = mapped(&yul, &runtime, &map, 0xf0);
-        assert!(creates.len() == 1 && creates[0].contains("create("), "{profile}: {creates:?}");
-        let logs = mapped(&yul, &runtime, &map, 0xa1);
-        assert!(logs.len() == 2 && logs.iter().all(|l| l.starts_with("log1(")), "{profile}: {logs:?}");
+        assert_eq!(mapped(&text, &runtime, &map, 0xf0), ["new Berth{value: msg.value}(caller)"], "{profile}");
+        let mut logs = mapped(&text, &runtime, &map, 0xa1);
+        logs.sort_unstable();
+        assert_eq!(logs, ["emit Other(input.length);", "emit Received(msg.value);"], "{profile}");
     }
 }
 
@@ -768,10 +762,8 @@ fn an_artifact_says_where_the_immutables_are() {
             }
             assert_eq!(references.as_object().unwrap().len(), 2, "the child's are in its own code");
             let map = decode(a["deployedBytecode"]["sourceMap"].as_str().unwrap());
-            let yul = std::fs::read_to_string(dir.join("root.yul")).unwrap();
-            assert!(map.iter().all(|(start, len, source, _)| *source != 0 || start + len <= yul.len() as i64));
-            let creates_one = mapped(&yul, &code, &map, 0xf0);
-            assert!(creates_one.len() == 1 && creates_one[0].contains("create("), "{profile}: {creates_one:?}");
+            assert!(map.iter().all(|(start, len, source, _)| *source != 0 || start + len <= text.len() as i64));
+            assert_eq!(mapped(&text, &code, &map, 0xf0), ["new Kid(4)"], "{profile}");
             assert!(!a["storageLayout"].to_string().contains("owner"), "an immutable has no slot");
         }
     }

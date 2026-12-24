@@ -386,6 +386,8 @@ pub struct Local {
     pub ty: Ty,
     /// Whether the program may assign to it after its binding.
     pub mutable: bool,
+    /// Where its name is declared, or the expression that a generated local is for.
+    pub span: Span,
 }
 
 #[derive(Debug, Clone)]
@@ -742,6 +744,8 @@ impl Method {
 
 /// `Error(string)`, which a revert with a reason encodes.
 pub const REASON: &str = "Error(string)";
+/// The first four bytes of its hash.
+pub const REASON_SELECTOR: [u8; 4] = [0x08, 0xc3, 0x79, 0xa0];
 
 /// Solidity's panic codes. A panic reverts with `SELECTOR` followed by the code as one word.
 pub mod panic {

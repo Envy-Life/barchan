@@ -682,7 +682,7 @@ check cargo-test-ignored scripts/ignored-tests.sh
 msrv=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)
 check cargo-msrv env CARGO_TARGET_DIR=target/msrv cargo "+$msrv" check --locked --all-targets
 check shellcheck shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh \
-  verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh verification/evidence/rfc-0028/*.sh
+  verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh verification/evidence/rfc-0028/*.sh verification/evidence/rfc-0031/*/*.sh
 check rustdoc env RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 check check-docs python3 -I scripts/check-docs.py
 check check-names python3 -I scripts/check-names.py

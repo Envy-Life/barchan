@@ -397,9 +397,9 @@ impl Linker<'_, '_> {
                     self.expr(&mut value);
                     let name = format!("{}.{}", self.names[&Sym::Contract(*base)], param.name);
                     let local = function.locals.len();
-                    function.locals.push(ir::Local { name, ty: param.ty.clone(), mutable: false });
-                    locals.push(local);
                     let span = value.span;
+                    function.locals.push(ir::Local { name, ty: param.ty.clone(), mutable: false, span });
+                    locals.push(local);
                     function.body.push(ir::Stmt { kind: StmtKind::Let { local, value }, span });
                 }
                 params.insert(*base, locals);

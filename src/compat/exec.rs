@@ -464,7 +464,7 @@ fn run_steps(node: &Node, case: &Case, scenario: Option<&str>, units: &Units, tr
             // Accounts start with no transactions, so this is the sender's nonce.
             let nonce = nonces.entry(message.from).or_default();
             if message.kind == Kind::Deploy {
-                let address = create_address(&message.from, *nonce);
+                let address = message.from.created(*nonce);
                 let success = effects.address.is_some();
                 ensure!(!success || effects.address == Some(address), "step {i}: not created at {address}");
                 env.deployed(&message.component, address, success, script.wants_success(i));
@@ -541,19 +541,6 @@ fn wei(text: &str) -> Result<u64> {
     text.parse().with_context(|| format!("`{text}` is not a decimal number of wei below 2^64"))
 }
 
-/// The address of the contract that `from` creates with its transaction number `nonce`: the last 20 bytes of
-/// `keccak256(rlp([from, nonce]))`.
-pub fn create_address(from: &Address, nonce: u64) -> Address {
-    let digits: Vec<u8> = nonce.to_be_bytes().into_iter().skip_while(|b| *b == 0).collect();
-    let nonce = match digits.as_slice() {
-        [b] if *b < 0x80 => digits,
-        _ => [&[0x80 + digits.len() as u8], digits.as_slice()].concat(),
-    };
-    let list = [&[0x80 + 20], from.0.as_slice(), &nonce].concat();
-    let hash = keccak256(&[&[0xc0 + list.len() as u8], list.as_slice()].concat());
-    Address(hash[12..].try_into().expect("20 bytes"))
-}
-
 /// The address of a contract that `from` creates with `salt` and the initialization code `init`: the last 20 bytes of
 /// `keccak256(0xff ++ from ++ salt ++ keccak256(init))`.
 pub fn create2_address(from: &Address, salt: &[u8; 32], init: &[u8]) -> Address {
@@ -567,7 +554,7 @@ fn predict(case: &Case, units: &Units, env: &mut Env, created: &mut Vec<Kid>) ->
     for (name, c) in &case.created {
         let Ok(by) = env.expected(&c.by) else { continue };
         let at = if let Some(nonce) = c.nonce {
-            create_address(&by, nonce)
+            by.created(nonce)
         } else {
             let waits = Cell::new(false);
             let names = |n: &str| env.expected(n).inspect_err(|_| waits.set(true));
@@ -1447,7 +1434,7 @@ mod tests {
             (2, "0xf778b86fa74e846c4f0a1fbd1335fe81c00a0c91"),
             (3, "0xfffd933a0bc612844eaf0c6fe3e5b8e9b6c1d19c"),
         ] {
-            assert_eq!(create_address(&from, nonce).to_string(), want);
+            assert_eq!(from.created(nonce).to_string(), want);
         }
     }
 

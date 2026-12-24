@@ -1,0 +1,82 @@
+// One entry point for each way a program can fail. tests/debug.rs finds each expression by its text, so the texts differ.
+
+import { Steps, Child, Fussy, Mode } from "parts.barchan";
+
+error Refused(who: address, amount: uint256);
+
+interface IPeer {
+    fn number(n: uint256) external -> uint256;
+    fn quiet(n: uint256) external;
+}
+
+contract Lab {
+    storage total: uint256;
+    storage list: [uint256];
+    storage limit: uint8;
+
+    fn adds(a: uint256, b: uint256) external pure -> uint256 { return a + b; }
+    fn adds_small(a: uint8, b: uint8) external pure -> uint8 { return a + b * 2; }
+    fn signed(a: int256, b: int256) external pure -> int256 { return a - b; }
+    fn multiplies(a: uint256, b: uint256) external pure -> uint256 { return a * b; }
+    fn divides(a: uint256, b: uint256) external pure -> uint256 { return a / b; }
+    fn remains(a: uint256, b: uint256) external pure -> uint256 { return a % b; }
+    fn negates(a: int256) external pure -> int256 { return -a; }
+
+    // Three subtractions of one kind. The optimizer may merge their checks, but not what the trace shows of them.
+    fn chain(a: uint256, b: uint256, d: uint256) external pure -> uint256 {
+        let first = a - b;
+        let second = first - d;
+        return second - 5;
+    }
+
+    fn compound(by: uint256) external { total -= by; }
+    fn imported(a: uint256, b: uint256) external -> uint256 { return Steps.outer(a, b); }
+
+    fn fixed_index(i: uint256) external pure -> uint256 {
+        let xs: [uint256; 3] = [1, 2, 3];
+        return xs[i];
+    }
+    fn memory_index(n: uint256, i: uint256) external pure -> uint256 {
+        let ys: [uint256] = [7; n];
+        return ys[i];
+    }
+    fn stored_index(i: uint256) external view -> uint256 { return list[i]; }
+    fn pops() external { list.pop(); }
+    fn mode(n: uint256) external pure -> uint256 { return uint256(Mode(n)); }
+
+    fn requires(a: uint256, b: uint256) external pure { require(a < b); }
+    fn requires_text(a: uint256) external pure { require(a == 1, "a is not one"); }
+    fn requires_error(a: uint256) external { require(a > 3, Refused(caller, a)); total = a; }
+    fn asserts(a: uint256) external pure { assert(a != 9); }
+    fn reverts(a: uint256) external { if a == 4 { revert Refused(caller, 77); } total = a; }
+    fn reverts_text() external pure { revert("never"); }
+    fn reverts_empty(a: uint256) external { if a == 6 { revert(); } total = a; }
+    fn loops(n: uint256) external -> uint256 {
+        let mut left: uint256 = 10;
+        for i in 0..n { left -= i * 3; }
+        return left;
+    }
+
+    fn calls(p: IPeer, n: uint256) external -> uint256 { return p.number(n) + 1; }
+    fn calls_quiet(p: IPeer) external { p.quiet(2); }
+    fn calls_twice(p: IPeer, q: IPeer) external -> uint256 {
+        let one = p.number(11);
+        let two = q.number(22);
+        return one + two;
+    }
+    fn goes_on(p: IPeer) external -> uint256 {
+        let (ok, _) = address(p).call(abi.encodeCall(IPeer.number, 5));
+        require(ok, "the peer failed");
+        return 1;
+    }
+    fn number(n: uint256) external pure -> uint256 { return 100 - n; }
+    fn word(data: bytes) external pure -> uint256 { return abi.decode(data, uint256); }
+
+    fn delegates(to: address, n: uint256) external -> uint256 {
+        let (ok, reply) = to.delegatecall(abi.encodeCall(IPeer.number, n));
+        require(ok, reply);
+        return 0;
+    }
+    fn creates(n: uint256) external -> Fussy { return new Fussy(n); }
+    fn child() external -> Child { return new Child(); }
+}

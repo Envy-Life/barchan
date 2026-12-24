@@ -73,6 +73,8 @@ pub enum Category {
     InitConflict,
     /// Artifact publication or verification refused an unsafe overwrite or tampered file.
     ArtifactConflict,
+    /// A build, the executed code and the sources on disk do not belong together, so no source location would be true.
+    StaleSourceMap,
     /// The published build does not match the current sources, or skipped the proof, so it must not be tested.
     StaleArtifacts,
     /// A project would read a file or use a tool that its workspace's `barchan.lock` doesn't vouch for (RFC 0031).
@@ -83,7 +85,7 @@ pub enum Category {
 
 impl Category {
     /// Every error category in declaration order.
-    pub const ALL: [Category; 17] = [
+    pub const ALL: [Category; 18] = [
         Category::Usage,
         Category::MissingTool,
         Category::MismatchedTool,
@@ -98,6 +100,7 @@ impl Category {
         Category::TestFailure,
         Category::InitConflict,
         Category::ArtifactConflict,
+        Category::StaleSourceMap,
         Category::StaleArtifacts,
         Category::LockMismatch,
         Category::InternalError,
@@ -120,6 +123,7 @@ impl Category {
             Category::TestFailure => "test_failure",
             Category::InitConflict => "init_conflict",
             Category::ArtifactConflict => "artifact_conflict",
+            Category::StaleSourceMap => "stale_source_map",
             Category::StaleArtifacts => "stale_artifacts",
             Category::LockMismatch => "lock_mismatch",
             Category::InternalError => "internal_error",
@@ -139,6 +143,7 @@ impl Category {
             Category::TestFailure => 8,
             Category::InitConflict => 9,
             Category::ArtifactConflict => 10,
+            Category::StaleSourceMap => 11,
             Category::StaleArtifacts => 11,
             Category::LockMismatch => 12,
         }
@@ -184,11 +189,13 @@ pub enum Stage {
     Verify,
     /// Watching project inputs for incremental rebuilds.
     Watch,
+    /// Resolving an execution trace to source (`debug`).
+    Debug,
 }
 
 impl Stage {
     /// Every pipeline stage in declaration order.
-    pub const ALL: [Stage; 18] = [
+    pub const ALL: [Stage; 19] = [
         Stage::Init,
         Stage::Doctor,
         Stage::Status,
@@ -207,6 +214,7 @@ impl Stage {
         Stage::Evidence,
         Stage::Verify,
         Stage::Watch,
+        Stage::Debug,
     ];
 
     /// Returns the stable `snake_case` stage identifier.
@@ -230,6 +238,7 @@ impl Stage {
             Stage::Evidence => "evidence",
             Stage::Verify => "verify",
             Stage::Watch => "watch",
+            Stage::Debug => "debug",
         }
     }
 }
@@ -878,7 +887,7 @@ const CLASSIFY_RULES: &[ClassifyRule] = &[
         matches: |l, s| s == Stage::ClientTest && l.starts_with("client tests failed"),
         category: Category::TestFailure,
         resolve_stage: |_, s| s,
-        next_action: "Decide whether the contract or the test in `test/` is wrong, change that one, and run `barchan build` and `barchan client-test` again.",
+        next_action: "Decide whether the contract or the test in `test/` is wrong, change that one, and run `barchan build` and `barchan client-test` again. For a `.barchan` program or a `CONTRACT` crate, `barchan debug` can trace the failure to its source: see docs/debugging.md.",
     },
     ClassifyRule {
         matches: |l, s| s == Stage::ClientTest && l.starts_with("client tests did not run"),
@@ -983,6 +992,10 @@ pub fn classify_error(stage: Stage, err: &anyhow::Error) -> Diagnostic {
         }
         Stage::ClientTest => (Category::TestFailure, "Read the failing client tests above, then re-run the command."),
         // A claim of `verify` that fails is a diagnostic of its own.
+        Stage::Debug => (
+            Category::ConfigError,
+            "Check the trace file, the RPC node and each `--artifact` directory, then re-run `barchan debug`.",
+        ),
         Stage::Init | Stage::Status | Stage::Publication | Stage::Evidence | Stage::Verify | Stage::Watch => {
             (Category::InternalError, "Inspect the error details above and re-run the command.")
         }
@@ -1745,6 +1758,7 @@ mod tests {
             (Category::TestFailure, "test_failure", 8),
             (Category::InitConflict, "init_conflict", 9),
             (Category::ArtifactConflict, "artifact_conflict", 10),
+            (Category::StaleSourceMap, "stale_source_map", 11),
             (Category::StaleArtifacts, "stale_artifacts", 11),
             (Category::LockMismatch, "lock_mismatch", 12),
             (Category::InternalError, "internal_error", 1),
@@ -1777,6 +1791,7 @@ mod tests {
             (Stage::Evidence, "evidence"),
             (Stage::Verify, "verify"),
             (Stage::Watch, "watch"),
+            (Stage::Debug, "debug"),
         ];
         assert_eq!(cases.map(|(stage, _)| stage), Stage::ALL);
         for (stage, expected) in cases {

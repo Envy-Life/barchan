@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use barchan::artifacts::sha256_hex;
 use barchan::lang::publish;
+use barchan::tools::solc::Profile;
 
 /// A directory for projects and builds, and a fake solc in it.
 pub struct Workspace {
@@ -112,6 +113,15 @@ pub fn proved_batch(ws: &Workspace) -> PathBuf {
 
 /// `proved_batch` with another export under the same proof record.
 pub fn publish_batch(ws: &Workspace, edit: impl Fn(String) -> String) -> anyhow::Result<PathBuf> {
+    publish_batch_with(ws, Profile::Default, edit)
+}
+
+/// `publish_batch` under the solc `profile`.
+pub fn publish_batch_with(
+    ws: &Workspace,
+    profile: Profile,
+    edit: impl Fn(String) -> String,
+) -> anyhow::Result<PathBuf> {
     for file in [
         "batch/contract.barchan",
         "batch/BUILD.bazel",
@@ -140,7 +150,7 @@ pub fn publish_batch(ws: &Workspace, edit: impl Fn(String) -> String) -> anyhow:
         export: Some((&export, text.as_bytes())),
         out_root: &ws.path("out"),
         solc: &ws.solc,
-        profile: barchan::tools::solc::Profile::Default,
+        profile,
         proof: real["proof"].clone(),
         inputs: recorded.chain(publish::source_digests(&program.sources)).collect(),
     };

@@ -109,7 +109,7 @@ pub fn distance(from: &Y, to: &Y) -> Y {
 
 /// A pointer as another one and a fixed number of bytes.
 fn split(pointer: &Y) -> (&Y, usize) {
-    if let Y::Call(name, args) = pointer
+    if let Y::Call(name, args, _) = pointer
         && name == "add"
         && let [base, Y::Num(n)] = args.as_slice()
         && let Ok(n) = n.parse()
