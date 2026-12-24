@@ -1,0 +1,11 @@
+steps 99 unexpected [(2, 'foundryup --install 1.5.1', 1), (5, 'forge test', 127), (6, 'forge --version; anvil --version; foundr', 1)]
+baseline: n=10 median 49.6 ms range 40.3-1301.4
+fail: n=10 median 43.0 ms range 39.1-655.9
+pass: n=10 median 46.1 ms range 35.4-984.2
+break edit start->failure reported: n=10 median 69.8 ms range 62.5-1355.9
+repair edit start->pass: n=10 median 97.4 ms range 78.8-1875.2
+break edit start->pass: n=10 median 193.2 ms range 171.6-3256.9
+cycles with wrong output: 0 | Compiling lines: {'Compiling 3 files with Solc 0.8.30', 'Compiling 2 files with Solc 0.8.30'}
+install wall 1..15 45.628351656 tool-only 1,2,12-15 19.2172 alt only 15.74 wall 12-15 15.814928489
+first pass wall 47.360779572 tool-only 20.8963 load 12.2255859375 17.1650390625
+deploy 23-26 0.179311038 0.1074 break->repair wall 18..22 10.275908385 0.1016

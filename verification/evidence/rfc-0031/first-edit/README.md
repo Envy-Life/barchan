@@ -37,5 +37,5 @@ Barchan's report names the broken promise, the expression that breaks it and an 
 ## Limits
 
 - **The machine was busy.** The load average was 48 to 120 on 28 cores in these runs, from unrelated work that could also use these five. So the times are higher than on an idle machine, by an amount we did not measure. Compare the sides within a run, where they alternate, and not the runs with each other.
-- **Edits are scripted**, so reading, deciding and typing take no time.
+- **Edits are scripted**, so reading, deciding and typing take no time. [Fresh agents did the task too](../replay/README.md), without help.
 - One machine, and one cold run.

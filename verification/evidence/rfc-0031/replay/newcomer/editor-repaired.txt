@@ -1,0 +1,115 @@
+[0.00s] {"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {"positionEncoding": "utf-16", "textDocumentSync": {"openClose": true, "change": 2, "save": true}, "documentFormattingProvider": true, "definitionProvider": true, "referencesProvider": true, "hoverProvider": true, "completionProvider": {"triggerCharacters": [":", "."]}, "documentSymbolProvider": true}, "serverInfo": {"name": "barchan", "version": "0.1.0"}}}
+[2.07s] saved text version=1 n=0 lib.rt
+[]
+[2.07s] {"jsonrpc": "2.0", "method": "window/logMessage", "params": {"type": 3, "message": "rattle types of $WORK/home/river_gauge: no errors in 19 ms"}}
+[3.05s] {"jsonrpc": "2.0", "method": "window/logMessage", "params": {"type": 3, "message": "rattle proof trial of $WORK/home/river_gauge: every goal passed, without a verdict in 581 ms"}}
+== unsaved edit v2: '    x + 37' -> '    x + 38'
+[6.07s] unsaved v2 version=2 n=1 lib.rt
+[
+ {
+  "range": {
+   "start": {
+    "line": 0,
+    "character": 0
+   },
+   "end": {
+    "line": 0,
+    "character": 0
+   }
+  },
+  "severity": 3,
+  "source": "barchan build",
+  "message": "the checked build in $WORK/home/river_gauge/out/river_gauge does not include these unsaved edits; `barchan build` proves and publishes this text",
+  "relatedInformation": []
+ }
+]
+[6.07s] {"jsonrpc": "2.0", "method": "window/logMessage", "params": {"type": 3, "message": "rattle types of $WORK/home/river_gauge: no errors in 17 ms"}}
+[6.96s] unsaved v2 version=2 n=3 lib.rt
+[
+ {
+  "range": {
+   "start": {
+    "line": 7,
+    "character": 4
+   },
+   "end": {
+    "line": 7,
+    "character": 10
+   }
+  },
+  "severity": 1,
+  "source": "rattle proof trial",
+  "message": "`x + 38` in `increment` overflows at x = 218, which its `requires` admits\ngoal `overflow_add-result`: (args.x + 38) < (2 ^ 8)\ncounterexample: at `known.args.x` = `218`\n(from a proof trial of this text, which gives no verdict)",
+  "relatedInformation": [
+   {
+    "location": {
+     "uri": "file://$WORK/home/river_gauge/src/lib.rt",
+     "range": {
+      "start": {
+       "line": 4,
+       "character": 4
+      },
+      "end": {
+       "line": 4,
+       "character": 24
+      }
+     }
+    },
+    "message": "`increment` admits every input with `x < 219`"
+   }
+  ]
+ },
+ {
+  "range": {
+   "start": {
+    "line": 5,
+    "character": 4
+   },
+   "end": {
+    "line": 5,
+    "character": 31
+   }
+  },
+  "severity": 1,
+  "source": "rattle proof trial",
+  "message": "`increment` returns `x + 38`, but its `ensures` promises `result ≡ x + 37`: at x = 0 it returns 38, not 37\ngoal `returns`: ⟦result ≡ x + 37⟧ where x = args.x, result = args.x + 38\ncounterexample: at `known.args.x` = `0`\n(from a proof trial of this text, which gives no verdict)",
+  "relatedInformation": [
+   {
+    "location": {
+     "uri": "file://$WORK/home/river_gauge/src/lib.rt",
+     "range": {
+      "start": {
+       "line": 7,
+       "character": 4
+      },
+      "end": {
+       "line": 7,
+       "character": 10
+      }
+     }
+    },
+    "message": "`increment` returns `x + 38` here"
+   }
+  ]
+ },
+ {
+  "range": {
+   "start": {
+    "line": 0,
+    "character": 0
+   },
+   "end": {
+    "line": 0,
+    "character": 0
+   }
+  },
+  "severity": 3,
+  "source": "barchan build",
+  "message": "the checked build in $WORK/home/river_gauge/out/river_gauge does not include these unsaved edits; `barchan build` proves and publishes this text",
+  "relatedInformation": []
+ }
+]
+[6.96s] {"jsonrpc": "2.0", "method": "window/logMessage", "params": {"type": 3, "message": "rattle proof trial of $WORK/home/river_gauge: 2 errors in 493 ms"}}
+file on disk unchanged
+[10.00s] {"jsonrpc": "2.0", "id": 2, "result": null}
+lsp exit 0

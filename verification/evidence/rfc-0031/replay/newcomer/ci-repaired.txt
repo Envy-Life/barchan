@@ -1,0 +1,4 @@
+test: exit 0 ok=True category=None stage=None at=None artifacts=current changed=[] msg=None
+client-test: exit 0 ok=True category=None stage=None at=None artifacts=current changed=[] msg=None
+status: exit 0 ok=True category=None stage=None at=None artifacts=current changed=[] msg=None
+CI: green

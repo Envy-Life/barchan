@@ -1,0 +1,1 @@
+test: exit 5 ok=False category=proof_failure stage=source_proof at={'file': 'src/lib.rt', 'line': 6, 'column': 5} artifacts=stale changed=['src/lib.rt'] msg=`increment` returns `x + 37`, but its `ensures` promises `result ≡ x + 1`: at x = 0 it returns 37, not 1
