@@ -1,0 +1,14 @@
+// A vault for one asset whose shares have a name, a symbol and decimals, so that a wallet can show them.
+//
+// Constructor:
+//   asset_     the token that the vault holds
+//   shareCap_  the most shares that can exist
+//   name_, symbol_, decimals_  for the shares. Take the decimals of the asset, since the first share costs one unit
+
+import { Erc20Metadata } from "../../../lib/erc20_metadata.barchan";
+import { Erc4626 } from "../../../lib/erc4626.barchan";
+
+contract SavingsVault is Erc4626, Erc20Metadata {
+    constructor(asset_: address, shareCap_: uint256, name_: string, symbol_: string, decimals_: uint8)
+        Erc4626(asset_, shareCap_) Erc20Metadata(name_, symbol_, decimals_) {}
+}

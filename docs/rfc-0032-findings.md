@@ -203,7 +203,7 @@ Milliseconds in a release build, median of 41 runs that alternate between the tw
 | `token` crate | 0.7 → 52 / 0.5 → 49 | 33 → 20 / 32 → 17 | 34 → 74 / 32 → 68 |
 | `pool` crate | 1.2 → 288 / 1.2 → 274 | 106 → 35 / 104 → 34 | 107 → 323 / 106 → 309 |
 | `vault` crate | 0.8 → 104 / 0.7 → 100 | 53 → 39 / 51 → 37 | 54 → 145 / 52 → 137 |
-| [`vault.barchan`](../compat/cases/applications/vault.barchan), 151 lines | 1.6 → 1.6 | 62 → 62 | 64 → 64 |
+| `vault.barchan` of that revision, 151 lines | 1.6 → 1.6 | 62 → 62 | 64 → 64 |
 | [`stake_ledger`](../rattle/examples/stake_ledger/contract.barchan), 131 lines | 1.1 → 1.1 | 41 → 41 | 42 → 42 |
 
 The new lowering of the pool takes about 0.3 seconds. solc gives part of that back, since the pool's Yul is a third as long. The programs do not change.

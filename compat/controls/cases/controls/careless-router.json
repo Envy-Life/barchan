@@ -1,0 +1,28 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/careless-router",
+  "title": "A router that ignores the vault's failure",
+  "capability": "controls.refusal",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "As in applications/router-final-call-fails, 906 shares exceed the vault's cap of 905, so the route must revert and a keeps its 100 X. This router catches the failure and succeeds: compiler-disagreement.",
+  "components": {
+    "X": {"reference": {"source": "../../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"}, "barchan": {"reference": true}},
+    "Y": {"reference": {"source": "../../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"}, "barchan": {"reference": true}},
+    "Pool": {"reference": {"source": "../../../../tests/fixtures/pool/ReferencePool.sol", "contract": "ReferencePool"}, "barchan": {"reference": true}},
+    "Vault": {"reference": {"source": "../../../cases/applications/vault.sol", "contract": "Vault"}, "barchan": {"reference": true}},
+    "Router": {"reference": {"source": "../../../cases/applications/router.sol", "contract": "Router"}, "barchan": {"program": "careless-router.barchan"}}
+  },
+  "steps": [
+    {"deploy": "X", "from": "a", "types": "(address,uint256)", "args": ["@a", "1100"], "expect": {"status": "success", "logs": [{"emitter": "X", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "1100"]}]}},
+    {"deploy": "Y", "from": "a", "types": "(address,uint256)", "args": ["@a", "10000"], "expect": {"status": "success", "logs": [{"emitter": "Y", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "10000"]}]}},
+    {"deploy": "Pool", "from": "a", "types": "(address,address)", "args": ["@X", "@Y"], "expect": {"status": "success", "logs": []}},
+    {"deploy": "Vault", "from": "a", "types": "(address,uint256)", "args": ["@Y", "905"], "expect": {"status": "success", "logs": []}},
+    {"deploy": "Router", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "X", "from": "a", "signature": "approve(address,uint256)", "args": ["@Pool", "1000"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "X", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "1000"]}]}},
+    {"call": "Y", "from": "a", "signature": "approve(address,uint256)", "args": ["@Pool", "10000"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Y", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "10000"]}]}},
+    {"call": "Pool", "from": "a", "signature": "seed(uint256,uint256)", "args": ["1000", "10000"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["1000"]}, "logs": [{"emitter": "X", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "1000"]}, {"emitter": "Y", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Pool", "10000"]}, {"emitter": "Pool", "event": "Deposit(address indexed,uint256,uint256,uint256)", "args": ["@a", "1000", "1000", "10000"]}]}},
+    {"call": "X", "from": "a", "signature": "approve(address,uint256)", "args": ["@Router", "100"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "X", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Router", "100"]}]}},
+    {"call": "Router", "from": "a", "signature": "swapAndDeposit(address,address,uint256,uint256,address)", "args": ["@Pool", "@Vault", "100", "906", "@b"], "expect": {"status": "revert", "views": [{"of": "X", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["100"]}}]}}
+  ]
+}

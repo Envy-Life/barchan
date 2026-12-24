@@ -1,7 +1,8 @@
 //! RFC 0036: what holds for `lib/` rather than for one contract made from it.
 //!
-//! The test builds the example tokens from a copy of the tree, with and without an added rule in `lib/erc20.barchan`,
-//! and sends the same calls to both builds. It needs solc and Anvil and is ignored by default.
+//! The first test builds the example tokens from a copy of the tree, with and without an added rule in
+//! `lib/erc20.barchan`, and sends the same calls to both builds. The second asks a plain vault for its maximums, which
+//! EIP-4626 forbids to revert, and makes the call with each. Both need solc and Anvil and are ignored by default.
 
 mod common;
 #[path = "common/lang.rs"]
@@ -93,4 +94,99 @@ fn a_changed_shared_rule_reaches_every_token() {
             }
         });
     }
+}
+
+/// An asset that can also disappear from an account, and a vault with no rule of its own.
+const PLAIN: [(&str, &str); 2] = [
+    (
+        "asset",
+        r#"import { Erc20 } from "lib/erc20.barchan";
+        contract Asset is Erc20 {
+            constructor(supply: uint256) { mint_to(caller, supply); }
+            fn lose(from: address, value: uint256) external { burn_from(from, value); }
+        }"#,
+    ),
+    (
+        "vault",
+        r#"import { Erc4626 } from "lib/erc4626.barchan";
+        contract PlainVault is Erc4626 {
+            constructor(asset_: address, shareCap_: uint256) Erc4626(asset_, shareCap_) {}
+        }"#,
+    ),
+];
+
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn a_vault_accepts_its_own_maximums() {
+    let (solc, anvil) = tools();
+    let tree = library();
+    let two = |bits: u32| BigUint::from(1u8) << bits;
+    let n = |value: u32| BigUint::from(value);
+    let max = two(256) - 1u8;
+    // The limit on shares, Alice's first deposit, what is then sent to the vault and what it then loses. Of her shares
+    // she gives Bob one, whose worth may round to nothing.
+    let states = [
+        [max.clone(), n(0), n(0), n(0)],
+        [max.clone(), n(2), n(0), n(0)],
+        [max.clone(), n(2), two(255), n(0)],
+        [max.clone(), n(2), n(1), n(0)],
+        [two(200), two(199), two(250), n(0)],
+        [n(10), n(3), n(20), n(0)],
+        // Room for one share, which costs 19 / 12, rounded up.
+        [n(13), n(12), n(7), n(0)],
+        [n(10), n(10), n(5), n(0)],
+        [n(100), n(50), n(0), n(49)],
+        [max.clone(), n(50), n(0), n(50)],
+    ];
+    parallel(2, |i| {
+        let node = Node::start(&anvil).unwrap();
+        let [asset_code, vault_code] = PLAIN.map(|(name, source)| {
+            let root = tree.path().join(format!("{name}{i}.barchan"));
+            std::fs::write(&root, source).unwrap();
+            compile_barchan(&solc, &root, None, Profile::ALL[i]).unwrap().creation
+        });
+        let create = |code: &[u8], args: &[BigUint]| {
+            let code = [code.to_vec(), args.iter().flat_map(to_word).collect()].concat();
+            Address::parse(&node.create_from(&ALICE, &code, 0).unwrap().address.unwrap().to_ascii_lowercase()).unwrap()
+        };
+        for (s, [cap, deposit, sent, lost]) in states.iter().enumerate() {
+            let asset = create(&asset_code, std::slice::from_ref(&max));
+            let vault = create(&vault_code, &[word(asset), cap.clone()]);
+            let act = |to: Address, signature: &str, args: &[BigUint]| {
+                let mined = node.transact_from(&ALICE, &to.to_string(), &data(signature, args), 0).unwrap();
+                assert!(mined.success, "state {s}: {signature}");
+            };
+            act(asset, "approve(address,uint256)", &[word(vault), max.clone()]);
+            if *deposit != BigUint::ZERO {
+                act(vault, "deposit(uint256,address)", &[deposit.clone(), word(ALICE)]);
+                act(vault, "transfer(address,uint256)", &[word(BOB), n(1)]);
+            }
+            act(asset, "transfer(address,uint256)", &[word(vault), sent.clone()]);
+            act(asset, "lose(address,uint256)", &[word(vault), lost.clone()]);
+
+            for who in [ALICE, BOB] {
+                let call = |signature: &str, args: &[BigUint]| {
+                    node.call_from(&who, &vault.to_string(), &data(signature, args), 0).unwrap()
+                };
+                for (limit, action, owned) in [
+                    ("maxDeposit(address)", "deposit(uint256,address)", false),
+                    ("maxMint(address)", "mint(uint256,address)", false),
+                    ("maxWithdraw(address)", "withdraw(uint256,address,address)", true),
+                    ("maxRedeem(address)", "redeem(uint256,address,address)", true),
+                ] {
+                    let Outcome::Returned(limit_word) = call(limit, &[word(who)]) else {
+                        panic!("state {s}: {limit} reverted")
+                    };
+                    let amount = BigUint::from_bytes_be(&limit_word);
+                    // Only Alice has assets to pay with.
+                    if amount == BigUint::ZERO || (!owned && who == BOB) {
+                        continue;
+                    }
+                    let mut args = vec![amount.clone(), word(who)];
+                    args.extend(owned.then(|| word(who)));
+                    assert!(matches!(call(action, &args), Outcome::Returned(_)), "state {s}: {action} of {amount}");
+                }
+            }
+        }
+    });
 }

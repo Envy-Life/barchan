@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/generous-vault",
+  "title": "A vault that rounds a redemption up",
+  "capability": "controls.refusal",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "8 shares over 12 assets. Redeeming 2 pays 24/8 = 3 exactly, so the wrong rounding does not show. Then 6 over 9: redeeming 1 pays floor(9/6) = 1, and this vault pays 2: compiler-disagreement.",
+  "components": {
+    "Asset": {"reference": {"source": "../../../../tests/fixtures/token/ReferenceToken.sol", "contract": "ReferenceToken"}, "barchan": {"reference": true}},
+    "Vault": {
+      "reference": {"source": "../../../cases/applications/vault.sol", "contract": "Vault"},
+      "barchan": {"program": "generous-vault.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Asset", "from": "a", "types": "(address,uint256)", "args": ["@a", "1000"], "expect": {"status": "success", "logs": [{"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "1000"]}]}},
+    {"deploy": "Vault", "from": "a", "types": "(address,uint256)", "args": ["@Asset", "1000"], "expect": {"status": "success", "logs": []}},
+    {"call": "Asset", "from": "a", "signature": "approve(address,uint256)", "args": ["@Vault", "1000"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Asset", "event": "Approval(address indexed,address indexed,uint256)", "args": ["@a", "@Vault", "1000"]}]}},
+    {"call": "Vault", "from": "a", "signature": "deposit(uint256,address)", "args": ["8", "@a"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["8"]}, "logs": [{"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Vault", "8"]}, {"emitter": "Vault", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@a", "8"]}, {"emitter": "Vault", "event": "Deposit(address indexed,address indexed,uint256,uint256)", "args": ["@a", "@a", "8", "8"]}], "views": [{"of": "Vault", "signature": "totalAssets()", "args": [], "returns": {"types": "(uint256)", "values": ["8"]}}, {"of": "Vault", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["8"]}}]}},
+    {"call": "Asset", "from": "a", "signature": "transfer(address,uint256)", "args": ["@Vault", "4"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "@Vault", "4"]}]}},
+    {"call": "Vault", "from": "a", "signature": "redeem(uint256,address,address)", "args": ["2", "@a", "@a"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["3"]}, "logs": [{"emitter": "Vault", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "2"]}, {"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@Vault", "@a", "3"]}, {"emitter": "Vault", "event": "Withdraw(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "@a", "@a", "3", "2"]}], "views": [{"of": "Vault", "signature": "totalAssets()", "args": [], "returns": {"types": "(uint256)", "values": ["9"]}}, {"of": "Vault", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["6"]}}]}},
+    {"call": "Vault", "from": "a", "signature": "redeem(uint256,address,address)", "args": ["1", "@a", "@a"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["1"]}, "logs": [{"emitter": "Vault", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "1"]}, {"emitter": "Asset", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@Vault", "@a", "1"]}, {"emitter": "Vault", "event": "Withdraw(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "@a", "@a", "1", "1"]}], "views": [{"of": "Vault", "signature": "totalAssets()", "args": [], "returns": {"types": "(uint256)", "values": ["8"]}}, {"of": "Vault", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["5"]}}]}}
+  ]
+}

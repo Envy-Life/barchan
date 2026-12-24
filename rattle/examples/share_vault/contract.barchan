@@ -1,0 +1,31 @@
+// A vault for one asset with a limit on its shares. It is the Vault of compat/cases/applications/vault.sol.
+
+import { Erc4626 } from "../../../lib/erc4626.barchan";
+
+contract ShareVault is Erc4626 {
+    constructor(asset_: address, shareCap_: uint256) Erc4626(asset_, shareCap_) {}
+
+    // As in the reference, shares only refuse a transfer to nobody.
+    fn check_transfer(from: address, to: address, value: uint256) internal view override {
+        require(to != address(0));
+    }
+
+    fn check_approval(owner: address, spender: address) internal view override {}
+
+    // The reference's maximums can revert by overflow, or name an amount that the call refuses. The library's do neither.
+    fn maxMint(receiver: address) public view override -> uint256 {
+        return shareCap - totalSupply();
+    }
+
+    fn maxDeposit(receiver: address) public view override -> uint256 {
+        return convertToAssets(maxMint(receiver));
+    }
+
+    fn maxRedeem(owner: address) public view override -> uint256 {
+        return balanceOf(owner);
+    }
+
+    fn maxWithdraw(owner: address) public view override -> uint256 {
+        return convertToAssets(balanceOf(owner));
+    }
+}
