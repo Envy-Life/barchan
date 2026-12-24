@@ -528,36 +528,14 @@ build_json_binding() {
   [ "$missing" -eq 0 ]
 }
 
-# benchmark_reproducibility PREFIX PROFILE: assert benchmarks/PREFIXrun1.json and PREFIXrun2.json are equal,
-# record PROFILE, and have identical contract digests, byte lengths, deployment gasUsed, and per-operation
-# gasUsed across both comparisons.
+# benchmark_reproducibility PREFIX PROFILE: assert that benchmarks/PREFIXrun1.json and PREFIXrun2.json are equal,
+# record PROFILE and pass scripts/benchmark-report.jq: equivalent work, and gas for every row of RFC 0032.
 # shellcheck disable=SC2329 # run through check
 benchmark_reproducibility() {
   local r1=$out/benchmarks/${1}run1.json r2=$out/benchmarks/${1}run2.json profile=$2
   [ -f "$r1" ] || { echo "missing $r1"; return 1; }
   [ -f "$r2" ] || { echo "missing $r2"; return 1; }
-  jq -e -n --slurpfile a "$r1" --slurpfile b "$r2" --arg profile "$profile" '
-    ($a[0]) as $x | ($b[0]) as $y |
-    $x == $y and
-    $x.schema == "barchan.benchmark/2" and
-    $x.toolchain.profile == $profile and
-    $y.schema == "barchan.benchmark/2" and
-    $x.toolchain == $y.toolchain and
-    ($x.contracts | length) > 0 and
-    $x.contracts == $y.contracts and
-    ($x.comparisons.pool_over_barchan_tokens.equivalence |
-      .addresses_matched and .calldata_matched and .outcomes_matched and .storage_matched and .model_failures == 0) and
-    ($x.comparisons.full_deployment.equivalence |
-      .addresses_matched and .calldata_matched and .outcomes_matched and .storage_matched and .model_failures == 0) and
-    ($x.comparisons.pool_over_barchan_tokens.operations | length) > 0 and
-    ($x.comparisons.full_deployment.operations | length) > 0 and
-    ([$x.comparisons[].accesses | length] | all(. > 0)) and
-    ($x.targets.mandatory | length) > 0 and
-    ($x.targets.all_met == ($x.targets.mandatory | all(.verdict == "met"))) and
-    $x.comparisons.pool_over_barchan_tokens.operations == $y.comparisons.pool_over_barchan_tokens.operations and
-    $x.comparisons.full_deployment.operations == $y.comparisons.full_deployment.operations
-  ' > /dev/null || {
-    echo "${1}run1.json and ${1}run2.json differed, or failed the schema, $profile profile, equivalence, contract or operation checks"
+  jq -n --slurpfile a "$r1" --slurpfile b "$r2" --arg profile "$profile" -f scripts/benchmark-report.jq > /dev/null || {
     diff -u "$r1" "$r2" | head -80 || true
     return 1
   }
@@ -565,6 +543,7 @@ benchmark_reproducibility() {
   n_contracts=$(jq '.contracts | length' "$r1")
   n_ops=$(jq '.comparisons.full_deployment.operations | length' "$r1")
   echo "reproduced ($profile): $n_contracts contracts and $n_ops operations per comparison match in digests, lengths and gasUsed"
+  jq -r '.targets | "targets: \(.met) met, \(.missed) missed, \(.unscored) unscored of \(.mandatory | length)"' "$r1"
 }
 
 printf 'check\tstatus\tdetail\n' > "$summary"

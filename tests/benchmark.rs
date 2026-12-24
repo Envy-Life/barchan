@@ -13,10 +13,10 @@ use barchan::benchmark::{self, BENCHMARK_SCHEMA, Category, Config, MeasuredStep,
 use barchan::evmtest::{self, ArtifactSet, DEPLOYMENTS_SCHEMA};
 use barchan::oracle::Oracle;
 use barchan::scenarios::Deployments;
-use barchan::tools::anvil;
+use barchan::tools::anvil::{self, Spent, Work};
 use barchan::tools::solc::{self, Profile};
 
-use common::{declared, fixture, manifest, publish_with, tools};
+use common::{declared, fixture, manifest, publish_with, repo, tools};
 
 /// The harness that measures repeated accesses on both sides.
 fn harness() -> PathBuf {
@@ -42,6 +42,8 @@ fn run_benchmark_cli(cfg: &Config<'_>, out: &Path, md: Option<&Path>) -> Output 
         .arg(cfg.reference_token)
         .arg("--access-harness")
         .arg(cfg.access_harness)
+        .arg("--suite")
+        .arg(cfg.suite)
         .arg("--out")
         .arg(out)
         .arg("--solc")
@@ -117,6 +119,11 @@ fn benchmark_suite_covers_all_rfc_0020_categories_and_parses_cleanly() {
 #[test]
 fn compare_records_rejects_mismatched_args_output_logs_and_missing_gas() {
     const ADDR: &str = "0x4040404040404040404040404040404040404040";
+    let spent = |gas: u64| {
+        let mut spent = Spent::default();
+        spent.add(Work::Calls, gas);
+        spent.json()
+    };
     let storage = || json!({ "P": { "address": ADDR, "words": {}, "state": { "reserveX slot": "0x01" } } });
     let base = || {
         json!({
@@ -128,14 +135,14 @@ fn compare_records_rejects_mismatched_args_output_logs_and_missing_gas() {
                     "line": 1, "text": "deploy P a X Y", "kind": "deploy", "contract": "P",
                     "from": "0x1111111111111111111111111111111111111111", "value": 0,
                     "args": "0x1234", "address": ADDR,
-                    "status": 1, "gas_used": 300000, "gas_gross": 300000, "gas_refund": 0, "output": "0x", "logs": [],
+                    "status": 1, "gas_used": 300000, "gas_gross": 300000, "gas_refund": 0, "gas_by_work": spent(300_000), "output": "0x", "logs": [],
                     "storage_after": storage()
                 },
                 {
                     "line": 2, "text": "swap-x-for-y P b 100 906", "kind": "call", "contract": "P",
                     "from": "0x2222222211111111111111111111111111111111", "value": 0,
                     "to": ADDR, "data": "0xabcdef",
-                    "status": 1, "gas_used": 120000, "gas_gross": 124800, "gas_refund": 4800, "output": "0x038a", "logs": [],
+                    "status": 1, "gas_used": 120000, "gas_gross": 124800, "gas_refund": 4800, "gas_by_work": spent(124_800), "output": "0x038a", "logs": [],
                     "storage_after": storage()
                 }
             ]
@@ -151,7 +158,7 @@ fn compare_records_rejects_mismatched_args_output_logs_and_missing_gas() {
 
     type Mutate = fn(&mut Value);
     let r = base();
-    let cases: [(&str, Mutate); 7] = [
+    let cases: [(&str, Mutate); 8] = [
         ("chain metadata", |v| v["chain"]["hardfork"] = json!("paris")),
         ("constructor args differ", |v| v["steps"][0]["args"] = json!("0x9999")),
         ("output differs", |v| v["steps"][1]["output"] = json!("0x038d")),
@@ -160,6 +167,7 @@ fn compare_records_rejects_mismatched_args_output_logs_and_missing_gas() {
             v["steps"][1]["storage_after"]["P"]["state"]["reserveX slot"] = json!("0x02")
         }),
         ("gross gas 124800 less refund 0 is not 120000", |v| v["steps"][1]["gas_refund"] = json!(0)),
+        ("the kinds of work do not add up", |v| v["steps"][1]["gas_by_work"]["calls"] = json!(124_799)),
         ("missing integer gas_used", |v| v["steps"][1]["gas_used"] = Value::Null),
     ];
     for (needle, mutate) in cases {
@@ -187,6 +195,7 @@ fn benchmark_cli_rejects_invalid_output_paths_before_running_anvil() {
         reference_pool: &dummy,
         reference_token: &dummy,
         access_harness: &harness(),
+        suite: &repo("compat"),
         solc: &dummy,
         anvil: &dummy,
         profile: Profile::Default,
@@ -235,6 +244,28 @@ fn publish_barchan_artifacts_with(tmp: &Path, solc: &Path, profile: Profile) -> 
     (publish("pool", "pool/real-pool"), publish("token", "token/real-token"), publish("token_alt", "token/real-token"))
 }
 
+/// The mandatory rows that cost more than Solidity. A change that meets one deletes it here, and none is added.
+const MISSED: [&str; 4] =
+    ["vault_deposit subject", "vault_deposit whole", "vault_redeem subject", "vault_redeem whole"];
+
+/// Every mandatory row of an optimized report has gas, and those that miss their target are exactly `MISSED`: a change
+/// that makes a met row dearer than Solidity fails here and names the row with its gas.
+fn assert_missed(report: &benchmark::BenchmarkReport) {
+    let mut missed = vec![];
+    for row in &report.targets.mandatory {
+        let name = format!("{} {}", row.id, row.scope.name());
+        match row.verdict() {
+            Verdict::Met => assert!(!MISSED.contains(&name.as_str()), "`{name}` is met now: delete it from MISSED"),
+            Verdict::Missed if MISSED.contains(&name.as_str()) => {}
+            verdict => {
+                missed.push(format!("{name}: {}, {:?}", verdict.as_str(), row.measured.as_ref().map(|c| c.receipt)))
+            }
+        }
+    }
+    assert!(missed.is_empty(), "rows that met their target no longer do:\n{}", missed.join("\n"));
+    assert_eq!(report.targets.all_met(), MISSED.is_empty());
+}
+
 /// RFC 0025: the benchmark under the optimized profile compiles the Solidity references with the same optimizer
 /// settings, still agrees with the independent model on every side, records the exact settings, and measures
 /// different bytes from the default run for every contract. A Barchan set of the other profile is refused.
@@ -259,6 +290,7 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
                         reference_pool: ref_pool,
                         reference_token: ref_token,
                         access_harness: &harness(),
+                        suite: &repo("compat"),
                         solc,
                         anvil,
                         profile,
@@ -301,37 +333,31 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
         ("token_x_transfer", 51_666),
         ("swap_x_for_y", 72_520),
         ("revert_min_out", 26_769),
+        ("deploy_collectible", 598_982),
+        ("collectible_transfer", 53_075),
+        ("deploy_vault", 777_555),
+        ("vault_deposit", 104_582),
+        ("vault_redeem", 71_908),
+        ("deploy_router", 318_053),
+        ("routed_operation", 206_264),
+        ("deploy_proxy", 260_406),
+        ("proxied_call", 55_151),
     ];
-    let rows = || optimized.targets.mandatory.iter().chain(&optimized.targets.failures);
+    let rows = || optimized.targets.rows();
     for (id, solidity) in frozen {
         let row = rows().find(|t| t.id == id).unwrap_or_else(|| panic!("no target `{id}`"));
-        assert_eq!(row.gas.as_ref().unwrap().solidity, solidity, "{id}");
+        assert_eq!(row.measured.as_ref().unwrap().receipt.solidity, solidity, "{id}");
     }
     // The application's total hides no contract: it is the sum of three rows that are scored on their own.
-    let gas = |id: &str| rows().find(|t| t.id == id).unwrap().gas.unwrap();
+    let gas = |id: &str| rows().find(|t| t.id == id).unwrap().measured.as_ref().unwrap().receipt;
     let parts = ["deploy_token_x", "deploy_token_y", "deploy_pool"].map(gas);
     let total = gas("deploy_exchange");
     assert_eq!(total.barchan, parts.iter().map(|p| p.barchan).sum::<u64>());
     assert_eq!(total.solidity, parts.iter().map(|p| p.solidity).sum::<u64>());
-    // Rows without a case stay unavailable, so nothing can claim every target yet. A default run compares
-    // with an unoptimized reference and scores nothing.
-    let unavailable: Vec<_> = rows().filter(|t| t.verdict() == Verdict::Unavailable).map(|t| t.id.as_str()).collect();
-    assert_eq!(
-        unavailable,
-        [
-            "deploy_collectible",
-            "collectible_transfer",
-            "deploy_vault",
-            "vault_deposit",
-            "vault_redeem",
-            "deploy_router",
-            "routed_operation",
-            "deploy_proxy",
-            "proxied_call"
-        ]
-    );
-    assert!(!optimized.targets.all_met());
-    assert_eq!(default.targets.count(Verdict::Unavailable), default.targets.mandatory.len());
+    assert_missed(&optimized);
+    // A default run measures the same rows, but compares with an unoptimized reference and scores nothing.
+    assert_eq!(default.targets.count(Verdict::Unscored), default.targets.mandatory.len());
+    assert!(!default.targets.all_met());
 
     // Both calls of each pair return the hand-derived words, and the warm repeat costs less than the cold call.
     // The second swap starts from what the first left: floor(99700 * 9094 / 1199700) = 755 Y from reserves
@@ -368,6 +394,7 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
         reference_pool: &ref_pool,
         reference_token: &ref_token,
         access_harness: &harness(),
+        suite: &repo("compat"),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Optimized,
@@ -406,6 +433,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
         reference_pool: &ref_pool,
         reference_token: &ref_token,
         access_harness: &harness(),
+        suite: &repo("compat"),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Optimized,
@@ -431,6 +459,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
         reference_pool: &ref_pool,
         reference_token: &ref_token,
         access_harness: &harness(),
+        suite: &repo("compat"),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Default,
@@ -453,6 +482,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
         reference_pool: &ref_pool,
         reference_token: &ref_token,
         access_harness: &harness(),
+        suite: &repo("compat"),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Optimized,
@@ -486,6 +516,7 @@ fn benchmark_compares_barchan_and_solidity_against_the_model() {
         reference_pool: &ref_pool,
         reference_token: &ref_token,
         access_harness: &harness(),
+        suite: &repo("compat"),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Default,
@@ -583,6 +614,7 @@ fn benchmark_rejects_fee_free_909_mutant() {
         reference_pool: &mutated_pool,
         reference_token: &ref_token,
         access_harness: &harness(),
+        suite: &repo("compat"),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Default,
@@ -679,6 +711,7 @@ fn benchmark_rejects_cheaper_tokens_that_do_less() {
             reference_pool: &fixture("pool/ReferencePool.sol"),
             reference_token: &cheaper,
             access_harness: &harness(),
+            suite: &repo("compat"),
             solc: &solc,
             anvil: &anvil,
             profile: Profile::Optimized,

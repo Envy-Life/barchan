@@ -535,6 +535,9 @@ enum Cmd {
         /// Solidity harness that makes each repeated call twice in one transaction (`AccessHarness.sol`).
         #[arg(long)]
         access_harness: PathBuf,
+        /// Conformance suite whose cases hold the applications and the shared exchange operations.
+        #[arg(long, default_value = "compat")]
+        suite: PathBuf,
         /// Write the structured JSON benchmark report here, outside every artifact directory, if all checks pass.
         #[arg(long)]
         out: PathBuf,
@@ -865,6 +868,7 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
             reference_pool,
             reference_token,
             access_harness,
+            suite,
             out,
             markdown,
             solc,
@@ -880,6 +884,7 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
                     reference_pool: &reference_pool,
                     reference_token: &reference_token,
                     access_harness: &access_harness,
+                    suite: &suite,
                     solc: &evm.solc,
                     anvil: &evm.anvil,
                     profile,

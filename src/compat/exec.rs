@@ -23,7 +23,9 @@ use crate::compat::encode;
 use crate::compat::gas::Cost;
 use crate::compat::rpc;
 use crate::compat::scenario::Model;
-use crate::tools::anvil::{Creation, Executed, Halt, Log, Mined, Node, OutOfGas, Outcome, ReadAnswer, ReadQuery};
+use crate::tools::anvil::{
+    Creation, Executed, Halt, Log, Mined, Node, OutOfGas, Outcome, ReadAnswer, ReadQuery, Trace,
+};
 
 /// The gas of each call that a step sends: three times what the largest case uses. More would make the trace of a call
 /// that never ends too large for the node.
@@ -158,7 +160,7 @@ pub struct Observation {
     pub payees: BTreeSet<Address>,
     /// What the step's sender paid for gas, in wei.
     pub fee: u128,
-    /// The gas and code of the step's transaction. A view has none.
+    /// What the gas of the step's transaction follows from. A view has none.
     pub cost: Option<Cost>,
     /// The names that the step's expectation could use.
     pub env: Env,
@@ -826,16 +828,16 @@ fn send(
 ) -> Result<(Observation, Effects)> {
     let mut raw = json!({ "from": m.from.to_string(), "value": m.value, "component": m.component });
     let mut effects = Effects::default();
-    let mut deployed = None;
+    let mut installed = 0;
     let (sent, to) = if m.kind == Kind::Deploy {
         let u = unit(&units[&m.component]).with_context(|| m.component.clone())?;
         raw["args"] = hex_of(&m.data).into();
         raw["identity"] = u.identity();
-        deployed = Some((u.creation.len(), u.runtime.len()));
         let code = [linked(u, case, env)?, m.data.clone()].concat();
         let sent = match node.create_from(&m.from, &code, m.value) {
             Ok(created) => {
                 effects.address = created.address.as_deref().map(Address::parse).transpose()?;
+                installed = created.code.len();
                 Ok(created.mined)
             }
             Err(e) => Err(e),
@@ -851,18 +853,19 @@ fn send(
         }
         (node.transact_from(&m.from, &to.to_string(), &m.data, m.value), Some(to))
     };
-    let (ended, mined) = ended(sent)?;
+    let (ended, mut mined) = ended(sent)?;
     raw["hash"] = mined.hash.clone().into();
     raw["gas_used"] = mined.gas_used.into();
     let mut seen = Observation::of(m, ended, vec![], raw);
-    (seen.logs, seen.fee) = (mined.logs, mined.fee);
-    seen.cost = Some(Cost { gas: mined.gas_used, code: deployed });
+    (seen.logs, seen.fee) = (std::mem::take(&mut mined.logs), mined.fee);
+    let mut trace = None;
     if !traced {
         seen.stored = None;
     } else if ended != Ran::OutOfGas {
         // A transaction that ran out of gas returned nothing and changed nothing, and its trace can be huge.
-        read_trace(node, &mined.hash, to, &mut seen, &mut effects)?;
+        trace = read_trace(node, &mined.hash, to, &mut seen, &mut effects)?;
     }
+    seen.cost = Some(Cost { mined, installed, trace });
     seen.raw["writes"] = writes_json(&effects.writes);
     Ok((seen, effects))
 }
@@ -906,19 +909,20 @@ fn answered(answer: Result<Outcome>) -> Result<(Ran, Vec<u8>)> {
     }
 }
 
-/// Reads the output, writes and payees of the transaction `hash` to `to`, or of the creation of `to`.
+/// Reads the output, writes and payees of the transaction `hash` to `to`, or of the creation of `to`. Returns the rest of
+/// its trace, if it ran any code.
 fn read_trace(
     node: &Node,
     hash: &str,
     to: Option<Address>,
     seen: &mut Observation,
     effects: &mut Effects,
-) -> Result<()> {
+) -> Result<Option<Trace>> {
     let mut trace = match node.trace(hash) {
         Ok(trace) => trace,
         // An account without code executes nothing, so it has no trace. Anything else is a broken trace.
         Err(e) => match to {
-            Some(at) if seen.ended == Ran::Success && node.code(&at)?.is_empty() => return Ok(()),
+            Some(at) if seen.ended == Ran::Success && node.code(&at)?.is_empty() => return Ok(None),
             _ => return Err(e),
         },
     };
@@ -937,8 +941,8 @@ fn read_trace(
             trace.output.clear();
         }
     }
-    (seen.output, seen.payees) = (trace.output, trace.payees);
-    Ok(())
+    (seen.output, seen.payees) = (std::mem::take(&mut trace.output), std::mem::take(&mut trace.payees));
+    Ok(Some(trace))
 }
 
 /// `u`'s creation code with each library's address, taken from the component whose reference it is.

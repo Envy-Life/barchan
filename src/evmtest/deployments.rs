@@ -262,7 +262,7 @@ impl Run<'_> {
             entry["kind"] = "deploy".into();
             entry["args"] = hex_of(&args).into();
             entry["address"] = created.address.clone().map_or(Value::Null, Value::from);
-            let gas = self.node.creation_gas(&created.mined, &trace, created.code.len())?;
+            let gas = trace.gas(&created.mined, created.code.len())?;
             record_tx(&created.mined, &trace, gas, address.unwrap_or(UNCREATED), entry);
         }
         let expected = self.world.deploy(set.kind, address.unwrap_or(UNCREATED), &args, line.value);
@@ -304,7 +304,7 @@ impl Run<'_> {
             entry["kind"] = "call".into();
             entry["to"] = to.to_string().into();
             entry["data"] = hex_of(&data).into();
-            record_tx(&mined, &trace, self.node.call_gas(&mined, &trace)?, to, entry);
+            record_tx(&mined, &trace, trace.gas(&mined, 0)?, to, entry);
         }
         match expected {
             Some((next, out)) => {
@@ -488,6 +488,7 @@ fn record_tx(mined: &Mined, trace: &Trace, gas: Gas, top: Address, entry: &mut V
     entry["gas_used"] = mined.gas_used.into();
     entry["gas_gross"] = gas.gross.into();
     entry["gas_refund"] = gas.refund.into();
+    entry["gas_by_work"] = gas.spent.json();
     entry["output"] = hex_of(&trace.output).into();
     entry["logs"] = mined
         .logs
