@@ -1,11 +1,10 @@
-//! Structured JSON and Markdown rendering for RFC 0020 benchmark reports.
+//! Structured JSON and Markdown rendering for the RFC 0020 and RFC 0032 benchmark reports.
 
 use std::fmt::Write as _;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use super::{BenchmarkReport, Category, Comparison};
-use crate::artifacts;
+use super::{AccessComparison, BenchmarkReport, Category, Comparison, GasPair, StepComparison, Target, Verdict};
 
 impl BenchmarkReport {
     /// Serializes the benchmark report as structured JSON.
@@ -26,23 +25,35 @@ impl BenchmarkReport {
                 })
             })
             .collect();
-        // `toolchain` names the profile only when it is not the default, so a default report keeps RFC 0020's
-        // shape: `optimizer` is `false` there and solc's exact settings object otherwise (RFC 0025).
-        let mut toolchain = Map::new();
-        toolchain.insert("solc".into(), self.solc_version.clone().into());
-        toolchain.insert("evm_version".into(), self.evm_version.clone().into());
-        toolchain.insert("optimizer".into(), artifacts::recorded_optimizer(self.profile));
-        if let Some(name) = artifacts::recorded_profile(self.profile) {
-            toolchain.insert("profile".into(), name.into());
-        }
-        toolchain.insert("anvil".into(), self.anvil_version.clone().into());
-        toolchain.insert("chain_id".into(), self.chain_id.into());
+        let targets = &self.targets;
         json!({
             "schema": self.schema,
-            "toolchain": toolchain,
+            "toolchain": {
+                "solc": self.solc_version,
+                "evm_version": self.evm_version,
+                "profile": self.profile.name(),
+                "optimizer": self.profile.optimizer(),
+                "anvil": self.anvil_version,
+                "chain_id": self.chain_id,
+            },
             "contracts": contracts,
+            "harness": {
+                "name": self.harness.name,
+                "creation_bytes": self.harness.creation_bytes,
+                "runtime_bytes": self.harness.runtime_bytes,
+                "creation_sha256": self.harness.creation_sha256,
+                "runtime_sha256": self.harness.runtime_sha256,
+            },
+            "targets": {
+                "all_met": targets.all_met(),
+                "met": targets.count(Verdict::Met),
+                "missed": targets.count(Verdict::Missed),
+                "unavailable": targets.count(Verdict::Unavailable),
+                "mandatory": targets.mandatory.iter().map(target_json).collect::<Vec<_>>(),
+                "failures": targets.failures.iter().map(target_json).collect::<Vec<_>>(),
+            },
             "comparisons": {
-                "pool_over_rattle_tokens": comparison_json(&self.pool_over_rattle_tokens),
+                "pool_over_barchan_tokens": comparison_json(&self.pool_over_barchan_tokens),
                 "full_deployment": comparison_json(&self.full_deployment),
             },
         })
@@ -51,34 +62,29 @@ impl BenchmarkReport {
     /// Formats the benchmark report as Markdown tables grouped by operation category.
     pub fn markdown(&self) -> String {
         let mut out = String::new();
-        let _ = writeln!(out, "# RFC 0020 Equivalent-Work Gas Benchmark");
-        let _ = writeln!(out);
-        let profile = match artifacts::recorded_profile(self.profile) {
-            None => String::new(),
-            Some(name) => format!(", `profile: {name}`"),
-        };
+        let _ = writeln!(out, "# Equivalent-Work Gas Benchmark (RFC 0020, RFC 0032)\n");
         let _ = writeln!(
             out,
-            "- **solc:** `{}` (`evmVersion: {}`, `optimizer: {}`{profile})",
+            "- **solc:** `{}` (`evmVersion: {}`, `optimizer: {}`, `profile: {}`)",
             self.solc_version,
             self.evm_version,
-            artifacts::recorded_optimizer(self.profile)
+            self.profile.optimizer(),
+            self.profile.name()
         );
-        let _ = writeln!(out, "- **Anvil:** `{}` (chain id `{}`)", self.anvil_version, self.chain_id);
-        let _ = writeln!(out);
-        let _ = writeln!(out, "## Contract Bytecode and Deployment Gas");
-        let _ = writeln!(out);
+        let _ = writeln!(out, "- **Anvil:** `{}` (chain id `{}`)\n", self.anvil_version, self.chain_id);
+        let _ = writeln!(out, "## Contract Bytecode and Deployment Gas\n");
         let _ = writeln!(
             out,
-            "| Contract | Implementation | Creation (bytes) | Runtime (bytes) | Deploy gas | Creation SHA-256 | Runtime SHA-256 |"
+            "| Contract | Implementation | Address | Creation (bytes) | Runtime (bytes) | Deploy gas | Creation SHA-256 | Runtime SHA-256 |"
         );
-        let _ = writeln!(out, "| --- | --- | ---: | ---: | ---: | --- | --- |");
+        let _ = writeln!(out, "| --- | --- | --- | ---: | ---: | ---: | --- | --- |");
         for c in &self.contracts {
             let _ = writeln!(
                 out,
-                "| `{}` | {} | {} | {} | {} | `{}` | `{}` |",
+                "| `{}` | {} | `{}` | {} | {} | {} | `{}` | `{}` |",
                 c.name,
                 c.language,
+                c.address,
                 c.creation_bytes,
                 c.runtime_bytes,
                 c.deploy_gas,
@@ -86,40 +92,110 @@ impl BenchmarkReport {
                 c.runtime_sha256
             );
         }
+        self.write_targets(&mut out);
         write_comparison_markdown(
             &mut out,
-            "Comparison 1: Rattle Pool vs Solidity ReferencePool (Same Rattle Tokens)",
-            &self.pool_over_rattle_tokens,
+            "Comparison 1: Barchan Pool vs Solidity ReferencePool (Same Barchan Tokens)",
+            &self.pool_over_barchan_tokens,
         );
         write_comparison_markdown(
             &mut out,
-            "Comparison 2: Full Rattle Deployment vs Full Solidity Deployment",
+            "Comparison 2: Full Barchan Deployment vs Full Solidity Deployment",
             &self.full_deployment,
         );
         out
     }
+
+    fn write_targets(&self, out: &mut String) {
+        let t = &self.targets;
+        let _ = writeln!(out, "\n## Targets\n");
+        let _ = writeln!(
+            out,
+            "Each mandatory row needs Barchan gas at most Solidity gas, compared exactly on the full deployment. No row offsets another. Met {}, missed {}, unavailable {} of {}: {}.",
+            t.count(Verdict::Met),
+            t.count(Verdict::Missed),
+            t.count(Verdict::Unavailable),
+            t.mandatory.len(),
+            if t.all_met() { "**all targets met**" } else { "**targets not met**" }
+        );
+        for (heading, rows) in [("Mandatory row", &t.mandatory), ("Matched failure", &t.failures)] {
+            let _ =
+                writeln!(out, "\n| {heading} | Barchan gas | Solidity gas | Delta (B - S) | Ratio (B / S) | Verdict |");
+            let _ = writeln!(out, "| --- | ---: | ---: | ---: | ---: | --- |");
+            for row in rows {
+                let verdict = row.verdict().as_str();
+                let _ = match &row.gas {
+                    Ok(gas) => writeln!(out, "| {} | {} | {verdict} |", row.label, pair_markdown(gas)),
+                    Err(reason) => writeln!(out, "| {} | - | - | - | - | {verdict}: {reason} |", row.label),
+                };
+            }
+        }
+    }
+}
+
+/// A pair that is compared: both sides, the difference, the rounded ratio and the exact verdict.
+fn pair_json(p: &GasPair) -> Value {
+    json!({
+        "barchan": p.barchan,
+        "solidity": p.solidity,
+        "delta": p.delta(),
+        "ratio": p.ratio(),
+        "at_most_reference": p.at_most_reference(),
+    })
+}
+
+/// A pair that only explains another: a refund or the setup, where a ratio means nothing.
+fn context_json(p: &GasPair) -> Value {
+    json!({ "barchan": p.barchan, "solidity": p.solidity })
+}
+
+fn pair_markdown(p: &GasPair) -> String {
+    format!("{} | {} | {:+} | {:.4}x", p.barchan, p.solidity, p.delta(), p.ratio())
+}
+
+fn target_json(t: &Target) -> Value {
+    let mut row = json!({ "id": t.id, "label": t.label, "verdict": t.verdict().as_str() });
+    match &t.gas {
+        Ok(gas) => row["gas"] = pair_json(gas),
+        Err(reason) => row["reason"] = (*reason).into(),
+    }
+    row
+}
+
+fn operation_json(op: &StepComparison) -> Value {
+    json!({
+        "id": op.id,
+        "label": op.label,
+        "category": op.category.as_str(),
+        "step_index": op.step_index,
+        "line": op.line,
+        "text": op.text,
+        "address": op.address,
+        "success": op.success,
+        "receipt": pair_json(&op.receipt),
+        "gross": pair_json(&op.gross),
+        "refund": context_json(&op.refund),
+        "setup": context_json(&op.setup),
+    })
+}
+
+fn access_json(a: &AccessComparison) -> Value {
+    json!({
+        "id": a.id,
+        "label": a.label,
+        "harness": a.harness,
+        "address": a.address,
+        "outputs": a.words.each_ref().map(ToString::to_string),
+        "cold": pair_json(&a.cold),
+        "warm": pair_json(&a.warm),
+        "receipt": pair_json(&a.receipt),
+        "gross": pair_json(&a.gross),
+        "refund": context_json(&a.refund),
+        "setup": context_json(&a.setup),
+    })
 }
 
 fn comparison_json(c: &Comparison) -> Value {
-    let operations: Vec<Value> = c
-        .operations
-        .iter()
-        .map(|op| {
-            json!({
-                "id": op.id,
-                "label": op.label,
-                "category": op.category.as_str(),
-                "step_index": op.step_index,
-                "line": op.line,
-                "text": op.text,
-                "expected_success": op.expected_success,
-                "rattle_gas": op.rattle_gas,
-                "solidity_gas": op.solidity_gas,
-                "delta": op.delta,
-                "ratio": op.ratio,
-            })
-        })
-        .collect();
     json!({
         "description": c.description,
         "equivalence": {
@@ -127,49 +203,79 @@ fn comparison_json(c: &Comparison) -> Value {
             "addresses_matched": c.equivalence.addresses_matched,
             "calldata_matched": c.equivalence.calldata_matched,
             "outcomes_matched": c.equivalence.outcomes_matched,
-            "rattle_checks_passed": c.equivalence.rattle_checks_passed,
+            "storage_matched": c.equivalence.storage_matched,
+            "barchan_checks_passed": c.equivalence.barchan_checks_passed,
             "solidity_checks_passed": c.equivalence.solidity_checks_passed,
             "model_failures": c.equivalence.model_failures,
         },
-        "operations": operations,
+        "operations": c.operations.iter().map(operation_json).collect::<Vec<_>>(),
+        "accesses": c.accesses.iter().map(access_json).collect::<Vec<_>>(),
     })
 }
 
 fn write_comparison_markdown(out: &mut String, heading: &str, c: &Comparison) {
-    let _ = writeln!(out);
-    let _ = writeln!(out, "## {heading}");
-    let _ = writeln!(out);
-    let _ = writeln!(out, "{}", c.description);
-    let _ = writeln!(out);
     let eq = &c.equivalence;
+    let _ = writeln!(out, "\n## {heading}\n\n{}\n", c.description);
     let _ = writeln!(
         out,
-        "Equivalence gate: {} steps compared, addresses matched = `{}`, calldata matched = `{}`, outcomes matched = `{}`, model checks passed = {} (Rattle) / {} (Solidity), failures = `{}`.",
+        "Equivalence gate: {} steps compared, addresses matched = `{}`, calldata matched = `{}`, outcomes matched = `{}`, storage matched = `{}`, model checks passed = {} (Barchan) / {} (Solidity), failures = `{}`.\n",
         eq.steps_compared,
         eq.addresses_matched,
         eq.calldata_matched,
         eq.outcomes_matched,
-        eq.rattle_checks_passed,
+        eq.storage_matched,
+        eq.barchan_checks_passed,
         eq.solidity_checks_passed,
         eq.model_failures
     );
-    let _ = writeln!(out);
-    let _ =
-        writeln!(out, "| Category | Operation | Outcome | Rattle gas | Solidity gas | Delta (R - S) | Ratio (R / S) |");
-    let _ = writeln!(out, "| --- | --- | --- | ---: | ---: | ---: | ---: |");
+    let _ = writeln!(
+        out,
+        "Gas is the receipt's `gasUsed`, after refunds. The refund column shows what clearing storage gave back, so gross gas is their sum. Setup is the receipt gas of the unmeasured transactions since the previous measured one.\n"
+    );
+    let _ = writeln!(
+        out,
+        "| Category | Operation | Outcome | Barchan gas | Solidity gas | Delta (B - S) | Ratio (B / S) | Refund (B / S) | Setup (B / S) |"
+    );
+    let _ = writeln!(out, "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
     for category in Category::ALL {
         for op in c.operations.iter().filter(|op| op.category == category) {
-            let outcome = if op.expected_success { "ok" } else { "revert" };
             let _ = writeln!(
                 out,
-                "| {} | {} | {} | {} | {} | {:+} | {:.4}x |",
+                "| {} | {} | {} | {} | {} / {} | {} / {} |",
                 category.title(),
                 op.label,
-                outcome,
-                op.rattle_gas,
-                op.solidity_gas,
-                op.delta,
-                op.ratio
+                if op.success { "ok" } else { "revert" },
+                pair_markdown(&op.receipt),
+                op.refund.barchan,
+                op.refund.solidity,
+                op.setup.barchan,
+                op.setup.solidity
+            );
+        }
+    }
+    if c.accesses.is_empty() {
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "\n### Cold and repeated warm calls in one transaction\n\nThe same harness makes each call twice and measures it with `gasleft()`, before refunds. Both figures include the call's own account access.\n"
+    );
+    let _ = writeln!(
+        out,
+        "| Call | Access | Barchan gas | Solidity gas | Delta (B - S) | Ratio (B / S) | Refund (B / S) | Setup (B / S) |"
+    );
+    let _ = writeln!(out, "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+    for a in &c.accesses {
+        for (access, gas) in [("cold", &a.cold), ("warm", &a.warm)] {
+            let _ = writeln!(
+                out,
+                "| {} | {access} | {} | {} / {} | {} / {} |",
+                a.label,
+                pair_markdown(gas),
+                a.refund.barchan,
+                a.refund.solidity,
+                a.setup.barchan,
+                a.setup.solidity
             );
         }
     }

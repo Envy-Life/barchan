@@ -1,4 +1,4 @@
-//! RFC 0020: equivalent-work gas benchmark integration tests comparing the Rattle pool and tokens against the
+//! RFC 0020: equivalent-work gas benchmark integration tests comparing the Barchan pool and tokens against the
 //! Solidity references on fresh Anvil deployments, plus the fee-free 909 Y invalidation negative control.
 
 mod common;
@@ -9,12 +9,19 @@ use std::process::{Command, Output};
 use serde_json::{Value, json};
 
 use barchan::artifacts;
-use barchan::benchmark::{self, BENCHMARK_SCHEMA, Category, Config, MeasuredStep};
-use barchan::evmtest::DEPLOYMENTS_SCHEMA;
+use barchan::benchmark::{self, BENCHMARK_SCHEMA, Category, Config, MeasuredStep, TOKEN_ORACLE, Verdict};
+use barchan::evmtest::{self, ArtifactSet, DEPLOYMENTS_SCHEMA};
+use barchan::oracle::Oracle;
+use barchan::scenarios::Deployments;
 use barchan::tools::anvil;
 use barchan::tools::solc::{self, Profile};
 
 use common::{declared, fixture, manifest, publish_with, tools, write_manifest};
+
+/// The harness that measures repeated accesses on both sides.
+fn harness() -> PathBuf {
+    fixture("benchmark/AccessHarness.sol")
+}
 
 fn hex_of(b: &[u8]) -> String {
     format!("0x{}", hex::encode(b))
@@ -33,6 +40,8 @@ fn run_benchmark_cli(cfg: &Config<'_>, out: &Path, md: Option<&Path>) -> Output 
         .arg(cfg.reference_pool)
         .arg("--reference-token")
         .arg(cfg.reference_token)
+        .arg("--access-harness")
+        .arg(cfg.access_harness)
         .arg("--out")
         .arg(out)
         .arg("--solc")
@@ -49,7 +58,7 @@ fn run_benchmark_cli(cfg: &Config<'_>, out: &Path, md: Option<&Path>) -> Output 
 #[test]
 fn benchmark_suite_covers_all_rfc_0020_categories_and_parses_cleanly() {
     let s = benchmark::suite();
-    assert_eq!(s.deployments.accounts.len(), 3);
+    assert_eq!(s.deployments.accounts.len(), 4);
     assert_eq!(s.deployments.contracts.len(), 3);
     assert!(!s.measured.is_empty());
 
@@ -74,6 +83,28 @@ fn benchmark_suite_covers_all_rfc_0020_categories_and_parses_cleanly() {
         "token_y_transfer",
         "token_y_approve",
         "token_y_transfer_from",
+        "swap_wide_plus_one",
+        "swap_y_for_x_wide_minus_one",
+        "swap_y_for_x_wide_exact",
+        "swap_y_for_x_wide_plus_one",
+        "swap_x_for_y_unseen",
+        "swap_y_for_x_unseen",
+        "reversed_seed",
+        "reversed_swap_x_for_y",
+        "reversed_swap_y_for_x",
+        "reversed_add_liquidity",
+        "reversed_remove_liquidity",
+        "revert_min_out_y_for_x",
+        "revert_add_max_x",
+        "revert_add_max_y",
+        "revert_remove_min_x",
+        "revert_remove_min_y",
+        "revert_token_x_transfer",
+        "revert_token_x_transfer_from",
+        "revert_token_x_approve",
+        "revert_token_y_transfer",
+        "revert_token_y_transfer_from",
+        "revert_token_y_approve",
     ] {
         assert!(s.measured.iter().any(|m| m.id == id), "missing measured step `{id}`");
     }
@@ -86,6 +117,7 @@ fn benchmark_suite_covers_all_rfc_0020_categories_and_parses_cleanly() {
 #[test]
 fn compare_records_rejects_mismatched_args_output_logs_and_missing_gas() {
     const ADDR: &str = "0x4040404040404040404040404040404040404040";
+    let storage = || json!({ "P": { "address": ADDR, "words": {}, "state": { "reserveX slot": "0x01" } } });
     let base = || {
         json!({
             "schema": DEPLOYMENTS_SCHEMA,
@@ -96,13 +128,15 @@ fn compare_records_rejects_mismatched_args_output_logs_and_missing_gas() {
                     "line": 1, "text": "deploy P a X Y", "kind": "deploy", "contract": "P",
                     "from": "0x1111111111111111111111111111111111111111", "value": 0,
                     "args": "0x1234", "address": ADDR,
-                    "status": 1, "gas_used": 300000, "output": "0x", "logs": []
+                    "status": 1, "gas_used": 300000, "gas_gross": 300000, "gas_refund": 0, "output": "0x", "logs": [],
+                    "storage_after": storage()
                 },
                 {
                     "line": 2, "text": "swap-x-for-y P b 100 906", "kind": "call", "contract": "P",
                     "from": "0x2222222211111111111111111111111111111111", "value": 0,
                     "to": ADDR, "data": "0xabcdef",
-                    "status": 1, "gas_used": 120000, "output": "0x038a", "logs": []
+                    "status": 1, "gas_used": 120000, "gas_gross": 124800, "gas_refund": 4800, "output": "0x038a", "logs": [],
+                    "storage_after": storage()
                 }
             ]
         })
@@ -117,11 +151,15 @@ fn compare_records_rejects_mismatched_args_output_logs_and_missing_gas() {
 
     type Mutate = fn(&mut Value);
     let r = base();
-    let cases: [(&str, Mutate); 5] = [
+    let cases: [(&str, Mutate); 7] = [
         ("chain metadata", |v| v["chain"]["hardfork"] = json!("paris")),
         ("constructor args differ", |v| v["steps"][0]["args"] = json!("0x9999")),
         ("output differs", |v| v["steps"][1]["output"] = json!("0x038d")),
         ("logs differ", |v| v["steps"][1]["logs"] = json!([{ "address": ADDR, "topics": [], "data": "0x" }])),
+        ("storage differs at P.reserveX slot", |v| {
+            v["steps"][1]["storage_after"]["P"]["state"]["reserveX slot"] = json!("0x02")
+        }),
+        ("gross gas 124800 less refund 0 is not 120000", |v| v["steps"][1]["gas_refund"] = json!(0)),
         ("missing integer gas_used", |v| v["steps"][1]["gas_used"] = Value::Null),
     ];
     for (needle, mutate) in cases {
@@ -148,6 +186,7 @@ fn benchmark_cli_rejects_invalid_output_paths_before_running_anvil() {
         token_alt: &token_alt,
         reference_pool: &dummy,
         reference_token: &dummy,
+        access_harness: &harness(),
         solc: &dummy,
         anvil: &dummy,
         profile: Profile::Default,
@@ -185,12 +224,12 @@ fn benchmark_cli_rejects_invalid_output_paths_before_running_anvil() {
 }
 
 /// Publishes `pool`, `token` and `token_alt` from their real exports under `tmp` (unchecked; not Rattle-proved).
-fn publish_rattle_artifacts(tmp: &Path, solc: &Path) -> (PathBuf, PathBuf, PathBuf) {
-    publish_rattle_artifacts_with(tmp, solc, Profile::Default)
+fn publish_barchan_artifacts(tmp: &Path, solc: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    publish_barchan_artifacts_with(tmp, solc, Profile::Default)
 }
 
-/// Like `publish_rattle_artifacts`, under the solc `profile`.
-fn publish_rattle_artifacts_with(tmp: &Path, solc: &Path, profile: Profile) -> (PathBuf, PathBuf, PathBuf) {
+/// Like `publish_barchan_artifacts`, under the solc `profile`.
+fn publish_barchan_artifacts_with(tmp: &Path, solc: &Path, profile: Profile) -> (PathBuf, PathBuf, PathBuf) {
     let publish =
         |name: &str, fixture: &str| publish_with(&tmp.join(name), solc, fixture, Some(&declared(name)), profile);
     (publish("pool", "pool/real-pool"), publish("token", "token/real-token"), publish("token_alt", "token/real-token"))
@@ -198,7 +237,7 @@ fn publish_rattle_artifacts_with(tmp: &Path, solc: &Path, profile: Profile) -> (
 
 /// RFC 0025: the benchmark under the optimized profile compiles the Solidity references with the same optimizer
 /// settings, still agrees with the independent model on every side, records the exact settings, and measures
-/// different bytes from the default run for every contract. A Rattle set of the other profile is refused.
+/// different bytes from the default run for every contract. A Barchan set of the other profile is refused.
 #[test]
 #[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn benchmark_matches_the_optimizer_settings_of_both_sides() {
@@ -212,22 +251,25 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
             .map(|profile| {
                 scope.spawn(move || {
                     let (pool, token, token_alt) =
-                        publish_rattle_artifacts_with(&tmp_path.join(profile.name()), solc, profile);
+                        publish_barchan_artifacts_with(&tmp_path.join(profile.name()), solc, profile);
                     let cfg = Config {
                         pool: &pool,
                         token: &token,
                         token_alt: &token_alt,
                         reference_pool: ref_pool,
                         reference_token: ref_token,
+                        access_harness: &harness(),
                         solc,
                         anvil,
                         profile,
                     };
                     let report = benchmark::run(&cfg).unwrap();
                     assert_eq!(report.profile, profile);
-                    for cmp in [&report.pool_over_rattle_tokens, &report.full_deployment] {
+                    for cmp in [&report.pool_over_barchan_tokens, &report.full_deployment] {
                         assert_eq!(cmp.equivalence.model_failures, 0);
-                        assert!(cmp.equivalence.rattle_checks_passed > 0 && cmp.equivalence.solidity_checks_passed > 0);
+                        assert!(
+                            cmp.equivalence.barchan_checks_passed > 0 && cmp.equivalence.solidity_checks_passed > 0
+                        );
                     }
                     (report, (pool, token, token_alt))
                 })
@@ -236,8 +278,8 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
     let [(default, (_, default_token, _)), (optimized, (pool, _, token_alt))] = results.try_into().unwrap();
-    assert_eq!(default.json()["toolchain"]["optimizer"], false);
-    assert!(default.json()["toolchain"].get("profile").is_none());
+    assert_eq!(default.json()["toolchain"]["optimizer"], json!({ "enabled": false }));
+    assert_eq!(default.json()["toolchain"]["profile"], "default");
     assert_eq!(optimized.json()["toolchain"]["optimizer"], json!({ "enabled": true, "runs": 200 }));
     assert_eq!(optimized.json()["toolchain"]["profile"], "optimized");
     for (d, o) in default.contracts.iter().zip(&optimized.contracts) {
@@ -248,6 +290,68 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
             d.name, d.runtime_bytes, o.runtime_bytes, d.deploy_gas, o.deploy_gas
         );
     }
+    println!("{}", optimized.markdown());
+
+    // The optimized Solidity reference is frozen: these are RFC 0032's published receipts.
+    let frozen = [
+        ("deploy_exchange", 1_393_981),
+        ("deploy_token_x", 340_316),
+        ("deploy_token_y", 340_316),
+        ("deploy_pool", 713_349),
+        ("token_x_transfer", 51_666),
+        ("swap_x_for_y", 72_520),
+        ("revert_min_out", 26_769),
+    ];
+    let rows = || optimized.targets.mandatory.iter().chain(&optimized.targets.failures);
+    for (id, solidity) in frozen {
+        let row = rows().find(|t| t.id == id).unwrap_or_else(|| panic!("no target `{id}`"));
+        assert_eq!(row.gas.as_ref().unwrap().solidity, solidity, "{id}");
+    }
+    // The application's total hides no contract: it is the sum of three rows that are scored on their own.
+    let gas = |id: &str| rows().find(|t| t.id == id).unwrap().gas.unwrap();
+    let parts = ["deploy_token_x", "deploy_token_y", "deploy_pool"].map(gas);
+    let total = gas("deploy_exchange");
+    assert_eq!(total.barchan, parts.iter().map(|p| p.barchan).sum::<u64>());
+    assert_eq!(total.solidity, parts.iter().map(|p| p.solidity).sum::<u64>());
+    // Rows without a case stay unavailable, so nothing can claim every target yet. A default run compares
+    // with an unoptimized reference and scores nothing.
+    let unavailable: Vec<_> = rows().filter(|t| t.verdict() == Verdict::Unavailable).map(|t| t.id.as_str()).collect();
+    assert_eq!(
+        unavailable,
+        [
+            "deploy_collectible",
+            "collectible_transfer",
+            "deploy_vault",
+            "vault_deposit",
+            "vault_redeem",
+            "deploy_router",
+            "routed_operation",
+            "deploy_proxy",
+            "proxied_call"
+        ]
+    );
+    assert!(!optimized.targets.all_met());
+    assert_eq!(default.targets.count(Verdict::Unavailable), default.targets.mandatory.len());
+
+    // Both calls of each pair return the hand-derived words, and the warm repeat costs less than the cold call.
+    // The second swap starts from what the first left: floor(99700 * 9094 / 1199700) = 755 Y from reserves
+    // (1100, 9094), and floor(997000 * 910 / 11997000) = 75 X from (910, 11000).
+    for report in [&default, &optimized] {
+        for cmp in [&report.pool_over_barchan_tokens, &report.full_deployment] {
+            assert_eq!(cmp.accesses.len(), 8);
+            for a in &cmp.accesses {
+                let want: [u32; 2] = match a.id.as_str() {
+                    "swap_x_for_y" => [906, 755],
+                    "swap_y_for_x" => [90, 75],
+                    _ => [1, 1],
+                };
+                assert_eq!(a.words, want.map(Into::into), "{}", a.id);
+                assert!(a.warm.barchan < a.cold.barchan && a.warm.solidity < a.cold.solidity, "{a:?}");
+                assert_eq!((a.refund.barchan, a.refund.solidity), (0, 0), "no case clears a slot: {a:?}");
+            }
+        }
+    }
+
     // Verify exact SHA-256 parity of the optimized Solidity references against direct solc compilation.
     for (name, path) in [("ReferencePool", &ref_pool), ("ReferenceToken", &ref_token)] {
         let compiled = solc::compile_solidity(&solc, path, Profile::Optimized).unwrap();
@@ -263,6 +367,7 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
         token_alt: &token_alt,
         reference_pool: &ref_pool,
         reference_token: &ref_token,
+        access_harness: &harness(),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Optimized,
@@ -273,7 +378,7 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
     assert!(!tmp.path().join("mixed.json").exists());
 }
 
-/// RFC 0025: the benchmark recompiles each Rattle set's published Yul under the profile it claims. Default
+/// RFC 0025: the benchmark recompiles each Barchan set's published Yul under the profile it claims. Default
 /// artifacts relabelled as optimized, optimized artifacts relabelled as default, or a single relabelled
 /// token behind a valid optimized pool all keep every output digest, so only recompilation can tell; every
 /// case must fail before Anvil starts and write no report.
@@ -292,7 +397,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
     };
 
     // Case 1: default bytes relabelled as optimized.
-    let (pool, token, token_alt) = publish_rattle_artifacts(&tmp.path().join("def-as-opt"), &solc);
+    let (pool, token, token_alt) = publish_barchan_artifacts(&tmp.path().join("def-as-opt"), &solc);
     for dir in [&pool, &token, &token_alt] {
         relabel(dir, Profile::Optimized);
     }
@@ -302,6 +407,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
         token_alt: &token_alt,
         reference_pool: &ref_pool,
         reference_token: &ref_token,
+        access_harness: &harness(),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Optimized,
@@ -316,7 +422,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
 
     // Case 2: optimized bytes relabelled as default.
     let (opt_pool, opt_token, opt_token_alt) =
-        publish_rattle_artifacts_with(&tmp.path().join("opt-as-def"), &solc, Profile::Optimized);
+        publish_barchan_artifacts_with(&tmp.path().join("opt-as-def"), &solc, Profile::Optimized);
     for dir in [&opt_pool, &opt_token, &opt_token_alt] {
         relabel(dir, Profile::Default);
     }
@@ -326,6 +432,7 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
         token_alt: &opt_token_alt,
         reference_pool: &ref_pool,
         reference_token: &ref_token,
+        access_harness: &harness(),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Default,
@@ -340,13 +447,14 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
 
     // Case 3: a single relabelled default token behind a valid optimized pool and token_alt.
     let (valid_pool, _, valid_token_alt) =
-        publish_rattle_artifacts_with(&tmp.path().join("valid-opt"), &solc, Profile::Optimized);
+        publish_barchan_artifacts_with(&tmp.path().join("valid-opt"), &solc, Profile::Optimized);
     let cfg = Config {
         pool: &valid_pool,
         token: &token,
         token_alt: &valid_token_alt,
         reference_pool: &ref_pool,
         reference_token: &ref_token,
+        access_harness: &harness(),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Optimized,
@@ -360,16 +468,16 @@ fn benchmark_rejects_default_bytes_relabelled_as_optimized() {
     assert!(!out.exists());
 }
 
-/// RFC 0020: runs both equivalent-work comparisons (Rattle pool vs Solidity ReferencePool over the same Rattle
-/// tokens, and full Rattle deployment vs full Solidity deployment) on fresh Anvil deployments, verifies
+/// RFC 0020: runs both equivalent-work comparisons (Barchan pool vs Solidity ReferencePool over the same Barchan
+/// tokens, and full Barchan deployment vs full Solidity deployment) on fresh Anvil deployments, verifies
 /// address/calldata/model equivalence, exercises `barchan benchmark` CLI output, and verifies a repeat run
 /// reproduces identical artifact digests and identical deployment and transaction `gasUsed`.
 #[test]
 #[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
-fn benchmark_compares_rattle_and_solidity_against_the_model() {
+fn benchmark_compares_barchan_and_solidity_against_the_model() {
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
-    let (pool, token, token_alt) = publish_rattle_artifacts(tmp.path(), &solc);
+    let (pool, token, token_alt) = publish_barchan_artifacts(tmp.path(), &solc);
     let ref_pool = fixture("pool/ReferencePool.sol");
     let ref_token = fixture("token/ReferenceToken.sol");
 
@@ -379,6 +487,7 @@ fn benchmark_compares_rattle_and_solidity_against_the_model() {
         token_alt: &token_alt,
         reference_pool: &ref_pool,
         reference_token: &ref_token,
+        access_harness: &harness(),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Default,
@@ -408,23 +517,23 @@ fn benchmark_compares_rattle_and_solidity_against_the_model() {
     }
 
     // Both comparisons verify addresses, calldata, outcomes and zero model failures across all categories.
-    for cmp in [&report1.pool_over_rattle_tokens, &report1.full_deployment] {
+    for cmp in [&report1.pool_over_barchan_tokens, &report1.full_deployment] {
         assert!(cmp.equivalence.addresses_matched);
         assert!(cmp.equivalence.calldata_matched);
-        assert!(cmp.equivalence.outcomes_matched);
+        assert!(cmp.equivalence.outcomes_matched && cmp.equivalence.storage_matched);
         assert_eq!(cmp.equivalence.model_failures, 0);
-        assert!(cmp.equivalence.rattle_checks_passed > 0 && cmp.equivalence.solidity_checks_passed > 0);
+        assert!(cmp.equivalence.barchan_checks_passed > 0 && cmp.equivalence.solidity_checks_passed > 0);
         for category in Category::ALL {
             assert!(cmp.operations.iter().any(|op| op.category == category), "{}: missing {category:?}", cmp.name);
         }
         for op in &cmp.operations {
-            assert!(op.rattle_gas > 0 && op.solidity_gas > 0, "{op:?}");
+            assert!(op.receipt.barchan > 0 && op.receipt.solidity > 0, "{op:?}");
         }
     }
 
-    // In Comparison 1, both sides use the same Rattle tokens, so standalone token transfers have 0 delta.
-    for op in report1.pool_over_rattle_tokens.operations.iter().filter(|op| op.category == Category::Transfers) {
-        assert_eq!(op.delta, 0, "same Rattle tokens must use identical gas: {op:?}");
+    // In Comparison 1, both sides use the same Barchan tokens, so standalone token transfers have 0 delta.
+    for op in report1.pool_over_barchan_tokens.operations.iter().filter(|op| op.category == Category::Transfers) {
+        assert_eq!(op.receipt.delta(), 0, "same Barchan tokens must use identical gas: {op:?}");
     }
 
     // Repeat run on the same pins must reproduce identical digests and identical deployment & transaction gas.
@@ -456,7 +565,7 @@ fn benchmark_rejects_fee_free_909_mutant() {
 
     let (solc, anvil) = tools();
     let tmp = tempfile::tempdir().unwrap();
-    let (pool, token, token_alt) = publish_rattle_artifacts(tmp.path(), &solc);
+    let (pool, token, token_alt) = publish_barchan_artifacts(tmp.path(), &solc);
 
     let source = std::fs::read_to_string(fixture("pool/ReferencePool.sol")).unwrap();
     let original = "out = 997 * d * y / (1000 * x + 997 * d);";
@@ -475,6 +584,7 @@ fn benchmark_rejects_fee_free_909_mutant() {
         token_alt: &token_alt,
         reference_pool: &mutated_pool,
         reference_token: &ref_token,
+        access_harness: &harness(),
         solc: &solc,
         anvil: &anvil,
         profile: Profile::Default,
@@ -500,4 +610,83 @@ fn benchmark_rejects_fee_free_909_mutant() {
         "CLI must preserve existing --out untouched on model failure"
     );
     assert!(!out_md.exists(), "CLI must refuse to publish Markdown on model failure");
+}
+
+/// RFC 0032 negative controls: a token that omits its `Transfer` log and one that never debits the allowance
+/// both return the right values for less gas. The model rejects each by name, so does the comparison with the
+/// honest token on records alone, and `benchmark::run` publishes nothing.
+#[test]
+#[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
+fn benchmark_rejects_cheaper_tokens_that_do_less() {
+    let (solc, anvil) = tools();
+    let tmp = tempfile::tempdir().unwrap();
+    let ref_token = fixture("token/ReferenceToken.sol");
+    let source = std::fs::read_to_string(&ref_token).unwrap();
+    let scenario = Deployments::parse(
+        "account a 0x1111111111111111111111111111111111111111\n\
+         account b 0x2222222211111111111111111111111111111111\n\
+         contract X token\n\
+         deploy X a a 1000\n\
+         approve X a b 500\n\
+         transfer-from X b a b 200\n",
+    )
+    .unwrap();
+    let measured = [MeasuredStep {
+        id: "transfer_from",
+        label: "transferFrom",
+        category: Category::Transfers,
+        step_index: 2,
+        expected_success: true,
+    }];
+    let run = |path: &Path| {
+        let compiled = solc::compile_solidity(&solc, path, Profile::Optimized).unwrap();
+        let oracle = Oracle::parse(TOKEN_ORACLE).unwrap();
+        let set = ArtifactSet::bytecode(compiled.creation, compiled.runtime, &oracle, Profile::Optimized).unwrap();
+        evmtest::run_deployments(&[("token".to_owned(), set)].into(), &anvil, &scenario).unwrap()
+    };
+    let (honest, honest_record) = run(&ref_token);
+    assert!(honest.failed.is_empty(), "{:?}", honest.failed);
+    let (pool, token, token_alt) = publish_barchan_artifacts_with(tmp.path(), &solc, Profile::Optimized);
+
+    let controls = [
+        ("NoLog", "emit Transfer(from, to, value);", "emits exactly the model's logs", "logs differ"),
+        (
+            "NoDebit",
+            "allowance[from][msg.sender] = allowed - value;",
+            "X.allowance of a for b slot",
+            "storage differs at X.allowance of a for b slot",
+        ),
+    ];
+    for (name, omitted, model_cause, record_cause) in controls {
+        assert_eq!(source.matches(omitted).count(), 1);
+        let cheaper = tmp.path().join(format!("{name}.sol"));
+        std::fs::write(&cheaper, source.replacen(omitted, "", 1)).unwrap();
+        let (report, record) = run(&cheaper);
+
+        let (got, want) = (&record["steps"][2], &honest_record["steps"][2]);
+        assert_eq!((&got["status"], &got["output"]), (&json!(1), &want["output"]), "{name} returns the right value");
+        let gas = |step: &Value| (step["gas_used"].as_u64().unwrap(), step["gas_gross"].as_u64().unwrap());
+        assert!(gas(got).0 < gas(want).0 && gas(got).1 < gas(want).1, "{name} is cheaper: {got} vs {want}");
+        println!("{name}: transferFrom receipt gas {} against the honest {}", gas(got).0, gas(want).0);
+
+        assert!(report.failed.iter().any(|f| f.contains("transfer-from") && f.contains(model_cause)), "{name}");
+        // The records alone are enough: this comparison trusts the model counts it is given.
+        let err = benchmark::compare_records(name, "", &measured, 1, &record, 1, &honest_record).unwrap_err();
+        assert!(err.to_string().contains(&format!("step 2 {record_cause}")), "{err}");
+
+        let cfg = Config {
+            pool: &pool,
+            token: &token,
+            token_alt: &token_alt,
+            reference_pool: &fixture("pool/ReferencePool.sol"),
+            reference_token: &cheaper,
+            access_harness: &harness(),
+            solc: &solc,
+            anvil: &anvil,
+            profile: Profile::Optimized,
+        };
+        let err = format!("{:#}", benchmark::run(&cfg).unwrap_err());
+        let cause = if name == "NoLog" { model_cause } else { ".allowance" };
+        assert!(err.contains("refusing to publish") && err.contains(cause), "{err}");
+    }
 }

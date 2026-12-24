@@ -539,19 +539,22 @@ benchmark_reproducibility() {
   jq -e -n --slurpfile a "$r1" --slurpfile b "$r2" --arg profile "$profile" '
     ($a[0]) as $x | ($b[0]) as $y |
     $x == $y and
-    $x.schema == "barchan.benchmark/1" and
-    ($x.toolchain.profile // "default") == $profile and
-    $y.schema == "barchan.benchmark/1" and
+    $x.schema == "barchan.benchmark/2" and
+    $x.toolchain.profile == $profile and
+    $y.schema == "barchan.benchmark/2" and
     $x.toolchain == $y.toolchain and
     ($x.contracts | length) > 0 and
     $x.contracts == $y.contracts and
-    ($x.comparisons.pool_over_rattle_tokens.equivalence |
-      .addresses_matched and .calldata_matched and .outcomes_matched and .model_failures == 0) and
+    ($x.comparisons.pool_over_barchan_tokens.equivalence |
+      .addresses_matched and .calldata_matched and .outcomes_matched and .storage_matched and .model_failures == 0) and
     ($x.comparisons.full_deployment.equivalence |
-      .addresses_matched and .calldata_matched and .outcomes_matched and .model_failures == 0) and
-    ($x.comparisons.pool_over_rattle_tokens.operations | length) > 0 and
+      .addresses_matched and .calldata_matched and .outcomes_matched and .storage_matched and .model_failures == 0) and
+    ($x.comparisons.pool_over_barchan_tokens.operations | length) > 0 and
     ($x.comparisons.full_deployment.operations | length) > 0 and
-    $x.comparisons.pool_over_rattle_tokens.operations == $y.comparisons.pool_over_rattle_tokens.operations and
+    ([$x.comparisons[].accesses | length] | all(. > 0)) and
+    ($x.targets.mandatory | length) > 0 and
+    ($x.targets.all_met == ($x.targets.mandatory | all(.verdict == "met"))) and
+    $x.comparisons.pool_over_barchan_tokens.operations == $y.comparisons.pool_over_barchan_tokens.operations and
     $x.comparisons.full_deployment.operations == $y.comparisons.full_deployment.operations
   ' > /dev/null || {
     echo "${1}run1.json and ${1}run2.json differed, or failed the schema, $profile profile, equivalence, contract or operation checks"
@@ -654,6 +657,7 @@ check benchmark-run-1 "$bin" benchmark \
   --token-alt "$art/token_alt" \
   --reference-pool tests/fixtures/pool/ReferencePool.sol \
   --reference-token tests/fixtures/token/ReferenceToken.sol \
+  --access-harness tests/fixtures/benchmark/AccessHarness.sol \
   --out "$out/benchmarks/run1.json" \
   --markdown "$out/benchmarks/run1.md"
 check benchmark-run-2 "$bin" benchmark \
@@ -662,6 +666,7 @@ check benchmark-run-2 "$bin" benchmark \
   --token-alt "$art/token_alt" \
   --reference-pool tests/fixtures/pool/ReferencePool.sol \
   --reference-token tests/fixtures/token/ReferenceToken.sol \
+  --access-harness tests/fixtures/benchmark/AccessHarness.sol \
   --out "$out/benchmarks/run2.json"
 check benchmark-reproducibility benchmark_reproducibility "" default
 
@@ -683,6 +688,7 @@ for run in 1 2; do
     --token-alt "$opt/token_alt" \
     --reference-pool tests/fixtures/pool/ReferencePool.sol \
     --reference-token tests/fixtures/token/ReferenceToken.sol \
+    --access-harness tests/fixtures/benchmark/AccessHarness.sol \
     --out "$out/benchmarks/optimized-run$run.json" "${markdown[@]}"
 done
 check benchmark-optimized-reproducibility benchmark_reproducibility optimized- optimized

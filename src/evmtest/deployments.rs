@@ -29,12 +29,12 @@ use crate::contract::Runner;
 use crate::oracle::world::{Kind, Outcome as Expected, World};
 use crate::oracle::{Oracle, selector, word};
 use crate::scenarios::{Deployments, Line, LineKind};
-use crate::tools::anvil::{self, Log, Mined, Node, Outcome, ReadAnswer, ReadQuery, Trace};
+use crate::tools::anvil::{self, Gas, Log, Mined, Node, Outcome, ReadAnswer, ReadQuery, Trace};
 use crate::tools::solc::{self, Profile};
 use crate::wrapper::Wrapper;
 
 /// The schema of the record `run_deployments` returns.
-pub const DEPLOYMENTS_SCHEMA: &str = "barchan.deployments/1";
+pub const DEPLOYMENTS_SCHEMA: &str = "barchan.deployments/2";
 
 /// Stands for a creation's address in the model when the chain reports none, which only decides whether the
 /// model expected the creation to succeed.
@@ -262,7 +262,8 @@ impl Run<'_> {
             entry["kind"] = "deploy".into();
             entry["args"] = hex_of(&args).into();
             entry["address"] = created.address.clone().map_or(Value::Null, Value::from);
-            record_tx(&created.mined, &trace, address.unwrap_or(UNCREATED), entry);
+            let gas = self.node.creation_gas(&created.mined, &trace, created.code.len())?;
+            record_tx(&created.mined, &trace, gas, address.unwrap_or(UNCREATED), entry);
         }
         let expected = self.world.deploy(set.kind, address.unwrap_or(UNCREATED), &args, line.value);
         match (expected, address) {
@@ -303,7 +304,7 @@ impl Run<'_> {
             entry["kind"] = "call".into();
             entry["to"] = to.to_string().into();
             entry["data"] = hex_of(&data).into();
-            record_tx(&mined, &trace, to, entry);
+            record_tx(&mined, &trace, self.node.call_gas(&mined, &trace)?, to, entry);
         }
         match expected {
             Some((next, out)) => {
@@ -438,19 +439,21 @@ impl Run<'_> {
                     || format!("balanceOf sums to {sum:?}, totalSupply is {supply:?}"),
                 );
             }
-            let mut words = keep_record.then(Map::new);
+            // `words` keys each value by position and `state` by meaning, which two storage layouts share.
+            let mut words = keep_record.then(|| (Map::new(), Map::new()));
             for (what, position, want) in &p.positions {
                 let ReadAnswer::Storage(got) = answers.next().expect("answer per query") else {
                     unreachable!("position query returns storage answer");
                 };
                 let want = word(want).expect("a word");
                 report.check(format!("{name}: {}.{}", p.contract, what), got == want, || hex_of(&got));
-                if let Some(words) = words.as_mut() {
+                if let Some((words, state)) = words.as_mut() {
                     words.insert(hex_of(position), hex_of(&got).into());
+                    state.insert(what.clone(), hex_of(&got).into());
                 }
             }
-            if let (Some(after), Some(words)) = (after.as_mut(), words) {
-                after.insert(p.contract.clone(), json!({ "address": p.address, "words": words }));
+            if let (Some(after), Some((words, state))) = (after.as_mut(), words) {
+                after.insert(p.contract.clone(), json!({ "address": p.address, "words": words, "state": state }));
             }
         }
         Ok(after.map(Value::Object))
@@ -468,7 +471,7 @@ fn label(line: &Line) -> String {
 }
 
 /// The committed stores of `trace` by the account they wrote, with the transaction's own frame at `top`.
-fn written(trace: &Trace, top: Address) -> BTreeMap<Address, Vec<[u8; 32]>> {
+pub(crate) fn written(trace: &Trace, top: Address) -> BTreeMap<Address, Vec<[u8; 32]>> {
     let mut out: BTreeMap<Address, Vec<[u8; 32]>> = BTreeMap::new();
     for c in &trace.committed {
         out.entry(c.owner.unwrap_or(top)).or_default().push(c.store.slot);
@@ -477,12 +480,14 @@ fn written(trace: &Trace, top: Address) -> BTreeMap<Address, Vec<[u8; 32]>> {
     out
 }
 
-/// Records what a mined transaction did: its hash, status, gas used, return data, logs and committed writes by
-/// account.
-fn record_tx(mined: &Mined, trace: &Trace, top: Address, entry: &mut Value) {
+/// Records what a mined transaction did: its hash, status, receipt gas, gas before refunds, refund, return data,
+/// logs and committed writes by account.
+fn record_tx(mined: &Mined, trace: &Trace, gas: Gas, top: Address, entry: &mut Value) {
     entry["hash"] = mined.hash.clone().into();
     entry["status"] = u8::from(mined.success).into();
     entry["gas_used"] = mined.gas_used.into();
+    entry["gas_gross"] = gas.gross.into();
+    entry["gas_refund"] = gas.refund.into();
     entry["output"] = hex_of(&trace.output).into();
     entry["logs"] = mined
         .logs
