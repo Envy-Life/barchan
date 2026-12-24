@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.lock/1",
+  "toolchain": {
+    "anvil": "1.5.1",
+    "barchan": "0.1.0",
+    "bazel": "9.3.1",
+    "forge": "1.5.1",
+    "rattle_compiler_hash": "178810e5606b0129",
+    "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "solc": "0.8.30+commit.73712a01"
+  },
+  "libraries": {
+    "limits": {
+      "path": "libs/limits",
+      "files": {
+        "limits.barchan": "a49f0e67e6953ac5f198c4b027237a119d50850081b7a3ee23b780de08756c8b",
+        "proofs/Lib.antt": "24e82b583806c68ea74ac941ecfc520565b0177c4fa8bf7edc2d8073eaa7659f",
+        "src/lib.rt": "de8cb2ac67b98045844ba3f9497722b120758a57dc49a8628c53bc5efb588c59"
+      }
+    }
+  }
+}

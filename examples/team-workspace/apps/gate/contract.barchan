@@ -1,0 +1,17 @@
+// Counts what passes through, up to the shared limit in all.
+
+import { Limited } from "../../libs/limits/limits.barchan";
+
+contract Gate is Limited {
+    storage private passed: uint256;
+
+    fn total() external view -> uint256 {
+        return passed;
+    }
+
+    /// Returns what may still pass.
+    fn enter(amount: uint256) external -> uint256 {
+        passed = passed + amount;
+        return left_after(passed);
+    }
+}

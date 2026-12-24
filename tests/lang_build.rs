@@ -888,10 +888,20 @@ fn an_item_crate_behind_a_link_is_an_error_before_any_proof() {
 }
 
 #[test]
-fn a_standalone_project_builds_with_an_import_from_a_sibling() {
+fn a_standalone_project_builds_with_an_import_from_a_locked_library() {
     let ws = vault_and_gate();
     let manifest = r#"{ "schema": "barchan.project/1", "name": "my_vault", "out": "artifacts" }"#;
     ws.write("vault/barchan.json", manifest);
+    let d = ws.fails(&["build", "vault"]);
+    assert_eq!(
+        (&d["category"], &d["details"]["outside"]),
+        (&json!("lock_mismatch"), &json!(["../shared/policy.barchan"]))
+    );
+    let workspace = json!({
+        "schema": "barchan.workspace/1", "libraries": { "policy": "shared" }, "members": ["vault"],
+    });
+    ws.write("barchan-workspace.json", &workspace.to_string());
+    ws.ok(&["workspace", "lock"]);
     ws.ok(&["build", "vault"]);
     let dir = ws.path("vault/artifacts/my_vault");
     let p = publish::published(&dir).unwrap();
@@ -901,11 +911,12 @@ fn a_standalone_project_builds_with_an_import_from_a_sibling() {
     ws.edit("shared/policy.barchan", "/ 100", "/ 10");
     assert_eq!(ws.ok(&["status", "vault"])["changed_inputs"], json!(["../shared/policy.barchan"]));
 
-    // An item needs the project's own crate.
+    // An item needs the project's own crate, unless a library declares it.
+    ws.ok(&["workspace", "lock"]);
     ws.edit("vault/contract.barchan", "contract Vault", "item spend(uint256, uint256) -> (uint256);\ncontract Vault");
     let d = ws.fails(&["build", "vault"]);
     assert_eq!((&d["category"], &d["location"]["line"]), (&json!("program_error"), &json!(2)));
-    assert!(d["message"].as_str().unwrap().contains("only from its own crate"), "{d:#}");
+    assert!(d["message"].as_str().unwrap().contains("has a src/lib.rt"), "{d:#}");
 }
 
 #[test]

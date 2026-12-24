@@ -23,17 +23,17 @@ Two commands also write files with schemas of their own. `foundry-artifact --out
 
 ### Command envelope (`barchan.diagnostic/1`)
 
-Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
+Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`, `workspace`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
 
 | Field | Type | Always present | Description |
 | --- | --- | --- | --- |
 | `schema` | string | yes | Always `"barchan.diagnostic/1"`. |
-| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"client-test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, `"compat"`, `"compat-replay"`, or `"cli"` on CLI parse error). |
+| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"client-test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, `"compat"`, `"compat-replay"`, `"workspace"`, or `"cli"` on CLI parse error). |
 | `ok` | boolean | yes | `true` on success, `false` on failure. |
 | `exit_code` | integer | yes | Process exit code (`0` when `ok` is `true`, otherwise one of the [codes below](#categories-and-exit-codes)). |
 | `verification_layer` | object | yes | Which verification layers actually ran; see [Verification layer](#verification-layer). |
 | `tools` | object | yes | Pinned tool versions (`barchan`, `rattle_revision`, `solc`, `anvil`, `bazel`). |
-| `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `evidence`, `verify`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `check`, `trace`, `foundry-artifact`, `diff`, `replay`, `compat-replay`, or errors before a target is resolved). |
+| `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `evidence`, `verify`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `check`, `trace`, `foundry-artifact`, `diff`, `replay`, `compat-replay`, `workspace`, or errors before a target is resolved). |
 | `result` | object or `null` | yes | Command-specific structured result when `ok` is `true`; `null` on failure. |
 | `diagnostic` | object or `null` | yes | Structured error object when `ok` is `false`; `null` on success. |
 
@@ -51,10 +51,10 @@ Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, 
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `category` | string | One of the 16 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
+| `category` | string | One of the 17 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
 | `stage` | string | One of the 18 pipeline stages in [Pipeline stages](#pipeline-stages). |
 | `message` | string | Concise summary of the failure. |
-| `location` | object or `null` | `{ "file": string, "line": integer|null, "column": integer|null }` (1-indexed line and column when known). Staged paths such as `gen/project/<name>/` are stripped so `file` names the author's own file. |
+| `location` | object or `null` | `{ "file": string, "line": integer|null, "column": integer|null }` (1-indexed line and column when known). Staged paths such as `gen/project/<name>/` are stripped so `file` names the author's own file. For a workspace member that uses a library's crate, a staged path is relative to the workspace root, such as `libs/limits/src/lib.rt`. |
 | `related` | array | Other places that take part in the failure, most relevant first: `{ "location", "message" }`, with `location` as above. Empty if none is known. |
 | `obligation` | string or `null` | Failing proof goal(s) and counterexamples for `proof_failure` and `guard_proof_failure`, when extractable. |
 | `cause` | string | Underlying error text preserved for operators and downstream checks. |
@@ -74,6 +74,8 @@ Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, 
 | `trace` of an item | `{ "build", "kind": "item", "crate", "mir_sha256", "proof", "reached_from" }`; see [Trace](#trace) |
 | `test`, `test-artifacts`, `test-deployments` | `{ "passed": integer, "failed": 0, "record"?: string }` |
 | `client-test` | `{ "passed": integer, "failed": 0, "address": string, "tests": string[] }`, each test as `<file>:<contract>::<test>` |
+| `workspace lock` | `{ "lock", "changes" }`, with `changes` as in a `lock_mismatch` |
+| `workspace build`, `workspace test` | `{ "workspace", "members": [{ "path", "dir", "build", "build_reason", "matrix", "matrix_reason", "client_tests", "client_tests_reason", "elapsed_ms", "failure" }] }`. `build` is `built`, `reused`, `failed` or `none`. `matrix` is the call matrix of `barchan test`, and `client_tests` are the member's Foundry tests. Both always run: `passed`, `failed` or `none`. `failure` is a `diagnostic` or `null`. If a member fails, the command's own `diagnostic` is the first failure and holds this in `details` |
 | `evidence` | `{ "bundle_dir", "evidence_json", "artifact_dir", "identities" }` |
 | `verify` | Full `barchan.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`). [What the claims mean for a program](specifications.md#give-the-proof-to-a-reviewer) |
 | `benchmark` | `{ "out": string, "markdown": string \| null }` |
@@ -186,6 +188,7 @@ Every process exit code below and every `diagnostic.category` value is stable:
 | `9` | `init_conflict` | `barchan init` refused to overwrite existing files or conflicting paths; no files were modified. |
 | `10` | `artifact_conflict` | Publication or verification refused an unsafe overwrite (such as `translate` over a `proved` directory), an output inside an artifact directory, an artifact directory that was altered, or one that [another version of Barchan](#artifact-status-semantics) built; or `barchan evidence` found no build, a stale one, or one for another profile; or `check --layout` found that the new layout would misread deployed state. |
 | `11` | `stale_artifacts` | `client-test` or `status --check` refused artifacts that are absent, were not built from the current sources, or came from `translate`, which checks no proof. Also `build` when a source changed while it ran, and `test` or `client-test` when a source or [a test file](#changes-during-a-command) did, whatever the tests' result. |
+| `12` | `lock_mismatch` | A library file or a tool is not the one in the workspace's [`barchan.lock`](workspaces.md#the-lock), there is no lock, or a project reads a file from outside its directory, such as one that `SETS` names, that no lock covers. |
 
 ## Pipeline stages
 
@@ -246,6 +249,7 @@ A command that takes a while compares the author's files again at its end, so th
 | `build` | The sources | Exit 11. The build of the earlier sources is proved and published, and `artifacts` says that it is `stale` |
 | `test` | The sources, the build, and `ORACLE`, `VECTORS`, `SCENARIOS`, `SETS` and the oracles and Solidity files that `SETS` names | Exit 11, or 10 for another build |
 | `client-test` | The sources, the build, `foundry.toml`, `remappings.txt` and every `.sol` file in the project, hidden directories excepted | Exit 11, or 10 for another build |
+| `workspace build`, `workspace test` | The same for each member | Exit 11. The member fails with "changed during the run", or with the exit code of the member's own command |
 | `watch` | The sources, and with `--test` the test files | The event is `stale`, and the next cycle starts |
 
 If only a test file changed, the artifacts are still those of the sources, so `artifacts.status` stays `current` while `ok` is `false`. `client-test` cannot see a change to a file that a test opens itself or that lies outside the project. A crate in this repository, whose build reads the sources in place, is refused before it is published if they change while its proofs run.

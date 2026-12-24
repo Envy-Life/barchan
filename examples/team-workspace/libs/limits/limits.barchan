@@ -1,0 +1,18 @@
+// The limit that every contract of this workspace shares.
+
+// Proved in src/lib.rt: the first amount less the second. It reverts with empty data if the second is larger.
+item remaining(uint256, uint256) -> (uint256);
+
+/// The most that a contract may let through.
+const LIMIT: uint256 = 1000;
+
+abstract contract Limited {
+    fn limit() external pure -> uint256 {
+        return LIMIT;
+    }
+
+    /// What is left of the limit after `used`. Reverts if that is over it.
+    fn left_after(used: uint256) internal pure -> uint256 {
+        return remaining(LIMIT, used);
+    }
+}

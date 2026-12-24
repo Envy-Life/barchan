@@ -1,0 +1,180 @@
+{
+  "schema": "barchan.diagnostic/1",
+  "command": "verify",
+  "ok": true,
+  "exit_code": 0,
+  "verification_layer": {
+    "checked_build": true,
+    "unchecked_translation": false,
+    "host_run": false,
+    "evm_test": false,
+    "lean_proof": "unchecked",
+    "lean_note": "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."
+  },
+  "tools": {
+    "barchan": "0.1.0",
+    "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "solc": "0.8.30+commit.73712a01",
+    "anvil": "1.5.1",
+    "bazel": "9.3.1"
+  },
+  "artifacts": null,
+  "result": {
+    "schema": "barchan.verification/1",
+    "verdict": "pass",
+    "no_cache": false,
+    "identities": {
+      "program": {
+        "name": "gate",
+        "contract": "Gate",
+        "items": [
+          {
+            "item": "limits::remaining",
+            "item_id": "16950117126908665123"
+          }
+        ],
+        "sources_sha256": "738c4f78e6fc51566e08b7b618740482a7703dc01bfd344dc1046844352eb57f",
+        "sources_file_sha256": "6432bb781e8441c45462e4a21525d4b110c540fa5da1f63b8f9e41fd70a36287",
+        "mir_export_sha256": "a8fd6660c0868e5b6b0088a9c28dd91c4c96a5e6af7a4119fc78166315ac3c58",
+        "verified_mir_sha256": "a8c4ec5a2f617049bdf9f5f5d3c0ae3438e52f29e4ae1715507bfaf898398a01"
+      },
+      "abi": {
+        "abi_sha256": "4b31b5a3f84b588ecc0ca4822847533a0e69e22b132de939f3e0708875ff3241",
+        "endpoints": [
+          {
+            "name": "enter",
+            "signature": "enter(uint256)",
+            "selector": "0xa59f3e0c",
+            "mutability": "nonpayable"
+          },
+          {
+            "name": "limit",
+            "signature": "limit()",
+            "selector": "0xa4d66daf",
+            "mutability": "pure"
+          },
+          {
+            "name": "total",
+            "signature": "total()",
+            "selector": "0x2ddbd13a",
+            "mutability": "view"
+          }
+        ]
+      },
+      "profile": {
+        "name": "default",
+        "evm": {
+          "target": "cancun",
+          "optimizer": false
+        },
+        "solc_version": "0.8.30+commit.73712a01",
+        "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+        "compiler_source_hash": "178810e5606b0129"
+      },
+      "runtime": {
+        "runtime_file_sha256": "0f8c9785cf3c857fd7dd069597a7351424e2f13ed519b445e1dbb353c3ad1ba2",
+        "runtime_bytes_sha256": "e788a8d79e14dfc72bce3510b82971d81b87b6994e2c2a2d682cb50b3751cdbb",
+        "runtime_len": 404,
+        "creation_file_sha256": "9837c0ed373e02c48cb6f6274ffee24b38666d2c6074352b40280ae0974386e0",
+        "creation_bytes_sha256": "dcb1b062ff1bf2617c5766b92444dc9241318a118711a708dd43d0917d24c89a",
+        "creation_len": 434,
+        "yul_sha256": "67a771b97aa754038dc5c41608066537c674d30a47aba2cbbfff232964d937fe"
+      }
+    },
+    "failed_claims": [],
+    "unchecked_claims": [
+      "lean_runtime_proof"
+    ],
+    "claims": {
+      "artifact_integrity": {
+        "status": "pass",
+        "code": null,
+        "detail": "6 output digests verified, and build.json follows from sources.json",
+        "details": {
+          "schema": "barchan.build/6",
+          "profile": "default",
+          "outputs_checked": 6,
+          "bundle_checked": true
+        }
+      },
+      "source_proof": {
+        "status": "pass",
+        "code": null,
+        "detail": "fresh Rattle source proof passed for //gen/workspace/libs/limits:limits and matched committed sources",
+        "details": {
+          "target": "//gen/workspace/libs/limits:limits",
+          "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+          "compiler_source_hash": "178810e5606b0129",
+          "sources_sha256": "738c4f78e6fc51566e08b7b618740482a7703dc01bfd344dc1046844352eb57f",
+          "no_cache": false
+        }
+      },
+      "verdict_mir_correspondence": {
+        "status": "pass",
+        "code": null,
+        "detail": "fresh Rattle verdict verified_mir and mir.txt match claimed artifacts byte-for-byte",
+        "details": {
+          "fresh_verified_mir_sha256": "a8c4ec5a2f617049bdf9f5f5d3c0ae3438e52f29e4ae1715507bfaf898398a01",
+          "claimed_verified_mir_sha256": "a8c4ec5a2f617049bdf9f5f5d3c0ae3438e52f29e4ae1715507bfaf898398a01",
+          "fresh_mir_export_sha256": "a8fd6660c0868e5b6b0088a9c28dd91c4c96a5e6af7a4119fc78166315ac3c58",
+          "claimed_mir_export_sha256": "a8fd6660c0868e5b6b0088a9c28dd91c4c96a5e6af7a4119fc78166315ac3c58",
+          "lean_mir_term": null,
+          "lean_mir_term_sha256": null,
+          "mir_to_lean_map": null
+        }
+      },
+      "guard_proof": {
+        "status": "pass",
+        "code": null,
+        "detail": "freshly generated EVM guard crate proved in Rattle and matched claimed guard specification",
+        "details": {
+          "target": "//gen/limits_evm_guard:proved",
+          "fresh_guard_theorem_sha256": "bd95810b61de2842cea942069c1e732579b9dc2ef7cbb6d9dcde547df35d3ad1",
+          "functions": [
+            {
+              "function": "limits::remaining",
+              "paths": 2,
+              "admission": "((p0 < p2) × (p2 ≤ 340282366920938463463374607431768211455) × (p0 + (340282366920938463463374607431768211455 - p2) ≤ 340282366920938463463374607431768211455) × ((p0 + (340282366920938463463374607431768211455 - p2)) + 1 ≤ 340282366920938463463374607431768211455) × (1 ≤ p1) × (p3 ≤ (p1 - 1))) ⊎ (¬ (p0 < p2) × (p2 ≤ p0) × (p3 ≤ p1))"
+            }
+          ]
+        }
+      },
+      "artifact_reproduction": {
+        "status": "pass",
+        "code": null,
+        "detail": "sources, ABI, Yul, creation (434 bytes) and runtime (404 bytes) reproduced byte-for-byte under `default` profile",
+        "details": {
+          "profile": "default",
+          "solc": "0.8.30+commit.73712a01",
+          "sources_sha256": "738c4f78e6fc51566e08b7b618740482a7703dc01bfd344dc1046844352eb57f",
+          "creation_bytes_sha256": "dcb1b062ff1bf2617c5766b92444dc9241318a118711a708dd43d0917d24c89a",
+          "runtime_bytes_sha256": "e788a8d79e14dfc72bce3510b82971d81b87b6994e2c2a2d682cb50b3751cdbb",
+          "creation_len": 434,
+          "runtime_len": 404
+        }
+      },
+      "lean_runtime_proof": {
+        "status": "unchecked",
+        "code": "SPEC_MISSING",
+        "detail": "the project has no SPEC, so there is nothing to prove about the program's own code",
+        "details": {}
+      },
+      "deployment_check": {
+        "status": "pass",
+        "code": null,
+        "detail": "deployed bytecode matches expected runtime byte-for-byte (404 bytes)",
+        "details": {
+          "source": {
+            "kind": "file",
+            "path": "apps/gate/out/gate/runtime.hex"
+          },
+          "expected_runtime_bytes_sha256": "e788a8d79e14dfc72bce3510b82971d81b87b6994e2c2a2d682cb50b3751cdbb",
+          "observed_deployed_bytes_sha256": "e788a8d79e14dfc72bce3510b82971d81b87b6994e2c2a2d682cb50b3751cdbb",
+          "expected_len": 404,
+          "observed_len": 404
+        }
+      }
+    }
+  },
+  "diagnostic": null
+}

@@ -1,0 +1,3 @@
+error[lock_mismatch] (stage: config): /var/tmp/barchan-team.lZo76K/second/barchan.lock does not match library `limits`
+  cause: library `limits`: libs/limits/limits.barchan changed
+  next: Review the change. If it is intended, run `barchan workspace lock` and commit barchan.lock with it.

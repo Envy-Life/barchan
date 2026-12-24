@@ -25,10 +25,11 @@ use crate::mir::analysis::{self, Model, Shape};
 use crate::mir::export::{self, CompilerHash, Export};
 use crate::mir::ir::{IntTy, Ty};
 use crate::mir::validate::validate_export;
-use crate::project::{self, VerifyWorkspace};
+use crate::project::{self, StagedCrate, VerifyWorkspace};
 use crate::tools::anvil;
 use crate::tools::bazel::{Bazel, BuildFailure, CrateDir};
 use crate::tools::solc::{self, ImmutableReferences, Profile};
+use crate::workspace::lock;
 use crate::wrapper::{self, Wrapper, WrapperFile};
 
 mod program;
@@ -248,6 +249,7 @@ pub fn verify(opts: &VerifyOptions<'_>) -> Result<VerifyReport> {
     let (claims, identities) = if is_program {
         program::check(opts, &evidence_root, bundle_json.as_ref(), &loaded)?
     } else {
+        lock::require(&project::canonical_dir(opts.project_dir)?, opts.module, [])?;
         check_contract(opts, &evidence_root, bundle_json.as_ref(), &loaded)
     };
 
@@ -923,7 +925,7 @@ fn check_source_proof_inner(
 
 /// Copies a plan's or a pure contract's crate into the workspace.
 fn stage_contract(project_dir: &Path, overlay_module: &Path) -> Result<Staged> {
-    let (krate, snapshot) = project::stage_target(project_dir, overlay_module)?;
+    let StagedCrate { krate, inputs: snapshot } = project::stage_target(project_dir, overlay_module)?;
     Ok(Staged { item_package: krate.package.clone(), krate, snapshot })
 }
 

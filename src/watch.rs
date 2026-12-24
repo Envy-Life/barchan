@@ -5,7 +5,7 @@
 //! finished build is reported as stale and a fresh rebuild starts immediately so outdated inputs are never
 //! reported as current.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::ErrorKind;
 #[cfg(unix)]
@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 use crate::artifacts::sha256_hex;
 use crate::inputs::{self, SOURCE_DIRS, is_ignored_entry};
 use crate::lang;
+use crate::workspace;
 use crate::wrapper;
 
 /// Minimum age required for both `mtime` and `ctime` before a cached digest can be reused without re-reading.
@@ -176,11 +177,14 @@ impl Snapshot {
         } else {
             &["BUILD.bazel", "CONTRACT", "EVM.json"]
         };
+        let mut names = BTreeSet::new();
         // A program's imports and shared crate may lie outside `root`, and an edit can change which files they are.
         if wrapper::present_named(&target.root, lang::FILE)? {
-            for name in inputs::program_files(&target.root)? {
-                record_if_present(&target.root, &name, &mut files, cache.as_deref_mut(), now)?;
-            }
+            names = inputs::program_files(&target.root)?.names;
+        }
+        names.extend(workspace::watched_files(&target.root, &names));
+        for name in &names {
+            record_if_present(&target.root, name, &mut files, cache.as_deref_mut(), now)?;
         }
         for name in top_files {
             record_if_present(&target.root, name, &mut files, cache.as_deref_mut(), now)?;

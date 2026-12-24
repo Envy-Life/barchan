@@ -1,0 +1,13 @@
+//! The accounting behind `limits.barchan`. A `uint256` is two `u128` limbs, low limb first: `v = lo + 2¹²⁸·hi`.
+
+/// `x − a`.
+#[total]
+pub fn remaining(xl: u128, xh: u128, al: u128, ah: u128) -> (u128, u128)
+    requires { al + 340282366920938463463374607431768211456 * ah ≤ xl + 340282366920938463463374607431768211456 * xh }
+    ensures { result.0 + 340282366920938463463374607431768211456 * result.1 ≡ (xl + 340282366920938463463374607431768211456 * xh) - (al + 340282366920938463463374607431768211456 * ah) }
+{
+    let borrow = xl < al;
+    let low = if borrow { xl + (340282366920938463463374607431768211455 - al) + 1 } else { xl - al };
+    let high = if borrow { xh - ah - 1 } else { xh - ah };
+    (low, high)
+}

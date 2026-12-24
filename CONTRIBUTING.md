@@ -51,7 +51,7 @@ Pull requests and pushes to `main` also run an independent **PR Anvil** workflow
 | Translator tests | `cargo test --locked`; CI sets `CARGO_PROFILE_DEV_OPT_LEVEL=0`, which needs more stack | no toolchain | `ci.yml` |
 | Minimum Rust | `cargo +1.89 check --locked --all-targets` | no toolchain | `ci.yml` |
 | Rustdoc | `RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps` | no toolchain | `ci.yml` |
-| Shell | `shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh verification/evidence/rfc-0028/*.sh` | no toolchain | `ci.yml` |
+| Shell | `shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh examples/team-workspace/ci.sh verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh verification/evidence/rfc-0028/*.sh` | no toolchain | `ci.yml` |
 | Docs, schemas and agent entry points | `python3 -I scripts/check-docs.py` | no toolchain | `ci.yml` |
 | No former project name (RFC 0028) | `python3 -I scripts/check-names.py` | no toolchain | `ci.yml` |
 | Anvil integration suite | `scripts/ignored-tests.sh --skip full_toolchain::` (without `--skip` when Rattle and Lean are installed), after `eval "$(scripts/setup-toolchain.sh --env)"` | pinned `solc` 0.8.30, Foundry 1.5.1, `jq` (plus Rattle, Bazel, Lean without `--skip`) | `anvil.yml` (PR); `full-verification.yml` (without `--skip`) |

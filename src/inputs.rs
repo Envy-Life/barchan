@@ -17,6 +17,7 @@ use crate::artifacts::sha256_hex;
 use crate::lang::{self, ast, load, syntax};
 use crate::project;
 use crate::tools::bazel::{self, CrateDir};
+use crate::workspace::ItemLibrary;
 use crate::wrapper::{self, Source};
 
 /// Standard source subdirectories scanned inside a crate or external project.
@@ -73,7 +74,7 @@ pub(crate) fn collect_crate_files(dir: &Path, build_bazel: Option<Vec<u8>>) -> R
 
 /// The non-hidden, non-backup regular files under `dir`'s source directories. Fails on a symlinked directory, a
 /// dangling symlink or any other non-regular file.
-fn source_files(dir: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn source_files(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut files = vec![];
     for sub in SOURCE_DIRS {
         let sub_dir = dir.join(sub);
@@ -148,13 +149,27 @@ pub fn snapshot(krate: &CrateDir) -> Result<Vec<(String, String)>> {
     Ok(digest_files(&krate.package, &files))
 }
 
-/// The files that the program in `dir`, a canonical path, is built from, by path relative to `dir`: every source
-/// file, inside `dir` or not, and, when the program declares items, the files that define the items' crate. A file
-/// that an import names but that doesn't exist is included, so `watch` sees it appear. Files of the crate's own
-/// Bazel dependencies are not.
-pub fn program_files(dir: &Path) -> Result<BTreeSet<String>> {
-    let (mut names, has_items): (BTreeSet<String>, bool) = match load::load(&dir.join(lang::FILE)) {
-        Ok(l) => (l.sources.files.into_iter().map(|f| f.path).collect(), l.files.iter().any(declares_item)),
+/// What a program is built from.
+pub(crate) struct ProgramFiles {
+    /// By path relative to the program's directory: every source file, inside it or not, and, when the program declares
+    /// items, the files that define the items' crate. A file that an import names but that doesn't exist is included,
+    /// so `watch` sees it appear. Files of the crate's own Bazel dependencies are not.
+    pub names: BTreeSet<String>,
+    pub has_items: bool,
+    /// The library whose crate defines the items, if it isn't the project's own. An error stops a build. Until it is
+    /// repaired, `names` has the project's own crate.
+    pub library: Result<Option<ItemLibrary>>,
+}
+
+/// Finds the files of the program in `dir`, a canonical path.
+pub(crate) fn program_files(dir: &Path) -> Result<ProgramFiles> {
+    let (mut names, item_files) = match load::load(&dir.join(lang::FILE)) {
+        Ok(l) => {
+            let names: Vec<String> = l.sources.files.into_iter().map(|f| f.path).collect();
+            let declaring = l.files.iter().zip(&names).filter(|(file, _)| declares_item(file));
+            let item_files = declaring.map(|(_, name)| name.clone()).collect();
+            (names.into_iter().collect(), item_files)
+        }
         Err(_) => reachable_files(dir),
     };
     // A second configuration is an error, so its appearance makes a build stale.
@@ -167,12 +182,15 @@ pub fn program_files(dir: &Path) -> Result<BTreeSet<String>> {
     if standalone {
         names.insert(project::MANIFEST_FILE.to_owned());
     }
+    let has_items = !item_files.is_empty();
     if !has_items {
-        return Ok(names);
+        return Ok(ProgramFiles { names, has_items, library: Ok(None) });
     }
     let mut files = vec![];
+    let mut library = Ok(None);
     if standalone {
-        files = source_files(dir)?;
+        library = ItemLibrary::of(dir, &item_files);
+        files = source_files(library.as_ref().ok().and_then(Option::as_ref).map_or(dir, ItemLibrary::dir))?;
     } else {
         names.insert("BUILD.bazel".to_owned());
         if let Ok(krate) = item_crate(dir) {
@@ -181,18 +199,17 @@ pub fn program_files(dir: &Path) -> Result<BTreeSet<String>> {
         }
     }
     names.extend(files.iter().map(|f| load::relative(dir, f)));
-    Ok(names)
+    Ok(ProgramFiles { names, has_items, library })
 }
 
 fn declares_item(file: &ast::File) -> bool {
     file.decls.iter().any(|d| matches!(d, ast::Decl::Item(_)))
 }
 
-/// The files of a program that doesn't load, as far as its imports can be followed, and whether any of them declares
-/// an item.
-fn reachable_files(dir: &Path) -> (BTreeSet<String>, bool) {
+/// The files of a program that doesn't load, as far as its imports can be followed, and those that declare an item.
+fn reachable_files(dir: &Path) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut names = BTreeSet::new();
-    let mut has_items = false;
+    let mut item_files = BTreeSet::new();
     let mut pending = vec![lang::FILE.to_owned()];
     while let Some(name) = pending.pop() {
         if !names.insert(name.clone()) {
@@ -200,11 +217,13 @@ fn reachable_files(dir: &Path) -> (BTreeSet<String>, bool) {
         }
         let Ok(text) = fs::read_to_string(dir.join(&name)) else { continue };
         let Ok(file) = syntax::parse(0, &text) else { continue };
-        has_items |= declares_item(&file);
+        if declares_item(&file) {
+            item_files.insert(name.clone());
+        }
         let readable = file.imports.iter().filter(|i| load::check_import_path(&i.path).is_ok());
         pending.extend(readable.map(|i| load::resolve(&name, &i.path)));
     }
-    (names, has_items)
+    (names, item_files)
 }
 
 /// The crate whose functions the `evm` target of `dir`'s BUILD.bazel exports. It may be another package's.
@@ -246,32 +265,50 @@ fn exported_label(build: &str) -> Option<String> {
 }
 
 /// The program's files and their digests, sorted by path relative to `dir`, a canonical path. `recorded` names files
-/// that an earlier build read, so a file that no longer loads still shows as changed. A missing file is left out.
+/// that an earlier build read, so a file that no longer loads still shows as changed. A missing file is left out. A
+/// library's BUILD.bazel is the one that a build generates for it, so a renamed library shows as changed.
 pub fn program_snapshot(dir: &Path, recorded: &[String]) -> Result<Vec<(String, String)>> {
-    let mut names = program_files(dir)?;
-    names.extend(recorded.iter().cloned());
-    let mut out = vec![];
-    for name in names {
-        let path = dir.join(&name);
-        if path.is_file() {
-            out.push((name, digest(&path)?));
+    program_files(dir)?.snapshot(dir, recorded)
+}
+
+impl ProgramFiles {
+    /// `program_snapshot` of the program in `dir`, whose files these are.
+    pub fn snapshot(&self, dir: &Path, recorded: &[String]) -> Result<Vec<(String, String)>> {
+        let mut out = BTreeMap::new();
+        for name in self.names.iter().chain(recorded) {
+            let path = dir.join(name);
+            if path.is_file() {
+                out.insert(name.clone(), digest(&path)?);
+            }
         }
+        if let Ok(Some(library)) = &self.library {
+            out.extend([library.build_input()]);
+        }
+        Ok(out.into_iter().collect())
     }
-    Ok(out)
 }
 
 /// The crate files whose staged copy in `package` differs from the program's `snapshot`. `staged` holds the digests
-/// of a standalone project's copy, by staged path. Bazel proves the copy, so it must be the snapshot's.
-pub fn staged_changes(snapshot: &[(String, String)], staged: &[(String, String)], package: &str) -> Vec<String> {
-    let in_crate = |name: &str| name.split_once('/').is_some_and(|(top, _)| SOURCE_DIRS.contains(&top));
-    let own: Vec<_> = snapshot.iter().filter(|(name, _)| in_crate(name)).cloned().collect();
-    let prefix = format!("{package}/");
-    let copy: Vec<_> = staged
-        .iter()
-        .filter_map(|(name, sha)| Some((name.strip_prefix(&prefix)?.to_owned(), sha.clone())))
-        .filter(|(name, _)| in_crate(name))
-        .collect();
-    changed(&own, &copy)
+/// of the copy, by staged path. Bazel proves the copy, so it must be the snapshot's. `from` is the crate's directory
+/// relative to the program's, or empty for its own.
+pub fn staged_changes(
+    snapshot: &[(String, String)],
+    staged: &[(String, String)],
+    package: &str,
+    from: &str,
+) -> Vec<String> {
+    let crate_files = |entries: &[(String, String)], dir: &str| -> Vec<(String, String)> {
+        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
+        let own = entries.iter().filter_map(|(name, sha)| Some((name.strip_prefix(&prefix)?.to_owned(), sha.clone())));
+        own.filter(|(name, _)| in_source_dir(name)).collect()
+    };
+    let changed = changed(&crate_files(snapshot, from), &crate_files(staged, package));
+    changed.into_iter().map(|name| if from.is_empty() { name } else { format!("{from}/{name}") }).collect()
+}
+
+/// Whether `name`, relative to a crate, is below one of its source directories.
+pub(crate) fn in_source_dir(name: &str) -> bool {
+    name.split_once('/').is_some_and(|(top, _)| SOURCE_DIRS.contains(&top))
 }
 
 /// The names of inputs added, removed or changed between two `snapshot`s.
@@ -331,7 +368,7 @@ mod tests {
             outside.display()
         );
         fs::write(dir.join(lang::FILE), program).unwrap();
-        let names: Vec<String> = program_files(&dir).unwrap().into_iter().collect();
+        let names: Vec<String> = program_files(&dir).unwrap().names.into_iter().collect();
         assert_eq!(names, ["a.barchan", "contract.barchan", "later.barchan"]);
     }
 
@@ -346,9 +383,9 @@ mod tests {
             entry("src/lib.rt", "l"),
         ];
         let staged = [entry("gen/project/x/proofs/Lib.antt", "a"), entry("gen/project/x/src/lib.rt", "l")];
-        assert!(staged_changes(&snapshot, &staged, "gen/project/x").is_empty());
+        assert!(staged_changes(&snapshot, &staged, "gen/project/x", "").is_empty());
         let edited = [entry("gen/project/x/proofs/New.antt", "n"), entry("gen/project/x/src/lib.rt", "other")];
-        let changed = staged_changes(&snapshot, &edited, "gen/project/x");
+        let changed = staged_changes(&snapshot, &edited, "gen/project/x", "");
         assert_eq!(changed, ["proofs/Lib.antt", "proofs/New.antt", "src/lib.rt"]);
     }
 

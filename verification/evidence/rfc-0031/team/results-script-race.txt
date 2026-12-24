@@ -1,0 +1,48 @@
+PASS [0 s] exit status of barchan workspace lock --check: 0
+PASS [19 s] exit status of barchan test apps/beacon: 0
+PASS [19 s] exit status of the concurrent build of x + 16: 0
+PASS [19 s] concurrent projects of one name keep their constants: 17 16
+PASS [48 s] exit status of barchan workspace test: 0
+PASS [48 s] a first run builds and tests all: apps/gate=built/passed apps/till=built/passed apps/beacon=built/passed
+PASS [48 s] exit status of barchan workspace test: 0
+PASS [48 s] an unchanged workspace is reused: apps/gate=reused/reused apps/till=reused/reused apps/beacon=reused/reused
+PASS [48 s] exit status of barchan build apps/gate: 12
+PASS [48 s] exit status of barchan workspace test: 12
+PASS [48 s] exit status of barchan watch apps/till --max-runs 1: 0
+PASS [48 s] exit code that watch reports: 12
+PASS [48 s] exit status of barchan evidence apps/gate --out /var/tmp/barchan-team.SGGem8/none: 12
+PASS [48 s] exit status of barchan verify apps/gate --evidence apps/gate/out/gate --skip-lean: 12
+PASS [48 s] the refusal names the library and its files: limits:libs/limits/limits.barchan limits:libs/limits/src/lib.rt
+PASS [48 s] the refused commands left the artifacts alone: yes
+PASS [48 s] exit status of barchan workspace lock: 0
+PASS [57 s] exit status of barchan workspace test: 0
+PASS [57 s] both dependents are rebuilt and tested, and the unrelated project is reused: apps/gate=built/passed apps/till=built/passed apps/beacon=reused/reused
+PASS [57 s] the runtimes that changed: apps/gate/out/gate/runtime.hex apps/till/out/till/runtime.hex 
+PASS [57 s] exit status of barchan evidence apps/gate --out /var/tmp/barchan-team.SGGem8/gate-evidence: 0
+PASS [73 s] exit status of barchan verify apps/gate --evidence /var/tmp/barchan-team.SGGem8/gate-evidence --deployed-code-file apps/gate/out/gate/runtime.hex: 0
+NOTE [73 s] evidence of a library's consumer: 7 claims; not passed: lean_runtime_proof=SPEC_MISSING
+PASS [73 s] the prefix has this checkout's version: barchan 0.1.0
+PASS [74 s] the clone has no build state: 
+PASS [1281 s] exit status of ci.sh in a clone with empty caches: 0
+NOTE [1281 s] ci.sh with empty caches took 1207 s
+PASS [1281 s] the clean build gives the incremental build's 23 files: yes
+PASS [1281 s] exit status of ci.sh after: an edited library: 12
+NOTE [1281 s] error[lock_mismatch] (stage: config): /var/tmp/barchan-team.SGGem8/second/barchan.lock does not match library `limits`
+PASS [1281 s] exit status of ci.sh after: an edited lock: 12
+NOTE [1281 s] error[lock_mismatch] (stage: config): /var/tmp/barchan-team.SGGem8/second/barchan.lock does not match library `limits`
+PASS [1281 s] exit status of ci.sh after: an import from outside the libraries: 12
+NOTE [1281 s] error[lock_mismatch] (stage: config): /var/tmp/barchan-team.SGGem8/second/apps/till reads ../../libs/extra.barchan, which is in no library of /var/tmp/barchan-team.SGGem8/second/barchan-workspace.json
+PASS [1281 s] exit status of ci.sh after: a removed library file: 12
+NOTE [1281 s] error[lock_mismatch] (stage: config): /var/tmp/barchan-team.SGGem8/second/barchan.lock does not match library `limits`
+PASS [1281 s] exit status of ci.sh after: a library file that is a link: 4
+NOTE [1281 s] error[config_error] (stage: config): libs/limits/src/lib.rt in library `limits` is not a regular file
+PASS [1281 s] exit status of ci.sh after: a renamed library: 12
+NOTE [1281 s] error[lock_mismatch] (stage: config): /var/tmp/barchan-team.SGGem8/second/barchan.lock does not match library `bounds`, library `limits`
+PASS [1281 s] exit status of building a consumer that is not a member: 12
+PASS [1284 s] exit status of ci.sh after: a false claim in a member: 5
+NOTE [1284 s] error[proof_failure] (stage: source_proof): `increment` has goals that its tactic doesn't prove
+FAIL [1405 s] exit status of barchan verify apps/beacon --evidence /var/tmp/barchan-team.SGGem8/evidence --rpc-url http://127.0.0.1:45949 --address null: expected `0`, found `8`
+FAIL [1405 s] x + 17 evidence against x + 17: expected `7 claims; not passed: `, found `7 claims; not passed: deployment_check=DEPLOYMENT_RPC_ERROR`
+PASS [1413 s] exit status of barchan verify apps/beacon --evidence /var/tmp/barchan-team.SGGem8/evidence --rpc-url http://127.0.0.1:45949 --address 0xe7f1725e7734ce288f8367e1bb143e90bb3f0512: 8
+PASS [1413 s] x + 17 evidence against x + 16: 7 claims; not passed: deployment_check=DEPLOYMENT_CODE_MISMATCH
+team workflow: 36 passed, 2 failed in 1413 s

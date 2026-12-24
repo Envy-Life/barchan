@@ -75,13 +75,15 @@ pub enum Category {
     ArtifactConflict,
     /// The published build does not match the current sources, or skipped the proof, so it must not be tested.
     StaleArtifacts,
+    /// A project would read a file or use a tool that its workspace's `barchan.lock` doesn't vouch for (RFC 0031).
+    LockMismatch,
     /// Unexpected internal or I/O error not covered by a specific category.
     InternalError,
 }
 
 impl Category {
     /// Every error category in declaration order.
-    pub const ALL: [Category; 16] = [
+    pub const ALL: [Category; 17] = [
         Category::Usage,
         Category::MissingTool,
         Category::MismatchedTool,
@@ -97,6 +99,7 @@ impl Category {
         Category::InitConflict,
         Category::ArtifactConflict,
         Category::StaleArtifacts,
+        Category::LockMismatch,
         Category::InternalError,
     ];
 
@@ -118,6 +121,7 @@ impl Category {
             Category::InitConflict => "init_conflict",
             Category::ArtifactConflict => "artifact_conflict",
             Category::StaleArtifacts => "stale_artifacts",
+            Category::LockMismatch => "lock_mismatch",
             Category::InternalError => "internal_error",
         }
     }
@@ -136,6 +140,7 @@ impl Category {
             Category::InitConflict => 9,
             Category::ArtifactConflict => 10,
             Category::StaleArtifacts => 11,
+            Category::LockMismatch => 12,
         }
     }
 }
@@ -1741,6 +1746,7 @@ mod tests {
             (Category::InitConflict, "init_conflict", 9),
             (Category::ArtifactConflict, "artifact_conflict", 10),
             (Category::StaleArtifacts, "stale_artifacts", 11),
+            (Category::LockMismatch, "lock_mismatch", 12),
             (Category::InternalError, "internal_error", 1),
         ];
         assert_eq!(cases.map(|(cat, _, _)| cat), Category::ALL);

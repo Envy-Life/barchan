@@ -1,6 +1,6 @@
 //! Portable evidence bundle packaging (`barchan evidence`) and bundle path/layout validation.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -11,9 +11,11 @@ use super::ensure_outside_dir;
 use super::identities::{CanonicalIdentities, compute_identities_from_loaded};
 use crate::artifacts::{self, LoadedArtifactDir, LoadedFile, PROVED, Published};
 use crate::diagnostics::KnownFailure;
+use crate::inputs;
 use crate::lang::publish::UNPROVED;
 use crate::project::{self, Freshness};
 use crate::tools::solc::Profile;
+use crate::workspace::lock;
 use crate::wrapper;
 
 mod program;
@@ -67,6 +69,9 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
             "Leave out --proof. `barchan verify` proves a plan or a pure contract without a saved proof.",
         )
     );
+    let dir = project::canonical_dir(opts.project_dir)?;
+    let names = if is_program { inputs::program_files(&dir)?.names } else { BTreeSet::new() };
+    let locked = lock::require(&dir, None, names.iter().map(String::as_str))?;
     let inspected = project::inspect_target(opts.project_dir, opts.build_out_root, Some(opts.profile), false)?;
     let crate_name = inspected.name;
     let artifact_dir = inspected.artifact_dir;
@@ -110,6 +115,7 @@ pub fn package_evidence(opts: &EvidenceOptions<'_>) -> Result<EvidenceResult> {
         }
         Freshness::Current => {}
     }
+    locked.admit(&artifacts::recorded_source_inputs(&project::load_build_json(&artifact_dir)?))?;
 
     // A program without items is `unproved`: Rattle had nothing to prove.
     let without_items = is_program && status.proof_status.as_deref() == Some(UNPROVED);

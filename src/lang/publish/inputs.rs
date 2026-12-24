@@ -13,6 +13,7 @@ use crate::lang::ir::Program;
 use crate::lang::load::relative;
 use crate::mir::export::Export;
 use crate::project::{MANIFEST_FILE, staged_package};
+use crate::workspace;
 
 /// Fails unless `inputs` names files that a build of `program` with this `proof` reads, every one it can't do without,
 /// and the sources' own digests. `proof` must have passed `proof::check`. The other files aren't published, so their
@@ -64,7 +65,8 @@ struct Read {
 
 impl Read {
     /// A checked build's: the export step's outputs, the items' crate, and what makes Bazel export it. A standalone
-    /// project's own manifest stands for the BUILD.bazel generated from it.
+    /// project's own manifest stands for the BUILD.bazel generated from it. A library's follows from its name alone, so
+    /// its digest is recorded.
     fn checked(proof: &Value, export: &Export, name: &str) -> Result<Read> {
         let target = proof["crate"]["target"].as_str().and_then(split_label);
         let (package, _) = target.context("`proof.crate.target` is not a target's label")?;
@@ -72,6 +74,8 @@ impl Read {
         let mut required = vec!["mir_export".to_owned(), "crate_mir".to_owned(), in_crate("src/lib.rt")];
         if package == staged_package(name) {
             required.push(MANIFEST_FILE.to_owned());
+        } else if package.starts_with(workspace::STAGED_PREFIX) {
+            required.extend([MANIFEST_FILE.to_owned(), in_crate("BUILD.bazel")]);
         } else {
             required.extend(["BUILD.bazel".to_owned(), in_crate("BUILD.bazel")]);
         }
@@ -108,6 +112,21 @@ mod tests {
         }
         for file in ["BUILD.bazel", "notes.txt", "src", "src/", "src/.hidden", "src/a~", "srcs/a.rt", "../app/src/a.rt"]
         {
+            assert!(!read.allows(file), "{file}");
+        }
+    }
+
+    #[test]
+    fn a_member_reads_its_library_and_the_build_file_generated_for_it() {
+        let text = include_str!("../../../tests/fixtures/lang/real-batch_lib.txt")
+            .replace("//examples/batch_lib:batch_lib", "//gen/workspace/libs/batch_lib:batch_lib");
+        let export = export::parse(&text).unwrap();
+        let proof = json!({ "crate": { "target": "//gen/workspace/apps/gate:evm" } });
+        let read = Read::checked(&proof, &export, "gate").unwrap();
+        let library = ["../../libs/batch_lib/src/lib.rt", "../../libs/batch_lib/BUILD.bazel"];
+        assert_eq!(read.required, ["mir_export", "crate_mir", library[0], "barchan.json", library[1]]);
+        assert!(read.allows("../../libs/batch_lib/proofs/a.antt"));
+        for file in ["src/lib.rt", "BUILD.bazel", "../../libs/other/src/lib.rt"] {
             assert!(!read.allows(file), "{file}");
         }
     }

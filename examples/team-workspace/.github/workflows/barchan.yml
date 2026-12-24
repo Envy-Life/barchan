@@ -1,0 +1,28 @@
+# Builds and tests the workspace from the committed files.
+#
+# The runner has an installed Barchan (`scripts/setup-toolchain.sh --install /opt/barchan` in a Barchan
+# checkout at the version in barchan.lock). A hosted runner can't make one in each run: compiling Rattle takes over an
+# hour and 32 GB of memory.
+name: barchan
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    runs-on: [self-hosted, linux, x64, barchan]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Lock, build, test and verify
+        shell: bash
+        run: |
+          source /opt/barchan/env.sh
+          ./ci.sh "$RUNNER_TEMP/evidence"

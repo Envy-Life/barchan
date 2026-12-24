@@ -1,0 +1,8 @@
+[profile.default]
+src = "test"
+test = "test"
+libs = []
+solc_version = "0.8.30"
+evm_version = "cancun"
+out = ".barchan/forge/out"
+cache_path = ".barchan/forge/cache"

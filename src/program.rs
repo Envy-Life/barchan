@@ -12,11 +12,12 @@ use barchan::diagnostics::{
 };
 use barchan::inputs;
 use barchan::lang::ir::Program;
-use barchan::lang::project::{Source, item_names};
+use barchan::lang::project::Source;
 use barchan::lang::publish;
 use barchan::mir::export::Export;
 use barchan::mir::validate::validate_export;
 use barchan::timings::Timings;
+use barchan::tools::bazel::CrateDir;
 use barchan::tools::solc::{self, Profile};
 
 use crate::{
@@ -71,7 +72,7 @@ pub(crate) fn build(
     format: OutputFormat,
 ) -> CmdResult<ProgramBuild> {
     let fail = || best_effort_failure_artifacts(target);
-    let source = Source::load(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
+    let source = Source::load(&target.crate_dir, tools.module.as_deref()).at_stage_with(Stage::Config, fail)?;
     let timings = Timings::start();
     let out_root = match (&target.out, &source.manifest) {
         (Some(out), _) => out.clone(),
@@ -92,7 +93,7 @@ pub(crate) fn build(
     artifacts::require_replaceable(&out_root.join(&source.name), Proved::Items)
         .at_stage_with(Stage::Publication, fail)?;
     let mut ws = match &item_crate {
-        None => prepare_standalone_workspace(target, tools, build_opts, &item_names(&source.program))?,
+        None => prepare_standalone_workspace(target, tools, build_opts, Some(&source))?,
         Some(_) => prepare_repo_workspace(target, tools, build_opts, item_crate.as_ref())?,
     };
     let staged = ws.precomputed_snapshot.take();
@@ -103,6 +104,9 @@ pub(crate) fn build(
     if let Some(krate) = item_crate {
         ctx.item_package = krate.package;
     }
+    if let Some(library) = &source.library {
+        ctx.item_package = library.package();
+    }
     ctx.snapshot = source.snapshot.clone();
     ctx.program = Some(source);
     let checked = export_and_validate(&mut ctx, target)?;
@@ -110,7 +114,8 @@ pub(crate) fn build(
     let source = ctx.program.as_ref().expect("set above");
     source.require_unchanged().at_stage_with(Stage::Publication, fail)?;
     if let Some(staged) = &staged {
-        let changed = inputs::changed(staged, &inputs::snapshot(&ctx.krate).at_stage_with(Stage::Publication, fail)?);
+        let now = staged_now(source, &ctx).at_stage_with(Stage::Publication, fail)?;
+        let changed = inputs::changed(staged, &now);
         if !changed.is_empty() {
             let e = anyhow!("the staged copy of {} changed during the build ({})", source.name, changed.join(", "));
             return Err(CommandFailure::new(Stage::Publication, e, fail()));
@@ -126,6 +131,16 @@ pub(crate) fn build(
     ctx.timings.lap(Stage::Publication.as_str());
     program.timings = Some(ctx.timings);
     Ok(program)
+}
+
+/// The digests of what Bazel proved: the project's package, and the library's if that defines the items.
+fn staged_now(source: &Source, ctx: &BuildContext) -> Result<Vec<(String, String)>> {
+    let mut files = inputs::snapshot(&ctx.krate)?;
+    if let Some(library) = &source.library {
+        let (module, package) = (ctx.krate.module.clone(), library.package());
+        files.extend(inputs::snapshot(&CrateDir { dir: module.join(&package), module, package })?);
+    }
+    Ok(files)
 }
 
 struct Publication<'a> {
@@ -179,7 +194,7 @@ pub(crate) fn translate(
     profile: Profile,
     format: OutputFormat,
 ) -> CmdResult {
-    let source = Source::load(dir).at_stage(Stage::Config)?;
+    let source = Source::load(dir, None).at_stage(Stage::Config)?;
     if source.program.items.is_empty() {
         let e = anyhow!("{} declares no items, so it needs no MIR export; run `barchan build`", source.name);
         return Err(CommandFailure::new(Stage::Config, e, None));
@@ -282,7 +297,7 @@ fn print_program(program: &Program, result: &Value) {
 /// Checks the program in `dir` with no external tool, and shows what each entry point runs. With `old`, a published
 /// layout, also checks that the program keeps the state stored under it.
 pub(crate) fn check(dir: &Path, old: Option<&Path>, format: OutputFormat) -> CmdResult {
-    let source = Source::load(dir).at_stage(Stage::Config)?;
+    let source = Source::read(dir).at_stage(Stage::Config)?;
     let program = &source.program;
     let upgrade = old.map(|old| check_layout(program, old)).transpose().at_stage(Stage::Config)?;
     let coverage = publish::coverage(program, "not checked");
@@ -324,7 +339,7 @@ pub(crate) fn trace(
         }
         Err(e) => json!({ "status": "not checked", "note": format!("{e:#}") }),
     };
-    let current = source.map(Source::load).transpose().at_stage(Stage::Config)?;
+    let current = source.map(Source::read).transpose().at_stage(Stage::Config)?;
     let current = current.as_ref().map(|s| publish::Current { program: &s.program, inputs: &s.snapshot });
     let mut t = publish::trace(&built, function, current.as_ref()).at_stage(Stage::Status)?;
     t["build"]["bytecode"] = bytecode;

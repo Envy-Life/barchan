@@ -1,0 +1,25 @@
+diff --git a/libs/limits/limits.barchan b/libs/limits/limits.barchan
+index 67267aa..3d20ff0 100644
+--- a/libs/limits/limits.barchan
++++ b/libs/limits/limits.barchan
+@@ -4,7 +4,7 @@
+ item remaining(uint256, uint256) -> (uint256);
+ 
+ /// The most that a contract may let through.
+-const LIMIT: uint256 = 1000;
++const LIMIT: uint256 = 2000;
+ 
+ abstract contract Limited {
+     fn limit() external pure -> uint256 {
+diff --git a/libs/limits/src/lib.rt b/libs/limits/src/lib.rt
+index f64bb11..da8549a 100644
+--- a/libs/limits/src/lib.rt
++++ b/libs/limits/src/lib.rt
+@@ -8,6 +8,6 @@ pub fn remaining(xl: u128, xh: u128, al: u128, ah: u128) -> (u128, u128)
+ {
+     let borrow = xl < al;
+     let low = if borrow { xl + (340282366920938463463374607431768211455 - al) + 1 } else { xl - al };
+-    let high = if borrow { xh - ah - 1 } else { xh - ah };
++    let high = if borrow { xh - 1 - ah } else { xh - ah };
+     (low, high)
+ }
