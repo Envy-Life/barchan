@@ -1,0 +1,9 @@
+// CollectibleReverter of collectible.sol: reverts with a reason, which the token must hand on.
+
+import { Erc721Receiver } from "../../../lib/erc721.barchan";
+
+contract CollectibleReverter is Erc721Receiver {
+    fn received(operator: address, from: address, id: uint256, data: bytes) internal override {
+        revert("closed");
+    }
+}

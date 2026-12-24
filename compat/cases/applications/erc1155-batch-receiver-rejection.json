@@ -9,7 +9,7 @@
   "components": {
     "Assets": {
       "reference": {"source": "multi-asset.sol", "contract": "MultiAsset"},
-      "gap": {"status": "missing", "reason": "ERC-1155 is LIB2, and its token is not written yet. A program can take the arrays of a batch and call a contract recipient. erc1155-balances-and-operators covers its balances and approvals."}
+      "barchan": {"program": "../../../rattle/examples/multi_asset/contract.barchan"}
     },
     "Refuser": {
       "reference": {"source": "multi-asset.sol", "contract": "BatchRefuser"},

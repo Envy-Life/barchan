@@ -1,0 +1,12 @@
+// CollectibleRefuser of collectible.sol: returns a word that is not the acceptance value, after logging.
+
+import { IErc721Receiver } from "../../../lib/erc721.barchan";
+
+contract CollectibleRefuser is IErc721Receiver {
+    event Refused(id: uint256);
+
+    fn onERC721Received(operator: address, from: address, id: uint256, data: bytes) external -> bytes4 {
+        emit Refused(id);
+        return 0xdeadbeef;
+    }
+}

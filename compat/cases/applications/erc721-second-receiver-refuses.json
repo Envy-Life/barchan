@@ -1,0 +1,32 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc721-second-receiver-refuses",
+  "title": "A refusal two transfers deep undoes both ERC-721 transfers",
+  "capability": "applications.erc721",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "The forwarder gets token 7 and sends it on to a contract that reverts with \"closed\". Nobody catches that, so the reason passes through the inner transfer, the forwarder and the outer transfer, and both are undone with their logs. a still owns the token and b is still approved, so b can move it with transferFrom, which asks nobody and leaves it with the forwarder.",
+  "components": {
+    "Token": {
+      "reference": {"source": "collectible.sol", "contract": "Collectible"},
+      "barchan": {"program": "../../../rattle/examples/collectible/contract.barchan"}
+    },
+    "Reverter": {
+      "reference": {"source": "collectible.sol", "contract": "CollectibleReverter"},
+      "barchan": {"program": "collectible-reverter.barchan"}
+    },
+    "Forwarder": {
+      "reference": {"source": "collectible-receivers.sol", "contract": "CollectibleForwarder"},
+      "barchan": {"program": "collectible-forwarder.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Reverter", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Forwarder", "from": "a", "types": "(address)", "args": ["@Reverter"], "expect": {"status": "success", "logs": []}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "a", "signature": "approve(address,uint256)", "args": ["@b", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Approval(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@b", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "b", "signature": "safeTransferFrom(address,address,uint256,bytes)", "args": ["@a", "@Forwarder", "7", "0xbeef"], "expect": {"status": "revert", "reason": "closed", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@a"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@b"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Forwarder"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Reverter"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Token", "from": "b", "signature": "transferFrom(address,address,uint256)", "args": ["@a", "@Forwarder", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@Forwarder", "7"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@Forwarder"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["0x0000000000000000000000000000000000000000"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Forwarder"], "returns": {"types": "(uint256)", "values": ["1"]}}]}}
+  ]
+}

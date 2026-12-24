@@ -1,0 +1,33 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc721-receiver-sends-on",
+  "title": "An ERC-721 receiver sends the token on before it answers",
+  "capability": "applications.erc721",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "The forwarder owns the token when it is asked, so it may transfer it. It is both the operator and the previous owner of the second transfer, whose receiver therefore logs the forwarder twice. The inner Transfer and its callback come before the forwarder's own log and its answer. The token accepts that answer although the forwarder owns nothing any more. a has two tokens; each ends with the last receiver, and the counts still add up to 2.",
+  "components": {
+    "Token": {
+      "reference": {"source": "collectible.sol", "contract": "Collectible"},
+      "barchan": {"program": "../../../rattle/examples/collectible/contract.barchan"}
+    },
+    "Receiver": {
+      "reference": {"source": "collectible.sol", "contract": "CollectibleReceiver"},
+      "barchan": {"program": "collectible-receiver.barchan"}
+    },
+    "Forwarder": {
+      "reference": {"source": "collectible-receivers.sol", "contract": "CollectibleForwarder"},
+      "barchan": {"program": "collectible-forwarder.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Receiver", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Forwarder", "from": "a", "types": "(address)", "args": ["@Receiver"], "expect": {"status": "success", "logs": []}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "8"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "8"]}], "output": "0x"}},
+    {"call": "Token", "from": "a", "signature": "approve(address,uint256)", "args": ["@b", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Approval(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@b", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "b", "signature": "safeTransferFrom(address,address,uint256,bytes)", "args": ["@a", "@Forwarder", "7", "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@Forwarder", "7"]}, {"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@Forwarder", "@Receiver", "7"]}, {"emitter": "Receiver", "event": "Received(address,address,address,uint256,bytes)", "args": ["@Token", "@Forwarder", "@Forwarder", "7", "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021"]}, {"emitter": "Forwarder", "event": "Forwarded(uint256)", "args": ["7"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@Receiver"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["0x0000000000000000000000000000000000000000"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Forwarder"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Receiver"], "returns": {"types": "(uint256)", "values": ["1"]}}]}},
+    {"call": "Token", "from": "a", "signature": "safeTransferFrom(address,address,uint256)", "args": ["@a", "@Forwarder", "8"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@Forwarder", "8"]}, {"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@Forwarder", "@Receiver", "8"]}, {"emitter": "Receiver", "event": "Received(address,address,address,uint256,bytes)", "args": ["@Token", "@Forwarder", "@Forwarder", "8", "0x"]}, {"emitter": "Forwarder", "event": "Forwarded(uint256)", "args": ["8"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["8"], "returns": {"types": "(address)", "values": ["@Receiver"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["8"], "returns": {"types": "(address)", "values": ["0x0000000000000000000000000000000000000000"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Forwarder"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Receiver"], "returns": {"types": "(uint256)", "values": ["2"]}}]}}
+  ]
+}

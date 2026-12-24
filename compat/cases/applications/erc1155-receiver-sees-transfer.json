@@ -1,0 +1,29 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc1155-receiver-sees-transfer",
+  "title": "During its callback an ERC-1155 receiver already holds every item",
+  "capability": "applications.erc1155",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "EIP-1155: the balances must be updated before the receiver is called. Of a's 10 and 20, a single transfer of 3 is seen as 3 and 7. A batch of 1 and 5 is seen complete: 4 and 5 here, 6 and 15 with a. Asset 1 named twice, for 2 and 3, is seen at its end both times: 9 and 1. An empty batch shows two empty lists. The receiver names ERC1155TokenReceiver (0x4e2312e0) and ERC-165 (0x01ffc9a7), and not 0xffffffff.",
+  "components": {
+    "Assets": {
+      "reference": {"source": "multi-asset.sol", "contract": "MultiAsset"},
+      "barchan": {"program": "../../../rattle/examples/multi_asset/contract.barchan"}
+    },
+    "Observer": {
+      "reference": {"source": "multi-asset-receivers.sol", "contract": "MultiAssetObserver"},
+      "barchan": {"program": "multi-asset-observer.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Assets", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Observer", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "1", "10"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "1", "10"]}], "output": "0x"}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "2", "20"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "2", "20"]}], "output": "0x"}},
+    {"call": "Assets", "from": "a", "signature": "safeTransferFrom(address,address,uint256,uint256,bytes)", "args": ["@a", "@Observer", "1", "3", "0x"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "@a", "@Observer", "1", "3"]}, {"emitter": "Observer", "event": "Saw(uint256,uint256)", "args": ["3", "7"]}], "output": "0x", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@Observer", "@Observer"], ["1", "2", "1", "2"]], "returns": {"types": "(uint256[])", "values": [["7", "20", "3", "0"]]}}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@Observer", ["1", "2"], ["1", "5"], "0x"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferBatch(address indexed,address indexed,address indexed,uint256[],uint256[])", "args": ["@a", "@a", "@Observer", ["1", "2"], ["1", "5"]]}, {"emitter": "Observer", "event": "SawBatch(uint256[],uint256[])", "args": [["4", "5"], ["6", "15"]]}], "output": "0x", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@Observer", "@Observer"], ["1", "2", "1", "2"]], "returns": {"types": "(uint256[])", "values": [["6", "15", "4", "5"]]}}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@Observer", ["1", "1"], ["2", "3"], "0x"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferBatch(address indexed,address indexed,address indexed,uint256[],uint256[])", "args": ["@a", "@a", "@Observer", ["1", "1"], ["2", "3"]]}, {"emitter": "Observer", "event": "SawBatch(uint256[],uint256[])", "args": [["9", "9"], ["1", "1"]]}], "output": "0x", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@Observer", "@Observer"], ["1", "2", "1", "2"]], "returns": {"types": "(uint256[])", "values": [["1", "15", "9", "5"]]}}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@Observer", [], [], "0x"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferBatch(address indexed,address indexed,address indexed,uint256[],uint256[])", "args": ["@a", "@a", "@Observer", [], []]}, {"emitter": "Observer", "event": "SawBatch(uint256[],uint256[])", "args": [[], []]}], "output": "0x", "views": [{"of": "Observer", "signature": "supportsInterface(bytes4)", "args": ["0x4e2312e0"], "returns": {"types": "(bool)", "values": [true]}}, {"of": "Observer", "signature": "supportsInterface(bytes4)", "args": ["0x01ffc9a7"], "returns": {"types": "(bool)", "values": [true]}}, {"of": "Observer", "signature": "supportsInterface(bytes4)", "args": ["0xffffffff"], "returns": {"types": "(bool)", "values": [false]}}]}}
+  ]
+}

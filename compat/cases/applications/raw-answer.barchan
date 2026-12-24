@@ -1,0 +1,13 @@
+// RawAnswer of raw-answer.sol: answers every unknown call with the bytes it was given.
+
+contract RawAnswer {
+    storage private answer: bytes;
+
+    fn set(answer_: bytes) external {
+        answer = answer_;
+    }
+
+    fallback(input: bytes) external -> bytes {
+        return answer;
+    }
+}

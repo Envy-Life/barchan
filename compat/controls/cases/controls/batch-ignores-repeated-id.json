@@ -1,0 +1,22 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/batch-ignores-repeated-id",
+  "title": "An ERC-1155 batch that checks every item against the opening balance",
+  "capability": "controls.storage",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Of 10, a sends 6 of asset 1 twice. The second time only 4 are left, so the batch must revert with InsufficientBalance(1, 4, 6). The program compares both with the opening 10 and accepts. A batch without a repeated asset agrees before that: compiler-disagreement in the status.",
+  "components": {
+    "Assets": {
+      "reference": {"source": "../../../cases/applications/multi-asset.sol", "contract": "MultiAsset"},
+      "barchan": {"program": "batch-ignores-repeated-id.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Assets", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "1", "11"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "1", "11"]}], "output": "0x"}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "2", "20"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "2", "20"]}], "output": "0x"}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@b", ["1", "2"], ["1", "5"], "0x"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferBatch(address indexed,address indexed,address indexed,uint256[],uint256[])", "args": ["@a", "@a", "@b", ["1", "2"], ["1", "5"]]}], "output": "0x", "views": [{"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@a", "1"], "returns": {"types": "(uint256)", "values": ["10"]}}, {"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@a", "2"], "returns": {"types": "(uint256)", "values": ["15"]}}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@b", ["1", "1"], ["6", "6"], "0x"], "expect": {"status": "revert", "error": {"signature": "InsufficientBalance(uint256,uint256,uint256)", "args": ["1", "4", "6"]}, "views": [{"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@a", "1"], "returns": {"types": "(uint256)", "values": ["10"]}}, {"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@a", "2"], "returns": {"types": "(uint256)", "values": ["15"]}}]}}
+  ]
+}

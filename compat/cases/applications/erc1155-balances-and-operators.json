@@ -9,7 +9,7 @@
   "components": {
     "Assets": {
       "reference": {"source": "multi-asset.sol", "contract": "MultiAsset"},
-      "barchan": {"program": "multi-asset.barchan"}
+      "barchan": {"program": "../../../rattle/examples/multi_asset/contract.barchan"}
     }
   },
   "steps": [

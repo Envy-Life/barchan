@@ -1,0 +1,26 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc721-burn",
+  "title": "A burned ERC-721 token has no owner and no approval, and can be minted again",
+  "capability": "applications.erc721",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "EIP-721 emits Transfer to the zero address when a token is destroyed, and ownerOf must revert for a token without an owner. The approval of b does not let it burn and does not come back when 7 is minted for c. a had two tokens and keeps 8.",
+  "components": {
+    "Token": {
+      "reference": {"source": "burnable.sol", "contract": "BurnableCollectible"},
+      "barchan": {"program": "burnable-collectible.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "8"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "8"]}], "output": "0x"}},
+    {"call": "Token", "from": "a", "signature": "approve(address,uint256)", "args": ["@b", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Approval(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@b", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "b", "signature": "burn(uint256)", "args": ["7"], "expect": {"status": "revert", "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@a"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@b"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["2"]}}]}},
+    {"call": "Token", "from": "a", "signature": "burn(uint256)", "args": ["7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "0x0000000000000000000000000000000000000000", "7"]}], "output": "0x", "views": [{"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}, {"of": "Token", "signature": "ownerOf(uint256)", "args": ["8"], "returns": {"types": "(address)", "values": ["@a"]}}]}},
+    {"view": "Token", "from": "a", "signature": "ownerOf(uint256)", "args": ["7"], "expect": {"status": "revert", "output": "0x"}},
+    {"call": "Token", "from": "a", "signature": "burn(uint256)", "args": ["7"], "expect": {"status": "revert", "output": "0x", "views": [{"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}]}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@c", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@c", "7"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@c"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["0x0000000000000000000000000000000000000000"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["1"]}}]}}
+  ]
+}

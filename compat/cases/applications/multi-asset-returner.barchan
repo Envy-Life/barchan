@@ -1,0 +1,24 @@
+// MultiAssetReturner of multi-asset-receivers.sol: sends half of every value back, rounded down, and accepts the assets
+// only then.
+
+import { Erc1155Receiver, IErc1155 } from "../../../lib/erc1155.barchan";
+
+contract MultiAssetReturner is Erc1155Receiver {
+    event Returned(items: uint256);
+
+    fn received(operator: address, from: address, id: uint256, value: uint256, data: bytes) internal override {
+        IErc1155(caller).safeTransferFrom(address(this), from, id, value / 2, data);
+        emit Returned(1);
+    }
+
+    fn batch_received(
+        operator: address, from: address, ids: [uint256], values: [uint256], data: bytes
+    ) internal override {
+        let mut halves = values;
+        for i in 0..halves.length {
+            halves[i] /= 2;
+        }
+        IErc1155(caller).safeBatchTransferFrom(address(this), from, ids, halves, data);
+        emit Returned(ids.length);
+    }
+}

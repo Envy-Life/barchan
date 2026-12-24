@@ -1,0 +1,28 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc721-receiver-sees-transfer",
+  "title": "During its callback an ERC-721 receiver already owns the token",
+  "capability": "applications.erc721",
+  "class": "valid",
+  "mandatory": true,
+  "derivation": "EIP-721 calls the receiver after the transfer. a holds tokens 7 and 8. When the receiver is asked about 7 it is the owner, b's approval is spent, it holds one token and a holds the other. When it is asked about 8 it holds two and a none.",
+  "components": {
+    "Token": {
+      "reference": {"source": "collectible.sol", "contract": "Collectible"},
+      "barchan": {"program": "../../../rattle/examples/collectible/contract.barchan"}
+    },
+    "Observer": {
+      "reference": {"source": "collectible-receivers.sol", "contract": "CollectibleObserver"},
+      "barchan": {"program": "collectible-observer.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Observer", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "8"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "8"]}], "output": "0x"}},
+    {"call": "Token", "from": "a", "signature": "approve(address,uint256)", "args": ["@b", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Approval(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@b", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "b", "signature": "safeTransferFrom(address,address,uint256)", "args": ["@a", "@Observer", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@Observer", "7"]}, {"emitter": "Observer", "event": "Saw(address,address,uint256,uint256)", "args": ["@Observer", "0x0000000000000000000000000000000000000000", "1", "1"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@Observer"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Observer"], "returns": {"types": "(uint256)", "values": ["1"]}}]}},
+    {"call": "Token", "from": "a", "signature": "safeTransferFrom(address,address,uint256,bytes)", "args": ["@a", "@Observer", "8", "0x01"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@Observer", "8"]}, {"emitter": "Observer", "event": "Saw(address,address,uint256,uint256)", "args": ["@Observer", "0x0000000000000000000000000000000000000000", "2", "0"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["8"], "returns": {"types": "(address)", "values": ["@Observer"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Observer"], "returns": {"types": "(uint256)", "values": ["2"]}}]}}
+  ]
+}

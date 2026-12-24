@@ -1,0 +1,25 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/callback-before-transfer",
+  "title": "An ERC-721 token that asks the receiver before it moves the token",
+  "capability": "controls.storage",
+  "class": "valid",
+  "mandatory": false,
+  "derivation": "The receiver must see itself as the owner of token 7, with one token here and none left with a. The program logs the transfer and then asks before it moves anything, so the receiver sees a as the owner, 0 and 1. Everything else agrees, and so do both sides after the call: compiler-disagreement in the logs.",
+  "components": {
+    "Token": {
+      "reference": {"source": "../../../cases/applications/collectible.sol", "contract": "Collectible"},
+      "barchan": {"program": "callback-before-transfer.barchan"}
+    },
+    "Observer": {
+      "reference": {"source": "../../../cases/applications/collectible-receivers.sol", "contract": "CollectibleObserver"},
+      "barchan": {"reference": true}
+    }
+  },
+  "steps": [
+    {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Observer", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "a", "signature": "safeTransferFrom(address,address,uint256)", "args": ["@a", "@Observer", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@Observer", "7"]}, {"emitter": "Observer", "event": "Saw(address,address,uint256,uint256)", "args": ["@Observer", "0x0000000000000000000000000000000000000000", "1", "0"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@Observer"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["0"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@Observer"], "returns": {"types": "(uint256)", "values": ["1"]}}]}}
+  ]
+}

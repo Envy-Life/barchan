@@ -1,0 +1,29 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc1155-receiver-sends-back",
+  "title": "An ERC-1155 receiver sends half back before it answers, and the totals hold",
+  "capability": "applications.erc1155",
+  "class": "runtime-failure",
+  "mandatory": true,
+  "derivation": "The receiver holds the assets when it is asked, so it may transfer them. Of 5 it returns 2 to a, not to the operator c: a has 10 - 5 + 2 = 7 and it keeps 3. The batch moves 4, 9 and 1, with asset 1 twice, and 2, 4 and 0 come back: a has 7 - 5 + 2 = 4 and 20 - 9 + 4 = 15, and the receiver 3 + 5 - 2 = 6 and 5. The totals stay 10 and 20. The inner transfer's log comes after the outer one's and before the receiver's own. A batch that then asks for 5 of the 4 left fails before the receiver runs.",
+  "components": {
+    "Assets": {
+      "reference": {"source": "multi-asset.sol", "contract": "MultiAsset"},
+      "barchan": {"program": "../../../rattle/examples/multi_asset/contract.barchan"}
+    },
+    "Returner": {
+      "reference": {"source": "multi-asset-receivers.sol", "contract": "MultiAssetReturner"},
+      "barchan": {"program": "multi-asset-returner.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Assets", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"deploy": "Returner", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "1", "10"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "1", "10"]}], "output": "0x"}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "2", "20"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "2", "20"]}], "output": "0x"}},
+    {"call": "Assets", "from": "a", "signature": "setApprovalForAll(address,bool)", "args": ["@c", true], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "ApprovalForAll(address indexed,address indexed,bool)", "args": ["@a", "@c", true]}], "output": "0x"}},
+    {"call": "Assets", "from": "c", "signature": "safeTransferFrom(address,address,uint256,uint256,bytes)", "args": ["@a", "@Returner", "1", "5", "0xbeef"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@c", "@a", "@Returner", "1", "5"]}, {"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@Returner", "@Returner", "@a", "1", "2"]}, {"emitter": "Returner", "event": "Returned(uint256)", "args": ["1"]}], "output": "0x", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@Returner", "@Returner"], ["1", "2", "1", "2"]], "returns": {"types": "(uint256[])", "values": [["7", "20", "3", "0"]]}}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@Returner", ["1", "2", "1"], ["4", "9", "1"], "0x0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferBatch(address indexed,address indexed,address indexed,uint256[],uint256[])", "args": ["@a", "@a", "@Returner", ["1", "2", "1"], ["4", "9", "1"]]}, {"emitter": "Assets", "event": "TransferBatch(address indexed,address indexed,address indexed,uint256[],uint256[])", "args": ["@Returner", "@Returner", "@a", ["1", "2", "1"], ["2", "4", "0"]]}, {"emitter": "Returner", "event": "Returned(uint256)", "args": ["3"]}], "output": "0x", "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@Returner", "@Returner"], ["1", "2", "1", "2"]], "returns": {"types": "(uint256[])", "values": [["4", "15", "6", "5"]]}}]}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@Returner", ["2", "1"], ["8", "5"], "0x"], "expect": {"status": "revert", "error": {"signature": "InsufficientBalance(uint256,uint256,uint256)", "args": ["1", "4", "5"]}, "views": [{"of": "Assets", "signature": "balanceOfBatch(address[],uint256[])", "args": [["@a", "@a", "@Returner", "@Returner"], ["1", "2", "1", "2"]], "returns": {"types": "(uint256[])", "values": [["4", "15", "6", "5"]]}}]}}
+  ]
+}
