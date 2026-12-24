@@ -1,0 +1,31 @@
+// Cash Token, CASH, with 6 decimals: 1 CASH is 1_000_000 units. All amounts are in units.
+//
+// The owner decides who is a minter. A minter creates cash for anyone and destroys its own. Every allowance is
+// used up, the largest one too.
+//
+// Constructor:
+//   owner_   appoints the minters, and cannot be changed
+//   holder   receives the first supply
+//   initial  the first supply, in units
+
+import { Minters, Owned } from "../../../lib/access.barchan";
+import { Erc20 } from "../../../lib/erc20.barchan";
+import { Erc20Metadata } from "../../../lib/erc20_metadata.barchan";
+
+contract CashToken is Erc20, Minters, Erc20Metadata {
+    constructor(owner_: address, holder: address, initial: uint256)
+        Owned(owner_) Erc20Metadata("Cash Token", "CASH", 6)
+    {
+        mint_to(holder, initial);
+    }
+
+    fn mint(to: address, value: uint256) external {
+        only_minter();
+        mint_to(to, value);
+    }
+
+    fn burn(value: uint256) external {
+        only_minter();
+        burn_from(caller, value);
+    }
+}

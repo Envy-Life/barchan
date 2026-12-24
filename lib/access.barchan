@@ -1,0 +1,48 @@
+// Who may call a function. A failed check reverts with empty data.
+
+/// One owner, fixed at creation.
+abstract contract Owned {
+    storage private admin: address;
+
+    constructor(first: address) {
+        require(first != address(0));
+        admin = first;
+    }
+
+    fn owner() public view -> address {
+        return admin;
+    }
+
+    fn only_owner() internal view {
+        require(caller == admin);
+    }
+}
+
+/// Accounts that the owner allows to mint. The owner is not one of them unless it grants itself the right.
+abstract contract Minters is Owned {
+    storage private minters: address => bool;
+
+    event MinterSet(account: address indexed, allowed: bool);
+
+    fn isMinter(account: address) external view -> bool {
+        return minters[account];
+    }
+
+    fn grantMinter(account: address) external {
+        set_minter(account, true);
+    }
+
+    fn revokeMinter(account: address) external {
+        set_minter(account, false);
+    }
+
+    fn only_minter() internal view {
+        require(minters[caller]);
+    }
+
+    fn set_minter(account: address, allowed: bool) private {
+        only_owner();
+        minters[account] = allowed;
+        emit MinterSet(account, allowed);
+    }
+}

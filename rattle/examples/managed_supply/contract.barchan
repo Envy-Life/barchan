@@ -1,0 +1,19 @@
+// A token whose owner decides who may mint. Any holder can burn its own tokens.
+
+import { Minters, Owned } from "../../../lib/access.barchan";
+import { Erc20 } from "../../../lib/erc20.barchan";
+
+contract ManagedSupply is Erc20, Minters {
+    constructor(owner_: address, holder: address, initial: uint256) Owned(owner_) {
+        mint_to(holder, initial);
+    }
+
+    fn mint(to: address, value: uint256) external {
+        only_minter();
+        mint_to(to, value);
+    }
+
+    fn burn(value: uint256) external {
+        burn_from(caller, value);
+    }
+}

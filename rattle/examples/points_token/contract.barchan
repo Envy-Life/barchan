@@ -1,0 +1,28 @@
+// Loyalty Points, PTS, with 18 decimals: 1 PTS is 10^18 units. All amounts are in units.
+//
+// The supply never changes, and nobody has special rights. An allowance of `uint256.max` is unlimited: spending leaves
+// it as it is. Points sent to this contract would be lost, so it refuses them.
+//
+// Constructor:
+//   holder  receives the whole supply
+//   total   the supply, in units
+
+import { Erc20 } from "../../../lib/erc20.barchan";
+import { Erc20Metadata } from "../../../lib/erc20_metadata.barchan";
+
+contract PointsToken is Erc20, Erc20Metadata {
+    constructor(holder: address, total: uint256) Erc20Metadata("Loyalty Points", "PTS", 18) {
+        mint_to(holder, total);
+    }
+
+    fn check_transfer(from: address, to: address, value: uint256) internal view override {
+        super.check_transfer(from, to, value);
+        require(to != this);
+    }
+
+    fn spend_allowance(owner_: address, spender: address, value: uint256) internal override {
+        if allowance(owner_, spender) != uint256.max {
+            super.spend_allowance(owner_, spender, value);
+        }
+    }
+}

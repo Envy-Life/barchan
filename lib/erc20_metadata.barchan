@@ -1,0 +1,37 @@
+// The optional part of ERC-20 (EIP-20): what a wallet shows.
+
+import { IErc20 } from "erc20.barchan";
+
+interface IErc20Metadata is IErc20 {
+    fn name() external view -> string;
+    fn symbol() external view -> string;
+    fn decimals() external view -> uint8;
+}
+
+/// Name, symbol and decimals, fixed at creation. Amounts stay in the smallest unit: `decimals` only tells a wallet
+/// where to put the point.
+///
+/// Uses two slots, one for each text.
+abstract contract Erc20Metadata is IErc20Metadata {
+    storage private title: string;
+    storage private ticker: string;
+    immutable private places: uint8;
+
+    constructor(name_: string, symbol_: string, decimals_: uint8) {
+        title = name_;
+        ticker = symbol_;
+        places = decimals_;
+    }
+
+    fn name() public view -> string {
+        return title;
+    }
+
+    fn symbol() public view -> string {
+        return ticker;
+    }
+
+    fn decimals() public view -> uint8 {
+        return places;
+    }
+}

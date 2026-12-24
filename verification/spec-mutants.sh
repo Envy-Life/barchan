@@ -47,6 +47,11 @@ copy_example() { # NAME EXAMPLE
   mkdir "$work/$1"
   cp -r "$repo/rattle/examples/$2" "$work/$1/c"
   cp -r "$repo/rattle/examples/batch_lib" "$work/$1/batch_lib"
+  # The library's path would lead out of $work, so the copy has its own beside it, as it has batch_lib.
+  if grep -qF '"../../../lib/' "$work/$1/c/contract.barchan"; then
+    cp -r "$repo/lib" "$work/$1/lib"
+    sed -i 's|"\.\./\.\./\.\./lib/|"../lib/|' "$work/$1/c/contract.barchan"
+  fi
 }
 
 # Replaces OLD, which FILE must contain exactly once, with NEW.
@@ -244,6 +249,22 @@ cp "$spec" "$minting"
 edit "$minting" $'emit Approval(caller, spender, amount)\n' \
   $'emit Approval(caller, spender, amount)\n  panic 0x11 unless balances[caller] + 1 <= MAX\n  balances[caller] := balances[caller] + 1\n'
 control token-mints-as-specified 'PROOF_INVARIANT: approve: ' . "$work/token-mints/default/c" "$minting"
+
+# The same kind of mistake in the library that the contract imports: minting does not raise the supply. The constructor
+# mints too.
+for e in managed_supply supply-not-raised; do copy_example "$e" managed_supply; done
+edit "$work/supply-not-raised/lib/erc20.barchan" $'        supply += value;\n' ''
+build managed_supply
+build supply-not-raised
+supply_spec=$work/managed_supply/c/SPEC
+control managed-supply proved . "$work/managed_supply/default/c" "$supply_spec"
+control supply-not-raised 'PROOF_DIFFERS: (create|mint): ' 'PROOF_DIFFERS: mint: ' "$work/supply-not-raised/default/c" "$supply_spec"
+unraised=$work/unraised.SPEC
+cp "$supply_spec" "$unraised"
+edit "$unraised" $'  supply := initial\n' ''
+edit "$unraised" $'  supply := supply + value\n' ''
+control supply-not-raised-as-specified 'PROOF_INVARIANT: (create|mint): ' 'PROOF_INVARIANT: mint: ' \
+  "$work/supply-not-raised/default/c" "$unraised"
 
 # --- 4. Variants that the unchanged tool must prove. ---------------------------------------------
 copy_example token-reordered allowance_token

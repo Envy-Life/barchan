@@ -1,0 +1,96 @@
+// ERC-20 (EIP-20). A derived contract decides who may mint and burn.
+//
+// A rule that fails reverts with empty data. Every change of a balance goes through `mint_to`, `burn_from` and `move`,
+// so the balances always add up to the supply.
+
+interface IErc20 {
+    event Transfer(from: address indexed, to: address indexed, value: uint256);
+    event Approval(owner: address indexed, spender: address indexed, value: uint256);
+
+    fn totalSupply() external view -> uint256;
+    fn balanceOf(account: address) external view -> uint256;
+    fn allowance(owner: address, spender: address) external view -> uint256;
+    fn transfer(to: address, value: uint256) external -> bool;
+    fn approve(spender: address, value: uint256) external -> bool;
+    fn transferFrom(from: address, to: address, value: uint256) external -> bool;
+}
+
+/// Uses slots 0 to 2 if it is the first base with storage.
+abstract contract Erc20 is IErc20 {
+    storage private supply: uint256;
+    storage private balances: address => uint256;
+    storage private allowances: address => address => uint256;
+
+    fn totalSupply() public view -> uint256 {
+        return supply;
+    }
+
+    fn balanceOf(account: address) public view -> uint256 {
+        return balances[account];
+    }
+
+    fn allowance(owner_: address, spender: address) public view -> uint256 {
+        return allowances[owner_][spender];
+    }
+
+    fn transfer(to: address, value: uint256) external -> bool {
+        move(caller, to, value);
+        return true;
+    }
+
+    /// Replaces the allowance. A spender that sees the change coming can use the old one first, so set it to 0 before
+    /// giving another one to a spender that you do not trust.
+    fn approve(spender: address, value: uint256) external -> bool {
+        check_approval(caller, spender);
+        allowances[caller][spender] = value;
+        emit Approval(caller, spender, value);
+        return true;
+    }
+
+    fn transferFrom(from: address, to: address, value: uint256) external -> bool {
+        spend_allowance(from, caller, value);
+        move(from, to, value);
+        return true;
+    }
+
+    /// Runs before every transfer, but not before minting and burning. An override can refuse more.
+    fn check_transfer(from: address, to: address, value: uint256) internal view virtual {
+        require(from != address(0) && to != address(0));
+    }
+
+    fn check_approval(owner_: address, spender: address) internal view virtual {
+        require(owner_ != address(0) && spender != address(0));
+    }
+
+    /// Lowers the allowance by exactly `value`, without an event. No amount stands for an unlimited allowance.
+    fn spend_allowance(owner_: address, spender: address, value: uint256) internal virtual {
+        let allowed = allowances[owner_][spender];
+        require(value <= allowed);
+        allowances[owner_][spender] = allowed - value;
+    }
+
+    fn mint_to(to: address, value: uint256) internal {
+        require(to != address(0));
+        require(value <= uint256.max - supply);
+        supply += value;
+        balances[to] += value;
+        emit Transfer(address(0), to, value);
+    }
+
+    fn burn_from(from: address, value: uint256) internal {
+        let held = balances[from];
+        require(from != address(0) && value <= held);
+        balances[from] = held - value;
+        supply -= value;
+        emit Transfer(from, address(0), value);
+    }
+
+    fn move(from: address, to: address, value: uint256) private {
+        check_transfer(from, to, value);
+        let held = balances[from];
+        require(value <= held);
+        balances[from] = held - value;
+        balances[to] += value;
+        emit Transfer(from, to, value);
+    }
+}

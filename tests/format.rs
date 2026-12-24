@@ -222,7 +222,7 @@ fn programs() -> Vec<PathBuf> {
         }
     }
     let mut out = vec![];
-    ["compat", "examples", "rattle/examples", "tests"].iter().for_each(|dir| walk(&repo(dir), &mut out));
+    ["compat", "examples", "lib", "rattle/examples", "tests"].iter().for_each(|dir| walk(&repo(dir), &mut out));
     out.sort();
     assert!(out.len() >= 380, "{}", out.len());
     out

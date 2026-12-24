@@ -1,0 +1,48 @@
+// Calls to ERC-20 tokens that do not all answer as EIP-20 says.
+//
+// Some tokens return nothing where EIP-20 wants `true`. A typed call refuses that empty reply. These functions accept
+// it from an account with code. A reply that is not empty must start with a whole word that is exactly 1. What follows
+// it is ignored, as Solidity's decoder and OpenZeppelin's SafeERC20 do. Everything else reverts: with the token's own
+// data if the token reverted, and with empty data otherwise.
+//
+// Only the answer is checked. A token that takes a fee, or lies, has to be found out by its balances.
+
+import { IErc20 } from "erc20.barchan";
+
+library SafeErc20 {
+    fn transfer(token: IErc20, to: address, value: uint256) {
+        must(token, abi.encodeCall(IErc20.transfer, to, value));
+    }
+
+    /// Spends the allowance that `from` gave to this contract. Never let a stranger choose `from`.
+    fn transfer_from(token: IErc20, from: address, to: address, value: uint256) {
+        must(token, abi.encodeCall(IErc20.transferFrom, from, to, value));
+    }
+
+    /// Sets the allowance of `spender`, also for a token that only replaces an allowance of zero.
+    fn set_allowance(token: IErc20, spender: address, value: uint256) {
+        let (done, _) = ask(token, abi.encodeCall(IErc20.approve, spender, value));
+        if !done {
+            must(token, abi.encodeCall(IErc20.approve, spender, 0));
+            must(token, abi.encodeCall(IErc20.approve, spender, value));
+        }
+    }
+
+    fn must(token: IErc20, data: bytes) private {
+        let (done, reason) = ask(token, data);
+        require(done, reason);
+    }
+
+    /// Whether the token did it, and if not, the data to revert with.
+    fn ask(token: IErc20, data: bytes) private -> (bool, bytes) {
+        let account = address(token);
+        let (ok, reply) = account.call(data);
+        if !ok {
+            return (false, reply);
+        }
+        if reply.length == 0 {
+            return (account.code.length != 0, "");
+        }
+        return (reply.length >= 32 && abi.decode(reply, uint256) == 1, "");
+    }
+}
