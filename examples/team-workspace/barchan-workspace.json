@@ -1,0 +1,5 @@
+{
+  "schema": "barchan.workspace/1",
+  "libraries": { "limits": "libs/limits" },
+  "members": ["apps/gate", "apps/till", "apps/beacon"]
+}

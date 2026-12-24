@@ -1,0 +1,19 @@
+lock:         /var/tmp/barchan-team.lZo76K/second/barchan.lock (current)
+apps/gate: built (no earlier build here), call matrix none (a program has none), client tests passed (always run)
+apps/till: built (no earlier build here), call matrix none (a program has none), client tests passed (always run)
+apps/beacon: built (no earlier build here), call matrix passed (always run), client tests none (no foundry.toml)
+3 members: 3 built, 0 reused, 3 tested, 0 failed
+evidence:     /var/tmp/barchan-team.lZo76K/evidence
+manifest:     /var/tmp/barchan-team.lZo76K/evidence/evidence.json
+artifacts:    artifacts/beacon
+program:      beacon (mir sha256 79d1caa9043447275058081ce99322aebbb9bf76116ebd753046903d39ea356f)
+profile:      default
+runtime:      81 bytes (sha256 cc462669213a4dbd707c9ef7ef7de13ca401407713cae7f02335f5e04ab11a6e)
+verify: PASS
+  artifact_integrity          pass: build.json schema, 5 output digests, and `default` profile verified
+  source_proof                pass: fresh Rattle source proof passed for //gen/project/beacon:beacon and matched committed sources
+  verdict_mir_correspondence  pass: fresh Rattle verdict verified_mir and mir.txt match claimed artifacts byte-for-byte
+  guard_proof                 pass: freshly generated EVM guard crate proved in Rattle and matched claimed guard specification
+  artifact_reproduction       pass: ABI, configuration, Yul, creation (92 bytes), and runtime (81 bytes) reproduced byte-for-byte under `default` profile
+  lean_runtime_proof          pass: Lean runtime proof kernel-checked (AutoProof.runtime_correct)
+  deployment_check            unchecked [NO_DEPLOYMENT_TARGET]: no `--rpc-url`/`--address` or `--deployed-code-file` was supplied; live deployment was not checked

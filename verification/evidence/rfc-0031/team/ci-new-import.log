@@ -1,0 +1,2 @@
+error[lock_mismatch] (stage: config): /var/tmp/barchan-team.lZo76K/second/apps/till reads ../../libs/extra.barchan, which is in no library of /var/tmp/barchan-team.lZo76K/second/barchan-workspace.json
+  next: Move the file into a library, or add its directory to `libraries`, then run `barchan workspace lock`.

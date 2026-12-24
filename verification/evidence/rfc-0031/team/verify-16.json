@@ -1,0 +1,232 @@
+{
+  "schema": "barchan.diagnostic/1",
+  "command": "verify",
+  "ok": false,
+  "exit_code": 8,
+  "verification_layer": {
+    "checked_build": false,
+    "unchecked_translation": false,
+    "host_run": false,
+    "evm_test": false,
+    "lean_proof": "none",
+    "lean_note": "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."
+  },
+  "tools": {
+    "barchan": "0.1.0",
+    "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "solc": "0.8.30+commit.73712a01",
+    "anvil": "1.5.1",
+    "bazel": "9.3.1"
+  },
+  "artifacts": null,
+  "result": null,
+  "diagnostic": {
+    "category": "test_failure",
+    "stage": "verify",
+    "message": "verification failed claims: deployment_check",
+    "location": null,
+    "related": [],
+    "obligation": null,
+    "cause": "verification failed claims: deployment_check",
+    "next_action": "Inspect the failing verification claim codes above and re-run after fixing the discrepancy.",
+    "details": {
+      "schema": "barchan.verification/1",
+      "verdict": "fail",
+      "no_cache": false,
+      "identities": {
+        "program": {
+          "crate_name": "beacon",
+          "item": "beacon::increment",
+          "item_id": "191790947009891420",
+          "items": [
+            {
+              "item": "beacon::increment",
+              "item_id": "191790947009891420"
+            }
+          ],
+          "sources_sha256": "09f0db59c93b69f5781bbe001752ce4f5bfbdd09854a7188efccd5ee71536bcc",
+          "verified_mir_sha256": "1412ee2c90f9dca0bb5bc41d6015a529cc3c0e579b024f52c026342db3640771",
+          "mir_export_sha256": "79d1caa9043447275058081ce99322aebbb9bf76116ebd753046903d39ea356f",
+          "lean_mir_term": "{ ty := .u8, ops := [.assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17), .ret (.copy 1)] }",
+          "lean_mir_term_sha256": "78dfa324e5e97aa29bda0a0cfe545b2fb278377d87a2e94afcfe33ef27ec148a",
+          "mir_to_lean_map": [
+            {
+              "loc": "op 0",
+              "mir_line": "op 0 assign 1 binary add strict u8 copy 0 const u8 17",
+              "lean_term": ".assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17)"
+            },
+            {
+              "loc": "op 1",
+              "mir_line": "op 1 return copy 1",
+              "lean_term": ".ret (.copy 1)"
+            }
+          ]
+        },
+        "abi": {
+          "abi_sha256": "280f620637448f9a0ccfbc754ff236741cdd932ca6c39cdb13a69ab783600157",
+          "endpoints": [
+            {
+              "name": "increment",
+              "signature": "increment(uint8)",
+              "selector": "0xd6b46330",
+              "mutability": "pure"
+            }
+          ]
+        },
+        "configuration": {
+          "kind": "pure",
+          "wrapper_sha256": null,
+          "declare_sha256": null
+        },
+        "profile": {
+          "name": "default",
+          "evm": {
+            "target": "cancun",
+            "optimizer": false
+          },
+          "solc_version": "0.8.30+commit.73712a01",
+          "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+          "compiler_source_hash": "178810e5606b0129"
+        },
+        "runtime": {
+          "runtime_file_sha256": "aef3f22a3ba79c00ae384be94c4b0dedf543c56ff1caed2874ab2c9f5f8589e7",
+          "runtime_bytes_sha256": "cc462669213a4dbd707c9ef7ef7de13ca401407713cae7f02335f5e04ab11a6e",
+          "runtime_len": 81,
+          "creation_file_sha256": "19d41cc03a37f6453877416744dd819564f01c611f4618dd66baf3306cc6c392",
+          "creation_bytes_sha256": "8023120f505e655bf29fa05fce358da06f6830ef4814247e3d5415ab8eacb92a",
+          "creation_len": 92,
+          "yul_sha256": "b1e624fb21b98b1cc16f6070c8ace13f38017412a2e84ded8dd9ed5777e9f942"
+        }
+      },
+      "failed_claims": [
+        "deployment_check"
+      ],
+      "unchecked_claims": [],
+      "claims": {
+        "artifact_integrity": {
+          "status": "pass",
+          "code": null,
+          "detail": "build.json schema, 5 output digests, and `default` profile verified",
+          "details": {
+            "schema": "barchan.build/2",
+            "profile": "default",
+            "outputs_checked": 5,
+            "bundle_checked": true
+          }
+        },
+        "source_proof": {
+          "status": "pass",
+          "code": null,
+          "detail": "fresh Rattle source proof passed for //gen/project/beacon:beacon and matched committed sources",
+          "details": {
+            "target": "//gen/project/beacon:beacon",
+            "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+            "compiler_source_hash": "178810e5606b0129",
+            "sources_sha256": "09f0db59c93b69f5781bbe001752ce4f5bfbdd09854a7188efccd5ee71536bcc",
+            "no_cache": false
+          }
+        },
+        "verdict_mir_correspondence": {
+          "status": "pass",
+          "code": null,
+          "detail": "fresh Rattle verdict verified_mir and mir.txt match claimed artifacts byte-for-byte",
+          "details": {
+            "fresh_verified_mir_sha256": "1412ee2c90f9dca0bb5bc41d6015a529cc3c0e579b024f52c026342db3640771",
+            "claimed_verified_mir_sha256": "1412ee2c90f9dca0bb5bc41d6015a529cc3c0e579b024f52c026342db3640771",
+            "fresh_mir_export_sha256": "79d1caa9043447275058081ce99322aebbb9bf76116ebd753046903d39ea356f",
+            "claimed_mir_export_sha256": "79d1caa9043447275058081ce99322aebbb9bf76116ebd753046903d39ea356f",
+            "lean_mir_term": "{ ty := .u8, ops := [.assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17), .ret (.copy 1)] }",
+            "lean_mir_term_sha256": "78dfa324e5e97aa29bda0a0cfe545b2fb278377d87a2e94afcfe33ef27ec148a",
+            "mir_to_lean_map": [
+              {
+                "loc": "op 0",
+                "mir_line": "op 0 assign 1 binary add strict u8 copy 0 const u8 17",
+                "lean_term": ".assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17)"
+              },
+              {
+                "loc": "op 1",
+                "mir_line": "op 1 return copy 1",
+                "lean_term": ".ret (.copy 1)"
+              }
+            ],
+            "lean_report_mir_term": "{ ty := .u8, ops := [.assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17), .ret (.copy 1)] }",
+            "lean_report_mir_term_exact_match": true
+          }
+        },
+        "guard_proof": {
+          "status": "pass",
+          "code": null,
+          "detail": "freshly generated EVM guard crate proved in Rattle and matched claimed guard specification",
+          "details": {
+            "target": "//gen/beacon_evm_guard:proved",
+            "fresh_guard_theorem_sha256": "b2a5723c19852072ef4f4409b0bff58aa127fc68952b77b287f47173ea4b11b5",
+            "functions": [
+              {
+                "function": "beacon::increment",
+                "requires_max": "238",
+                "ensures_offset": "17"
+              }
+            ]
+          }
+        },
+        "artifact_reproduction": {
+          "status": "pass",
+          "code": null,
+          "detail": "ABI, configuration, Yul, creation (92 bytes), and runtime (81 bytes) reproduced byte-for-byte under `default` profile",
+          "details": {
+            "profile": "default",
+            "solc": "0.8.30+commit.73712a01",
+            "creation_bytes_sha256": "8023120f505e655bf29fa05fce358da06f6830ef4814247e3d5415ab8eacb92a",
+            "runtime_bytes_sha256": "cc462669213a4dbd707c9ef7ef7de13ca401407713cae7f02335f5e04ab11a6e",
+            "creation_len": 92,
+            "runtime_len": 81
+          }
+        },
+        "lean_runtime_proof": {
+          "status": "pass",
+          "code": null,
+          "detail": "Lean runtime proof kernel-checked (AutoProof.runtime_correct)",
+          "details": {
+            "theorem": "AutoProof.runtime_correct",
+            "theorems": [
+              "AutoProof.runtime_correct"
+            ],
+            "creation_theorem": null,
+            "axioms": [
+              "Classical.choice",
+              "Quot.sound",
+              "propext"
+            ],
+            "leanchecker": "ok: every BarchanVerify module, replayed earlier for this environment; ok: AutoProof.olean",
+            "toolchain": "leanprover/lean4:v4.33.1",
+            "scope": "Automatic kernel-checked RFC 0026 proof over these exact runtime bytes on the BarchanVerify.Evm Cancun-subset model (runTx with fuel 256). Proves exact agreement with AutoMir.ofPureMir derived directly from the operational semantics of the exported MIR function (including strict overflow reverts, canonical 36-byte ABI decoding, untouched storage on every slot, and empty logs). Excludes gas accounting, multi-frame execution, checked-to-exported MIR correspondence, and agreement between the model and every EVM implementation.",
+            "assumptions": [
+              "single-frame execution on BarchanVerify.Evm Cancun-subset model with fuel = 256",
+              "call.Valid: call.calldata.length < 2^256 (arbitrary call value, caller, origin, address, keccak, and initial storage)",
+              "ABI selector 0xd6b46330 derived independently by Keccak-256 of `increment(uint8)` and checked against build.json and abi.json",
+              "excludes gas accounting, multi-frame execution, external calls, and checked-to-exported MIR correspondence"
+            ],
+            "lean_mir_term": "{ ty := .u8, ops := [.assignBin 1 .addStrict .u8 (.copy 0) (.const .u8 17), .ret (.copy 1)] }"
+          }
+        },
+        "deployment_check": {
+          "status": "fail",
+          "code": "DEPLOYMENT_CODE_MISMATCH",
+          "detail": "deployed bytecode (81 bytes, sha256 c9a5313ade6a0f3fae91f5ffc074f845e323c0f699da7876a66150c6ffe4edf1) differs from expected runtime (81 bytes, sha256 cc462669213a4dbd707c9ef7ef7de13ca401407713cae7f02335f5e04ab11a6e) starting at byte offset 66",
+          "details": {
+            "source": {
+              "kind": "rpc",
+              "rpc_url": "http://127.0.0.1:43795",
+              "address": "0xe7f1725e7734ce288f8367e1bb143e90bb3f0512"
+            },
+            "expected_runtime_bytes_sha256": "cc462669213a4dbd707c9ef7ef7de13ca401407713cae7f02335f5e04ab11a6e",
+            "observed_deployed_bytes_sha256": "c9a5313ade6a0f3fae91f5ffc074f845e323c0f699da7876a66150c6ffe4edf1",
+            "expected_len": 81,
+            "observed_len": 81,
+            "first_diff_offset": 66
+          }
+        }
+      }
+    }
+  }
+}

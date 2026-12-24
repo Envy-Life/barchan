@@ -1,0 +1,5 @@
+{
+  "schema": "barchan.project/1",
+  "name": "beacon",
+  "functions": ["increment"]
+}

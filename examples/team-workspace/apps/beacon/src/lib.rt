@@ -1,0 +1,9 @@
+//! A counter step. It uses no library of the workspace.
+
+#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 239 }
+    ensures { result ≡ x + 17 }
+{
+    x + 17
+}

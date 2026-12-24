@@ -33,7 +33,7 @@ use barchan::mir::analysis::{self, Model};
 use barchan::mir::export::{self, CompilerHash, Export};
 use barchan::mir::validate::validate_export;
 use barchan::oracle::Oracle;
-use barchan::project::{self, ArtifactStatus, Freshness, InitConflict, ProjectManifest};
+use barchan::project::{self, ArtifactStatus, Freshness, InitConflict, ProjectManifest, StagedCrate};
 use barchan::scenarios::{Deployments, Scenarios, SetSource, Sets, sets};
 use barchan::test_files::TestFiles;
 use barchan::timings::Timings;
@@ -43,10 +43,12 @@ use barchan::tools::{Tool, anvil, forge};
 use barchan::vectors::Vectors;
 use barchan::verify::{self, ClaimStatus, DeploymentTarget, EvidenceOptions, VerifyOptions};
 use barchan::watch::{self, Snapshot, StatCache, WatchConfig, WatchTarget};
+use barchan::workspace::{self, lock};
 use barchan::wrapper::{Source, Wrapper, WrapperFile};
 use barchan::{RATTLE_REVISION, benchmark, evmtest, foundry, wrapper};
 
 mod program;
+mod workspace_commands;
 
 /// The `barchan_export` target that each crate's BUILD.bazel declares.
 const EXPORT_TARGET: &str = "evm";
@@ -350,7 +352,7 @@ enum Cmd {
         #[command(flatten)]
         target: Target,
         /// For CI and deployment scripts: fail with exit code 11 unless the artifacts are `build`'s output for the
-        /// current sources.
+        /// current sources, and with 12 unless the workspace's lock vouches for them.
         #[arg(long)]
         check: bool,
     },
@@ -589,6 +591,9 @@ enum Cmd {
         #[arg(long, env = "BARCHAN_SOLC")]
         solc: Option<PathBuf>,
     },
+    /// Lock, build and test the projects that share libraries under one `barchan-workspace.json` (RFC 0031).
+    #[command(subcommand)]
+    Workspace(workspace_commands::WorkspaceCmd),
     /// Check the toolchain: the Rattle checkout and compiler, the machine settings, solc, Anvil, Forge and Bazel.
     Doctor {
         #[command(flatten)]
@@ -751,6 +756,7 @@ fn command_name(cmd: &Cmd) -> &'static str {
         Cmd::TestDeployments { .. } => "test-deployments",
         Cmd::Benchmark { .. } => "benchmark",
         Cmd::FoundryArtifact { .. } => "foundry-artifact",
+        Cmd::Workspace(_) => "workspace",
         Cmd::Doctor { .. } => "doctor",
         Cmd::Diff(_) => "diff",
         Cmd::Compat(_) => "compat",
@@ -767,6 +773,7 @@ fn module_hint(cmd: &Cmd) -> Option<PathBuf> {
         | Cmd::Watch { tools, .. }
         | Cmd::Doctor { tools } => tools.module.clone(),
         Cmd::Verify(args) => args.tools.module.clone(),
+        Cmd::Workspace(cmd) => cmd.module(),
         Cmd::Diff(args) => args.tools.module.clone(),
         _ => None,
     }
@@ -924,6 +931,7 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
         Cmd::FoundryArtifact { dir, source, out, solc } => {
             run_foundry_artifact(&dir, source.as_deref(), &out, &Tool::Solc.resolve(solc.as_deref()), format)
         }
+        Cmd::Workspace(cmd) => workspace_commands::run(cmd, format),
         Cmd::Doctor { tools } => run_doctor(&tools, format),
         Cmd::Diff(args) => run_diff(&args, format),
         Cmd::Compat(args) => run_compat(args, format),
@@ -955,7 +963,7 @@ fn build_any(target: &Target, tools: &Tools, build_opts: BuildOptions, format: O
 }
 
 /// Fails if the author's sources are not the ones that the build which just ended has read. It proved and published
-/// those, which is what `artifacts` then says. `watch` compares them itself.
+/// those, which is what `artifacts` then says. `watch` and `workspace` compare them themselves.
 fn require_unchanged_sources(target: &Target) -> CmdResult<()> {
     let status = inspect_target_status(target).at_stage(Stage::Publication)?.status;
     if status.status == Freshness::Current {
@@ -1180,10 +1188,24 @@ fn require_current(target: &Target, stage: Stage) -> CmdResult<(project::TargetA
     Err(CommandFailure::from_diag(diag, Some(report)))
 }
 
+/// `require_current` for a build that the workspace's lock vouches for too.
+fn require_locked_build(
+    target: &Target,
+    module: Option<&Path>,
+    stage: Stage,
+) -> CmdResult<(project::TargetArtifacts, ArtifactReport)> {
+    let dir = project::canonical_dir(&target.crate_dir).at_stage(Stage::Config)?;
+    // The lock first: a changed library also makes the build stale, but building again would not help.
+    lock::require_project(&dir, module).at_stage(Stage::Config)?;
+    let (inspected, report) = require_current(target, stage)?;
+    lock::require_build(&dir, module, &inspected.artifact_dir).at_stage_with(Stage::Config, || Some(report.clone()))?;
+    Ok((inspected, report))
+}
+
 fn run_status(target: &Target, check: bool, format: OutputFormat) -> CmdResult {
     // One inspection decides both, so that the report can't contradict the exit code.
     let inspected = if check {
-        require_current(target, Stage::Status)?.0
+        require_locked_build(target, None, Stage::Status)?.0
     } else {
         inspect_target_status(target).at_stage(Stage::Status)?
     };
@@ -1378,19 +1400,21 @@ fn run_test(
     })
 }
 
-/// Tests only a build of the current sources, which must be there and current after the tests too.
+/// Tests only a build of the current sources, which must be there and current after the tests too. A workspace member
+/// must also match the lock.
 fn run_client_test(
     target: &Target,
     constructor_args: Option<&client::Arguments>,
     tools: &Tools,
     format: OutputFormat,
 ) -> CmdResult {
-    let (inspected, report) = require_current(target, Stage::ClientTest)?;
+    let require_current = || require_locked_build(target, tools.module.as_deref(), Stage::ClientTest);
+    let (inspected, report) = require_current()?;
     let (anvil, forge, solc) = (tools.anvil_path(), tools.forge_path(), tools.solc_path());
     let programs = client::Programs { anvil: &anvil, forge: &forge, solc: &solc };
     let passed = client::run(&target.crate_dir, &inspected.artifact_dir, constructor_args, &programs)
         .at_stage_with(Stage::ClientTest, || Some(report.clone()))?;
-    let (_, report) = require_current(target, Stage::ClientTest)?;
+    let (_, report) = require_current()?;
     // Last, so that the build found current above is the one that was tested.
     passed.check_current().at_stage_with(Stage::ClientTest, || best_effort_failure_artifacts(target))?;
     if format == OutputFormat::Human {
@@ -2124,6 +2148,7 @@ impl BuildContext {
         };
         let prefix = self.remap_prefix.as_deref();
         let diag = diagnostics::parse_bazel_rattle_failure(&failure.output, stage, &failure.target, prefix);
+        // A library's crate is named from the workspace's root, and a project's own from its directory.
         let package = format!("{}/", self.item_package);
         let shown_dir = package.strip_prefix(prefix.unwrap_or("")).unwrap_or(&package).trim_end_matches('/');
         let sources = self.krate.module.join(&self.item_package);
@@ -2202,13 +2227,20 @@ fn prepare_standalone_workspace(
     target: &Target,
     tools: &Tools,
     build_opts: BuildOptions,
-    items: &[String],
+    program: Option<&lang::project::Source>,
 ) -> CmdResult<PreparedWorkspace> {
     let fail = || best_effort_failure_artifacts(target);
     let project_dir = project::canonical_dir(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
     let mut manifest = ProjectManifest::load(&project_dir).at_stage_with(Stage::Config, fail)?;
-    if manifest.functions.is_empty() {
-        manifest.functions = items.to_vec();
+    match program {
+        // `Source::load` has compared the lock with what it read.
+        Some(source) if manifest.functions.is_empty() => {
+            manifest.functions = lang::project::item_names(&source.program);
+        }
+        Some(_) => {}
+        None => {
+            lock::require(&project_dir, tools.module.as_deref(), []).at_stage_with(Stage::Config, fail)?;
+        }
     }
     let canonical_module = project::locate_module(tools.module.as_deref()).at_stage_with(Stage::Toolchain, fail)?;
     let lock = project::lock_project(&project_dir).at_stage_with(Stage::Toolchain, fail)?;
@@ -2237,13 +2269,18 @@ fn prepare_standalone_workspace(
         temp_output_base.as_ref().map(TempOutputBase::path),
     );
     bazel.preflight().at_stage_with(Stage::Toolchain, fail)?;
-    let staged = project::stage(&project_dir, &manifest, &overlay_module, build_opts.clean)
-        .at_stage_with(Stage::Config, fail)?;
+    let StagedCrate { krate, inputs: staged } = match program.and_then(|p| p.library.as_ref()) {
+        Some(library) => library.stage(&manifest, &overlay_module),
+        None => project::stage(&project_dir, &manifest, &overlay_module, build_opts.clean),
+    }
+    .at_stage_with(Stage::Config, fail)?;
     let out_root = target.out.clone().unwrap_or_else(|| project_dir.join(&manifest.out));
     let oracle_path = project_dir.join(&manifest.oracle);
-    let prefix = format!("{}/", staged.krate.package);
+    // A library's files are named from the workspace's root, and a project's own from its directory.
+    let is_member = krate.package.starts_with(workspace::STAGED_PREFIX);
+    let prefix = if is_member { workspace::STAGED_PREFIX.to_owned() } else { format!("{}/", krate.package) };
     Ok(PreparedWorkspace {
-        krate: staged.krate,
+        krate,
         earlier_build: (!build_opts.clean).then(|| out_root.join(&manifest.name)),
         source_dir: project_dir,
         oracle_path,
@@ -2252,7 +2289,7 @@ fn prepare_standalone_workspace(
         bazel,
         lock,
         temp_output_base,
-        precomputed_snapshot: Some(staged.inputs),
+        precomputed_snapshot: Some(staged),
     })
 }
 
@@ -2317,7 +2354,7 @@ fn prepare_build(target: &Target, tools: &Tools, build_opts: BuildOptions) -> Cm
     let fail = || best_effort_failure_artifacts(target);
     let standalone = project::ProjectManifest::is_project(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
     let mut ws = if standalone {
-        prepare_standalone_workspace(target, tools, build_opts, &[])?
+        prepare_standalone_workspace(target, tools, build_opts, None)?
     } else {
         prepare_repo_workspace(target, tools, build_opts, None)?
     };
@@ -2654,6 +2691,8 @@ fn test_deployments(
     let sets = Sets::parse(&sets_text)
         .with_context(|| format!("in {}", sets_path.display()))
         .at_stage_with(Stage::Config, current)?;
+    // SETS can have changed since the build compared the lock.
+    lock::require_sets(&proved.source_dir, &sets).at_stage_with(Stage::Config, current)?;
     sets.check_named(d.contracts.iter().map(|(_, set)| set.as_str()))
         .with_context(|| format!("in {}", proved.krate.package))
         .at_stage_with(Stage::Config, current)?;

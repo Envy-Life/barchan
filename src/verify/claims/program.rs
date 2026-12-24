@@ -30,7 +30,7 @@ pub(super) fn check(
     bundle: Option<&Value>,
     loaded: &LoadedArtifactDir,
 ) -> Result<(Claims, Option<Value>)> {
-    let source = Source::load(opts.project_dir)?;
+    let source = Source::load(opts.project_dir, opts.module)?;
     let spec = read_spec(&source.dir)?;
     let packaged = bundle.map(|_| Packaged::read(evidence_root)).transpose()?;
 
@@ -138,12 +138,17 @@ fn stage_items(source: &Source, overlay: &Path) -> Result<Staged> {
     let snapshot = source.snapshot.clone();
     let Some(items) = source.item_crate()? else {
         let manifest = source.manifest.as_ref().context("a program outside a project has a crate of its own")?;
+        if let Some(library) = &source.library {
+            let staged = library.stage(manifest, overlay)?;
+            source.require_staged(&staged.inputs, &staged.krate.package)?;
+            return Ok(Staged { item_package: library.package(), krate: staged.krate, snapshot });
+        }
         let staged = project::stage(&source.dir, manifest, overlay, false)?;
         source.require_staged(&staged.inputs, &staged.krate.package)?;
         return Ok(Staged { item_package: staged.krate.package.clone(), krate: staged.krate, snapshot });
     };
     project::stage_repo_crate(&items, overlay)?;
-    let (krate, _) = project::stage_repo_crate(&bazel::locate_package(&source.dir)?, overlay)?;
+    let krate = project::stage_repo_crate(&bazel::locate_package(&source.dir)?, overlay)?.krate;
     Ok(Staged { krate, item_package: items.package, snapshot })
 }
 

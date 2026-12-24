@@ -50,6 +50,7 @@ pub mod vectors;
 pub mod verify;
 pub mod watch;
 pub mod word;
+pub mod workspace;
 pub mod wrapper;
 
 /// The Rattle revision pinned in `vendor/rattle`.

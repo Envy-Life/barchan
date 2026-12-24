@@ -1,0 +1,10 @@
+// Prices two items, each within the shared limit.
+
+import { Limited } from "../../libs/limits/limits.barchan";
+
+contract Till is Limited {
+    /// Returns what each item leaves of the limit, added up.
+    fn change(first: uint256, second: uint256) external pure -> uint256 {
+        return left_after(first) + left_after(second);
+    }
+}

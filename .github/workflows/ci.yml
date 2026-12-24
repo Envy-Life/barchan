@@ -47,7 +47,7 @@ jobs:
       - run: cargo doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
-      - run: shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh verification/evidence/rfc-0028/*.sh
+      - run: shellcheck -x scripts/*.sh verification/*.sh examples/foundry-first-contract/run.sh examples/team-workspace/ci.sh verification/evidence/rfc-0025/*.sh verification/evidence/rfc-0025/exchange/*.sh verification/evidence/rfc-0028/*.sh
       - run: python3 -I scripts/check-docs.py
       - run: python3 -I scripts/check-names.py
       - run: scripts/test-evidence-report.sh

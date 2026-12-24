@@ -1,0 +1,12 @@
+lock:         /var/tmp/barchan-team.lZo76K/second/barchan.lock (current)
+apps/gate: reused (sources, tools and artifacts are unchanged), call matrix none (a program has none), client tests passed (always run)
+apps/till: reused (sources, tools and artifacts are unchanged), call matrix none (a program has none), client tests passed (always run)
+apps/beacon: failed (changed: src/lib.rt)
+3 members: 0 built, 2 reused, 2 tested, 1 failed
+error[proof_failure] (stage: source_proof): `increment` returns `x + 17`, but its `ensures` promises `result ≡ x + 18`: at x = 0 it returns 17, not 18
+  at: src/lib.rt:6:5
+  see: src/lib.rt:8:5: `increment` returns `x + 17` here
+  obligation: goal returns, line 8 : ⟦result ≡ x + 18⟧ where x = args.x, result = args.x + 17 (at `known.args.x` = `0`)
+  cause: apps/beacon failed; apps/beacon: ERROR: /var/tmp/barchan-team.lZo76K/second/apps/beacon/.barchan/workspace/rattle/BUILD.bazel:5:15: Checking the theorem of //gen/project/beacon:beacon failed: (Exit 1): rattle failed
+         error: `increment` has goals that its tactic doesn't prove
+  next: Make `x + 17` (src/lib.rt:8:5) and `result ≡ x + 18` (src/lib.rt:6:5) agree. If the new result is intended, change `ORACLE` and your client tests too. Then run `barchan build` again.

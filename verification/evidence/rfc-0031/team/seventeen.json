@@ -1,0 +1,33 @@
+{
+  "schema": "barchan.diagnostic/1",
+  "command": "test",
+  "ok": true,
+  "exit_code": 0,
+  "verification_layer": {
+    "checked_build": true,
+    "unchecked_translation": false,
+    "host_run": true,
+    "evm_test": true,
+    "lean_proof": "none",
+    "lean_note": "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`."
+  },
+  "tools": {
+    "barchan": "0.1.0",
+    "rattle_revision": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    "solc": "0.8.30+commit.73712a01",
+    "anvil": "1.5.1",
+    "bazel": "9.3.1"
+  },
+  "artifacts": {
+    "status": "current",
+    "dir": "/var/tmp/barchan-team.lZo76K/author/apps/beacon/out/beacon",
+    "proof_status": "proved",
+    "changed_inputs": [],
+    "preserved": true
+  },
+  "result": {
+    "passed": 13,
+    "failed": 0
+  },
+  "diagnostic": null
+}

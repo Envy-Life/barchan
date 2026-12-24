@@ -1,0 +1,2 @@
+error[config_error] (stage: config): libs/limits/src/lib.rt in library `limits` is not a regular file
+  next: Replace the link or special file with the file itself, so that the lock can record it.

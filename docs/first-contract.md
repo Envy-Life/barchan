@@ -9,7 +9,7 @@ You need a checkout of the compiler once, to install it. Your project lives else
 - **Platform:** x86-64 Linux with GNU coreutils 8.31 or later.
 - **Rust:** 1.89 or later through `rustup`. The installer adds the `x86_64-unknown-linux-musl` target.
 - **Tools:** `git`, `curl`, `tar`, `zstd`, `sha256sum` and `python3`.
-- **Memory and disk:** about 32 GiB of RAM and 25 GB of disk, 5 GB of which is the checkout. Every further project takes 2 to 5 GB.
+- **Memory and disk:** about 32 GiB of RAM and 25 GB of disk, 5 GB of which is the checkout. Every further project takes [2 to 5 GB](workspaces.md#disk-space-and-cleaning-up).
 - **Time:** the first installation on a machine bootstraps the Rattle compiler, which takes about 84 minutes on 28 cores and 4 to 6 hours on 12. The result is kept in `~/.cache/barchan/`, so later installations skip it. The rest of the installation took 13 minutes on five cores, and the first build on the machine another 13. The first build of any later project takes seconds.
 
 `scripts/setup-toolchain.sh --info` in the checkout prints these and the pinned versions.
@@ -92,7 +92,7 @@ The first build on a machine also proves Rattle's `core` library and builds the 
 - `barchan test` builds, then compares every input with `ORACLE`. It ends with `EVM tests: 13 passed, 0 failed`.
 - `barchan client-test` deploys the build to a disposable Anvil node and runs `test/*.t.sol` against it. It prints one `PASSED` line for each of the two tests.
 
-Always run the client tests with `barchan client-test`. It refuses a build that does not match your sources, before the tests and after them. It ignores the `FOUNDRY_*` variables of your shell. `foundry.toml` decides which tests run, though a `.env` beside it and `~/.foundry/foundry.toml` can still leave some out. `forge test` can't see that, so on its own it fails.
+Always run the client tests with `barchan client-test`. It refuses a build that does not match your sources, before the tests and after them. It ignores the `FOUNDRY_*` variables of your shell. `foundry.toml` decides which tests run, though [two other files can still leave some out](workspaces.md#build-and-test). `forge test` can't see that, so on its own it fails.
 
 ### What each layer establishes (and does not)
 

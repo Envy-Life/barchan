@@ -1,0 +1,6 @@
+error[lock_mismatch] (stage: config): /var/tmp/barchan-team.lZo76K/second/apps/till reads files outside its directory, but is not a member of /var/tmp/barchan-team.lZo76K/second/barchan-workspace.json
+  cause: ../../libs/limits/limits.barchan
+         ../../libs/limits/proofs/Lib.antt
+         ../../libs/limits/src/lib.rt
+  artifacts: current at /var/tmp/barchan-team.lZo76K/second/apps/till/out/till [proof: proved; the source and guard proofs of 1 Rattle item(s) are only what the build recorded and were not checked again (to check them, build into a new --out directory and compare the two); 3 program function(s) are unproved]
+  next: Add "apps/till" to `members`.
