@@ -1,0 +1,19 @@
+// Holds tokens of any kind and moves them through the library. The TokenHolder of lib-safe-erc20.sol is its peer.
+
+import { IErc20 } from "../../../lib/erc20.barchan";
+import { SafeErc20 } from "../../../lib/safe_erc20.barchan";
+
+contract TokenHolder {
+    fn pay(token: IErc20, to: address, value: uint256) external {
+        SafeErc20.transfer(token, to, value);
+    }
+
+    /// Only takes from the caller.
+    fn collect(token: IErc20, to: address, value: uint256) external {
+        SafeErc20.transfer_from(token, caller, to, value);
+    }
+
+    fn allow(token: IErc20, spender: address, value: uint256) external {
+        SafeErc20.set_allowance(token, spender, value);
+    }
+}

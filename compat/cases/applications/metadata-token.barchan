@@ -1,29 +1,13 @@
-// A reusable ERC-20 with EIP-20's optional metadata, configured entirely by its constructor. It does what the NamedToken of
-// named-token.sol does, in the same slots.
+// The library's ERC-20 with metadata, configured entirely by its constructor. It does what the NamedToken of
+// named-token.sol does, in the same slots, and adds allowances after them.
 
-abstract contract MetadataToken {
-    storage public name: string;
-    storage public symbol: string;
-    storage public totalSupply: uint256;
-    storage public balanceOf: address => uint256;
-    immutable public decimals: uint8;
+import { Erc20 } from "../../../lib/erc20.barchan";
+import { Erc20Metadata } from "../../../lib/erc20_metadata.barchan";
 
-    event Transfer(from: address indexed, to: address indexed, value: uint256);
-
-    constructor(called: string, ticker: string, digits: uint8, holder: address, supply: uint256) {
-        name = called;
-        symbol = ticker;
-        decimals = digits;
-        totalSupply = supply;
-        balanceOf[holder] = supply;
-        emit Transfer(address(0), holder, supply);
-    }
-
-    fn transfer(to: address, value: uint256) external -> bool {
-        require(to != address(0) && balanceOf[caller] >= value);
-        balanceOf[caller] -= value;
-        balanceOf[to] += value;
-        emit Transfer(caller, to, value);
-        return true;
+abstract contract MetadataToken is Erc20Metadata, Erc20 {
+    constructor(called: string, ticker: string, digits: uint8, holder: address, supply: uint256)
+        Erc20Metadata(called, ticker, digits)
+    {
+        mint_to(holder, supply);
     }
 }

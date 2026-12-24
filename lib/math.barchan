@@ -1,0 +1,13 @@
+// Integer helpers for token amounts.
+
+library Math {
+    fn min(a: uint256, b: uint256) pure -> uint256 {
+        return a < b ? a : b;
+    }
+
+    /// The least integer that is not below `a / b`. A zero `b` panics with 0x12, also for a zero `a`.
+    fn divide_up(a: uint256, b: uint256) pure -> uint256 {
+        let down = a / b;
+        return a % b == 0 ? down : down + 1;
+    }
+}

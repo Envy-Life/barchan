@@ -1,0 +1,41 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/lib-managed-supply-zero-address",
+  "title": "The library token treats the zero address and amounts of zero as the reference does",
+  "capability": "applications.managed-token",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "The rules come from managed-token.sol. No transfer names the zero address, nor does an approval, a mint or a burn, whatever the amount. But transferFrom does not look at its caller, so the zero address may move 0 with an allowance of 0, and grantMinter does not look at its account. An eth_call can come from the zero address, so each rule is tried in one. Moving 0 needs neither a balance nor an allowance and still logs. A self-transfer of b's 1000 leaves 1000 and logs once. After the owner a makes the zero address a minter, it mints 5 to b: 1005.",
+  "components": {
+    "Token": {
+      "reference": {"source": "managed-token.sol", "contract": "ManagedToken"},
+      "barchan": {"program": "../../../rattle/examples/managed_supply/contract.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Token", "from": "a", "types": "(address,address,uint256)", "args": ["@a", "@b", "1000"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@b", "1000"]}]}},
+    {"view": "Token", "from": "0x0000000000000000000000000000000000000000", "signature": "burn(uint256)", "args": ["0"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "0x0000000000000000000000000000000000000000", "signature": "transfer(address,uint256)", "args": ["@b", "0"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "0x0000000000000000000000000000000000000000", "signature": "approve(address,uint256)", "args": ["@b", "0"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "0x0000000000000000000000000000000000000000", "signature": "mint(address,uint256)", "args": ["@b", "0"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "0x0000000000000000000000000000000000000000", "signature": "grantMinter(address)", "args": ["@b"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "0x0000000000000000000000000000000000000000", "signature": "revokeMinter(address)", "args": ["@b"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "0x0000000000000000000000000000000000000000", "signature": "transferFrom(address,address,uint256)", "args": ["@b", "@c", "0"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@b", "@c", "0"]}]}},
+    {"view": "Token", "from": "0x0000000000000000000000000000000000000000", "signature": "transferFrom(address,address,uint256)", "args": ["@b", "@c", "1"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "a", "signature": "transferFrom(address,address,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@c", "0"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "a", "signature": "transferFrom(address,address,uint256)", "args": ["@b", "0x0000000000000000000000000000000000000000", "0"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "b", "signature": "transfer(address,uint256)", "args": ["0x0000000000000000000000000000000000000000", "0"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "b", "signature": "approve(address,uint256)", "args": ["0x0000000000000000000000000000000000000000", "0"], "expect": {"status": "revert"}},
+    {"view": "Token", "from": "a", "signature": "balanceOf(address)", "args": ["0x0000000000000000000000000000000000000000"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["0"]}, "logs": []}},
+    {"view": "Token", "from": "a", "signature": "allowance(address,address)", "args": ["0x0000000000000000000000000000000000000000", "0x0000000000000000000000000000000000000000"], "expect": {"status": "success", "returns": {"types": "(uint256)", "values": ["0"]}, "logs": []}},
+    {"view": "Token", "from": "a", "signature": "isMinter(address)", "args": ["0x0000000000000000000000000000000000000000"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [false]}, "logs": []}},
+    {"call": "Token", "from": "c", "signature": "transfer(address,uint256)", "args": ["@b", "0"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@c", "@b", "0"]}], "views": [{"of": "Token", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Token", "from": "c", "signature": "transferFrom(address,address,uint256)", "args": ["@b", "@b", "0"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@b", "@b", "0"]}], "views": [{"of": "Token", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["1000"]}}]}},
+    {"call": "Token", "from": "b", "signature": "transfer(address,uint256)", "args": ["@b", "1000"], "expect": {"status": "success", "returns": {"types": "(bool)", "values": [true]}, "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@b", "@b", "1000"]}], "views": [{"of": "Token", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["1000"]}}]}},
+    {"call": "Token", "from": "c", "signature": "burn(uint256)", "args": ["0"], "value": "1", "expect": {"status": "revert"}},
+    {"call": "Token", "from": "c", "signature": "burn(uint256)", "args": ["0"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["@c", "0x0000000000000000000000000000000000000000", "0"]}], "views": [{"of": "Token", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["1000"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@c"], "returns": {"types": "(uint256)", "values": ["0"]}}]}},
+    {"call": "Token", "from": "a", "signature": "grantMinter(address)", "args": ["0x0000000000000000000000000000000000000000"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Token", "event": "MinterSet(address indexed,bool)", "args": ["0x0000000000000000000000000000000000000000", true]}]}},
+    {"view": "Token", "from": "0x0000000000000000000000000000000000000000", "signature": "mint(address,uint256)", "args": ["0x0000000000000000000000000000000000000000", "0"], "expect": {"status": "revert"}},
+    {"call": "Token", "from": "0x0000000000000000000000000000000000000000", "signature": "mint(address,uint256)", "args": ["@b", "5"], "expect": {"status": "success", "output": "0x", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256)", "args": ["0x0000000000000000000000000000000000000000", "@b", "5"]}], "views": [{"of": "Token", "signature": "totalSupply()", "args": [], "returns": {"types": "(uint256)", "values": ["1005"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@b"], "returns": {"types": "(uint256)", "values": ["1005"]}}]}}
+  ]
+}

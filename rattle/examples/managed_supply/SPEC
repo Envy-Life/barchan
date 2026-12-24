@@ -1,0 +1,108 @@
+# What the token must do, for every call and every history. RFC 0033 proves the deployed bytecode against this text.
+specification ManagedSupply
+
+field supply: uint256
+field balances: address => uint256
+field allowances: address => address => uint256
+field admin: address
+field minters: address => bool
+
+event Transfer(address indexed, address indexed, uint256)
+event Approval(address indexed, address indexed, uint256)
+event MinterSet(address indexed, bool)
+
+const MAX = 2 ** 256 - 1
+
+# The balances of all 2^160 accounts add up to the supply after creation and after every call.
+invariant conserved: supply = sum balances
+
+create(owner: address, holder: address, initial: uint256) {
+  require owner != 0 && holder != 0
+  admin := owner
+  supply := initial
+  balances[holder] := initial
+  emit Transfer(0, holder, initial)
+}
+
+call totalSupply() -> (uint256) { return supply }
+call balanceOf(account: address) -> (uint256) { return balances[account] }
+call allowance(holder: address, spender: address) -> (uint256) { return allowances[holder][spender] }
+
+call transfer(to: address, value: uint256) -> (bool) {
+  require caller != 0 && to != 0
+  # The sender must hold the value, even to pay itself.
+  require balances[caller] >= value
+  balances[caller] := balances[caller] - value
+  # The supply bounds every balance, so this cannot happen. The code checks it, so the specification says so.
+  panic 0x11 unless balances[to] + value <= MAX
+  balances[to] := balances[to] + value
+  emit Transfer(caller, to, value)
+  return true
+}
+
+call approve(spender: address, value: uint256) -> (bool) {
+  require caller != 0 && spender != 0
+  allowances[caller][spender] := value
+  emit Approval(caller, spender, value)
+  return true
+}
+
+# The caller spends what `from` approved for it. The largest allowance is used up like any other.
+call transferFrom(from: address, to: address, value: uint256) -> (bool) {
+  require allowances[from][caller] >= value
+  allowances[from][caller] := allowances[from][caller] - value
+  require from != 0 && to != 0
+  require balances[from] >= value
+  balances[from] := balances[from] - value
+  panic 0x11 unless balances[to] + value <= MAX
+  balances[to] := balances[to] + value
+  emit Transfer(from, to, value)
+  return true
+}
+
+# A stored word that is no address or no `bool` makes each call that reads it revert.
+call owner() -> (address) {
+  require admin < 2 ** 160
+  return admin
+}
+
+call isMinter(account: address) -> (bool) {
+  require minters[account] <= 1
+  return minters[account]
+}
+
+# Only the owner changes who may mint.
+call grantMinter(account: address) {
+  require admin < 2 ** 160
+  require caller == admin
+  minters[account] := 1
+  emit MinterSet(account, true)
+}
+
+call revokeMinter(account: address) {
+  require admin < 2 ** 160
+  require caller == admin
+  minters[account] := 0
+  emit MinterSet(account, false)
+}
+
+# The owner may not mint unless it is a minter.
+call mint(to: address, value: uint256) {
+  require minters[caller] == 1
+  require to != 0
+  require supply + value <= MAX
+  supply := supply + value
+  panic 0x11 unless balances[to] + value <= MAX
+  balances[to] := balances[to] + value
+  emit Transfer(0, to, value)
+}
+
+# Holders burn only their own tokens.
+call burn(value: uint256) {
+  require caller != 0
+  require balances[caller] >= value
+  balances[caller] := balances[caller] - value
+  panic 0x11 unless supply >= value
+  supply := supply - value
+  emit Transfer(caller, 0, value)
+}

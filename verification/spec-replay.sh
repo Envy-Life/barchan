@@ -68,6 +68,8 @@ CONTRACT = 0x5FBDB2315678AFECB367F032D93F642F64180AA3  # The deployer's first co
 OWNER, ALICE, BOB, CAROL, DAVE = 0xA0001, 0xA11CE, 0xB0B, 0xCA401, 0xDA7E
 PEOPLE = [OWNER, ALICE, BOB, CAROL, DAVE]
 TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+APPROVAL = "0x8c5be1e5ebec7d5bd14f71427d1e84f3dd0314c0f7b2291e5b200ac8c7c3b925"
+MINTER_SET = "0x583b0aa0e528532caf4b907c11d7a8158a122fe2a6fb80cd9b09776ebea8d92d"
 BATCH_PAID = "0x9676b36934a342787decf655e0469ec8238a1a65fd4aede0389e15c65eeb615b"
 
 
@@ -542,6 +544,100 @@ def lockers(c):
     ]
 
 
+def managed_supply(c):
+    # The results follow from EIP-20 and lib/README.md: every rule reverts with empty data, a transfer to oneself needs the
+    # balance, and no allowance is unlimited.
+    def by(caller, name, *args, **kw):
+        return c.call(caller, name, *args, **kw)
+
+    def minter_set(a, allowed):
+        return log(MINTER_SET, [a], [allowed])
+
+    def hold(a):
+        return f"balances[0x{a:x}]"
+
+    def supply(n):
+        return by(DAVE, "totalSupply", want=([n], [], {}))
+
+    def balance(a, n):
+        return by(DAVE, "balanceOf", a, want=([n], [], {}))
+
+    def minter(a, allowed):
+        return by(DAVE, "isMinter", a, want=([allowed], [], {}))
+
+    def allowance(a, b, n):
+        return by(DAVE, "allowance", a, b, want=([n], [], {}))
+
+    start = [OWNER, ALICE, 1000]
+    allowed = f"allowances[0x{ALICE:x}][0x{BOB:x}]"
+    return [
+        history("minters", start, supply(1000), balance(ALICE, 1000), balance(OWNER, 0), by(DAVE, "owner", want=([OWNER], [], {})),
+                # The owner mints only after it appoints itself.
+                minter(OWNER, 0), by(OWNER, "mint", OWNER, 1, want="revert"), by(ALICE, "mint", ALICE, 0, want="revert"),
+                *[by(a, name, a, want="revert") for a in (ALICE, CONTRACT, DEPLOYER, 0) for name in ("grantMinter", "revokeMinter")],
+                by(OWNER, "grantMinter", BOB, want=([], [minter_set(BOB, 1)], {f"minters[0x{BOB:x}]": 1})), minter(BOB, 1), minter(ALICE, 0),
+                by(OWNER, "grantMinter", BOB, want=([], [minter_set(BOB, 1)], {})),
+                by(BOB, "mint", CAROL, 500, want=([], [transfer(0, CAROL, 500)], {"supply": 1500, hold(CAROL): 500})),
+                by(BOB, "mint", BOB, 7, want=([], [transfer(0, BOB, 7)], {"supply": 1507, hold(BOB): 7})),
+                by(BOB, "mint", ALICE, 0, want=([], [transfer(0, ALICE, 0)], {})),
+                by(BOB, "mint", 0, 1, want="revert"), by(BOB, "mint", 0, 0, want="revert"), supply(1507),
+                by(BOB, "grantMinter", CAROL, want="revert"), by(BOB, "revokeMinter", BOB, want="revert"),
+                by(OWNER, "revokeMinter", BOB, want=([], [minter_set(BOB, 0)], {f"minters[0x{BOB:x}]": 0})), minter(BOB, 0),
+                by(BOB, "mint", CAROL, 1, want="revert"), by(OWNER, "revokeMinter", CAROL, want=([], [minter_set(CAROL, 0)], {})),
+                by(OWNER, "grantMinter", OWNER, want=([], [minter_set(OWNER, 1)], {f"minters[0x{OWNER:x}]": 1})),
+                by(OWNER, "mint", CONTRACT, 3, want=([], [transfer(0, CONTRACT, 3)], {"supply": 1510, hold(CONTRACT): 3}))),
+        history("burning", start,
+                by(ALICE, "burn", 400, want=([], [transfer(ALICE, 0, 400)], {"supply": 600, hold(ALICE): 600})),
+                by(ALICE, "burn", 601, want="revert"), by(BOB, "burn", 1, want="revert"), by(OWNER, "burn", 1, want="revert"),
+                by(0, "burn", 0, want="revert"), by(BOB, "burn", 0, want=([], [transfer(BOB, 0, 0)], {})), supply(600),
+                by(ALICE, "burn", 600, want=([], [transfer(ALICE, 0, 600)], {"supply": 0, hold(ALICE): 0})), supply(0),
+                by(ALICE, "burn", 1, want="revert"), by(ALICE, "burn", MAX, want="revert")),
+        history("transfers", start,
+                by(ALICE, "transfer", BOB, 1001, want="revert"), by(ALICE, "transfer", 0, 1, want="revert"), by(ALICE, "transfer", 0, 0, want="revert"),
+                by(0, "transfer", BOB, 0, want="revert"), by(BOB, "transfer", ALICE, 1, want="revert"),
+                by(ALICE, "transfer", ALICE, 1000, want=([1], [transfer(ALICE, ALICE, 1000)], {})),
+                by(ALICE, "transfer", ALICE, 1001, want="revert"), balance(ALICE, 1000),
+                by(BOB, "transfer", CAROL, 0, want=([1], [transfer(BOB, CAROL, 0)], {})),
+                by(ALICE, "transfer", BOB, 300, want=([1], [transfer(ALICE, BOB, 300)], {hold(ALICE): 700, hold(BOB): 300})),
+                by(ALICE, "transfer", CONTRACT, 700, want=([1], [transfer(ALICE, CONTRACT, 700)], {hold(ALICE): 0, hold(CONTRACT): 700})),
+                supply(1000)),
+        history("allowances", start,
+                by(BOB, "transferFrom", ALICE, CAROL, 1, want="revert"),
+                by(ALICE, "approve", BOB, 60, want=([1], [log(APPROVAL, [ALICE, BOB], [60])], {allowed: 60})),
+                allowance(ALICE, BOB, 60), allowance(BOB, ALICE, 0), by(ALICE, "approve", 0, 1, want="revert"), by(0, "approve", BOB, 1, want="revert"),
+                by(BOB, "transferFrom", ALICE, CAROL, 61, want="revert"), by(CAROL, "transferFrom", ALICE, CAROL, 1, want="revert"),
+                by(ALICE, "transferFrom", ALICE, CAROL, 1, want="revert"), by(BOB, "transferFrom", ALICE, 0, 1, want="revert"),
+                by(BOB, "transferFrom", 0, CAROL, 0, want="revert"), allowance(ALICE, BOB, 60),
+                by(BOB, "transferFrom", ALICE, CAROL, 40, want=([1], [transfer(ALICE, CAROL, 40)], {allowed: 20, hold(ALICE): 960, hold(CAROL): 40})),
+                # A delegated transfer to the holder itself changes only the allowance.
+                by(BOB, "transferFrom", ALICE, ALICE, 15, want=([1], [transfer(ALICE, ALICE, 15)], {allowed: 5})),
+                # The allowance covers 961 and the balance does not: the allowance stays.
+                by(ALICE, "approve", BOB, 961), by(BOB, "transferFrom", ALICE, CAROL, 961, want="revert"), allowance(ALICE, BOB, 961),
+                by(ALICE, "approve", BOB, MAX),
+                by(BOB, "transferFrom", ALICE, BOB, 1, want=([1], [transfer(ALICE, BOB, 1)], {allowed: MAX - 1, hold(ALICE): 959, hold(BOB): 1})),
+                by(ALICE, "approve", BOB, 0, want=([1], [log(APPROVAL, [ALICE, BOB], [0])], {allowed: 0})),
+                by(BOB, "transferFrom", ALICE, CAROL, 1, want="revert"),
+                by(DAVE, "transferFrom", BOB, CAROL, 0, want=([1], [transfer(BOB, CAROL, 0)], {}))),
+        history("the largest supply", [OWNER, ALICE, MAX - 10], by(OWNER, "grantMinter", BOB),
+                # A mint above the limit is refused by a rule, so it has no panic code.
+                by(BOB, "mint", CAROL, 11, want="revert"), by(BOB, "mint", ALICE, MAX, want="revert"),
+                by(BOB, "mint", CAROL, 10, want=([], [transfer(0, CAROL, 10)], {"supply": MAX, hold(CAROL): 10})),
+                by(BOB, "mint", CAROL, 1, want="revert"), by(BOB, "mint", CAROL, 0, want=([], [transfer(0, CAROL, 0)], {})),
+                by(CAROL, "burn", 5, want=([], [transfer(CAROL, 0, 5)], {"supply": MAX - 5, hold(CAROL): 5})),
+                by(BOB, "mint", ALICE, 6, want="revert"),
+                by(BOB, "mint", ALICE, 5, want=([], [transfer(0, ALICE, 5)], {"supply": MAX, hold(ALICE): MAX - 5})),
+                by(ALICE, "transfer", ALICE, MAX - 5, want=([1], [transfer(ALICE, ALICE, MAX - 5)], {})),
+                by(CAROL, "transfer", ALICE, 5, want=([1], [transfer(CAROL, ALICE, 5)], {hold(CAROL): 0, hold(ALICE): MAX})),
+                by(ALICE, "burn", MAX, want=([], [transfer(ALICE, 0, MAX)], {"supply": 0, hold(ALICE): 0}))),
+        history("the largest first supply", [OWNER, ALICE, MAX], supply(MAX), balance(ALICE, MAX)),
+        history("no first supply", [OWNER, ALICE, 0], supply(0), balance(ALICE, 0)),
+        history("the owner is the holder", [OWNER, OWNER, 5], balance(OWNER, 5), minter(OWNER, 0)),
+        history("no owner", [0, ALICE, 1]), history("no holder", [OWNER, 0, 1]), history("no holder and no supply", [OWNER, 0, 0]),
+        history("a wide owner", [WIDE + OWNER, ALICE, 1]), history("a wide holder", [OWNER, WIDE + ALICE, 1]),
+        history("a missing byte", start, short=1), history("creation with value", start, value=1),
+    ]
+
+
 # ---- Generated histories ----
 
 
@@ -602,6 +698,24 @@ def any_call(name, r, c, top):
                          c.call(warden, "freeze", 0), c.call(warden, "appoint", r.choice([OWNER, OWNER, someone(r)])),
                          c.call(BOB, "balanceOf", someone(r)), c.call(BOB, "allowance", few(), few()), c.call(BOB, "state"),
                          c.call(BOB, "totalSupply")])
+    if name == "managed_supply":
+        roll = r.random()
+        few = lambda: r.choice(PEOPLE[:4])
+        owner = OWNER if r.random() < 0.8 else few()
+        if roll < 0.2:
+            return c.call(few(), "transfer", few() if r.random() < 0.8 else someone(r), amount(r, top) % 2**256)
+        if roll < 0.4:
+            return c.call(few(), "transferFrom", few(), few() if r.random() < 0.9 else someone(r), amount(r, top // 4) % 2**256)
+        if roll < 0.55:
+            return c.call(few(), "approve", few() if r.random() < 0.9 else someone(r), r.choice([MAX, amount(r, top) % 2**256]))
+        if roll < 0.7:
+            return c.call(few(), "mint", someone(r), amount(r, top) % 2**256)
+        if roll < 0.8:
+            return c.call(few(), "burn", amount(r, top // 4) % 2**256)
+        if roll < 0.9:
+            return c.call(owner, r.choice(["grantMinter", "grantMinter", "revokeMinter"]), few() if r.random() < 0.9 else someone(r))
+        return r.choice([c.call(BOB, "balanceOf", someone(r)), c.call(BOB, "allowance", few(), few()), c.call(BOB, "isMinter", few()),
+                         c.call(BOB, "owner"), c.call(BOB, "totalSupply")])
     if name == "postage":
         prefix = letters(r.choice(["00", "10", "3z", "4 ", "ZZ"])) if r.random() < 0.6 else r.getrandbits(16) << 240
         parcel = (r.randint(0, 2), r.choice([r.randint(1, 60), r.randint(400, 600), r.randint(1, 30000), r.randint(1, 1000001), r.getrandbits(32)]), prefix)
@@ -673,7 +787,7 @@ def generated(name, r, c, count):
         top = r.choice([10, 100, 1000, 10**18, 2**255])
         args = {"batch": [OWNER, top], "batch_alt": [OWNER, CAROL, top // 100 + 1, r.choice([MAX, top // 4 + 2])],
                 "allowance_token": [OWNER, top, ALICE, r.randint(0, 50)], "tariff": [], "postage": [], "box_office": [],
-                "stake_ledger": [OWNER, CAROL], "lockers": [OWNER],
+                "stake_ledger": [OWNER, CAROL], "lockers": [OWNER], "managed_supply": [OWNER, ALICE, top],
                 "guild_token": [OWNER, *[r.choice(PEOPLE) for _ in range(3)], top // 10]}[name]
         calls = [any_call(name, r, c, top) for _ in range(40)]
         out.append(history(f"generated {i}", args, *[spoil(r, x) if r.random() < 0.12 else x for x in calls]))
@@ -681,10 +795,11 @@ def generated(name, r, c, count):
 
 
 SCENARIOS = {"batch": batch, "batch_alt": batch_alt, "allowance_token": allowance_token, "tariff": tariff,
-             "guild_token": guild_token, "postage": postage, "box_office": box_office, "stake_ledger": stake_ledger, "lockers": lockers}
+             "guild_token": guild_token, "postage": postage, "box_office": box_office, "stake_ledger": stake_ledger, "lockers": lockers,
+             "managed_supply": managed_supply}
 START = {"batch": [OWNER, 100], "batch_alt": [OWNER, CAROL, 1, MAX], "allowance_token": [OWNER, 10, ALICE, 5], "tariff": [],
          "guild_token": [OWNER, ALICE, BOB, CAROL, 10], "postage": [], "box_office": [],
-         "stake_ledger": [OWNER, CAROL], "lockers": [OWNER]}
+         "stake_ledger": [OWNER, CAROL], "lockers": [OWNER], "managed_supply": [OWNER, ALICE, 10]}
 
 
 def scenarios(name, build, seed, count):
@@ -821,7 +936,7 @@ def check_by_hand(histories, model):
 PARTIAL = {"create", "pay", "setOwner", "setOperator", "approve", "transfer", "transferFrom", "quote", "surcharge",
            "mint", "burn", "freeze", "appoint", "insure", "settle", "cooling", "discount",
            "party", "takings", "share", "grant", "pause", "deposit", "withdraw", "bond", "unbond", "slash", "rent", "extend", "release",
-           "instalments", "card"}
+           "instalments", "card", "grantMinter", "revokeMinter"}
 # Of those, the ones that never reject one in a given contract.
 TOTAL = {"guild_token": {"approve"}, "lockers": set()}
 
@@ -873,6 +988,13 @@ CONTROLS = {
         ("loses the fee when a rental is extended", "later * 2 ** 32 + word % 2 ** 32", "later * 2 ** 32", "storage"),
         ("rounds down", "low(256, quot(whole, parts))", "low(256, whole / parts)", "data"),
         ("charges another account", "accounts[renter][RENT] := low", "accounts[caller][RENT] := low", "storage"),
+    ],
+    "managed_supply": [
+        ("mints without raising the supply", "supply := supply + value", "supply := supply + 0", "storage"),
+        ("lets the owner mint", "require minters[caller] == 1", "require minters[caller] == 1 || caller == admin", "outcome"),
+        ("keeps the largest allowance", "allowances[from][caller] := allowances[from][caller] - value",
+         "allowances[from][caller] := allowances[from][caller] == MAX ? MAX : allowances[from][caller] - value", "storage"),
+        ("logs a burn as a mint", "emit Transfer(caller, 0, value)", "emit Transfer(0, caller, value)", "logs"),
     ],
     "postage": [
         ("puts the islands in the outer zone", "prefix == ISLANDS ? 3 : 2", "prefix == ISLANDS ? 2 : 2", "data"),
