@@ -13,7 +13,7 @@
     },
     "Vault": {
       "reference": {"source": "vault.sol", "contract": "Vault"},
-      "barchan": {"program": "vault.barchan"}
+      "barchan": {"program": "../../../rattle/examples/share_vault/contract.barchan"}
     }
   },
   "steps": [

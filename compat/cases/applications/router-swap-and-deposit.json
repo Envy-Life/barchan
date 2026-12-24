@@ -21,11 +21,11 @@
     },
     "Vault": {
       "reference": {"source": "vault.sol", "contract": "Vault"},
-      "barchan": {"program": "vault.barchan"}
+      "barchan": {"program": "../../../rattle/examples/share_vault/contract.barchan"}
     },
     "Router": {
       "reference": {"source": "router.sol", "contract": "Router"},
-      "barchan": {"program": "router.barchan"}
+      "barchan": {"program": "../../../rattle/examples/vault_router/contract.barchan"}
     }
   },
   "steps": [

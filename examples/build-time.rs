@@ -26,7 +26,7 @@ const CRATES: [(&str, &str); 3] = [
     ("vault", "tests/fixtures/vault/real-vault.txt"),
 ];
 const PROGRAMS: [&str; 2] =
-    ["compat/cases/applications/vault.barchan", "rattle/examples/stake_ledger/contract.barchan"];
+    ["rattle/examples/share_vault/contract.barchan", "rattle/examples/stake_ledger/contract.barchan"];
 
 /// Lowers a source, whose Yul is for `profile`, to the name of its object and its Yul.
 type Lower = Box<dyn Fn(Profile) -> Result<(String, String)>>;

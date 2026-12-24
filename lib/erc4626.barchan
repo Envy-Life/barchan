@@ -1,0 +1,184 @@
+// ERC-4626 (EIP-4626). A vault holds one asset, and its shares are an ERC-20.
+//
+// Every conversion rounds against the caller. The vault counts what it holds, so a transfer straight to it raises
+// the price of a share for all holders. While few shares exist, that can also round a later deposit down by a lot, and
+// someone can do it between a depositor's look at `previewDeposit` and the deposit. The vault has no minimum: deposit
+// through a contract that checks the shares it got, and seed a new vault before others use it.
+//
+// If the assets are lost while shares remain, `previewMint` is 0, so shares cost nothing until assets come back.
+
+import { Erc20, IErc20 } from "erc20.barchan";
+import { Math } from "math.barchan";
+
+interface IErc4626 is IErc20 {
+    event Deposit(sender: address indexed, owner: address indexed, assets: uint256, shares: uint256);
+    event Withdraw(
+        sender: address indexed, receiver: address indexed, owner: address indexed, assets: uint256, shares: uint256
+    );
+
+    fn asset() external view -> address;
+    fn totalAssets() external view -> uint256;
+    fn convertToShares(assets: uint256) external view -> uint256;
+    fn convertToAssets(shares: uint256) external view -> uint256;
+    fn maxDeposit(receiver: address) external view -> uint256;
+    fn maxMint(receiver: address) external view -> uint256;
+    fn maxWithdraw(owner: address) external view -> uint256;
+    fn maxRedeem(owner: address) external view -> uint256;
+    fn previewDeposit(assets: uint256) external view -> uint256;
+    fn previewMint(shares: uint256) external view -> uint256;
+    fn previewWithdraw(assets: uint256) external view -> uint256;
+    fn previewRedeem(shares: uint256) external view -> uint256;
+    fn deposit(assets: uint256, receiver: address) external -> uint256;
+    fn mint(shares: uint256, receiver: address) external -> uint256;
+    fn withdraw(assets: uint256, receiver: address, owner: address) external -> uint256;
+    fn redeem(shares: uint256, receiver: address, owner: address) external -> uint256;
+}
+
+/// Conversions at `total` assets for `supply` shares. Without shares, one asset is one share.
+library Rate {
+    fn shares_down(assets: uint256, supply: uint256, total: uint256) pure -> uint256 {
+        return supply == 0 ? assets : assets * supply / total;
+    }
+
+    fn shares_up(assets: uint256, supply: uint256, total: uint256) pure -> uint256 {
+        return supply == 0 ? assets : up(assets * supply, total);
+    }
+
+    fn assets_down(shares: uint256, supply: uint256, total: uint256) pure -> uint256 {
+        return supply == 0 ? shares : shares * total / supply;
+    }
+
+    fn assets_up(shares: uint256, supply: uint256, total: uint256) pure -> uint256 {
+        return supply == 0 ? shares : up(shares * total, supply);
+    }
+
+    /// Nothing costs nothing, even in a vault that has lost all its assets.
+    fn up(a: uint256, b: uint256) private pure -> uint256 {
+        return a == 0 ? 0 : Math.divide_up(a, b);
+    }
+}
+
+/// Uses the three slots of `Erc20`. The asset and the limit are immutable.
+abstract contract Erc4626 is Erc20, IErc4626 {
+    immutable public asset: address;
+    immutable public shareCap: uint256;
+
+    constructor(asset_: address, shareCap_: uint256) {
+        asset = asset_;
+        shareCap = shareCap_;
+    }
+
+    fn totalAssets() public view virtual -> uint256 {
+        return IErc20(asset).balanceOf(this);
+    }
+
+    fn convertToShares(assets: uint256) public view -> uint256 {
+        let (supply, total) = totals();
+        return Rate.shares_down(assets, supply, total);
+    }
+
+    fn convertToAssets(shares: uint256) public view -> uint256 {
+        let (supply, total) = totals();
+        return Rate.assets_down(shares, supply, total);
+    }
+
+    // EIP-4626 wants a maximum that never reverts and that the call then accepts. It may be too low, but not too high.
+
+    fn maxMint(receiver: address) public view virtual -> uint256 {
+        let supply = totalSupply();
+        let (_, total) = totals();
+        let room = supply < shareCap ? shareCap - supply : 0;
+        // More would overflow in `previewMint`.
+        return total == 0 ? room : Math.min(room, uint256.max / total);
+    }
+
+    fn maxDeposit(receiver: address) public view virtual -> uint256 {
+        let (supply, total) = totals();
+        let assets = Rate.assets_down(maxMint(receiver), supply, total);
+        // Too little for one share is refused, and without assets nothing says what a share costs.
+        return assets == 0 || Rate.shares_down(assets, supply, total) == 0 ? 0 : assets;
+    }
+
+    fn maxRedeem(owner: address) public view virtual -> uint256 {
+        let (supply, total) = totals();
+        let shares = total == 0 ? balanceOf(owner) : Math.min(balanceOf(owner), uint256.max / total);
+        return Rate.assets_down(shares, supply, total) == 0 ? 0 : shares;
+    }
+
+    fn maxWithdraw(owner: address) public view virtual -> uint256 {
+        let (supply, total) = totals();
+        return Rate.assets_down(maxRedeem(owner), supply, total);
+    }
+
+    fn previewDeposit(assets: uint256) public view virtual -> uint256 {
+        return convertToShares(assets);
+    }
+
+    fn previewMint(shares: uint256) public view virtual -> uint256 {
+        let (supply, total) = totals();
+        return Rate.assets_up(shares, supply, total);
+    }
+
+    fn previewWithdraw(assets: uint256) public view virtual -> uint256 {
+        let (supply, total) = totals();
+        return Rate.shares_up(assets, supply, total);
+    }
+
+    fn previewRedeem(shares: uint256) public view virtual -> uint256 {
+        return convertToAssets(shares);
+    }
+
+    fn deposit(assets: uint256, receiver: address) external -> uint256 {
+        let shares = previewDeposit(assets);
+        enter(assets, shares, receiver);
+        return shares;
+    }
+
+    fn mint(shares: uint256, receiver: address) external -> uint256 {
+        let assets = previewMint(shares);
+        enter(assets, shares, receiver);
+        return assets;
+    }
+
+    fn withdraw(assets: uint256, receiver: address, owner: address) external -> uint256 {
+        let shares = previewWithdraw(assets);
+        leave(assets, shares, receiver, owner);
+        return shares;
+    }
+
+    fn redeem(shares: uint256, receiver: address, owner: address) external -> uint256 {
+        let assets = previewRedeem(shares);
+        leave(assets, shares, receiver, owner);
+        return assets;
+    }
+
+    /// Pulls the assets from the caller, then mints. An override can add a rule for every deposit.
+    ///
+    /// The asset must answer `true`. If it can call back, it sees a vault that has the assets but not yet the shares.
+    fn enter(assets: uint256, shares: uint256, receiver: address) internal virtual {
+        require(shares != 0 && receiver != address(0));
+        require(IErc20(asset).transferFrom(caller, this, assets));
+        let supply = totalSupply() + shares;
+        mint_to(receiver, shares);
+        emit Deposit(caller, receiver, assets, shares);
+        require(supply <= shareCap);
+    }
+
+    /// Burns the shares, then pays, so an asset that calls back cannot redeem them twice. It does see the vault with
+    /// fewer shares and all its assets, so a share looks worth more than it is.
+    fn leave(assets: uint256, shares: uint256, receiver: address, owner: address) internal virtual {
+        require(assets != 0);
+        if caller != owner {
+            spend_allowance(owner, caller, shares);
+        }
+        burn_from(owner, shares);
+        require(IErc20(asset).transfer(receiver, assets));
+        emit Withdraw(caller, receiver, owner, assets, shares);
+    }
+
+    /// The shares and the assets. Without shares the assets do not matter, and the vault does not ask for them.
+    fn totals() private view -> (uint256, uint256) {
+        let supply = totalSupply();
+        return (supply, supply == 0 ? 0 : totalAssets());
+    }
+}

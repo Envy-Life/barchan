@@ -1,0 +1,34 @@
+// The vault router, except that it goes on when the vault refuses the deposit. The caller pays and gets no shares.
+
+import { IErc20 } from "../../../../lib/erc20.barchan";
+import { IErc4626 } from "../../../../lib/erc4626.barchan";
+
+interface IPool {
+    fn tokenX() external view -> address;
+    fn tokenY() external view -> address;
+    fn swapXForY(amountIn: uint256, minOut: uint256) external -> uint256;
+}
+
+contract CarelessRouter {
+    event Routed(
+        caller_: address indexed, receiver: address indexed, paid: uint256, bought: uint256, shares: uint256
+    );
+
+    fn swapAndDeposit(pool: IPool, vault: IErc4626, amountIn: uint256, minOut: uint256, receiver: address)
+        external
+        -> uint256
+    {
+        let input = IErc20(pool.tokenX());
+        let output = IErc20(pool.tokenY());
+        require(input.transferFrom(caller, this, amountIn));
+        require(input.approve(address(pool), amountIn));
+        let bought = pool.swapXForY(amountIn, minOut);
+        require(output.approve(address(vault), bought));
+        let mut shares: uint256 = 0;
+        try vault.deposit(bought, receiver) -> (minted) {
+            shares = minted;
+        } catch {}
+        emit Routed(caller, receiver, amountIn, bought, shares);
+        return shares;
+    }
+}

@@ -1,0 +1,11 @@
+// The share vault, except that a redemption rounds up: one asset too many unless the quotient is exact.
+
+import { Erc4626, Rate } from "../../../../lib/erc4626.barchan";
+
+contract GenerousVault is Erc4626 {
+    constructor(asset_: address, shareCap_: uint256) Erc4626(asset_, shareCap_) {}
+
+    fn previewRedeem(shares: uint256) public view override -> uint256 {
+        return Rate.assets_up(shares, totalSupply(), totalAssets());
+    }
+}

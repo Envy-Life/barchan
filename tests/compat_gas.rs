@@ -56,32 +56,34 @@ fn a_step_that_is_not_the_named_one_has_no_gas() {
 #[test]
 #[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
 fn work_left_out_is_refused() {
-    let from = repo("compat/cases/applications");
     for (change, to) in [
-        ("        emit Transfer(address(0), receiver, shares);\n", ""),
-        ("        balanceOf[receiver] += shares;\n", ""),
+        ("        emit Transfer(address(0), to, value);\n", ""),
+        ("        supply += value;\n        balances[to] += value;\n", "        supply += value;\n"),
         // Unchanged, so the copied suite itself is sound.
         ("", ""),
     ] {
         let tmp = TempDir::new().unwrap();
-        // The case names a fixture and an example by paths beside the suite.
-        let dir = tmp.path().join("compat/cases/applications");
-        for at in ["compat/cases/applications", "compat/inventory", "tests/fixtures/token", "rattle/examples/token"] {
-            fs::create_dir_all(tmp.path().join(at)).unwrap();
-        }
-        for file in ["erc4626-deposit-redeem.json", "vault.sol", "vault.barchan"] {
-            fs::copy(from.join(file), dir.join(file)).unwrap();
-        }
+        fs::create_dir_all(tmp.path().join("compat/inventory")).unwrap();
+        // The case names a fixture and two examples by paths beside the suite, and the vault imports the library.
         for file in [
+            "compat/cases/applications/erc4626-deposit-redeem.json",
+            "compat/cases/applications/vault.sol",
+            "rattle/examples/share_vault/contract.barchan",
+            "lib/erc4626.barchan",
+            "lib/erc20.barchan",
+            "lib/math.barchan",
             "tests/fixtures/token/ReferenceToken.sol",
             "tests/fixtures/token/real-token.txt",
             "rattle/examples/token/CONTRACT",
         ] {
-            fs::copy(repo(file), tmp.path().join(file)).unwrap();
+            let to = tmp.path().join(file);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            fs::copy(repo(file), to).unwrap();
         }
-        let program = fs::read_to_string(dir.join("vault.barchan")).unwrap();
+        let shares = tmp.path().join("lib/erc20.barchan");
+        let program = fs::read_to_string(&shares).unwrap();
         assert!(program.contains(change), "{change}");
-        fs::write(dir.join("vault.barchan"), program.replacen(change, to, 1)).unwrap();
+        fs::write(shares, program.replacen(change, to, 1)).unwrap();
         let measured = one(tmp.path().join("compat"), &tmp, &[DEPOSIT]).remove(0);
         if change.is_empty() {
             measured.expect("the unchanged vault");
