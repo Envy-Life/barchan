@@ -1,0 +1,10 @@
+//! Flat fees.
+
+/// Adds the flat fee of 5.
+#[total]
+pub fn scale(amount: u16) -> u16
+    requires { amount < 100 }
+    ensures { result ≡ amount + 5 }
+{
+    amount + 5
+}

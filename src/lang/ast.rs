@@ -50,6 +50,29 @@ pub enum Decl {
     Contract(Contract),
 }
 
+impl Decl {
+    pub fn name(&self) -> &Name {
+        self.name_and_span().0
+    }
+
+    pub fn span(&self) -> Span {
+        self.name_and_span().1
+    }
+
+    fn name_and_span(&self) -> (&Name, Span) {
+        match self {
+            Decl::Const(d) => (&d.name, d.span),
+            Decl::Struct(d) => (&d.name, d.span),
+            Decl::Enum(d) => (&d.name, d.span),
+            Decl::Fn(d) => (&d.name, d.span),
+            Decl::Item(d) => (&d.name, d.span),
+            Decl::Error(d) => (&d.name, d.span),
+            Decl::Library(d) => (&d.name, d.span),
+            Decl::Contract(d) => (&d.name, d.span),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Const {
     pub name: Name,

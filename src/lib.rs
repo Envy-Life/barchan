@@ -21,7 +21,8 @@
 //! `sourcemap` leads each instruction to its source. `foundry` writes that for Solidity tools, and `debug` explains a
 //! failing execution with it.
 //!
-//! `syntax` reads Rattle source with spans for tools that point at it: `format` lays out source files, and `blame` ties a failed proof goal to the author's clause and expression. `word` and `address` hold shared value helpers. `main.rs` orchestrates the CLI.
+//! `syntax` reads Rattle source with spans for tools that point at it: `format` lays out source files, `lsp` serves
+//! editors, and `blame` ties a failed proof goal to the author's clause and expression. `word` and `address` hold shared value helpers. `main.rs` orchestrates the CLI.
 
 pub mod address;
 pub mod artifacts;
@@ -43,6 +44,7 @@ pub mod inputs;
 pub mod lang;
 pub mod layout;
 pub mod legacy;
+pub mod lsp;
 pub mod mir;
 pub mod oracle;
 pub mod project;

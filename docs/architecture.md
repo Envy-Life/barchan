@@ -87,6 +87,7 @@ A failed build never replaces the last good `out/<crate>`: publication happens o
 | Program syntax or a typing rule | [`docs/language.md`](language.md), then `lang::syntax` or `lang::check` | `tests/lang_check.rs`, compared with solc where Solidity has the rule | — |
 | Program semantics | [`docs/language.md`](language.md), then both `lang::yul` and `lang::interp` | `tests/lang_yul.rs`, `tests/lang_interp.rs`, `tests/lang_diff.rs` | a paired case in `tests/fixtures/lang/` |
 | A layout rule | `format` for all files; `lang::format`, `declare::format`, or Rattle's own formatter | `tests/format.rs` on every file of the repository | — |
+| What an editor shows | `lsp`: `names`, `queries`, `checks` and `findings` for `.rt` and `CONTRACT`; `programs` and `program` for `.barchan`, over `lang::analysis` | `tests/lsp.rs`, `tests/lsp_programs.rs` and `tests/lang_analysis.rs` | — |
 | A plan rule (any spelling) | `contract` | `tests/contract.rs` | a changed `EVM.json` in the test |
 | A MIR construct | `mir::export`, `mir::validate` | `tests/translator.rs`, `tests/arithmetic.rs`, `tests/word_math.rs` | a **real** export under `tests/fixtures/`, with provenance in its README |
 | Word arithmetic of the optimized profile | [`codegen::optimize`](../src/codegen/optimize/mod.rs), whose documentation holds the soundness argument | `tests/optimize.rs`, then `scripts/diff-campaign.sh <dir> --profile optimized` | every example |

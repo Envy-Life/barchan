@@ -1,0 +1,53 @@
+{
+  "name": "Barchan CONTRACT",
+  "scopeName": "source.barchan-contract",
+  "patterns": [
+    {
+      "name": "comment.line.number-sign.barchan-contract",
+      "match": "#.*$"
+    },
+    {
+      "match": "\\b(pure|view|nonpayable|item)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.barchan-contract"
+        },
+        "2": {
+          "name": "entity.name.function.barchan-contract"
+        }
+      }
+    },
+    {
+      "name": "storage.type.barchan-contract",
+      "match": "\\b(item|extern|storage|event|constructor|pure|view|nonpayable|let)\\b"
+    },
+    {
+      "name": "keyword.control.barchan-contract",
+      "match": "\\b(if|else|require|emit|return)\\b"
+    },
+    {
+      "name": "storage.modifier.barchan-contract",
+      "match": "\\b(indexed)\\b"
+    },
+    {
+      "name": "storage.type.barchan-contract",
+      "match": "\\b(uint256|uint64|bool|address)\\b"
+    },
+    {
+      "name": "support.function.barchan-contract",
+      "match": "\\b(iszero|divmod)\\b"
+    },
+    {
+      "name": "constant.language.barchan-contract",
+      "match": "\\b(true|false)\\b"
+    },
+    {
+      "name": "variable.language.barchan-contract",
+      "match": "\\b(caller|this)\\b"
+    },
+    {
+      "name": "constant.numeric.barchan-contract",
+      "match": "\\b(0x[0-9a-fA-F_]+|[0-9][0-9_]*(e[0-9]+)?)"
+    }
+  ]
+}

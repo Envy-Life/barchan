@@ -1,6 +1,8 @@
 //! Every declaration of a program, and what each name means in each place.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use crate::lang::ast::{self, ContractKind, Decl, FieldKind, Name, Visibility};
 use crate::lang::load::Loaded;
@@ -73,6 +75,24 @@ impl Members<'_> {
     }
 }
 
+/// What an editor asks about the names in the source. The checker fills this in as it goes and never reads it.
+#[derive(Debug, Default)]
+pub struct Names {
+    /// The declared name that each used name means.
+    pub uses: RefCell<HashMap<Span, Span>>,
+    /// The used names that mean nothing.
+    pub unknown: RefCell<HashSet<Span>>,
+    /// The type of each local, by its declared name.
+    pub locals: RefCell<HashMap<Span, LocalType>>,
+}
+
+/// A local's type as the source spells it, and the name of the struct, enum or contract that it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalType {
+    pub shown: String,
+    pub declared: Option<Span>,
+}
+
 /// `overload` says that both declarations are functions of the same parameter types.
 pub fn duplicate(name: &Name, other: Span, overload: bool) -> Diag {
     let why = if overload { " with these parameter types" } else { "" };
@@ -106,11 +126,13 @@ pub struct Decls<'a> {
     item_ids: HashMap<&'a str, usize>,
     /// Each file's path, for messages.
     paths: Vec<&'a str>,
+    pub names: Rc<Names>,
 }
 
 impl<'a> Decls<'a> {
-    pub fn collect(loaded: &'a Loaded) -> Result<Self, Diag> {
-        let mut d = Decls { paths: loaded.sources.files.iter().map(|f| f.path.as_str()).collect(), ..Decls::default() };
+    pub fn collect(loaded: &'a Loaded, names: Rc<Names>) -> Result<Self, Diag> {
+        let paths = loaded.sources.files.iter().map(|f| f.path.as_str()).collect();
+        let mut d = Decls { paths, names, ..Decls::default() };
         let mut defined = vec![];
         for (file, parsed) in loaded.files.iter().enumerate() {
             let mut list = vec![];
@@ -126,6 +148,8 @@ impl<'a> Decls<'a> {
                 for name in &import.names {
                     let sym = d.imported(&name.name, target, &defined[target], &loaded.files[target])?;
                     let local = name.alias.as_ref().unwrap_or(&name.name);
+                    d.note(&name.name, sym);
+                    d.note(local, sym);
                     match scope.insert(&local.text, (sym, local.span)) {
                         Some((other, span)) if other != sym && !both_functions(other, sym) => {
                             return Err(duplicate(local, span, false));
@@ -278,6 +302,7 @@ impl<'a> Decls<'a> {
             }
             return Ok(sym);
         }
+        self.note_unknown(name);
         let names = file.imports.iter().flat_map(|i| &i.names);
         let reexport = names.map(|n| n.alias.as_ref().unwrap_or(&n.name)).find(|n| n.text == name.text);
         Err(match reexport {
@@ -303,6 +328,26 @@ impl<'a> Decls<'a> {
             Sym::Event(i) => &self.events[i].ast.name,
             Sym::Error(i) => &self.errors[i].ast.name,
         }
+    }
+
+    /// Records that `used` means `sym`. A later record replaces an earlier one, as when a call chooses an overload.
+    pub fn note(&self, used: &Name, sym: Sym) {
+        self.names.uses.borrow_mut().insert(used.span, self.name(sym).span);
+    }
+
+    pub fn note_unknown(&self, used: &Name) {
+        self.names.unknown.borrow_mut().insert(used.span);
+    }
+
+    /// The error for a name that means nothing where it stands.
+    pub fn unknown(&self, name: &Name) -> Diag {
+        self.note_unknown(name);
+        let hint = match name.text.as_str() {
+            "type" => "; write `uint8.max`, `C.creationCode` or a function's `.selector`",
+            "selfdestruct" => "; a contract cannot destroy itself",
+            _ => "",
+        };
+        Diag::new(name.span, format!("unknown name `{}`{hint}", name.text))
     }
 
     pub fn owner(&self, sym: Sym) -> Owner {
@@ -356,10 +401,13 @@ impl<'a> Decls<'a> {
     /// The contract named at the file level of `file`.
     pub fn contract(&self, file: usize, name: &Name) -> Result<usize, Diag> {
         match self.in_file(file, &name.text) {
-            Some((Sym::Contract(c), _)) => Ok(c),
+            Some((sym @ Sym::Contract(c), _)) => {
+                self.note(name, sym);
+                Ok(c)
+            }
             Some((sym, _)) => Err(Diag::new(name.span, format!("`{}` is not a contract", name.text))
                 .note(self.name(sym).span, format!("it is {}", self.kind(sym)))),
-            None => Err(unknown(name)),
+            None => Err(self.unknown(name)),
         }
     }
 
@@ -413,13 +461,4 @@ fn same_word_type(a: &ast::TypeKind, b: &ast::TypeKind) -> bool {
         // An item takes no other type.
         _ => false,
     }
-}
-
-pub fn unknown(name: &Name) -> Diag {
-    let hint = match name.text.as_str() {
-        "type" => "; write `uint8.max`, `C.creationCode` or a function's `.selector`",
-        "selfdestruct" => "; a contract cannot destroy itself",
-        _ => "",
-    };
-    Diag::new(name.span, format!("unknown name `{}`{hint}", name.text))
 }

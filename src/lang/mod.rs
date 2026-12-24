@@ -6,10 +6,13 @@
 //! 2. `check` resolves names, types and inheritance into an `ir::Program`.
 //! 3. `yul` lowers the program, with the proved functions of a MIR export, to one Yul object.
 //!
+//! `analysis` runs the first two on unfinished text, for editors.
+//!
 //! `interp` runs an `ir::Program` on the host. It shares no arithmetic with `yul`, so the two check each other.
 
 use std::thread;
 
+pub mod analysis;
 pub mod ast;
 pub mod check;
 mod format;

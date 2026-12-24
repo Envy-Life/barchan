@@ -12,7 +12,7 @@ use crate::lang::source::{Diag, Span};
 use super::body::Body;
 use super::call::Target;
 use super::contracts::Lineage;
-use super::decls::{Decls, Home, Owner, Sym, duplicate, unknown};
+use super::decls::{Decls, Home, Owner, Sym, duplicate};
 
 /// The most elements in one array.
 pub const MAX_ELEMENTS: usize = 1024;
@@ -377,6 +377,7 @@ impl<'a> Cx<'a> {
     /// Like `lookup`, with an error that says why the name cannot be used.
     pub fn resolve(&self, home: Home, name: &Name) -> Result<Sym, Diag> {
         if let Some(sym) = self.lookup(home, &name.text) {
+            self.decls.note(name, sym);
             return Ok(sym);
         }
         if let Owner::Contract(c) = home.owner
@@ -384,7 +385,7 @@ impl<'a> Cx<'a> {
         {
             return Err(self.decls.inaccessible(name, sym));
         }
-        Err(unknown(name))
+        Err(self.decls.unknown(name))
     }
 
     /// Resolves `base.name`, where `base` is a library or contract.
@@ -399,10 +400,14 @@ impl<'a> Cx<'a> {
         let base_name = self.decls.name(base);
         // Some functions of the name may be private, and others not.
         if let (Some(Sym::Fn(_)), Some(&f)) = (found, self.functions_of(home, base, &name.text).first()) {
+            self.decls.note(name, Sym::Fn(f));
             return Ok(Sym::Fn(f));
         }
         match found {
-            Some(&sym) if inside || !self.decls.is_private(sym) => Ok(sym),
+            Some(&sym) if inside || !self.decls.is_private(sym) => {
+                self.decls.note(name, sym);
+                Ok(sym)
+            }
             Some(&sym) => Err(self.decls.inaccessible(name, sym)),
             None => {
                 if let Sym::Contract(c) = base
@@ -410,6 +415,7 @@ impl<'a> Cx<'a> {
                 {
                     return Err(self.decls.inaccessible(name, sym));
                 }
+                self.decls.note_unknown(name);
                 Err(Diag::new(name.span, format!("`{}` has no member `{}`", base_name.text, name.text))
                     .note(base_name.span, format!("`{}` is declared here", base_name.text)))
             }
@@ -420,6 +426,17 @@ impl<'a> Cx<'a> {
     pub fn hidden(&self, contract: usize, name: &str) -> Option<Sym> {
         let mut bases = self.lineages[contract].linear[1..].iter();
         bases.find_map(|b| self.decls.contract_members[*b].by_name.get(name).copied())
+    }
+
+    /// The declared name of a struct, enum or contract type.
+    pub fn type_name(&self, ty: &Ty) -> Option<Span> {
+        let sym = match ty {
+            Ty::Struct(i) => Sym::Struct(*i),
+            Ty::Enum(i) => Sym::Enum(*i),
+            Ty::Contract(i) => Sym::Contract(*i),
+            _ => return None,
+        };
+        Some(self.decls.name(sym).span)
     }
 
     /// The type as the source spells it.

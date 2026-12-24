@@ -1,0 +1,80 @@
+{
+  "name": "Rattle",
+  "scopeName": "source.rattle",
+  "patterns": [
+    {
+      "name": "comment.line.documentation.rattle",
+      "match": "///.*$"
+    },
+    {
+      "name": "comment.line.double-slash.rattle",
+      "match": "//.*$"
+    },
+    {
+      "name": "comment.block.rattle",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    {
+      "name": "string.quoted.double.rattle",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape.rattle",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.rattle"
+        },
+        "2": {
+          "name": "entity.name.function.rattle"
+        }
+      }
+    },
+    {
+      "match": "\\b(mod|struct|enum|trait|type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.rattle"
+        },
+        "2": {
+          "name": "entity.name.type.rattle"
+        }
+      }
+    },
+    {
+      "name": "keyword.control.rattle",
+      "match": "\\b(if|else|match|while|for|in|loop|break|continue|return|use|as)\\b"
+    },
+    {
+      "name": "keyword.other.proof.rattle",
+      "match": "\\b(requires|ensures|invariant|decreases|prove)\\b"
+    },
+    {
+      "name": "storage.modifier.rattle",
+      "match": "\\b(pub|const|let|mut|static|impl|where|crate|self|super|mod|fn)\\b"
+    },
+    {
+      "name": "storage.type.rattle",
+      "match": "\\b(bool|char|str|u8|u16|u32|u64|u128|usize|i8|i16|i32|i64|i128|isize)\\b"
+    },
+    {
+      "name": "constant.language.rattle",
+      "match": "\\b(true|false)\\b"
+    },
+    {
+      "name": "meta.attribute.rattle",
+      "match": "#!?\\[[^\\]]*\\]"
+    },
+    {
+      "name": "constant.numeric.rattle",
+      "match": "\\b(0x[0-9a-fA-F_]+|[0-9][0-9_]*(e[0-9]+)?)"
+    }
+  ]
+}

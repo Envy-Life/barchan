@@ -66,6 +66,7 @@
 
 mod format;
 pub(crate) mod origins;
+mod outline;
 mod resolve;
 mod syntax;
 
@@ -79,6 +80,7 @@ use self::syntax::{Decl, Declared, Stmt};
 use crate::contract::Plan;
 
 pub(crate) use format::format;
+pub(crate) use outline::{DeclKind, Outline, OutlineDecl};
 
 /// The declarations' file name, in the crate's directory.
 pub const FILE: &str = "CONTRACT";

@@ -43,6 +43,9 @@ macro_rules! spelled {
         pub(super) enum $name { $($variant,)* }
 
         impl $name {
+            #[allow(dead_code, reason = "only the keywords are listed, for completion")]
+            pub const ALL: &'static [$name] = &[$($name::$variant,)*];
+
             pub fn text(self) -> &'static str {
                 match self { $($name::$variant => $text,)* }
             }

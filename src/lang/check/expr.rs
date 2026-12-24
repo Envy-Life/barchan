@@ -464,10 +464,12 @@ impl<'a> Body<'_, 'a> {
 
     fn field(&self, id: usize, name: &Name) -> Result<usize, Diag> {
         let declared = self.cx.decls.structs[id].ast;
-        declared.fields.iter().position(|(n, _)| n.text == name.text).ok_or_else(|| {
+        let index = declared.fields.iter().position(|(n, _)| n.text == name.text).ok_or_else(|| {
             Diag::new(name.span, format!("struct `{}` has no field `{}`", declared.name.text, name.text))
                 .note(declared.name.span, "the struct is declared here")
-        })
+        })?;
+        self.note_part(name, declared.fields[index].0.span);
+        Ok(index)
     }
 
     fn array(&mut self, elements: &'a [ast::Expr], want: Option<&Ty>, span: Span) -> Result<Expr, Diag> {
@@ -523,6 +525,7 @@ impl<'a> Body<'_, 'a> {
 
     fn name(&mut self, name: &'a Name, access: Access) -> Result<Post, Diag> {
         if let Some(local) = self.local(&name.text) {
+            self.note_part(name, self.local_span(local));
             return Ok(Post::Place(Place::Local { local, path: vec![] }, self.locals[local].ty.clone()));
         }
         let sym = self.cx.resolve(self.home, name)?;
@@ -577,10 +580,22 @@ impl<'a> Body<'_, 'a> {
         }
     }
 
+    /// What a name that is no local means, if anything.
+    pub fn lookup(&self, name: &Name) -> Option<Sym> {
+        let sym = self.cx.lookup(self.home, &name.text)?;
+        self.cx.decls.note(name, sym);
+        Some(sym)
+    }
+
+    /// Records that `used` means a local, field or variant declared at `declared`.
+    fn note_part(&self, used: &Name, declared: Span) {
+        self.cx.decls.names.uses.borrow_mut().insert(used.span, declared);
+    }
+
     /// The library, contract, struct or enum that an expression names, if it names one.
     pub fn namespace(&self, e: &ast::Expr) -> Result<Option<Sym>, Diag> {
         let sym = match &e.kind {
-            ast::ExprKind::Name(name) if self.local(&name.text).is_none() => self.cx.lookup(self.home, &name.text),
+            ast::ExprKind::Name(name) if self.local(&name.text).is_none() => self.lookup(name),
             ast::ExprKind::Member(base, name) => match self.namespace(base)? {
                 Some(base @ (Sym::Library(_) | Sym::Contract(_))) => Some(self.cx.member_of(self.home, base, name)?),
                 _ => None,
@@ -611,6 +626,7 @@ impl<'a> Body<'_, 'a> {
                     let message = format!("enum `{}` has no variant `{}`", declared.name.text, name.text);
                     return Err(Diag::new(name.span, message).note(declared.name.span, "the enum is declared here"));
                 };
+                self.note_part(name, declared.variants[index].span);
                 Ok(Some(constant(&BigInt::from(index), Ty::Enum(i), span)))
             }
             Some(Sym::Contract(c))

@@ -1,0 +1,70 @@
+{
+  "name": "barchan",
+  "displayName": "Barchan",
+  "description": "Rattle source, .barchan programs and CONTRACT files, with the errors, names and layout of the barchan compiler.",
+  "version": "0.1.0",
+  "publisher": "envy-life",
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "private": true,
+  "repository": { "type": "git", "url": "https://github.com/Envy-Life/barchan", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Programming Languages", "Formatters", "Linters"],
+  "main": "./extension.js",
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "The language server runs the project's own build of Rattle."
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "rattle",
+        "aliases": ["Rattle"],
+        "extensions": [".rt"],
+        "configuration": "./slash-comments.json"
+      },
+      {
+        "id": "barchan",
+        "aliases": ["Barchan"],
+        "extensions": [".barchan"],
+        "configuration": "./slash-comments.json"
+      },
+      {
+        "id": "barchan-contract",
+        "aliases": ["Barchan CONTRACT"],
+        "filenames": ["CONTRACT"],
+        "configuration": "./hash-comments.json"
+      }
+    ],
+    "grammars": [
+      { "language": "rattle", "scopeName": "source.rattle", "path": "./syntaxes/rattle.tmLanguage.json" },
+      { "language": "barchan", "scopeName": "source.barchan", "path": "./syntaxes/barchan.tmLanguage.json" },
+      {
+        "language": "barchan-contract",
+        "scopeName": "source.barchan-contract",
+        "path": "./syntaxes/barchan-contract.tmLanguage.json"
+      }
+    ],
+    "commands": [{ "command": "barchan.restart", "title": "Barchan: Restart the Language Server" }],
+    "configuration": {
+      "title": "Barchan",
+      "properties": {
+        "barchan.path": {
+          "type": "string",
+          "default": "barchan",
+          "scope": "machine-overridable",
+          "description": "The barchan program to run as `barchan lsp`."
+        },
+        "barchan.arguments": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "scope": "machine-overridable",
+          "description": "More arguments, such as `--formatter` and the path of rattle-format."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+== unchanged
+test result: ok. 356 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.11s
+test result: ok. 18 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.22s
+test result: ok. 12 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 4.00s
+== errors of the first text stay
+test result: ok. 356 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.35s
+test result: ok. 18 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.23s
+test completion_knows_members_scopes_and_imports_in_unfinished_text ... FAILED
+test no_result_lands_on_newer_text ... FAILED
+test a_program_file_is_formatted_and_outlined_from_its_unsaved_text ... FAILED
+test a_file_without_a_program_is_checked_by_itself ... FAILED
+test correcting_an_unsaved_edit_clears_its_error_in_the_importing_file ... FAILED
+test a_closed_importer_shows_what_an_edit_breaks ... FAILED
+test result: FAILED. 6 passed; 6 failed; 2 ignored; 0 measured; 0 filtered out; finished in 20.10s
+error: test failed, to rerun pass `--test lsp_programs`
+error: 1 target failed:
+== programs are read from disk
+test result: ok. 356 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.05s
+test result: ok. 18 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.26s
+test completion_knows_members_scopes_and_imports_in_unfinished_text ... FAILED
+test an_immutable_is_a_member_like_any_other ... FAILED
+test files_that_appear_on_disk_are_noticed ... FAILED
+test a_program_file_is_formatted_and_outlined_from_its_unsaved_text ... FAILED
+test correcting_an_unsaved_edit_clears_its_error_in_the_importing_file ... FAILED
+test a_closed_importer_shows_what_an_edit_breaks ... FAILED
+test no_result_lands_on_newer_text ... FAILED
+test result: FAILED. 5 passed; 7 failed; 2 ignored; 0 measured; 0 filtered out; finished in 22.63s
+error: test failed, to rerun pass `--test lsp_programs`
+error: 1 target failed:
+== a check of older .rt text lands before the server looks
+test lsp::tests::a_result_for_older_text_is_not_shown ... FAILED
+test result: FAILED. 355 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+error: test failed, to rerun pass `--lib`
+test result: ok. 18 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.27s
+test result: ok. 12 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 4.02s
+error: 1 target failed:
+== a check of older .rt text lands after the server looks
+test lsp::tests::a_result_for_older_text_is_not_shown ... FAILED
+test result: FAILED. 355 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.07s
+error: test failed, to rerun pass `--lib`
+test result: ok. 18 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 2.27s
+test result: ok. 12 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 4.01s
+error: 1 target failed:

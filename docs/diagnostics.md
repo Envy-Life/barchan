@@ -1,6 +1,6 @@
 # Machine-readable diagnostics, exit codes and schemas
 
-Pass `--format json` to any `barchan` subcommand to emit structured JSON on `stdout` instead of terminal prose. This contract lets coding agents, CI scripts and automated harnesses inspect failures, artifact freshness and verification coverage without scraping human text.
+Pass `--format json` to any `barchan` subcommand but `lsp`, which speaks the Language Server Protocol, to emit structured JSON on `stdout` instead of terminal prose. This contract lets coding agents, CI scripts and automated harnesses inspect failures, artifact freshness and verification coverage without scraping human text.
 
 `--format` is a global flag (`human` by default, or `json`). All JSON schemas and classifications live in [`src/diagnostics.rs`](../src/diagnostics.rs), [`src/project.rs`](../src/project.rs) and [`src/verify/`](../src/verify/).
 
@@ -10,7 +10,7 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 
 | Schema | Producer / file | Purpose |
 | --- | --- | --- |
-| `barchan.diagnostic/1` | Every CLI subcommand but `watch`, with `--format json` (including CLI usage errors) | Single-object result or failure envelope |
+| `barchan.diagnostic/1` | Every CLI subcommand but `watch` and `lsp`, with `--format json` (including CLI usage errors) | Single-object result or failure envelope |
 | `barchan.watch-event/1` | `barchan watch --format json` | Newline-delimited JSON (NDJSON) stream, one object per build cycle |
 | `barchan.project/1` | `barchan.json` in a standalone author project | Standalone project manifest |
 | `barchan.portable-evidence/1` | `evidence.json` written by `barchan evidence --out <dir>` | Path-free portable evidence bundle with five canonical recomputable identities |
@@ -23,7 +23,7 @@ Three commands also write files with schemas of their own. `foundry-artifact --o
 
 ### Command envelope (`barchan.diagnostic/1`)
 
-Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`, `fmt`, `debug`, `workspace`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
+Every subcommand but `watch` and `lsp` (`init`, `status`, `build`, `test`, `client-test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`, `fmt`, `debug`, `workspace`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
 
 | Field | Type | Always present | Description |
 | --- | --- | --- | --- |
@@ -52,7 +52,7 @@ Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, 
 | Field | Type | Description |
 | --- | --- | --- |
 | `category` | string | One of the 19 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
-| `stage` | string | One of the 20 pipeline stages in [Pipeline stages](#pipeline-stages). |
+| `stage` | string | One of the 21 pipeline stages in [Pipeline stages](#pipeline-stages). |
 | `message` | string | Concise summary of the failure. |
 | `location` | object or `null` | `{ "file": string, "line": integer|null, "column": integer|null }` (1-indexed line and column when known). Staged paths such as `gen/project/<name>/` are stripped so `file` names the author's own file. For a workspace member that uses a library's crate, a staged path is relative to the workspace root, such as `libs/limits/src/lib.rt`. |
 | `related` | array | Other places that take part in the failure, most relevant first: `{ "location", "message" }`, with `location` as above. Empty if none is known. |
@@ -196,7 +196,7 @@ Every process exit code below and every `diagnostic.category` value is stable:
 
 ## Pipeline stages
 
-Every `diagnostic.stage` names one of 20 `snake_case` stages matching [`src/diagnostics.rs`](../src/diagnostics.rs) and the pipeline in [`docs/architecture.md`](architecture.md#the-pipeline):
+Every `diagnostic.stage` names one of 21 `snake_case` stages matching [`src/diagnostics.rs`](../src/diagnostics.rs) and the pipeline in [`docs/architecture.md`](architecture.md#the-pipeline):
 
 | Stage | Description |
 | --- | --- |
@@ -219,6 +219,7 @@ Every `diagnostic.stage` names one of 20 `snake_case` stages matching [`src/diag
 | `verify` | Independently reproducing and verifying claims from committed sources and evidence (`barchan verify`). |
 | `watch` | Capturing snapshots and waiting for edits in `barchan watch`. |
 | `format` | [Laying out source files](editor.md#format-source-files) (`barchan fmt`). |
+| `editor` | [Serving an editor](editor.md#edit-with-a-language-server) (`barchan lsp`). |
 | `debug` | Matching a trace with builds and their sources (`barchan debug`). |
 
 ## Artifact status semantics
