@@ -9,7 +9,7 @@ use std::{fs, io, str};
 
 use anyhow::{Context, Error, Result, bail, ensure};
 
-use super::ast::File;
+use super::ast::{File, Import};
 use super::source::{Diag, SourceFile, Sources, Span};
 use super::{on_deep_stack, syntax};
 
@@ -81,7 +81,7 @@ fn check_saved_path(path: &str) -> Result<()> {
 }
 
 /// Where a program's files are.
-trait Store: Send {
+pub(super) trait Store: Send {
     /// The one path that identifies the file at `path`. Both are relative to the root directory. They differ only
     /// when `path` leaves that directory and enters it again by name.
     fn find(&self, path: &str) -> io::Result<String>;
@@ -90,9 +90,9 @@ trait Store: Send {
     fn read(&mut self, file: &str) -> io::Result<Vec<u8>>;
 }
 
-struct Disk {
+pub(super) struct Disk {
     /// The canonical path of the root directory.
-    root: PathBuf,
+    pub(super) root: PathBuf,
 }
 
 impl Store for Disk {
@@ -140,17 +140,45 @@ impl Store for Saved {
     }
 }
 
-struct Loader<S: Store> {
+/// What a load that goes on after an error leaves out.
+#[derive(Default)]
+pub(super) struct Recovery {
+    pub errors: Vec<Diag>,
+    /// The text that could not be parsed.
+    pub skipped: Vec<Span>,
+    /// The imports that lead to no file.
+    pub imports: Vec<Import>,
+}
+
+pub(super) struct Loader<S: Store> {
     store: S,
+    /// `None` stops at the first error.
+    recovery: Option<Recovery>,
     /// The index of each loaded file, by its path.
     indexes: HashMap<String, usize>,
     loaded: Loaded,
 }
 
 impl<S: Store> Loader<S> {
-    fn new(store: S) -> Loader<S> {
+    pub(super) fn new(store: S) -> Loader<S> {
         let loaded = Loaded { sources: Sources::default(), files: vec![], imports: vec![] };
-        Loader { store, indexes: HashMap::new(), loaded }
+        Loader { store, recovery: None, indexes: HashMap::new(), loaded }
+    }
+
+    /// Loads what it can of an unfinished program.
+    pub(super) fn recover(mut self, path: String, bytes: Vec<u8>) -> Result<(Loaded, Recovery)> {
+        self.recovery = Some(Recovery::default());
+        let result = on_deep_stack(|| self.add(path, bytes).and_then(|()| self.follow())).map_err(Error::msg)?;
+        result.expect("a recovering load keeps its errors");
+        Ok((self.loaded, self.recovery.expect("it was just set")))
+    }
+
+    /// Leaves out import `i` of file `importer` and keeps the error, or fails with it.
+    fn skip_import(&mut self, importer: usize, i: usize, diag: Diag) -> Result<(), Diag> {
+        let Some(recovery) = &mut self.recovery else { return Err(diag) };
+        recovery.errors.push(diag);
+        recovery.imports.push(self.loaded.files[importer].imports.remove(i));
+        Ok(())
     }
 
     /// Loads the root file and, depth first, everything it reaches.
@@ -175,10 +203,23 @@ impl<S: Store> Loader<S> {
         };
         let end = text.len() as u32;
         self.loaded.sources.files.push(SourceFile { path: path.clone(), text });
-        if !valid {
-            return Err(Diag::new(Span { file: index as u32, start: end, end }, "the file is not UTF-8 from here on"));
-        }
-        self.loaded.files.push(syntax::parse(index as u32, &self.loaded.sources.files[index].text)?);
+        let file = index as u32;
+        let text = &self.loaded.sources.files[index].text;
+        let parsed = if !valid {
+            let diag = Diag::new(Span { file, start: end, end }, "the file is not UTF-8 from here on");
+            let Some(recovery) = &mut self.recovery else { return Err(diag) };
+            recovery.errors.push(diag);
+            recovery.skipped.push(Span { file, start: 0, end });
+            File::default()
+        } else if let Some(recovery) = &mut self.recovery {
+            let (parsed, error, skipped) = syntax::recover(file, text);
+            recovery.errors.extend(error);
+            recovery.skipped.extend(skipped);
+            parsed
+        } else {
+            syntax::parse(file, text)?
+        };
+        self.loaded.files.push(parsed);
         self.loaded.imports.push(vec![]);
         self.indexes.insert(path, index);
         Ok(())
@@ -195,12 +236,20 @@ impl<S: Store> Loader<S> {
                 continue;
             };
             let (span, written) = (import.path_span, import.path.clone());
-            let (target, is_new) = self.import(importer, span, &written)?;
+            let (target, is_new) = match self.import(importer, span, &written) {
+                Ok(found) => found,
+                Err(diag) => {
+                    self.skip_import(importer, resolved, diag)?;
+                    continue;
+                }
+            };
             self.loaded.imports[importer].push(target);
             if is_new {
                 open.push(target);
             } else if let Some(first) = open.iter().position(|file| *file == target) {
-                return Err(self.cycle(&open[first..], span));
+                let diag = self.cycle(&open[first..], span);
+                self.skip_import(importer, resolved, diag)?;
+                self.loaded.imports[importer].pop();
             }
         }
         Ok(())

@@ -3,8 +3,10 @@
 //! The grammar is that of `docs/language.md`. The parser descends recursively and stops at the first error, which
 //! names the token that cannot continue the text before it.
 
+mod cursor;
 mod decl;
 mod expr;
+mod recover;
 mod stmt;
 #[cfg(test)]
 mod tests;
@@ -14,6 +16,9 @@ use std::ops::Range;
 
 use super::ast::{File, Name};
 use super::source::{Diag, Span};
+pub(crate) use cursor::{Cursor, cursor};
+pub(super) use recover::identifiers;
+pub(crate) use recover::{open_braces, recover};
 use token::{Keyword, Punct, Tok, Token, lex};
 
 /// How deeply expressions, types and blocks may nest. The limit bounds the stack that the parser and every later
@@ -79,6 +84,15 @@ fn solidity_hint(word: &str) -> Option<&'static str> {
         "assembly" => "there is no inline assembly",
         _ => return None,
     })
+}
+
+/// The keywords and the names of common types, for completion. `immutable` starts a declaration, though it may name
+/// something else.
+pub(crate) fn words() -> impl Iterator<Item = (&'static str, bool)> {
+    let types =
+        ["uint256", "uint128", "uint64", "uint8", "int256", "bool", "address", "bytes32", "bytes4", "bytes", "string"];
+    let keywords = Keyword::ALL.iter().map(|k| k.text()).filter(|k| *k != "_").chain(["immutable"]);
+    keywords.map(|k| (k, false)).chain(types.map(|t| (t, true)))
 }
 
 struct Parser<'a> {

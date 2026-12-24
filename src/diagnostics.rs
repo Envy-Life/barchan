@@ -195,13 +195,15 @@ pub enum Stage {
     Watch,
     /// Laying out source files (`fmt`).
     Format,
+    /// Serving an editor (`lsp`).
+    Editor,
     /// Resolving an execution trace to source (`debug`).
     Debug,
 }
 
 impl Stage {
     /// Every pipeline stage in declaration order.
-    pub const ALL: [Stage; 20] = [
+    pub const ALL: [Stage; 21] = [
         Stage::Init,
         Stage::Doctor,
         Stage::Status,
@@ -221,6 +223,7 @@ impl Stage {
         Stage::Verify,
         Stage::Watch,
         Stage::Format,
+        Stage::Editor,
         Stage::Debug,
     ];
 
@@ -246,6 +249,7 @@ impl Stage {
             Stage::Verify => "verify",
             Stage::Watch => "watch",
             Stage::Format => "format",
+            Stage::Editor => "editor",
             Stage::Debug => "debug",
         }
     }
@@ -1008,9 +1012,13 @@ pub fn classify_error(stage: Stage, err: &anyhow::Error) -> Diagnostic {
             Category::ConfigError,
             "Check the trace file, the RPC node and each `--artifact` directory, then re-run `barchan debug`.",
         ),
-        Stage::Init | Stage::Status | Stage::Publication | Stage::Evidence | Stage::Verify | Stage::Watch => {
-            (Category::InternalError, "Inspect the error details above and re-run the command.")
-        }
+        Stage::Init
+        | Stage::Status
+        | Stage::Publication
+        | Stage::Evidence
+        | Stage::Verify
+        | Stage::Watch
+        | Stage::Editor => (Category::InternalError, "Inspect the error details above and re-run the command."),
     };
 
     Diagnostic::new(category, stage, cause, next_action).with_location(location)
@@ -1805,6 +1813,7 @@ mod tests {
             (Stage::Verify, "verify"),
             (Stage::Watch, "watch"),
             (Stage::Format, "format"),
+            (Stage::Editor, "editor"),
             (Stage::Debug, "debug"),
         ];
         assert_eq!(cases.map(|(stage, _)| stage), Stage::ALL);

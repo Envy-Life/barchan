@@ -295,6 +295,13 @@ impl ItemLibrary {
     }
 }
 
+/// The directory of the crate that defines the items of the `.barchan` file at `file`, if a library's does.
+pub(crate) fn item_crate_of(file: &Path) -> Option<PathBuf> {
+    let file = file.canonicalize().ok()?;
+    let workspace = Workspace::containing(file.parent()?).ok()??;
+    workspace.libraries().find(|l| file.starts_with(&l.dir) && l.has_crate()).map(|l| l.dir)
+}
+
 /// The files that decide whether the project in `dir`, a canonical path, may build, besides those it is built from: the
 /// workspace file, the lock and the files of each library that `names` reach. For `watch`.
 pub(crate) fn watched_files(dir: &Path, names: &BTreeSet<String>) -> BTreeSet<String> {

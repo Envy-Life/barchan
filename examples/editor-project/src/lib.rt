@@ -1,0 +1,20 @@
+//! A fee quote from two helpers that share a name (RFC 0031). `tests/lsp.rs` edits a copy of this project.
+
+mod fees;
+mod treasury;
+
+use treasury::shares as pool;
+
+/// The first 100 units pay a flat fee. The rest is priced by the pool.
+#[total]
+pub fn quote(x: u16) -> u16
+    requires { x < 1000 }
+    ensures { x < 100 → result ≡ x + 5 }
+    ensures { 100 ≤ x → result ≡ (x - 100) * 2 }
+{
+    if x < 100 {
+        fees::scale(x)
+    } else {
+        pool::scale(x - 100)
+    }
+}

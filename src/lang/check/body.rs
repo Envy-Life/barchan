@@ -9,7 +9,7 @@ use crate::lang::ir::{self, ExprKind, LocalId, Place, StmtKind, Ty};
 use crate::lang::source::{Diag, Span};
 
 use super::consts::{Stop, encode, eval};
-use super::decls::{Home, Owner, Sym, duplicate};
+use super::decls::{Home, LocalType, Owner, Sym, duplicate};
 use super::expr::{Access, Post};
 use super::types::{Cx, MAX_ELEMENTS, admits, explicit, implicit, spelling};
 
@@ -121,6 +121,10 @@ impl<'c, 'a> Body<'c, 'a> {
         self.scope.get(name).copied()
     }
 
+    pub fn local_span(&self, local: LocalId) -> Span {
+        self.locals[local].span
+    }
+
     /// Binds a name, which must mean nothing yet.
     fn declare(&mut self, name: &'a Name, ty: Ty, mutable: bool) -> Result<LocalId, Diag> {
         if let Some(other) = self.local(&name.text) {
@@ -130,6 +134,9 @@ impl<'c, 'a> Body<'c, 'a> {
             let message = format!("`{}` is already {}", name.text, self.cx.decls.kind(sym));
             return Err(Diag::new(name.span, message).note(self.cx.decls.name(sym).span, "the other declaration"));
         }
+        let declared = self.cx.type_name(&ty);
+        let local = LocalType { shown: self.cx.show(&ty), declared };
+        self.cx.decls.names.locals.borrow_mut().insert(name.span, local);
         let id = self.add_local(&name.text, ty, mutable, name.span);
         self.scope.insert(&name.text, id);
         self.visible.push(&name.text);

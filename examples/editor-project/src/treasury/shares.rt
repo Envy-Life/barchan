@@ -1,0 +1,11 @@
+//! Shares of the pool.
+
+/// Two units per share.
+#[total]
+pub fn scale(shares: u16) -> u16
+    requires { shares < 1000 }
+    ensures { result ≡ shares * 2 }
+{
+    let doubled = shares * 2;
+    doubled
+}

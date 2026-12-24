@@ -286,7 +286,7 @@ impl<'a> Body<'_, 'a> {
     /// `E.selector` of an event or error, or `None` when `e` names neither.
     fn declared_selector(&self, e: &ast::Expr, span: Span) -> Result<Option<Expr>, Diag> {
         let sym = match &e.kind {
-            ast::ExprKind::Name(name) if self.local(&name.text).is_none() => self.cx.lookup(self.home, &name.text),
+            ast::ExprKind::Name(name) if self.local(&name.text).is_none() => self.lookup(name),
             ast::ExprKind::Member(base, name) => match self.namespace(base)? {
                 Some(base @ (Sym::Library(_) | Sym::Contract(_))) => {
                     // A missing member gets its error from the rule that applies to the whole expression.
@@ -358,6 +358,7 @@ impl<'a> Body<'_, 'a> {
                 name if low_level(name).is_some() => "; convert it with `address(…)` for a low-level call",
                 _ => "",
             };
+            self.cx.decls.note_unknown(name);
             let message = format!("`{}` has no function `{}`{hint}", contract.text, name.text);
             return Err(declared(Diag::new(name.span, message)));
         };
@@ -383,6 +384,7 @@ impl<'a> Body<'_, 'a> {
             entries.retain(own);
         }
         if let [f] = entries[..] {
+            self.cx.decls.note(name, Sym::Fn(f));
             return Ok(f);
         }
         let contract = &self.cx.decls.contracts[c].ast.name.text;
@@ -573,9 +575,7 @@ impl<'a> Body<'_, 'a> {
     /// The error that `callee` names, if it names one.
     pub fn error(&self, callee: &'a ast::Expr) -> Result<Option<(&'a Name, usize)>, Diag> {
         let (name, sym) = match &callee.kind {
-            ast::ExprKind::Name(name) if self.local(&name.text).is_none() => {
-                (name, self.cx.lookup(self.home, &name.text))
-            }
+            ast::ExprKind::Name(name) if self.local(&name.text).is_none() => (name, self.lookup(name)),
             ast::ExprKind::Member(base, name) => match self.namespace(base)? {
                 Some(base @ (Sym::Library(_) | Sym::Contract(_))) => {
                     (name, Some(self.cx.member_of(self.home, base, name)?))

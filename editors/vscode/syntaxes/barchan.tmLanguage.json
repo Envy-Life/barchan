@@ -1,0 +1,80 @@
+{
+  "name": "Barchan",
+  "scopeName": "source.barchan",
+  "patterns": [
+    {
+      "name": "comment.line.documentation.barchan",
+      "match": "///.*$"
+    },
+    {
+      "name": "comment.line.double-slash.barchan",
+      "match": "//.*$"
+    },
+    {
+      "name": "comment.block.barchan",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    {
+      "name": "string.quoted.double.barchan",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape.barchan",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "match": "\\b(fn|item)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.barchan"
+        },
+        "2": {
+          "name": "entity.name.function.barchan"
+        }
+      }
+    },
+    {
+      "match": "\\b(library|contract|interface|struct|enum|error|event)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.barchan"
+        },
+        "2": {
+          "name": "entity.name.type.barchan"
+        }
+      }
+    },
+    {
+      "name": "keyword.control.barchan",
+      "match": "\\b(import|from|as|if|else|while|for|in|break|continue|return|require|assert|revert|emit|try|catch|delete)\\b"
+    },
+    {
+      "name": "storage.modifier.barchan",
+      "match": "\\b(external|public|internal|private|pure|view|payable|virtual|override|indexed|anonymous|transient|abstract|is|layout|packed|whole|at|mut)\\b"
+    },
+    {
+      "name": "storage.type.barchan",
+      "match": "\\b(const|struct|enum|fn|item|library|interface|contract|storage|immutable|event|constructor|let|new)\\b"
+    },
+    {
+      "name": "storage.type.barchan",
+      "match": "\\b(u?int(8|16|24|32|40|48|56|64|72|80|88|96|104|112|120|128|136|144|152|160|168|176|184|192|200|208|216|224|232|240|248|256)|bytes([1-9]|[12][0-9]|3[0-2])?|bool|address|string)\\b"
+    },
+    {
+      "name": "constant.language.barchan",
+      "match": "\\b(true|false)\\b"
+    },
+    {
+      "name": "variable.language.barchan",
+      "match": "\\b(caller|this|super|_)\\b"
+    },
+    {
+      "name": "constant.numeric.barchan",
+      "match": "\\b(0x[0-9a-fA-F_]+|[0-9][0-9_]*(e[0-9]+)?)"
+    }
+  ]
+}

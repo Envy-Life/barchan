@@ -31,6 +31,7 @@ use barchan::format::{self, LayoutChanged, Outcome};
 use barchan::guard::{self, EarlyGuard, ProvedGuard};
 use barchan::inputs::{self, digest};
 use barchan::lang::{self, publish};
+use barchan::lsp;
 use barchan::mir::analysis::{self, Model};
 use barchan::mir::export::{self, CompilerHash, Export};
 use barchan::mir::validate::validate_export;
@@ -492,6 +493,11 @@ enum Cmd {
         #[command(flatten)]
         formatter: FormatterArg,
     },
+    /// Serve editors over the Language Server Protocol on standard input and output (RFC 0031).
+    Lsp {
+        #[command(flatten)]
+        tools: Tools,
+    },
     /// Translate a MIR export to out/<crate>/. Does NOT check a Rattle proof: build.json says so.
     Translate {
         /// The adapter's export of a crate.
@@ -740,6 +746,14 @@ fn main() -> ExitCode {
         };
     }
 
+    // The protocol owns standard output, so this prints no report.
+    if let Cmd::Lsp { tools } = &cli.command {
+        return match run_lsp(tools) {
+            Ok(code) => code,
+            Err(e) => emit_failure(OutputFormat::Human, command_name, module_hint.as_deref(), e),
+        };
+    }
+
     match run(cli.command, format) {
         Ok(success) => {
             if format == OutputFormat::Json {
@@ -800,6 +814,7 @@ fn command_name(cmd: &Cmd) -> &'static str {
         Cmd::Trace { .. } => "trace",
         Cmd::Watch { .. } => "watch",
         Cmd::Fmt { .. } => "fmt",
+        Cmd::Lsp { .. } => "lsp",
         Cmd::Translate { .. } => "translate",
         Cmd::TestArtifacts { .. } => "test-artifacts",
         Cmd::TestDeployments { .. } => "test-deployments",
@@ -821,7 +836,8 @@ fn module_hint(cmd: &Cmd) -> Option<PathBuf> {
         | Cmd::Test { tools, .. }
         | Cmd::ClientTest { tools, .. }
         | Cmd::Watch { tools, .. }
-        | Cmd::Doctor { tools } => tools.module.clone(),
+        | Cmd::Doctor { tools }
+        | Cmd::Lsp { tools } => tools.module.clone(),
         Cmd::Verify(args) => args.tools.module.clone(),
         Cmd::Workspace(cmd) => cmd.module(),
         Cmd::Diff(args) => args.tools.module.clone(),
@@ -903,7 +919,7 @@ fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
             run_evidence(&opts, format)
         }
         Cmd::Verify(args) => run_verify(&args, format),
-        Cmd::Watch { .. } => unreachable!("watch is handled in main"),
+        Cmd::Watch { .. } | Cmd::Lsp { .. } => unreachable!("handled in main"),
         Cmd::Fmt { paths, check, formatter } => run_fmt(&paths, check, &formatter.path(), format),
         Cmd::Check { dir, layout } => program::check(&dir, layout.as_deref(), format),
         Cmd::Trace { artifact_dir, function, source, solc } => {
@@ -1160,6 +1176,16 @@ fn run_fmt(paths: &[PathBuf], check: bool, program: &Path, output: OutputFormat)
         return Err(CommandFailure::from_diag(diag, None));
     }
     Ok(CommandSuccess { verification_layer: VerificationLayer::none(), artifacts: None, result })
+}
+
+fn run_lsp(tools: &Tools) -> CmdResult<ExitCode> {
+    let config = lsp::Config {
+        formatter: tools.formatter.path(),
+        bazel: tools.bazel_path(),
+        bazel_output_base: tools.bazel_output_base.clone(),
+    };
+    let clean = lsp::serve(io::stdin(), io::stdout(), config).at_stage(Stage::Editor)?;
+    Ok(if clean { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 /// Computes current artifact status for either a standalone project or an in-repo crate, without mutating disk.

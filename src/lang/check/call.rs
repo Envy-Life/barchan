@@ -221,6 +221,7 @@ impl<'a> Body<'_, 'a> {
 
     /// Checks the number of arguments given to `name`, which means `sym`.
     pub fn count_arguments(&self, name: &Name, sym: Sym, args: &[ast::Expr], types: &[Ty]) -> Result<(), Diag> {
+        self.cx.decls.note(name, sym);
         if args.len() != types.len() {
             return Err(wrong_count(name, types.len(), args.len()).note(self.cx.decls.name(sym).span, "declared here"));
         }

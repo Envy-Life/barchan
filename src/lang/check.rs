@@ -21,15 +21,18 @@ mod overrides;
 mod place;
 mod types;
 
-use std::collections::HashMap;
+pub use decls::LocalType;
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use super::ast::{self, FieldKind};
 use super::ir::{Method, Program, Ty};
 use super::load::Loaded;
 use super::on_deep_stack;
 use super::source::{Diag, LangError, Span};
-use body::Body;
-use decls::{At, Decls, Home, Owner};
+use body::{Body, Constructor};
+use decls::{At, Decls, Home, Names, Owner};
 use link::Checked;
 use types::{Cx, FieldTypes, Signature, require_key, unique};
 
@@ -48,8 +51,67 @@ pub fn check(loaded: &Loaded) -> Result<Program, LangError> {
 }
 
 fn program(loaded: &Loaded) -> Result<Program, Diag> {
-    let decls = Decls::collect(loaded)?;
+    let decls = Decls::collect(loaded, Rc::default())?;
     let deployed = decls.deployed()?;
+    let (cx, order) = declarations(decls)?;
+    for c in order {
+        cx.check_overrides(c)?;
+    }
+    let fns = (0..cx.decls.fns.len()).map(|f| Body::function(&cx, f)).collect::<Result<_, _>>()?;
+    link::link(&cx, &Checked { fns, constructors: constructor_bodies(&cx)? }, deployed, &loaded.sources)
+}
+
+/// What the checker finds in a program that may be unfinished.
+#[derive(Debug, Default)]
+pub(super) struct Survey {
+    /// The first error in a declaration. The code was not checked if there is one.
+    pub declaration: Option<Diag>,
+    /// For each function, constructor and contract, its first error.
+    pub code: Vec<Diag>,
+    /// The declared name that each used name means.
+    pub uses: HashMap<Span, Span>,
+    /// The used names that mean nothing.
+    pub unknown: HashSet<Span>,
+    pub locals: HashMap<Span, LocalType>,
+}
+
+/// Checks as much of a program as it can. `deploys` says that the root file must define the contract to deploy. A
+/// program without errors here is one that `check` accepts, and the reverse.
+pub(super) fn survey(loaded: &Loaded, deploys: bool) -> Survey {
+    let names: Rc<Names> = Rc::default();
+    let mut code = vec![];
+    let declaration = survey_with(loaded, deploys, &names, &mut code).err();
+    let Names { uses, unknown, locals } = &*names;
+    Survey { declaration, code, uses: uses.take(), unknown: unknown.take(), locals: locals.take() }
+}
+
+fn survey_with(loaded: &Loaded, deploys: bool, names: &Rc<Names>, code: &mut Vec<Diag>) -> Result<(), Diag> {
+    let decls = Decls::collect(loaded, names.clone())?;
+    let deployed = deploys.then(|| decls.deployed()).transpose();
+    let (cx, order) = declarations(decls)?;
+    code.extend(order.into_iter().filter_map(|c| cx.check_overrides(c).err()));
+    let mut fns = vec![];
+    for f in 0..cx.decls.fns.len() {
+        match Body::function(&cx, f) {
+            Ok(body) => fns.push(body),
+            Err(diag) => code.push(diag),
+        }
+    }
+    let constructors = constructor_bodies(&cx).map_err(|diag| code.push(diag));
+    match deployed {
+        Err(diag) => code.push(diag),
+        // The linker needs the code of every function.
+        Ok(Some(deployed)) if code.is_empty() => {
+            let constructors = constructors.expect("it left no error");
+            code.extend(link::link(&cx, &Checked { fns, constructors }, deployed, &loaded.sources).err());
+        }
+        Ok(_) => {}
+    }
+    Ok(())
+}
+
+/// Checks every declaration but not the code. Also returns the contracts, each after its bases.
+fn declarations(decls: Decls) -> Result<(Cx, Vec<usize>), Diag> {
     let (lineages, order) = contracts::lineages(&decls)?;
     let mut cx = Cx::new(decls, lineages);
     cx.check_values()?;
@@ -61,17 +123,17 @@ fn program(loaded: &Loaded) -> Result<Program, Diag> {
     cx.events = events(&cx)?;
     cx.errors = errors(&cx)?;
     cx.constructors = constructors(&cx)?;
-    for c in order {
-        cx.check_overrides(c)?;
-    }
-    let fns = (0..cx.decls.fns.len()).map(|f| Body::function(&cx, f)).collect::<Result<_, _>>()?;
+    Ok((cx, order))
+}
+
+fn constructor_bodies(cx: &Cx) -> Result<HashMap<usize, Constructor>, Diag> {
     let mut constructors = HashMap::new();
     for (c, at) in cx.decls.contracts.iter().enumerate() {
         if at.ast.constructor.is_some() {
-            constructors.insert(c, Body::constructor(&cx, c)?);
+            constructors.insert(c, Body::constructor(cx, c)?);
         }
     }
-    link::link(&cx, &Checked { fns, constructors }, deployed, &loaded.sources)
+    Ok(constructors)
 }
 
 /// Resolves the parameters and results of every function.

@@ -58,7 +58,7 @@ fn quoted(text: &str) -> BTreeSet<String> {
     code_spans(text).filter_map(|s| Some(s.strip_prefix('"')?.strip_suffix('"')?.to_owned())).collect()
 }
 
-/// Every subcommand `barchan --help` lists except `help`, and `watch`, which has a format of its own.
+/// Every subcommand `barchan --help` lists except `help`, and `watch` and `lsp`, which have formats of their own.
 fn subcommands() -> BTreeSet<String> {
     let out = Command::new(env!("CARGO_BIN_EXE_barchan")).arg("--help").output().expect("run barchan --help");
     let help = String::from_utf8(out.stdout).expect("UTF-8 help");
@@ -70,8 +70,8 @@ fn subcommands() -> BTreeSet<String> {
         .filter_map(|l| l.strip_prefix("  ").filter(|l| !l.starts_with(' '))?.split_whitespace().next())
         .map(str::to_owned)
         .collect();
-    let others = ["help", "watch"].map(|name| names.remove(name));
-    assert!(others == [true; 2] && !names.is_empty(), "unexpected commands in:\n{help}");
+    let others = ["help", "watch", "lsp"].map(|name| names.remove(name));
+    assert!(others == [true; 3] && !names.is_empty(), "unexpected commands in:\n{help}");
     names
 }
 
@@ -178,7 +178,7 @@ fn every_subcommand_is_documented() {
     assert!(quoted(&row(&rows, "command")[2]).contains("watch"), "the watch event's `command` row");
 
     let readme = read_repo_file("README.md");
-    for name in commands.iter().map(String::as_str).chain(["watch"]) {
+    for name in commands.iter().map(String::as_str).chain(["watch", "lsp"]) {
         let forms = [format!("`{name}`"), format!("`{name} "), format!("barchan {name}")];
         assert!(forms.iter().any(|f| readme.contains(f)), "README.md does not mention `{name}`");
     }

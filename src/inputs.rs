@@ -34,6 +34,25 @@ pub fn digest(path: &Path) -> Result<String> {
     Ok(sha256_hex(&fs::read(path).with_context(|| format!("could not read {}", path.display()))?))
 }
 
+/// The crate's source and proof files below `root`, unreadable directories skipped: what an editor watches.
+pub(crate) fn source_tree(root: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let mut dirs: Vec<PathBuf> = SOURCE_DIRS.iter().map(|d| root.join(d)).collect();
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if is_ignored_entry(&entry.file_name()) {
+                continue;
+            }
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => dirs.push(entry.path()),
+                _ => out.push(entry.path()),
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Reads `path` after verifying it resolves to a regular file (rejecting directories, FIFOs, and dangling symlinks).
 pub(crate) fn read_regular_file(path: &Path) -> Result<Vec<u8>> {
     let meta = fs::metadata(path).with_context(|| format!("could not read {}", path.display()))?;
