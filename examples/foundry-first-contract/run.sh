@@ -4,8 +4,11 @@
 # Usage:
 #   examples/foundry-first-contract/run.sh <ARTIFACT_DIR> [EXPECTED_STEP]
 #
-# ARTIFACT_DIR must contain creation.hex, runtime.hex and abi.json (it is never modified).
-# EXPECTED_STEP defaults to 1 (supports 1 or 2).
+# ARTIFACT_DIR must contain creation.hex, runtime.hex and abi.json (it is never modified). If it lies in a standalone
+# project, it must be the project's build of its current sources, before the tests and after them, so that a stale build
+# is not tested as the new one. Elsewhere nothing says which sources it is from, and the result says so.
+# EXPECTED_STEP defaults to 1 (supports 1 to 214): the contract must return x + EXPECTED_STEP, or revert if that
+# exceeds 255.
 set -euo pipefail
 
 die() {
@@ -22,10 +25,8 @@ usage() {
 
 artifact_input=$1
 expected_step=${2:-1}
-case $expected_step in
-  1 | 2) ;;
-  *) die "EXPECTED_STEP must be 1 or 2, got '$expected_step'" ;;
-esac
+[[ $expected_step =~ ^[1-9][0-9]{0,2}$ ]] && [ "$expected_step" -le 214 ] ||
+  die "EXPECTED_STEP must be 1 to 214, got '$expected_step'"
 
 [ -d "$artifact_input" ] || die "artifact directory does not exist: $artifact_input"
 artifact_dir=$(cd "$artifact_input" && pwd)
@@ -71,6 +72,47 @@ forge=$(resolve_tool BARCHAN_FORGE forge forge)
 cast=$(resolve_optional_tool BARCHAN_CAST cast cast || true)
 
 command -v python3 > /dev/null 2>&1 || die "missing python3"
+
+# Finds the project around ARTIFACT_DIR, if there is one, whose current sources the build must be of.
+project=$artifact_dir
+while [ "$project" != / ] && [ ! -f "$project/barchan.json" ]; do project=$(dirname "$project"); done
+if [ -f "$project/barchan.json" ]; then
+  barchan=${BARCHAN:-}
+  for candidate in "$repo_root/bin/barchan" "$repo_root/target/debug/barchan" "$(command -v barchan || true)"; do
+    if [ -z "$barchan" ] && [ -x "$candidate" ]; then barchan=$candidate; fi
+  done
+  [ -n "$barchan" ] || die "could not find barchan, which checks that $artifact_dir is current (set BARCHAN)"
+  meta=$(python3 -I -c '
+import json, sys
+name = json.load(open(sys.argv[1] + "/barchan.json", encoding="utf-8"))["name"]
+settings = json.load(open(sys.argv[2] + "/build.json", encoding="utf-8")).get("evm", {})
+print(name, settings.get("profile", "default"))
+' "$project" "$artifact_dir") || die "could not read the project or its build"
+  read -r name profile <<< "$meta"
+  [ "$(basename "$artifact_dir")" = "$name" ] || die "$artifact_dir is not the build of project $name in $project"
+  freshness="current"
+else
+  freshness="not checked, since no barchan.json is above the artifacts"
+  echo "==> $artifact_dir is in no project, so this run cannot tell whether it is from your current sources"
+fi
+
+# Fails if ARTIFACT_DIR is not the build of the project's current sources. Outside a project it does nothing.
+check_current() {
+  [ "$freshness" = current ] || return 0
+  "$barchan" status --check "$project" --out "$(dirname "$artifact_dir")" --profile "$profile" > /dev/null
+}
+
+digest() {
+  python3 -I -c '
+import hashlib, pathlib, sys
+for name in ["creation.hex", "runtime.hex", "abi.json", "build.json"]:
+    path = pathlib.Path(sys.argv[1], name)
+    print(name, hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else "absent")
+' "$artifact_dir"
+}
+
+tested=$(digest)
+check_current
 
 work=$(mktemp -d)
 anvil_pid=""
@@ -259,16 +301,10 @@ if [ -n "$cast" ]; then
     esac
   }
 
-  if [ "$expected_step" = "1" ]; then
-    assert_cast_ok 41 42
-    assert_cast_ok 254 255
-    assert_cast_revert 255
-  else
-    assert_cast_ok 41 43
-    assert_cast_ok 253 255
-    assert_cast_revert 254
-    assert_cast_revert 255
-  fi
+  assert_cast_ok 41 $((41 + expected_step))
+  assert_cast_ok $((255 - expected_step)) 255
+  assert_cast_revert $((256 - expected_step))
+  assert_cast_revert 255
 else
   echo "==> Verifying live deployed contract on Anvil via JSON-RPC (cast not found)"
   python3 -I - "$rpc_url" "$deployed_addr" "$selector" "$expected_runtime" "$expected_step" << 'PY'
@@ -306,16 +342,14 @@ def assert_revert(arg):
     if "error" not in res:
         sys.exit(f"eth_call({arg}) unexpectedly succeeded with {res.get('result')}")
 
-if step == 1:
-    assert_ok(41, 42)
-    assert_ok(254, 255)
-    assert_revert(255)
-else:
-    assert_ok(41, 43)
-    assert_ok(253, 255)
-    assert_revert(254)
-    assert_revert(255)
+assert_ok(41, 41 + step)
+assert_ok(255 - step, 255)
+assert_revert(256 - step)
+assert_revert(255)
 PY
 fi
 
+check_current
+[ "$(digest)" = "$tested" ] || die "$artifact_dir changed during the run"
+echo "foundry-first-contract: freshness $freshness"
 echo "foundry-first-contract: ok (artifact_dir=$artifact_dir, step=$expected_step, deployed=$deployed_addr)"

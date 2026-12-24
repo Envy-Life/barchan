@@ -1,5 +1,6 @@
 #!/bin/bash
-# End-to-end executable verification for RFC 0023 (developer experience: first contract to Anvil).
+# End-to-end executable verification for RFC 0023 (developer experience: first contract to Anvil) and the first
+# successful edit of RFC 0031.
 #
 # Usage:
 #   scripts/first-contract-check.sh [--out REPORT_DIR] [--keep] [--cold-bazel]
@@ -91,11 +92,11 @@ t_unchanged_ms=""
 t_clean_staged_ms=""
 t_cold_bazel_ms=""
 
+# Milliseconds of a clock that never steps back, as the wall clock can.
 now_ms() {
-  local ts
-  ts=$(date +%s%3N 2> /dev/null || true)
-  if [[ "$ts" =~ ^[0-9]+$ ]]; then
-    printf '%s\n' "$ts"
+  local uptime
+  if read -r uptime _ 2> /dev/null < /proc/uptime && [[ "$uptime" =~ ^([0-9]+)\.([0-9][0-9])$ ]]; then
+    printf '%s\n' "$((BASH_REMATCH[1] * 1000 + 10#${BASH_REMATCH[2]} * 10))"
   else
     python3 -I -c 'import time; print(int(time.monotonic() * 1000))'
   fi
@@ -470,7 +471,7 @@ for needle in ("Linux x86_64", "solc", "bazel", "foundry", "Rattle"):
 PY
 step_pass
 
-step_start "01b-doctor-ok" "barchan doctor --format json passes all 8 checks"
+step_start "01b-doctor-ok" "barchan doctor --format json passes every check"
 run_capture "$log_dir/01b-doctor-ok.json" "$log_dir/01b-doctor-ok.err" "$barchan" doctor --format json
 assert_rc 0 "$log_dir/01b-doctor-ok.json" "$log_dir/01b-doctor-ok.err"
 python3 -I - "$log_dir/01b-doctor-ok.json" << 'PY' || fail_step "doctor JSON assertion failed" "$log_dir/01b-doctor-ok.json"
@@ -483,7 +484,7 @@ assert doc["command"] == "doctor", doc["command"]
 assert doc["ok"] is True, doc["ok"]
 assert doc["exit_code"] == 0, doc["exit_code"]
 checks = doc["result"]["checks"]
-assert len(checks) == 8, f"expected 8 checks, got {len(checks)}"
+assert len(checks) == 9, f"expected 9 checks, got {len(checks)}"
 bad = [c for c in checks if not c.get("ok")]
 assert not bad, f"failing doctor checks: {bad}"
 PY
@@ -689,13 +690,25 @@ snapshot_dir_hashes "$proj1/out/first_counter" "$proj1_step1_snap" \
   || fail_step "failed to snapshot step-1 artifacts"
 step_pass
 
+step_start "02d2-proj1-client-test" "client-test passes the scaffolded tests; a bare forge test does not"
+run_capture "$log_dir/02d2-client.json" "$log_dir/02d2-client.err" \
+  "$barchan" client-test "$proj1" --format json
+assert_rc 0 "$log_dir/02d2-client.json" "$log_dir/02d2-client.err"
+# Forge cannot tell which sources a build came from, so on its own it must not report success.
+run_capture "$log_dir/02d2-forge.out" "$log_dir/02d2-forge.err" \
+  "$BARCHAN_FORGE" test --offline --use "$BARCHAN_SOLC" --root "$proj1"
+[ "$LAST_RC" -ne 0 ] || fail_step "a bare forge test passed" "$log_dir/02d2-forge.out"
+grep -q 'barchan client-test' "$log_dir/02d2-forge.out" \
+  || fail_step "the bare forge failure does not name barchan client-test" "$log_dir/02d2-forge.out"
+step_pass
+
 step_start "02e-proj1-E2-proof-fail" "Action E2: body x+2 vs ensures x+1 fails proof (exit 5) & preserves stale artifacts"
 cat > "$proj1/src/lib.rt" << 'EOF'
 //! Checked u8 increment contract.
 
 #[total]
 pub fn increment(x: u8) -> u8
-    requires { x < 255 }
+    requires { x < 254 }
     ensures { result ≡ x + 1 }
 {
     x + 2
@@ -720,7 +733,13 @@ loc = diag["location"]
 assert loc is not None and loc["file"] == "src/lib.rt", loc
 ob = diag["obligation"]
 assert isinstance(ob, str) and ob.strip(), f"missing obligation: {diag}"
-assert ("returns" in ob or "overflow_add" in ob), f"obligation does not mention returns/overflow_add: {ob!r}"
+assert "returns" in ob, f"obligation does not mention returns: {ob!r}"
+# The report names the promise, the code that breaks it and an input that shows it.
+for needle in ("`x + 2`", "`result ≡ x + 1`", "at x = 0 it returns 2, not 1"):
+    assert needle in diag["message"], f"message lacks {needle!r}: {diag['message']}"
+assert (loc["line"], loc["column"]) == (6, 5), loc
+related = [(r["location"]["file"], r["location"]["line"], r["location"]["column"]) for r in diag["related"]]
+assert related == [("src/lib.rt", 8, 5)], related
 art = doc["artifacts"]
 assert art["status"] == "stale", art
 assert art["preserved"] is True, art
@@ -734,7 +753,8 @@ python3 -I - "$log_dir/02e-e2-human.err" << 'PY' || fail_step "Action E2 human s
 import sys
 
 err = open(sys.argv[1], encoding="utf-8").read()
-for needle in ("proof_failure", "obligation:", "stale"):
+for needle in ("proof_failure", "obligation:", "stale", "at: src/lib.rt:6:5", "see: src/lib.rt:8:5",
+               "`x + 2`", "`result ≡ x + 1`"):
     assert needle in err, f"human stderr missing {needle!r}:\n{err}"
 PY
 
@@ -755,7 +775,18 @@ assert art["status"] == "stale", art
 assert art["proof_status"] == "proved", art
 assert "src/lib.rt" in art["changed_inputs"], art
 PY
-step_pass "previous artifacts byte-for-byte preserved"
+
+# Nothing may pass the preserved build off as the edited source.
+for refused in "status --check" client-test; do
+  # shellcheck disable=SC2086 # a command and its flag
+  run_capture "$log_dir/02e-refused.out" "$log_dir/02e-refused.err" "$barchan" $refused "$proj1"
+  assert_rc 11 "$log_dir/02e-refused.out" "$log_dir/02e-refused.err"
+done
+run_capture "$log_dir/02e-test.out" "$log_dir/02e-test.err" "$barchan" test "$proj1"
+assert_rc 5 "$log_dir/02e-test.out" "$log_dir/02e-test.err"
+run_capture "$log_dir/02e-foundry.out" "$log_dir/02e-foundry.err" "$foundry_script" "$proj1/out/first_counter" 1
+assert_rc 11 "$log_dir/02e-foundry.out" "$log_dir/02e-foundry.err"
+step_pass "previous artifacts byte-for-byte preserved and refused by every later step"
 
 step_start "02f-proj1-syntax-error" "Syntax error in src/lib.rt exits 4 with location & preserved stale artifacts"
 cat > "$proj1/src/lib.rt" << 'EOF'
@@ -864,6 +895,28 @@ run_capture "$log_dir/02j-e3-foundry.out" "$log_dir/02j-e3-foundry.err" \
 assert_rc 0 "$log_dir/02j-e3-foundry.out" "$log_dir/02j-e3-foundry.err"
 step_pass
 
+step_start "02j2-proj1-E3-client-test" "client-test: the old expectations fail (exit 8), the repaired ones pass"
+run_capture "$log_dir/02j2-old.out" "$log_dir/02j2-old.err" "$barchan" client-test "$proj1"
+assert_rc 8 "$log_dir/02j2-old.out" "$log_dir/02j2-old.err"
+grep -qF 'wrong result for increment(0)' "$log_dir/02j2-old.err" \
+  || fail_step "the failure does not name the call" "$log_dir/02j2-old.err"
+python3 -I - "$proj1/test/Increment.t.sol" << 'PY' || fail_step "could not repair the client tests"
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+edits = [("expectReturn(0, 1);", "expectReturn(0, 2);"), ("expectReturn(41, 42);", "expectReturn(41, 43);"),
+         ("expectReturn(254, 255);", "expectReturn(253, 255);"),
+         ("expectRevert(255);", "expectRevert(254);\n        expectRevert(255);")]
+for old, new in edits:
+    assert text.count(old) == 1, old
+    text = text.replace(old, new)
+open(path, "w", encoding="utf-8").write(text)
+PY
+run_capture "$log_dir/02j2-new.json" "$log_dir/02j2-new.err" "$barchan" client-test "$proj1" --format json
+assert_rc 0 "$log_dir/02j2-new.json" "$log_dir/02j2-new.err"
+step_pass
+
 step_start "02k-proj1-E3-clean" "Action E3: --clean rebuild agrees byte-for-byte with incremental build"
 clean_out=$work/clean-out
 t0=$(now_ms)
@@ -920,8 +973,8 @@ step_pass "src/lib.rt unchanged"
 step_start "03-portability" "Second checkout (committed files only) reproduces byte-identical artifacts"
 proj1_copy=$work/second-checkout/moved-dir
 mkdir -p "$proj1_copy"
-cp "$proj1/barchan.json" "$proj1/ORACLE" "$proj1/.gitignore" "$proj1/README.md" "$proj1_copy/"
-cp -R "$proj1/src" "$proj1/proofs" "$proj1_copy/"
+cp "$proj1/barchan.json" "$proj1/ORACLE" "$proj1/.gitignore" "$proj1/README.md" "$proj1/foundry.toml" "$proj1_copy/"
+cp -R "$proj1/src" "$proj1/proofs" "$proj1/test" "$proj1_copy/"
 [ ! -e "$proj1_copy/out" ] && [ ! -e "$proj1_copy/.barchan" ] || fail_step "unexpected cache/out in second checkout"
 
 run_capture "$log_dir/03-portability-build.json" "$log_dir/03-portability-build.err" \
@@ -930,6 +983,8 @@ assert_rc 0 "$log_dir/03-portability-build.json" "$log_dir/03-portability-build.
 assert_dirs_identical "$proj1/out/first_counter" "$proj1_copy/out/first_counter" \
   creation.hex runtime.hex abi.json mir.txt first_counter.yul build.json \
   || fail_step "second checkout artifacts differ from first checkout"
+run_capture "$log_dir/03-client.json" "$log_dir/03-client.err" "$barchan" client-test "$proj1_copy" --format json
+assert_rc 0 "$log_dir/03-client.json" "$log_dir/03-client.err"
 step_pass "all 6 artifact files match byte-for-byte"
 
 # ---------------------------------------------------------------------------

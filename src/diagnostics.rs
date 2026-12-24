@@ -19,7 +19,8 @@ pub const WATCH_EVENT_SCHEMA: &str = "barchan.watch-event/1";
 pub const LEAN_NOTE: &str = "Lean bytecode proofs run in `barchan verify` (unless `--skip-lean`) or via `verification/check.sh`, covering the named verified contracts and automatic default-profile single-contract families in `docs/verification-claims.md`.";
 
 /// Maximum number of relevant lines kept in a Bazel/Rattle diagnostic excerpt.
-const MAX_EXCERPT_LINES: usize = 30;
+/// It holds a proof failure of several goals whole, since `blame` replaces Rattle's own headline and location.
+const MAX_EXCERPT_LINES: usize = 200;
 
 /// Substrings indicating an exported MIR file does not match its verdict-checked theorem.
 const MIR_MISMATCH_PATTERNS: &[&str] = &[
@@ -72,13 +73,15 @@ pub enum Category {
     InitConflict,
     /// Artifact publication or verification refused an unsafe overwrite or tampered file.
     ArtifactConflict,
+    /// The published build does not match the current sources, or skipped the proof, so it must not be tested.
+    StaleArtifacts,
     /// Unexpected internal or I/O error not covered by a specific category.
     InternalError,
 }
 
 impl Category {
     /// Every error category in declaration order.
-    pub const ALL: [Category; 15] = [
+    pub const ALL: [Category; 16] = [
         Category::Usage,
         Category::MissingTool,
         Category::MismatchedTool,
@@ -93,6 +96,7 @@ impl Category {
         Category::TestFailure,
         Category::InitConflict,
         Category::ArtifactConflict,
+        Category::StaleArtifacts,
         Category::InternalError,
     ];
 
@@ -113,6 +117,7 @@ impl Category {
             Category::TestFailure => "test_failure",
             Category::InitConflict => "init_conflict",
             Category::ArtifactConflict => "artifact_conflict",
+            Category::StaleArtifacts => "stale_artifacts",
             Category::InternalError => "internal_error",
         }
     }
@@ -130,6 +135,7 @@ impl Category {
             Category::TestFailure => 8,
             Category::InitConflict => 9,
             Category::ArtifactConflict => 10,
+            Category::StaleArtifacts => 11,
         }
     }
 }
@@ -165,6 +171,8 @@ pub enum Stage {
     HostRun,
     /// Deploying and checking bytecode on a disposable Anvil node.
     EvmTest,
+    /// Running the author's Foundry tests on the published build (`client-test`).
+    ClientTest,
     /// Packaging portable verification evidence (`evidence`).
     Evidence,
     /// Independently reproducing and verifying claims (`verify`).
@@ -175,7 +183,7 @@ pub enum Stage {
 
 impl Stage {
     /// Every pipeline stage in declaration order.
-    pub const ALL: [Stage; 17] = [
+    pub const ALL: [Stage; 18] = [
         Stage::Init,
         Stage::Doctor,
         Stage::Status,
@@ -190,6 +198,7 @@ impl Stage {
         Stage::Publication,
         Stage::HostRun,
         Stage::EvmTest,
+        Stage::ClientTest,
         Stage::Evidence,
         Stage::Verify,
         Stage::Watch,
@@ -212,6 +221,7 @@ impl Stage {
             Stage::Publication => "publication",
             Stage::HostRun => "host_run",
             Stage::EvmTest => "evm_test",
+            Stage::ClientTest => "client_test",
             Stage::Evidence => "evidence",
             Stage::Verify => "verify",
             Stage::Watch => "watch",
@@ -251,6 +261,22 @@ impl fmt::Display for Location {
     }
 }
 
+/// A second place in the source that explains a diagnostic, such as the returned expression that breaks a promise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Related {
+    /// Where to look.
+    pub location: Location,
+    /// What is there and how it bears on the failure.
+    pub message: String,
+}
+
+impl Related {
+    /// Serializes this related location as a JSON object.
+    pub fn json(&self) -> Value {
+        json!({ "location": self.location.json(), "message": self.message })
+    }
+}
+
 /// Structured failure diagnostic carrying category, stage, location, obligation, cause, and recovery guidance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -262,6 +288,8 @@ pub struct Diagnostic {
     pub message: String,
     /// Source file and position, when available.
     pub location: Option<Location>,
+    /// Other source positions that take part in the failure, most relevant first.
+    pub related: Vec<Related>,
     /// Failing proof goal or specification obligation, when applicable.
     pub obligation: Option<String>,
     /// Underlying error text preserved for operators and downstream checks.
@@ -282,6 +310,7 @@ impl Diagnostic {
             cause: message.clone(),
             message,
             location: None,
+            related: Vec::new(),
             obligation: None,
             next_action: next_action.into(),
             details: None,
@@ -324,10 +353,10 @@ impl Diagnostic {
         if let Cow::Owned(remapped) = remap_text(&self.cause, Some(trimmed)) {
             self.cause = remapped;
         }
-        if let Some(loc) = &mut self.location
-            && let Cow::Owned(remapped) = remap_text(&loc.file, Some(trimmed))
-        {
-            loc.file = remapped;
+        for loc in self.location.iter_mut().chain(self.related.iter_mut().map(|r| &mut r.location)) {
+            if let Cow::Owned(remapped) = remap_text(&loc.file, Some(trimmed)) {
+                loc.file = remapped;
+            }
         }
     }
 
@@ -338,6 +367,7 @@ impl Diagnostic {
             "stage": self.stage.as_str(),
             "message": self.message,
             "location": self.location.as_ref().map(Location::json),
+            "related": self.related.iter().map(Related::json).collect::<Vec<_>>(),
             "obligation": self.obligation,
             "cause": self.cause,
             "next_action": self.next_action,
@@ -371,7 +401,7 @@ pub struct KnownFailure {
 }
 
 impl KnownFailure {
-    fn new(category: Category, message: impl Into<String>, next_action: impl Into<String>) -> Self {
+    pub(crate) fn new(category: Category, message: impl Into<String>, next_action: impl Into<String>) -> Self {
         Self { category, stage: None, message: message.into(), next_action: next_action.into() }
     }
 
@@ -688,6 +718,9 @@ pub fn format_human_error(diag: &Diagnostic, artifacts: Option<&ArtifactReport>)
     if let Some(loc) = &diag.location {
         let _ = writeln!(out, "  at: {loc}");
     }
+    for related in &diag.related {
+        let _ = writeln!(out, "  see: {}: {}", related.location, related.message);
+    }
     if let Some(obligation) = &diag.obligation {
         let _ = writeln!(out, "  obligation: {obligation}");
     }
@@ -837,6 +870,18 @@ const CLASSIFY_RULES: &[ClassifyRule] = &[
         next_action: "Check `CONTRACT`, `EVM.json`, and exported function signatures so declarations and exports match.",
     },
     ClassifyRule {
+        matches: |l, s| s == Stage::ClientTest && l.starts_with("client tests failed"),
+        category: Category::TestFailure,
+        resolve_stage: |_, s| s,
+        next_action: "Decide whether the contract or the test in `test/` is wrong, change that one, and run `barchan build` and `barchan client-test` again.",
+    },
+    ClassifyRule {
+        matches: |l, s| s == Stage::ClientTest && l.starts_with("client tests did not run"),
+        category: Category::TestFailure,
+        resolve_stage: |_, s| s,
+        next_action: "Fix what Forge reports above in `foundry.toml` or `test/`, then run `barchan client-test` again.",
+    },
+    ClassifyRule {
         matches: is_test_failure,
         category: Category::TestFailure,
         resolve_stage: |_, s| s,
@@ -931,6 +976,7 @@ pub fn classify_error(stage: Stage, err: &anyhow::Error) -> Diagnostic {
         Stage::HostRun | Stage::EvmTest => {
             (Category::TestFailure, "Inspect the failing test checks above and re-run the command.")
         }
+        Stage::ClientTest => (Category::TestFailure, "Read the failing client tests above, then re-run the command."),
         // A claim of `verify` that fails is a diagnostic of its own.
         Stage::Init | Stage::Status | Stage::Publication | Stage::Evidence | Stage::Verify | Stage::Watch => {
             (Category::InternalError, "Inspect the error details above and re-run the command.")
@@ -1088,58 +1134,84 @@ fn classify_bazel_failure(
     )
 }
 
-/// One structured Rattle proof goal parsed from `goal <name>, line <L> : <statement>` output.
+/// One Rattle proof goal, parsed from `goal <name>, line <L> : <statement>` and the comments under it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Goal {
-    name: String,
-    line: Option<usize>,
-    statement: String,
-    counterexample: Option<String>,
+pub(crate) struct Goal {
+    pub(crate) name: String,
+    /// Where the function that owns the goal starts, from the `-->` line above its goals.
+    pub(crate) owner: Option<Location>,
+    pub(crate) line: Option<usize>,
+    pub(crate) statement: String,
+    /// The terms Rattle's tactic assigned to refute the goal, without their `known.` prefix, and their values.
+    pub(crate) values: Vec<(String, Option<String>)>,
+    comments: String,
 }
 
 impl Goal {
+    pub(crate) fn counterexample(&self) -> Option<String> {
+        if self.values.is_empty() {
+            return None;
+        }
+        let shown: Vec<String> = self
+            .values
+            .iter()
+            .map(|(name, value)| match value {
+                Some(value) => format!("`known.{name}` = `{value}`"),
+                None => format!("`known.{name}`"),
+            })
+            .collect();
+        Some(format!("at {}", shown.join(", ")))
+    }
+
     fn summary(&self) -> String {
+        let statement = self.statement.replace('\n', " ");
         let mut s = match self.line {
-            Some(line) => format!("goal {}, line {line} : {}", self.name, self.statement),
-            None => format!("goal {} : {}", self.name, self.statement),
+            Some(line) => format!("goal {}, line {line} : {statement}", self.name),
+            None => format!("goal {} : {statement}", self.name),
         };
-        if let Some(ce) = &self.counterexample {
+        if let Some(ce) = self.counterexample() {
             let _ = write!(s, " ({ce})");
         }
         s
     }
 
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
             "name": self.name,
             "line": self.line,
             "statement": self.statement,
-            "counterexample": self.counterexample,
+            "counterexample": self.counterexample(),
+            // Rattle's solver found the values. `blame` says whether the code gets to the failure on them.
+            "counterexample_confirmed": false,
         })
     }
 }
 
-fn parse_rattle_goals(text: &str) -> Vec<Goal> {
+pub(crate) fn parse_rattle_goals(text: &str) -> Vec<Goal> {
     let mut goals: Vec<Goal> = Vec::new();
+    let mut owner = None;
+    // A clause with a line comment or a long proposition spans lines, up to its closing bracket.
+    let mut open = false;
     for line in text.lines() {
         let trimmed = line.trim();
-        if let Some(goal) = parse_goal_header(trimmed) {
+        if open && let Some(current) = goals.last_mut() {
+            current.statement.push('\n');
+            current.statement.push_str(trimmed);
+            open = !trimmed.contains('⟧');
+        } else if let Some(pointer) = trimmed.strip_prefix("--> ") {
+            owner = parse_colon_location(pointer, true);
+        } else if let Some(mut goal) = parse_goal_header(trimmed) {
+            goal.owner = owner.clone();
+            open = goal.statement.contains('⟦') && !goal.statement.contains('⟧');
             goals.push(goal);
-            continue;
-        }
-        if let Some(comment) = trimmed.strip_prefix("--")
+        } else if let Some(comment) = trimmed.strip_prefix("--")
             && let Some(current) = goals.last_mut()
-            && let Some(ce) = extract_counterexample(comment)
         {
-            match &mut current.counterexample {
-                Some(existing) if !existing.contains(&ce) => {
-                    existing.push_str(", ");
-                    existing.push_str(&ce);
-                }
-                None => current.counterexample = Some(ce),
-                _ => {}
-            }
+            current.comments.push_str(comment);
         }
+    }
+    for goal in &mut goals {
+        goal.values = refuting_values(&goal.comments);
     }
     goals
 }
@@ -1159,21 +1231,37 @@ fn parse_goal_header(trimmed: &str) -> Option<Goal> {
     if name.is_empty() {
         return None;
     }
-    Some(Goal { name: name.to_owned(), line, statement: statement.to_owned(), counterexample: None })
+    Some(Goal {
+        name: name.to_owned(),
+        owner: None,
+        line,
+        statement: statement.to_owned(),
+        values: Vec::new(),
+        comments: String::new(),
+    })
 }
 
-fn extract_counterexample(comment: &str) -> Option<String> {
-    let trimmed = comment.trim();
-    if trimmed.starts_with("at ") {
-        return Some(trimmed.to_owned());
+/// Reads the ``at `known.args.x` = `0`, ...`` list at the end of a goal's comments, which wraps anywhere between
+/// its terms. Compound terms such as a product of two arguments follow from the named ones and are left out.
+fn refuting_values(comments: &str) -> Vec<(String, Option<String>)> {
+    let Some((_, list)) = comments.split_once(" at `") else { return Vec::new() };
+    // Every second piece is quoted: `name`, separator, value or the next name, separator, ...
+    let pieces: Vec<&str> = list.split('`').collect();
+    let mut values = Vec::new();
+    let mut at = 0;
+    while let Some(term) = pieces.get(at) {
+        let value = match pieces.get(at + 1) {
+            Some(separator) if separator.trim() == "=" => pieces.get(at + 2).map(|v| (*v).to_owned()),
+            _ => None,
+        };
+        at += if value.is_some() { 4 } else { 2 };
+        if let Some(name) = term.strip_prefix("known.")
+            && !name.contains(char::is_whitespace)
+        {
+            values.push((name.to_owned(), value));
+        }
     }
-    if let Some(idx) = trimmed.find(", at ") {
-        return Some(trimmed[idx + 2..].trim().to_owned());
-    }
-    if let Some(idx) = trimmed.find(" at `") {
-        return Some(trimmed[idx + 1..].trim().to_owned());
-    }
-    None
+    values
 }
 
 fn extract_rattle_headline(text: &str) -> Option<String> {
@@ -1262,6 +1350,9 @@ fn extract_bazel_cause(text: &str, lower: &str, headline: Option<&str>, target: 
                     "the host harness ended with",
                 ],
             );
+        // Bazel's own summary adds nothing, and its command line belongs in the excerpt.
+        let interesting = interesting && trimmed != "ERROR: Build did NOT complete successfully";
+        let trimmed = trimmed.split(": error executing ").next().unwrap_or(trimmed);
         if interesting && !lines.iter().any(|existing| existing == trimmed) {
             lines.push(trimmed.to_owned());
             if lines.len() >= 12 {
@@ -1298,21 +1389,28 @@ fn build_excerpt(text: &str) -> String {
 }
 
 fn is_bazel_noise(trimmed: &str) -> bool {
-    starts_with_any(
-        trimmed,
-        &[
-            "Loading:",
-            "Analyzing:",
-            "INFO:",
-            "DEBUG:",
-            "Computing main repo mapping:",
-            "Use --verbose_failures",
-            "Elapsed time:",
-        ],
-    )
+    // A progress line such as `[459 / 466] Checking the theorem of //...`.
+    let is_progress = trimmed
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .and_then(|(counts, _)| counts.split_once(" / "))
+        .is_some_and(|(done, _)| done.replace(',', "").parse::<u64>().is_ok());
+    is_progress
+        || starts_with_any(
+            trimmed,
+            &[
+                "Loading:",
+                "Analyzing:",
+                "INFO:",
+                "DEBUG:",
+                "Computing main repo mapping:",
+                "Use --verbose_failures",
+                "Elapsed time:",
+            ],
+        )
 }
 
-fn remap_text<'a>(text: &'a str, prefix: Option<&str>) -> Cow<'a, str> {
+pub(crate) fn remap_text<'a>(text: &'a str, prefix: Option<&str>) -> Cow<'a, str> {
     let Some(p) = prefix.map(|p| p.trim_end_matches('/')).filter(|p| !p.is_empty()) else {
         return Cow::Borrowed(text);
     };
@@ -1346,7 +1444,6 @@ fn has_rattle_syntax_error(lower: &str) -> bool {
             "unknown identifier",
             "cannot find ",
             "not found in this scope",
-            "is not in scope",
             "not in scope",
             "unresolved",
         ],
@@ -1643,6 +1740,7 @@ mod tests {
             (Category::TestFailure, "test_failure", 8),
             (Category::InitConflict, "init_conflict", 9),
             (Category::ArtifactConflict, "artifact_conflict", 10),
+            (Category::StaleArtifacts, "stale_artifacts", 11),
             (Category::InternalError, "internal_error", 1),
         ];
         assert_eq!(cases.map(|(cat, _, _)| cat), Category::ALL);
@@ -1669,6 +1767,7 @@ mod tests {
             (Stage::Publication, "publication"),
             (Stage::HostRun, "host_run"),
             (Stage::EvmTest, "evm_test"),
+            (Stage::ClientTest, "client_test"),
             (Stage::Evidence, "evidence"),
             (Stage::Verify, "verify"),
             (Stage::Watch, "watch"),
@@ -1910,6 +2009,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
             stage: Stage::Init,
             message: "refusing to overwrite src/lib.rt".into(),
             location: None,
+            related: vec![],
             obligation: None,
             cause: "refusing to overwrite src/lib.rt".into(),
             next_action: "Choose an empty directory.".into(),
@@ -1994,6 +2094,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
             stage: Stage::SourceProof,
             message: "proof failed".into(),
             location: Some(Location { file: "src/lib.rt".into(), line: Some(4), column: Some(5) }),
+            related: vec![],
             obligation: Some("goal returns, line 6 : ⟦result ≡ x + 1⟧".into()),
             cause: "proof failed".into(),
             next_action: "Update the implementation or ensures clause.".into(),
@@ -2071,7 +2172,7 @@ error: counter::increment in bazel-out/k8-fastbuild/bin/scratch/subst_mir/counte
     #[test]
     fn parse_bazel_rattle_failure_caps_excerpt_to_max_lines() {
         let mut output = String::from("Loading: 1 package\n");
-        for i in 1..=50 {
+        for i in 1..=2 * MAX_EXCERPT_LINES {
             let _ = writeln!(output, "line {i}");
         }
         output.push_str("error: failed to prove something\n");

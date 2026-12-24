@@ -1,0 +1,15 @@
+//! The call is not reached at y = 0, because the division before it reverts.
+
+#[total]
+fn pos(n: u16) -> u16
+    requires { 0 < n }
+{
+    n
+}
+
+#[total]
+pub fn gate(x: u16, y: u16) -> u16
+{
+    let q = x / y;
+    pos(q)
+}

@@ -1,0 +1,14 @@
+//! Multi-line operations.
+
+#[total]
+pub fn increment(x: u16, y: u16, z: u16) -> u16
+    requires { x < 254 }
+    ensures { result ≡ x * y / z }
+{
+    let a = x
+        * y;
+    let b = a / z;
+    b
+        + (y
+            + 1)
+}

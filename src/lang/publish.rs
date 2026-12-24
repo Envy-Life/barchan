@@ -364,6 +364,12 @@ impl Published {
         &self.object
     }
 
+    /// Fails unless the directory still holds this build, intact.
+    pub fn check_current(&self) -> Result<()> {
+        ensure!(published(&self.dir)?.build_sha256 == self.build_sha256, artifacts::replaced(&self.dir));
+        Ok(())
+    }
+
     /// Fails unless `solc` compiles the program's Yul to exactly the published bytecode.
     pub fn check_reproduced(&self, solc: &Path) -> Result<()> {
         let yul_name = format!("{}.yul", self.name);

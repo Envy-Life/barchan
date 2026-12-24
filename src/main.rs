@@ -11,6 +11,8 @@ use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
 use barchan::artifacts::{self, Built, Published, sha256_hex};
+use barchan::blame;
+use barchan::client;
 use barchan::codegen;
 use barchan::compat::{self, Gate};
 use barchan::contract::{Plan, Runner};
@@ -33,6 +35,8 @@ use barchan::mir::validate::validate_export;
 use barchan::oracle::Oracle;
 use barchan::project::{self, ArtifactStatus, Freshness, InitConflict, ProjectManifest};
 use barchan::scenarios::{Deployments, Scenarios, SetSource, Sets, sets};
+use barchan::test_files::TestFiles;
+use barchan::timings::Timings;
 use barchan::tools::bazel::{self, Bazel, BuildFailure, CrateDir, DiskCache, OutputGroups, TempOutputBase};
 use barchan::tools::solc::{self, Profile};
 use barchan::tools::{Tool, anvil, forge};
@@ -345,6 +349,10 @@ enum Cmd {
     Status {
         #[command(flatten)]
         target: Target,
+        /// For CI and deployment scripts: fail with exit code 11 unless the artifacts are `build`'s output for the
+        /// current sources.
+        #[arg(long)]
+        check: bool,
     },
     /// Prove the project or crate, export its MIR, prove the EVM guards, and write <out>/<crate>/.
     Build {
@@ -376,6 +384,17 @@ enum Cmd {
         /// directory, if every check passes.
         #[arg(long)]
         record: Option<PathBuf>,
+    },
+    /// Deploy the build of the current sources to a disposable local Anvil node and run the project's Foundry tests
+    /// on it.
+    ClientTest {
+        #[command(flatten)]
+        target: Target,
+        /// The ABI-encoded arguments of the contract's constructor, as `cast abi-encode` prints them.
+        #[arg(long, value_name = "HEX", value_parser = client::parse_arguments)]
+        constructor_args: Option<client::Arguments>,
+        #[command(flatten)]
+        tools: Tools,
     },
     /// Package a current, proved build into a self-contained portable evidence bundle (RFC 0026).
     Evidence {
@@ -721,6 +740,7 @@ fn command_name(cmd: &Cmd) -> &'static str {
         Cmd::Status { .. } => "status",
         Cmd::Build { .. } => "build",
         Cmd::Test { .. } => "test",
+        Cmd::ClientTest { .. } => "client-test",
         Cmd::Evidence { .. } => "evidence",
         Cmd::Verify(_) => "verify",
         Cmd::Check { .. } => "check",
@@ -741,9 +761,11 @@ fn command_name(cmd: &Cmd) -> &'static str {
 
 fn module_hint(cmd: &Cmd) -> Option<PathBuf> {
     match cmd {
-        Cmd::Build { tools, .. } | Cmd::Test { tools, .. } | Cmd::Watch { tools, .. } | Cmd::Doctor { tools } => {
-            tools.module.clone()
-        }
+        Cmd::Build { tools, .. }
+        | Cmd::Test { tools, .. }
+        | Cmd::ClientTest { tools, .. }
+        | Cmd::Watch { tools, .. }
+        | Cmd::Doctor { tools } => tools.module.clone(),
         Cmd::Verify(args) => args.tools.module.clone(),
         Cmd::Diff(args) => args.tools.module.clone(),
         _ => None,
@@ -800,12 +822,17 @@ fn artifact_report_from_status(status: &ArtifactStatus) -> ArtifactReport {
 fn run(cmd: Cmd, format: OutputFormat) -> CmdResult {
     match cmd {
         Cmd::Init { dir, name } => run_init(&dir, name.as_deref(), format),
-        Cmd::Status { target } => run_status(&target, format),
+        Cmd::Status { target, check } => run_status(&target, check, format),
         Cmd::Build { target, tools, clean, no_cache } => {
-            build_any(&target, &tools, BuildOptions { clean, no_cache }, format)
+            let built = build_any(&target, &tools, BuildOptions { clean, no_cache }, format)?;
+            require_unchanged_sources(&target)?;
+            Ok(built)
         }
         Cmd::Test { target, tools, clean, no_cache, record } => {
-            run_test(&target, &tools, BuildOptions { clean, no_cache }, record, format)
+            test_unchanged(&target, &tools, BuildOptions { clean, no_cache }, record, format)
+        }
+        Cmd::ClientTest { target, constructor_args, tools } => {
+            run_client_test(&target, constructor_args.as_ref(), &tools, format)
         }
         Cmd::Evidence { project, out, build_out, profile: ProfileArg { profile }, proof, solc } => {
             let opts = EvidenceOptions {
@@ -927,11 +954,31 @@ fn build_any(target: &Target, tools: &Tools, build_opts: BuildOptions, format: O
     build(target, tools, build_opts, format).map(|proved| build_success(&proved))
 }
 
+/// Fails if the author's sources are not the ones that the build which just ended has read. It proved and published
+/// those, which is what `artifacts` then says. `watch` compares them itself.
+fn require_unchanged_sources(target: &Target) -> CmdResult<()> {
+    let status = inspect_target_status(target).at_stage(Stage::Publication)?.status;
+    if status.status == Freshness::Current {
+        return Ok(());
+    }
+    let problem = format!(
+        "the sources changed during the build ({}), so {} is not a build of what they are now",
+        status.changed_inputs.join(", "),
+        status.dir.display()
+    );
+    let diag = Diagnostic::new(Category::StaleArtifacts, Stage::Publication, problem, "Run `barchan build` again.");
+    // This run put that build there, so it preserved nothing.
+    let artifacts = ArtifactReport { preserved: false, ..artifact_report_from_status(&status) };
+    Err(CommandFailure::from_diag(diag, Some(artifacts)))
+}
+
 fn build_success(proved: &Proved) -> CommandSuccess {
+    let mut result = built_json(&proved.export.crate_name, &proved.export.target, &proved.built.built());
+    result["timings"] = proved.timings.json();
     CommandSuccess {
         verification_layer: VerificationLayer::checked_build(),
         artifacts: Some(ArtifactReport::current(&proved.built.dir, artifacts::PROVED)),
-        result: built_json(&proved.export.crate_name, &proved.export.target, &proved.built.built()),
+        result,
     }
 }
 
@@ -956,7 +1003,7 @@ fn run_init(dir: &Path, name: Option<&str>, format: OutputFormat) -> CmdResult {
                 for file in &res.created {
                     println!("  created {}", file.display());
                 }
-                println!("next: run `barchan build` or `barchan test` in {}", res.dir.display());
+                println!("next: run `barchan build` and `barchan client-test` in {}", res.dir.display());
             }
             let created: Vec<String> = res.created.iter().map(|p| p.display().to_string()).collect();
             Ok(CommandSuccess {
@@ -1103,15 +1150,51 @@ fn run_verify(args: &VerifyArgs, format: OutputFormat) -> CmdResult {
     Ok(CommandSuccess { verification_layer: layer, artifacts: None, result: report.json })
 }
 
-fn run_status(target: &Target, format: OutputFormat) -> CmdResult {
-    let inspected = inspect_target_status(target).at_stage(Stage::Status)?;
+/// What was found in the artifact directory, if it is a build made from the current sources. Any other is refused, so
+/// that no result is attributed to sources it does not come from. So is an `unchecked` translation. A program without items is
+/// `unproved` and passes, since `build` has nothing more to prove about it.
+fn require_current(target: &Target, stage: Stage) -> CmdResult<(project::TargetArtifacts, ArtifactReport)> {
+    let inspected = inspect_target_status(target).at_stage(stage)?;
+    let report = artifact_report_from_status(&inspected.status);
+    let dir = inspected.artifact_dir.display();
+    let problem = match (inspected.status.status, report.proof_status.as_deref()) {
+        (Freshness::Current, Some(artifacts::PROVED | publish::UNPROVED)) => {
+            return Ok((inspected, report));
+        }
+        (Freshness::Current, _) => format!("{dir} was translated from a saved export, whose proof was not checked"),
+        (Freshness::Stale, _) => {
+            format!("{dir} was not built from the current sources; changed: {}", report.changed_inputs.join(", "))
+        }
+        (Freshness::Absent, _) => format!("there is no build in {dir}"),
+    };
+    // A build with other settings would leave this one as it is.
+    let mut build = "barchan build".to_owned();
+    if target.profile.profile != Profile::Default {
+        build.push_str(&format!(" --profile {}", target.profile.profile.name()));
+    }
+    if let Some(out) = &target.out {
+        build.push_str(&format!(" --out {}", out.display()));
+    }
+    let next = format!("Run `{build}` and repair what it reports until it passes, then run this command again.");
+    let diag = Diagnostic::new(Category::StaleArtifacts, stage, problem, next);
+    Err(CommandFailure::from_diag(diag, Some(report)))
+}
+
+fn run_status(target: &Target, check: bool, format: OutputFormat) -> CmdResult {
+    // One inspection decides both, so that the report can't contradict the exit code.
+    let inspected = if check {
+        require_current(target, Stage::Status)?.0
+    } else {
+        inspect_target_status(target).at_stage(Stage::Status)?
+    };
     let (name, status) = (inspected.name, inspected.status);
     let report = artifact_report_from_status(&status);
     if format == OutputFormat::Human {
         println!("project:      {name}");
         println!("artifacts:    {} ({})", status.status, status.dir.display());
         if let Some(proof) = &status.proof_status {
-            println!("proof status: {proof}");
+            let of = if status.status == Freshness::Stale { " (the published build, not these sources)" } else { "" };
+            println!("proof status: {proof}{of}");
         }
         if let Some(unproved) = &status.unproved {
             println!("coverage:     {unproved}");
@@ -1137,6 +1220,23 @@ fn run_status(target: &Target, format: OutputFormat) -> CmdResult {
         result["outdated"] = outdated.into();
     }
     Ok(CommandSuccess { verification_layer: VerificationLayer::none(), artifacts: Some(report), result })
+}
+
+/// `run_test`, whose result has to be about the sources and the test files as they are at its end. `watch` compares
+/// them itself.
+fn test_unchanged(
+    target: &Target,
+    tools: &Tools,
+    build_opts: BuildOptions,
+    record: Option<PathBuf>,
+    format: OutputFormat,
+) -> CmdResult {
+    let files = TestFiles::of_matrix(&target.crate_dir).at_stage(Stage::Config)?;
+    let mut tested = run_test(target, tools, build_opts, record, format)?;
+    let (_, report) = require_current(target, Stage::EvmTest)?;
+    files.check_unchanged().at_stage_with(Stage::EvmTest, || Some(report.clone()))?;
+    tested.artifacts = Some(report);
+    Ok(tested)
 }
 
 fn run_test(
@@ -1275,6 +1375,34 @@ fn run_test(
         verification_layer: VerificationLayer::checked_test(true),
         artifacts: Some(artifacts_ok),
         result: evm_res,
+    })
+}
+
+/// Tests only a build of the current sources, which must be there and current after the tests too.
+fn run_client_test(
+    target: &Target,
+    constructor_args: Option<&client::Arguments>,
+    tools: &Tools,
+    format: OutputFormat,
+) -> CmdResult {
+    let (inspected, report) = require_current(target, Stage::ClientTest)?;
+    let (anvil, forge, solc) = (tools.anvil_path(), tools.forge_path(), tools.solc_path());
+    let programs = client::Programs { anvil: &anvil, forge: &forge, solc: &solc };
+    let passed = client::run(&target.crate_dir, &inspected.artifact_dir, constructor_args, &programs)
+        .at_stage_with(Stage::ClientTest, || Some(report.clone()))?;
+    let (_, report) = require_current(target, Stage::ClientTest)?;
+    // Last, so that the build found current above is the one that was tested.
+    passed.check_current().at_stage_with(Stage::ClientTest, || best_effort_failure_artifacts(target))?;
+    if format == OutputFormat::Human {
+        println!("deployed:     {} to {} on a disposable Anvil node", inspected.artifact_dir.display(), passed.address);
+        for test in &passed.tests {
+            println!("client test:  PASSED {test}");
+        }
+    }
+    Ok(CommandSuccess {
+        verification_layer: VerificationLayer::evm_only_test(),
+        artifacts: Some(report),
+        result: json!({ "passed": passed.tests.len(), "failed": 0, "address": passed.address, "tests": passed.tests }),
     })
 }
 
@@ -1512,7 +1640,7 @@ fn program_artifact(dir: &Path, source: Option<&Path>, solc_path: &Path) -> CmdR
     if source.is_some() {
         let error = anyhow!(
             "{} holds a program ({}), so --source, which takes a CONTRACT, does not apply; leave it out, and the \
-             bytecode maps to the program's published Yul",
+             bytecode maps to the program's own files",
             dir.display(),
             artifacts::SCHEMA_6
         );
@@ -1947,6 +2075,7 @@ struct Proved {
     models: Vec<Model>,
     wrapper: Option<WrapperFile>,
     built: Published,
+    timings: Timings,
     /// Workspace `gen/.lock` kept alive across `build -> host_table` so concurrent builds cannot race.
     lock: Option<File>,
     _temp_output_base: Option<TempOutputBase>,
@@ -1972,6 +2101,7 @@ struct BuildContext {
     program: Option<lang::project::Source>,
     lock: File,
     temp_output_base: Option<TempOutputBase>,
+    timings: Timings,
 }
 
 impl BuildContext {
@@ -1983,6 +2113,27 @@ impl BuildContext {
             return d.into();
         }
         anyhow!(project::remap_staged_path(&format!("{err:#}"), prefix.trim_end_matches('/')))
+    }
+
+    /// Reports a failed Bazel build in terms of the sources it checked: the staged copy, which an edit made since
+    /// cannot have changed.
+    fn bazel_failure(&self, err: anyhow::Error, stage: Stage, target: &Target) -> CommandFailure {
+        let artifacts = best_effort_failure_artifacts(target);
+        let Some(failure) = err.downcast_ref::<BuildFailure>() else {
+            return CommandFailure::new(stage, err, artifacts);
+        };
+        let prefix = self.remap_prefix.as_deref();
+        let diag = diagnostics::parse_bazel_rattle_failure(&failure.output, stage, &failure.target, prefix);
+        let package = format!("{}/", self.item_package);
+        let shown_dir = package.strip_prefix(prefix.unwrap_or("")).unwrap_or(&package).trim_end_matches('/');
+        let sources = self.krate.module.join(&self.item_package);
+        let mut diag = blame::explain(diag, &failure.output, prefix, &sources, shown_dir);
+        let mut timings = self.timings.clone();
+        timings.lap(stage.as_str());
+        if let Some(details) = &mut diag.details {
+            details["timings"] = timings.json();
+        }
+        CommandFailure::from_diag(diag, artifacts)
     }
 }
 
@@ -2001,8 +2152,9 @@ struct CheckedExport {
 }
 
 impl BuildContext {
-    /// The build in `ws`, before its sources are read. Fails if the module's compiler pin is unreadable.
-    fn new(ws: PreparedWorkspace) -> Result<BuildContext> {
+    /// The build in `ws`, before its sources are read. `timings` started before `ws` was prepared. Fails if the
+    /// module's compiler pin is unreadable.
+    fn new(ws: PreparedWorkspace, timings: Timings) -> Result<BuildContext> {
         let pin_path = ws.krate.module.join("COMPILER_HASH");
         Ok(BuildContext {
             pin: CompilerHash::read_pin(&pin_path)?,
@@ -2020,6 +2172,7 @@ impl BuildContext {
             program: None,
             lock: ws.lock,
             temp_output_base: ws.temp_output_base,
+            timings,
         })
     }
 }
@@ -2039,9 +2192,9 @@ struct PreparedWorkspace {
 }
 
 fn build(target: &Target, tools: &Tools, build_opts: BuildOptions, format: OutputFormat) -> CmdResult<Proved> {
-    let ctx = prepare_build(target, tools, build_opts)?;
-    let checked = export_and_validate(&ctx, target)?;
-    let (guard_target, guard_theorem) = prove_guards(&ctx, &checked, target)?;
+    let mut ctx = prepare_build(target, tools, build_opts)?;
+    let checked = export_and_validate(&mut ctx, target)?;
+    let (guard_target, guard_theorem) = prove_guards(&mut ctx, &checked, target)?;
     publish_proved(ctx, checked, guard_target, guard_theorem, target, tools, format)
 }
 
@@ -2160,6 +2313,7 @@ fn prepare_repo_workspace(
 }
 
 fn prepare_build(target: &Target, tools: &Tools, build_opts: BuildOptions) -> CmdResult<BuildContext> {
+    let timings = Timings::start();
     let fail = || best_effort_failure_artifacts(target);
     let standalone = project::ProjectManifest::is_project(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
     let mut ws = if standalone {
@@ -2168,7 +2322,7 @@ fn prepare_build(target: &Target, tools: &Tools, build_opts: BuildOptions) -> Cm
         prepare_repo_workspace(target, tools, build_opts, None)?
     };
     let precomputed_snapshot = ws.precomputed_snapshot.take();
-    let mut ctx = BuildContext::new(ws).at_stage_with(Stage::Toolchain, fail)?;
+    let mut ctx = BuildContext::new(ws, timings).at_stage_with(Stage::Toolchain, fail)?;
     let snapshot = match precomputed_snapshot {
         Some(inputs) => inputs,
         None => inputs::snapshot(&ctx.krate).map_err(|e| ctx.remap_error(e)).at_stage_with(Stage::Config, fail)?,
@@ -2212,11 +2366,12 @@ fn stage_early_guard(ctx: &BuildContext) -> Option<EarlyGuard> {
     EarlyGuard::stage(&earlier, &ctx.item_package, &ctx.krate.module)
 }
 
-fn export_and_validate(ctx: &BuildContext, target: &Target) -> CmdResult<CheckedExport> {
+fn export_and_validate(ctx: &mut BuildContext, target: &Target) -> CmdResult<CheckedExport> {
+    ctx.timings.lap("prepare");
     let fail = || best_effort_failure_artifacts(target);
     let export_target = format!("//{}:{EXPORT_TARGET}", ctx.krate.package);
     let (export_outputs, proved_guard) = guard::build_export(&ctx.bazel, &export_target, stage_early_guard(ctx))
-        .map_err(|e| map_bazel_err(e, Stage::SourceProof, ctx.remap_prefix.as_deref(), target))?;
+        .map_err(|e| ctx.bazel_failure(e, Stage::SourceProof, target))?;
 
     let export_path =
         Bazel::single_output(&export_outputs, &export_target, "export").at_stage_with(Stage::MirExport, fail)?;
@@ -2264,6 +2419,7 @@ fn export_and_validate(ctx: &BuildContext, target: &Target) -> CmdResult<Checked
         None => require_plan_fits(ctx, &export).at_stage_with(Stage::Codegen, fail)?,
     }
 
+    ctx.timings.lap(Stage::SourceProof.as_str());
     Ok(CheckedExport {
         export_target,
         export,
@@ -2296,7 +2452,7 @@ fn require_plan_fits(ctx: &BuildContext, export: &Export) -> Result<()> {
     Ok(())
 }
 
-fn prove_guards(ctx: &BuildContext, checked: &CheckedExport, target: &Target) -> CmdResult<(String, PathBuf)> {
+fn prove_guards(ctx: &mut BuildContext, checked: &CheckedExport, target: &Target) -> CmdResult<(String, PathBuf)> {
     let fail = || best_effort_failure_artifacts(target);
     let g = guard::guard_crate(&checked.export, &checked.models);
     let guard_target = g.proved_target();
@@ -2310,9 +2466,10 @@ fn prove_guards(ctx: &BuildContext, checked: &CheckedExport, target: &Target) ->
         let outputs = ctx
             .bazel
             .build_outputs(&guard_target, &["theorem"])
-            .map_err(|e| map_bazel_err(e, Stage::GuardProof, ctx.remap_prefix.as_deref(), target))?;
+            .map_err(|e| ctx.bazel_failure(e, Stage::GuardProof, target))?;
         theorem(&outputs)?
     };
+    ctx.timings.lap(Stage::GuardProof.as_str());
     Ok((guard_target, guard_theorem))
 }
 
@@ -2359,7 +2516,7 @@ fn proof_record(
 }
 
 fn publish_proved(
-    ctx: BuildContext,
+    mut ctx: BuildContext,
     checked: CheckedExport,
     guard_target: String,
     guard_theorem: PathBuf,
@@ -2400,6 +2557,7 @@ fn publish_proved(
     if format == OutputFormat::Human {
         report_built(&built.built());
     }
+    ctx.timings.lap(Stage::Publication.as_str());
     Ok(Proved {
         krate: ctx.krate,
         source_dir: ctx.source_dir,
@@ -2410,18 +2568,10 @@ fn publish_proved(
         models: checked.models,
         wrapper: ctx.wrapper,
         built,
+        timings: ctx.timings,
         lock: Some(ctx.lock),
         _temp_output_base: ctx.temp_output_base,
     })
-}
-
-fn map_bazel_err(err: anyhow::Error, stage: Stage, remap_prefix: Option<&str>, target: &Target) -> CommandFailure {
-    let artifacts = best_effort_failure_artifacts(target);
-    if let Some(bf) = err.downcast_ref::<BuildFailure>() {
-        let diag = diagnostics::parse_bazel_rattle_failure(&bf.output, stage, &bf.target, remap_prefix);
-        return CommandFailure::from_diag(diag, artifacts);
-    }
-    CommandFailure::new(stage, err, artifacts)
 }
 
 fn read_oracle(path: &Path) -> Result<Oracle> {
@@ -2508,7 +2658,7 @@ fn test_deployments(
         .with_context(|| format!("in {}", proved.krate.package))
         .at_stage_with(Stage::Config, current)?;
     let mut artifact_sets = BTreeMap::new();
-    let mut builds = vec![];
+    let (mut builds, mut others) = (vec![], vec![]);
     let replaced = || best_effort_failure_artifacts(target);
     let mut oracle = Some(oracle);
     for (name, source) in &sets.0 {
@@ -2531,6 +2681,7 @@ fn test_deployments(
                 let built = build(&other, tools, BuildOptions { clean: false, no_cache }, format)?;
                 let oracle = read_oracle(&built.oracle_path).at_stage_with(Stage::Config, current)?;
                 builds.push(built.built.clone());
+                others.push(other);
                 freshly_built_set(name, built.built, &oracle, profile).at_stage_with(Stage::EvmTest, replaced)?
             }
             SetSource::Solidity { source, oracle } => {
@@ -2547,6 +2698,9 @@ fn test_deployments(
     }
     let result = run_and_report_deployments(&artifact_sets, &evm.anvil, &d, record.as_deref(), format)
         .at_stage_with(Stage::EvmTest, current)?;
+    for other in &others {
+        require_current(other, Stage::EvmTest)?;
+    }
     for built in &builds {
         built.check_current().at_stage_with(Stage::EvmTest, replaced)?;
     }
@@ -2627,14 +2781,22 @@ fn host_table(proved: &Proved, format: OutputFormat) -> Result<Vec<Vec<u128>>> {
     Ok(values)
 }
 
+/// How many failed checks of a call matrix are printed.
+const MAX_SHOWN_FAILURES: usize = 10;
+
 fn report(report: evmtest::Report, format: OutputFormat) -> Result<Value> {
     if format == OutputFormat::Human {
         let mut out = BufWriter::new(io::stdout().lock());
         for p in &report.passed {
             writeln!(out, "PASS {p}")?;
         }
-        for f in &report.failed {
+        // One wrong expectation can fail every input.
+        for f in report.failed.iter().take(MAX_SHOWN_FAILURES) {
             writeln!(out, "FAIL {f}")?;
+        }
+        let hidden = report.failed.len().saturating_sub(MAX_SHOWN_FAILURES);
+        if hidden > 0 {
+            writeln!(out, "and {hidden} more failures")?;
         }
         writeln!(out, "EVM tests: {} passed, {} failed", report.passed.len(), report.failed.len())?;
         out.flush()?;
@@ -2983,6 +3145,7 @@ mod tests {
             item_package: package.to_owned(),
             lock: File::create(tmp.path().join(".lock")).unwrap(),
             temp_output_base: None,
+            timings: Timings::start(),
         };
 
         // The manifest matches, but the published MIR belongs to another package.

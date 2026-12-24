@@ -1,0 +1,6 @@
+fa233decbb40d9f1605236eb4d9a8cb8aad82a0e30d20e2fbe4dd05483bb889e  ./Assertions.sol
+4a592399acf39723c36023045c68a8a5cfc95cb0de2f758eeb4b504ae7fc32d8  ./TASK.md
+d6d1639c90e1a0c002ba82e0a7b7331a0206c08426b895a9b336af87a5d7e777  ./barchan/Increment.t.sol
+1a47068f77fe33c4a6d92d028cf396e8c50d67045e1b33bd2aed65aa55b674aa  ./solidity/foundry.toml
+fae91261a5462b31c8bbd70a3e917a9b293244a9eccdbd154b4c34f47bcab40a  ./solidity/src/Increment.sol
+19ecf3449f659e65a26b6aff9ff1ddddef783eb8b3e85fa959d6075cc40bb41c  ./solidity/test/Increment.t.sol

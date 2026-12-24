@@ -1,0 +1,33 @@
+ERROR: /work/unread_requires/.barchan/workspace/rattle/gen/project/unread_requires/BUILD.bazel:5:15: Checking the theorem of //gen/project/unread_requires:unread_requires failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/unread_requires:unread_requires) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name unread_requires --output bazel-out/k8-fastbuild/bin/gen/project/unread_requires/unread_requires.theorem --threads 12 ... (remaining 96 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `bump` has goals that its tactic doesn't prove
+ --> gen/project/unread_requires/src/lib.rt:4:1
+  |
+4 | pub fn bump(x: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x < 10 × 0 < x⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 8); }
+    goal overflow_add-result, line 8 : (args.x + 250) < (2 ^ 8)
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ (Prim.Native.Nat.◌+◌ known.args.x 250) (Prim.Native.Nat.◌^◌ 2 8)`, at `known.args.x` = `6`
+    goal returns, line 8 : ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 250
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.unread_requires.contracts.bump-ensures-as-written {𝓁} record {} known.this-call known.args.x (Prim.Native.Nat.◌+◌ known.args.x 250)`
+      -- at `known.args.x` = `1`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.unread_requires.crate.needs use bump-overflow_add-result-goal
+      pub bump-overflow_add-result {𝓁} : bump-overflow_add-result-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      bump-overflow_add-result known = grind_qf
+
+found 1 error
+Target //gen/project/unread_requires:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

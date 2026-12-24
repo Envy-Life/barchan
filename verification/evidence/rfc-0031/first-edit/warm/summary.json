@@ -1,0 +1,178 @@
+{
+  "mode": "warm",
+  "date": "2026-12-23T21:23:51Z",
+  "parameters": {
+    "offset": 90,
+    "name": "first_edit_9e35d908",
+    "repetitions": 5
+  },
+  "barchan_revision": "c97073720642492050017c7e2c7fbe47372623e4",
+  "versions": {
+    "forge": "forge Version: 1.5.1-v1.5.1",
+    "anvil": "anvil Version: 1.5.1-v1.5.1",
+    "solc": "0.8.30+commit.73712a01.Linux.g++",
+    "bazel": "9.3.1",
+    "rattle": "3237c1496bb7566637d2bacf51c67d8c984d4e56"
+  },
+  "machine": {
+    "cpu": "Intel(R) Core(TM) i7-14700KF",
+    "kernel": "7.0.0-48-generic",
+    "cores_allowed": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "cores_total": 28,
+    "load_average_at_start": [
+      75.08203125,
+      49.4267578125,
+      48.501953125
+    ],
+    "load_average_at_end": [
+      98.92236328125,
+      73.56201171875,
+      57.88232421875
+    ]
+  },
+  "cache": {
+    "installation": "an existing prefix; not measured",
+    "bazel": "the shared disk and repository cache, which holds Rattle's `core`; a new project and server",
+    "contract": "a random project name, and a random comment in both sources, so that no cache holds the proofs of this run's contract or of the guard crate made from it",
+    "forge": "a new project without a compiler cache"
+  },
+  "frozen_task": {
+    "Assertions.sol": "fa233decbb40d9f1605236eb4d9a8cb8aad82a0e30d20e2fbe4dd05483bb889e",
+    "TASK.md": "4a592399acf39723c36023045c68a8a5cfc95cb0de2f758eeb4b504ae7fc32d8",
+    "barchan/Increment.t.sol": "d6d1639c90e1a0c002ba82e0a7b7331a0206c08426b895a9b336af87a5d7e777",
+    "solidity/foundry.toml": "1a47068f77fe33c4a6d92d028cf396e8c50d67045e1b33bd2aed65aa55b674aa",
+    "solidity/src/Increment.sol": "fae91261a5462b31c8bbd70a3e917a9b293244a9eccdbd154b4c34f47bcab40a",
+    "solidity/test/Increment.t.sol": "19ecf3449f659e65a26b6aff9ff1ddddef783eb8b3e85fa959d6075cc40bb41c"
+  },
+  "sides": {
+    "barchan": {
+      "install_s": null,
+      "first_passing_client_test_s": {
+        "without_install": 41.006,
+        "with_install": null,
+        "of_which_proof": 40.276
+      },
+      "edit_to_failure_report_s": {
+        "median": 5.77,
+        "min": 3.37,
+        "max": 6.632,
+        "each": [
+          6.204,
+          5.77,
+          6.632,
+          4.152,
+          3.37
+        ]
+      },
+      "repair_to_passing_client_test_s": {
+        "median": 11.758,
+        "min": 8.307,
+        "max": 13.21,
+        "each": [
+          13.21,
+          11.758,
+          12.175,
+          8.391,
+          8.307
+        ]
+      },
+      "whole_edit_s": {
+        "median": 17.528,
+        "min": 11.677,
+        "max": 19.414,
+        "each": [
+          19.414,
+          17.528,
+          18.807,
+          12.543,
+          11.677
+        ]
+      },
+      "of_which_proof_s": {
+        "median": 17.329,
+        "min": 11.475,
+        "max": 18.869,
+        "each": [
+          18.869,
+          17.329,
+          18.601,
+          12.366,
+          11.475
+        ]
+      },
+      "deploy_s": 0.047,
+      "manual_commands": 8,
+      "manual_edits": 5,
+      "retries": 0,
+      "failure_report": "`increment` returns `x + 90`, but its `ensures` promises `result ≡ x + 1`: at x = 0 it returns 90, not 1"
+    },
+    "solidity": {
+      "install_s": null,
+      "first_passing_client_test_s": {
+        "without_install": 0.077,
+        "with_install": null,
+        "of_which_proof": 0
+      },
+      "edit_to_failure_report_s": {
+        "median": 0.056,
+        "min": 0.041,
+        "max": 0.07,
+        "each": [
+          0.07,
+          0.056,
+          0.058,
+          0.041,
+          0.045
+        ]
+      },
+      "repair_to_passing_client_test_s": {
+        "median": 0.094,
+        "min": 0.058,
+        "max": 0.272,
+        "each": [
+          0.094,
+          0.244,
+          0.058,
+          0.272,
+          0.067
+        ]
+      },
+      "whole_edit_s": {
+        "median": 0.164,
+        "min": 0.112,
+        "max": 0.313,
+        "each": [
+          0.164,
+          0.3,
+          0.116,
+          0.313,
+          0.112
+        ]
+      },
+      "of_which_proof_s": {
+        "median": 0,
+        "min": 0,
+        "max": 0,
+        "each": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "deploy_s": 0.045,
+      "manual_commands": 5,
+      "manual_edits": 4,
+      "retries": 0,
+      "failure_report": "[FAIL: wrong result for x = 0] test_every_input() (gas: 122996)\n[FAIL: the largest accepted input should return 255] test_largest_accepted_input() (gas: 118300)"
+    }
+  },
+  "barchan_test_s": 1.724
+}

@@ -1,0 +1,15 @@
+//! Branches.
+
+#[total]
+pub fn increment(x: u16) -> u16
+    requires { x < 1000 }
+    ensures { x < 10 → result ≡ x + 1 }
+    ensures { 10 ≤ x → result ≡ x * 2 }
+{
+    if x < 10 {
+        x + 1
+    } else {
+        let y = x * 2;
+        y + 1
+    }
+}

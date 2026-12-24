@@ -13,6 +13,7 @@ Every fixture is one of three kinds. Keep the kind visible in its file name or i
 | `benchmark/` | Independent: `AccessHarness.sol`, a hand-written Solidity contract that makes one call twice in a transaction and measures each. The same bytes measure both sides (RFC 0032) | `tests/benchmark.rs`, `scripts/evidence-report.sh` |
 | [`caller/`](caller/README.md) | The forwarder contract's provenance (RFC 0003) | `tests/caller.rs` |
 | [`contract/`](contract/README.md) | Real `mir 4` exports of `balance_math` and `balance_math_alt`, and edits of them (RFC 0010) | `tests/contract.rs` |
+| [`diagnostics/`](diagnostics/README.md) | Real output of failed Rattle builds, with the sources that failed (RFC 0031) | `tests/blame.rs` |
 | [`external/`](external/README.md) | Synthetic: a hand-written plan and a token-like callee in Yul for external calls (RFC 0018) | `tests/external.rs` |
 | [`declare/`](declare/README.md) | Snapshots: the hand-written plans the declared crates replaced, and in `published/` the plans the other declared crates publish (RFC 0017) | `tests/declare.rs` |
 | [`lang/`](lang/README.md) | A real export of `batch_lib` and the record of a real proof, and independent expectations: Solidity peers of the programs (RFC 0030) | `tests/lang_*.rs` |

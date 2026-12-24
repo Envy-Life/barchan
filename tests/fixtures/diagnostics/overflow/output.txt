@@ -1,0 +1,31 @@
+ERROR: /work/over/.barchan/workspace/rattle/gen/project/over/BUILD.bazel:5:15: Checking the theorem of //gen/project/over:over failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/over:over) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name over --output bazel-out/k8-fastbuild/bin/gen/project/over/over.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `increment` has goals that its tactic doesn't prove
+ --> gen/project/over/src/lib.rt:4:1
+  |
+4 | pub fn increment(x: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x < 255⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 8); }
+      y : { result : ℕ; is : y.result ≡ args.x + 1; range : y.result < (2 ^ 8); }
+    goal overflow_add-result, line 8 : (y.result + 1) < (2 ^ 8)
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌<◌ (Prim.Native.Nat.◌+◌ known.y.result 1) (Prim.Native.Nat.◌^◌ 2 8)`, at `known.y.result` = `255`
+      -- `known.args.x` = `254`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.over.crate.needs use increment-overflow_add-result-goal
+      pub increment-overflow_add-result {𝓁} : increment-overflow_add-result-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      increment-overflow_add-result known = grind_qf
+
+found 1 error
+Target //gen/project/over:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

@@ -1,0 +1,10 @@
+//! Two clauses without a name, the second narrower than the EVM code's domain.
+
+#[total]
+pub fn increment(x: u16) -> u16
+    requires { x < 65516 }
+    requires { x < 65468 }
+    ensures { result ≡ x + 20 }
+{
+    x + 20
+}

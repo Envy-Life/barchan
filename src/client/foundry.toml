@@ -1,0 +1,11 @@
+# Client tests of the published contract. Run them with `barchan client-test`, which first checks that `out/` was
+# built from the current sources.
+[profile.default]
+src = "test"
+test = "test"
+libs = []
+solc_version = "0.8.30"
+evm_version = "cancun"
+# `out/` holds Barchan's artifacts, so Forge keeps its own elsewhere.
+out = ".barchan/forge/out"
+cache_path = ".barchan/forge/cache"

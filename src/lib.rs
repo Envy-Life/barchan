@@ -15,13 +15,16 @@
 //! 5. **Publication.** `artifacts` compiles with `tools::solc`, writes `build.json` and publishes the directory
 //!    atomically, then reads a published directory back for testing.
 //! 6. **Testing.** `evmtest` runs the call matrices and `SCENARIOS` (`scenarios`) on a disposable Anvil node
-//!    (`tools::anvil`) against the independent `oracle`, with `VECTORS` (`vectors`) for word endpoints.
+//!    (`tools::anvil`) against the independent `oracle`, with `VECTORS` (`vectors`) for word endpoints. `client`
+//!    runs the author's own Foundry tests on the published build.
 //!
-//! `word` and `address` hold shared value helpers. `main.rs` orchestrates the CLI.
+//! `syntax` reads Rattle source with spans for tools that point at it: `blame` ties a failed proof goal to the author's clause and expression. `word` and `address` hold shared value helpers. `main.rs` orchestrates the CLI.
 
 pub mod address;
 pub mod artifacts;
 pub mod benchmark;
+pub mod blame;
+pub mod client;
 pub mod codegen;
 pub mod compat;
 pub mod contract;
@@ -39,6 +42,9 @@ pub mod mir;
 pub mod oracle;
 pub mod project;
 pub mod scenarios;
+pub mod syntax;
+pub mod test_files;
+pub mod timings;
 pub mod tools;
 pub mod vectors;
 pub mod verify;

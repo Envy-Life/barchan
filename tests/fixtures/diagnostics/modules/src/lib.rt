@@ -1,0 +1,11 @@
+//! Modules.
+mod math;
+use math::bump;
+
+#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 254 }
+    ensures { result ≡ x + 2 }
+{
+    bump(x)
+}

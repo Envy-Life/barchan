@@ -1,0 +1,33 @@
+/tmp/tmp.FpAuC4JCPD/compiler/backend/abi/tables/assembly/src/Print.antt: note: this answer rests on 3 native extension(s) enabled (--allow-native-ext, or the project file) (`antt report` has more, under `trust`)
+ERROR: /work/params/.barchan/workspace/rattle/gen/project/params/BUILD.bazel:5:15: Checking the theorem of //gen/project/params:params failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/params:params) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name params --output bazel-out/k8-fastbuild/bin/gen/project/params/params.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `increment` has goals that its tactic doesn't prove
+ --> gen/project/params/src/lib.rt:4:1
+  |
+4 | pub fn increment(first_operand: u128, second_operand: u128) -> u128
+  | ^
+      this-call : ThisCall
+      args : { first_operand : ℕ; second_operand : ℕ; }
+      requires : ⟦first_operand < 2 ^ 64⟧ where first_operand = args.first_operand
+      ranges : { first_operand : args.first_operand < (2 ^ 128); second_operand : args.second_operand < (2 ^ 128); }
+    goal overflow_mul-result, line 11 : (args.first_operand * args.second_operand) < (2 ^ 128)
+    goal returns, line 11 : ⟦result ≡ first_operand * second_operand + first_operand * second_operand + second_operand * second_operand + first_operand + second_operand + 12345678⟧ where first_operand = args.first_operand, second_operand = args.second_operand, result = args.first_operand * args.second_operand
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.params.contracts.increment-ensures-as-written {𝓁} record {} known.this-call known.args.first_operand known.args.second_operand (Prim.Native.Nat.◌*◌ known.args.first_operand known.args.second_operand)`
+      -- at `Prim.Native.Nat.◌*◌ known.args.first_operand known.args.second_operand` = `0`, `Prim.Native.Nat.◌*◌ known.args.second_operand known.args.second_operand` = `0`, `known.args.first_operand`
+      -- = `0`, `known.args.second_operand` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.params.crate.needs use increment-overflow_mul-result-goal
+      pub increment-overflow_mul-result {𝓁} : increment-overflow_mul-result-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      increment-overflow_mul-result known = grind_qf
+
+found 1 error
+Target //gen/project/params:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

@@ -1,0 +1,73 @@
+ERROR: /work/names/.barchan/workspace/rattle/gen/project/names/BUILD.bazel:5:15: Checking the theorem of //gen/project/names:names failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/names:names) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name names --output bazel-out/k8-fastbuild/bin/gen/project/names/names.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `crossed` has goals that its tactic doesn't prove
+  --> gen/project/names/src/lib.rt:13:1
+   |
+13 | pub fn crossed(x: u16, y: u16) -> u16
+   | ^
+      this-call : ThisCall
+      args : { x : ℕ; y : ℕ; }
+      ranges : { x : args.x < (2 ^ 16); y : args.y < (2 ^ 16); }
+    goal mn-requires, line 16 : ⟦x < 100⟧ where x = args.y
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.names.contracts.mn-requires-as-written {𝓁} record {} known.this-call known.args.y known.args.x`, at `known.args.y` = `100`
+      -- `known.args.x` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.names.crate.needs use crossed-mn-requires-goal
+      pub crossed-mn-requires {𝓁} : crossed-mn-requires-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      crossed-mn-requires known = grind_qf
+
+error: `swapped` has goals that its tactic doesn't prove
+  --> gen/project/names/src/lib.rt:21:1
+   |
+21 | pub fn swapped(x: u16, y: u16) -> u16
+   | ^
+      this-call : ThisCall
+      args : { x : ℕ; y : ℕ; }
+      requires : ⟦3 ≤ x⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 16); y : args.y < (2 ^ 16); }
+    goal overflow_sub-result, line 25 : 3 ≤ args.y
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Prim.Native.Nat.◌≤◌ 3 known.args.y`, at `known.args.y` = `0`, `known.args.x` = `3`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.names.crate.needs use swapped-overflow_sub-result-goal
+      pub swapped-overflow_sub-result {𝓁} : swapped-overflow_sub-result-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      swapped-overflow_sub-result known = grind_qf
+
+error: `hidden` has goals that its tactic doesn't prove
+  --> gen/project/names/src/lib.rt:30:1
+   |
+30 | pub fn hidden(x: u16, y: u16) -> u16
+   | ^
+      this-call : ThisCall
+      args : { x : ℕ; y : ℕ; }
+      requires : ⟦y < 100⟧ where y = args.y
+      ranges : { x : args.x < (2 ^ 16); y : args.y < (2 ^ 16); }
+      in_default : { is : IsNoneOf (int_sort u16) (0 ∷ []) args.x; }
+    goal mn-requires, line 33 : ⟦x < 100⟧ where x = args.x
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.names.contracts.mn-requires-as-written {𝓁} record {} known.this-call known.args.x known.args.y`, at `known.args.x` = `100`
+      -- `known.args.y` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.names.crate.needs use hidden-mn-requires-goal
+      pub hidden-mn-requires {𝓁} : hidden-mn-requires-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      hidden-mn-requires known = grind_qf
+
+found 3 errors
+Target //gen/project/names:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

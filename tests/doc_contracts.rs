@@ -58,7 +58,7 @@ fn quoted(text: &str) -> BTreeSet<String> {
     code_spans(text).filter_map(|s| Some(s.strip_prefix('"')?.strip_suffix('"')?.to_owned())).collect()
 }
 
-/// Every subcommand `barchan --help` lists except `help` and `watch`, which has its own envelope.
+/// Every subcommand `barchan --help` lists except `help`, and `watch`, which has a format of its own.
 fn subcommands() -> BTreeSet<String> {
     let out = Command::new(env!("CARGO_BIN_EXE_barchan")).arg("--help").output().expect("run barchan --help");
     let help = String::from_utf8(out.stdout).expect("UTF-8 help");
@@ -70,7 +70,8 @@ fn subcommands() -> BTreeSet<String> {
         .filter_map(|l| l.strip_prefix("  ").filter(|l| !l.starts_with(' '))?.split_whitespace().next())
         .map(str::to_owned)
         .collect();
-    assert!(names.remove("help") && names.remove("watch") && !names.is_empty(), "unexpected commands in:\n{help}");
+    let others = ["help", "watch"].map(|name| names.remove(name));
+    assert!(others == [true; 2] && !names.is_empty(), "unexpected commands in:\n{help}");
     names
 }
 

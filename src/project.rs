@@ -17,6 +17,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::artifacts::{self, SCHEMA_6, sha256_hex};
+use crate::client;
 use crate::diagnostics::KnownFailure;
 use crate::inputs;
 use crate::lang;
@@ -49,6 +50,8 @@ const OVERLAY_OPTIONAL_ENTRIES: [&str; 9] = [
     "user.bazelrc",
 ];
 
+/// The directories that `init` creates.
+const SCAFFOLD_DIRS: [&str; 3] = ["src", "proofs", "test"];
 const DEFAULT_OUT: &str = "out";
 const DEFAULT_ORACLE: &str = "ORACLE";
 const STAGED_PREFIX: &str = "gen/project/";
@@ -294,7 +297,7 @@ pub fn init(dir: &Path, name_override: Option<&str>) -> Result<InitResult> {
     let mut conflicting = Vec::new();
     let mut blocked_dirs = BTreeSet::new();
 
-    for sub in ["src", "proofs"] {
+    for sub in SCAFFOLD_DIRS {
         let sub_path = dir.join(sub);
         match sub_path.symlink_metadata() {
             Ok(meta) if !meta.is_dir() => {
@@ -322,8 +325,9 @@ pub fn init(dir: &Path, name_override: Option<&str>) -> Result<InitResult> {
         return Err(InitConflict { dir: dir.to_path_buf(), conflicting }.into());
     }
 
-    fs::create_dir_all(dir.join("src")).with_context(|| format!("could not create {}/src", dir.display()))?;
-    fs::create_dir_all(dir.join("proofs")).with_context(|| format!("could not create {}/proofs", dir.display()))?;
+    for sub in SCAFFOLD_DIRS {
+        fs::create_dir_all(dir.join(sub)).with_context(|| format!("could not create {}/{sub}", dir.display()))?;
+    }
 
     let mut created = Vec::with_capacity(files.len());
     for (rel, content) in files {
@@ -369,8 +373,8 @@ pub fn increment(x: u8) -> u8
 # Local tool state (recreated automatically).
 /.barchan/
 
-# Commit source, proofs, manifest and oracle:
-#   barchan.json, src/, proofs/, ORACLE, .gitignore, README.md
+# Commit source, proofs, manifest, oracle and client tests:
+#   barchan.json, src/, proofs/, ORACLE, foundry.toml, test/, .gitignore, README.md
 "
     .to_owned();
 
@@ -383,30 +387,33 @@ A proved `barchan` contract exporting `increment(uint8) returns (uint8)`.
 ## Commands
 
 ```sh
-barchan build   # prove the crate and EVM guards, write out/{name}/
-barchan test    # build, run Rattle's interpreter, and test on local Anvil
-barchan status  # inspect whether out/{name}/ is current, stale, or absent
-barchan watch   # rebuild automatically on edits
+barchan build        # prove the crate and EVM guards, write out/{name}/
+barchan test         # build, run Rattle's interpreter, and compare every input with ORACLE on local Anvil
+barchan client-test  # deploy the current build to a disposable local Anvil and run test/*.t.sol against it
+barchan status       # inspect whether out/{name}/ is current, stale, or absent
+barchan watch        # rebuild automatically on edits
 ```
 
 ## Project files
 
-- **Commit:** `barchan.json`, `src/lib.rt`, `proofs/Lib.antt`, `ORACLE`, `.gitignore`, `README.md`
-  (plus optional `CONTRACT` or `EVM.json`, `VECTORS`, `SCENARIOS`).
+- **Commit:** `barchan.json`, `src/lib.rt`, `proofs/Lib.antt`, `ORACLE`, `foundry.toml`,
+  `test/Increment.t.sol`, `.gitignore`, `README.md` (plus optional `CONTRACT` or `EVM.json`, `VECTORS`, `SCENARIOS`).
 - **Regenerate:** `out/{name}/` (`abi.json`, `creation.hex`, `runtime.hex`, `{name}.yul`, `mir.txt`,
   `build.json`) is produced by `barchan build`.
 - **Ignore:** `/out/` and `/.barchan/` are listed in `.gitignore` and never need to be committed.
 "
     );
 
-    vec![
+    let mut files = vec![
         (MANIFEST_FILE, manifest),
         ("src/lib.rt", lib_rt),
         ("proofs/Lib.antt", proofs_antt),
         (DEFAULT_ORACLE, oracle),
         (".gitignore", gitignore),
         ("README.md", readme),
-    ]
+    ];
+    files.extend(client::SCAFFOLD.map(|(path, text)| (path, text.to_owned())));
+    files
 }
 
 /// Locates the `rattle/` Bazel module containing `MODULE.bazel`.
@@ -1589,6 +1596,8 @@ mod tests {
                 PathBuf::from("ORACLE"),
                 PathBuf::from(".gitignore"),
                 PathBuf::from("README.md"),
+                PathBuf::from("foundry.toml"),
+                PathBuf::from("test/Increment.t.sol"),
             ]
         );
 
@@ -1607,7 +1616,7 @@ mod tests {
         // Re-initializing in the same directory fails with InitConflict without changing anything.
         let err = init(&proj, None).unwrap_err();
         let conflict = err.downcast_ref::<InitConflict>().expect("should downcast to InitConflict");
-        assert_eq!(conflict.conflicting.len(), 6);
+        assert_eq!(conflict.conflicting, res.created);
 
         // Partial conflict: a single existing file must stay untouched and no sibling files may be created.
         let partial = tmp.path().join("partial-app");

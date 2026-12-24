@@ -1,0 +1,9 @@
+//! `blame` can't read this `requires`, so it doesn't know what it admits.
+
+#[total]
+pub fn bump(x: u8) -> u8
+    requires { x < 10 × 0 < x }
+    ensures { result ≡ x + 1 }
+{
+    x + 250
+}

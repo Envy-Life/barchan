@@ -415,8 +415,11 @@ pub fn require_replaceable(dir: &Path, proved: Proved) -> Result<()> {
     if !manifest.is_file() {
         bail!(
             KnownFailure::conflict(
-                format!("{} exists and is not a barchan artifact directory; refusing to replace it", dir.display()),
-                OTHER_OUT,
+                format!(
+                    "{} has no build.json, so nothing shows that barchan made it, and no build replaces it",
+                    dir.display()
+                ),
+                "Look at what the directory holds. Delete it if you don't need it, or pass a fresh --out directory.",
             )
             .at(Stage::Publication)
         );
@@ -526,6 +529,14 @@ pub(crate) fn altered(dir: &Path) -> KnownFailure {
             "Something changed {} after its build, or another version of Barchan made it. Run `barchan build` again.",
             dir.display()
         ),
+    )
+}
+
+/// Another build was published to `dir` since a command read it.
+pub(crate) fn replaced(dir: &Path) -> KnownFailure {
+    KnownFailure::conflict(
+        format!("{}: another build replaced these artifacts during the run", dir.display()),
+        "Run the command again, and build nothing else into that directory while it runs.",
     )
 }
 
@@ -1051,13 +1062,7 @@ impl Published {
         read_verified(&self.dir)?;
         let path = self.dir.join("build.json");
         let bytes = fs::read(&path).with_context(|| format!("could not read {}", path.display()))?;
-        ensure!(
-            sha256_hex(&bytes) == self.build_json_sha256,
-            KnownFailure::conflict(
-                format!("{}: another build replaced these artifacts during the run", self.dir.display()),
-                "Run the command again, and build nothing else into that directory while it runs.",
-            )
-        );
+        ensure!(sha256_hex(&bytes) == self.build_json_sha256, replaced(&self.dir));
         Ok(())
     }
 

@@ -1,0 +1,33 @@
+ERROR: /work/early/.barchan/workspace/rattle/gen/project/early/BUILD.bazel:5:15: Checking the theorem of //gen/project/early:early failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/early:early) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name early --output bazel-out/k8-fastbuild/bin/gen/project/early/early.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `increment` has goals that its tactic doesn't prove
+ --> gen/project/early/src/lib.rt:4:1
+  |
+4 | pub fn increment(x: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x < 200⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 8); }
+      if-x-eq7 : { is : args.x ≡ 7; }
+    goal returns-then-x-eq7, line 9 : ⟦result ≡ x + 1⟧ where x = args.x, result = 9
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.early.contracts.increment-ensures-value {𝓁} record {} known.this-call known.args.x 9`, at `known.args.x` = `7`
+    goal returns-then-x-eq7-clause-unnamed-2, line 9 : ⟦result ≡ x + 1⟧ where x = args.x, result = 9
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.early.contracts.increment-ensures-unnamed-2 {𝓁} record {} known.this-call known.args.x 9`, at `known.args.x` = `7`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.early.crate.needs use increment-returns-then-x-eq7-goal
+      pub increment-returns-then-x-eq7 {𝓁} : increment-returns-then-x-eq7-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      increment-returns-then-x-eq7 known = grind_qf
+
+found 1 error
+Target //gen/project/early:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

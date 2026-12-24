@@ -16,6 +16,7 @@ use barchan::lang::project::{Source, item_names};
 use barchan::lang::publish;
 use barchan::mir::export::Export;
 use barchan::mir::validate::validate_export;
+use barchan::timings::Timings;
 use barchan::tools::solc::{self, Profile};
 
 use crate::{
@@ -33,6 +34,8 @@ pub(crate) struct ProgramBuild {
     target: Option<String>,
     proof_status: String,
     coverage: Value,
+    /// Absent without items, whose build proves nothing.
+    timings: Option<Timings>,
 }
 
 impl ProgramBuild {
@@ -42,6 +45,9 @@ impl ProgramBuild {
         result["contract"] = json!(self.contract);
         result["proof_status"] = json!(self.proof_status);
         result["coverage"] = self.coverage.clone();
+        if let Some(timings) = &self.timings {
+            result["timings"] = timings.json();
+        }
         let mut artifacts = ArtifactReport::current(&self.built.dir, &self.proof_status);
         let unproved = publish::unproved_functions(&self.coverage);
         artifacts.unproved = Some(format!("{unproved} program function(s) are unproved"));
@@ -66,6 +72,7 @@ pub(crate) fn build(
 ) -> CmdResult<ProgramBuild> {
     let fail = || best_effort_failure_artifacts(target);
     let source = Source::load(&target.crate_dir).at_stage_with(Stage::Config, fail)?;
+    let timings = Timings::start();
     let out_root = match (&target.out, &source.manifest) {
         (Some(out), _) => out.clone(),
         (None, Some(m)) => source.dir.join(&m.out),
@@ -92,14 +99,14 @@ pub(crate) fn build(
     if let Some(staged) = &staged {
         source.require_staged(staged, &ws.krate.package).at_stage_with(Stage::Config, fail)?;
     }
-    let mut ctx = BuildContext::new(ws).at_stage_with(Stage::Toolchain, fail)?;
+    let mut ctx = BuildContext::new(ws, timings).at_stage_with(Stage::Toolchain, fail)?;
     if let Some(krate) = item_crate {
         ctx.item_package = krate.package;
     }
     ctx.snapshot = source.snapshot.clone();
     ctx.program = Some(source);
-    let checked = export_and_validate(&ctx, target)?;
-    let (guard_target, guard_theorem) = prove_guards(&ctx, &checked, target)?;
+    let checked = export_and_validate(&mut ctx, target)?;
+    let (guard_target, guard_theorem) = prove_guards(&mut ctx, &checked, target)?;
     let source = ctx.program.as_ref().expect("set above");
     source.require_unchanged().at_stage_with(Stage::Publication, fail)?;
     if let Some(staged) = &staged {
@@ -113,8 +120,12 @@ pub(crate) fn build(
     let mut inputs = vec![("crate_mir".to_owned(), checked.crate_mir.sha256.clone())];
     inputs.extend(ctx.snapshot.iter().cloned());
     // `ctx.lock` is held to here: another project that shares the crate generates the same guard package.
-    publish_program(source, Some((&checked.export, &checked.export_bytes)), proof, inputs, &publication)
-        .at_stage_with(Stage::Solc, fail)
+    let mut program =
+        publish_program(source, Some((&checked.export, &checked.export_bytes)), proof, inputs, &publication)
+            .at_stage_with(Stage::Solc, fail)?;
+    ctx.timings.lap(Stage::Publication.as_str());
+    program.timings = Some(ctx.timings);
+    Ok(program)
 }
 
 struct Publication<'a> {
@@ -155,6 +166,7 @@ fn publish_program(
         target: export.map(|(e, _)| e.target.clone()),
         proof_status,
         coverage,
+        timings: None,
     })
 }
 

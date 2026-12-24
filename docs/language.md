@@ -2,7 +2,13 @@
 
 A program is a contract written in one or more `.barchan` files (RFC 0030). It works with whole values: amounts, recipients, structs and arrays. It can hold Ether, call and create other contracts, and call functions proved in Rattle, and the build says which of its code has no proof. A [specification](specifications.md) beside it can say what the whole contract does, and `verification/spec.sh` proves that of the compiled code.
 
-`contract.barchan` in a crate or project directory selects this language. [`CONTRACT`](../src/declare/mod.rs) and `EVM.json` stay as they are, with their own bytes and proofs. A directory may hold only one of the three.
+`contract.barchan` in a crate or project directory selects this language. To start a project, put it beside this `barchan.json` and run `barchan build`. `barchan init` makes only Rattle projects:
+
+```json
+{ "schema": "barchan.project/1", "name": "kiosk", "functions": [] }
+```
+
+[`CONTRACT`](../src/declare/mod.rs) and `EVM.json` stay as they are, with their own bytes and proofs. A directory may hold only one of the three.
 
 This page is the definition. The parser, checker, interpreter and Yul generator each implement it. When one of them disagrees with this page, that is a bug.
 

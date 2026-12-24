@@ -1,0 +1,11 @@
+//! Early return.
+
+#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 200 }
+    ensures { result ≡ x + 1 }
+    ensures { result ≡ x + 1 }
+{
+    if x == 7 { return 9; }
+    x + 1
+}

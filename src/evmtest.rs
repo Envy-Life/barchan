@@ -232,7 +232,13 @@ fn expected(
     let independent = oracle.eval(f.name(), result_max, x);
     let rattle = host.map(|h| usize::try_from(x).ok().and_then(|i| h.get(i)).copied());
     if model != independent || rattle.is_some_and(|r| r != model) {
-        return Err(format!("translator's interpreter {model:?}, oracle {independent:?}, Rattle {rattle:?}"));
+        let told = |answer: Option<u128>| answer.map_or("a revert".to_owned(), |v| v.to_string());
+        let rattle = rattle.map(|r| format!(", Rattle's {}", told(r))).unwrap_or_default();
+        return Err(format!(
+            "`ORACLE` expects {}, the translator's interpreter gives {}{rattle}",
+            told(independent),
+            told(model)
+        ));
     }
     Ok(model)
 }
@@ -392,11 +398,11 @@ mod tests {
         assert_eq!(expected(f, &add(1), max, Some(&host), 41), Ok(Some(42)));
         assert_eq!(expected(f, &add(1), max, Some(&host), 255), Ok(None), "past the host run, all revert");
         let err = expected(f, &add(2), max, None, 41).unwrap_err();
-        assert!(err.contains("interpreter Some(42), oracle Some(43)"), "{err}");
+        assert!(err.contains("`ORACLE` expects 43, the translator's interpreter gives 42"), "{err}");
         let mut wrong = host.clone();
         wrong[41] = 7;
         let err = expected(f, &add(1), max, Some(&wrong), 41).unwrap_err();
-        assert!(err.contains("Rattle Some(Some(7))"), "{err}");
+        assert!(err.contains("Rattle's 7"), "{err}");
     }
 
     #[test]

@@ -1,0 +1,45 @@
+ERROR: /work/branch/.barchan/workspace/rattle/gen/project/branch/BUILD.bazel:5:15: Checking the theorem of //gen/project/branch:branch failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/branch:branch) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name branch --output bazel-out/k8-fastbuild/bin/gen/project/branch/branch.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `increment` has goals that its tactic doesn't prove
+ --> gen/project/branch/src/lib.rt:4:1
+  |
+4 | pub fn increment(x: u16) -> u16
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x < 1000⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 16); }
+      if-x-lt10 : { is : args.x < 10; }
+      -- no longer known: if-x-lt10
+      if-x-lt10 : { is : 10 ≤ args.x; }
+      y : { result : ℕ; is : y.result ≡ args.x * 2; range : y.result < (2 ^ 16); }
+      -- no longer known: if-x-lt10, y
+      if-x-lt10 : { value : ℕ; branch :
+      | inl way
+        if-x-lt10 : { is : args.x < 10; }
+        value-is : if-x-lt10.value ≡ args.x + 1
+      | inr way
+        if-x-lt10 : { is : 10 ≤ args.x; }
+        y : { result : ℕ; is : y.result ≡ args.x * 2; range : y.result < (2 ^ 16); }
+        value-is : if-x-lt10.value ≡ y.result + 1
+      }
+      ranges-if-x-lt10 : { value : if-x-lt10.value < (2 ^ 16); }
+    goal returns-clause-unnamed-2, line 14 : ⟦10 ≤ x → result ≡ x * 2⟧ where x = args.x, result = if-x-lt10.value
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `std.Path.◌≡◌ known.if-x-lt10.value (Prim.Native.Nat.◌*◌ known.args.x 2)`, at `known.args.x` = `10`, `known.if-x-lt10.value`
+      -- = `21`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.branch.crate.needs use increment-returns-clause-unnamed-2-goal
+      pub increment-returns-clause-unnamed-2 {𝓁} : increment-returns-clause-unnamed-2-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      increment-returns-clause-unnamed-2 known = grind_qf
+
+found 1 error
+Target //gen/project/branch:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 

@@ -1,0 +1,9 @@
+//! Helpers.
+
+#[total]
+pub fn bump(x: u8) -> u8
+    requires { x < 254 }
+    ensures { result ≡ x + 1 }
+{
+    x + 2
+}

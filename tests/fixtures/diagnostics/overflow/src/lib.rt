@@ -1,0 +1,9 @@
+//! Overflow.
+
+#[total]
+pub fn increment(x: u8) -> u8
+    requires { x < 255 }
+    ensures { result ≡ x + 2 }
+{
+    let y = x + 1; y + 1
+}

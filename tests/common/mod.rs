@@ -104,16 +104,22 @@ pub fn fake_solc(dir: &Path) -> PathBuf {
     path
 }
 
-/// Writes `script` to `path` as an executable. A child process does the writing: if this one held the file open, a
-/// process that another test thread starts could inherit it, and running the script would fail with "Text file busy".
+/// Writes `script` to `path` as an executable.
 pub fn write_executable(path: &Path, script: &str) {
+    write_program(path, script.as_bytes());
+}
+
+/// Writes `program`, a script or a binary, to `path` as an executable. A child process does the writing: if
+/// this one held the file open, a process that another test thread starts could inherit it, and running the program
+/// would fail with "Text file busy".
+pub fn write_program(path: &Path, program: &[u8]) {
     let mut sh = Command::new("sh")
         .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
         .arg(path)
         .stdin(Stdio::piped())
         .spawn()
         .unwrap();
-    sh.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    sh.stdin.take().unwrap().write_all(program).unwrap();
     assert!(sh.wait().unwrap().success(), "could not write {}", path.display());
 }
 
@@ -193,6 +199,23 @@ pub fn relabel(dir: &Path, claimed: Profile) {
     m["outputs"][&name] = json!({ "sha256": artifacts::sha256_hex(yul.as_bytes()) });
     std::fs::write(dir.join(name), yul).unwrap();
     write_manifest(dir, &m);
+}
+
+/// Copies a project without a local build of it.
+pub fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() == ".barchan" || entry.file_name() == "out" {
+            continue;
+        }
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), &target).unwrap();
+        }
+    }
 }
 
 /// Copies every regular file from `src` into `dst` (creating `dst` if needed).

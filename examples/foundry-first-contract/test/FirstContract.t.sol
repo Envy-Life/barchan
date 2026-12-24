@@ -4,7 +4,7 @@ pragma solidity 0.8.30;
 import {ArtifactHarness} from "./ArtifactHarness.sol";
 
 /// @notice Verifies barchan published artifacts (creation.hex, runtime.hex, abi.json)
-///         for both step=1 (`x + 1`, `x < 255`) and step=2 (`x + 2`, `x < 254`).
+///         of a contract that returns `x + step` and reverts where that does not fit in a `uint8`.
 contract FirstContractTest is ArtifactHarness {
     ContractArtifacts internal artifacts;
     address internal deployed;
@@ -21,21 +21,10 @@ contract FirstContractTest is ArtifactHarness {
     }
 
     function test_validCallsReturnExpectedResult() public view {
-        if (step == 1) {
-            assertCallReturnsUint8(deployed, artifacts.selector, 41, 42);
-            assertCallReturnsUint8(deployed, artifacts.selector, 254, 255);
-        } else {
-            assertCallReturnsUint8(deployed, artifacts.selector, 41, 43);
-            assertCallReturnsUint8(deployed, artifacts.selector, 253, 255);
-        }
+        assertValidCalls(deployed, artifacts.selector, step);
     }
 
     function test_overflowCallsRevertWithEmptyData() public view {
-        if (step == 1) {
-            assertCallRevertsEmpty(deployed, artifacts.selector, 255);
-        } else {
-            assertCallRevertsEmpty(deployed, artifacts.selector, 254);
-            assertCallRevertsEmpty(deployed, artifacts.selector, 255);
-        }
+        assertOverflowReverts(deployed, artifacts.selector, step);
     }
 }

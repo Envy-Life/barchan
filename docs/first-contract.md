@@ -1,141 +1,44 @@
 # Your first checked contract
 
-This tutorial takes you from an empty directory outside the compiler checkout to a proved `uint8` increment contract deployed and called from Foundry on a disposable loopback Anvil node. Every step runs directly in a terminal and needs no AI client.
+This tutorial takes you from an empty directory to a proved `uint8` increment contract, tested by a Foundry client and deployed to a local Anvil node. You then change it, read why the proof fails, and repair it. Every step runs in a terminal.
 
-The example keeps things intentionally small so you can see every layer: a proved Rattle source function, a generated EVM guard proof, Yul and ABI publication, a host run in Rattle's interpreter, an Anvil call matrix against an independent oracle, and deployment from a separate Foundry project.
+You need a checkout of the compiler once, to install it. Your project lives elsewhere and never refers to it.
 
-## Prerequisites and platform support
+## Prerequisites
 
-Before downloading anything, inspect the prerequisites, pinned versions and resource requirements:
+- **Platform:** x86-64 Linux with GNU coreutils 8.31 or later.
+- **Rust:** 1.89 or later through `rustup`. The installer adds the `x86_64-unknown-linux-musl` target.
+- **Tools:** `git`, `curl`, `tar`, `zstd`, `sha256sum` and `python3`.
+- **Memory and disk:** about 32 GiB of RAM and 25 GB of disk, 5 GB of which is the checkout. Every further project takes 2 to 5 GB.
+- **Time:** the first installation on a machine bootstraps the Rattle compiler, which takes about 84 minutes on 28 cores and 4 to 6 hours on 12. The result is kept in `~/.cache/barchan/`, so later installations skip it. The rest of the installation took 13 minutes on five cores, and the first build on the machine another 13. The first build of any later project takes seconds.
 
-```sh
-scripts/setup-toolchain.sh --info
-```
+`scripts/setup-toolchain.sh --info` in the checkout prints these and the pinned versions.
 
-Full checked builds require:
-
-- **Platform:** x86-64 Linux (required by Rattle and the pinned tool binaries; other platforms are untested beyond the Rust translator unit tests).
-- **Rust:** 1.89 or later via `rustup` (with the `x86_64-unknown-linux-musl` target, which `--rattle` installs automatically).
-- **GNU coreutils:** 8.31 or later (for Rattle and Bazel actions).
-- **Host tools:** `curl`, `tar`, `sha256sum`, `git` and `python3`.
-- **Memory and disk:** ~32 GiB RAM for a full checked build, plus ~6 GiB for the bootstrapped Rattle compiler and ~5 GiB of Bazel output per checkout.
-
-Pinned versions are listed in [`docs/maintenance.md`](maintenance.md#supported-platforms-and-versions) (`solc` 0.8.30, Bazel 9.3.1, Foundry 1.5.1, and the pinned `vendor/rattle` revision). See [`README.md`](../README.md#what-each-level-of-checking-needs) for lighter levels if you only want translator tests or unchecked local EVM runs.
-
-## Setup and recovery
-
-From the `barchan` checkout:
+## Install
 
 ```sh
-git submodule update --init --recursive
-scripts/setup-toolchain.sh --rattle
-eval "$(scripts/setup-toolchain.sh --env)"
-cargo build --locked
-export PATH="$PWD/target/debug:$PATH"
-barchan doctor
-```
-
-What each step does:
-
-- `scripts/setup-toolchain.sh --rattle` downloads and SHA-256-verifies `solc`, Bazel and Foundry (`anvil`, `forge`, `cast`) into `.toolchain/bin/`, writes `rattle/setup.bazelrc`, and builds Rattle once. Building Rattle from source takes about 84 minutes on 28 cores (4 to 6 hours on 12 cores). The script stores a verified copy in `~/.cache/barchan/` and reuses it on subsequent checkouts of the same revision.
-- `eval "$(scripts/setup-toolchain.sh --env)"` puts `.toolchain/bin` on `PATH` and exports `BARCHAN_SOLC`, `BARCHAN_BAZEL`, `BARCHAN_ANVIL`, `BARCHAN_FORGE`, `BARCHAN_CAST` and `BARCHAN_MODULE` so `barchan` finds the compiler's `rattle/` module from any working directory.
-- `barchan doctor` checks the `vendor/rattle` revision, bootstrapped Rattle binary, `rattle/setup.bazelrc`, `rattle/COMPILER_HASH`, `solc`, `anvil`, `forge` and `bazel`.
-
-If a single tool is missing, corrupted or mismatched, recover only that tool without reinstalling unrelated ones:
-
-```sh
-scripts/setup-toolchain.sh --only solc      # or foundry, bazel, bazelrc, rattle (comma-separated or repeated)
-barchan doctor
-```
-
-`--only` also accepts `anvil`, `forge`, `cast` and `lean`. Re-run `barchan doctor` (or `barchan doctor --format json`) to confirm every check passes.
-
-### Standalone prefix installation without a compiler checkout (RFC 0026)
-
-If you want to author or review standalone projects without maintaining a `barchan` Git checkout, install the CLI, pinned tools, Rattle module, and Lean runtime verifier into a self-contained prefix once:
-
-```sh
-scripts/setup-toolchain.sh --install "$HOME/.local/share/barchan" --lean
+git clone --recurse-submodules https://github.com/Envy-Life/barchan.git
+barchan/scripts/setup-toolchain.sh --install "$HOME/.local/share/barchan"
 source "$HOME/.local/share/barchan/env.sh"
 barchan doctor
 ```
 
-`--install <prefix>` (alias `--prefix <prefix>`) builds and copies `bin/barchan`, pinned `.toolchain/bin/{solc-0.8.30,bazel,anvil,forge,cast}`, `.toolchain/lean` (when `--lean` is passed, prebuilding `verification/`), clean `rattle/` and `vendor/rattle/` trees without `.git` metadata, `examples/foundry-first-contract/`, `REVISION`, and `env.sh`. From `<prefix>/bin/barchan`, tool binaries, `rattle/` and `verification/` are discovered automatically relative to the executable even without sourcing `env.sh`.
+The installer puts everything into that directory: `barchan`, the pinned solc, Bazel, Foundry (`anvil`, `forge`, `cast`), Rattle and Lean. You can delete the checkout afterwards. `barchan doctor` prints nine lines that start with `ok`.
 
-## Step 1: Create a standalone project
+Run the `source` line in every new terminal, or add it to your shell's startup file. All commands below need it.
 
-Scaffold a contract in your own directory outside the `barchan` checkout:
+If `doctor` reports a missing or damaged tool, run the same installation again from a checkout. It replaces what is wrong and keeps the Rattle compiler. To work on the compiler itself, use the checkout without installing: see the [contributor guide](../CONTRIBUTING.md).
 
-```sh
-barchan init /tmp/my-counter
-cd /tmp/my-counter
-```
-
-`init` derives the crate name `my_counter` from the directory name (pass `--name <crate_name>` if the directory name is not a valid lowercase identifier). You never write or edit a `BUILD.bazel` file; `barchan` stages your project into its own `.barchan/workspace/` automatically during builds.
-
-### Which files to commit, regenerate and ignore
-
-| Path | Lifecycle | Purpose |
-| --- | --- | --- |
-| `barchan.json` | **Commit** | Project manifest (`barchan.project/1`): crate name, exported source functions, output root and oracle path. |
-| `src/` (`src/lib.rt`) | **Commit** | Rattle source functions with `requires` / `ensures` specifications. |
-| `proofs/` (`proofs/Lib.antt`) | **Commit** | AnTT tactics and proof modules (plus optional `specs/` and `lemmas/` directories). |
-| `ORACLE` | **Commit** | Independent expectation checked by `barchan test` (`increment add 1`). |
-| `CONTRACT`, `EVM.json` or `contract.barchan` (optional) | **Commit** | Contract declarations, wrapper configuration or a program, when moving beyond a pure contract. |
-| `VECTORS`, `SCENARIOS` (optional) | **Commit** | Input vectors or stateful transaction histories for contract plans. |
-| `.gitignore`, `README.md` | **Commit** | Ignore rules and project usage notes. |
-| `out/` (`out/<name>/`) | **Regenerate** (`barchan build`) | Published artifacts: `abi.json`, `creation.hex`, `runtime.hex`, `<name>.yul`, `mir.txt`, `build.json` (and `EVM.json` when configured). Listed in `.gitignore`. |
-| `.barchan/` | **Ignore** | Local per-project Bazel workspace overlay (`.barchan/workspace/{rattle,vendor}`) and build lock so concurrent standalone projects—even two projects with the same crate name and different constants—never collide. Listed in `.gitignore`. |
-
-A second checkout with only the committed files reproduces the checked build without copying local caches, absolute paths or generated artifacts from the first.
-
-Re-initializing over existing files fails cleanly with exit code `9` (`init_conflict`) and leaves every user file untouched:
+## Step 1: Create a project
 
 ```sh
-barchan init /tmp/my-counter
-# error[init_conflict] (stage: init): refused to overwrite existing files in /tmp/my-counter
+barchan init "$HOME/my-counter"
+cd "$HOME/my-counter"
 ```
 
-## Step 2: Build, prove and test
+The rest of this tutorial runs in that directory. `init` derives the crate name `my_counter` from the directory name. Pass `--name <crate_name>` if the directory name is not a lowercase identifier.
 
-Run a checked build and then the full test suite from `/tmp/my-counter`:
-
-```sh
-barchan build
-barchan test
-```
-
-The first build also proves Rattle's `core` library and builds the MIR exporter, which takes a few minutes. Later builds reuse that work.
-
-`barchan build` publishes `out/my_counter/` containing `abi.json`, `creation.hex`, `runtime.hex`, `my_counter.yul`, `mir.txt` and `build.json`.
-
-### What each layer establishes (and does not)
-
-Keep the verification layers distinct (see [What each check establishes](verification-claims.md) for the full trust boundary):
-
-- **Checked build (`barchan build`):** Rattle proves that the source function `increment` satisfies its `ensures` postcondition under its `requires` precondition, binds the exported MIR to the verdict that checked it, and proves via a generated guard crate that every input the EVM dispatcher admits lies inside `requires`. The exporter, translator, `solc` and EVM are outside these proofs.
-- **Test (`barchan test`):** Runs `build`, evaluates `increment` on every admitted `u8` input (`0..=254`) in Rattle's host interpreter (host run), and executes the call matrix (all 256 `u8` inputs plus malformed calls) on a disposable loopback Anvil node against the independent `ORACLE`.
-- **Lean runtime proofs:** For the three single-function default-profile families covered by [RFC 0026](rfcs/0026-wave-7-independent-verification.md) — pure checked `u8` addition (`x + K`), `stored-counter` wrappers (`step K` on slot 0), and pure checked `u16` piecewise branches (`x < T ? x + A : (x - T) * M`) across any valid constants and arbitrary crate/endpoint names — `verification/check.sh` and `barchan verify` automatically construct, compile, `leanchecker`-replay and axiom-audit a kernel-checked Lean runtime proof (`AutoMir.lean`, `Proof/AutoVerify.lean`). Multi-function contracts and custom word-profile plans remain outside automatic Lean proofs unless named in [`docs/verification-claims.md`](verification-claims.md#exact-runtime-bytes-in-lean).
-
-## Step 3: Deploy and call from Foundry
-
-Use the self-contained Foundry interoperability example from the `barchan` checkout to deploy and call your published artifacts on a disposable loopback Anvil node (set `BARCHAN_REPO` to your `barchan` checkout path):
-
-```sh
-"$BARCHAN_REPO/examples/foundry-first-contract/run.sh" out/my_counter 1
-```
-
-The script reads `creation.hex`, `runtime.hex` and `abi.json` directly from `out/my_counter` without editing any artifact or maintaining a parallel Solidity implementation of `increment`. It runs `forge test`, broadcasts deployment with `forge script` to a fresh loopback Anvil node, and verifies via `cast` (or JSON-RPC) that:
-
-- deployed runtime bytecode (`eth_getCode`) matches `out/my_counter/runtime.hex` byte-for-byte,
-- `increment(41)` returns `42` and `increment(254)` returns `255`, and
-- `increment(255)` reverts with empty revert data.
-
-See [`examples/foundry-first-contract/README.md`](../examples/foundry-first-contract/README.md) for how the Foundry harness loads the ABI and derives the selector.
-
-## Step 4: Break the proof, inspect stale artifacts and repair
-
-Change the body of `src/lib.rt` to return `x + 2` while keeping the original `requires { x < 255 }` and `ensures { result ≡ x + 1 }`:
+The contract is `src/lib.rt`:
 
 ```rust
 //! Checked u8 increment contract.
@@ -145,49 +48,64 @@ pub fn increment(x: u8) -> u8
     requires { x < 255 }
     ensures { result ≡ x + 1 }
 {
-    x + 2
+    x + 1
 }
 ```
 
-Rebuild in human format and in machine-readable JSON:
+`requires` says which inputs it accepts, and `ensures` what it promises to return. Two more files state what you expect, each written without looking at the code: `ORACLE`, which `barchan test` checks on every input, and `test/Increment.t.sol`, which calls the contract as a client would.
+
+### Which files to commit, regenerate and ignore
+
+| Path | Lifecycle | Purpose |
+| --- | --- | --- |
+| `barchan.json` | **Commit** | Project manifest (`barchan.project/1`): crate name, exported source functions, output root and oracle path. |
+| `src/` (`src/lib.rt`) | **Commit** | Rattle source functions with `requires` / `ensures` specifications. |
+| `proofs/` (`proofs/Lib.antt`) | **Commit** | AnTT tactics and proof modules (plus optional `specs/` and `lemmas/` directories). |
+| `ORACLE` | **Commit** | Independent expectation checked by `barchan test` (`increment add 1`). |
+| `test/`, `foundry.toml` | **Commit** | Client tests in Solidity, run by `barchan client-test`. |
+| `CONTRACT`, `EVM.json` or `contract.barchan` (optional) | **Commit** | Contract declarations, wrapper configuration or a program, when moving beyond a pure contract. |
+| `VECTORS`, `SCENARIOS` (optional) | **Commit** | Input vectors or stateful transaction histories for contract plans. |
+| `.gitignore`, `README.md` | **Commit** | Ignore rules and project usage notes. |
+| `out/` (`out/<name>/`) | **Regenerate** (`barchan build`) | Published artifacts: `abi.json`, `creation.hex`, `runtime.hex`, `<name>.yul`, `mir.txt`, `build.json` (and `EVM.json` when configured). Listed in `.gitignore`. |
+| `.barchan/` | **Ignore** | Local per-project Bazel workspace overlay (`.barchan/workspace/{rattle,vendor}`), Forge's own output and the build lock so concurrent standalone projects—even two projects with the same crate name and different constants—never collide. Listed in `.gitignore`. |
+
+A second checkout with only the committed files reproduces the checked build without copying local caches, absolute paths or generated artifacts from the first.
+
+Re-initializing over existing files fails cleanly with exit code `9` (`init_conflict`) and leaves every user file untouched:
+
+```sh
+barchan init "$HOME/my-counter"
+# error[init_conflict] (stage: init): refused to overwrite existing files in /home/you/my-counter
+```
+
+## Step 2: Build, prove and test
 
 ```sh
 barchan build
-barchan build --format json
+barchan test
+barchan client-test
 ```
 
-Both invocations exit with code `5` (`proof_failure`, stage `source_proof`). Human output shows the failing goals, counterexamples, preserved artifact status and next step:
+The first build on a machine also proves Rattle's `core` library and builds the MIR exporter, and downloads Bazel's pinned dependencies. Allow 20 minutes: it took 13 on five cores of a busy machine. The command prints nothing until it ends. Later builds take seconds.
 
-```text
-error[proof_failure] (stage: source_proof): `increment` has goals that its tactic doesn't prove
-  at: src/lib.rt:4:1
-  obligation: goal overflow_add-result, line 8 : (args.x + 2) < (2 ^ 8) (at `known.args.x` = `254`); goal returns, line 8 : ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 2 (at `known.args.x` = `0`)
-  cause: ERROR: .../BUILD.bazel:...: Checking the theorem of //gen/project/my_counter:my_counter failed: (Exit 1): rattle failed
-         error: `increment` has goals that its tactic doesn't prove
-  artifacts: previous build at /tmp/my-counter/out/my_counter preserved (stale) [proof: proved; changed: src/lib.rt]
-  next: Inspect the failing proof goals and counterexamples, align the function body, `requires`/`ensures`, or `proofs/` file, and re-run `barchan build`.
-```
+- `barchan build` proves the contract and publishes `out/my_counter/`: `abi.json`, `creation.hex`, `runtime.hex`, `my_counter.yul`, `mir.txt` and `build.json`.
+- `barchan test` builds, then compares every input with `ORACLE`. It ends with `EVM tests: 13 passed, 0 failed`.
+- `barchan client-test` deploys the build to a disposable Anvil node and runs `test/*.t.sol` against it. It prints one `PASSED` line for each of the two tests.
 
-The JSON envelope (`barchan.diagnostic/1`) reports the exact same failure structurally without requiring any terminal parsing:
+Always run the client tests with `barchan client-test`. It refuses a build that does not match your sources, before the tests and after them. It ignores the `FOUNDRY_*` variables of your shell. `foundry.toml` decides which tests run, though a `.env` beside it and `~/.foundry/foundry.toml` can still leave some out. `forge test` can't see that, so on its own it fails.
 
-- `ok: false`, `exit_code: 5`
-- `diagnostic.category: "proof_failure"`, `diagnostic.stage: "source_proof"`
-- `diagnostic.location`: `{ "file": "src/lib.rt", "line": 4, "column": 1 }`
-- `diagnostic.details.obligations`: structured list of each failing goal and counterexample (`overflow_add-result` at `x = 254` and `returns` at `x = 0`)
-- `artifacts`: `{ "status": "stale", "dir": "/tmp/my-counter/out/my_counter", "proof_status": "proved", "changed_inputs": ["src/lib.rt"], "preserved": true }`
+### What each layer establishes (and does not)
 
-Because publication is atomic and runs only after every stage passes, the previous working build in `out/my_counter/` is untouched and explicitly marked `stale`. You can inspect this read-only at any time:
+Keep the verification layers distinct (see [What each check establishes](verification-claims.md) for the full trust boundary):
 
-```sh
-barchan status
-barchan status --format json
-```
+- **Checked build (`barchan build`):** Rattle proves that the source function `increment` satisfies its `ensures` postcondition under its `requires` precondition, binds the exported MIR to the verdict that checked it, and proves via a generated guard crate that every input the EVM dispatcher admits lies inside `requires`. The exporter, translator, `solc` and EVM are outside these proofs.
+- **Test (`barchan test`):** Runs `build`, evaluates `increment` on every admitted `u8` input (`0..=254`) in Rattle's host interpreter (host run), and executes the call matrix (all 256 `u8` inputs plus malformed calls) on a disposable loopback Anvil node against the independent `ORACLE`.
+- **Client test (`barchan client-test`):** Deploys `creation.hex`, checks that the installed code is `runtime.hex`, and runs your Foundry tests against it. It shows only the calls your tests make.
+- **Lean runtime proofs:** For the three single-function default-profile families covered by [RFC 0026](rfcs/0026-wave-7-independent-verification.md) — pure checked `u8` addition (`x + K`), `stored-counter` wrappers (`step K` on slot 0), and pure checked `u16` piecewise branches (`x < T ? x + A : (x - T) * M`) across any valid constants and arbitrary crate/endpoint names — `verification/check.sh` and `barchan verify` automatically construct, compile, `leanchecker`-replay and axiom-audit a kernel-checked Lean runtime proof (`AutoMir.lean`, `Proof/AutoVerify.lean`). Multi-function contracts and custom word-profile plans remain outside automatic Lean proofs unless named in [`docs/verification-claims.md`](verification-claims.md#exact-runtime-bytes-in-lean).
 
-Both report `stale` with `changed_inputs: ["src/lib.rt"]` without modifying `out/my_counter/`.
+## Step 3: Change the contract and read the failure
 
-### Repair, redeploy and confirm with a clean rebuild
-
-Update `src/lib.rt` so the precondition and postcondition match the new behavior:
+Make the contract add two instead of one. An input of 254 no longer fits, so tighten the bound as well. In `src/lib.rt`, change `x < 255` to `x < 254` and `x + 1` in the body to `x + 2`. Leave `ensures` as it is:
 
 ```rust
 //! Checked u8 increment contract.
@@ -195,41 +113,126 @@ Update `src/lib.rt` so the precondition and postcondition match the new behavior
 #[total]
 pub fn increment(x: u8) -> u8
     requires { x < 254 }
-    ensures { result ≡ x + 2 }
+    ensures { result ≡ x + 1 }
 {
     x + 2
 }
 ```
 
-Update `ORACLE` to match:
+```sh
+barchan build
+```
+
+The build fails with exit code `5` and names the two places that disagree:
+
+```text
+error[proof_failure] (stage: source_proof): `increment` returns `x + 2`, but its `ensures` promises `result ≡ x + 1`: at x = 0 it returns 2, not 1
+  at: src/lib.rt:6:5
+  see: src/lib.rt:8:5: `increment` returns `x + 2` here
+  obligation: goal returns, line 8 : ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 2 (at `known.args.x` = `0`)
+  cause: ...
+  artifacts: previous build at /home/you/my-counter/out/my_counter preserved (stale) [proof: proved; changed: src/lib.rt]
+  next: Make `x + 2` (src/lib.rt:8:5) and `result ≡ x + 1` (src/lib.rt:6:5) agree. If the new result is intended, change `ORACLE` and your client tests too. Then run `barchan build` again.
+```
+
+`at` is the broken promise and `see` the code that breaks it. `obligation` is the goal in Rattle's own words. `barchan build --format json` reports the same as `diagnostic.message`, `location` and `related` ([schema](diagnostics.md)).
+
+Nothing was published. `out/my_counter/` still holds the contract that adds one and accepts 254, so no command passes it off as the new one:
+
+```sh
+barchan status          # stale, changed: src/lib.rt
+barchan status --check  # the same, with exit code 11
+barchan client-test     # refused, exit code 11
+```
+
+## Step 4: Repair the promise and the expectations
+
+The new result is what you want, so correct the promise. In `src/lib.rt`:
+
+```rust
+    ensures { result ≡ x + 2 }
+```
+
+`ORACLE` and the client tests still expect the old contract. Replace the content of `ORACLE` with:
 
 ```text
 increment add 2
 ```
 
-Rebuild, run the full test suite, and redeploy from Foundry expecting step `2`:
+In `test/Increment.t.sol`, replace the two test functions:
+
+```solidity
+    function test_returns_the_increment() public view {
+        expectReturn(0, 2);
+        expectReturn(41, 43);
+        expectReturn(253, 255);
+    }
+
+    function test_reverts_when_the_result_does_not_fit() public view {
+        expectRevert(254);
+        expectRevert(255);
+    }
+```
 
 ```sh
 barchan test
+barchan client-test
 barchan status
-"$BARCHAN_REPO/examples/foundry-first-contract/run.sh" out/my_counter 2
 ```
 
-Foundry now confirms `increment(41) == 43`, `increment(253) == 255`, and reverts on both `254` and `255`, with deployed runtime equal to the newly published `out/my_counter/runtime.hex`. `barchan status` now reports `current`.
+All three succeed, and `status` says `current`. If you forget `ORACLE`, `barchan test` fails with exit code `8` and lists the inputs whose result differs. If you forget the client tests, `barchan client-test` fails with exit code `8` and names the call.
 
-To verify that cached state did not hide a problem, run a clean build into a fresh output directory with an isolated Bazel output base and compare the published bytecode:
+This step is optional. To check that no cached state hid a problem, build again from nothing and compare:
 
 ```sh
-clean_out=$(mktemp -d)
-clean_base=$(mktemp -d)
-barchan build --clean --out "$clean_out" --bazel-output-base "$clean_base"
-cmp out/my_counter/runtime.hex "$clean_out/my_counter/runtime.hex"
-cmp out/my_counter/creation.hex "$clean_out/my_counter/creation.hex"
-(cd "$BARCHAN_MODULE" && "${BARCHAN_BAZEL:-bazel}" --output_base="$clean_base" shutdown)
-rm -rf "$clean_out" "$clean_base"
+clean=$(mktemp -d)
+barchan build --no-cache --out "$clean"
+cmp out/my_counter/creation.hex "$clean/my_counter/creation.hex"
+rm -rf "$clean"
 ```
 
-## Step 5: Fast feedback with watch mode
+This proves `core` again, so it takes as long as the very first build. `cmp` prints nothing when the files are equal.
+
+## Step 5: Deploy to a local node
+
+`client-test` deploys to a node of its own and stops it. To keep a deployment that you can call, start Anvil in a second terminal, after sourcing `env.sh` there too:
+
+```sh
+anvil --hardfork cancun
+```
+
+Back in the project, deploy the build if it is current. `0xf39F…2266` is the first of Anvil's public development accounts, which the node signs for:
+
+```sh
+barchan status --check && cast send --rpc-url http://127.0.0.1:8545 --unlocked \
+  --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 --create "$(cat out/my_counter/creation.hex)"
+```
+
+The output has a line `contractAddress 0x5FbDB2315678afecb367f032d93F642f64180aa3`. That is the address of the first deployment on a fresh node; if yours differs, use it below.
+
+```sh
+address=0x5FbDB2315678afecb367f032d93F642f64180aa3
+rpc=http://127.0.0.1:8545
+cast code --rpc-url $rpc $address | cmp - out/my_counter/runtime.hex && echo "same code"
+cast call --rpc-url $rpc $address "increment(uint8)(uint8)" 253   # 255
+cast call --rpc-url $rpc $address "increment(uint8)(uint8)" 254   # Error: ... execution reverted
+```
+
+Leave the node running for step 7, or stop it with Ctrl-C.
+
+### In CI
+
+Each command exits non-zero on failure, so an unattended job needs no more than this, after the installation:
+
+```sh
+source "$HOME/.local/share/barchan/env.sh"
+barchan test --format json > test.json
+barchan client-test --format json > client-test.json
+```
+
+`barchan test` proves and publishes the build that `client-test` then deploys. On failure, `diagnostic` in the JSON file says where and why. Exit code `5` is a failed proof, `8` a failed test and `11` a build of other sources; [the full list](diagnostics.md#categories-and-exit-codes) is short. A later job that receives `out/` can guard its deployment with `barchan status --check`.
+
+## Step 6: Fast feedback with watch mode
 
 Keep a terminal running watch mode while iterating:
 
@@ -253,27 +256,35 @@ Watch mode tracks content hashes across:
 
 When you edit one file, `barchan` preserves modification times on unchanged staged files so Bazel reuses cached Rattle `core` proofs and unchanged targets instead of rebuilding from scratch. If another edit arrives while a build is still running, watch mode marks the finished result as `stale` (never `current`) and immediately starts a fresh rebuild on the settled inputs.
 
-## Step 6: Package portable evidence and verify independently (RFC 0026)
+## Step 7: Package portable evidence and verify independently (RFC 0026)
 
 Package a current proved build into a self-contained portable evidence bundle containing zero absolute paths and all five recomputable identities (`program`, `abi`, `configuration`, `profile` and `runtime`):
 
 ```sh
-barchan evidence . --out /tmp/my-counter-evidence
+barchan evidence . --out "$HOME/my-counter-evidence"
 ```
 
-A second person starting only from your committed project files (`barchan.json`, `src/`, `proofs/`, `ORACLE`, and optional `EVM.json`) and `/tmp/my-counter-evidence`—without your Bazel cache or compiler checkout—can reproduce the Rattle source and guard proofs, check the op-by-op `mir.txt`-to-`AutoMir.Func` correspondence, recompile the ABI and runtime under the declared profile, replay the automatic Lean runtime proof, and compare `runtime.hex` byte-for-byte against a live Anvil deployment (`eth_getCode`):
+A second person starting only from your committed project files (`barchan.json`, `src/`, `proofs/`, `ORACLE`, and optional `EVM.json`) and the bundle—without your Bazel cache or compiler checkout—can reproduce the Rattle source and guard proofs, check the op-by-op `mir.txt`-to-`AutoMir.Func` correspondence, recompile the ABI and runtime under the declared profile, replay the automatic Lean runtime proof, and compare `runtime.hex` byte-for-byte against a live Anvil deployment (`eth_getCode`):
 
 ```sh
-barchan verify /tmp/my-counter \
-  --evidence /tmp/my-counter-evidence \
+barchan verify "$HOME/my-counter" \
+  --evidence "$HOME/my-counter-evidence" \
   --no-cache \
   --require-lean-proof \
   --rpc-url http://127.0.0.1:8545 \
   --address 0x5FbDB2315678afecb367f032d93F642f64180aa3 \
-  --out /tmp/my-counter-verify.json
+  --out "$HOME/my-counter-verify.json"
+```
+
+The reviewer passes their own copy of the committed files in place of `$HOME/my-counter`. With the contract of Step 5 at that address, all seven claims pass. With any other contract there, only the last one fails, and the exit code is `8`:
+
+```text
+  deployment_check            fail [DEPLOYMENT_CODE_MISMATCH]: deployed bytecode (81 bytes, ...) differs from expected runtime (81 bytes, ...) starting at byte offset 66
 ```
 
 See [RFC 0026 findings](rfc-0026-findings.md) for the complete seven-claim report structure and adversarial substitution checks.
+
+`--no-cache` proves everything again, as a reviewer should, so this takes about as long as the first build on the machine. Leave it out to try the command.
 
 ## Automated check
 

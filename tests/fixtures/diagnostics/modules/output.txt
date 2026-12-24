@@ -1,0 +1,53 @@
+ERROR: /work/mods/.barchan/workspace/rattle/gen/project/mods/BUILD.bazel:5:15: Checking the theorem of //gen/project/mods:mods failed: (Exit 1): rattle failed: error executing RattleTheorem command (from _library rule target //gen/project/mods:mods) bazel-out/k8-fastbuild/bin/external/rattle+/rattle theorem --crate-name mods --output bazel-out/k8-fastbuild/bin/gen/project/mods/mods.theorem --threads 12 --logic-hashes ... (remaining 95 arguments skipped)
+
+Use --sandbox_debug to see verbose messages from the sandbox and retain the sandbox build root for debugging
+error: `increment` has goals that its tactic doesn't prove
+ --> gen/project/mods/src/lib.rt:6:1
+  |
+6 | pub fn increment(x: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x < 254⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 8); }
+      bump : { result : ℕ; ensures : { value : ⟦result ≡ x + 1⟧ where x = args.x, result = bump.result; }; range : bump.result < (2 ^ 8); }
+    goal returns, line 10 : ⟦result ≡ x + 2⟧ where x = args.x, result = bump.result
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.mods.contracts.increment-ensures-as-written {𝓁} record {} known.this-call known.args.x known.bump.result`, at `known.args.x`
+      -- = `0`, `known.bump.result` = `1`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.mods.crate.needs use increment-returns-goal
+      pub increment-returns {𝓁} : increment-returns-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      increment-returns known = grind_qf
+
+error: `math-bump` has goals that its tactic doesn't prove
+ --> gen/project/mods/src/math.rt:4:1
+  |
+4 | pub fn bump(x: u8) -> u8
+  | ^
+      this-call : ThisCall
+      args : { x : ℕ; }
+      requires : ⟦x < 254⟧ where x = args.x
+      ranges : { x : args.x < (2 ^ 8); }
+    goal returns, line 8 : ⟦result ≡ x + 1⟧ where x = args.x, result = args.x + 2
+      -- change the statement, or bring in a hypothesis that rules out the values shown — `grind_qf`: the goal does not follow.
+      -- The hypotheses hold, and the goal fails, where it asks for `Rattle.mods.contracts.math-bump-ensures-as-written {𝓁} record {} known.this-call known.args.x (Prim.Native.Nat.◌+◌ known.args.x 2)`
+      -- at `known.args.x` = `0`
+    if a goal is false, fix the code, its contract or an invariant
+    otherwise answer each goal in proofs/, like this:
+      from RattleGenerated.Prelude use ThisTarget
+      mod proofs ⦃this_target : ThisTarget⦄ where
+      from Rattle.mods.crate.needs use math-bump-returns-goal
+      pub math-bump-returns {𝓁} : math-bump-returns-goal {𝓁}
+      -- A tactic sees inside an `unfoldable` spec only with the line `unfolding NAME` here.
+      math-bump-returns known = grind_qf
+
+found 2 errors
+Target //gen/project/mods:evm failed to build
+Use --verbose_failures to see the command lines of failed build steps.
+ERROR: Build did NOT complete successfully
+FAILED: 
