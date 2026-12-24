@@ -26,7 +26,7 @@ When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-
 
 Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md), [0034 DATA](rfcs/0034-data.md) and [0035 EVM](rfcs/0035-evm.md). LIB has no RFC yet.
 
-**Where parity stands.** LANG, DATA, EVM and PROOF are implemented, with the open points that their RFCs list. DX and GAS are proposed. 93 of 97 mandatory cases match. The other four are the ERC-1155 contract, which programs have everything for but which is not written. The ERC-721, the ERC-4626 vault and the router are [programs of the suite](../compat/cases/applications/), and what is left of LIB is to publish them as libraries.
+**Where parity stands.** LANG, DATA, EVM, PROOF and GAS are implemented, with the open points that their RFCs list. DX is proposed. Every mandatory [gas target](rfc-0032-findings.md) is met. 93 of 97 mandatory cases match. The other four are the ERC-1155 contract, which programs have everything for but which is not written. The ERC-721, the ERC-4626 vault and the router are [programs of the suite](../compat/cases/applications/), and what is left of LIB is to publish them as libraries.
 
 ### LANG · Language and contract authoring
 

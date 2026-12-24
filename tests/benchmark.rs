@@ -244,26 +244,18 @@ fn publish_barchan_artifacts_with(tmp: &Path, solc: &Path, profile: Profile) -> 
     (publish("pool", "pool/real-pool"), publish("token", "token/real-token"), publish("token_alt", "token/real-token"))
 }
 
-/// The mandatory rows that cost more than Solidity. A change that meets one deletes it here, and none is added.
-const MISSED: [&str; 4] =
-    ["vault_deposit subject", "vault_deposit whole", "vault_redeem subject", "vault_redeem whole"];
-
-/// Every mandatory row of an optimized report has gas, and those that miss their target are exactly `MISSED`: a change
-/// that makes a met row dearer than Solidity fails here and names the row with its gas.
-fn assert_missed(report: &benchmark::BenchmarkReport) {
-    let mut missed = vec![];
-    for row in &report.targets.mandatory {
-        let name = format!("{} {}", row.id, row.scope.name());
-        match row.verdict() {
-            Verdict::Met => assert!(!MISSED.contains(&name.as_str()), "`{name}` is met now: delete it from MISSED"),
-            Verdict::Missed if MISSED.contains(&name.as_str()) => {}
-            verdict => {
-                missed.push(format!("{name}: {}, {:?}", verdict.as_str(), row.measured.as_ref().map(|c| c.receipt)))
-            }
-        }
-    }
-    assert!(missed.is_empty(), "rows that met their target no longer do:\n{}", missed.join("\n"));
-    assert_eq!(report.targets.all_met(), MISSED.is_empty());
+/// Every mandatory row of an optimized report costs at most what Solidity costs: a change that makes one dearer fails
+/// here and names the row with its gas.
+fn assert_met(report: &benchmark::BenchmarkReport) {
+    let missed = report.targets.mandatory.iter().filter(|row| row.verdict() != Verdict::Met);
+    let missed: Vec<_> = missed
+        .map(|row| {
+            let gas = row.measured.as_ref().map(|c| c.receipt);
+            format!("{} {}: {}, {gas:?}", row.id, row.scope.name(), row.verdict().as_str())
+        })
+        .collect();
+    assert!(missed.is_empty(), "rows that do not meet their target:\n{}", missed.join("\n"));
+    assert!(report.targets.all_met());
 }
 
 /// RFC 0025: the benchmark under the optimized profile compiles the Solidity references with the same optimizer
@@ -354,7 +346,7 @@ fn benchmark_matches_the_optimizer_settings_of_both_sides() {
     let total = gas("deploy_exchange");
     assert_eq!(total.barchan, parts.iter().map(|p| p.barchan).sum::<u64>());
     assert_eq!(total.solidity, parts.iter().map(|p| p.solidity).sum::<u64>());
-    assert_missed(&optimized);
+    assert_met(&optimized);
     // A default run measures the same rows, but compares with an unoptimized reference and scores nothing.
     assert_eq!(default.targets.count(Verdict::Unscored), default.targets.mandatory.len());
     assert!(!default.targets.all_met());

@@ -1,6 +1,5 @@
 // The Vault of vault.sol: an ERC-4626 vault whose shares are an ERC-20, with a cap on the shares outstanding. Deposits and
-// redemptions round against the caller. A deposit pulls the assets, then mints, and checks the cap last. A program has no
-// immutables, so the asset and the cap have the slots after the reference's fields.
+// redemptions round against the caller. A deposit pulls the assets, then mints, and checks the cap last.
 
 interface IAsset {
     fn balanceOf(account: address) external view -> uint256;
@@ -12,8 +11,8 @@ contract Vault {
     storage public totalSupply: uint256;
     storage public balanceOf: address => uint256;
     storage public allowance: address => address => uint256;
-    storage public asset: address;
-    storage public shareCap: uint256;
+    immutable public asset: address;
+    immutable public shareCap: uint256;
 
     event Transfer(from: address indexed, to: address indexed, value: uint256);
     event Approval(owner: address indexed, spender: address indexed, value: uint256);

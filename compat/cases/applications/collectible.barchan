@@ -1,5 +1,5 @@
 // The Collectible of collectible.sol: ERC-721 with owner-only minting and safe transfers. The recipient's callback runs
-// after the transfer is recorded. A program has no immutables, so the issuer has the slot after the mappings.
+// after the transfer is recorded.
 
 interface ICollectibleReceiver {
     fn onERC721Received(operator: address, from: address, id: uint256, data: bytes) external -> bytes4;
@@ -10,7 +10,7 @@ contract Collectible {
     storage private counts: address => uint256;
     storage private approvals: uint256 => address;
     storage public isApprovedForAll: address => address => bool;
-    storage private issuer: address;
+    immutable private issuer: address;
 
     event Transfer(from: address indexed, to: address indexed, tokenId: uint256 indexed);
     event Approval(owner: address indexed, approved: address indexed, tokenId: uint256 indexed);

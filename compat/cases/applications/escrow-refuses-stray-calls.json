@@ -7,7 +7,7 @@
   "mandatory": true,
   "derivation": "The escrow has no receive and no fallback function, so 4 wei without calldata, an unknown selector and half a selector all revert with empty data. refund with 20 bytes for its address, and with an address whose upper bytes are not 0, name a known function but do not decode. The receiver takes the same 4 wei and logs them.",
   "components": {
-    "Escrow": {"reference": {"source": "escrow.sol", "contract": "Escrow"}, "barchan": {"program": "escrow.barchan"}, "layout": {"reason": "The arbiter and the payee are immutables in the reference and storage fields here, because Barchan has no immutables: they take slots 1 and 2, after the deposits. Slot 0 holds the deposits on both sides.", "at": [{"step": 0, "observable": "storage", "observed": {"Escrow": {"0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000001111111111111111111111111111111111111111", "0x0000000000000000000000000000000000000000000000000000000000000002": "0x0000000000000000000000003333333333333333333333333333333333333333"}}}]}},
+    "Escrow": {"reference": {"source": "escrow.sol", "contract": "Escrow"}, "barchan": {"program": "escrow.barchan"}},
     "Receiver": {"reference": {"source": "../contracts/receive-ether.sol", "contract": "C"}, "barchan": {"program": "../contracts/receive-ether.barchan"}}
   },
   "steps": [

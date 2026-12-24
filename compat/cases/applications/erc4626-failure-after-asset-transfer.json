@@ -13,8 +13,7 @@
     },
     "Vault": {
       "reference": {"source": "vault.sol", "contract": "Vault"},
-      "barchan": {"program": "vault.barchan"},
-      "layout": {"reason": "A program has no immutables (LANG3), so `asset` and `shareCap` take the slots after the fields of the reference, whose slots stay as they are.", "at": [{"step": 1, "observable": "storage", "observed": {"Vault": {"0x0000000000000000000000000000000000000000000000000000000000000003": "0x0000000000000000000000008f7a45ebde059392e46a46dcc14ab24681a961ea", "0x0000000000000000000000000000000000000000000000000000000000000004": "0x0000000000000000000000000000000000000000000000000000000000000063"}}}, {"step": 4, "observable": "storage", "observed": {"Vault": {"0x0000000000000000000000000000000000000000000000000000000000000000": "0x0000000000000000000000000000000000000000000000000000000000000063", "0x8eec1c9afb183a84aac7003cf8e730bfb6385f6e43761d6425fba4265de3a9eb": "0x0000000000000000000000000000000000000000000000000000000000000063"}}}]}
+      "barchan": {"program": "vault.barchan"}
     }
   },
   "steps": [

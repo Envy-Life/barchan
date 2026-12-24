@@ -9,8 +9,7 @@
   "components": {
     "Escrow": {
       "reference": {"source": "escrow.sol", "contract": "Escrow"},
-      "barchan": {"program": "escrow.barchan"},
-      "layout": {"reason": "The arbiter and the payee are immutables in the reference and storage fields here, because Barchan has no immutables: they take slots 1 and 2, after the deposits. Slot 0 holds the deposits on both sides.", "at": [{"step": 2, "observable": "storage", "observed": {"Escrow": {"0x0000000000000000000000000000000000000000000000000000000000000001": "0x0000000000000000000000001111111111111111111111111111111111111111", "0x0000000000000000000000000000000000000000000000000000000000000002": "@Payee"}}}, {"step": 3, "observable": "storage", "observed": {"Escrow": {"0x5dc23d282f0aa922615cfb50d0e204dc9c050cee2b11e216fa5040efe2416e64": "0x0000000000000000000000000000000000000000000000000000000000000005"}}}, {"step": 4, "observable": "storage", "observed": {"Escrow": {"0xe86cb477d89999242c3d3f9b45c53a451a8cba9173ce4d0ceb9e7a9473ff0e88": "0x0000000000000000000000000000000000000000000000000000000000000007"}}}, {"step": 5, "observable": "storage", "observed": {"Escrow": {"0xe86cb477d89999242c3d3f9b45c53a451a8cba9173ce4d0ceb9e7a9473ff0e88": "0x0000000000000000000000000000000000000000000000000000000000000000"}}}, {"step": 6, "observable": "storage", "observed": {"Escrow": {"0x5dc23d282f0aa922615cfb50d0e204dc9c050cee2b11e216fa5040efe2416e64": "0x0000000000000000000000000000000000000000000000000000000000000000"}}}]}
+      "barchan": {"program": "escrow.barchan"}
     },
     "Payee": {
       "reference": {"source": "escrow.sol", "contract": "EscrowParty"},

@@ -1,21 +1,19 @@
-// The Escrow of escrow.sol. It has no immutables, so the arbiter and the payee take slots 1 and 2.
+// The Escrow of escrow.sol.
 
 contract Escrow {
     storage private owed: address => uint256;
-    storage private judge: address;
-    storage private receiver: address;
+    immutable public arbiter: address;
+    immutable public payee: address;
 
     event Funded(depositor: address indexed, value: uint256);
     event Released(depositor: address indexed, payee: address indexed, value: uint256);
     event Refunded(depositor: address indexed, value: uint256);
 
     constructor(by: address, to: address) {
-        judge = by;
-        receiver = to;
+        arbiter = by;
+        payee = to;
     }
 
-    fn arbiter() external view -> address { return judge; }
-    fn payee() external view -> address { return receiver; }
     fn deposits(depositor: address) external view -> uint256 { return owed[depositor]; }
 
     fn fund() external payable {
@@ -26,8 +24,8 @@ contract Escrow {
 
     fn release(depositor: address) external {
         let value = take(depositor);
-        pay(receiver, value);
-        emit Released(depositor, receiver, value);
+        pay(payee, value);
+        emit Released(depositor, payee, value);
     }
 
     fn refund(depositor: address) external {
@@ -37,7 +35,7 @@ contract Escrow {
     }
 
     fn take(depositor: address) private -> uint256 {
-        require(caller == judge);
+        require(caller == arbiter);
         let value = owed[depositor];
         require(value != 0);
         owed[depositor] = 0;
