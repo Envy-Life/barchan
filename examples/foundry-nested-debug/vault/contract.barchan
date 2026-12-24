@@ -1,0 +1,13 @@
+// Records what each withdrawal pays out.
+
+import { Fees } from "fees.barchan";
+
+contract Vault {
+    storage public lastPaid: uint256;
+
+    fn withdraw(amount: uint256, fee: uint256) external -> uint256 {
+        let paid = Fees.net(amount, fee);
+        lastPaid = paid;
+        return paid;
+    }
+}

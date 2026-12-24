@@ -296,7 +296,7 @@ fn eth_get_code_handles_empty_odd_hex_rpc_error_uppercase_prefix_and_mixed_case(
     // 1. Valid bytecode with EIP-55 mixed-case address is normalized to lowercase before sending.
     let (url, h) = spawn_jsonrpc_stub(r#"{"jsonrpc":"2.0","id":1,"result":"0x60016000"}"#.into());
     let mixed = "0xAbCdEf0123456789aBcDeF0123456789AbCdEf01";
-    let code = anvil::eth_get_code(&url, mixed).unwrap();
+    let code = anvil::eth_get_code(&url, mixed, "latest").unwrap();
     assert_eq!(code, vec![0x60, 0x01, 0x60, 0x00]);
     let req_body: Value = serde_json::from_str(&h.join().unwrap()).unwrap();
     assert_eq!(req_body["method"], "eth_getCode");
@@ -304,26 +304,31 @@ fn eth_get_code_handles_empty_odd_hex_rpc_error_uppercase_prefix_and_mixed_case(
 
     // 2. Empty deployed bytecode (`0x`) returns an empty Vec.
     let (url, h) = spawn_jsonrpc_stub(r#"{"jsonrpc":"2.0","id":1,"result":"0x"}"#.into());
-    assert_eq!(anvil::eth_get_code(&url, "0x1111111111111111111111111111111111111111").unwrap(), Vec::<u8>::new());
+    assert_eq!(
+        anvil::eth_get_code(&url, "0x1111111111111111111111111111111111111111", "latest").unwrap(),
+        Vec::<u8>::new()
+    );
     let _ = h.join().unwrap();
 
     // 3. Odd-length hex response fails cleanly.
     let (url, h) = spawn_jsonrpc_stub(r#"{"jsonrpc":"2.0","id":1,"result":"0x123"}"#.into());
-    let err = format!("{:#}", anvil::eth_get_code(&url, "0x1111111111111111111111111111111111111111").unwrap_err());
+    let err =
+        format!("{:#}", anvil::eth_get_code(&url, "0x1111111111111111111111111111111111111111", "latest").unwrap_err());
     assert!(err.contains("invalid hex"), "{err}");
     let _ = h.join().unwrap();
 
     // 4. JSON-RPC error object fails cleanly.
     let (url, h) =
         spawn_jsonrpc_stub(r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"node error"}}"#.into());
-    let err = format!("{:#}", anvil::eth_get_code(&url, "0x1111111111111111111111111111111111111111").unwrap_err());
+    let err =
+        format!("{:#}", anvil::eth_get_code(&url, "0x1111111111111111111111111111111111111111", "latest").unwrap_err());
     assert!(err.contains("eth_getCode failed") && err.contains("node error"), "{err}");
     let _ = h.join().unwrap();
 
     // 5. Uppercase `0X` prefix is rejected locally before touching the network.
     let err = format!(
         "{:#}",
-        anvil::eth_get_code("http://127.0.0.1:1", "0X1111111111111111111111111111111111111111").unwrap_err()
+        anvil::eth_get_code("http://127.0.0.1:1", "0X1111111111111111111111111111111111111111", "latest").unwrap_err()
     );
     assert!(err.contains("must start with `0x`"), "{err}");
 }
@@ -615,8 +620,8 @@ fn rfc0026_two_version_table_contracts_and_eth_get_code_on_anvil() {
 
     // Live `eth_get_code` (including EIP-55-style mixed-case address) distinguishes v1 vs v2 bytes!
     let mixed_addr = mixed_case_address(&addr_u8_17);
-    let live_17 = anvil::eth_get_code(node.url(), &mixed_addr).unwrap();
-    let live_16 = anvil::eth_get_code(node.url(), &addr_u8_16).unwrap();
+    let live_17 = anvil::eth_get_code(node.url(), &mixed_addr, "latest").unwrap();
+    let live_16 = anvil::eth_get_code(node.url(), &addr_u8_16, "latest").unwrap();
     assert_eq!(live_17, comp_u8_17.runtime);
     assert_eq!(live_16, comp_u8_16.runtime);
     assert_ne!(live_17, live_16);

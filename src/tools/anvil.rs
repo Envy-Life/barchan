@@ -2,8 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
-use std::io::ErrorKind;
-use std::io::Read as _;
+use std::io::{BufReader, ErrorKind, Read as _};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -11,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
-use serde::de::{self, Deserializer};
+use serde::de::{self, DeserializeOwned, Deserializer};
 use serde_json::{Value, json};
 
 use super::VersionCache;
@@ -775,38 +774,47 @@ impl Node {
     }
 }
 
-/// Fetches the deployed runtime bytecode at `address` from `rpc_url` via `eth_getCode(address, "latest")`.
+/// The result of one JSON-RPC request to a node this process did not start.
+pub fn rpc_result(rpc_url: &str, method: &str, params: Value) -> Result<Value> {
+    Ok(rpc_read(rpc_url, method, params, Duration::from_secs(15))?.unwrap_or_default())
+}
+
+#[derive(Deserialize)]
+struct Answer<T> {
+    result: Option<T>,
+    error: Option<Value>,
+}
+
+/// `rpc_result` for an answer that may take up to `limit`, read as it arrives: that of a long trace is too large to
+/// hold as a `Value`. `None` for `null`.
+pub fn rpc_read<T: DeserializeOwned>(rpc_url: &str, method: &str, params: Value, limit: Duration) -> Result<Option<T>> {
+    let agent = ureq::AgentBuilder::new().timeout(limit).build();
+    let within = format!("within {} seconds", limit.as_secs());
+    let response = agent
+        .post(rpc_url)
+        .send_json(json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+        .with_context(|| format!("JSON-RPC `{method}` request to {rpc_url} failed: no answer {within}"))?;
+    let answer: Answer<T> = serde_json::from_reader(BufReader::with_capacity(1 << 16, response.into_reader()))
+        .with_context(|| format!("no valid response to `{method}` from {rpc_url} {within}"))?;
+    match answer.error {
+        Some(err) => bail!("{method} failed on {rpc_url}: {err}"),
+        None => Ok(answer.result),
+    }
+}
+
+/// Fetches the deployed runtime bytecode at `address` from `rpc_url` via `eth_getCode`, at `block`: `latest`
+/// or a number in hex.
 ///
 /// Validates `address` as a `0x`-prefixed 40-hex EVM address (accepting lowercase or EIP-55 mixed case)
 /// before contacting the RPC endpoint.
-pub fn eth_get_code(rpc_url: &str, address: &str) -> Result<Vec<u8>> {
+pub fn eth_get_code(rpc_url: &str, address: &str, block: &str) -> Result<Vec<u8>> {
     if !address.starts_with("0x") {
         bail!("invalid EVM address `{address}`: must start with `0x`");
     }
     let parsed = rpc_address(address).with_context(|| format!("invalid EVM address `{address}`"))?;
     let canonical_addr = parsed.to_string();
-    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(15)).build();
-    let body = json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "eth_getCode",
-        "params": [canonical_addr, "latest"],
-    });
-    let resp: Value = agent
-        .post(rpc_url)
-        .send_json(body)
-        .with_context(|| format!("JSON-RPC `eth_getCode` request to {rpc_url} failed"))?
-        .into_json()
-        .with_context(|| format!("invalid JSON response from {rpc_url}"))?;
-    if let Some(err) = resp.get("error")
-        && !err.is_null()
-    {
-        bail!("eth_getCode failed on {rpc_url}: {err}");
-    }
-    let hex_str = resp
-        .get("result")
-        .and_then(Value::as_str)
-        .with_context(|| format!("eth_getCode on {rpc_url} returned no hex string: {resp}"))?;
+    let resp = rpc_result(rpc_url, "eth_getCode", json!([canonical_addr, block]))?;
+    let hex_str = resp.as_str().with_context(|| format!("eth_getCode on {rpc_url} returned no hex string: {resp}"))?;
     let body_hex = hex_str
         .strip_prefix("0x")
         .with_context(|| format!("eth_getCode on {rpc_url} returned unprefixed hex `{hex_str}`"))?;
@@ -1102,6 +1110,19 @@ mod tests {
             drop(claim);
             assert!(claim_port(port).unwrap().is_some());
         }
+    }
+
+    #[test]
+    fn a_slow_node_is_named_with_the_time_it_had() {
+        // It takes the connection and never answers.
+        let node = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", node.local_addr().unwrap());
+        let limit = Duration::from_secs(1);
+        let e = rpc_read::<Value>(&url, "debug_traceTransaction", json!([]), limit).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            format!("JSON-RPC `debug_traceTransaction` request to {url} failed: no answer within 1 seconds")
+        );
     }
 
     /// One opcode step at `depth` with `stack`, top last.

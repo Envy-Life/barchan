@@ -15,11 +15,12 @@ use super::immutable;
 use super::memory::{self, has_list, has_pointer, in_one_word};
 use super::ops::{self, Helpers};
 use super::storage::Location;
-use super::tree::{Func, S, Y, drop_releases, free_memory, revert_empty, run};
+use super::tree::{self, At, Func, S, Y, drop_releases, free_memory, revert_empty, run};
 use crate::codegen::abi::keccak256;
 use crate::lang::ir::{
     BinOp, Expr, ExprKind, Function, LocalId, Place, Program, Projection, Stmt, StmtKind, Ty, panic,
 };
+use crate::sourcemap::origin::{Origin, Precision, Role};
 
 /// Where a function keeps its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,7 +195,8 @@ pub fn lower(
         body.splice(0..0, enter);
     }
     let comment = format!("{} ({})", f.name, super::position(p, f.span));
-    Func { name: super::function_name(f), comment, params, results, body }
+    let owner = Origin { role: Role::Compute, precision: Precision::Declaration, span: Some(f.span) };
+    Func { name: super::function_name(f), comment, params, results, body, owner }
 }
 
 fn local_name(f: &Function, id: LocalId) -> String {
@@ -331,6 +333,18 @@ impl Lower<'_> {
     }
 
     fn stmt(&mut self, s: &Stmt) {
+        let role = match &s.kind {
+            StmtKind::Require(_) => Role::Require,
+            StmtKind::Assert(_) => Role::Assert,
+            StmtKind::Revert | StmtKind::RevertWith(_) => Role::Revert,
+            _ => Role::Compute,
+        };
+        let start = self.out.len();
+        self.lower_stmt(s);
+        tree::stamp(&mut self.out[start..], At::new(Precision::Statement, s.span, role));
+    }
+
+    fn lower_stmt(&mut self, s: &Stmt) {
         match &s.kind {
             StmtKind::Let { local, value } => self.bind_local(*local, value),
             StmtKind::LetTuple { locals, value } => self.bind_tuple(locals, value),
@@ -363,7 +377,7 @@ impl Lower<'_> {
                 let (cond, body) = if pre.is_empty() {
                     (y, body)
                 } else {
-                    pre.push(S::If(y.negated(), vec![S::Break]));
+                    pre.push(S::when(y.negated(), [S::Break]));
                     pre.extend(body);
                     (Y::num(1), pre)
                 };
@@ -395,12 +409,12 @@ impl Lower<'_> {
             }
             StmtKind::Require(e) => self.scoped(|l| {
                 let y = l.word(e);
-                l.out.push(S::If(y.negated(), vec![revert_empty()]));
+                l.out.push(S::when(y.negated(), [revert_empty()]));
             }),
             StmtKind::Assert(e) => self.scoped(|l| {
                 let y = l.word(e);
                 let fail = S::Do(ops::panic_call(panic::ASSERT));
-                l.out.push(S::If(y.negated(), vec![fail]));
+                l.out.push(S::when(y.negated(), [fail]));
             }),
             StmtKind::Revert => self.out.push(revert_empty()),
             StmtKind::RevertWith(e) => self.scoped(|l| {
@@ -725,6 +739,10 @@ impl Lower<'_> {
 
     /// Evaluates `e` for its effects.
     fn discard(&mut self, e: &Expr) {
+        self.of(e, |l| l.discard_value(e));
+    }
+
+    fn discard_value(&mut self, e: &Expr) {
         if e.ty == Ty::Unit {
             match &e.kind {
                 ExprKind::Call { function, args } => {

@@ -17,23 +17,23 @@ Pass `--format json` to any `barchan` subcommand to emit structured JSON on `std
 | `barchan.portable-evidence/2` | The same for a `.barchan` program | The bundle of a program: `artifact_files`, `specification` (`{ "file", "sha256" }`, or `null` without a `SPEC`), `proof_files` (`null` without `--proof`; the `proof.json` among them must be a `barchan.spec-proof/2`) and the five identities |
 | `barchan.verification/1` | `barchan verify --out <report.json>` (and `result` / `diagnostic.details` of `verify --format json`) | Seven-claim independent verification report |
 
-Two commands also write files with schemas of their own. `foundry-artifact --out` writes `barchan.foundry-artifact/2`, which [`src/foundry.rs`](../src/foundry.rs) describes. `compat --out` writes `barchan.compat-report/1` as `report.json`, and a `barchan.compat-replay/1` file for each failure; the [suite's README](../compat/README.md#run-it) says what a run writes.
+Three commands also write files with schemas of their own. `foundry-artifact --out` writes `barchan.foundry-artifact/2`, which [`src/foundry.rs`](../src/foundry.rs) describes. `debug` writes `barchan.debug-trace/1` as `.barchan/trace.json` and gives the same as its `result`; see [the debugging guide](debugging.md#the-report). `compat --out` writes `barchan.compat-report/1` as `report.json`, and a `barchan.compat-replay/1` file for each failure; the [suite's README](../compat/README.md#run-it) says what a run writes.
 
 ---
 
 ### Command envelope (`barchan.diagnostic/1`)
 
-Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`, `workspace`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
+Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, `evidence`, `verify`, `check`, `trace`, `translate`, `test-artifacts`, `test-deployments`, `benchmark`, `foundry-artifact`, `doctor`, `diff`, `replay`, `compat`, `compat-replay`, `debug`, `workspace`) writes one JSON object to `stdout` when `--format json` is passed. If argument parsing itself fails while `--format json` is present, `barchan` emits the same envelope with `command: "cli"` and `exit_code: 2`.
 
 | Field | Type | Always present | Description |
 | --- | --- | --- | --- |
 | `schema` | string | yes | Always `"barchan.diagnostic/1"`. |
-| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"client-test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, `"compat"`, `"compat-replay"`, `"workspace"`, or `"cli"` on CLI parse error). |
+| `command` | string | yes | Subcommand name (`"init"`, `"status"`, `"build"`, `"test"`, `"client-test"`, `"evidence"`, `"verify"`, `"check"`, `"trace"`, `"translate"`, `"test-artifacts"`, `"test-deployments"`, `"benchmark"`, `"foundry-artifact"`, `"doctor"`, `"diff"`, `"replay"`, `"compat"`, `"compat-replay"`, `"debug"`, `"workspace"`, or `"cli"` on CLI parse error). |
 | `ok` | boolean | yes | `true` on success, `false` on failure. |
 | `exit_code` | integer | yes | Process exit code (`0` when `ok` is `true`, otherwise one of the [codes below](#categories-and-exit-codes)). |
 | `verification_layer` | object | yes | Which verification layers actually ran; see [Verification layer](#verification-layer). |
 | `tools` | object | yes | Pinned tool versions (`barchan`, `rattle_revision`, `solc`, `anvil`, `bazel`). |
-| `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `evidence`, `verify`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `check`, `trace`, `foundry-artifact`, `diff`, `replay`, `compat-replay`, `workspace`, or errors before a target is resolved). |
+| `artifacts` | object or `null` | yes | Artifact freshness report when applicable (`null` for `init`, `evidence`, `verify`, `test-artifacts`, `test-deployments`, `benchmark`, `doctor`, `check`, `trace`, `foundry-artifact`, `diff`, `replay`, `compat-replay`, `debug`, `workspace`, or errors before a target is resolved). |
 | `result` | object or `null` | yes | Command-specific structured result when `ok` is `true`; `null` on failure. |
 | `diagnostic` | object or `null` | yes | Structured error object when `ok` is `false`; `null` on success. |
 
@@ -51,8 +51,8 @@ Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, 
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `category` | string | One of the 17 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
-| `stage` | string | One of the 18 pipeline stages in [Pipeline stages](#pipeline-stages). |
+| `category` | string | One of the 18 stable `snake_case` categories in [Categories and exit codes](#categories-and-exit-codes). |
+| `stage` | string | One of the 19 pipeline stages in [Pipeline stages](#pipeline-stages). |
 | `message` | string | Concise summary of the failure. |
 | `location` | object or `null` | `{ "file": string, "line": integer|null, "column": integer|null }` (1-indexed line and column when known). Staged paths such as `gen/project/<name>/` are stripped so `file` names the author's own file. For a workspace member that uses a library's crate, a staged path is relative to the workspace root, such as `libs/limits/src/lib.rt`. |
 | `related` | array | Other places that take part in the failure, most relevant first: `{ "location", "message" }`, with `location` as above. Empty if none is known. |
@@ -79,7 +79,8 @@ Every subcommand but `watch` (`init`, `status`, `build`, `test`, `client-test`, 
 | `evidence` | `{ "bundle_dir", "evidence_json", "artifact_dir", "identities" }` |
 | `verify` | Full `barchan.verification/1` object (`verdict`, `no_cache`, `identities`, `failed_claims`, `unchecked_claims`, `claims`). [What the claims mean for a program](specifications.md#give-the-proof-to-a-reviewer) |
 | `benchmark` | `{ "out": string, "markdown": string \| null }` |
-| `foundry-artifact` | `{ "artifact", "source", "profile" }`. `source` is the file that the source maps point into; see [Foundry-shaped artifacts](#foundry-shaped-artifacts) |
+| `foundry-artifact` | `{ "artifact", "source", "profile" }`. `source` is the file that the source maps point into first; see [Foundry-shaped artifacts](#foundry-shaped-artifacts) |
+| `debug` | A `barchan.debug-trace/1` object; see [the debugging guide](debugging.md#the-report) |
 | `compat` | `{ "gate": { "name", "pass": true, "problems": [] }, "totals": { "cases", "mandatory_cases", "outcomes", "outcomes_by_verdict", "capabilities", "capabilities_by_status" } }`. A gate that fails is a `test_failure` at stage `evm_test`, whose message names the first problem; `report.json` has them all |
 | `compat-replay` | `{ "case", "reproduced": true, "failure": { "class", "step", "observable", "message", "action", "detail", "against", "expected", "observed" }, "observations" }`. It succeeds when the saved failure happens again, and fails when it does not |
 | `doctor` | `{ "module", "checks": [{ "check", "ok": true }] }` |
@@ -102,7 +103,7 @@ An expression is named only if it is certainly the one. If several on the goal's
 | --- | --- | --- |
 | A build of a `CONTRACT` | The `CONTRACT` it was built from | `CONTRACT`, or `<crate>.yul` without `--source` |
 | Any other build of a crate | Leave it out | `<crate>.yul` |
-| A program (`build/6`) | Refused as a `config_error`, because no `CONTRACT` describes a program | `<name>.yul`: a build does not record which statement each part of its Yul came from |
+| A program (`build/6`) | Refused as a `config_error`, because the build holds the program's files | `contract.barchan` and its imports. Code that the compiler wrote for no one place maps to the whole of `contract.barchan`, and a Rattle item to its declaration there |
 
 A build of a `CONTRACT` records its digest, and `--source` must be that exact file: even an edited comment is refused, because the maps point into the text. A contract built from `EVM.json` records none. Then `--source` need only declare the published contract, so a file whose parameters or event fields have other names is accepted and mislabels the ABI. Human output then says that the names are `UNCHECKED`; the JSON result does not. `--out` may not be the `--source` file.
 
@@ -187,12 +188,13 @@ Every process exit code below and every `diagnostic.category` value is stable:
 | `8` | `test_failure` | Host interpreter run, Anvil EVM test assertions, independent verification claim checks (`barchan verify`), or differential/replay equivalence checks (`diff`, `replay`) failed. The check ran: an input that cannot be read is a `config_error`. |
 | `9` | `init_conflict` | `barchan init` refused to overwrite existing files or conflicting paths; no files were modified. |
 | `10` | `artifact_conflict` | Publication or verification refused an unsafe overwrite (such as `translate` over a `proved` directory), an output inside an artifact directory, an artifact directory that was altered, or one that [another version of Barchan](#artifact-status-semantics) built; or `barchan evidence` found no build, a stale one, or one for another profile; or `check --layout` found that the new layout would misread deployed state. |
+| `11` | `stale_source_map` | `barchan debug` got a project file that changed since the build, or a contract in the trace whose code is not that of a given build. No location is given from such a pair. |
 | `11` | `stale_artifacts` | `client-test` or `status --check` refused artifacts that are absent, were not built from the current sources, or came from `translate`, which checks no proof. Also `build` when a source changed while it ran, and `test` or `client-test` when a source or [a test file](#changes-during-a-command) did, whatever the tests' result. |
 | `12` | `lock_mismatch` | A library file or a tool is not the one in the workspace's [`barchan.lock`](workspaces.md#the-lock), there is no lock, or a project reads a file from outside its directory, such as one that `SETS` names, that no lock covers. |
 
 ## Pipeline stages
 
-Every `diagnostic.stage` names one of 18 `snake_case` stages matching [`src/diagnostics.rs`](../src/diagnostics.rs) and the pipeline in [`docs/architecture.md`](architecture.md#the-pipeline):
+Every `diagnostic.stage` names one of 19 `snake_case` stages matching [`src/diagnostics.rs`](../src/diagnostics.rs) and the pipeline in [`docs/architecture.md`](architecture.md#the-pipeline):
 
 | Stage | Description |
 | --- | --- |
@@ -214,6 +216,7 @@ Every `diagnostic.stage` names one of 18 `snake_case` stages matching [`src/diag
 | `evidence` | Packaging a current proved build into a portable evidence bundle (`barchan evidence`). |
 | `verify` | Independently reproducing and verifying claims from committed sources and evidence (`barchan verify`). |
 | `watch` | Capturing snapshots and waiting for edits in `barchan watch`. |
+| `debug` | Matching a trace with builds and their sources (`barchan debug`). |
 
 ## Artifact status semantics
 
@@ -298,7 +301,7 @@ Values set on success by command:
 
 | Command | `checked_build` | `unchecked_translation` | `host_run` | `evm_test` | `lean_proof` |
 | --- | --- | --- | --- | --- | --- |
-| `init`, `doctor`, `status`, `evidence`, `check`, `trace`, `foundry-artifact` | `false` | `false` | `false` | `false` | `"none"` |
+| `init`, `doctor`, `status`, `evidence`, `check`, `trace`, `foundry-artifact`, `debug` | `false` | `false` | `false` | `false` | `"none"` |
 | `build` | `true` | `false` | `false` | `false` | `"none"` |
 | `build` of a program with items (its own functions stay unproved) | `true` | `false` | `false` | `false` | `"none"` |
 | `build` of a program without items | `false` | `false` | `false` | `false` | `"none"` |

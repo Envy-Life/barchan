@@ -253,7 +253,7 @@ pub fn getter(i: usize, field: &Field, structs: &[StructDef]) -> (Function, Vec<
     let mut body = vec![];
     let mut param = |ty: &Ty| {
         let local = locals.len();
-        locals.push(Local { name: format!("key{local}"), ty: ty.clone(), mutable: false });
+        locals.push(Local { name: format!("key{local}"), ty: ty.clone(), mutable: false, span });
         typed_expr(ExprKind::Load(Place::Local { local, path: vec![] }), ty.clone(), span)
     };
     let keys: Vec<Expr> = field.keys.iter().map(&mut param).collect();

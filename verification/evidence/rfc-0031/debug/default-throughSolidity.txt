@@ -1,0 +1,28 @@
+NestedDebugTest failed
+  cause: checked subtraction leaves its type's range (arithmetic)
+  values: left = 7, right = 8
+  reverted with: Panic(0x11)
+  call stack, outermost first:
+   0. NestedDebugTest calls
+       at  test/NestedDebug.t.sol:43:9
+       43 |         desk.settle(vault, 7, 4);
+          |         ^^^^^^^^^^^^^^^^^^^^^^^^
+   1. Desk calls
+       at  test/NestedDebug.t.sol:23:16
+       23 |         return vault.withdraw(amount, doubled);
+          |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   2. vault.withdraw [Barchan, default] calls inside the contract
+       at  vault/contract.barchan:9:20
+       9 |         let paid = Fees.net(amount, fee);
+         |                    ^^^^^^^^^^^^^^^^^^^^^
+   3. vault.withdraw [Barchan, default] fails
+       at  vault/fees.barchan:6:16
+       6 |         return amount - fee;
+         |                ^^^^^^^^^^^^
+
+frames:
+  0. call NestedDebugTest reverted: named by Foundry, not compared with its code
+    1. call Desk reverted: named by Foundry, not compared with its code
+      2. call vault.withdraw [Barchan, default] reverted: what ran is in vault/default/vault; its other code was not seen
+
+warning: no frame ran router/default/router (router)

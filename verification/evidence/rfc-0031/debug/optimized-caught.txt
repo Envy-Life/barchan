@@ -1,0 +1,28 @@
+NestedDebugTest failed
+  cause: the Solidity contract reverted (solidity_revert)
+  reverted with: Error("withdraw failed")
+  call stack, outermost first:
+   0. NestedDebugTest fails
+       at  test/NestedDebug.t.sol:53:9
+       53 |         require(ok, "withdraw failed");
+          |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+a caller caught this failure:
+  cause: checked subtraction leaves its type's range (arithmetic)
+  values: left = 7, right = 8
+  reverted with: Panic(0x11)
+  call stack, outermost first:
+   0. vault.withdraw [Barchan, optimized] calls inside the contract
+       at  vault/contract.barchan:9:20
+       9 |         let paid = Fees.net(amount, fee);
+         |                    ^^^^^^^^^^^^^^^^^^^^^
+   1. vault.withdraw [Barchan, optimized] fails
+       at  vault/fees.barchan:6:16
+       6 |         return amount - fee;
+         |                ^^^^^^^^^^^^
+
+frames:
+  0. call NestedDebugTest reverted: named by Foundry, not compared with its code
+    1. call vault.withdraw [Barchan, optimized] reverted: what ran is in vault/optimized/vault; its other code was not seen
+
+warning: no frame ran router/optimized/router (router)

@@ -198,7 +198,7 @@ This proves `core` again, so it takes as long as the very first build. `cmp` pri
 `client-test` deploys to a node of its own and stops it. To keep a deployment that you can call, start Anvil in a second terminal, after sourcing `env.sh` there too:
 
 ```sh
-anvil --hardfork cancun
+anvil --hardfork cancun --steps-tracing
 ```
 
 Back in the project, deploy the build if it is current. `0xf39F…2266` is the first of Anvil's public development accounts, which the node signs for:
@@ -217,6 +217,8 @@ cast code --rpc-url $rpc $address | cmp - out/my_counter/runtime.hex && echo "sa
 cast call --rpc-url $rpc $address "increment(uint8)(uint8)" 253   # 255
 cast call --rpc-url $rpc $address "increment(uint8)(uint8)" 254   # Error: ... execution reverted
 ```
+
+`--steps-tracing` is for `barchan debug`, which [traces a failing test or transaction](debugging.md) of a `.barchan` program or a `CONTRACT` crate to the expression that failed.
 
 Leave the node running for step 7, or stop it with Ctrl-C.
 

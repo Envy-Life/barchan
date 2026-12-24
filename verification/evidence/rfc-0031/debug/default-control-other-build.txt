@@ -1,0 +1,2 @@
+error[stale_source_map] (stage: debug): the code at 0x5615deb798bb3e4dfa0139dfa1b3d433cc23b72f is not that of any artifact: vault/default/vault (vault): at pc 103 the trace ran SWAP1 and the artifact has PUSH1
+  next: If that contract is one of these, rebuild it, run the test again and debug the new trace. If it is another, pass its artifact too, or leave out those that did not run.

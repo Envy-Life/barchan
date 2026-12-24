@@ -66,7 +66,7 @@ pub fn forward_calldata(func: &mut Func, parameter: Option<&str>) -> bool {
 fn whole_calldata(body: &[S], out: &mut Vec<String>) {
     for s in body {
         match s {
-            S::Let(names, Some(Y::Call(callee, _))) if callee == "whole_calldata" => out.extend(names.clone()),
+            S::Let(names, Some(Y::Call(callee, ..))) if callee == "whole_calldata" => out.extend(names.clone()),
             _ => s.blocks().for_each(|b| whole_calldata(b, out)),
         }
     }
@@ -76,8 +76,10 @@ fn whole_calldata(body: &[S], out: &mut Vec<String>) {
 fn copy_at_call(body: &mut Vec<S>, name: &str) -> bool {
     let input = [Y::var(name).offset(1), Y::load(Y::var(name))];
     for i in 0..body.len() {
-        let call = match &mut body[i] {
-            S::Let(_, Some(Y::Call(callee, args))) | S::Set(_, Y::Call(callee, args)) if is_call(callee) => args,
+        let (call, at_call) = match &mut body[i] {
+            S::Let(_, Some(Y::Call(callee, args, at))) | S::Set(_, Y::Call(callee, args, at)) if is_call(callee) => {
+                (args, *at)
+            }
             S::For { .. } => continue,
             s => {
                 if s.blocks_mut().any(|b| copy_at_call(b, name)) {
@@ -89,7 +91,7 @@ fn copy_at_call(body: &mut Vec<S>, name: &str) -> bool {
         let Some(at) = call.windows(2).position(|pair| *pair == input) else { continue };
         // No other argument may look at the memory that the copy fills.
         let blind = |y: &Y| match y {
-            Y::Call(callee, args) => {
+            Y::Call(callee, args, _) => {
                 args.is_empty() && (matches!(callee.as_str(), "gas" | "callvalue") || immutable::is_read(callee))
             }
             Y::Num(_) | Y::Var(_) => true,
@@ -98,11 +100,14 @@ fn copy_at_call(body: &mut Vec<S>, name: &str) -> bool {
             return false;
         }
         let copy = format!("calldata_{name}");
-        let (start, size) = (Y::var(&copy), Y::call("calldatasize", []));
+        let start = Y::var(&copy);
+        let mut size = Y::call("calldatasize", []);
+        size.stamp(at_call);
         call[at] = start.clone();
         call[at + 1] = size.clone();
-        let fill = run("calldatacopy", [start, Y::num(0), size]);
-        body.splice(i..i, [S::Let(vec![copy], Some(free_memory())), fill]);
+        let mut fill = [S::Let(vec![copy], Some(free_memory())), run("calldatacopy", [start, Y::num(0), size])];
+        fill.iter_mut().for_each(|s| s.stamp(at_call));
+        body.splice(i..i, fill);
         return true;
     }
     false
@@ -120,7 +125,7 @@ fn drop_binding(body: &mut Vec<S>, name: &str) {
 /// Each `let temporary := return_data()` with the variable that the same block then assigns it to, or with itself.
 fn read_replies(body: &[S], out: &mut Vec<(String, String)>) {
     for (i, s) in body.iter().enumerate() {
-        if let S::Let(names, Some(Y::Call(callee, _))) = s
+        if let S::Let(names, Some(Y::Call(callee, ..))) = s
             && callee == "return_data"
             && let [temporary] = names.as_slice()
         {
@@ -182,7 +187,7 @@ impl Walk<'_> {
         if let S::Block(body) = s {
             return self.block(body, last, before);
         }
-        let start = if before == Reply::Last && matches!(s, S::If(y, _) | S::Switch(y, ..) if may_call(y)) {
+        let start = if before == Reply::Last && matches!(s, S::If(y, ..) | S::Switch(y, ..) if may_call(y)) {
             Reply::Replaced
         } else {
             before
@@ -229,7 +234,11 @@ fn revert_with(name: &str) -> Y {
 fn rewrite(body: &mut Vec<S>, temporary: &str, name: &str) {
     for s in &mut *body {
         match s {
-            S::Do(y) if *y == revert_with(name) => *s = run("revert_forward", []),
+            S::Do(y) if *y == revert_with(name) => {
+                let mut forward = Y::call("revert_forward", []);
+                forward.stamp(y.at());
+                *y = forward;
+            }
             S::Set(_, Y::Var(from)) if from == name => *s = run("return_forward", []),
             _ => s.blocks_mut().for_each(|b| rewrite(b, temporary, name)),
         }
@@ -245,6 +254,7 @@ fn rewrite(body: &mut Vec<S>, temporary: &str, name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sourcemap::origin::Origin;
 
     fn set(name: &str, y: Y) -> S {
         S::Set(vec![name.to_owned()], y)
@@ -267,7 +277,7 @@ mod tests {
     }
 
     fn unless_ok(body: Vec<S>) -> S {
-        S::If(Y::call("iszero", [Y::var("ok")]), body)
+        S::when(Y::call("iszero", [Y::var("ok")]), body)
     }
 
     fn rejects() -> S {
@@ -283,9 +293,10 @@ mod tests {
             params: vec![],
             results: vec!["r_0".to_owned()],
             body: body.clone(),
+            owner: Origin::NOWHERE,
         };
         forward_replies(&mut func, fallback);
-        (func.body != body).then(|| func.lines()[1..].join("\n"))
+        (func.body != body).then(|| func.lines(None)[1..].join("\n"))
     }
 
     #[test]
@@ -303,7 +314,7 @@ mod tests {
         assert_eq!(forwarded(rest(), true).unwrap(), text);
         // Another function gives the value to its caller.
         assert_eq!(forwarded(rest(), false), None);
-        let early = |after: S| vec![S::If(Y::var("ok"), vec![set("r_0", Y::var("v")), S::Release, after]), rejects()];
+        let early = |after: S| vec![S::when(Y::var("ok"), vec![set("r_0", Y::var("v")), S::Release, after]), rejects()];
         assert!(forwarded(early(S::Leave), true).is_some());
         // The output may still change.
         assert_eq!(forwarded(early(set("r_0", Y::num(0))), true), None);
@@ -316,17 +327,17 @@ mod tests {
         for name in ["call", "staticcall", "create2", "fn$g"] {
             assert_eq!(forwarded(vec![calls(name), unless_ok(vec![rejects()])], false), None, "{name}");
             assert_eq!(
-                forwarded(vec![S::If(Y::call(name, []), vec![rejects()])], false),
+                forwarded(vec![S::when(Y::call(name, []), vec![rejects()])], false),
                 None,
                 "{name} in a condition"
             );
-            let in_an_arm = vec![S::If(Y::var("ok"), vec![calls(name)]), rejects()];
+            let in_an_arm = vec![S::when(Y::var("ok"), vec![calls(name)]), rejects()];
             assert_eq!(forwarded(in_an_arm, false), None, "{name} in an arm before");
             // The revert ends the function, so no call follows it.
             assert!(forwarded(vec![unless_ok(vec![rejects()]), calls(name)], false).is_some(), "{name} after");
         }
         assert!(forwarded(vec![S::Do(Y::call("sstore", [])), rejects()], false).is_some());
-        assert!(forwarded(vec![S::If(immutable::read(12), vec![rejects()])], false).is_some());
+        assert!(forwarded(vec![S::when(immutable::read(12), vec![rejects()])], false).is_some());
     }
 
     #[test]
@@ -360,7 +371,8 @@ mod tests {
     /// The function's body after the pass, and whether it still reads its parameter `v`.
     fn passes_calldata(body: Vec<S>) -> (Vec<S>, bool) {
         let (params, results) = (vec!["v".to_owned()], vec![]);
-        let mut func = Func { name: "f".to_owned(), comment: String::new(), params, results, body };
+        let mut func =
+            Func { name: "f".to_owned(), comment: String::new(), params, results, body, owner: Origin::NOWHERE };
         let reads = forward_calldata(&mut func, Some("v"));
         (func.body, reads)
     }
@@ -377,7 +389,8 @@ mod tests {
         assert_eq!((lines(&body), reads), (copied.map(str::to_owned).to_vec(), false));
         let bound = vec![bind("v", Y::call("whole_calldata", [])), sends_all(Y::var("to"))];
         let (params, results) = (vec![], vec![]);
-        let mut func = Func { name: "f".to_owned(), comment: String::new(), params, results, body: bound };
+        let mut func =
+            Func { name: "f".to_owned(), comment: String::new(), params, results, body: bound, owner: Origin::NOWHERE };
         forward_calldata(&mut func, None);
         assert_eq!(lines(&func.body), copied);
         assert!(!passes_calldata(vec![S::Do(Y::call("log0", []))]).1, "an unused parameter");
@@ -403,8 +416,14 @@ mod tests {
         // `return to.call(data);`
         let body = vec![bind("t", Y::call("return_data", [])), set("r_1", Y::var("t"))];
         let results = vec!["r_0".to_owned(), "r_1".to_owned()];
-        let mut func =
-            Func { name: "f".to_owned(), comment: String::new(), params: vec![], results, body: body.clone() };
+        let mut func = Func {
+            name: "f".to_owned(),
+            comment: String::new(),
+            params: vec![],
+            results,
+            body: body.clone(),
+            owner: Origin::NOWHERE,
+        };
         forward_replies(&mut func, true);
         assert_eq!(func.body, body);
     }
@@ -412,7 +431,14 @@ mod tests {
     #[test]
     fn a_clause_may_read_the_reply_itself() {
         let body = vec![bind("v", Y::call("return_data", [])), rejects()];
-        let mut func = Func { name: "f".to_owned(), comment: String::new(), params: vec![], results: vec![], body };
+        let mut func = Func {
+            name: "f".to_owned(),
+            comment: String::new(),
+            params: vec![],
+            results: vec![],
+            body,
+            owner: Origin::NOWHERE,
+        };
         forward_replies(&mut func, false);
         assert_eq!(func.body, [run("revert_forward", [])]);
     }

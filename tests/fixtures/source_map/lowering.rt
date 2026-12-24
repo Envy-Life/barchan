@@ -1,0 +1,78 @@
+//! Lowering probe.
+
+
+#[total]
+pub fn pair(a: u128, b: u128) -> (u128, u128) {
+    (a, b)
+}
+
+#[total]
+pub fn wild(a: u128, b: u128) -> u128 {
+    let (_, hi) = pair(a, b);
+    let (x, y) = (a, hi);
+    let z = x;
+    z & y
+}
+
+#[total]
+pub fn field(a: u128, b: u128) -> u128 {
+    let p = pair(a, b);
+    p.0 ^ p.1
+}
+
+#[total]
+pub fn direct(a: u128, b: u128) -> u128 {
+    pair(a, b).1
+}
+
+#[total]
+pub fn consts(a: u128) -> u128 {
+    let c = 340282366920938463463374607431768211455;
+    let d = 5;
+    if a < 5192296858534827628530496329220095 { 7 } else { 5192296858534827628530496329220095 & c | d }
+}
+
+#[total]
+pub fn early(a: u128) -> u128 {
+    if a == 3 {
+        return 4;
+    }
+    a
+}
+
+#[total]
+pub fn early_else(a: u128) -> u128 {
+    if a == 3 { return a & 1 } else { return a | 1 }
+}
+
+#[total]
+pub fn blocks(a: u128, b: u128) -> u128 {
+    let q = {
+        let t = a & b;
+        t | 1
+    };
+    let q = q ^ (((a)));
+    a & 2;
+    pair(a, b);
+    let s = if a == 1 { 1 } else if a == 2 { q } else { let w = q & 7; w };
+    s
+}
+
+#[total]
+pub fn wide_tail(a: u128) -> u128 {
+    let x = a;
+    340282366920938463463374607431768211455
+}
+
+#[total]
+pub fn tail_call(a: u128, b: u128) -> (u128, u128) {
+    let (x, _) = if a < b { pair(a, b) } else { (b, a) };
+    pair(x, 18446744073709551615 & 18446744073709551616)
+}
+
+#[total]
+pub fn unused(a: u128, b: u128) -> bool {
+    let _ = pair(a, b);
+    let _k = a & b;
+    (a < b) == true
+}

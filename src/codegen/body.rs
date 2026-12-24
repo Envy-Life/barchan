@@ -10,23 +10,71 @@
 //! `u8` functions produce exactly the text of RFC 0001.
 
 use crate::codegen::yul::{REVERT, function_name};
-use crate::mir::ir::{BinOp, Function, LocalId, Op, Operand, Ty};
+use crate::mir::ir::{BinOp, Function, Loc, LocalId, Op, Operand, Ty};
 use crate::mir::validate::is_word_profile;
+use crate::sourcemap::items::Items;
+use crate::sourcemap::origin::{Lines, Marks, Role};
 
 /// A Yul function computing `f`, reverting where a strict operation would overflow or underflow. Assumes `f`
-/// passed `validate_export` with `functions`, the export its calls name.
-pub fn function(f: &Function, functions: &[Function]) -> Vec<String> {
+/// passed `validate_export` with `functions`, the export its calls name. With `notes`, comments map each line to the
+/// operation it was written for.
+pub fn function(f: &Function, functions: &[Function], notes: Option<(&Marks, &Items)>) -> Vec<String> {
     if is_word_profile(f) {
-        return words::function(f, functions);
+        return words::function(f, functions, notes);
     }
     let params: Vec<String> = f.param_ids().map(|id| Names(f).local(id)).collect();
-    let mut out = vec![
-        format!("// {}", f.qualified_name()),
-        format!("function {}({}) -> r {{", function_name(f), params.join(", ")),
-    ];
-    block(f, &f.body, &[], 1, &mut out);
-    out.push("}".to_owned());
-    out
+    let mut out = Text::open(f, format!("function {}({}) -> r {{", function_name(f), params.join(", ")), notes);
+    block(f, &f.body, &[], None, &mut out);
+    out.close()
+}
+
+/// The lines of one function.
+struct Text<'a> {
+    f: &'a Function,
+    items: Option<&'a Items>,
+    lines: Lines<'a>,
+}
+
+impl<'a> Text<'a> {
+    fn open(f: &'a Function, header: String, notes: Option<(&'a Marks, &'a Items)>) -> Text<'a> {
+        let mut out = Text { f, items: notes.map(|(_, items)| items), lines: Lines::new(notes.map(|(m, _)| m)) };
+        out.lines.extend([format!("// {}", f.qualified_name())]);
+        out.whole(header);
+        out
+    }
+
+    /// A line of the function itself.
+    fn whole(&mut self, text: String) {
+        if let Some(items) = self.items {
+            let (precision, span) = items.place(self.f, None);
+            self.lines.at(precision, span);
+        }
+        self.lines.put(0, Role::Compute, text);
+    }
+
+    /// A line of the operation at `loc`, indented by its nesting.
+    fn put(&mut self, loc: &Loc, role: Role, text: impl AsRef<str>) {
+        if let Some(items) = self.items {
+            let (precision, span) = items.place(self.f, Some(loc));
+            self.lines.at(precision, span);
+        }
+        self.lines.put(1 + loc.depth(), role, text);
+    }
+
+    fn close(mut self) -> Vec<String> {
+        self.whole("}".to_owned());
+        self.lines.into_lines()
+    }
+}
+
+/// The arm that holds a list of operations: its branch and whether it is the `then` arm. `None` is the body.
+type Arm<'l> = Option<(&'l Loc, bool)>;
+
+fn loc_in(arm: Arm, index: usize) -> Loc {
+    match arm {
+        None => Loc::top(index),
+        Some((branch, then)) => branch.arm(then, index),
+    }
 }
 
 /// MIR keeps no names. Parameters are `p_<local>`, other locals `t_<local>`; neither clashes with a builtin.
@@ -46,9 +94,9 @@ impl Names<'_> {
     }
 }
 
-/// Emits `ops` at `depth`. Locals in `declared` already exist in an enclosing scope (a branch's joins), so they
-/// are assigned rather than declared.
-fn block(f: &Function, ops: &[Op], declared: &[LocalId], depth: usize, out: &mut Vec<String>) {
+/// Emits `ops`, the operations of `arm`. Locals in `declared` already exist in an enclosing scope (a branch's
+/// joins), so they are assigned rather than declared.
+fn block(f: &Function, ops: &[Op], declared: &[LocalId], arm: Arm, out: &mut Text) {
     let names = Names(f);
     let define = |dst: LocalId| {
         if declared.contains(&dst) {
@@ -57,9 +105,10 @@ fn block(f: &Function, ops: &[Op], declared: &[LocalId], depth: usize, out: &mut
             format!("let {} :=", names.local(dst))
         }
     };
-    for op in ops {
+    for (i, op) in ops.iter().enumerate() {
+        let at = &loc_in(arm, i);
         match op {
-            Op::Copy { dst, src } => put(out, depth, format!("{} {}", define(*dst), names.value(src))),
+            Op::Copy { dst, src } => out.put(at, Role::Compute, format!("{} {}", define(*dst), names.value(src))),
             Op::Binary { dst, op, ty: Ty::Int(ty), lhs, rhs, .. } => {
                 let max = ty.max_unsigned();
                 let (a, b) = (names.value(lhs), names.value(rhs));
@@ -88,29 +137,29 @@ fn block(f: &Function, ops: &[Op], declared: &[LocalId], depth: usize, out: &mut
                     _ => unreachable!("validated: add, sub, mul or lt"),
                 };
                 if let Some(guard) = guard {
-                    put(out, depth, guard);
+                    out.put(at, Role::Arithmetic, guard);
                 }
-                put(out, depth, format!("{} {yul}({a}, {b})", define(*dst)));
+                out.put(at, Role::Compute, format!("{} {yul}({a}, {b})", define(*dst)));
             }
             Op::Cond { test, then_ops, else_ops } => {
                 // Locals both arms assign are the branch's results; declare them here so they outlive the arms.
                 let joins = joins(then_ops, else_ops);
                 for id in &joins {
-                    put(out, depth, format!("let {}", names.local(*id)));
+                    out.put(at, Role::Compute, format!("let {}", names.local(*id)));
                 }
-                put(out, depth, format!("switch {}", names.value(test)));
+                out.put(at, Role::Compute, format!("switch {}", names.value(test)));
                 let mut inner = declared.to_vec();
                 inner.extend(&joins);
-                put(out, depth, "case 0 {".to_owned());
-                block(f, else_ops, &inner, depth + 1, out);
-                put(out, depth, "}".to_owned());
-                put(out, depth, "default {".to_owned());
-                block(f, then_ops, &inner, depth + 1, out);
-                put(out, depth, "}".to_owned());
+                out.put(at, Role::Compute, "case 0 {");
+                block(f, else_ops, &inner, Some((at, false)), out);
+                out.put(at, Role::Compute, "}");
+                out.put(at, Role::Compute, "default {");
+                block(f, then_ops, &inner, Some((at, true)), out);
+                out.put(at, Role::Compute, "}");
             }
             Op::Return { value } => {
-                put(out, depth, format!("r := {}", names.value(value)));
-                put(out, depth, "leave".to_owned());
+                out.put(at, Role::Compute, format!("r := {}", names.value(value)));
+                out.put(at, Role::Compute, "leave");
             }
             Op::Binary { .. }
             | Op::Construct { .. }
@@ -119,10 +168,6 @@ fn block(f: &Function, ops: &[Op], declared: &[LocalId], depth: usize, out: &mut
             | Op::Unsupported { .. } => unreachable!("validated: integer arithmetic only"),
         }
     }
-}
-
-fn put(out: &mut Vec<String>, depth: usize, s: String) {
-    out.push(format!("{}{s}", "    ".repeat(depth)));
 }
 
 /// The locals a block assigns on every path through it: its own operations' and its branches' joins.
@@ -156,22 +201,20 @@ fn joins(then_ops: &[Op], else_ops: &[Op]) -> Vec<LocalId> {
 /// fields were built from; a branch's tuple result is declared as one Yul variable per field, `t_<local>_<k>`,
 /// and so is a call's.
 mod words {
-    use super::{Names, joins, put};
+    use super::{Arm, Names, Text, joins, loc_in};
     use crate::codegen::yul::{REVERT, function_name};
-    use crate::mir::ir::{BinOp, Function, LocalId, Op, Operand, Ty};
+    use crate::mir::ir::{BinOp, Function, Loc, LocalId, Op, Operand, Ty};
+    use crate::sourcemap::items::Items;
+    use crate::sourcemap::origin::{Marks, Role};
 
-    pub fn function(f: &Function, functions: &[Function]) -> Vec<String> {
+    pub fn function(f: &Function, functions: &[Function], notes: Option<(&Marks, &Items)>) -> Vec<String> {
         let names = Names(f);
         let params: Vec<String> = f.param_ids().map(|id| names.local(id)).collect();
         let results: Vec<String> = (0..f.result.scalars()).map(|k| format!("r_{k}")).collect();
-        let mut out = vec![
-            format!("// {}", f.qualified_name()),
-            format!("function {}({}) -> {} {{", function_name(f), params.join(", "), results.join(", ")),
-        ];
-        let mut b = Body { f, functions, tuples: vec![], out: &mut out };
-        b.block(&f.body, &[], 1);
-        out.push("}".to_owned());
-        out
+        let header = format!("function {}({}) -> {} {{", function_name(f), params.join(", "), results.join(", "));
+        let mut b = Body { f, functions, tuples: vec![], out: Text::open(f, header, notes) };
+        b.block(&f.body, &[], None);
+        b.out.close()
     }
 
     struct Body<'a> {
@@ -179,7 +222,7 @@ mod words {
         functions: &'a [Function],
         /// Each tuple local's fields, as Yul expressions.
         tuples: Vec<(LocalId, Vec<String>)>,
-        out: &'a mut Vec<String>,
+        out: Text<'a>,
     }
 
     impl Body<'_> {
@@ -195,8 +238,8 @@ mod words {
             }
         }
 
-        /// Emits a strict operation's guard at `depth` and returns the operation's Yul expression of `a` and `b`.
-        fn binary(&mut self, depth: usize, op: BinOp, ty: &Ty, a: &str, b: &str) -> String {
+        /// Emits a strict operation's guard and returns the operation's Yul expression of `a` and `b`.
+        fn binary(&mut self, at: &Loc, op: BinOp, ty: &Ty, a: &str, b: &str) -> String {
             let max = || match ty {
                 Ty::Int(t) => t.max_unsigned(),
                 _ => unreachable!("validated: arithmetic on u128"),
@@ -209,7 +252,8 @@ mod words {
                 _ => None,
             };
             if let Some(guard) = guard {
-                put(self.out, depth, guard);
+                let zero = matches!(op, BinOp::Div | BinOp::Rem);
+                self.out.put(at, if zero { Role::Divisor } else { Role::Arithmetic }, guard);
             }
             match op {
                 BinOp::Add => format!("add({a}, {b})"),
@@ -230,10 +274,10 @@ mod words {
             }
         }
 
-        /// Emits `ops` at `depth`. Locals in `declared` already exist in an enclosing scope (a branch's joins),
+        /// Emits `ops`, the operations of `arm`. Locals in `declared` already exist in an enclosing scope (a branch's joins),
         /// so they are assigned rather than declared. A tuple built here is visible only until the block ends, as
         /// in the MIR: a tuple one arm builds is not the value of the same local on another path.
-        fn block(&mut self, ops: &[Op], declared: &[LocalId], depth: usize) {
+        fn block(&mut self, ops: &[Op], declared: &[LocalId], arm: Arm) {
             let scope = self.tuples.len();
             let names = Names(self.f);
             let define = |dst: LocalId| {
@@ -243,19 +287,22 @@ mod words {
                     format!("let {} :=", names.local(dst))
                 }
             };
-            for op in ops {
+            for (i, op) in ops.iter().enumerate() {
+                let at = &loc_in(arm, i);
                 match op {
-                    Op::Copy { dst, src } => put(self.out, depth, format!("{} {}", define(*dst), names.value(src))),
+                    Op::Copy { dst, src } => {
+                        self.out.put(at, Role::Compute, format!("{} {}", define(*dst), names.value(src)))
+                    }
                     Op::Binary { dst, op, ty, lhs, rhs, .. } => {
-                        let yul = self.binary(depth, *op, ty, &names.value(lhs), &names.value(rhs));
-                        put(self.out, depth, format!("{} {yul}", define(*dst)));
+                        let yul = self.binary(at, *op, ty, &names.value(lhs), &names.value(rhs));
+                        self.out.put(at, Role::Compute, format!("{} {yul}", define(*dst)));
                     }
                     Op::Construct { dst, fields, .. } => {
                         let values: Vec<String> = fields.iter().map(|o| names.value(o)).collect();
                         if declared.contains(dst) {
                             let vars = self.tuple_vars(*dst).expect("validated: a tuple local");
                             for (var, v) in vars.iter().zip(&values) {
-                                put(self.out, depth, format!("{var} := {v}"));
+                                self.out.put(at, Role::Compute, format!("{var} := {v}"));
                             }
                         } else {
                             self.tuples.push((*dst, values));
@@ -270,14 +317,14 @@ mod words {
                             None => (vec![names.local(*dst)], false),
                         };
                         let assign = if declared.contains(dst) { "" } else { "let " };
-                        put(self.out, depth, format!("{assign}{} := {call}", vars.join(", ")));
+                        self.out.put(at, Role::Compute, format!("{assign}{} := {call}", vars.join(", ")));
                         if tuple && !declared.contains(dst) {
                             self.tuples.push((*dst, vars));
                         }
                     }
                     Op::Extract { dst, src: Operand::Local(id), field, .. } => {
                         let fields = self.fields(*id).expect("validated: a tuple assigned before use");
-                        put(self.out, depth, format!("{} {}", define(*dst), fields[*field as usize]));
+                        self.out.put(at, Role::Compute, format!("{} {}", define(*dst), fields[*field as usize]));
                     }
                     Op::Extract { .. } => unreachable!("validated: extracts from a tuple local"),
                     Op::Cond { test, then_ops, else_ops } => {
@@ -287,21 +334,21 @@ mod words {
                         for id in &joins {
                             match self.tuple_vars(*id) {
                                 Some(vars) => {
-                                    put(self.out, depth, format!("let {}", vars.join(", ")));
+                                    self.out.put(at, Role::Compute, format!("let {}", vars.join(", ")));
                                     self.tuples.push((*id, vars));
                                 }
-                                None => put(self.out, depth, format!("let {}", names.local(*id))),
+                                None => self.out.put(at, Role::Compute, format!("let {}", names.local(*id))),
                             }
                         }
-                        put(self.out, depth, format!("switch {}", names.value(test)));
+                        self.out.put(at, Role::Compute, format!("switch {}", names.value(test)));
                         let mut inner = declared.to_vec();
                         inner.extend(&joins);
-                        put(self.out, depth, "case 0 {".to_owned());
-                        self.block(else_ops, &inner, depth + 1);
-                        put(self.out, depth, "}".to_owned());
-                        put(self.out, depth, "default {".to_owned());
-                        self.block(then_ops, &inner, depth + 1);
-                        put(self.out, depth, "}".to_owned());
+                        self.out.put(at, Role::Compute, "case 0 {");
+                        self.block(else_ops, &inner, Some((at, false)));
+                        self.out.put(at, Role::Compute, "}");
+                        self.out.put(at, Role::Compute, "default {");
+                        self.block(then_ops, &inner, Some((at, true)));
+                        self.out.put(at, Role::Compute, "}");
                     }
                     Op::Return { value } => {
                         let fields = match value {
@@ -309,9 +356,9 @@ mod words {
                             Operand::Const { .. } => None,
                         };
                         for (k, v) in fields.unwrap_or_else(|| vec![names.value(value)]).iter().enumerate() {
-                            put(self.out, depth, format!("r_{k} := {v}"));
+                            self.out.put(at, Role::Compute, format!("r_{k} := {v}"));
                         }
-                        put(self.out, depth, "leave".to_owned());
+                        self.out.put(at, Role::Compute, "leave");
                     }
                     Op::Unsupported { .. } => unreachable!("validated: no unsupported operations"),
                 }

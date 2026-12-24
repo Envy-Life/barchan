@@ -1,0 +1,8 @@
+// What debug/paths.barchan tries to create.
+
+contract Never {
+    storage s: uint256;
+    // solc sees that nothing is below zero. So it drops the read of `s` and everything after the check, the runtime too.
+    constructor(x: uint256) { require(s < s - s); s = x; }
+    fn half(x: uint256) external pure -> uint256 { return x / 2; }
+}

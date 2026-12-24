@@ -1,0 +1,90 @@
+// Failures that only a faithful second run places. In each function some values are not in the trace of the optimized
+// code, or a mistake in the second run would name another line. tests/debug.rs finds each expression by its text.
+
+import { Never } from "never.barchan";
+
+error Bad(n: uint256);
+
+contract Paths {
+    storage s: uint256;
+    storage m: uint256 => uint256;
+
+    constructor(x: uint256) { require(x != 5); require(s + 4 == x); s = 0; }
+
+    fn bump() external { s = 1; }
+    fn nine() external pure { revert Bad(9); }
+
+    // Another call changed the slot between two reads.
+    fn reenters(x: uint256) external {
+        let a = s;
+        this.bump();
+        if s == 1 { require(x == 11); }
+        require(a == 12);
+    }
+    // And after this frame's own write.
+    fn overwritten(x: uint256) external {
+        s = 5;
+        this.bump();
+        if s == 1 { require(x == 21); }
+        require(x == 22);
+    }
+    // No trace tells what `gasleft()` gave, so both ways are open until the revert data or a call closes one.
+    fn data(x: uint256) external view {
+        if gasleft() > 1000 { revert Bad(1); }
+        revert Bad(2);
+    }
+    fn after_call(x: uint256) external {
+        if gasleft() < 1000 { require(x == 41); }
+        this.bump();
+        require(x == 42);
+    }
+    fn ways(x: uint256) external view {
+        if gasleft() > 1000 { require(x == 51); }
+        require(x == 52);
+    }
+    fn agrees(x: uint256) external {
+        let (ok, r) = address(this).call(abi.encodeCall(this.nine));
+        if gasleft() < 1000 { revert Bad(9); }
+        if !ok { revert(r); }
+    }
+    fn operands(x: uint256) external pure -> uint256 { return (7 / x) - (1 / x); }
+    fn signs(x: uint256) external pure {
+        if (int256(x) -% 9) >> 1 < 0 { require(x == 61); }
+        require(x == 62);
+    }
+    fn continues(x: uint256) external pure {
+        for i in 0..4 {
+            if i == 1 { continue; }
+            if i == 2 { require(x == 71); }
+            require(i == 0);
+        }
+        require(x == 72);
+    }
+    fn part(x: uint256) external {
+        let (ok, r) = address(this).call(abi.encodeCall(this.nine));
+        if !ok { revert(r[0..4]); }
+    }
+    fn creates(x: uint256) external { let made = new Never(x); }
+    fn casts(a: uint256, b: uint256) external pure -> uint256 { return uint256(a - b); }
+
+    // Loops that no gas ends, of which one ran.
+    fn works(x: uint256) external view -> uint256 {
+        let mut t: uint256 = x;
+        if gasleft() > 1000 {
+            for i in 0..1000000000 { t = (t *% 3) ^ (s +% i); }
+        } else {
+            for j in 0..1000000000 { t = (t *% 5) +% (s ^ j); }
+        }
+        return t;
+    }
+    fn stuck() external { s = 1; while true { } }
+    fn hashes(x: uint256) external view -> uint256 {
+        let mut t: uint256 = x;
+        if gasleft() > 1000 {
+            for i in 0..1000000000 { t = uint256(keccak256(abi.encode(t, i))); }
+        } else {
+            for j in 0..1000000000 { t = uint256(keccak256(abi.encode(j, t))); }
+        }
+        return t;
+    }
+}

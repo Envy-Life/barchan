@@ -20,6 +20,7 @@ Every fixture is one of three kinds. Keep the kind visible in its file name or i
 | [`managed/`](managed/README.md) | A real export of `managed_token` (RFC 0017) | `tests/managed.rs` |
 | [`pool/`](pool/README.md) | A real export of the pool's items and the first phase's pure plan over it, and independent expectations: a Solidity reference pool and a misbehaving token (RFC 0018) | `tests/pool.rs`, `tests/pool_math.rs` |
 | `pure/` | Snapshots of the pure contracts' Yul and ABI (below) | `tests/pure_output.rs` |
+| `source_map/` | A real `mir 5` export of `lowering.rt`, one function for each construct that source locations must follow (RFC 0031). It was made before the Barchan rename, and its first two lines were then edited to the names of today | `tests/source_map.rs` |
 | `stateful/` | Independent: `Layout.sol` and the slots solc gives it (`layout.txt`), and the hand-written probe contract `Probe.yul` (RFC 0006) | `tests/stateful.rs` |
 | [`token/`](token/README.md) | A real export of `token`, and independent expectations: the Solidity reference token, the selectors and topics recorded with `cast`, and sequences (RFC 0007) | `tests/token.rs` |
 | [`vault/`](vault/README.md) | A real export of the vault's items, and an independent expectation: a Solidity reference vault (RFC 0033) | `tests/vault.rs` |

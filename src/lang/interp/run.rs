@@ -5,7 +5,8 @@ use num_bigint::{BigInt, BigUint, Sign};
 use crate::address::Address;
 use crate::codegen::abi::keccak256;
 use crate::lang::ir::{
-    BinOp, Expr, ExprKind, FnId, Function, LocalId, Place, Projection, Region, Stmt, StmtKind, Try, Ty, panic,
+    BinOp, Expr, ExprKind, FnId, Function, LocalId, Place, Projection, REASON_SELECTOR, Region, Stmt, StmtKind, Try,
+    Ty, panic,
 };
 use crate::mir::interp::interpret_all;
 
@@ -619,9 +620,6 @@ fn bind(local: Option<LocalId>, value: Value, frame: &mut Frame) {
         frame.locals[local] = Some(value);
     }
 }
-
-/// The first four bytes of the hash of `Error(string)`.
-const REASON_SELECTOR: [u8; 4] = [0x08, 0xc3, 0x79, 0xa0];
 
 /// The reason in the data of an `Error(string)` revert. Solidity wants room for an offset and a length, even when the
 /// offset points at itself.

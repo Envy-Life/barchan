@@ -394,7 +394,7 @@ impl Function {
 
 /// Where an operation sits: `op 1` at the top level, `op 1.then.0` or `op 1.else.2` inside an arm, and
 /// `op 1.then.0.else.2` inside a nested arm (schema 5). Diagnostics use the export's own spelling.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Loc {
     /// The index of the top-level operation.
     top: usize,
@@ -413,6 +413,11 @@ impl Loc {
         let mut arms = self.arms.clone();
         arms.push((then, index));
         Loc { top: self.top, arms }
+    }
+
+    /// The number of arms that enclose the operation.
+    pub fn depth(&self) -> usize {
+        self.arms.len()
     }
 }
 

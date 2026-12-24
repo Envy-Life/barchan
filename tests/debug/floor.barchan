@@ -1,0 +1,9 @@
+// What debug/fixed.barchan creates.
+
+contract Floor {
+    immutable floor: uint256;
+
+    constructor(n: uint256) { floor = n; }
+
+    fn above(n: uint256) external view -> uint256 { return n - floor; }
+}

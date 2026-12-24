@@ -425,8 +425,9 @@ impl<'a> Body<'_, 'a> {
             let (from, to) = (self.cx.show(&value.ty), self.cx.show(&ty));
             return Err(Diag::new(span, format!("`{from}` does not convert to `{to}`{hint}")));
         }
+        // A conversion to the same type does nothing, so the value stays where it was written.
         if value.ty == ty {
-            return Ok(Expr { span, ..value });
+            return Ok(value);
         }
         Ok(typed_expr(ExprKind::Convert(Box::new(value)), ty, span))
     }

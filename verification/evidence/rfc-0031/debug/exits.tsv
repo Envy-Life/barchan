@@ -1,0 +1,14 @@
+default-throughBarchan.txt	0
+default-throughSolidity.txt	0
+default-caught.txt	0
+default-throughBarchan.json	0
+default-control-moved-not-rebuilt.txt	11
+default-control-moved-and-rebuilt.txt	0
+default-control-other-build.txt	11
+optimized-throughBarchan.txt	0
+optimized-throughSolidity.txt	0
+optimized-caught.txt	0
+optimized-throughBarchan.json	0
+optimized-control-moved-not-rebuilt.txt	11
+optimized-control-moved-and-rebuilt.txt	0
+optimized-control-other-build.txt	11

@@ -1,0 +1,16 @@
+// Withdraws from a vault that the caller names, at a fee that it works out first.
+
+interface IVault {
+    fn withdraw(amount: uint256, fee: uint256) external -> uint256;
+}
+
+contract Router {
+    storage public collected: uint256;
+
+    fn collect(vault: IVault, amount: uint256, base: uint256, tip: uint256) external -> uint256 {
+        let fee = base + tip;
+        let paid = vault.withdraw(amount, fee);
+        collected += paid;
+        return paid;
+    }
+}

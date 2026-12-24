@@ -182,7 +182,7 @@ fn runtime_object(yul: &str) -> Option<&str> {
     let at = yul.find(&format!("\n    object \"{RUNTIME}\" {{\n"))? + 1;
     let end = at + yul[at..].find("\n    }\n")? + "\n    }\n".len();
     let line_before = yul[..at - 1].rfind('\n').map_or(0, |i| i + 1);
-    let start = if yul[line_before..].starts_with("/// @use-src") { line_before } else { at };
+    let start = if yul[line_before..].trim_start().starts_with("/// @use-src") { line_before } else { at };
     Some(&yul[start..end])
 }
 

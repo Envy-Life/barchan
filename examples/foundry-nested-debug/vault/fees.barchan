@@ -1,0 +1,8 @@
+// What a withdrawal costs.
+
+library Fees {
+    /// What is left of `amount` after `fee`. It reverts with `Panic(0x11)` when the fee is the larger one.
+    fn net(amount: uint256, fee: uint256) pure -> uint256 {
+        return amount - fee;
+    }
+}

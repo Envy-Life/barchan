@@ -30,15 +30,17 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, anyhow, bail};
 
+use crate::codegen::Notes;
 use crate::codegen::abi::{self, AbiFunction, AbiType, keccak256};
 use crate::codegen::optimize::{Optimizer, Relation};
 use crate::codegen::yul::{CodeSize, Creation, Entry, REVERT, function_name};
 use crate::contract::{Condition, Constructor, Endpoint, Extern, ItemLayout, Plan, PlanValue, Step, UNCHECKED_DIVMOD};
-use crate::declare::origins::{BodyOrigins, Origins, Span};
+use crate::declare::origins::{BodyOrigins, Span};
 use crate::layout;
 use crate::mir::export::Export;
 use crate::mir::ir::{Function, IntTy, Ty};
 use crate::mir::validate::is_word_profile;
+use crate::sourcemap::origin::{Lines, Marks, Precision, Role};
 use crate::tools::solc::Profile;
 use crate::wrapper::FILE;
 
@@ -63,7 +65,7 @@ pub struct Lowered {
 ///
 /// With `origins`, a comment before each statement's Yul maps it to `CONTRACT` (RFC 0029). The comments are the only
 /// difference.
-pub(crate) fn lower(plan: &Plan, export: &Export, profile: Profile, origins: Option<&Origins>) -> Result<Lowered> {
+pub(crate) fn lower(plan: &Plan, export: &Export, profile: Profile, notes: Option<Notes>) -> Result<Lowered> {
     let at = || format!("{} {FILE}", export.target);
     for (i, layout) in plan.items.iter().enumerate() {
         check_layout(layout, export).with_context(|| format!("{}: field `items[{i}]`", at()))?;
@@ -77,8 +79,9 @@ pub(crate) fn lower(plan: &Plan, export: &Export, profile: Profile, origins: Opt
     let mut runtime_mappings = false;
     let mut entries = vec![];
     for (i, e) in plan.endpoints.iter().enumerate() {
-        let (entry, maps) = entry(plan, e, export, profile, &factored_runtime, origins.map(|o| &o.endpoints[i]))
-            .with_context(|| format!("{}: field `endpoints[{i}]` ({})", at(), e.name))?;
+        let (entry, maps) =
+            entry(plan, e, export, profile, &factored_runtime, notes.map(|n| (n.marks, &n.origins.endpoints[i])))
+                .with_context(|| format!("{}: field `endpoints[{i}]` ({})", at(), e.name))?;
         runtime_mappings |= maps;
         entries.push(entry);
     }
@@ -89,7 +92,7 @@ pub(crate) fn lower(plan: &Plan, export: &Export, profile: Profile, origins: Opt
             let mut counts: HashMap<&str, usize> = HashMap::new();
             count_externs(&c.steps, &mut counts);
             factored_creation = counts.into_iter().filter(|(_, n)| *n >= 2).map(|(k, _)| k.to_owned()).collect();
-            let at_source = origins.and_then(|o| o.constructor.as_ref());
+            let at_source = notes.and_then(|n| Some((n.marks, n.origins.constructor.as_ref()?)));
             let (creation, maps) = creation(plan, c, export, profile, &factored_creation, at_source)
                 .with_context(|| format!("{}: field `constructor`", at()))?;
             creation_mappings |= maps;
@@ -98,13 +101,14 @@ pub(crate) fn lower(plan: &Plan, export: &Export, profile: Profile, origins: Opt
         None => None,
     };
     let helpers = |factored: &HashSet<String>, mappings: bool| -> Vec<String> {
-        let annotated = |span: Option<Span>, helper: String| match span {
-            Some(s) => format!("{}\n{helper}", s.annotation()),
-            None => helper,
-        };
         let externs = plan.externs.iter().filter(|x| factored.contains(&x.name));
-        let externs = externs.map(|x| annotated(origins.map(|o| o.externs[&x.name]), extern_helper(x)));
-        let map_slot = mappings.then(|| annotated(origins.map(|o| o.file), layout::MAP_SLOT_YUL.to_owned()));
+        let externs = externs.map(|x| extern_helper(x, notes));
+        let map_slot = mappings.then(|| {
+            let mut out = Lines::new(notes.map(|n| n.marks));
+            out.at(Precision::Shared, None);
+            out.put(0, Role::Helper, layout::MAP_SLOT_YUL);
+            out.into_lines().join("\n")
+        });
         externs.chain(map_slot).collect()
     };
     let runtime_helpers = helpers(&factored_runtime, runtime_mappings);
@@ -126,32 +130,34 @@ fn count_externs<'a>(steps: &'a [Step], counts: &mut HashMap<&'a str, usize>) {
 }
 
 /// A reusable Yul helper for an external call declared in `externs` and called more than once.
-fn extern_helper(x: &Extern) -> String {
+fn extern_helper(x: &Extern, notes: Option<Notes>) -> String {
     let mut params = vec!["t".to_owned()];
     params.extend((0..x.params.len()).map(|j| format!("a{j}")));
     let returns: Vec<String> = (0..x.results.len()).map(|k| format!("r{k}")).collect();
     let ret_sig = if returns.is_empty() { String::new() } else { format!(" -> {}", returns.join(", ")) };
-    let mut lines = vec![format!("function ext_{}({}){ret_sig} {{", x.name, params.join(", "))];
-    lines.push(format!("    if iszero(extcodesize(t)) {REVERT}"));
+    let mut out = Lines::new(notes.map(|n| n.marks));
+    out.at(Precision::Shared, notes.map(|n| n.origins.externs[&x.name].mapped()));
+    out.put(0, Role::Helper, format!("function ext_{}({}){ret_sig} {{", x.name, params.join(", ")));
+    out.put(1, Role::ExternalCode, format!("if iszero(extcodesize(t)) {REVERT}"));
     let selector = hex::encode(abi::selector(&x.signature()));
-    lines.push(format!("    mstore(0, shl(224, 0x{selector}))"));
+    out.put(1, Role::Compute, format!("mstore(0, shl(224, 0x{selector}))"));
     for j in 0..x.params.len() {
-        lines.push(format!("    mstore({}, a{j})", 4 + 32 * j));
+        out.put(1, Role::Compute, format!("mstore({}, a{j})", 4 + 32 * j));
     }
     let (sent, returned) = (4 + 32 * x.params.len(), 32 * x.results.len());
-    lines.push(format!("    if iszero(call(gas(), t, 0, 0, {sent}, 0, 0)) {REVERT}"));
-    lines.push(format!("    if iszero(eq(returndatasize(), {returned})) {REVERT}"));
+    out.put(1, Role::ExternalCall, format!("if iszero(call(gas(), t, 0, 0, {sent}, 0, 0)) {REVERT}"));
+    out.put(1, Role::ExternalResult, format!("if iszero(eq(returndatasize(), {returned})) {REVERT}"));
     if returned > 0 {
-        lines.push(format!("    returndatacopy(0, 0, {returned})"));
+        out.put(1, Role::Compute, format!("returndatacopy(0, 0, {returned})"));
     }
     for (k, (r, ty)) in returns.iter().zip(&x.results).enumerate() {
-        lines.push(format!("    {r} := mload({})", 32 * k));
+        out.put(1, Role::Compute, format!("{r} := mload({})", 32 * k));
         if let Some(invalid) = ty.invalid_encoding(r) {
-            lines.push(format!("    if {invalid} {REVERT}"));
+            out.put(1, Role::ExternalResult, format!("if {invalid} {REVERT}"));
         }
     }
-    lines.push("}".to_owned());
-    lines.join("\n")
+    out.extend(["}".to_owned()]);
+    out.into_lines().join("\n")
 }
 
 /// The exported function an item layout names.
@@ -208,11 +214,11 @@ fn entry(
     export: &Export,
     profile: Profile,
     factored: &HashSet<String>,
-    origins: Option<&BodyOrigins>,
+    origins: Option<(&Marks, &BodyOrigins)>,
 ) -> Result<(Entry, bool)> {
     let mut l = Lowering::new(plan, export, profile, &e.inputs, factored, origins);
     l.steps(&e.steps, 0)?;
-    l.annotate(0, |o| o.end);
+    l.at(|o| o.end);
     let mut outputs = vec![];
     for (k, v) in e.returns.iter().enumerate() {
         let (yul, ty) = l.value(v).with_context(|| format!("field `returns`: value {k}"))?;
@@ -229,7 +235,7 @@ fn entry(
         _ => None,
     };
     let abi = AbiFunction { name: e.name.clone(), params: e.inputs.clone(), outputs, mutability: e.mutability, source };
-    Ok((Entry { abi, body: l.body, calls: l.called }, l.mappings))
+    Ok((Entry { abi, body: l.body.into_lines(), calls: l.called }, l.mappings))
 }
 
 fn creation(
@@ -238,12 +244,12 @@ fn creation(
     export: &Export,
     profile: Profile,
     factored: &HashSet<String>,
-    origins: Option<&BodyOrigins>,
+    origins: Option<(&Marks, &BodyOrigins)>,
 ) -> Result<(Creation, bool)> {
     let mut l = Lowering::new(plan, export, profile, &c.inputs, factored, origins);
     l.steps(&c.steps, 0)?;
     let size = if repeats_no_wide_constant(&c.steps) { CodeSize::ThroughRuntime } else { CodeSize::Object };
-    Ok((Creation { params: c.inputs.clone(), size, body: l.body, calls: l.called }, l.mappings))
+    Ok((Creation { params: c.inputs.clone(), size, body: l.body.into_lines(), calls: l.called }, l.mappings))
 }
 
 /// Whether solc's optimizer can find no constant of many bytes twice in this constructor's code. It would store such
@@ -315,7 +321,7 @@ struct Lowering<'a> {
     export: &'a Export,
     inputs: &'a [AbiType],
     factored_externs: &'a HashSet<String>,
-    body: Vec<String>,
+    body: Lines<'a>,
     /// The next step number, in document order across arms.
     next: usize,
     /// The bindings visible here, by step number.
@@ -330,7 +336,7 @@ struct Lowering<'a> {
     optimizer: Option<Optimizer>,
     /// Some field is a mapping, so the body needs the slot helper.
     mappings: bool,
-    /// Where each step is written, to annotate its Yul (RFC 0029).
+    /// Where each step is written, if a map is wanted.
     origins: Option<&'a BodyOrigins>,
 }
 
@@ -341,14 +347,14 @@ impl<'a> Lowering<'a> {
         profile: Profile,
         inputs: &'a [AbiType],
         factored_externs: &'a HashSet<String>,
-        origins: Option<&'a BodyOrigins>,
+        notes: Option<(&'a Marks, &'a BodyOrigins)>,
     ) -> Self {
         Lowering {
             plan,
             export,
             inputs,
             factored_externs,
-            body: vec![],
+            body: Lines::new(notes.map(|(marks, _)| marks)),
             next: 0,
             scope: vec![],
             slots: vec![],
@@ -356,26 +362,31 @@ impl<'a> Lowering<'a> {
             called: vec![],
             optimizer: (profile == Profile::Optimized).then(Optimizer::default),
             mappings: false,
-            origins,
+            origins: notes.map(|(_, origins)| origins),
         }
     }
 
-    /// With origins, maps the lines that follow to the span `at` picks.
-    fn annotate(&mut self, depth: usize, at: impl Fn(&BodyOrigins) -> Span) {
+    /// The lines that follow come from the statement that `pick` names.
+    fn at(&mut self, pick: impl Fn(&BodyOrigins) -> Span) {
         if let Some(o) = self.origins {
-            self.line(depth, at(o).annotation());
+            self.body.at(Precision::Statement, Some(pick(o).mapped()));
         }
     }
 
     fn line(&mut self, depth: usize, s: String) {
-        self.body.push(format!("{:indent$}{s}", "", indent = 4 * depth));
+        self.body.put(depth, Role::Compute, s);
+    }
+
+    /// `if condition { revert(0, 0) }`, which rejects what `role` says.
+    fn reject(&mut self, depth: usize, role: Role, condition: &str) {
+        self.body.put(depth, role, format!("if {condition} {REVERT}"));
     }
 
     fn steps(&mut self, steps: &[Step], depth: usize) -> Result<()> {
         for (i, step) in steps.iter().enumerate() {
             let s = self.next;
             self.next += 1;
-            self.annotate(depth, |o| o.steps[s]);
+            self.at(|o| o.steps[s]);
             self.step(s, step, &steps[i + 1..], depth).with_context(|| format!("step {s}"))?;
         }
         Ok(())
@@ -426,7 +437,7 @@ impl<'a> Lowering<'a> {
             }
             Step::Require(c) => {
                 let yul = self.condition(c)?;
-                self.line(depth, format!("if iszero({yul}) {REVERT}"));
+                self.reject(depth, Role::Require, &format!("iszero({yul})"));
                 self.assume(c, true)?;
             }
             Step::Branch { condition, then_steps, else_steps } => {
@@ -447,7 +458,7 @@ impl<'a> Lowering<'a> {
                 let name = format!("r{s}");
                 self.line(depth, format!("let {name} := sload({slot})"));
                 if let Some(invalid) = ty.invalid_encoding(&name) {
-                    self.line(depth, format!("if {invalid} {REVERT}"));
+                    self.reject(depth, Role::StoredValue, &invalid);
                 }
                 self.scope.push((s, Binding::Read { ty, name }));
             }
@@ -516,7 +527,7 @@ impl<'a> Lowering<'a> {
                 let names = [format!("d{s}_0"), format!("d{s}_1")];
                 let positive = self.optimizer.as_mut().is_some_and(|o| o.divide(&words[0], &words[1], &names));
                 if !positive {
-                    self.line(depth, format!("if iszero({b}) {REVERT}"));
+                    self.reject(depth, Role::Divisor, &format!("iszero({b})"));
                 }
                 self.line(depth, format!("let {} := div({a}, {b})", names[0]));
                 self.line(depth, format!("let {} := mod({a}, {b})", names[1]));
@@ -631,15 +642,15 @@ impl<'a> Lowering<'a> {
         for (v, w) in vars.iter().zip(&words) {
             self.line(inner, format!("let {v} := {w}"));
         }
-        self.line(inner, format!("if iszero(extcodesize({t})) {REVERT}"));
+        self.reject(inner, Role::ExternalCode, &format!("iszero(extcodesize({t}))"));
         let selector = hex::encode(abi::selector(&x.signature()));
         self.line(inner, format!("mstore(0, shl(224, 0x{selector}))"));
         for (j, v) in vars.iter().enumerate() {
             self.line(inner, format!("mstore({}, {v})", 4 + 32 * j));
         }
         let (sent, returned) = (4 + 32 * vars.len(), 32 * names.len());
-        self.line(inner, format!("if iszero(call(gas(), {t}, 0, 0, {sent}, 0, 0)) {REVERT}"));
-        self.line(inner, format!("if iszero(eq(returndatasize(), {returned})) {REVERT}"));
+        self.reject(inner, Role::ExternalCall, &format!("iszero(call(gas(), {t}, 0, 0, {sent}, 0, 0))"));
+        self.reject(inner, Role::ExternalResult, &format!("iszero(eq(returndatasize(), {returned}))"));
         if returned > 0 {
             self.line(inner, format!("returndatacopy(0, 0, {returned})"));
         }
@@ -649,7 +660,7 @@ impl<'a> Lowering<'a> {
         self.line(depth, "}".to_owned());
         for (n, ty) in names.iter().zip(&x.results) {
             if let Some(invalid) = ty.invalid_encoding(n) {
-                self.line(depth, format!("if {invalid} {REVERT}"));
+                self.reject(depth, Role::ExternalResult, &invalid);
             }
         }
         self.scope.push((s, Binding::Extern { results: x.results.clone(), names }));
@@ -659,7 +670,9 @@ impl<'a> Lowering<'a> {
     /// Lowers the arm that runs if `condition` is `holds` into its own lines. Its bindings, cached slots and facts end
     /// with it; its step numbers do not.
     fn arm(&mut self, condition: &Condition, holds: bool, steps: &[Step], depth: usize) -> Result<Vec<String>> {
-        let (outer, visible, saved_slots) = (std::mem::take(&mut self.body), self.scope.len(), self.slots.len());
+        let fresh = self.body.fresh();
+        let (outer, visible, saved_slots) =
+            (std::mem::replace(&mut self.body, fresh), self.scope.len(), self.slots.len());
         let known = self.optimizer.as_ref().map(Optimizer::known);
         let result = self.assume(condition, holds).and_then(|()| self.steps(steps, depth));
         if let (Some(o), Some(known)) = (&mut self.optimizer, known) {
@@ -668,7 +681,7 @@ impl<'a> Lowering<'a> {
         self.scope.truncate(visible);
         self.slots.truncate(saved_slots);
         let arm = std::mem::replace(&mut self.body, outer);
-        result.map(|()| arm)
+        result.map(|()| arm.into_lines())
     }
 
     /// The Yul position of the declared field at `keys`, and its value type. When a mapping position is used
