@@ -14,7 +14,8 @@
 #   scripts/setup-toolchain.sh --install DIR
 #                                          # install everything into a standalone prefix (alias --prefix DIR):
 #                                          # barchan, pinned tools, rattle/, vendor/rattle/,
-#                                          # verification/, examples/foundry-first-contract/ and env.sh
+#                                          # verification/, share/barchan/lib/, examples/foundry-first-contract/
+#                                          # and env.sh
 #   scripts/setup-toolchain.sh --info      # show prerequisites, pinned versions and resource expectations
 #   scripts/setup-toolchain.sh --env       # only print the environment
 #
@@ -472,10 +473,11 @@ install_standalone() {
   if [ "$prefix" = "$root" ]; then
     die "--install prefix must not be the repository checkout itself ($root)"
   fi
-  # The installation replaces rattle/, vendor/rattle/ and verification/ below the prefix.
+  # The installation replaces rattle/, vendor/rattle/, verification/ and share/barchan/lib/ below the prefix.
+  # The library is not in lib/, which other software in a shared prefix such as ~/.local also uses.
   [ ! -e "$prefix/.git" ] || die "--install prefix $prefix is a Git checkout; choose another directory"
   local owned
-  for owned in rattle vendor/rattle verification examples/foundry-first-contract; do
+  for owned in rattle vendor/rattle verification share/barchan/lib examples/foundry-first-contract; do
     [ -e "$prefix/$owned" ] || continue
     if [ -e "$prefix/$owned/.git" ] || { [ ! -e "$prefix/.barchan-prefix" ] && [ ! -f "$prefix/env.sh" ]; }; then
       die "$prefix/$owned exists and this script did not install it; choose another directory"
@@ -596,6 +598,12 @@ install_standalone() {
     "$prefix/verification/check.sh" --prepare-env "$prefix/verification/.lake/prepared-env"
   fi
 
+  # Install the contract library, which a project copies (lib/README.md).
+  local library=$prefix/share/barchan/lib
+  rm -rf "$library"
+  mkdir -p "$library"
+  cp "$root"/lib/*.barchan "$root/lib/README.md" "$root/LICENSE" "$library/"
+
   # Install Foundry interoperability example cleanly (excluding out/, cache/, broadcast/).
   if [ -d "$root/examples/foundry-first-contract" ]; then
     rm -rf "$prefix/examples/foundry-first-contract"
@@ -625,6 +633,7 @@ install_standalone() {
       if [ -x "$tool" ]; then printf 'export BARCHAN_%s=%q\n' "${var% *}" "$tool"; fi
     done
     printf 'export BARCHAN_MODULE=%q\n' "$prefix/rattle"
+    printf 'export BARCHAN_LIB=%q\n' "$library"
     if [ -f "$prefix/verification/check.sh" ]; then
       printf 'export BARCHAN_VERIFICATION=%q\n' "$prefix/verification"
     fi
