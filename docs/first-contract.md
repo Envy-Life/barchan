@@ -25,6 +25,8 @@ barchan doctor
 
 The installer puts everything into that directory: `barchan`, the pinned solc, Bazel, Foundry (`anvil`, `forge`, `cast`), Rattle and Lean. You can delete the checkout afterwards. `barchan doctor` prints nine lines that start with `ok`.
 
+To build a token, a collectible or a vault from the library instead of a pure function, follow [Start a project](../lib/README.md#start-a-project).
+
 Run the `source` line in every new terminal, or add it to your shell's startup file. All commands below need it.
 
 If `doctor` reports a missing or damaged tool, run the same installation again from a checkout. It replaces what is wrong and keeps the Rattle compiler. To work on the compiler itself, use the checkout without installing: see the [contributor guide](../CONTRIBUTING.md).

@@ -10,13 +10,21 @@ struct Log {
     address emitter;
 }
 
-/// The cheatcodes this suite uses, so that it needs no library.
+/// The cheatcodes these suites use, so that they need no library.
 interface Vm {
     function envString(string calldata name) external view returns (string memory);
+    function envUint(string calldata name) external view returns (uint256);
+    function envAddress(string calldata name) external view returns (address);
+    function envBool(string calldata name) external view returns (bool);
     function getCode(string calldata artifactPath) external view returns (bytes memory);
     function getDeployedCode(string calldata artifactPath) external view returns (bytes memory);
     function prank(address sender) external;
+    function startPrank(address sender) external;
+    function stopPrank() external;
     function load(address target, bytes32 slot) external view returns (bytes32);
+    function mockCall(address callee, bytes calldata data, bytes calldata returned) external;
+    function mockCallRevert(address callee, bytes calldata data, bytes calldata revertData) external;
+    function clearMockedCalls() external;
     function recordLogs() external;
     function getRecordedLogs() external returns (Log[] memory);
     function assertEq(uint256 left, uint256 right, string calldata error) external pure;
@@ -99,6 +107,22 @@ abstract contract World {
         vm.assertEq(output, expected, "revert bytes");
     }
 
+    /// The call must succeed without return data. Returns its logs.
+    function act(address from, address to, bytes memory data) internal returns (Log[] memory logs) {
+        vm.recordLogs();
+        (bool ok, bytes memory output) = send(from, to, data);
+        logs = vm.getRecordedLogs();
+        vm.assertTrue(ok, "the call succeeds");
+        vm.assertEq(output, "", "raw return data");
+    }
+
+    /// The call must revert with exactly `expected` and leave `stateDigest` as it was.
+    function refuse(address from, address to, bytes memory data, bytes memory expected) internal {
+        bytes32 before = stateDigest();
+        checkRevert(from, to, data, expected);
+        vm.assertEq(stateDigest(), before, "no surviving write in any peer");
+    }
+
     function checkReserves(uint256 amountX, uint256 amountY) internal view {
         (uint256 rx, uint256 ry) = pool.reserves();
         vm.assertEq(rx, amountX, "reserve X");
@@ -116,23 +140,29 @@ abstract contract World {
         vm.assertEq(y.allowance(owner, spender), amountY, "allowance of Y");
     }
 
-    /// Every word of peer state these tests touch, for A, B, the pool and the router. Equal digests mean no
-    /// balance, allowance, reserve, share or supply survived.
-    function stateDigest() internal view returns (bytes32) {
-        address[4] memory who = [A, B, address(pool), address(router)];
+    /// The accounts whose balances and allowances `stateDigest` reads.
+    function accounts() internal view virtual returns (address[] memory who) {
+        who = new address[](4);
+        (who[0], who[1], who[2], who[3]) = (A, B, address(pool), address(router));
+    }
+
+    /// Every word of peer state these tests touch, for `accounts()`. Equal digests mean no balance, allowance,
+    /// reserve, share or supply survived.
+    function stateDigest() internal view virtual returns (bytes32) {
+        address[] memory who = accounts();
         bytes memory words;
         for (uint256 slot = 0; slot < 5; slot++) {
             words = bytes.concat(words, vm.load(address(pool), bytes32(slot)));
         }
         words = bytes.concat(words, vm.load(address(x), 0), vm.load(address(y), 0));
-        for (uint256 i = 0; i < 4; i++) {
+        for (uint256 i = 0; i < who.length; i++) {
             words = bytes.concat(
                 words,
                 vm.load(address(pool), mapSlot(who[i], 5)),
                 vm.load(address(x), mapSlot(who[i], 1)),
                 vm.load(address(y), mapSlot(who[i], 1))
             );
-            for (uint256 j = 0; j < 4; j++) {
+            for (uint256 j = 0; j < who.length; j++) {
                 words = bytes.concat(
                     words,
                     vm.load(address(x), allowanceSlot(who[i], who[j])),
@@ -147,8 +177,16 @@ abstract contract World {
         return keccak256(abi.encode(key, root));
     }
 
+    function mapSlot(uint256 key, uint256 root) internal pure returns (bytes32) {
+        return keccak256(abi.encode(key, root));
+    }
+
+    function mapSlot(address key, bytes32 root) internal pure returns (bytes32) {
+        return keccak256(abi.encode(key, root));
+    }
+
     function allowanceSlot(address owner, address spender) internal pure returns (bytes32) {
-        return keccak256(abi.encode(spender, mapSlot(owner, 2)));
+        return mapSlot(spender, mapSlot(owner, 2));
     }
 
     function word(address account) internal pure returns (bytes32) {
@@ -169,8 +207,31 @@ abstract contract World {
         checkLogBody(log, emitter, topic0, topic1, abi.encode(value));
     }
 
+    function checkLog(
+        Log memory log,
+        address emitter,
+        bytes32 topic0,
+        address topic1,
+        address topic2,
+        bytes32 topic3,
+        bytes memory data
+    ) internal pure {
+        vm.assertEq(log.topics.length, 4, "topic count");
+        vm.assertEq(log.topics[2], word(topic2), "topic 2");
+        vm.assertEq(log.topics[3], topic3, "topic 3");
+        checkLogBody(log, emitter, topic0, topic1, data);
+    }
+
+    /// A log without indexed fields.
+    function checkPlainLog(Log memory log, address emitter, bytes32 topic0, bytes memory data) internal pure {
+        vm.assertEq(log.topics.length, 1, "topic count");
+        vm.assertEq(log.emitter, emitter, "log emitter");
+        vm.assertEq(log.topics[0], topic0, "event topic");
+        vm.assertEq(log.data, data, "log data");
+    }
+
     function checkLogBody(Log memory log, address emitter, bytes32 topic0, address topic1, bytes memory data)
-        private
+        internal
         pure
     {
         vm.assertEq(log.emitter, emitter, "log emitter");

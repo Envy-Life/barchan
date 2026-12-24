@@ -4,7 +4,7 @@
 # only the pinned solc (0.8.30) and Foundry (1.5.1) binaries via `scripts/setup-toolchain.sh`, without Bazel,
 # Rattle or Lean. One job runs `scripts/ignored-tests.sh --skip full_toolchain::`, which leaves out the tests that need
 # Rattle or Lean (the `full_toolchain` modules of `tests/independent_verification.rs` and
-# `tests/program_verification.rs`). The other runs the RFC 0029 drop-in check, which needs Node 22; npm installs its
+# `tests/program_verification.rs`). The other runs the drop-in check of RFCs 0029 and 0036, which needs Node 22; npm installs its
 # Ethereum client from a lock file without install scripts. No job uses a secret, so a fork can run them.
 name: anvil
 
@@ -46,7 +46,7 @@ jobs:
         run: |
           scripts/ignored-tests.sh --skip full_toolchain::
 
-  # RFC 0029: the same Foundry tests and Ethereum client against every mix of Solidity and Barchan contracts, on
+  # RFCs 0029 and 0036: the same Foundry tests and Ethereum client against every mix of Solidity and Barchan contracts, on
   # unchecked builds from the saved MIR exports. compat/DROPIN.md documents this command. It is a job of its own, so a
   # failure of the suite above does not hide its result.
   drop-in:
