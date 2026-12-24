@@ -1,0 +1,148 @@
+// ERC-1155 (EIP-1155): many assets in one contract, moved one at a time or in batches. A derived contract decides who
+// may mint and burn.
+//
+// A short balance reverts with `InsufficientBalance`, and any other rule that fails with empty data. If a recipient's
+// callback reverts, its revert data is passed on.
+
+import { Erc165, IErc165 } from "erc165.barchan";
+
+interface IErc1155 is IErc165 {
+    event TransferSingle(
+        operator: address indexed, from: address indexed, to: address indexed, id: uint256, value: uint256
+    );
+    event TransferBatch(
+        operator: address indexed, from: address indexed, to: address indexed, ids: [uint256], values: [uint256]
+    );
+    event ApprovalForAll(account: address indexed, operator: address indexed, approved: bool);
+
+    fn balanceOf(account: address, id: uint256) external view -> uint256;
+    fn balanceOfBatch(accounts: [address], ids: [uint256]) external view -> [uint256];
+    fn isApprovedForAll(account: address, operator: address) external view -> bool;
+    fn setApprovalForAll(operator: address, approved: bool) external;
+    fn safeTransferFrom(from: address, to: address, id: uint256, value: uint256, data: bytes) external;
+    fn safeBatchTransferFrom(from: address, to: address, ids: [uint256], values: [uint256], data: bytes) external;
+}
+
+interface IErc1155Receiver {
+    fn onERC1155Received(operator: address, from: address, id: uint256, value: uint256, data: bytes) external -> bytes4;
+    fn onERC1155BatchReceived(
+        operator: address, from: address, ids: [uint256], values: [uint256], data: bytes
+    ) external -> bytes4;
+}
+
+/// Uses slots 0 and 1 if it is the first base with storage.
+abstract contract Erc1155 is Erc165, IErc1155 {
+    error InsufficientBalance(id: uint256, available: uint256, required: uint256);
+
+    storage private held: uint256 => address => uint256;
+    storage private operators: address => address => bool;
+
+    fn supportsInterface(id: bytes4) public pure virtual override(Erc165, IErc165) -> bool {
+        return id == 0xd9b67a26 || super.supportsInterface(id);
+    }
+
+    fn balanceOf(account: address, id: uint256) public view -> uint256 {
+        return held[id][account];
+    }
+
+    fn balanceOfBatch(accounts: [address], ids: [uint256]) external view -> [uint256] {
+        require(accounts.length == ids.length);
+        let mut found = [uint256(0); ids.length];
+        for i in 0..ids.length {
+            found[i] = held[ids[i]][accounts[i]];
+        }
+        return found;
+    }
+
+    fn isApprovedForAll(account: address, operator: address) public view -> bool {
+        return operators[account][operator];
+    }
+
+    fn setApprovalForAll(operator: address, approved: bool) external {
+        operators[caller][operator] = approved;
+        emit ApprovalForAll(caller, operator, approved);
+    }
+
+    /// A contract that receives the asset must accept it. It is asked last and may already send the asset on.
+    fn safeTransferFrom(from: address, to: address, id: uint256, value: uint256, data: bytes) external {
+        check_transfer(from, to);
+        move(from, to, id, value);
+        emit TransferSingle(caller, from, to, id, value);
+        if to.code.length != 0 {
+            let answer = IErc1155Receiver(to).onERC1155Received(caller, from, id, value, data);
+            require(answer == IErc1155Receiver.onERC1155Received.selector);
+        }
+    }
+
+    /// Moves the items in order and then asks the recipient once about all of them. An identifier may repeat.
+    fn safeBatchTransferFrom(from: address, to: address, ids: [uint256], values: [uint256], data: bytes) external {
+        check_transfer(from, to);
+        require(ids.length == values.length);
+        for i in 0..ids.length {
+            move(from, to, ids[i], values[i]);
+        }
+        emit TransferBatch(caller, from, to, ids, values);
+        if to.code.length != 0 {
+            let answer = IErc1155Receiver(to).onERC1155BatchReceived(caller, from, ids, values, data);
+            require(answer == IErc1155Receiver.onERC1155BatchReceived.selector);
+        }
+    }
+
+    /// Does not ask the recipient, although EIP-1155 wants a contract to be asked here too.
+    fn mint_to(to: address, id: uint256, value: uint256) internal {
+        require(to != address(0));
+        held[id][to] += value;
+        emit TransferSingle(caller, address(0), to, id, value);
+    }
+
+    /// Does not check who asks for it.
+    fn burn_from(from: address, id: uint256, value: uint256) internal {
+        require(from != address(0));
+        take(from, id, value);
+        emit TransferSingle(caller, from, address(0), id, value);
+    }
+
+    fn check_transfer(from: address, to: address) private view {
+        require(to != address(0) && (caller == from || operators[from][caller]));
+    }
+
+    fn move(from: address, to: address, id: uint256, value: uint256) private {
+        take(from, id, value);
+        held[id][to] += value;
+    }
+
+    fn take(from: address, id: uint256, value: uint256) private {
+        let available = held[id][from];
+        require(value <= available, InsufficientBalance(id, available, value));
+        held[id][from] = available - value;
+    }
+}
+
+/// Accepts the assets that `received` and `batch_received` do not refuse.
+abstract contract Erc1155Receiver is Erc165, IErc1155Receiver {
+    fn supportsInterface(id: bytes4) public pure virtual override -> bool {
+        return id == 0x4e2312e0 || super.supportsInterface(id);
+    }
+
+    fn onERC1155Received(
+        operator: address, from: address, id: uint256, value: uint256, data: bytes
+    ) external -> bytes4 {
+        received(operator, from, id, value, data);
+        return IErc1155Receiver.onERC1155Received.selector;
+    }
+
+    fn onERC1155BatchReceived(
+        operator: address, from: address, ids: [uint256], values: [uint256], data: bytes
+    ) external -> bytes4 {
+        batch_received(operator, from, ids, values, data);
+        return IErc1155Receiver.onERC1155BatchReceived.selector;
+    }
+
+    /// Both run when the assets have moved. `caller` is the token contract, and anyone can pretend to be one, so check
+    /// it before relying on the arguments. A revert refuses the assets.
+    fn received(operator: address, from: address, id: uint256, value: uint256, data: bytes) internal virtual;
+
+    fn batch_received(
+        operator: address, from: address, ids: [uint256], values: [uint256], data: bytes
+    ) internal virtual;
+}

@@ -1,0 +1,123 @@
+// ERC-721 (EIP-721): tokens that each have an identifier and one owner. A derived contract decides who may mint and
+// burn.
+//
+// A rule that fails reverts with empty data. If a recipient's callback reverts, its revert data is passed on.
+
+import { Erc165, IErc165 } from "erc165.barchan";
+
+interface IErc721 is IErc165 {
+    event Transfer(from: address indexed, to: address indexed, tokenId: uint256 indexed);
+    event Approval(owner: address indexed, approved: address indexed, tokenId: uint256 indexed);
+    event ApprovalForAll(owner: address indexed, operator: address indexed, approved: bool);
+
+    fn balanceOf(owner: address) external view -> uint256;
+    fn ownerOf(id: uint256) external view -> address;
+    fn getApproved(id: uint256) external view -> address;
+    fn isApprovedForAll(owner: address, operator: address) external view -> bool;
+    fn approve(to: address, id: uint256) external;
+    fn setApprovalForAll(operator: address, approved: bool) external;
+    fn transferFrom(from: address, to: address, id: uint256) external;
+    fn safeTransferFrom(from: address, to: address, id: uint256) external;
+    fn safeTransferFrom(from: address, to: address, id: uint256, data: bytes) external;
+}
+
+interface IErc721Receiver {
+    fn onERC721Received(operator: address, from: address, id: uint256, data: bytes) external -> bytes4;
+}
+
+/// Uses slots 0 to 3 if it is the first base with storage.
+abstract contract Erc721 is Erc165, IErc721 {
+    storage private owners: uint256 => address;
+    storage private counts: address => uint256;
+    storage private approvals: uint256 => address;
+    storage private operators: address => address => bool;
+
+    fn supportsInterface(id: bytes4) public pure virtual override(Erc165, IErc165) -> bool {
+        return id == 0x80ac58cd || super.supportsInterface(id);
+    }
+
+    fn balanceOf(owner_: address) public view -> uint256 {
+        require(owner_ != address(0));
+        return counts[owner_];
+    }
+
+    fn ownerOf(id: uint256) public view -> address {
+        let holder = owners[id];
+        require(holder != address(0));
+        return holder;
+    }
+
+    fn getApproved(id: uint256) public view -> address {
+        ownerOf(id);
+        return approvals[id];
+    }
+
+    fn isApprovedForAll(owner_: address, operator: address) public view -> bool {
+        return operators[owner_][operator];
+    }
+
+    fn approve(to: address, id: uint256) external {
+        let holder = ownerOf(id);
+        require(caller == holder || operators[holder][caller]);
+        approvals[id] = to;
+        emit Approval(holder, to, id);
+    }
+
+    fn setApprovalForAll(operator: address, approved: bool) external {
+        operators[caller][operator] = approved;
+        emit ApprovalForAll(caller, operator, approved);
+    }
+
+    /// Does not ask the recipient. A contract that cannot handle the token then keeps it for good.
+    fn transferFrom(from: address, to: address, id: uint256) public {
+        require(ownerOf(id) == from && to != address(0));
+        require(caller == from || caller == approvals[id] || operators[from][caller]);
+        approvals[id] = address(0);
+        owners[id] = to;
+        counts[from] -= 1;
+        counts[to] += 1;
+        emit Transfer(from, to, id);
+    }
+
+    fn safeTransferFrom(from: address, to: address, id: uint256) external {
+        safeTransferFrom(from, to, id, "");
+    }
+
+    /// A contract that receives the token must accept it. It is asked last and may already send the token on.
+    fn safeTransferFrom(from: address, to: address, id: uint256, data: bytes) public {
+        transferFrom(from, to, id);
+        if to.code.length != 0 {
+            let answer = IErc721Receiver(to).onERC721Received(caller, from, id, data);
+            require(answer == IErc721Receiver.onERC721Received.selector);
+        }
+    }
+
+    /// Does not ask the recipient.
+    fn mint_to(to: address, id: uint256) internal {
+        require(to != address(0) && owners[id] == address(0));
+        owners[id] = to;
+        counts[to] += 1;
+        emit Transfer(address(0), to, id);
+    }
+
+    /// Does not check who asks for it. The identifier can then be minted again.
+    fn burn_token(id: uint256) internal {
+        let holder = ownerOf(id);
+        approvals[id] = address(0);
+        owners[id] = address(0);
+        counts[holder] -= 1;
+        emit Transfer(holder, address(0), id);
+    }
+}
+
+/// Accepts the tokens that `received` does not refuse.
+abstract contract Erc721Receiver is IErc721Receiver {
+    fn onERC721Received(operator: address, from: address, id: uint256, data: bytes) external -> bytes4 {
+        received(operator, from, id, data);
+        return IErc721Receiver.onERC721Received.selector;
+    }
+
+    /// Runs when the token has moved. `caller` is the token contract, and anyone can pretend to be one, so check it
+    /// before relying on the arguments. A revert refuses the token.
+    fn received(operator: address, from: address, id: uint256, data: bytes) internal virtual;
+}

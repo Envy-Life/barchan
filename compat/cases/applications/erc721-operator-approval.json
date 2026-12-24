@@ -9,7 +9,7 @@
   "components": {
     "Token": {
       "reference": {"source": "collectible.sol", "contract": "Collectible"},
-      "barchan": {"program": "collectible.barchan"}
+      "barchan": {"program": "../../../rattle/examples/collectible/contract.barchan"}
     }
   },
   "steps": [

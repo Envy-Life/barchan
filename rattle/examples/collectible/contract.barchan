@@ -1,0 +1,16 @@
+// Collectibles that only the deployer can mint.
+
+import { Erc721 } from "../../../lib/erc721.barchan";
+
+contract Collectible is Erc721 {
+    immutable private issuer: address;
+
+    constructor() {
+        issuer = caller;
+    }
+
+    fn mint(to: address, id: uint256) external {
+        require(caller == issuer);
+        mint_to(to, id);
+    }
+}

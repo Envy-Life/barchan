@@ -1,0 +1,11 @@
+// BatchRefuser of multi-asset.sol: answers a batch with the acceptance value of a single transfer.
+
+import { IErc1155Receiver } from "../../../lib/erc1155.barchan";
+
+contract BatchRefuser {
+    fn onERC1155BatchReceived(
+        operator: address, from: address, ids: [uint256], values: [uint256], data: bytes
+    ) external pure -> bytes4 {
+        return IErc1155Receiver.onERC1155Received.selector;
+    }
+}

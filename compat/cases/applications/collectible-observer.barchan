@@ -1,0 +1,12 @@
+// CollectibleObserver of collectible-receivers.sol: logs what the token says during the callback.
+
+import { Erc721Receiver, IErc721 } from "../../../lib/erc721.barchan";
+
+contract CollectibleObserver is Erc721Receiver {
+    event Saw(owner: address, approved: address, mine: uint256, theirs: uint256);
+
+    fn received(operator: address, from: address, id: uint256, data: bytes) internal override {
+        let token = IErc721(caller);
+        emit Saw(token.ownerOf(id), token.getApproved(id), token.balanceOf(address(this)), token.balanceOf(from));
+    }
+}

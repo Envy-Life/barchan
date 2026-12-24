@@ -1,0 +1,39 @@
+// The part of multi-asset.sol that the case uses, with one mistake: every item is compared with the balance from before
+// the batch.
+
+contract OpeningBalances {
+    storage private held: uint256 => address => uint256;
+
+    event TransferSingle(
+        operator: address indexed, from: address indexed, to: address indexed, id: uint256, value: uint256
+    );
+    event TransferBatch(
+        operator: address indexed, from: address indexed, to: address indexed, ids: [uint256], values: [uint256]
+    );
+    error InsufficientBalance(id: uint256, available: uint256, required: uint256);
+
+    fn balanceOf(account: address, id: uint256) external view -> uint256 {
+        return held[id][account];
+    }
+
+    fn mint(to: address, id: uint256, value: uint256) external {
+        held[id][to] += value;
+        emit TransferSingle(caller, address(0), to, id, value);
+    }
+
+    fn safeBatchTransferFrom(from: address, to: address, ids: [uint256], values: [uint256], data: bytes) external {
+        require(caller == from && ids.length == values.length);
+        let mut opening = [uint256(0); ids.length];
+        for i in 0..ids.length {
+            opening[i] = held[ids[i]][from];
+        }
+        for i in 0..ids.length {
+            if opening[i] < values[i] {
+                revert InsufficientBalance(ids[i], opening[i], values[i]);
+            }
+            held[ids[i]][from] = opening[i] - values[i];
+            held[ids[i]][to] += values[i];
+        }
+        emit TransferBatch(caller, from, to, ids, values);
+    }
+}

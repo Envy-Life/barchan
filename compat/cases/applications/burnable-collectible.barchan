@@ -1,0 +1,14 @@
+// BurnableCollectible of burnable.sol, on the library's ERC-721.
+
+import { Erc721 } from "../../../lib/erc721.barchan";
+
+contract BurnableCollectible is Erc721 {
+    fn mint(to: address, id: uint256) external {
+        mint_to(to, id);
+    }
+
+    fn burn(id: uint256) external {
+        require(caller == ownerOf(id));
+        burn_token(id);
+    }
+}

@@ -1,0 +1,23 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "applications/erc721-self-transfer",
+  "title": "An ERC-721 transfer to its own owner keeps the count and spends the approval",
+  "capability": "applications.erc721",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "EIP-721 has no exception for from == to. The count loses one and gains one, so it stays 1. Transfer is emitted, and b's approval is spent, so b cannot do it twice. a is an ordinary account, so the safe form asks nobody.",
+  "components": {
+    "Token": {
+      "reference": {"source": "collectible.sol", "contract": "Collectible"},
+      "barchan": {"program": "../../../rattle/examples/collectible/contract.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Token", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Token", "from": "a", "signature": "mint(address,uint256)", "args": ["@a", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["0x0000000000000000000000000000000000000000", "@a", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "a", "signature": "approve(address,uint256)", "args": ["@b", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Approval(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@b", "7"]}], "output": "0x"}},
+    {"call": "Token", "from": "b", "signature": "transferFrom(address,address,uint256)", "args": ["@a", "@a", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@a", "7"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@a"]}}, {"of": "Token", "signature": "getApproved(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["0x0000000000000000000000000000000000000000"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}]}},
+    {"call": "Token", "from": "b", "signature": "transferFrom(address,address,uint256)", "args": ["@a", "@a", "7"], "expect": {"status": "revert", "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@a"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}]}},
+    {"call": "Token", "from": "a", "signature": "safeTransferFrom(address,address,uint256)", "args": ["@a", "@a", "7"], "expect": {"status": "success", "logs": [{"emitter": "Token", "event": "Transfer(address indexed,address indexed,uint256 indexed)", "args": ["@a", "@a", "7"]}], "output": "0x", "views": [{"of": "Token", "signature": "ownerOf(uint256)", "args": ["7"], "returns": {"types": "(address)", "values": ["@a"]}}, {"of": "Token", "signature": "balanceOf(address)", "args": ["@a"], "returns": {"types": "(uint256)", "values": ["1"]}}]}}
+  ]
+}

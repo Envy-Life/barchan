@@ -1,0 +1,22 @@
+// MultiAssetObserver of multi-asset-receivers.sol: logs the balances that the token reports during the callback.
+
+import { Erc1155Receiver, IErc1155 } from "../../../lib/erc1155.barchan";
+
+contract MultiAssetObserver is Erc1155Receiver {
+    event Saw(mine: uint256, theirs: uint256);
+    event SawBatch(mine: [uint256], theirs: [uint256]);
+
+    fn received(operator: address, from: address, id: uint256, value: uint256, data: bytes) internal override {
+        let token = IErc1155(caller);
+        emit Saw(token.balanceOf(address(this), id), token.balanceOf(from, id));
+    }
+
+    fn batch_received(
+        operator: address, from: address, ids: [uint256], values: [uint256], data: bytes
+    ) internal override {
+        let token = IErc1155(caller);
+        let mine = [address(this); ids.length];
+        let theirs = [from; ids.length];
+        emit SawBatch(token.balanceOfBatch(mine, ids), token.balanceOfBatch(theirs, ids));
+    }
+}

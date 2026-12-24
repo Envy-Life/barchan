@@ -1,0 +1,18 @@
+// CollectibleForwarder of collectible-receivers.sol: sends each token on, with its data, and accepts it only then.
+
+import { Erc721Receiver, IErc721 } from "../../../lib/erc721.barchan";
+
+contract CollectibleForwarder is Erc721Receiver {
+    storage private next: address;
+
+    event Forwarded(id: uint256);
+
+    constructor(next_: address) {
+        next = next_;
+    }
+
+    fn received(operator: address, from: address, id: uint256, data: bytes) internal override {
+        IErc721(caller).safeTransferFrom(address(this), next, id, data);
+        emit Forwarded(id);
+    }
+}

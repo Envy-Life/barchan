@@ -1,0 +1,12 @@
+// Interface detection (EIP-165).
+
+interface IErc165 {
+    fn supportsInterface(id: bytes4) external view -> bool;
+}
+
+/// A contract that adds an interface overrides this and also asks `super`.
+abstract contract Erc165 is IErc165 {
+    fn supportsInterface(id: bytes4) public pure virtual -> bool {
+        return id == 0x01ffc9a7;
+    }
+}

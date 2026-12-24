@@ -1,0 +1,14 @@
+// SingleReceiver of multi-asset.sol: accepts single transfers only, so it is not a whole `IErc1155Receiver`.
+
+import { IErc1155Receiver } from "../../../lib/erc1155.barchan";
+
+contract SingleReceiver {
+    event SingleReceived(operator: address, from: address, id: uint256, value: uint256, data: bytes);
+
+    fn onERC1155Received(
+        operator: address, from: address, id: uint256, value: uint256, data: bytes
+    ) external -> bytes4 {
+        emit SingleReceived(operator, from, id, value, data);
+        return IErc1155Receiver.onERC1155Received.selector;
+    }
+}

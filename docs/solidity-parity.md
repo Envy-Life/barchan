@@ -26,7 +26,7 @@ When work starts, give the branch one [RFC number](rfcs/README.md#writing-a-new-
 
 Read [0029 COMPAT](rfcs/0029-compat.md), [0030 LANG](rfcs/0030-lang.md), [0031 DX](rfcs/0031-dx.md), [0032 GAS](rfcs/0032-gas.md), [0033 PROOF](rfcs/0033-proof.md), [0034 DATA](rfcs/0034-data.md), [0035 EVM](rfcs/0035-evm.md) and [0036 LIB](rfcs/0036-lib.md).
 
-**Where parity stands.** LANG, DATA, EVM, PROOF, GAS and DX are implemented, with the open points that their RFCs list. Every mandatory [gas target](rfc-0032-findings.md) is met. 102 of 106 mandatory cases match. The four missing cases exercise ERC-1155 transfers. LIB also turns the existing [application fixtures](../compat/cases/applications/) into reusable components.
+**Where parity stands.** LANG, DATA, EVM, PROOF, GAS and DX are implemented, with the open points that their RFCs list. Every mandatory [gas target](rfc-0032-findings.md) is met. 118 of 118 mandatory cases match. LIB also turns the existing [application fixtures](../compat/cases/applications/) into reusable components.
 
 ### LANG · Language and contract authoring
 
@@ -86,7 +86,7 @@ Own the independent reference suite. Other branches can add cases without defini
 
 ### LIB · Reusable libraries and applications
 
-[RFC 0036](rfcs/0036-lib.md) starts with the [multi-asset token](../compat/cases/applications/multi-asset.barchan). Require the compatibility suite and independent consumer projects to use the same library sources.
+[RFC 0036](rfcs/0036-lib.md) starts with the [multi-asset token](../rattle/examples/multi_asset/contract.barchan). Require the compatibility suite and independent consumer projects to use the same library sources.
 
 - **LIB1 · Fungible assets.** Package reusable arithmetic, authorization and [ERC-20](https://eips.ethereum.org/EIPS/eip-20) components. Include metadata, allowance handling and a managed supply example. Run one shared test suite across two independently configured tokens.
 - **LIB2 · Collectibles and batches.** Implement [ERC-721](https://eips.ethereum.org/EIPS/eip-721) and [ERC-1155](https://eips.ethereum.org/EIPS/eip-1155) contracts. Exercise dynamic data, receiver callbacks, rejection and atomic batch rollback with Solidity peers.

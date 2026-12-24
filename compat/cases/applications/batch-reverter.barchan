@@ -1,0 +1,16 @@
+// BatchReverter of multi-asset-receivers.sol: accepts single transfers and reverts with a reason for a batch.
+
+import { Erc1155Receiver } from "../../../lib/erc1155.barchan";
+
+contract BatchReverter is Erc1155Receiver {
+    event Refused(items: uint256);
+
+    fn received(operator: address, from: address, id: uint256, value: uint256, data: bytes) internal override {}
+
+    fn batch_received(
+        operator: address, from: address, ids: [uint256], values: [uint256], data: bytes
+    ) internal override {
+        emit Refused(ids.length);
+        revert("full");
+    }
+}

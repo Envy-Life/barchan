@@ -1,0 +1,11 @@
+// CollectibleReceiver of collectible.sol: accepts every token and records what the callback was told.
+
+import { Erc721Receiver } from "../../../lib/erc721.barchan";
+
+contract CollectibleReceiver is Erc721Receiver {
+    event Received(token: address, operator: address, from: address, id: uint256, data: bytes);
+
+    fn received(operator: address, from: address, id: uint256, data: bytes) internal override {
+        emit Received(caller, operator, from, id, data);
+    }
+}

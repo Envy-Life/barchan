@@ -1,0 +1,13 @@
+// BurnableAssets of burnable.sol, on the library's ERC-1155.
+
+import { Erc1155 } from "../../../lib/erc1155.barchan";
+
+contract BurnableAssets is Erc1155 {
+    fn mint(to: address, id: uint256, value: uint256) external {
+        mint_to(to, id, value);
+    }
+
+    fn burn(id: uint256, value: uint256) external {
+        burn_from(caller, id, value);
+    }
+}

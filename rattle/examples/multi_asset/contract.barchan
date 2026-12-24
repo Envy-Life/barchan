@@ -1,0 +1,20 @@
+// Many assets in one contract. Only the deployer can mint them.
+
+import { Erc1155 } from "../../../lib/erc1155.barchan";
+
+contract MultiAsset is Erc1155 {
+    immutable private issuer: address;
+
+    constructor() {
+        issuer = caller;
+    }
+
+    fn balances(id: uint256, account: address) external view -> uint256 {
+        return balanceOf(account, id);
+    }
+
+    fn mint(to: address, id: uint256, value: uint256) external {
+        require(caller == issuer);
+        mint_to(to, id, value);
+    }
+}

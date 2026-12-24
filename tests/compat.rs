@@ -23,7 +23,13 @@ const MANDATORY: &[&str] = &[
     "applications/create2-failures",
     "applications/erc1155-batch-middle-item-fails",
     "applications/erc1155-batch-receiver-rejection",
+    "applications/erc1155-batch-repeated-and-self",
     "applications/erc1155-batch-transfer",
+    "applications/erc1155-batch-undone",
+    "applications/erc1155-raw-answers",
+    "applications/erc1155-receiver-payloads",
+    "applications/erc1155-receiver-sees-transfer",
+    "applications/erc1155-receiver-sends-back",
     "applications/erc1155-single-transfer",
     "applications/erc20-metadata-name-lengths",
     "applications/erc20-metadata-two-tokens",
@@ -32,8 +38,14 @@ const MANDATORY: &[&str] = &[
     "applications/erc4626-limits",
     "applications/erc4626-rounding-boundary",
     "applications/erc721-operator-approval",
+    "applications/erc721-raw-answers",
     "applications/erc721-receiver-callback",
+    "applications/erc721-receiver-payloads",
     "applications/erc721-receiver-rejection",
+    "applications/erc721-receiver-sees-transfer",
+    "applications/erc721-receiver-sends-on",
+    "applications/erc721-receivers-refuse",
+    "applications/erc721-second-receiver-refuses",
     "applications/escrow-adds-deposits-and-clears-first",
     "applications/escrow-party-refuses-before-release",
     "applications/escrow-refuses-stray-calls",
@@ -285,10 +297,11 @@ fn no_mandatory_case_is_lost() {
 
 #[test]
 #[ignore = "needs the pinned solc and Anvil in BARCHAN_SOLC and BARCHAN_ANVIL"]
-fn every_case_does_what_it_declares_and_every_mandatory_exchange_case_matches() {
+fn every_case_does_what_it_declares_and_every_mandatory_case_matches() {
     let tmp = TempDir::new().unwrap();
-    let s = compat::run(&config(repo("compat"), tmp.path().join("out"), Gate::Declared)).unwrap();
+    let s = compat::run(&config(repo("compat"), tmp.path().join("out"), Gate::Parity)).unwrap();
     assert_eq!(s.problems, [] as [&str; 0], "{}", s.text);
+    assert_eq!(s.report["declared"]["pass"], true, "{}", s.report["declared"]);
     let cases = s.report["cases"].as_array().unwrap();
     let exchange: Vec<&Value> = cases.iter().filter(|c| c["id"].as_str().unwrap().starts_with("exchange/")).collect();
     for c in exchange.iter().filter(|c| c["mandatory"] == true) {
@@ -318,10 +331,14 @@ fn every_control_fails_in_its_own_class_and_replays() {
     let want = [
         ("acceptance-that-is-refused", "stale-declaration"),
         ("accepted-with-a-wrong-result", "compiler-disagreement"),
+        ("batch-accepts-single-answer", "compiler-disagreement"),
+        ("batch-ignores-repeated-id", "compiler-disagreement"),
+        ("batch-keeps-first-items", "compiler-disagreement"),
         ("both-differ", "both-differ"),
         ("broken-reference", "broken-reference"),
         ("broken-reference-of-one-of-two", "broken-reference"),
         ("broken-reference-under-a-strict-caller", "broken-reference"),
+        ("callback-before-transfer", "compiler-disagreement"),
         ("child-that-nothing-creates", "shared-mismatch"),
         ("endless-call", "compiler-disagreement"),
         ("endless-deployment", "broken-reference"),
@@ -403,6 +420,10 @@ fn every_control_fails_in_its_own_class_and_replays() {
         ("wrong-topic", 1, "logs"),
         ("accepted-with-a-wrong-result", 1, "output"),
         ("refusal-for-another-reason", 0, "compilation"),
+        ("batch-accepts-single-answer", 6, "status"),
+        ("batch-ignores-repeated-id", 4, "status"),
+        ("batch-keeps-first-items", 6, "status"),
+        ("callback-before-transfer", 3, "logs"),
     ] {
         let run = find(&format!("controls/{id}"));
         let failure = &run["failure"];

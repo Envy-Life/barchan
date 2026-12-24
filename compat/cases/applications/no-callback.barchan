@@ -1,0 +1,3 @@
+// NoCallback of raw-answer.sol: has code and no function.
+
+contract NoCallback {}

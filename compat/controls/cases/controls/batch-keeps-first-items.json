@@ -1,0 +1,24 @@
+{
+  "schema": "barchan.compat-case/1",
+  "id": "controls/batch-keeps-first-items",
+  "title": "An ERC-1155 batch that stops at a short item and keeps the first",
+  "capability": "controls.storage",
+  "class": "runtime-failure",
+  "mandatory": false,
+  "derivation": "Of 10 and 20, the batch takes 4 of asset 1 and then 21 of asset 2, which must revert with InsufficientBalance(2, 20, 21) and leave 10. The program stops there and succeeds, which keeps the first item and leaves 6. A batch that it can fill agrees before that: compiler-disagreement in the status.",
+  "components": {
+    "Assets": {
+      "reference": {"source": "../../../cases/applications/multi-asset.sol", "contract": "MultiAsset"},
+      "barchan": {"program": "batch-keeps-first-items.barchan"}
+    }
+  },
+  "steps": [
+    {"deploy": "Assets", "from": "a", "expect": {"status": "success", "logs": []}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "1", "10"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "1", "10"]}], "output": "0x"}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "2", "20"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "2", "20"]}], "output": "0x"}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@b", ["1", "2"], ["1", "1"], "0x"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferBatch(address indexed,address indexed,address indexed,uint256[],uint256[])", "args": ["@a", "@a", "@b", ["1", "2"], ["1", "1"]]}], "output": "0x", "views": [{"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@a", "1"], "returns": {"types": "(uint256)", "values": ["9"]}}, {"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@a", "2"], "returns": {"types": "(uint256)", "values": ["19"]}}]}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "1", "1"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "1", "1"]}], "output": "0x"}},
+    {"call": "Assets", "from": "a", "signature": "mint(address,uint256,uint256)", "args": ["@a", "2", "1"], "expect": {"status": "success", "logs": [{"emitter": "Assets", "event": "TransferSingle(address indexed,address indexed,address indexed,uint256,uint256)", "args": ["@a", "0x0000000000000000000000000000000000000000", "@a", "2", "1"]}], "output": "0x"}},
+    {"call": "Assets", "from": "a", "signature": "safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "args": ["@a", "@b", ["1", "2"], ["4", "21"], "0x"], "expect": {"status": "revert", "error": {"signature": "InsufficientBalance(uint256,uint256,uint256)", "args": ["2", "20", "21"]}, "views": [{"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@a", "1"], "returns": {"types": "(uint256)", "values": ["10"]}}, {"of": "Assets", "signature": "balanceOf(address,uint256)", "args": ["@a", "2"], "returns": {"types": "(uint256)", "values": ["20"]}}]}}
+  ]
+}

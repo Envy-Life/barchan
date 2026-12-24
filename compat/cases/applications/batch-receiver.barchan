@@ -1,0 +1,14 @@
+// BatchReceiver of multi-asset.sol: accepts batches only, so it is not a whole `IErc1155Receiver`.
+
+import { IErc1155Receiver } from "../../../lib/erc1155.barchan";
+
+contract BatchReceiver {
+    event BatchReceived(operator: address, from: address, ids: [uint256], values: [uint256], data: bytes);
+
+    fn onERC1155BatchReceived(
+        operator: address, from: address, ids: [uint256], values: [uint256], data: bytes
+    ) external -> bytes4 {
+        emit BatchReceived(operator, from, ids, values, data);
+        return IErc1155Receiver.onERC1155BatchReceived.selector;
+    }
+}

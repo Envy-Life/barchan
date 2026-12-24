@@ -1,0 +1,40 @@
+// The part of collectible.sol that the case uses, with one mistake: the recipient is asked before the token moves.
+
+import { IErc721Receiver } from "../../../../lib/erc721.barchan";
+
+contract CallbackFirst {
+    storage private owners: uint256 => address;
+    storage private counts: address => uint256;
+    storage private approvals: uint256 => address;
+
+    event Transfer(from: address indexed, to: address indexed, tokenId: uint256 indexed);
+
+    fn balanceOf(owner: address) external view -> uint256 {
+        return counts[owner];
+    }
+
+    fn ownerOf(id: uint256) external view -> address {
+        return owners[id];
+    }
+
+    fn getApproved(id: uint256) external view -> address {
+        return approvals[id];
+    }
+
+    fn mint(to: address, id: uint256) external {
+        owners[id] = to;
+        counts[to] += 1;
+        emit Transfer(address(0), to, id);
+    }
+
+    fn safeTransferFrom(from: address, to: address, id: uint256) external {
+        require(caller == from && owners[id] == from);
+        emit Transfer(from, to, id);
+        let answer = IErc721Receiver(to).onERC721Received(caller, from, id, "");
+        require(answer == IErc721Receiver.onERC721Received.selector);
+        approvals[id] = address(0);
+        owners[id] = to;
+        counts[from] -= 1;
+        counts[to] += 1;
+    }
+}

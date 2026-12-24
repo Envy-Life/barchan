@@ -78,6 +78,8 @@ const VAULT: &str = "applications/erc4626-deposit-redeem";
 const VAULT_CAPPED: &str = "applications/erc4626-failure-after-asset-transfer";
 const ROUTER: &str = "applications/router-swap-and-deposit";
 const ROUTER_REFUSED: &str = "applications/router-final-call-fails";
+const ASSETS_SINGLE: &str = "applications/erc1155-single-transfer";
+const ASSETS_BATCH: &str = "applications/erc1155-batch-transfer";
 const PROXY: &str = "applications/proxy-upgrade-keeps-storage";
 const NAMED_TOKEN: &str = "applications/erc20-metadata-two-tokens";
 
@@ -366,7 +368,7 @@ pub const FAILURES: [Named; 32] = [
     ),
 ];
 
-pub const CONTROLS: [Named; 5] = [
+pub const CONTROLS: [Named; 11] = [
     case(
         "collectible_mint",
         "Collectible mint",
@@ -396,6 +398,43 @@ pub const CONTROLS: [Named; 5] = [
         "Transfer of that token",
         "deploy_named_token",
         step(NAMED_TOKEN, 2, "call Six transfer(address,uint256)", "Six"),
+    ),
+    // ERC-1155 (RFC 0036), which RFC 0032 set no target for.
+    case(
+        "deploy_assets",
+        "Deploy the multi-asset token",
+        "deploy_assets",
+        step(ASSETS_BATCH, 0, "deploy Assets", "Assets"),
+    ),
+    case(
+        "assets_mint",
+        "Asset mint",
+        "deploy_assets",
+        step(ASSETS_BATCH, 2, "call Assets mint(address,uint256,uint256)", "Assets"),
+    ),
+    case(
+        "assets_transfer",
+        "Asset transfer to an account",
+        "deploy_assets",
+        step(ASSETS_SINGLE, 5, "call Assets safeTransferFrom(address,address,uint256,uint256,bytes)", "Assets"),
+    ),
+    case(
+        "assets_transfer_receiver",
+        "Asset transfer to a receiver",
+        "deploy_assets",
+        step(ASSETS_SINGLE, 6, "call Assets safeTransferFrom(address,address,uint256,uint256,bytes)", "Assets"),
+    ),
+    case(
+        "assets_batch",
+        "Batch of three assets to a receiver",
+        "deploy_assets",
+        step(ASSETS_BATCH, 5, "call Assets safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "Assets"),
+    ),
+    case(
+        "assets_batch_empty",
+        "Empty batch to a receiver",
+        "deploy_assets",
+        step(ASSETS_BATCH, 6, "call Assets safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", "Assets"),
     ),
 ];
 
