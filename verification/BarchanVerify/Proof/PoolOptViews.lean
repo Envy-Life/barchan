@@ -1,4 +1,4 @@
-import BarchanVerify.Proof.PoolOptLiqFns
+import BarchanVerify.Proof.PoolOptFns
 import BarchanVerify.Proof.PoolViews
 
 /-!
@@ -10,7 +10,7 @@ views, and of every call that the value check, the dispatcher or an endpoint's l
 
 namespace BarchanVerify.Proof.PoolOptViews
 
-open Evm Spec XStep XGo Word PoolArith PoolOptFns PoolOptLiqFns PoolViews
+open Evm Spec XStep XGo Word PoolArith PoolOptFns PoolViews
 
 set_option maxRecDepth 100000
 set_option linter.unusedVariables false
@@ -34,7 +34,7 @@ theorem tokenX_opt_run (call : Call) (env : Env) (σ : Storage)
   generalize hv : (σ (W 0)).toNat = v at hs0lt ⊢
   have hs0 : σ (W 0) = W v := by rw [← hv]; exact (Word.ofNat_toNat _).symm
   unfold XState.init State.init
-  lgo_opt [hs0] using
+  pgo_opt [hs0] using
     (refine ⟨rfl, ?_⟩; rw [if_neg (by rintro ⟨h1, h2, h3⟩; first | exact ‹¬call.value = 0#256› h1 | omega)];
      exact ⟨rfl, rfl, rfl⟩)
   refine XStep.x_return (PoolOptDecode.decode_at (pc := 0x0108) rfl) (by omega) ?_
@@ -57,7 +57,7 @@ theorem tokenY_opt_run (call : Call) (env : Env) (σ : Storage)
   generalize hv : (σ (W 1)).toNat = v at hs1lt ⊢
   have hs1 : σ (W 1) = W v := by rw [← hv]; exact (Word.ofNat_toNat _).symm
   unfold XState.init State.init
-  lgo_opt [hs1] using
+  pgo_opt [hs1] using
     (refine ⟨rfl, ?_⟩; rw [if_neg (by rintro ⟨h1, h2, h3⟩; first | exact ‹¬call.value = 0#256› h1 | omega)];
      exact ⟨rfl, rfl, rfl⟩)
   refine XStep.x_return (PoolOptDecode.decode_at (pc := 0x00ef) rfl) (by omega) ?_
@@ -77,7 +77,7 @@ theorem reserves_opt_run (call : Call) (env : Env) (σ : Storage)
       else f.halt = .revert [] ∧ f.storage = σ ∧ f.logs = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
-  lgo_opt using
+  pgo_opt using
     (refine ⟨rfl, ?_⟩; rw [if_neg (by rintro ⟨h1, h2⟩; first | exact ‹¬call.value = 0#256› h1 | omega)];
      exact ⟨rfl, rfl, rfl⟩)
   refine XStep.x_return (PoolOptDecode.decode_at (pc := 0x00d5) rfl) (by omega) ?_
@@ -96,7 +96,7 @@ theorem totalShares_opt_run (call : Call) (env : Env) (σ : Storage)
       else f.halt = .revert [] ∧ f.storage = σ ∧ f.logs = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
-  lgo_opt using
+  pgo_opt using
     (refine ⟨rfl, ?_⟩; rw [if_neg (by rintro ⟨h1, h2⟩; first | exact ‹¬call.value = 0#256› h1 | omega)];
      exact ⟨rfl, rfl, rfl⟩)
   refine XStep.x_return (PoolOptDecode.decode_at (pc := 0x00bc) rfl) (by omega) ?_
@@ -116,7 +116,7 @@ theorem sharesOf_opt_run (call : Call) (env : Env) (σ : Storage)
   have hw0 := TokenAbi.window_lt call.calldata 0
   have hw4 := TokenAbi.window_lt call.calldata 4
   unfold XState.init State.init
-  lgo_opt using
+  pgo_opt using
     (refine ⟨rfl, ?_⟩; rw [if_neg (by rintro ⟨h1, h2, h3⟩; first | exact ‹¬call.value = 0#256› h1 | omega)];
      exact ⟨rfl, rfl, rfl⟩)
   refine XStep.x_return (PoolOptDecode.decode_at (pc := 0x00a6) rfl) (by omega) ?_
@@ -136,7 +136,7 @@ theorem value_revert_opt_run (call : Call) (env : Env) (σ : Storage)
   generalize hv : call.value.toNat = v at hval' hvlt
   have hvW : call.value = W v := by rw [← hv]; exact (Word.ofNat_toNat _).symm
   unfold XState.init State.init
-  lgo_opt [hvW] using exact ⟨rfl, rfl⟩
+  pgo_opt [hvW] using exact ⟨rfl, rfl⟩
 
 theorem unknown_selector_revert_opt_run (call : Call) (env : Env) (σ : Storage)
     (hunk : ¬ knownSelector SEL) :
@@ -144,42 +144,42 @@ theorem unknown_selector_revert_opt_run (call : Call) (env : Env) (σ : Storage)
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold knownSelector at hunk
   unfold XState.init State.init
-  lgo_opt using exact ⟨rfl, rfl⟩
+  pgo_opt using exact ⟨rfl, rfl⟩
 
 theorem swapXForY_bad_len_revert_opt_run (call : Call) (env : Env) (σ : Storage)
     (hsel : SEL = 0xc7f8a78d) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 68) :
     XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
-  lgo_opt using exact ⟨rfl, rfl⟩
+  pgo_opt using exact ⟨rfl, rfl⟩
 
 theorem swapYForX_bad_len_revert_opt_run (call : Call) (env : Env) (σ : Storage)
     (hsel : SEL = 0x31018339) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 68) :
     XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
-  lgo_opt using exact ⟨rfl, rfl⟩
+  pgo_opt using exact ⟨rfl, rfl⟩
 
 theorem seed_bad_len_revert_opt_run (call : Call) (env : Env) (σ : Storage)
     (hsel : SEL = 0x166a00e4) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 68) :
     XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
-  lgo_opt using exact ⟨rfl, rfl⟩
+  pgo_opt using exact ⟨rfl, rfl⟩
 
 theorem addLiquidity_bad_len_revert_opt_run (call : Call) (env : Env) (σ : Storage)
     (hsel : SEL = 0x422f1043) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 100) :
     XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
-  lgo_opt using exact ⟨rfl, rfl⟩
+  pgo_opt using exact ⟨rfl, rfl⟩
 
 theorem removeLiquidity_bad_len_revert_opt_run (call : Call) (env : Env) (σ : Storage)
     (hsel : SEL = 0x857620e1) (hcd : LEN < 2 ^ 256) (hlen : LEN ≠ 100) :
     XP P PD call env 200 (XState.init σ) (fun f => f.halt = .revert [] ∧ f.calls = []) := by
   have hw0 := TokenAbi.window_lt call.calldata 0
   unfold XState.init State.init
-  lgo_opt using exact ⟨rfl, rfl⟩
+  pgo_opt using exact ⟨rfl, rfl⟩
 
 /-- `Runtimes.poolOpt` satisfies every view and rejection obligation. -/
 theorem poolOpt_viewPaths : ViewPaths Runtimes.poolOpt :=

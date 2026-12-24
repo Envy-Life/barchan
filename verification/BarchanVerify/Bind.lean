@@ -1409,7 +1409,7 @@ private def exchangeHypotheses (profile : Profile)
     (poolAddr tokenXAddr tokenYAddr crateX crateY : String) : List String :=
   let poolSizes := match profile with
     | .default => "5212B/5101B"
-    | .optimized => "4122B/4040B"
+    | .optimized => "1652B/1570B"
   let rootsDesc (c : String) : String :=
     if c == "token" then "(supply=0, balances=1, allowances=2)" else "(supply=7, balances=3, allowances=5)"
   [

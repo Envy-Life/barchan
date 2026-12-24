@@ -9,9 +9,9 @@ import BarchanVerify.Proof.PoolOptCorrect
 Instantiates the parametric Wave 5 swap settlement theorems of `SwapSettlement` for the exact
 `--profile optimized` (`solc --optimize --optimize-runs 200`) runtime triple:
 
-* `Runtimes.poolOpt` (4,040 bytes)
-* `Runtimes.tokenOpt` (1,285 bytes, roots `⟨0, 1, 2⟩`)
-* `Runtimes.tokenAltOpt` (1,286 bytes, roots `⟨7, 3, 5⟩`)
+* `Runtimes.poolOpt` (1,570 bytes)
+* `Runtimes.tokenOpt` (752 bytes, roots `⟨0, 1, 2⟩`)
+* `Runtimes.tokenAltOpt` (753 bytes, roots `⟨7, 3, 5⟩`)
 
 Every Wave 5 settlement guarantee (`swapXForY` and `swapYForX` in both token orders, invariants,
 reserve-to-balance tracking, supply conservation, reserve-product monotonicity, reverts, rollback
@@ -28,10 +28,10 @@ open Classical
 /-! ## Optimized runtime implementations -/
 
 set_option maxRecDepth 8000 in
-theorem tokenOpt_length : Runtimes.tokenOpt.length = 1285 := rfl
+theorem tokenOpt_length : Runtimes.tokenOpt.length = 752 := rfl
 
 set_option maxRecDepth 8000 in
-theorem tokenAltOpt_length : Runtimes.tokenAltOpt.length = 1286 := rfl
+theorem tokenAltOpt_length : Runtimes.tokenAltOpt.length = 753 := rfl
 
 /-- `Runtimes.tokenOpt` implements the token specification at `TokenCorrect.roots = ⟨0, 1, 2⟩`. -/
 theorem tokenOpt_implements : ImplementsToken Runtimes.tokenOpt TokenCorrect.roots 2000 :=

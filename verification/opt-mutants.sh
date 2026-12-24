@@ -228,7 +228,7 @@ kernel_slot=0
 if ((schema4_opt)); then
   # Prepare mutated tokenOpt early and overlap the isolated TokenOptCorrect kernel rejection check
   # with the remaining --swap and single-contract controls; its output is printed in order below.
-  d_ot_not=$(fresh ot-not "$opt_token"); patch_byte "$d_ot_not" 3bd 19 15; reseal "$d_ot_not"
+  d_ot_not=$(fresh ot-not "$opt_token"); patch_byte "$d_ot_not" 11d 19 15; reseal "$d_ot_not"
   (
     set -euo pipefail
     literal_token_opt() {
@@ -271,10 +271,10 @@ EOF
     literal_token_opt "$kernel/BarchanVerify/TokenOptBytes.lean" "$d_ot_not/runtime.hex"
     "$verify" token-opt-decode-facts "$d_ot_not/runtime.hex" >"$kernel/BarchanVerify/Proof/TokenOptDecode.lean"
     if (cd "$kernel" && LEAN_NUM_THREADS="${LEAN_NUM_THREADS:-2}" lake build BarchanVerify.Proof.TokenOptCorrect >"$work/kernel-mut.log" 2>&1); then
-      echo "FAIL kernel-tokenOpt-mutated: KERNEL ACCEPTED mutated NOT at 0x3bd" >>"$work/kernel-check.out"
+      echo "FAIL kernel-tokenOpt-mutated: KERNEL ACCEPTED mutated NOT at 0x11d" >>"$work/kernel-check.out"
       kfail=$((kfail + 1))
     elif at=$(grep -oE 'error: BarchanVerify/Proof/TokenOpt[A-Za-z]*\.lean:[0-9]+' "$work/kernel-mut.log"); then
-      echo "ok   kernel-tokenOpt-mutated: kernel rejects mutated NOT at 0x3bd (${at%%$'\n'*})" >>"$work/kernel-check.out"
+      echo "ok   kernel-tokenOpt-mutated: kernel rejects mutated NOT at 0x11d (${at%%$'\n'*})" >>"$work/kernel-check.out"
     else
       echo "FAIL kernel-tokenOpt-mutated: the build failed without an error in a proof about these bytes" >>"$work/kernel-check.out"
       cat "$work/kernel-mut.log" >&2
@@ -307,9 +307,9 @@ EOF
         .profile.name == "optimized" and
         .theorem == "BarchanVerify.Proof.SwapSettlementOpt.swapXForY_opt_settlement_token_tokenAlt" and
         (.theorems | length) == 10 and
-        .contracts.pool.runtime_bytes == 4040 and
-        .contracts.token_x.runtime_bytes == 1285 and
-        .contracts.token_y.runtime_bytes == 1286
+        .contracts.pool.runtime_bytes == 1570 and
+        .contracts.token_x.runtime_bytes == 752 and
+        .contracts.token_y.runtime_bytes == 753
       ' "$r_opt_ab/report.json" >/dev/null 2>&1; then
       printf 'ok   opt-swap-positive (opt-pool, opt-token, opt-token_alt): check.sh --swap proves optimized settlement\n' >"$work/job-$id.out"
       printf '0\n' >"$work/job-$id.fail"
@@ -370,21 +370,21 @@ EOF
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
 
   # 1-byte mutations in real optimized runtimes (resealed) -> RUNTIME_NOT_PROVED.
-  d=$(fresh op-addmod0 "$opt_pool"); patch_byte "$d" 8d4 08 01; reseal "$d"
-  expect_check opt-pool-mut-addmod-mulzero RUNTIME_NOT_PROVED --swap "$d" "$opt_token" "$opt_token_alt" \
+  d=$(fresh op-fee "$opt_pool"); patch_byte "$d" 4d6 e5 e6; reseal "$d"
+  expect_check opt-pool-mut-swap-fee RUNTIME_NOT_PROVED --swap "$d" "$opt_token" "$opt_token_alt" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
-  d=$(fresh op-addmod1 "$opt_pool"); patch_byte "$d" a0f 08 01; reseal "$d"
-  expect_check opt-pool-mut-addmod-muladd RUNTIME_NOT_PROVED --swap "$d" "$opt_token" "$opt_token_alt" \
+  d=$(fresh op-minimum "$opt_pool"); patch_byte "$d" 4e4 17 16; reseal "$d"
+  expect_check opt-pool-mut-swap-minimum RUNTIME_NOT_PROVED --swap "$d" "$opt_token" "$opt_token_alt" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
-  d=$(fresh op-topic "$opt_pool"); patch_byte "$d" fa8 cc cd; reseal "$d"
+  d=$(fresh op-topic "$opt_pool"); patch_byte "$d" 602 cc cd; reseal "$d"
   expect_check opt-pool-mut-swap-topic RUNTIME_NOT_PROVED --swap "$d" "$opt_token" "$opt_token_alt" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
   expect_check opt-token-mut-not RUNTIME_NOT_PROVED --swap "$opt_pool" "$d_ot_not" "$opt_token_alt" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
-  d=$(fresh ot-topic "$opt_token"); patch_byte "$d" 4e5 dd de; reseal "$d"
+  d=$(fresh ot-topic "$opt_token"); patch_byte "$d" 2d0 dd de; reseal "$d"
   expect_check opt-token-mut-transfer-topic RUNTIME_NOT_PROVED --swap "$opt_pool" "$d" "$opt_token_alt" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
-  d=$(fresh oa-not "$opt_token_alt"); patch_byte "$d" 3be 19 15; reseal "$d"
+  d=$(fresh oa-not "$opt_token_alt"); patch_byte "$d" 11d 19 15; reseal "$d"
   expect_check opt-token_alt-mut-not RUNTIME_NOT_PROVED --swap "$opt_pool" "$opt_token" "$d" \
     --pool-addr "$addr_p" --token-x-addr "$addr_x" --token-y-addr "$addr_y"
 
